@@ -3,8 +3,8 @@
 //! would give that controller two seats; for the Steam Controller (the 2026 puck 0x28de/0x1304 has no gamepad node of
 //! its own, only keyboard/mouse ones) it is the controller's only gamepad. A virtual pad is read when it can be the only
 //! path to a controller (a Valve controller is connected with no gamepad of its own, or no other pad is there at all)
-//! and its presses aren't another pad's: its first press is checked against the other pads' buttons and it becomes
-//! a mirror (never read) or a controller of its own (read from then on).
+//! and its presses aren't another pad's: its first press is checked against the other pads' presses a few frames
+//! either side and it becomes a mirror (not read while the pad it copies may be there) or a controller of its own.
 
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
 use bevy::prelude::*;
@@ -25,7 +25,7 @@ pub(crate) enum Kind {
     Unknown,
     /// Its first press (at this frame, these buttons) matched no other pad yet.
     Pending { at: u64 },
-    /// Steam's copy of another pad: never read.
+    /// Steam's copy of another pad: not read (until no other pad is left).
     Mirror,
     /// A controller of its own (the Steam Controller): read.
     Own,
@@ -35,7 +35,6 @@ pub(crate) enum Kind {
 pub(crate) struct View<'a, K> {
     pub key: K,
     pub virtual_pad: bool,
-    pub pressed: &'a HashSet<GamepadButton>,
     pub just_pressed: &'a HashSet<GamepadButton>,
 }
 
@@ -43,13 +42,13 @@ pub(crate) struct View<'a, K> {
 pub(crate) struct Classifier<K> {
     kinds: HashMap<K, Kind>,
     waiting: HashMap<K, HashSet<GamepadButton>>,
-    /// The other pads' buttons held last frame.
-    held_before: HashSet<GamepadButton>,
+    /// The other pads' presses in the last `WINDOW` frames (frame, button).
+    recent: Vec<(u64, GamepadButton)>,
 }
 
 impl<K: Copy + Eq + std::hash::Hash> Default for Classifier<K> {
     fn default() -> Self {
-        Self { kinds: HashMap::new(), waiting: HashMap::new(), held_before: HashSet::new() }
+        Self { kinds: HashMap::new(), waiting: HashMap::new(), recent: Vec::new() }
     }
 }
 
@@ -60,18 +59,19 @@ impl<K: Copy + Eq + std::hash::Hash> Classifier<K> {
         self.kinds.retain(|k, _| live.contains(k));
         self.waiting.retain(|k, _| live.contains(k));
         let real: Vec<&View<K>> = pads.iter().filter(|p| !p.virtual_pad).collect();
-        let held: HashSet<GamepadButton> = real.iter().flat_map(|p| p.pressed.iter().copied()).collect();
         let pressed_now: HashSet<GamepadButton> = real.iter().flat_map(|p| p.just_pressed.iter().copied()).collect();
+        self.recent.retain(|(at, _)| at + WINDOW >= frame);
+        self.recent.extend(pressed_now.iter().map(|b| (frame, *b)));
         for p in pads.iter().filter(|p| p.virtual_pad) {
             let kind = self.kinds.entry(p.key).or_insert(Kind::Unknown);
             match *kind {
                 // nothing else to mirror: it's the only way that controller's input gets here
-                Kind::Unknown | Kind::Pending { .. } if real.is_empty() => {
+                Kind::Unknown | Kind::Pending { .. } | Kind::Mirror if real.is_empty() => {
                     *kind = Kind::Own;
                     self.waiting.remove(&p.key);
                 }
                 Kind::Unknown if !p.just_pressed.is_empty() => {
-                    if p.just_pressed.iter().any(|b| held.contains(b) || self.held_before.contains(b)) {
+                    if self.recent.iter().any(|(_, b)| p.just_pressed.contains(b)) {
                         *kind = Kind::Mirror;
                     } else {
                         *kind = Kind::Pending { at: frame };
@@ -91,7 +91,6 @@ impl<K: Copy + Eq + std::hash::Hash> Classifier<K> {
                 _ => {}
             }
         }
-        self.held_before = held;
     }
 
     /// The virtual pads found to be controllers of their own.
@@ -177,11 +176,8 @@ fn classify(mut state: Local<State>, mut connections: MessageReader<GamepadConne
         state.scanned = Some(state.frame);
     }
     let all: Vec<(u16, u16)> = pads.iter().map(|(_, g)| ids(g)).collect();
-    let sets: Vec<(Entity, bool, HashSet<GamepadButton>, HashSet<GamepadButton>)> = pads
-        .iter()
-        .map(|(e, g)| (e, ids(g) == VIRTUAL, g.get_pressed().copied().collect(), g.get_just_pressed().copied().collect()))
-        .collect();
-    let views: Vec<View<Entity>> = sets.iter().map(|(e, v, p, j)| View { key: *e, virtual_pad: *v, pressed: p, just_pressed: j }).collect();
+    let sets: Vec<(Entity, bool, HashSet<GamepadButton>)> = pads.iter().map(|(e, g)| (e, ids(g) == VIRTUAL, g.get_just_pressed().copied().collect())).collect();
+    let views: Vec<View<Entity>> = sets.iter().map(|(e, v, j)| View { key: *e, virtual_pad: *v, just_pressed: j }).collect();
     let before: HashSet<Entity> = state.classifier.own().collect();
     state.classifier.step(state.frame, &views);
     for e in state.classifier.own().filter(|e| !before.contains(e)) {
@@ -205,11 +201,11 @@ mod tests {
         bs.iter().copied().collect()
     }
 
-    /// Frame by frame: (key, virtual, held, just pressed).
+    /// Frame by frame: (key, virtual, held (for reading only), just pressed).
     fn run(c: &mut Classifier<u8>, frames: &[&[(u8, bool, &[GamepadButton], &[GamepadButton])]]) {
         for (f, pads) in frames.iter().enumerate() {
-            let sets: Vec<_> = pads.iter().map(|(k, v, p, j)| (*k, *v, set(p), set(j))).collect();
-            let views: Vec<_> = sets.iter().map(|(k, v, p, j)| View { key: *k, virtual_pad: *v, pressed: p, just_pressed: j }).collect();
+            let sets: Vec<_> = pads.iter().map(|(k, v, _, j)| (*k, *v, set(j))).collect();
+            let views: Vec<_> = sets.iter().map(|(k, v, j)| View { key: *k, virtual_pad: *v, just_pressed: j }).collect();
             c.step(f as u64, &views);
         }
     }
@@ -252,6 +248,18 @@ mod tests {
         let mut c = Classifier::default();
         run(&mut c, &[&[(2, false, &[], &[]), (3, true, &[East], &[East])], &[(2, false, &[East], &[East]), (3, true, &[East], &[])]]);
         assert_eq!(c.kind(3), Some(Kind::Mirror));
+    }
+
+    /// The Steam Controller pressing a button a GuliKit holds isn't a mirror; a mirror left alone is read.
+    #[test]
+    fn held_button_and_lone_mirror() {
+        let mut c = Classifier::default();
+        let held: &[(u8, bool, &[GamepadButton], &[GamepadButton])] = &[(1, true, &[], &[]), (2, false, &[South], &[])];
+        run(&mut c, &[&[(1, true, &[], &[]), (2, false, &[South], &[South])], held, held, held, held, &[(1, true, &[South], &[South]), (2, false, &[South], &[])], held, held, held, held]);
+        assert_eq!(c.kind(1), Some(Kind::Own));
+        let mut c = Classifier::default();
+        run(&mut c, &[&[(2, false, &[East], &[East]), (3, true, &[East], &[East])], &[(3, true, &[], &[])]]);
+        assert_eq!(c.kind(3), Some(Kind::Own));
     }
 
     #[test]
