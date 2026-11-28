@@ -503,6 +503,8 @@ fn start(argv: Vec<String>) {
     if quiet {
         seats::ignore_input(&mut app);
     }
+    // B786: which of Steam's virtual pads are read (the Steam Controller's), and what Steam passed, in the log
+    app.add_plugins(seats::steam_pads);
     app.add_systems(Last, update::recheck);
     // Bevy 0.19 despawns a monitor's windows with it (`HasWindows` is linked_spawn): a monitor switching modes drops
     // out for a moment and took the window, and the game, with it. Nothing reads the link, so no monitor keeps one
