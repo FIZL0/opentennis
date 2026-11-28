@@ -1,0 +1,268 @@
+//! B786: which of Steam's virtual pads (Valve 0x28de/0x11ff, "Microsoft X-Box 360 pad N") are read. Steam makes one
+//! for every controller it handles. For a pad the system also sees itself (a GuliKit, an Xbox pad) it is a mirror and
+//! would give that controller two seats; for the Steam Controller (the 2026 puck 0x28de/0x1304 has no gamepad node of
+//! its own, only keyboard/mouse ones) it is the controller's only gamepad. A virtual pad is read when it can be the only
+//! path to a controller (a Valve controller is connected with no gamepad of its own, or no other pad is there at all)
+//! and its presses aren't another pad's: its first press is checked against the other pads' buttons and it becomes
+//! a mirror (never read) or a controller of its own (read from then on).
+
+use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
+use bevy::prelude::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+/// Steam's virtual pad.
+pub(super) const VIRTUAL: (u16, u16) = (0x28de, 0x11ff);
+
+/// Frames after a virtual pad's first press in which the same button on another pad still makes it a mirror (Steam
+/// relays a pad's report a few milliseconds after the system has it, so a press can straddle a frame).
+const WINDOW: u64 = 3;
+
+/// What a virtual pad turned out to be.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Kind {
+    /// Not pressed yet.
+    Unknown,
+    /// Its first press (at this frame, these buttons) matched no other pad yet.
+    Pending { at: u64 },
+    /// Steam's copy of another pad: never read.
+    Mirror,
+    /// A controller of its own (the Steam Controller): read.
+    Own,
+}
+
+/// One pad as the classifier sees it in a frame.
+pub(crate) struct View<'a, K> {
+    pub key: K,
+    pub virtual_pad: bool,
+    pub pressed: &'a HashSet<GamepadButton>,
+    pub just_pressed: &'a HashSet<GamepadButton>,
+}
+
+/// The virtual pads' kinds across frames, and the buttons their pending first presses wait on.
+pub(crate) struct Classifier<K> {
+    kinds: HashMap<K, Kind>,
+    waiting: HashMap<K, HashSet<GamepadButton>>,
+    /// The other pads' buttons held last frame.
+    held_before: HashSet<GamepadButton>,
+}
+
+impl<K: Copy + Eq + std::hash::Hash> Default for Classifier<K> {
+    fn default() -> Self {
+        Self { kinds: HashMap::new(), waiting: HashMap::new(), held_before: HashSet::new() }
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash> Classifier<K> {
+    /// One frame: updates every virtual pad's kind from its presses and the other pads'; pads gone are forgotten.
+    pub fn step(&mut self, frame: u64, pads: &[View<K>]) {
+        let live: HashSet<K> = pads.iter().map(|p| p.key).collect();
+        self.kinds.retain(|k, _| live.contains(k));
+        self.waiting.retain(|k, _| live.contains(k));
+        let real: Vec<&View<K>> = pads.iter().filter(|p| !p.virtual_pad).collect();
+        let held: HashSet<GamepadButton> = real.iter().flat_map(|p| p.pressed.iter().copied()).collect();
+        let pressed_now: HashSet<GamepadButton> = real.iter().flat_map(|p| p.just_pressed.iter().copied()).collect();
+        for p in pads.iter().filter(|p| p.virtual_pad) {
+            let kind = self.kinds.entry(p.key).or_insert(Kind::Unknown);
+            match *kind {
+                // nothing else to mirror: it's the only way that controller's input gets here
+                Kind::Unknown | Kind::Pending { .. } if real.is_empty() => {
+                    *kind = Kind::Own;
+                    self.waiting.remove(&p.key);
+                }
+                Kind::Unknown if !p.just_pressed.is_empty() => {
+                    if p.just_pressed.iter().any(|b| held.contains(b) || self.held_before.contains(b)) {
+                        *kind = Kind::Mirror;
+                    } else {
+                        *kind = Kind::Pending { at: frame };
+                        self.waiting.insert(p.key, p.just_pressed.clone());
+                    }
+                }
+                Kind::Pending { at } => {
+                    let buttons = self.waiting.get(&p.key);
+                    if buttons.is_some_and(|bs| bs.iter().any(|b| pressed_now.contains(b))) {
+                        *kind = Kind::Mirror;
+                        self.waiting.remove(&p.key);
+                    } else if frame > at + WINDOW {
+                        *kind = Kind::Own;
+                        self.waiting.remove(&p.key);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.held_before = held;
+    }
+
+    /// The virtual pads found to be controllers of their own.
+    pub fn own(&self) -> impl Iterator<Item = K> + '_ {
+        self.kinds.iter().filter(|(_, k)| **k == Kind::Own).map(|(k, _)| *k)
+    }
+
+    #[cfg(test)]
+    pub fn kind(&self, k: K) -> Option<Kind> {
+        self.kinds.get(&k).copied()
+    }
+}
+
+/// Whether a Valve controller with no gamepad of its own is connected: one of the HID devices `hid` (`BUS:VID:PID`
+/// names, as in /sys/bus/hid/devices) is a Valve controller (product 0x1100–0x13ff: the Steam Controllers, their
+/// dongles and pucks, the Steam Deck; not Steam's virtual pad 0x11ff) that no pad in `pads` (vendor, product) is.
+pub(crate) fn valve_unmatched(hid: &[String], pads: &[(u16, u16)]) -> bool {
+    let hex = |s: &str| u16::from_str_radix(s, 16).ok();
+    hid.iter()
+        .filter_map(|n| {
+            let mut f = n.split(['.', ':']);
+            let (_bus, v, p) = (f.next()?, hex(f.next()?)?, hex(f.next()?)?);
+            Some((v, p))
+        })
+        .any(|(v, p)| v == 0x28de && (0x1100..=0x13ff).contains(&p) && (v, p) != VIRTUAL && !pads.contains(&(v, p)))
+}
+
+/// The HID devices' names (Linux; nothing elsewhere, where Steam's virtual pads aren't seen this way).
+fn hid_devices() -> Vec<String> {
+    std::fs::read_dir("/sys/bus/hid/devices").map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()).unwrap_or_default()
+}
+
+/// The virtual pads read this frame, by their `Gamepad`'s address (`readable` only gets the `Gamepad`). Refreshed in
+/// `PreUpdate` right after the input systems, before anything reads a pad.
+pub(super) static OWN: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Logs what Steam passed (P: both launch paths) and every pad that connects, then classifies Steam's virtual pads
+/// each frame.
+pub fn plugin(app: &mut App) {
+    let env = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
+    info!(
+        "pads: SDL_GAMECONTROLLER_IGNORE_DEVICES={} SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT={} SteamAppId={} SteamGameId={} SteamEnv={}",
+        env("SDL_GAMECONTROLLER_IGNORE_DEVICES"),
+        env("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"),
+        env("SteamAppId"),
+        env("SteamGameId"),
+        env("SteamEnv")
+    );
+    app.add_systems(PreUpdate, classify.after(bevy::input::InputSystems));
+}
+
+#[derive(Default)]
+struct State {
+    classifier: Classifier<Entity>,
+    frame: u64,
+    hid: Vec<String>,
+    scanned: Option<u64>,
+}
+
+fn classify(mut state: Local<State>, mut connections: MessageReader<GamepadConnectionEvent>, pads: Query<(Entity, &Gamepad)>) {
+    let state = &mut *state;
+    state.frame += 1;
+    let mut changed = false;
+    for c in connections.read() {
+        changed = true;
+        match &c.connection {
+            GamepadConnection::Connected { name, vendor_id, product_id } => {
+                info!("pads: connected {name:?} {:04x}:{:04x}", vendor_id.unwrap_or(0), product_id.unwrap_or(0))
+            }
+            GamepadConnection::Disconnected => info!("pads: disconnected {}", c.gamepad),
+        }
+    }
+    let ids = |g: &Gamepad| (g.vendor_id().unwrap_or(0), g.product_id().unwrap_or(0));
+    let virtuals = pads.iter().filter(|(_, g)| ids(g) == VIRTUAL).count();
+    if virtuals == 0 {
+        OWN.lock().unwrap().clear();
+        return;
+    }
+    // the HID list only matters while a virtual pad is there: on a connection, and every few seconds for one that
+    // pairs to a puck already plugged in
+    if changed || state.scanned.is_none_or(|at| state.frame >= at + 300) {
+        state.hid = hid_devices();
+        state.scanned = Some(state.frame);
+    }
+    let all: Vec<(u16, u16)> = pads.iter().map(|(_, g)| ids(g)).collect();
+    let sets: Vec<(Entity, bool, HashSet<GamepadButton>, HashSet<GamepadButton>)> = pads
+        .iter()
+        .map(|(e, g)| (e, ids(g) == VIRTUAL, g.get_pressed().copied().collect(), g.get_just_pressed().copied().collect()))
+        .collect();
+    let views: Vec<View<Entity>> = sets.iter().map(|(e, v, p, j)| View { key: *e, virtual_pad: *v, pressed: p, just_pressed: j }).collect();
+    let before: HashSet<Entity> = state.classifier.own().collect();
+    state.classifier.step(state.frame, &views);
+    for e in state.classifier.own().filter(|e| !before.contains(e)) {
+        info!("pads: Steam virtual pad {e} is a controller of its own");
+    }
+    let open = valve_unmatched(&state.hid, &all) || all.iter().all(|id| *id == VIRTUAL);
+    let own: HashSet<Entity> = state.classifier.own().collect();
+    let mut list = OWN.lock().unwrap();
+    list.clear();
+    if open {
+        list.extend(pads.iter().filter(|(e, _)| own.contains(e)).map(|(_, g)| g as *const Gamepad as usize));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use GamepadButton::{East, South, Start};
+
+    fn set(bs: &[GamepadButton]) -> HashSet<GamepadButton> {
+        bs.iter().copied().collect()
+    }
+
+    /// Frame by frame: (key, virtual, held, just pressed).
+    fn run(c: &mut Classifier<u8>, frames: &[&[(u8, bool, &[GamepadButton], &[GamepadButton])]]) {
+        for (f, pads) in frames.iter().enumerate() {
+            let sets: Vec<_> = pads.iter().map(|(k, v, p, j)| (*k, *v, set(p), set(j))).collect();
+            let views: Vec<_> = sets.iter().map(|(k, v, p, j)| View { key: *k, virtual_pad: *v, pressed: p, just_pressed: j }).collect();
+            c.step(f as u64, &views);
+        }
+    }
+
+    #[test]
+    fn alone_virtual_pad_is_own() {
+        let mut c = Classifier::default();
+        run(&mut c, &[&[(0, true, &[], &[])]]);
+        assert_eq!(c.kind(0), Some(Kind::Own));
+    }
+
+    /// The puck's pad (1) and a GuliKit (2) with its Steam mirror (3): one seat per physical pad.
+    #[test]
+    fn mirror_and_steam_controller_told_apart() {
+        let mut c = Classifier::default();
+        let idle: &[(u8, bool, &[GamepadButton], &[GamepadButton])] = &[(1, true, &[], &[]), (2, false, &[], &[]), (3, true, &[], &[])];
+        run(
+            &mut c,
+            &[
+                idle,
+                // the GuliKit presses Start; its mirror a frame later
+                &[(1, true, &[], &[]), (2, false, &[Start], &[Start]), (3, true, &[], &[])],
+                &[(1, true, &[], &[]), (2, false, &[Start], &[]), (3, true, &[Start], &[Start])],
+                // the Steam Controller presses South alone
+                &[(1, true, &[South], &[South]), (2, false, &[], &[]), (3, true, &[], &[])],
+                idle,
+                idle,
+                idle,
+                idle,
+            ],
+        );
+        assert_eq!(c.kind(3), Some(Kind::Mirror));
+        assert_eq!(c.kind(1), Some(Kind::Own));
+        assert_eq!(c.own().collect::<Vec<_>>(), [1]);
+    }
+
+    /// A mirror whose press lands a frame before the real pad's still is one.
+    #[test]
+    fn mirror_ahead_of_its_pad() {
+        let mut c = Classifier::default();
+        run(&mut c, &[&[(2, false, &[], &[]), (3, true, &[East], &[East])], &[(2, false, &[East], &[East]), (3, true, &[East], &[])]]);
+        assert_eq!(c.kind(3), Some(Kind::Mirror));
+    }
+
+    #[test]
+    fn valve_controller_without_its_own_pad() {
+        let hid = ["0003:28DE:1304.0002".to_string(), "0003:31E3:1402.0008".into()];
+        assert!(valve_unmatched(&hid, &[(0x28de, 0x11ff)]));
+        assert!(!valve_unmatched(&hid[1..], &[]));
+        // a Steam Controller the kernel drives itself has its own pad
+        let wired = ["0003:28DE:1102.0001".to_string()];
+        assert!(!valve_unmatched(&wired, &[(0x28de, 0x1102)]));
+        // a headset or base station isn't a controller
+        assert!(!valve_unmatched(&["0003:28DE:2101.0001".to_string()], &[]));
+    }
+}
