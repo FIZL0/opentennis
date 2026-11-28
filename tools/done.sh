@@ -18,15 +18,8 @@ if [ "$3" = --spec ]; then
   else git add -A && git commit -qm "$1 spec: $2"; fi && rm -f .cleanroom && git log -1 --oneline
   exit
 fi
-tools/audit.sh && tools/patches.py && tools/check.sh || exit 1
-# T9: CI's clippy (ci.yml), warnings are errors, so a task can't land a warning that fails main's CI. It covers the
-# sim's #![deny(clippy::float_arithmetic)] modules too (C2: float math through ps2::F / vu0::Vf)
-out=$(cargo clippy -q --locked --workspace --all-targets --message-format=short -- -D warnings 2>&1) || {
-  grep -E '^(crates|tools|third_party)/.*(error|warning)|^error' <<<"$out" | grep -v 'could not compile' | head -30
-  grep -q float_arithmetic <<<"$out" && echo "plain f32 arithmetic in a converted sim module: use ps2::F / vu0::Vf"
-  echo "CLIPPY FAILED (same as CI's: cargo clippy --workspace --all-targets -- -D warnings)"; exit 1; }
-# B618: the browser build too (web-only breaks and warnings: a cfg'd-out user, a field only the web side names)
-tools/webcheck.sh || exit 1
+# T31a: the tests, CI's clippy and the browser build, the same gate the runner's merges run
+tools/audit.sh && tools/patches.py && tools/gate.sh || exit 1
 export AGENT_RUNNER_NOCOMMIT=1  # the tick goes into the commit below
 if [ $# = 4 ]; then agent-runner plan block "$1" "$4"; else agent-runner plan tick "$1"; fi || exit 1
 # T6: a done task's probes (research/<id>_*.py) move into its journal's scripts/ (the main checkout commits only <paths>)
