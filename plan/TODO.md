@@ -9,7 +9,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Next (user priorities, in order)
 
 - [ ] **C38** Release on idle: set [run] auto_release = { idle = true } in this project's runner.toml, so a release is queued when the run idles with work landed (shape per agent-runner docs/REFERENCE.md, F63). Check: its run log at start shows no unknown-key warning | files: runner.toml
-- [ ] **T31** Slots test only what they touched; the combined merge runs everything: tests, clippy and the browser check (the person agreed, 2026-11-24) (split into T31a, T31b) | files: tools/done.sh, tools/gate.sh, runner.toml, AGENT.md, PLAN.md, tools/runner-prompt.md
 
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
@@ -28,8 +27,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Confirmations
 
 ### Follow-ups
-
-- [ ] **T31b** (follow-up, normal) Slots test only what they touched: in a worktree done.sh keeps audit.sh, patches.py and tests only the crates its diff against main touches (check.sh -p <crate>; none: no tests), in --blocked too; in the main checkout, where no merge gate follows, it still runs tools/gate.sh. AGENT.md, PLAN.md, tools/runner-prompt.md and done.sh's header say so. Check: done.sh on a one-crate change builds no other crate's test binaries; another crate's broken test is caught by the merge gate. | files: tools/done.sh, AGENT.md, PLAN.md, tools/runner-prompt.md | after: T31a
 
 ### Stretch
 
