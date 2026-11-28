@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Wrap a task up in one call (no subagent): tools/done.sh <ID> "<commit message>" [--blocked "<why + what unblocks>" | --spec] [-- <paths>]
-# Runs tools/audit.sh (no retail addresses), tools/patches.py (third_party/ documented), the tests and the sim's float lint; passing: ticks <ID> (moves it to plan/DONE.md, its research/<id>_* probes into its journal) or, with --blocked, marks it [~]; then commits
+# Runs tools/audit.sh (no retail addresses), tools/patches.py (third_party/ documented) and the tests: in a worktree only
+# the crates its diff against main touches (tools/check.sh -p <crate>; none touched: no tests; the runner's merge gate
+# runs everything), in the main checkout, where no merge gate follows, all of tools/gate.sh (tests, clippy, web build).
+# Passing: ticks <ID> (moves it to plan/DONE.md, its research/<id>_* probes into its journal) or, with --blocked, marks it [~]; then commits
 # everything (in a worktree) or only plan/ + <paths> (main checkout, where other sessions' edits sit). Failing: nothing is ticked or committed.
 # --spec (clean-room ports, PLAN.md): the session wrote or questioned the task's SPEC.md; audit, commit as "<ID> spec: …"
 # without ticking, so the task stays open for its next phase (the runner may start it again the same night).
 cd "$(dirname "$(realpath "$0")")/.." || exit 1
 paths=(); for ((i = 1; i <= $#; i++)); do [ "${!i}" = -- ] && { paths=("${@:i+1}"); set -- "${@:1:i-1}"; break; }; done
-[ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --blocked ]; } || { [ $# = 3 ] && [ "$3" = --spec ]; } || { sed -n 2,6p "$0"; exit 2; }
+[ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --blocked ]; } || { [ $# = 3 ] && [ "$3" = --spec ]; } || { sed -n 2,9p "$0"; exit 2; }
 main=; [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] && main=1
 # T11: a worktree's own context/ recordings go into the main checkout's context/ too (new files only), so they
 # outlive the worktree; a failed copy is reported, not fatal
@@ -18,8 +21,17 @@ if [ "$3" = --spec ]; then
   else git add -A && git commit -qm "$1 spec: $2"; fi && rm -f .cleanroom && git log -1 --oneline
   exit
 fi
-# T31a: the tests, CI's clippy and the browser build, the same gate the runner's merges run
-tools/audit.sh && tools/patches.py && tools/gate.sh || exit 1
+# T31a: the main checkout, where no merge gate follows, runs the whole gate (tests, CI's clippy, browser build).
+# T31b: a worktree tests only the crates its diff against main touches (committed, uncommitted and new files under
+# crates/<crate>/); none: no tests. The runner's merge gate (tools/gate.sh) catches the rest.
+if [ "$main" ]; then tools/audit.sh && tools/patches.py && tools/gate.sh || exit 1
+else
+  tools/audit.sh && tools/patches.py || exit 1
+  crates=$( { git diff --name-only "$(git merge-base main HEAD)"; git ls-files --others --exclude-standard; } |
+    sed -n 's#^crates/\([^/]*\)/.*#\1#p' | sort -u | while read -r c; do [ -f "crates/$c/Cargo.toml" ] && echo "$c"; done)
+  if [ -z "$crates" ]; then echo "tests: no crate touched (the merge gate runs them all)"
+  else echo "tests:" $crates; tools/check.sh $(printf -- '-p %s ' $crates) || exit 1; fi
+fi
 export AGENT_RUNNER_NOCOMMIT=1  # the tick goes into the commit below
 if [ $# = 4 ]; then agent-runner plan block "$1" "$4"; else agent-runner plan tick "$1"; fi || exit 1
 # T6: a done task's probes (research/<id>_*.py) move into its journal's scripts/ (the main checkout commits only <paths>)

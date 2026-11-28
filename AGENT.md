@@ -60,9 +60,11 @@ mod's change bumps its `mod.json` `version` (*Mod versions*).
 
 - Every turn re-reads the whole conversation: pipe long output through `tail`/`grep`, read files by line range, never
   dump whole logs or big files.
-- Tests: `tools/check.sh -p <crate> <filter>` for what you touched, not bare `cargo test`; the full suite runs once,
-  in `tools/done.sh`. Tests read the disc only through `hst_data::fixture`, stay under ~10 s, and netplay has its own
-  switch (*Tests in detail*).
+- Tests: `tools/check.sh -p <crate> <filter>` for what you touched, not bare `cargo test`. `tools/done.sh` in a
+  worktree tests only the crates its diff against main touches (none: no tests), `--blocked` too; the runner's merge
+  gate (`tools/gate.sh`) runs everything. In the main checkout, with no merge gate after it, done.sh runs the gate.
+  Tests read the disc only through `hst_data::fixture`, stay under ~10 s, and netplay has its own switch (*Tests in
+  detail*).
 - Background commands re-invoke you when they exit: never poll or `sleep; cat` (*Waiting on things*).
 - Wrap-up is one call, no subagent: `tools/done.sh <ID> "<msg>"` or `… --blocked "<why>"`.
 

@@ -9,7 +9,8 @@ other sessions change them.
 
 "continue" = take the first open task (`agent-runner plan next`), read `agent-runner plan brief <ID>` (its line, plan file,
 journal and files in one go; the runners paste it into your prompt already), carry it out completely, write the journal
-entry, then `tools/done.sh <ID> "<commit message>"` (tests → tick → commit in one call), stop and report. One task per
+entry, then `tools/done.sh <ID> "<commit message>"` (tests of the crates you touched, or the whole `tools/gate.sh` in the main
+checkout → tick → commit in one call; the merge gate tests the rest), stop and report. One task per
 iteration; don't merge or skip ahead. Too big → split it into sub-tasks (new `plan/tasks/<ID>.md` files + lines in `plan/TODO.md`) first.
 
 - **Match the original exactly** — no approximations or placeholders. Find it in the decompile (`context/decomp/`,
