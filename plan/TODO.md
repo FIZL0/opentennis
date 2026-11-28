@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B786** (follow-up, high) Steam Controller (2026 model, puck 28de:1304) never works: outside Steam Input, seats::readable skips every Valve virtual pad 28de:11ff, but that pad is the Steam Controller's only gamepad (no kernel driver; puck exposes only kbd/mouse nodes). Keep skipping virtual pads that mirror a real pad (GuliKit etc.), but accept them when a Valve physical controller (28de:1304/1102/1142…) is connected and unmatched; also confirm the launched-from-Steam (SDL_GAMECONTROLLER_IGNORE_DEVICES) path reads it. Check: unit test on the pick logic; live check with the puck + GuliKits plugged in, one seat per physical pad. | files: crates/hst-base/src/seats.rs
 - [ ] **C38** Release on idle: set [run] auto_release = { idle = true } in this project's runner.toml, so a release is queued when the run idles with work landed (shape per agent-runner docs/REFERENCE.md, F63). Check: its run log at start shows no unknown-key warning | files: runner.toml
 - [ ] **T31** Slots test only what they touched; the combined merge runs everything: tests, clippy and the browser check (the person agreed, 2026-11-24) (split into T31a, T31b) | files: tools/done.sh, tools/gate.sh, runner.toml, AGENT.md, PLAN.md, tools/runner-prompt.md
 
