@@ -16,6 +16,8 @@
 - Crate detection: a scratch edit in hst-data plus a new file in hst-sim listed exactly `hst-data`, `hst-sim`.
 - `cargo test -p hst-gltf --no-run` built one test executable (hst-gltf's own unittests): no other crate's test
   binaries.
+- Several `-p` flags pass through `tools/check.sh` unchanged: `tools/check.sh -p hst-gltf -p hst-data` → 47 tests
+  passed.
 
 ## Not verified / not 1:1
 
@@ -23,4 +25,6 @@
   unchanged by this task.
 - Changes only to the root `Cargo.toml`, `Cargo.lock` or `third_party/` run no tests in done.sh (no `crates/` dir
   touched); the merge gate covers them.
+- The sim's float lint (clippy's `float_arithmetic`) now runs only in the merge gate's clippy step, not in a
+  worktree's done.sh, as the task asks (done.sh keeps audit, patches and the touched crates' tests).
 - No game behaviour involved.
