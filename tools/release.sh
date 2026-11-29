@@ -87,7 +87,7 @@ for d in dist/linux dist/linux-aarch64/OpenTennis; do
 done
 # B788: the desktops read controllers through SDL3, built into each binary (sdl3-sys, statically): none may ship without it
 for b in dist/linux/opentennis dist/linux-aarch64/OpenTennis/opentennis dist/windows/opentennis.exe target/aarch64-apple-darwin/release/hst; do
-    grep -qa SDL_GAMECONTROLLER_IGNORE_DEVICES "$b" || { echo "$b has no SDL3 built in (its controllers would not work)" >&2; exit 1; }
+    grep -qa SDL_JOYSTICK_HIDAPI_STEAM "$b" || { echo "$b has no SDL3 built in (its controllers would not work)" >&2; exit 1; }
 done
 out=dist/release
 rm -rf "$out" && mkdir -p "$out"

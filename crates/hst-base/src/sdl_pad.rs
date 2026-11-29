@@ -88,7 +88,8 @@ struct Pad {
     kind: [u8; 16],
     buzzes: Vec<Buzz>,
     /// The motors' last setting sent to SDL.
-    playing: (u16, u16),
+    /// What SDL was last told to play, and when its timer for it runs out.
+    playing: (u16, u16, Instant),
 }
 
 /// SDL's state: the open pads by SDL instance id, and the entities of pads that went away (with their kind), which a
@@ -249,7 +250,7 @@ fn apply(events: Vec<Event>, open: impl Fn(u32) -> Opened, commands: &mut Comman
                 info!("pads: connected {name:?} {vendor:04x}:{product:04x} as {entity}");
                 let connection = GamepadConnection::Connected { name, vendor_id: Some(vendor).filter(|&v| v != 0), product_id: Some(product).filter(|&p| p != 0) };
                 out.connection(GamepadConnectionEvent::new(entity, connection));
-                state.pads.insert(id, Pad { entity, handle, kind, buzzes: Vec::new(), playing: (0, 0) });
+                state.pads.insert(id, Pad { entity, handle, kind, buzzes: Vec::new(), playing: (0, 0, Instant::now()) });
             }
             Event::Removed { id } => {
                 let Some(pad) = state.pads.remove(&id) else { continue };
@@ -288,8 +289,9 @@ fn rumble(mut requests: MessageReader<GamepadRumbleRequest>, mut state: NonSendM
     for pad in state.pads.values_mut() {
         pad.buzzes.retain(|b| b.until > now);
         let (strong, weak, left) = mix(&pad.buzzes, now);
-        if (strong, weak) != pad.playing {
-            pad.playing = (strong, weak);
+        // resent when the mix changes or a new request runs past SDL's timer (it stops the motors when that runs out)
+        if (strong, weak) != (pad.playing.0, pad.playing.1) || now + left > pad.playing.2 {
+            pad.playing = (strong, weak, now + left);
             // SAFETY: an open pad's handle
             unsafe { sdl::SDL_RumbleGamepad(pad.handle, strong, weak, left.as_millis().min(u32::MAX as u128) as u32) };
         }
