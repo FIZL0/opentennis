@@ -4,7 +4,8 @@
 # firmware still in use). tools/build.sh linux-aarch64 and pages.yml run it; not meant to be run by hand.
 #   setup  (as root, once per container) the cross compiler and the arm64 libraries the game links (ALSA, udev)
 #   build  (from the checkout) builds into $CARGO_TARGET_DIR (target/linux-aarch64), then dist/linux-aarch64/OpenTennis/:
-#          opentennis, OpenTennis.sh (the Ports menu launcher: the folder goes in roms/ports/), opentennis.png/.desktop
+#          opentennis, OpenTennis.sh (the Ports menu launcher: the folder goes in roms/ports/), sdl-buttons.awk (its
+#          muOS pad mapping fix, B790), opentennis.png/.desktop
 set -e
 t=aarch64-unknown-linux-gnu
 glibc=2.31
@@ -15,7 +16,7 @@ setup)
     dpkg --add-architecture arm64
     apt-get update -q
     DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ca-certificates curl git gcc libc6-dev \
-        gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config cmake libasound2-dev:arm64 libudev-dev:arm64
+        gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config cmake make libasound2-dev:arm64 libudev-dev:arm64
     ;;
 build)
     rustup target add $t
@@ -28,7 +29,7 @@ build)
     out=dist/linux-aarch64/OpenTennis
     rm -rf dist/linux-aarch64 && mkdir -p $out  # the tarball is the whole folder: nothing stale in it
     aarch64-linux-gnu-strip -o $out/opentennis "${CARGO_TARGET_DIR:-target}/$t/release/hst"
-    cp crates/hst/linux/OpenTennis.sh $out/
+    cp crates/hst/linux/OpenTennis.sh crates/hst/linux/sdl-buttons.awk $out/
     cp crates/hst/icon/hst.png $out/opentennis.png
     printf '[Desktop Entry]\nType=Application\nName=OpenTennis\nExec=opentennis\nIcon=opentennis\nStartupWMClass=opentennis\nCategories=Game;\n' > $out/opentennis.desktop
     need=$(aarch64-linux-gnu-objdump -T $out/opentennis | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)

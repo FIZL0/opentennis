@@ -26,6 +26,7 @@ cp $src/README.md $src/gameinfo.xml "$out/"
 cp docs/screenshots/portmaster.png "$out/screenshot.png"
 install -m 755 $src/OpenTennis.sh "$out/OpenTennis.sh"
 install -m 755 "$bin" "$out/opentennis/opentennis.aarch64"
+cp crates/hst/linux/sdl-buttons.awk "$out/opentennis/"  # B790: the launcher renumbers muOS's pad mapping with it
 # no bundled .so: libs.aarch64 stays empty (the launcher puts it on LD_LIBRARY_PATH, as the template does)
 cp LICENSE "$out/opentennis/licenses/"
 cp crates/hst/assets/fonts/OFL.txt "$out/opentennis/licenses/OFL-MPLUSRounded1c.txt"
