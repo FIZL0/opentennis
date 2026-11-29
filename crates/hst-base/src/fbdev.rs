@@ -4,7 +4,7 @@
 //! window the Mali fbdev EGL takes (`{ width, height }` as two 16-bit numbers, the driver's own `fbdev_window`), handed
 //! to wgpu's GL backend as an OpenHarmony handle, the one raw-window-handle kind whose pointer wgpu's EGL path passes
 //! to `eglCreateWindowSurface` unchanged on any Linux. The display is EGL's default one (the blob's fbdev display).
-//! The runner is a plain loop: no window events, the pads come from gilrs as usual (`OpenTennis.sh` points it past
+//! The runner is a plain loop: no window events, the pads come from SDL as usual (B788, `sdl_pad`) (`OpenTennis.sh` points it past
 //! udev where there's none, and PortMaster's `SDL_GAMECONTROLLERCONFIG` maps the built-in controls).
 
 use std::ptr::NonNull;

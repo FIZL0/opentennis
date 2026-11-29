@@ -489,8 +489,11 @@ fn start(argv: Vec<String>) {
     let plugins = plugins.set(bevy::log::LogPlugin { fmt_layer: logfile::layer, ..default() });
     // P62: a `--shot`/`HST_MENU` run reads no pad (not even gilrs') and no real key, only `HST_KEYS`
     let quiet = args.shot.is_some() || std::env::var_os("HST_MENU").is_some();
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[cfg(target_arch = "wasm32")]
     let plugins = if quiet { plugins.disable::<bevy::gilrs::GilrsPlugin>() } else { plugins };
+    // B788: the desktops read pads through SDL (`sdl_pad`, added below), not gilrs
+    #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+    let plugins = plugins.disable::<bevy::gilrs::GilrsPlugin>();
     // M155: no display server (muOS, Knulli): the framebuffer's EGL instead of a winit window
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     let fbdev = fbdev::wanted();
@@ -506,8 +509,13 @@ fn start(argv: Vec<String>) {
     if quiet {
         seats::ignore_input(&mut app);
     }
-    // B786: which of Steam's virtual pads are read (the Steam Controller's), and what Steam passed, in the log
-    app.add_plugins(seats::steam_pads);
+    // B788: the desktops' controllers through SDL; a `--shot`/`HST_MENU` run starts no pad input at all
+    #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+    if !quiet {
+        app.add_plugins(hst_base::sdl_pad::plugin);
+    }
+    // B787: the window moved to X11 for Steam, in the log
+    app.add_plugins(seats::steam_window);
     app.add_systems(Last, update::recheck);
     // Bevy 0.19 despawns a monitor's windows with it (`HasWindows` is linked_spawn): a monitor switching modes drops
     // out for a moment and took the window, and the game, with it. Nothing reads the link, so no monitor keeps one

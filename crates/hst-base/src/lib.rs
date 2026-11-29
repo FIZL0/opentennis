@@ -4,6 +4,8 @@
 
 #[cfg(any(target_os = "android", test))]
 pub mod android_pad;
+#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
+pub mod sdl_pad;
 pub mod asset_use;
 pub mod audio;
 pub mod character;

@@ -15,7 +15,7 @@ setup)
     dpkg --add-architecture arm64
     apt-get update -q
     DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ca-certificates curl git gcc libc6-dev \
-        gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config libasound2-dev:arm64 libudev-dev:arm64
+        gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config cmake libasound2-dev:arm64 libudev-dev:arm64
     ;;
 build)
     rustup target add $t

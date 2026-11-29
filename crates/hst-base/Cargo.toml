@@ -35,6 +35,11 @@ miniz_oxide = "0.8"
 # the mod store's download check (M17, `modstore.rs`; already built for iroh)
 sha2 = "0.11"
 
+# B788: desktop controllers through SDL3's gamepad API (`sdl_pad.rs`), built from source and linked in statically, so no
+# player build needs an SDL library beside it (mobile and the browser keep their own pad input)
+[target.'cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))'.dependencies]
+sdl3-sys = { version = "0.7", features = ["build-from-source-static", "no-sdl-audio", "no-sdl-video", "no-sdl-gpu", "no-sdl-render", "no-sdl-camera", "no-sdl-dialog", "no-sdl-tray", "sdl-unix-console-build"] }
+
 # copy/paste of join codes through the OS clipboard (arboard: none on iOS/Android, where it stays in-app)
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 bevy = { version = "0.20.1", features = ["system_clipboard"] }

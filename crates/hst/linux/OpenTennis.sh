@@ -33,8 +33,8 @@ exec >OpenTennis.log 2>&1
 # Mali GPUs: wgpu's GL ES (WGPU_BACKEND=vulkan tries PanVK, where the device has it). With no Wayland or X server
 # (muOS, Knulli on the Mali blob) the game draws to the framebuffer itself.
 export WGPU_BACKEND="${WGPU_BACKEND:-gl}"
-# no udev daemon (muOS): gilrs finds the pads in /dev/input itself; the mapping above names their buttons
-[ -e /run/udev/control ] || [ -d /run/udev/data ] || export GILRS_DISABLE_UDEV=1
+# no udev daemon (muOS): SDL (B788; gilrs before it) finds the pads in /dev/input itself; the mapping above names their buttons
+[ -e /run/udev/control ] || [ -d /run/udev/data ] || export GILRS_DISABLE_UDEV=1 SDL_JOYSTICK_DISABLE_UDEV=1
 # no file dialog on these systems: with no disc imported yet, the first ISO in this folder or in the PS2 roms folder
 # (the game checks it is Hot Shots Tennis (USA), SCUS-97610, and keeps its own copy, so the ISO can go afterwards)
 if [ $# -eq 0 ] && [ ! -f "$XDG_DATA_HOME/hst/disc.pack" ]; then

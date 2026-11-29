@@ -74,7 +74,9 @@ linux_aarch64() {
         exit 1
     fi
     local img=hst-linux-aarch64
-    if ! docker image inspect $img >/dev/null 2>&1; then
+    # B788: SDL3 (the controllers) builds with cmake; an image set up before it has none and is set up again
+    if ! docker image inspect $img >/dev/null 2>&1 || ! docker run --rm $img sh -c 'command -v cmake' >/dev/null 2>&1; then
+        docker image rm $img >/dev/null 2>&1 || true
         docker rm -f $img-setup >/dev/null 2>&1 || true
         docker run -i --platform linux/amd64 --name $img-setup debian:bullseye sh -s setup < tools/linux-aarch64.sh
         docker commit $img-setup $img >/dev/null && docker rm $img-setup >/dev/null

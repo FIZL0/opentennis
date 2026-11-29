@@ -85,6 +85,10 @@ HST_COMMIT=$HST_COMMIT HST_VERSION=$tag tools/build.sh all  # B374: update.rs co
 for d in dist/linux dist/linux-aarch64/OpenTennis; do
     [ -f $d/vulkan/lvp_icd.json ] && [ -f $d/vulkan/libvulkan_lvp.so ] || { echo "$d has no vulkan/ software renderer (tools/lavapipe.sh)" >&2; exit 1; }
 done
+# B788: the desktops read controllers through SDL3, built into each binary (sdl3-sys, statically): none may ship without it
+for b in dist/linux/opentennis dist/linux-aarch64/OpenTennis/opentennis dist/windows/opentennis.exe target/aarch64-apple-darwin/release/hst; do
+    grep -qa SDL_GAMECONTROLLER_IGNORE_DEVICES "$b" || { echo "$b has no SDL3 built in (its controllers would not work)" >&2; exit 1; }
+done
 out=dist/release
 rm -rf "$out" && mkdir -p "$out"
 tar -czf "$out/opentennis-linux-x86_64.tar.gz" -C dist/linux .
