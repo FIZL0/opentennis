@@ -24,8 +24,11 @@ function keycodes(words, codes,   w, n, j, len, p, d, b, m) {
         len = length(w[j])
         for (p = 0; p < len; p++) {
             d = index("0123456789abcdef", tolower(substr(w[j], len - p, 1))) - 1
-            for (b = 0; b < 4; b++)
-                if (int(d / 2 ^ b) % 2) codes[m++] = (n - j) * 64 + p * 4 + b
+            # bit by bit, halving: muOS's busybox awk has no math support (no ^)
+            for (b = 0; b < 4; b++) {
+                if (d % 2) codes[m++] = (n - j) * 64 + p * 4 + b
+                d = int(d / 2)
+            }
         }
     }
     return m

@@ -21,15 +21,24 @@
   - After `sdl-buttons.awk`, the presses South, East, North and Start were read as South, East, North and Start.
 - The aarch64 binary runs under qemu (debian:bullseye arm64 container). It stops at "No disc image picked" before SDL starts, so pads were not read by the ARM binary itself.
 
+## Device check (2026-11-29)
+
+- The handheld (RG34XX-SP, muOS 2606.0 ANDROMEDA) was back on Wi-Fi at a new address (DHCP). It was found by scanning the LAN for SSH (dropbear 2026.94).
+- Its real modern.txt line for muOS-Keys (GUID 060000006d750000040700006f730000, bus 0006, 756d:0704) does list volumedown:b0, volumeup:b1, a:b3, b:b2. M155b's key-code-order finding holds. The pad's keys: 114, 115 and 13 buttons from 304 to 318.
+- sdl-buttons.awk failed on the device. Its busybox awk (1.36.1) has no math support, so `2 ^ b` stopped it ("Math support is not compiled in"). Fixed: the key bitmap is now read bit by bit by halving. On the device it turns the line into a:b1, b:b0, x:b3, y:b2, shoulders b4/b5, triggers b6/b7, back b8, start b9, guide b10, sticks b11/b12.
+- Rebuilt with `tools/build.sh linux-aarch64` (exit 0). `release.sh`'s SDL3 check passes on the tarball binary and on the zip's opentennis.aarch64 (SDL_JOYSTICK_HIDAPI_STEAM present). NEEDED is now only libm, libdl, libasound, libgcc_s, libpthread, libc.
+- Installed the PortMaster zip and launched OpenTennis.sh over SSH. The disc imported. The game logged "pads: SDL 3.4.20 gamepads" and "connected "muOS-Keys" 756d:0704". The game's SDL_GAMECONTROLLERCONFIG was the renumbered line above.
+- Injected A presses (BTN_EAST) into the muOS-Keys evdev node. The game went from the main menu on to character select (it baked a character preview), so A confirms.
+- The person then tested the build on the handheld and said it works.
+- Everything was then removed from the handheld at the person's request: the port folder (disc image, disc.pack, saves), the Ports launcher, muOS's content entry for it, perf's cached copy of an old build in /root/.debug, and the test files in /tmp.
+
 ## Not verified / not 1:1
 
-- Pads on a real muOS or PortMaster handheld. The RG34XX SP (muOS, used in M155b) was offline ("no route to host"). It needs the handheld on the network. Then install the zip and write evdev events to its muOS-Keys node as M155b did, or press the buttons.
-- That muOS's real mapping lines (modern.txt for muOS-Keys) count the volume keys in key-code order. This comes from M155b's finding (journal 2026-10-28-m155b-mali-g31, pads item). It was not re-read on the device.
-- The ARM binary reading pads at all (see the qemu note above).
+- Reading /dev/fb0 over SSH gave only black (RGB 0) while the game ran, so there are no screenshots of the device. The person checked the screen.
+- Each button one by one (B back, X, Y, shoulders, triggers, Start, Select) was not checked by injected presses. A was, and the person's own test covered the rest.
 - Analog sticks under muOS-Keys (as in M155b).
-- Non-muOS handhelds (ROCKNIX, Knulli). Their mappings come from stock SDL numbering, so no renumbering is done. Not tried on a device.
+- Non-muOS handhelds (ROCKNIX, Knulli): their mappings use stock SDL numbering, so nothing is renumbered. Not tried on a device.
 
 ## Next
 
-- Block for a person to put the handheld on the network.
-- Then the device check.
+none
