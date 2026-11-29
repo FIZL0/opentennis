@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **T32** tools/release.sh: simplify the 'New in X' notes before publishing. RELEASE_NOTES.md piles up one line per change, so lines overlap (e.g. three separate controller/Steam lines that say one thing). Before writing the release body, pass the notes (or the git-log fallback) through 'claude -p' with a short prompt: merge lines about the same thing, drop internal/duplicate ones, keep plain player English, one '- ' bullet each, never name mods/store/task IDs; output only bullets. Write the result to $out/notes-simple.md, show it, and use it in the body (and NOTES= for ios-source.sh). If claude fails or returns no '- ' lines, fall back to the raw notes with a warning; HST_RELEASE_RAW_NOTES=1 skips the step. Check: run the simplify step alone on the current RELEASE_NOTES.md (the 3 controller lines should come out as 1-2) and on an empty/garbage reply (falls back). | files: tools/release.sh
 - [ ] **V4** Release: bump the version where the project keeps it, per its versioning rules (agent-runner's: docs/SETUP.md#versions), move CHANGELOG.md's Unreleased entries under the new version heading, commit to main so the release workflow tags and publishes it. Check: the release workflow passed (gh run list) and gh release view shows the new tag | ahead: none | after: all
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
