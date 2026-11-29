@@ -91,6 +91,15 @@ for b in dist/linux/opentennis dist/linux-aarch64/OpenTennis/opentennis dist/win
 done
 out=dist/release
 rm -rf "$out" && mkdir -p "$out"
+# the "New in" list, simplified by Claude: one line per change piles up overlap; HST_RELEASE_RAW_NOTES=1 keeps it as written
+new=$out/new.md
+if [ -n "$notes" ]; then sed '/^<!--/d' "$notes"; else git log --format='- %s' "$last..HEAD" --no-merges; fi > "$out/new-raw.md"
+cp "$out/new-raw.md" "$new"
+if [ -z "${HST_RELEASE_RAW_NOTES:-}" ]; then
+    claude -p "These are release notes for a game, one '- ' line per change. Rewrite them for players: merge lines about the same thing into one, drop duplicates and anything internal (tests, tooling, refactors), keep plain English with no jargon, task IDs, crate names, or names of character mods or the mod store (product names like Steam, Windows or a controller stay). Keep every change a player would notice. Output only the '- ' lines, nothing else." < "$out/new-raw.md" 2>/dev/null | grep '^- ' > "$out/new-claude.md" || true
+    if [ -s "$out/new-claude.md" ]; then cp "$out/new-claude.md" "$new"; else echo "warning: couldn't simplify the release notes; using them as written" >&2; fi
+fi
+echo "New in $version:"; cat "$new"
 tar -czf "$out/opentennis-linux-x86_64.tar.gz" -C dist/linux .
 tar -czf "$out/opentennis-linux-aarch64.tar.gz" -C dist/linux-aarch64 OpenTennis
 (cd dist/windows && zip -q "../release/opentennis-windows-x86_64.zip" opentennis.exe)
@@ -114,7 +123,7 @@ env -u HST_SITE HST_COMMIT=$HST_COMMIT tools/web.sh
 tar -czf "$out/web.tar.gz" -C web .
 (cd "$out" && sha256sum opentennis-* opentennis.zip > SHA256SUMS)
 # M140: the AltStore / SideStore / Feather source, at a URL that always serves the latest release's copy (the FIZL0 apps page, https://fizl0.github.io/apps/)
-NOTES=$notes tools/ios-source.sh "$version" "$out/opentennis-ios.ipa" >/dev/null
+NOTES=$new tools/ios-source.sh "$version" "$out/opentennis-ios.ipa" >/dev/null
 printf %s "$pw" | minisign -S -s "$key" -m "$out/SHA256SUMS" -x "$out/SHA256SUMS.sig" -t "OpenTennis $tag"
 # the game checks against the key built into it (update.rs): refuse a release it would turn down
 minisign -V -P "$(sed -n 's/^pub const PUBLIC_KEY: &str = "\(.*\)";/\1/p' crates/hst/src/update.rs)" -m "$out/SHA256SUMS" -x "$out/SHA256SUMS.sig" -q \
@@ -146,7 +155,7 @@ body=$out/notes.md
     echo
     echo "## New in $version"
     echo
-    if [ -n "$notes" ]; then sed '/^<!--/d' "$notes"; else git log --format='- %s' "$last..HEAD" --no-merges; fi
+    cat "$new"
     echo
     echo "## Verify the download"
     echo
