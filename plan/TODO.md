@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B787** (follow-up, high) Steam Controller (2026, puck 28de:1304) does nothing when OpenTennis is launched from Steam (non-Steam shortcut), even with Steam Input enabled + a Gamepad layout. Live 2026-11-28 with the B786 build: the game opens Steam's virtual pad 28de:11ff (event31, logged 'controller of its own'), the puck's hidraw streams ~265 reports/s, but over 60 s of presses no evdev node got any key/abs event; SDL_GAMECONTROLLER_IGNORE_DEVICES lists 28de:1304 but not 11ff. Find why Steam feeds the virtual pad nothing: per-shortcut Steam Input/layout config (userdata/*/config, controller configs), whether Steam expects the game to open the pad via SDL/hidapi rather than evdev, window focus, the 2026 controller's own Steam support. Fix on our side if the game is at fault, else write the Steam setting needed into the docs/add-to-steam.sh. Check: launched from Steam, Steam Controller presses move the menus; journal the evdev/hidraw counts before and after. | files: crates/hst-base/src/seats.rs, crates/hst-base/src/seats/steam_pads.rs | after: B786
 - [ ] **C38** Release on idle: set [run] auto_release = { idle = true } in this project's runner.toml, so a release is queued when the run idles with work landed (shape per agent-runner docs/REFERENCE.md, F63). Check: its run log at start shows no unknown-key warning | files: runner.toml
 
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
