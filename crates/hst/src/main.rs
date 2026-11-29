@@ -491,9 +491,7 @@ fn start(argv: Vec<String>) {
     let quiet = args.shot.is_some() || std::env::var_os("HST_MENU").is_some();
     #[cfg(target_arch = "wasm32")]
     let plugins = if quiet { plugins.disable::<bevy::gilrs::GilrsPlugin>() } else { plugins };
-    // B788: the desktops read pads through SDL (`sdl_pad`, added below), not gilrs
-    #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-    let plugins = plugins.disable::<bevy::gilrs::GilrsPlugin>();
+    // B788/B791: the desktops read pads through SDL (`sdl_pad`, added below); gilrs isn't built for them
     // M155: no display server (muOS, Knulli): the framebuffer's EGL instead of a winit window
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     let fbdev = fbdev::wanted();
