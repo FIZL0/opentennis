@@ -8,11 +8,6 @@ lookup = ["PLAN.md", "plan/CODEMAP.md", "plan/GUIDE.md"]
 [run]
 auto_upgrade = true  # upgrade agent-runner by itself when a newer release is out, between merges
 auto_release = { idle = true } # queue a release when the run idles with work landed
-# Claude Code (Opus) runs every session. For other providers (Codex, Copilot, ...) the runner can use Pi
-# instead: `AGENT_RUNNER_BACKEND=pi agent-runner run once`, or `backend = "pi"` here. Pi slots keep the repo's
-# PreToolUse guards (.claude/settings.json) but not the inbox hook. Pi on an Anthropic model bills extra usage.
-backend = "claude"
-model = "opus"
 test = "tools/gate.sh" # tests, clippy, web build (T31a); retest re-runs only the failed tests
 slots = 4
 slot_max_gb = 150 # trimmed stalest-first to half this; slots run 16-60 GB with warm builds
@@ -41,3 +36,6 @@ retest = "tools/check.sh -- --exact {names}"
 build = "cargo test -q --workspace --no-run --message-format=short -j $(( $(nproc) / 4 ))"
 not_attempt = '^{id} spec:' # a clean-room spec phase; the port phase starts once it merges
 suspect = 'BLOCKED:.*(pcsx2|pine|capture|record|screenshot|save state|unattended)'
+
+[models]
+code = "opus"
