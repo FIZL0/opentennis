@@ -14,8 +14,34 @@ export CC_aarch64_apple_darwin=clang CXX_aarch64_apple_darwin=clang++
 export CFLAGS_aarch64_apple_darwin="-target arm64-apple-macos$min -isysroot $sdk"
 export CXXFLAGS_aarch64_apple_darwin=$CFLAGS_aarch64_apple_darwin
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=clang
-# B788: SDL3's cmake build (sdl3-sys) links its test programs with the same ld64.lld (there is no Apple ld here)
-export LDFLAGS="-fuse-ld=lld --ld-path=$lld"
+# B788: SDL3's cmake build (sdl3-sys): a static library, so cmake's checks compile without linking (there is no Apple
+# ld here), LLVM's archiver indexes the Mach-O objects, and libraries come from the SDK, never the host
+tc=${CARGO_TARGET_DIR:-target}/macos-cmake.cmake
+mkdir -p "$(dirname "$tc")"
+cc=$(command -v clang) ar=$(command -v llvm-ar) ranlib=$(command -v llvm-ranlib)
+cat > "$tc" <<EOF
+set(CMAKE_SYSTEM_NAME Darwin)
+set(CMAKE_SYSTEM_PROCESSOR arm64)
+set(CMAKE_OSX_ARCHITECTURES arm64)
+set(CMAKE_OSX_SYSROOT $sdk)
+set(CMAKE_OSX_DEPLOYMENT_TARGET $min)
+set(CMAKE_C_COMPILER $cc)
+set(CMAKE_CXX_COMPILER $cc++)
+set(CMAKE_OBJC_COMPILER $cc)
+set(CMAKE_C_COMPILER_TARGET arm64-apple-macos$min)
+set(CMAKE_OBJC_COMPILER_TARGET arm64-apple-macos$min)
+set(CMAKE_AR $ar)
+set(CMAKE_RANLIB $ranlib)
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(CMAKE_FIND_ROOT_PATH $sdk)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+EOF
+export CMAKE_TOOLCHAIN_FILE_aarch64_apple_darwin=$(realpath "$tc")
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-C link-arg=-target -C link-arg=arm64-apple-macos$min -C link-arg=-isysroot -C link-arg=$sdk -C link-arg=-fuse-ld=lld -C link-arg=--ld-path=$lld"
 [ $# -gt 0 ] || set -- build --release -p hst
 exec cargo "$1" --target $t "${@:2}"
