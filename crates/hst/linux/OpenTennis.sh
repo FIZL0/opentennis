@@ -12,10 +12,8 @@ for controlfolder in /opt/system/Tools/PortMaster /opt/tools/PortMaster "$XDG_DA
         # shellcheck disable=SC1090
         [ -f "$controlfolder/mod_${CFW_NAME}.txt" ] && . "$controlfolder/mod_${CFW_NAME}.txt"
         type get_controls >/dev/null 2>&1 && get_controls
-        # less the volume keys muOS lists: gilrs knows no such buttons and rejected the whole mapping
+        # less the volume keys muOS lists (no gamepad button; gilrs, before SDL, rejected the whole mapping over them)
         [ -n "$sdl_controllerconfig" ] && export SDL_GAMECONTROLLERCONFIG="$(printf '%s' "$sdl_controllerconfig" | sed -E 's/(volumedown|volumeup):[^,]*,//g')"
-        # muOS numbers its pad's buttons in key-code order (the volume keys first); so does the game's pad reader there
-        [ "$CFW_NAME" = "muOS" ] && export GILRS_SDL_ASCENDING=1
         break
     fi
 done
@@ -30,6 +28,12 @@ cd "${game:-$here}" || exit 1
 # a Ports start has no terminal: what went wrong is in OpenTennis.log beside the game
 exec >OpenTennis.log 2>&1
 [ -n "$game" ] || { echo "opentennis not found beside $here or in ports/OpenTennis"; exit 1; }
+# muOS numbers its pad's buttons in key-code order (the volume keys first), the game's SDL the volume keys last: the
+# mapping's buttons renumbered for the game's SDL (B790)
+if [ "$CFW_NAME" = "muOS" ] && [ -n "$SDL_GAMECONTROLLERCONFIG" ] && [ -f sdl-buttons.awk ]; then
+    export SDL_GAMECONTROLLERCONFIG="$(printf '%s\n' "$SDL_GAMECONTROLLERCONFIG" | awk -f sdl-buttons.awk)"
+    echo "pad mapping for the game's SDL: $SDL_GAMECONTROLLERCONFIG"
+fi
 # Mali GPUs: wgpu's GL ES (WGPU_BACKEND=vulkan tries PanVK, where the device has it). With no Wayland or X server
 # (muOS, Knulli on the Mali blob) the game draws to the framebuffer itself.
 export WGPU_BACKEND="${WGPU_BACKEND:-gl}"
