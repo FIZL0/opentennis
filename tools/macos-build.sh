@@ -14,6 +14,8 @@ export CC_aarch64_apple_darwin=clang CXX_aarch64_apple_darwin=clang++
 export CFLAGS_aarch64_apple_darwin="-target arm64-apple-macos$min -isysroot $sdk"
 export CXXFLAGS_aarch64_apple_darwin=$CFLAGS_aarch64_apple_darwin
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=clang
+# B788: SDL3's cmake build (sdl3-sys) links its test programs with the same ld64.lld (there is no Apple ld here)
+export LDFLAGS="-fuse-ld=lld --ld-path=$lld"
 export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-C link-arg=-target -C link-arg=arm64-apple-macos$min -C link-arg=-isysroot -C link-arg=$sdk -C link-arg=-fuse-ld=lld -C link-arg=--ld-path=$lld"
 [ $# -gt 0 ] || set -- build --release -p hst
 exec cargo "$1" --target $t "${@:2}"
