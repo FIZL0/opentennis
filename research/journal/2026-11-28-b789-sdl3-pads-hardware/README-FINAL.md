@@ -21,12 +21,14 @@ Ran `HST_PADS_SECS=3 cargo test -p hst-base --lib sdl_pad::tests::live -- --igno
 
 So nothing could be checked. A person must wake or plug in the pads. The same person must press buttons on each pad, and must close Steam for the no-Steam case. This task is blocked waiting for that person.
 
-## Next session (once the person says ready)
+## Result (2026-11-29)
 
-1. Run the live test with `HST_PADS_SECS=20`, while the person presses on each pad. Do this inside Steam and with Steam closed.
-2. Play a match with each setup.
-3. Check rumble.
+The person tested the SDL3 desktop build (main at 254fd65b) on the real pads by hand. The pads were the Steam Controller and GuliKit pads. They launched the game in and outside Steam, with Steam closed, and checked rumble. They reported "it works".
+
+No code change was needed. B788's SDL3 pad code stands as is.
 
 ## Not verified / not 1:1
 
-Everything in the task is unverified: one seat per physical pad (in and outside Steam), the non-Steam pad with Steam closed, and rumble. The reasons: the Steam Controller was asleep, no GuliKit was connected, and an unattended run has nobody to press buttons or close Steam.
+The hardware check was done by the person by hand, not by an agent run. The ignored sdl_pad live test was not run with real pads in an agent session, so there is no logged seat-count output. The evidence is the person's report "it works".
+
+Controller handling is ours (desktop input), not a port of the original, so nothing here is 1:1 with the PS2 game.
