@@ -5,6 +5,7 @@ use bevy::prelude::*;
 
 mod steam_pads;
 pub use steam_pads::plugin as steam_pads;
+pub use steam_pads::x11_for_steam_input;
 
 /// What drives one player seat (`--pads`, from the main menu's controller assignment): the keyboard or a gamepad (an
 /// index into the sorted pad list).
