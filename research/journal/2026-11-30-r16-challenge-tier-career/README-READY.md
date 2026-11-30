@@ -13,9 +13,9 @@ PINE (state 5, rows 0..55) and are listed in the spec as the check values.
 
 - The meaning of the `hand` 0/1 choice in a career entry key (two cells per character on the Challenge pick screen,
   chosen with left/right): only its value matters to the stored data, read from code, not observed.
-- Whether the score sums are fed at every point or only at game-ending points (two feeding places in the original,
-  one in the game-won path): read from code, not checked against a recorded match; the port checks the end-of-match
-  percentage against the original.
+- Score sums fed only at game-ending points (answered from code, spec section "Answers"): not checked against a recorded
+  match; the port checks the end-of-match percentage against the original. Deuce-game counts at the feed are read from
+  code only.
 - The "new record" and "tier up" message order on the result screen beyond what the spec says: read from code only.
 - No Challenge match was played in the original for this task (no save with a rank-6 match ready): the career
   update and tier 16 rule are read from code, not observed.
