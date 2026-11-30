@@ -20,6 +20,7 @@
 // hst-play (P61: the match, `mode`, `preload`), re-exported so `crate::audio`, `crate::play::…` resolve here
 pub use hst_play::*;
 
+mod challenge_career;
 mod loading;
 mod mash;
 mod sandbox;
