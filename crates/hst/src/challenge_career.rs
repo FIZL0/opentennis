@@ -327,8 +327,8 @@ mod tests {
         assert_eq!(roster[..56].iter().map(|a| a.rank).collect::<Vec<_>>(), want);
     }
 
-    /// Rank-6 Challenge matches recorded in the original over PINE (research/f17_challenge_match.py, converted by
-    /// research/f17_fixture.py): fed the same game counts from the same starting sums, the scores equal the Match
+    /// Rank-6 Challenge matches recorded in the original over PINE (research/journal/2026-11-30-f17-challenge-score-check/scripts/f17_challenge_match.py, converted by
+    /// research/journal/2026-11-30-f17-challenge-score-check/scripts/f17_fixture.py): fed the same game counts from the same starting sums, the scores equal the Match
     /// Ratings the original stored and showed.
     #[test]
     fn ratings_match_the_original() {
@@ -348,9 +348,7 @@ mod tests {
                 .collect();
             let mut s = ScoreSums { sums: [n[2], n[3]], games: n[4] };
             games.iter().for_each(|g| s.game(*g));
-            let won = |side: usize| games.iter().filter(|g| g[side] > g[1 - side]).count();
-            let winner = if won(0) > won(1) { 0 } else { 1 };
-            assert_eq!(s.scores(winner), [n[0], n[1]], "{line}");
+            assert_eq!(s.scores(n[5] as usize), [n[0], n[1]], "{line}");
             matches += 1;
         }
         assert!(matches > 0, "no recorded matches in the fixture");

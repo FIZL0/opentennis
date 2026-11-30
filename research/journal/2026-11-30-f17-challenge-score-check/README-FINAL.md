@@ -12,10 +12,10 @@ Without that file the test skips.
 
 Two scripts made the recordings and the fixture:
 
-- `research/f17_challenge_match.py` plays a match from a save state over PINE. It taps Circle for P1 and logs every
+- `research/journal/2026-11-30-f17-challenge-score-check/scripts/f17_challenge_match.py` plays a match from a save state over PINE. It taps Circle for P1 and logs every
   score change. It can set P1's point count at a game's first serve. It can poke the sums after a load. It reads the
   values at the end.
-- `research/f17_fixture.py` turns those logs into the fixture lines. The lines hold the two ratings, the starting
+- `research/journal/2026-11-30-f17-challenge-score-check/scripts/f17_fixture.py` turns those logs into the fixture lines. The lines hold the two ratings, the starting
   sums and the game count. Then they hold each game's point counts at game end.
 
 ## How the match was set up
