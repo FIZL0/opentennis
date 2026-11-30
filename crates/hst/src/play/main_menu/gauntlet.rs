@@ -133,8 +133,10 @@ pub(super) struct Best {
 }
 
 impl Best {
-    fn of(r: &Run) -> Best {
-        Best { wins: r.wins(), start: r.start, top: r.rank }
+    /// The run's best: the highest rank played (`played`: the last match was; given up, it wasn't).
+    fn of(r: &Run, played: bool) -> Best {
+        let top = if played { r.rank } else { r.beaten.last().map_or(r.start, |b| b.rank) };
+        Best { wins: r.wins(), start: r.start, top }
     }
 
     fn beats(&self, o: Option<&Best>) -> bool {
@@ -309,7 +311,10 @@ impl Menu {
     fn gauntlet_end(&mut self, lost: Option<[i32; 2]>, out: &mut Vec<Effect>) {
         let g = &mut self.gauntlet;
         let Some(run) = g.run.take() else { return };
-        let b = Best::of(&run);
+        // Try again and New start rank begin from this run's picks (a resumed run's too)
+        (g.start, g.you) = (rung_of(&rungs(), run.start), Some(run.you.0));
+        g.games = GAMES.iter().position(|&n| n == run.games).unwrap_or(g.games);
+        let b = Best::of(&run, lost.is_some());
         let new_best = b.beats(g.best.as_ref());
         if new_best {
             g.best = Some(b);
@@ -349,7 +354,8 @@ impl Menu {
     }
 
     /// Every frame (`after_result`): back from a run's match, its result taken: a win is a rung up and the Ladder, a
-    /// loss the Run over page; a match left before its end is played again. `true`: it was a run's match.
+    /// loss the Run over page; a match left before its end ends the run too, as given up (no replaying a match that was
+    /// going badly). `true`: it was a run's match.
     pub(super) fn gauntlet_frame(&mut self, out: &mut Vec<Effect>) -> bool {
         if !self.gauntlet.playing || matches!(self.screen, Screen::Playing | Screen::Gauntlet) {
             return false;
@@ -358,8 +364,9 @@ impl Menu {
         // the result screen's choice: the run goes on from its own pages whatever it was
         crate::play::match_stats::next::take();
         (self.screen, self.gauntlet.page, self.sel) = (Screen::Gauntlet, Page::Ladder, 0);
-        if let Some(r) = save_game::take_result() {
-            self.gauntlet_record(r.winner, [r.games[0].iter().sum(), r.games[1].iter().sum()], out);
+        match save_game::take_result() {
+            Some(r) => self.gauntlet_record(r.winner, [r.games[0].iter().sum(), r.games[1].iter().sum()], out),
+            None => self.gauntlet_end(None, out),
         }
         true
     }
@@ -403,7 +410,7 @@ pub(super) fn faces(m: &Menu) -> Vec<Who> {
 /// `HST_MENU=gauntlet-…` shots: `-setup`, `-ladder` (three wins in), `-over` (lost the fourth, a new best).
 pub(super) fn sample(m: &mut Menu, screen: &str) {
     let mut l = rungs();
-    if l.len() < 2 {
+    if l.len() < 6 {
         // no disc table (a test): a ladder of five ranks
         l = (0..5u8).map(|r| Rung { rank: r * 2, picks: vec![(r as usize * 2, 0), (r as usize * 2 + 1, 5)] }).collect();
     }
@@ -419,7 +426,7 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     }
     g.best = Some(Best { wins: 2, start: l[0].rank, top: l[2].rank });
     if screen == "gauntlet-over" {
-        let b = Best::of(&r);
+        let b = Best::of(&r, true);
         (g.best, g.over, g.page) = (Some(b), Some(Over { run: r, lost: Some([2, 4]), new_best: true }), Page::Over);
     } else {
         (g.run, g.page) = (Some(r), Page::Ladder);
@@ -625,7 +632,7 @@ fn over(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32)
     face_frame(d, (Tex::Face(Who::Disc(r.foe.0)), [0.0, 0.0, 64.0, 64.0]), mid, by + 82.0, 44.0, WHITE);
     let ended = match o.lost {
         Some(g) => format!("Lost to {} ({}) {}-{}", CHAR_NAMES[r.foe.0], rank_name(r.rank), g[0], g[1]),
-        None => format!("Given up before {} ({})", CHAR_NAMES[r.foe.0], rank_name(r.rank)),
+        None => format!("Given up or left against {} ({})", CHAR_NAMES[r.foe.0], rank_name(r.rank)),
     };
     d.label(&ended, mid, by + 112.0, 16.0, bw - 30.0, INK);
     d.label(&wins(r.wins()), mid, by + 136.0, 28.0, bw - 30.0, INK);
@@ -766,6 +773,28 @@ mod tests {
         assert!(m.gauntlet.run.is_some());
         m.step(Dev::Keys, ok);
         assert_eq!((m.screen, m.gauntlet.page), (Screen::Gauntlet, Page::Ladder));
+    }
+
+    /// A run kept from an earlier session: Try again repeats its start, character and length, not the Setup defaults;
+    /// a match left before its end ends the run as given up, the best reaching only the ranks played.
+    #[test]
+    fn a_resumed_run_tries_again_from_its_own_start_and_a_left_match_ends_it() {
+        set_ranks(&ranks());
+        let l = ladder(&ranks());
+        let mut m = Menu::default();
+        let mut r = Run::new(&l, 5, Some(3), 6, 2);
+        r.won(&l, [6, 2]);
+        m.gauntlet.run = Some(r);
+        let mut out = Vec::new();
+        m.gauntlet_open(&mut out);
+        m.gauntlet_launch(&mut out);
+        m.screen = Screen::Main;
+        assert!(m.gauntlet_frame(&mut out));
+        let o = m.gauntlet.over.as_ref().expect("left: over");
+        assert_eq!((o.lost, m.gauntlet.best.map(|b| (b.wins, b.top))), (None, Some((1, 5))));
+        m.step(Dev::Keys, press(|p| p.ok = true)); // Try again
+        let r = m.gauntlet.run.as_ref().unwrap();
+        assert_eq!((r.start, r.you.0, r.games, r.wins()), (5, 3, 6, 0));
     }
 
     #[test]
