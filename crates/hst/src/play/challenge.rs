@@ -11,11 +11,15 @@
 
 use crate::play::save_game;
 use bevy::log::warn;
-use hst_data::challenge::{COURTS, ITEMS, Item, MATCHES, Match, UMPIRES};
+use hst_data::challenge::{CHARACTERS, COURTS, ITEMS, Item, MATCHES, Match, UMPIRES};
 use serde::{Deserialize, Serialize};
 
 /// The rank a win can take the player to at most (the ladder ends at 6; the original's cap, never reached).
 const TOP_RANK: u8 = 7;
+/// The last rank, whose matches only unlock costumes and count no losses.
+const LAST_RANK: u8 = 6;
+/// Loading hints, each with a seen mark of its own.
+pub const HINTS: usize = 38;
 /// A match's loss count stops here.
 const MAX_LOSSES: u8 = 99;
 /// The loss that raises the "don't give up" hint.
@@ -69,6 +73,31 @@ pub struct Progress {
     pub bags: [Bags; 3],
     /// A third loss asks the next Challenge loading screen for the "don't give up" hint; showing it clears it.
     pub give_up_hint: bool,
+    /// Per loading hint, its seen bits by mode group (kept here; the picker that sets them is the loading screen's).
+    #[serde(default = "no_hints")]
+    pub hints_seen: Vec<u8>,
+    /// The player's tier and each character's career stats (kept here; how they are scored is still to be found).
+    #[serde(default)]
+    pub tier: u8,
+    #[serde(default = "no_careers")]
+    pub careers: Vec<Career>,
+}
+
+/// One character's career stats in Challenge mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Career {
+    pub played: bool,
+    pub best_score: u32,
+    /// 0..=5.
+    pub grade: u8,
+}
+
+fn no_hints() -> Vec<u8> {
+    vec![0; HINTS]
+}
+
+fn no_careers() -> Vec<Career> {
+    vec![Career::default(); CHARACTERS]
 }
 
 /// What starting a match records, for when its result comes in.
@@ -105,7 +134,7 @@ impl Default for Progress {
         for i in START_ITEMS {
             owned[i.number()] = true;
         }
-        Progress { rank: 0, states: vec![State::Locked; MATCHES], losses: vec![0; MATCHES], owned, bags: Default::default(), give_up_hint: false }
+        Progress { rank: 0, states: vec![State::Locked; MATCHES], losses: vec![0; MATCHES], owned, bags: Default::default(), give_up_hint: false, hints_seen: no_hints(), tier: 0, careers: no_careers() }
     }
 }
 
@@ -126,7 +155,10 @@ impl Progress {
     /// Saved progress read back (`None`: damaged, or not this build's shape).
     pub fn from_text(t: &str) -> Option<Self> {
         let p: Progress = serde_json::from_str(t).ok()?;
-        let ok = p.states.len() == MATCHES && p.losses.len() == MATCHES && p.owned.len() == ITEMS && p.rank <= TOP_RANK;
+        let ok = p.states.len() == MATCHES && p.losses.len() == MATCHES && p.owned.len() == ITEMS
+            && p.hints_seen.len() == HINTS
+            && p.careers.len() == CHARACTERS
+            && p.rank <= TOP_RANK;
         ok.then_some(p)
     }
 
@@ -220,7 +252,7 @@ impl Progress {
     /// The match `e` was lost: one more loss against it (the last rank's matches don't count them). The third loss
     /// of a match not cleared yet raises the "don't give up" hint. A match left unfinished is no loss: don't call it.
     pub fn lose(&mut self, e: &Entry) {
-        if e.wins_needed == 0 {
+        if e.rank >= LAST_RANK {
             return;
         }
         let l = &mut self.losses[e.id];
@@ -493,6 +525,12 @@ mod tests {
         assert_eq!(Progress::from_text(&p.to_text()), Some(p.clone()));
         assert!(p.to_text().contains("\"cleared\""));
         assert_eq!(Progress::from_text("{}"), None);
+        // a save from before the hint and career fields reads back with them empty
+        let mut old: serde_json::Value = serde_json::from_str(&p.to_text()).unwrap();
+        for k in ["hints_seen", "tier", "careers"] {
+            old.as_object_mut().unwrap().remove(k);
+        }
+        assert_eq!(Progress::from_text(&old.to_string()), Some(p.clone()));
         p.states.pop();
         assert_eq!(Progress::from_text(&p.to_text()), None);
     }
