@@ -83,7 +83,7 @@ mod tests {
     }
 
     /// F18: a doubles match of computer players with setup words: match slot 3 plays the weak row its word names
-    /// (Cody one block down, as a Challenge match lost twice) instead of its costume's, and slot 1's opening
+    /// (Kaito one block down, as a Challenge match lost twice) instead of its costume's, and slot 1's opening
     /// formation byte reaches the first point's pick (its partner, slot 3, takes the same) whenever the pick doesn't
     /// stagger, where without words the pair opens staggered (formation 0) either way (skipped without the ISO).
     #[test]
