@@ -77,9 +77,23 @@ A pure function on `(score pairs, winner, character, hand, match type, saved tie
 entries and message flags; the running sums are a small counter beside the match's point events, tested against
 recorded match results of the original (the end-of-match percentages the original shows).
 
+## Answers to the earlier open questions
+
+- **(b) When the score sums are fed**: only at the point that **ends a game**, never at the points inside a game. In
+  an ordinary game (the 0/15/30/40 kind) a point that leaves the game running (including the deuce and advantage
+  points) feeds nothing; the point that wins the game feeds both sides once, with the two sides' point counts of that
+  game as they stand with the winning point included (the winner's count is the higher one, so `m` is the winner's).
+  In a tie-break the same: only the point that ends the tie-break feeds (with the tie-break's counts); its inner
+  points feed nothing. So the "points" counter is the number of games played, and the sums are per game.
+  Both feeding places do the same thing (add each side's `round(100 / m × count)`, count the game); one is the
+  tie-break end, the other the ordinary game end, and the tie-break one runs whether or not that game also ends the
+  match. The fourth case, the match-winning point of an ordinary game, goes through the ordinary feeding place too,
+  so every game of the match is counted, the last included.
+- **(a) What `hand` means**: not needed for the stored data; the entry key just uses the 0/1 value the pick screen
+  returns. The port keeps it as an opaque 0/1 value from the pick screen. (Whether it is the left/right cell is a
+  front-end matter and does not have to match the original.)
+- Checked by code reading only, not by a recorded Challenge match (see README).
+
 ## Open questions
 
-none for the spec's rules. Read from code only, checked by the port's PINE run (see README): (a) what the `hand` choice means to the player (two cells per
-character on the Challenge pick screen; only its value matters to the stored data); (b) whether the score sums are
-fed at every point or only at the points that end a game (the original has two feeding places, one in the game-won
-path); the port checks the end-of-match percentage against the original on a recorded match.
+none
