@@ -28,8 +28,8 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **F9a** (follow-up, normal) Play an online tournament live: two (or three) local instances over the relay, a 4-entrant cup played to a champion. Check both machines show the same bracket and standings, both entrants pick on their own select before each match, a watcher sees the match live, and nobody gets stuck on the results screen. F9 covered this only with relay, lockstep and menu tests. | files: crates/hst/src/play/main_menu/online/cup.rs, crates/hst-base/src/net.rs
 - [ ] **F11** (follow-up, normal) Online tournament: a watcher (or guest) who leaves while a cup match loads must not stall it. Netplay's start waits for every watcher's Loaded, read from the room's names at the start, so drop a peer that leaves from that wait. Check: a netplay test where a watcher leaves before Loaded and the match still starts. | files: crates/hst-play/src/play/netplay.rs | after: F9
+- [ ] **F9b** (follow-up, normal) Finish the live online cup check that F9a started: three local instances over LAN (HST_KEYS=@FILE driver, see F9a's journal), play the 4-entrant cup on to the champion. Check each machine records the result, everyone comes back from the results screen to the Standings with nobody stuck, both players of a semifinal pick at the same time, and the champion page and End cup take everyone back to the lobby. | files: crates/hst/src/play/main_menu/online/cup.rs, crates/hst-base/src/net.rs | after: F9a
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
