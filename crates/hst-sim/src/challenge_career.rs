@@ -39,8 +39,8 @@ impl ScoreSums {
     pub fn game_ended(&mut self, points: [u32; 2]) {
         let m = points[0].max(points[1]).max(1);
         let share = F(100.0) / F(m as f32);
-        for s in 0..2 {
-            self.sum[s] += round(share * F(points[s] as f32));
+        for (sum, p) in self.sum.iter_mut().zip(points) {
+            *sum += round(share * F(p as f32));
         }
         self.games += 1;
     }
