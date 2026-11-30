@@ -331,7 +331,7 @@ fn champion(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         ry += 18.0;
     }
     let pw = (bw - 48.0) / 2.0;
-    for (i, words) in ["Same names, new draw", "Main menu"].into_iter().enumerate() {
+    for (i, &words) in m.cup_champion_rows().unwrap_or(&["Same names, new draw", "Main menu"]).iter().enumerate() {
         let rect = [bx + 16.0 + (pw + 16.0) * i as f32, by + bh - 46.0, pw, 30.0];
         let on = m.sel == i;
         d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);

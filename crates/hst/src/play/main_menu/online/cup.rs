@@ -157,13 +157,17 @@ impl Menu {
         (self.tour.lined, self.tour.picking) = (None, false);
         // a match counting down doesn't start after all
         out.push(Effect::Online(Fx::Net(Cmd::Cancel)));
-        if let (Some((doubles, seats)), Some(r)) = (self.tour.lobby.take(), self.net.room.as_ref()) {
-            // a machine gone since leaves its seat open
-            let seats = seats.into_iter().map(|s| s.filter(|s| !s.human() || r.names.contains_key(&s.peer))).collect();
-            out.push(Effect::Online(Fx::Net(Cmd::Lineup(doubles, seats))));
-        }
+        out.extend(self.cup_lobby_lineup());
+        self.tour.lobby = None;
         (self.screen, self.sel) = (Screen::Lobby, 0);
         out.push(Effect::Sound(1));
+    }
+
+    /// The lobby's line-up from before the cup, to put back (a machine gone since leaves its seat open).
+    fn cup_lobby_lineup(&self) -> Option<Effect> {
+        let ((doubles, seats), r) = (self.tour.lobby.as_ref()?, self.net.room.as_ref()?);
+        let seats = seats.iter().map(|s| s.clone().filter(|s| !s.human() || r.names.contains_key(&s.peer))).collect();
+        Some(Effect::Online(Fx::Net(Cmd::Lineup(*doubles, seats))))
     }
 
     /// A press on the Tournament screen of an online cup, before the offline pages take it. A guest only watches the
@@ -182,6 +186,10 @@ impl Menu {
         };
         if end {
             self.cup_end(out);
+        } else if self.tour.page == Page::Champion && k.ok && self.sel == 0 {
+            // F9b: Same names, new draw: the guests wait in the lobby as it was before the cup (not on the final's
+            // line-up) while the host draws again; the offline page goes on to Who's playing?
+            out.extend(self.cup_lobby_lineup());
         }
         end
     }
@@ -200,6 +208,16 @@ impl Menu {
             Page::Standings => Some(vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Replay draw"), (L::Back, "End cup")]),
             Page::Champion => Some(vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")]),
             Page::Setup => None,
+        }
+    }
+
+    /// F9b: the champion page's buttons online: the host's second ends the cup into the lobby (`cup_step`), a guest
+    /// has none (it only watches). `None`: offline.
+    pub(in super::super) fn cup_champion_rows(&self) -> Option<&'static [&'static str]> {
+        match (self.tour.online, self.net.hosting) {
+            (false, _) => None,
+            (true, true) => Some(&["Same names, new draw", "Lobby"]),
+            (true, false) => Some(&[]),
         }
     }
 
@@ -239,8 +257,9 @@ impl Menu {
         } else if !mine && self.tour.picking && self.screen != Screen::Chars {
             self.tour.picking = false;
         }
-        // the host's own select ends on the lobby: its cup's pages again
-        if self.net.hosting && !self.tour.picking && self.screen == Screen::Lobby && !self.lobby_asking() {
+        // the host's own select ends on the lobby: its cup's pages again (F9b: not once it has ended the cup, while
+        // the lobby still has its text)
+        if self.net.hosting && self.tour.cup.is_some() && !self.tour.picking && self.screen == Screen::Lobby && !self.lobby_asking() {
             (self.screen, self.sel) = (Screen::Tournament, 0);
         }
     }
@@ -499,6 +518,43 @@ mod tests {
         assert_eq!((m.screen, m.tour.cup.is_none()), (Screen::Lobby, true));
         assert!(net(&out).contains(&Cmd::Lineup(true, before)));
         assert_eq!(m.cup_wire(), Some(String::new()), "the lobby told it's over");
+    }
+
+    /// F9b: End cup (Standings) and the champion's Lobby leave the host in the lobby, though the lobby still has the
+    /// cup's text until the end reaches it (live, the host sat on an empty Tournament page).
+    #[test]
+    fn host_stays_in_the_lobby_after_ending() {
+        let cup = Cup::draw(Entry::online(&[("Ann".into(), String::new()), ("Bo".into(), "p2".into())]), 5);
+        for (page, k) in [(Page::Standings, Press { back: true, ..Default::default() }), (Page::Champion, Press { ok: true, ..Default::default() })] {
+            let mut m = lobby(&[("host", "Ann"), ("p2", "Bo")]);
+            let mut out = vec![];
+            m.cup_setup(&mut out);
+            (m.tour.cup, m.tour.page, m.sel) = (Some(cup.clone()), page, 1);
+            m.net.room.as_mut().unwrap().cup = cup.to_text();
+            assert!(m.cup_step(k, &mut out));
+            assert_eq!(m.screen, Screen::Lobby);
+            m.cup_pick(&mut out);
+            assert_eq!(m.screen, Screen::Lobby, "{page:?}: stays in the lobby");
+        }
+    }
+
+    /// F9b: the champion's Same names, new draw puts the lobby's line-up back (the guests wait there, not on the
+    /// final's) and leaves the press to the offline page (Who's playing?); a guest's champion page has no buttons.
+    #[test]
+    fn same_names_puts_the_lobby_back() {
+        let cup = Cup::draw(Entry::online(&[("Ann".into(), String::new()), ("Bo".into(), "p2".into())]), 5);
+        let mut m = lobby(&[("host", "Ann"), ("p2", "Bo")]);
+        let before = m.net.room.as_ref().unwrap().seats.clone();
+        let mut out = vec![];
+        m.cup_setup(&mut out);
+        (m.tour.cup, m.tour.page, m.sel) = (Some(cup), Page::Champion, 0);
+        let mut out = vec![];
+        assert!(!m.cup_step(Press { ok: true, ..Default::default() }, &mut out));
+        assert_eq!(net(&out), [Cmd::Lineup(true, before)]);
+        assert!(m.tour.lobby.is_some(), "kept for End cup later");
+        assert_eq!(m.cup_champion_rows(), Some(&["Same names, new draw", "Lobby"][..]));
+        (m.net.hosting, m.net.me) = (false, "p2".into());
+        assert_eq!(m.cup_champion_rows(), Some(&[][..]));
     }
 
     /// A guest takes the host's cup onto its Standings, keeps its own copy until the host's changes, and goes back to
