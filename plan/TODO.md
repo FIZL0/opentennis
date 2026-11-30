@@ -8,7 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [~] **F8** Build the option a person approves on concept K2's page: Tournament mode: named entrants, random draw, offline and online | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/tournament.rs, crates/hst/src/play/online.rs, crates/hst-play/src/play/save_game.rs BLOCKED: waiting for your OK on https://claude.ai/artifact/T22TipUiwAnh5PnjjpRKMm (asked 2026-11-29 22:02)
+- [ ] **F8** Build the option a person approves on concept K2's page: Tournament mode: named entrants, random draw, offline and online | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/tournament.rs, crates/hst/src/play/online.rs, crates/hst-play/src/play/save_game.rs — approved (https://claude.ai/artifact/T22TipUiwAnh5PnjjpRKMm): A
 - [~] **F7** Build the option a person approves on concept K1's page: Gauntlet mode: back-to-back matches against CPUs, pick a starting rank, harder each win, ends on a loss | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/home.rs, crates/hst/src/play/main_menu/gauntlet.rs, crates/hst/src/play/main_menu/over.rs, crates/hst/src/play/save_game.rs, RELEASE_NOTES.md BLOCKED: waiting for your OK on https://claude.ai/artifact/YW7UZY5G6fjGKVyb2DfJUq (asked 2026-11-29 22:01)
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
