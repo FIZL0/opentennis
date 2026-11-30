@@ -284,6 +284,27 @@ fn resume(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) ->
     }
 }
 
+/// F9: the mode pill of a Tournament lobby, drawn over Singles / Doubles: gold, its □ glyph and the word.
+fn tour_pill(d: &mut Draw, g: &frame::Geo, glyph: Option<super::super::legend::Style>, sel: bool) {
+    let [mx, my, mw, mh] = g.mode;
+    frame::ringed(d, g.mode, mh / 2.0, g.x(2.0), WHITE, Some(frame::GOLD));
+    if sel {
+        frame::focus(d, g.mode, mh / 2.0, g.x(3.0), g.x(3.0));
+    }
+    let gh = g.y(24.0);
+    let lx = match glyph {
+        Some(style) => {
+            let gw = gh * super::super::legend::glyph_aspect(style, roster::MODE_GLYPH);
+            d.q(super::super::Tex::Glyph(style, roster::MODE_GLYPH), [0.0; 4], [mx + g.x(10.0), my + (mh - gh) / 2.0, gw, gh], WHITE, 128.0);
+            mx + g.x(20.0) + gw
+        }
+        None => mx + g.x(16.0),
+    };
+    let ws = g.y(20.0);
+    let w = mx + mw - g.x(16.0) - lx;
+    d.label("Tournament", lx + w / 2.0, my + (mh - ws) / 2.0, ws, w, frame::NAVY);
+}
+
 /// The top bar's buttons right of the title: Copy link (dim until there's a link), the host's Public / Private (a
 /// browser's LAN lobby's Paste), the code pill (`online::corner`: CODE, the code greyed until it's live, the relay's
 /// chip) and Singles / Doubles (a guest's Swap team: B522's □, dimmed when it has no seat to move to).
@@ -295,9 +316,12 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
     // its □ on either screen (Swap team)
     let glyph = match guest {
         true => frame::page_glyph(m, if lobby { m.lobby_team() } else { (0..4).find(|&p| m.seats[p].is_some_and(|dev| m.online_team(dev).is_some())) }),
-        false => frame::page_glyph(m, (0..4).find(|&p| m.seats[p].is_some())).filter(|_| m.can_switch()),
+        false => frame::page_glyph(m, (0..4).find(|&p| m.seats[p].is_some())).filter(|_| if lobby { m.can_cycle() } else { m.can_switch() }),
     };
     frame::bar(d, g, "", r.doubles, guest, glyph, guest || !lobby, on(Item::Mode));
+    if m.cup_lobby() && !(guest && m.lobby_team().is_some()) {
+        tour_pill(d, g, glyph, on(Item::Mode));
+    }
     if lobby && !guest {
         hit(d, Item::Mode, g.mode, OK);
     }

@@ -20,6 +20,7 @@ use super::pointer::{Act, OK};
 use super::{Draw, Effect, Menu, Press, Screen, Tex, WHITE, step_rows};
 
 mod arrange;
+mod cup;
 mod lobby;
 use crate::mods_online::{self as mo, Ask, Wire};
 use crate::net::{Cmd, Event, Listing, Live, Msg, Net, Online, Pick, Relay, Room, SHORT, SYMBOLS, Seat, is_short};
@@ -695,9 +696,16 @@ impl Menu {
         (to(|k| &mut k.up) || to(|k| &mut k.down), to(|k| &mut k.left) || to(|k| &mut k.right))
     }
 
-    /// B449: the host's □ switches singles / doubles from anywhere in the lobby (refused while it can't).
+    /// B449: the host's □ switches singles / doubles from anywhere in the lobby (refused while it can't). F9: on to
+    /// Tournament and back to Singles from any line-up (`Menu::mode_cmd`).
     pub(super) fn lobby_mode(&self) -> bool {
-        self.screen == Screen::Lobby && !self.lobby_asking() && self.net.hosting && self.net.room.is_some() && self.can_switch()
+        self.screen == Screen::Lobby && !self.lobby_asking() && self.net.hosting && self.net.room.is_some() && self.can_cycle()
+    }
+
+    /// F9: the lobby's mode pill can move on: always, as a full doubles lobby goes on to Tournament, and Tournament's
+    /// next (Singles) stays doubles while the taken seats don't fit in two.
+    fn can_cycle(&self) -> bool {
+        self.net.room.is_some()
     }
 
     /// Singles / doubles can switch: singles only while the taken seats fit in two.
@@ -724,7 +732,7 @@ impl Menu {
             Item::Seat(_) if self.lobby_bot() => "Pick",
             Item::Seat(i) => return self.bot_pick(i, 0, 0).map(|_| "Add COM"),
             Item::Mode if !self.net.hosting => return self.lobby_team().map(|_| "Swap team"),
-            Item::Mode if self.can_switch() => "Singles / Doubles",
+            Item::Mode if self.can_cycle() => "Change mode",
             Item::Mode => return None,
             Item::Set(0 | 1) => "Choose",
             Item::Button("Chat") => "Chat",
@@ -1036,6 +1044,10 @@ impl Menu {
     /// each seated here as drawn so the next draw skips it; the room comes back from the host as usual.
     fn start(&mut self, out: &mut Vec<Effect>) {
         self.net.status.clear();
+        // F9: a Tournament lobby's Start is its cup's Who's playing? page
+        if self.cup_setup(out) {
+            return;
+        }
         out.push(Effect::Sound(2));
         let open: Vec<usize> = self.net.room.as_ref().map_or(vec![], |r| (0..r.seats.len()).filter(|&i| r.seats[i].is_none()).collect());
         for i in open {
@@ -1376,7 +1388,7 @@ impl Menu {
         // B449: the host's □ switches singles / doubles; Start starts
         if k.page && self.net.hosting {
             return match self.net.room.as_ref() {
-                Some(r) if self.can_switch() => out.extend([Sound(2), Effect::Online(Fx::Net(Cmd::Doubles(!r.doubles)))]),
+                Some(r) if self.can_cycle() => out.extend([Sound(2), Effect::Online(Fx::Net(Menu::mode_cmd(r)))]),
                 _ => out.push(Sound(1)),
             };
         }
@@ -1475,12 +1487,12 @@ impl Menu {
             self.switch_team(self.lobby_team_seat(), out);
         } else if item == Item::Mode {
             let r = self.net.room.as_ref();
-            // singles only while the taken seats fit in two
-            if !self.can_switch() {
+            // F9: Singles → Doubles → Tournament → Singles
+            if !self.can_cycle() {
                 // the help line says why
                 out.push(Sound(1));
             } else if let Some(r) = r {
-                out.extend([Sound(2), Effect::Online(Fx::Net(Cmd::Doubles(!r.doubles)))]);
+                out.extend([Sound(2), Effect::Online(Fx::Net(Menu::mode_cmd(r)))]);
             }
         } else if let Some(r) = self.net.room.as_ref().filter(|_| item == Item::Button("Public")) {
             // B213: listed in Find and Quickplay or not; Host remembers it
@@ -2813,6 +2825,7 @@ pub(super) fn poll(
             menu.settle(&args.iso, &net);
         }
         menu.court_looks_out(&net);
+        menu.cup_sync(&net);
         menu.mod_picks_out(&net);
         menu.rush_picks(&net);
         let d = menu.undecided();
@@ -3208,8 +3221,10 @@ fn keep_downloads(fetched: &[PathBuf]) -> Option<String> {
 fn launch(menu: &Menu, room: Room, me: String, gamepads: &Query<(Entity, &Gamepad)>, args: &crate::Args, commands: &mut Commands) {
     let mut pads: Vec<_> = gamepads.iter().filter(|(_, g)| super::controls::readable(g)).map(|(e, _)| e).collect();
     pads.sort();
-    let devices: Vec<_> = (0..menu.players())
-        .filter_map(|p| menu.seats[p])
+    // F9: a cup's match: this machine's seats in it get its controllers as an offline cup's do
+    let local: Vec<_> = if room.tour { menu.cup_devices(&room, &me, &pads) } else { (0..menu.players()).filter_map(|p| menu.seats[p]).collect() };
+    let devices: Vec<_> = local
+        .into_iter()
         .map(|d| match d {
             super::Dev::Keys => Some(super::Seat::Keys),
             super::Dev::Pad(e) => pads.iter().position(|x| *x == e).map(super::Seat::Pad),
@@ -3231,9 +3246,12 @@ fn launch(menu: &Menu, room: Room, me: String, gamepads: &Query<(Entity, &Gamepa
             mm.set(k, mo::for_match(w, menu.net.looks.get(&w.looks).cloned().flatten().as_deref()));
         }
     }
+    // F9: a cup's match: the entrants' names, and the cup kept for its result
+    let mut kept = menu.clone();
+    let flags = kept.cup_kept(&room, flags);
     info!("starting the online match: {}", flags.join(" "));
     resume_from_save(&room, &me);
-    let (base, kept) = (args.clone(), menu.clone());
+    let base = args.clone();
     let (fetched, always) = (fetched(menu, &args.iso), menu.settings.keep_downloads == Ask::Always);
     commands.queue(move |w: &mut World| {
         let Some(net) = w.remove_resource::<Net>() else { return };
@@ -4446,7 +4464,8 @@ mod tests {
         (h.net.hosting, h.net.me, h.net.go, h.seats[0]) = (true, "host".into(), Some(Go::Host), Some(dev));
         h.net.room.as_mut().unwrap().seats[2] = None;
         let fx = h.step(dev, page);
-        assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Doubles(false)))) && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Team(_))))), "{fx:?}");
+        // F9: a doubles lobby's next is Tournament
+        assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))) && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Team(_))))), "{fx:?}");
         assert!(h.lobby_team().is_none());
     }
 
@@ -4586,13 +4605,12 @@ mod tests {
             assert!(!fx.contains(&Effect::Online(Fx::Net(Cmd::Bot(3, None)))), "{k:?} then OK: {fx:?}");
         }
         assert_eq!((m.items()[m.sel], net(&m.step(dev, Press { card: true, ..default() }))), (Item::Seat(3), Some(Cmd::Bot(3, None))));
-        // singles only once the taken seats fit
+        // F9: a full doubles lobby goes on to Tournament, and Tournament back to Singles
         m.sel = m.items().iter().position(|it| *it == Item::Mode).unwrap();
-        assert_eq!(net(&m.step(dev, ok)), None);
-        m.net.room.as_mut().unwrap().seats[2] = None;
-        m.net.room.as_mut().unwrap().seats[3] = None;
+        assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(true)));
+        m.net.room.as_mut().unwrap().tour = true;
         m.sel = m.items().iter().position(|it| *it == Item::Mode).unwrap();
-        assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Doubles(false)));
+        assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(false)));
     }
 
     /// B311: a computer player the host adds starts on the last pick readied, else the default an open seat gets at
