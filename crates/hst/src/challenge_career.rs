@@ -187,8 +187,9 @@ mod tests {
         let s = sums(&[[4, 2], [3, 5], [7, 6]]);
         assert_eq!(s.sums, [260, 236]);
         assert_eq!(s.games, 3);
-        // 4-1: 25 exactly; 4-3: 75; 7-1 tie-break: 100/7 × 1 = 14.28… → 14
+        // 1-4: 25 exactly; 3-4: 75; 1-7 tie-break: 100/7 × 1 = 14.28… → 14
         assert_eq!(sums(&[[1, 4]]).sums, [25, 100]);
+        assert_eq!(sums(&[[3, 4]]).sums, [75, 100]);
         assert_eq!(sums(&[[1, 7]]).sums, [14, 100]);
         // a game nobody scored in feeds nothing
         assert_eq!(sums(&[[0, 0]]), ScoreSums::default());
@@ -285,6 +286,20 @@ mod tests {
         // a winner's score of 79 isn't enough
         careers[career_key(3, 0)] = Career { played: true, best_score: 79, grade: 4 };
         assert!(!reaches_tier_16(15, true, &careers));
+    }
+
+    /// A save after a rank-6 match (28 entries) and one from before this (14) both load.
+    #[test]
+    fn careers_saved() {
+        use crate::play::challenge::Progress;
+        let mut p = Progress::default();
+        p.careers.truncate(CHARACTERS);
+        assert!(Progress::from_text(&p.to_text()).is_some());
+        let mut tier = 15;
+        finish(&won(15, true, true, sums(&[[4, 0]])), &mut tier, &mut p.careers);
+        assert_eq!(p.careers.len(), CAREERS);
+        assert_eq!(Progress::from_text(&p.to_text()), Some(p.clone()));
+        assert_eq!(Progress::default().careers.len(), CAREERS);
     }
 
     #[test]
