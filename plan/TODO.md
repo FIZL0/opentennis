@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F6** Character select: on the Random card, let a computer player's costume pill (L1/R1, taps) choose a costume too, which sets its difficulty (costume = difficulty, there is no difficulty setting). Default stays Costume ? = fully random as now; picking Costume N makes roll_random draw only the character and keep costume N (clamped to that character's costumes; a one-costume mod gets its one). Pill/cards show 'Costume N' instead of 'Costume ?' once picked, and the COM rank line can show for it. Humans on Random unchanged unless trivial to share. Check: a main_menu test that a COM on Random with costume 2 picked rolls a character with costume index 1, and with none picked still rolls random costumes; --shot HST_MENU=coms-random shows the pill. Release note line. | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/roster.rs, crates/hst/src/play/main_menu/assign.rs, RELEASE_NOTES.md | test: main_menu
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
