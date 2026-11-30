@@ -7,9 +7,6 @@
 //! players 3 and 4 in their order on the table. The match places menu players 1 and 2 on one team, so the first
 //! computer player is match player 1 (the one whose formation the opponents' first point takes) and the second
 //! match player 3.
-// F13's Challenge screens call it; until then only its tests do.
-#![allow(dead_code)]
-
 use bevy::prelude::*;
 
 use super::{COSTUMES, Dev, Effect, GRID, Menu, Player, SETS, Screen};

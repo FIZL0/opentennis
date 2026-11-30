@@ -1,0 +1,1089 @@
+//! F13: Challenge mode's screens (R15 spec, sections 2, 8 and 10; ours, menus aren't 1:1). A row of its own on the
+//! main menu opens the match list: one class at a time (tabs for the classes reached), each match with its number,
+//! its computer players and whether it is new, cleared or still locked; beside it the highlighted match's conditions
+//! (format, sets and games, court, umpire, rules, opponents, reward) and its help line from the disc. ✕ on a playable
+//! match opens the character pick (the match's grade limit and the costumes owned), Start launches it
+//! (`challenge_match`), and back from the match the result page shows the win or loss, the class-up or "n more wins"
+//! message and what was unlocked. Run flow as Gauntlet's: `challenge_frame` takes the result after the match, the
+//! progress is one save (`challenge::save`).
+
+use std::sync::{Arc, Mutex};
+
+use bevy::prelude::*;
+use hst_data::challenge::{Item, Match};
+
+use super::challenge_match::{Pick, challenge_rules};
+use super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
+use super::{CHAR_NAMES, CHARS, Draw, Effect, GOLD, INK, Menu, Press, RANK_NAMES, Screen, Tex, WHITE, Who, dice, face_frame, pointer};
+use crate::play::challenge::{self, Outcome, Progress, Setup, State, grade_allows};
+use crate::play::save_game;
+use crate::play::tournament::Dice;
+
+/// The class the ladder ends on (its matches only unlock costumes).
+const LAST_CLASS: u8 = 6;
+/// The menu's message list: each match's help line is this message plus the match's number.
+const HELP_MSG: usize = 198;
+
+/// The disc's match table, read with the menu's text (`read_text`).
+static TABLE: Mutex<Option<Arc<Vec<Match>>>> = Mutex::new(None);
+
+pub(super) fn set_table(t: Vec<Match>) {
+    *TABLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(t));
+}
+
+fn table() -> Arc<Vec<Match>> {
+    TABLE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+}
+
+/// The progress as last written (the main menu's card reads it every frame).
+static SAVED: Mutex<Option<Progress>> = Mutex::new(None);
+
+/// The kept progress: as last written, else read from the save (a new profile when there's none).
+fn saved(t: &[Match]) -> Progress {
+    let mut s = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    s.get_or_insert_with(|| challenge::load(t)).clone()
+}
+
+/// `Effect::ChallengeSave`: the progress written.
+pub(super) fn save(m: &Menu) {
+    let Some(p) = m.challenge.progress.as_ref() else { return };
+    challenge::save(p);
+    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
+}
+
+/// A class's name: "Class 1".."Class 6", the last "Special Class".
+pub(super) fn class_name(rank: u8) -> String {
+    if rank >= LAST_CLASS { "Special Class".into() } else { format!("Class {}", rank + 1) }
+}
+
+/// A tier's name ("Tennis Lv 5" .. "Tennis Superstar").
+fn tier_name(tier: u8) -> &'static str {
+    RANK_NAMES.get(tier as usize).copied().unwrap_or(RANK_NAMES[0])
+}
+
+/// The main menu card's facts: the class reached, the matches cleared, the tier.
+pub(super) fn card() -> Vec<(&'static str, String)> {
+    let t = table();
+    let p = saved(&t);
+    let cleared = p.states.iter().filter(|s| **s == State::Cleared).count();
+    vec![("Class", class_name(p.rank)), ("Cleared", format!("{cleared} of {}", p.states.len())), ("Tier", tier_name(p.tier).trim_start_matches("Tennis ").to_string())]
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum Page {
+    /// The match list and the highlighted match's conditions.
+    #[default]
+    List,
+    /// The character pick for the chosen match.
+    Pick,
+    /// Back from a match: what it changed.
+    Result,
+}
+
+/// A match played to its end, for the result page.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Done {
+    pub id: usize,
+    pub won: bool,
+    /// Each set's games, yours first.
+    pub sets: Vec<[i32; 2]>,
+    /// What a win changed (empty on a loss).
+    pub outcome: Outcome,
+    /// The match's losses after it, and whether it counts them (the last class's don't).
+    pub losses: u8,
+    pub counts_losses: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Challenge {
+    pub page: Page,
+    pub table: Arc<Vec<Match>>,
+    /// Read when the list opens; written by `Effect::ChallengeSave`.
+    pub progress: Option<Progress>,
+    /// The class shown and the highlighted match (its number).
+    pub class: u8,
+    pub at: usize,
+    /// Matches opened since the list was last shown (marked new).
+    pub fresh: Vec<usize>,
+    /// Your character pick and, in doubles, your partner's.
+    pub you: Pick,
+    pub partner: Pick,
+    /// The match out on court and what its start recorded.
+    pub setup: Option<Setup>,
+    pub playing: bool,
+    pub done: Option<Done>,
+}
+
+impl Challenge {
+    fn prog(&self) -> Option<&Progress> {
+        self.progress.as_ref()
+    }
+
+    /// The matches of class `class`, by number.
+    fn matches(&self, class: u8) -> Vec<usize> {
+        self.table.iter().filter(|m| m.rank == class).map(|m| m.id as usize).collect()
+    }
+
+    /// The classes the tabs open: up to the class reached.
+    fn top_class(&self) -> u8 {
+        self.prog().map_or(0, |p| p.rank.min(LAST_CLASS))
+    }
+
+    /// Whether match `id` can be played now.
+    fn playable(&self, id: usize) -> bool {
+        self.prog().is_some_and(|p| p.playable(id))
+    }
+
+    /// The grade limit match `id` is played under now (none once it has been lost).
+    fn grade(&self, id: usize) -> Option<u8> {
+        let p = self.prog()?;
+        self.table.get(id)?.grade.filter(|_| p.help_level(id) == 0)
+    }
+
+    /// The characters you can pick for match `id`: owned and inside its grade limit.
+    fn characters(&self, id: usize) -> Vec<usize> {
+        let Some(p) = self.prog() else { return vec![] };
+        let g = self.grade(id);
+        (0..CHARS).filter(|&c| p.owns_character(c as u8) && grade_allows(g, c as u8)).collect()
+    }
+
+    /// Character `ch`'s costumes owned, in the select's order.
+    fn costumes(&self, ch: usize) -> Vec<usize> {
+        self.prog().map(|p| p.costumes(ch as u8).into_iter().map(usize::from).collect()).unwrap_or_default()
+    }
+
+    /// The picks made valid for match `id`: a character it allows and a costume owned (the partner another character
+    /// where there is one).
+    fn fit_picks(&mut self, id: usize) {
+        let chars = self.characters(id);
+        let Some(&first) = chars.first() else { return };
+        if !chars.contains(&self.you.0) {
+            self.you = (first, 0);
+        }
+        if !chars.contains(&self.partner.0) || self.partner.0 == self.you.0 && chars.len() > 1 {
+            self.partner = (chars.iter().copied().find(|&c| c != self.you.0).unwrap_or(first), 0);
+        }
+        self.fit_costumes();
+    }
+
+    /// Each pick's costume kept if its character owns it, else the last the select lists (costume 3, owned with the
+    /// character).
+    fn fit_costumes(&mut self) {
+        for k in 0..2 {
+            let p = if k == 0 { self.you } else { self.partner };
+            let own = self.prog().map(|g| g.costumes(p.0 as u8)).unwrap_or_default();
+            if !own.contains(&(p.1 as u8)) {
+                let fixed = (p.0, own.last().map_or(0, |&c| c as usize));
+                if k == 0 { self.you = fixed } else { self.partner = fixed }
+            }
+        }
+    }
+
+    /// The pick page's rows: Character, Costume, (Partner, Partner's costume,) Start.
+    fn pick_rows(&self) -> usize {
+        if self.table.get(self.at).is_some_and(|m| m.doubles) { 5 } else { 3 }
+    }
+}
+
+impl Menu {
+    /// The main menu's Challenge: the match list on the class reached, the progress read and refreshed (matches that
+    /// opened since are marked new).
+    pub(super) fn challenge_open(&mut self, out: &mut Vec<Effect>) {
+        let c = &mut self.challenge;
+        if c.table.is_empty() {
+            c.table = table();
+        }
+        if c.progress.is_none() {
+            c.progress = Some(saved(&c.table));
+        }
+        c.class = c.top_class();
+        c.page = Page::List;
+        self.challenge_show_list(out);
+        // the first match of the class not cleared yet
+        let c = &mut self.challenge;
+        let ids = c.matches(c.class);
+        c.at = ids.iter().copied().find(|&i| c.playable(i) && c.prog().is_some_and(|p| p.states[i] != State::Cleared)).or(ids.first().copied()).unwrap_or(0);
+        self.go(Screen::Challenge, out);
+        self.sel = self.challenge_row();
+    }
+
+    /// The list shown: the playable matches refreshed, new ones marked.
+    fn challenge_show_list(&mut self, out: &mut Vec<Effect>) {
+        let c = &mut self.challenge;
+        c.page = Page::List;
+        let t = c.table.clone();
+        if let Some(p) = c.progress.as_mut() {
+            let fresh = p.refresh(&t, true);
+            c.fresh.extend(fresh);
+            out.push(Effect::ChallengeSave);
+        }
+    }
+
+    /// The highlighted match's place in its class's list.
+    fn challenge_row(&self) -> usize {
+        let c = &self.challenge;
+        c.matches(c.class).iter().position(|&i| i == c.at).unwrap_or(0)
+    }
+
+    fn challenge_home(&mut self, out: &mut Vec<Effect>) {
+        self.challenge.fresh.clear();
+        (self.screen, self.sel) = (Screen::Main, self.main_at(home::Row::Challenge));
+        out.push(Effect::Sound(1));
+    }
+
+    pub(super) fn challenge_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        match self.challenge.page {
+            Page::List => self.challenge_list_step(k, out),
+            Page::Pick => self.challenge_pick_step(k, out),
+            Page::Result => {
+                super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
+                if k.back || k.ok && self.sel == 1 {
+                    self.challenge.done = None;
+                    self.challenge_show_list(out);
+                    self.sel = self.challenge_row();
+                    out.push(Effect::Sound(if k.ok { 2 } else { 1 }));
+                } else if k.ok {
+                    // Play again: the same match with the same picks
+                    self.challenge.done = None;
+                    self.challenge_start(out);
+                }
+            }
+        }
+    }
+
+    fn challenge_list_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        if k.back {
+            return self.challenge_home(out);
+        }
+        let c = &mut self.challenge;
+        if k.left || k.right {
+            let top = c.top_class();
+            let to = if k.left { c.class.checked_sub(1).unwrap_or(top) } else if c.class >= top { 0 } else { c.class + 1 };
+            if to != c.class {
+                c.class = to;
+                c.at = c.matches(to).first().copied().unwrap_or(0);
+                out.push(Effect::Sound(0));
+            }
+            self.sel = self.challenge_row();
+            return;
+        }
+        let ids = c.matches(c.class);
+        if ids.is_empty() {
+            return;
+        }
+        self.sel = self.sel.min(ids.len() - 1);
+        super::step_rows(k, ids.len(), &mut self.sel, out);
+        let c = &mut self.challenge;
+        c.at = ids[self.sel];
+        if k.ok {
+            if c.playable(c.at) {
+                c.fit_picks(c.at);
+                c.page = Page::Pick;
+                self.go(Screen::Challenge, out);
+                // Start first: ✕ ✕ plays the match with the last picks
+                self.sel = self.challenge.pick_rows() - 1;
+            } else {
+                out.push(Effect::Sound(1));
+            }
+        }
+    }
+
+    fn challenge_pick_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        let n = self.challenge.pick_rows();
+        super::step_rows(k, n, &mut self.sel, out);
+        if k.back {
+            self.challenge.page = Page::List;
+            self.sel = self.challenge_row();
+            return out.push(Effect::Sound(1));
+        }
+        let step: i64 = if k.left { -1 } else if k.right || k.ok && self.sel + 1 < n { 1 } else { 0 };
+        if step == 0 {
+            if k.ok {
+                self.challenge_start(out);
+            }
+            return;
+        }
+        if self.sel + 1 == n {
+            return;
+        }
+        let c = &mut self.challenge;
+        let turn = |list: &[usize], v: usize| -> usize {
+            let at = list.iter().position(|&x| x == v).unwrap_or(0) as i64;
+            list.get((at + step).rem_euclid(list.len().max(1) as i64) as usize).copied().unwrap_or(v)
+        };
+        let chars = c.characters(c.at);
+        match self.sel {
+            0 => c.you.0 = turn(&chars, c.you.0),
+            1 => c.you.1 = turn(&c.costumes(c.you.0), c.you.1),
+            2 => c.partner.0 = turn(&chars, c.partner.0),
+            _ => c.partner.1 = turn(&c.costumes(c.partner.0), c.partner.1),
+        }
+        // a new character keeps its costume if owned, else takes one it owns
+        c.fit_costumes();
+        out.push(Effect::Sound(0));
+    }
+
+    /// The highlighted match launched with the picks: its setup built (the court and umpire drawn from Challenge's
+    /// bags), the progress written (the draws mark the bags).
+    fn challenge_start(&mut self, out: &mut Vec<Effect>) {
+        let c = &mut self.challenge;
+        let (id, t) = (c.at, c.table.clone());
+        if !c.playable(id) {
+            return out.push(Effect::Sound(1));
+        }
+        c.fit_picks(id);
+        let Some(p) = c.progress.as_mut() else { return };
+        let mut d = Dice::new(dice());
+        let s = p.setup(&t, id, |n| d.below(n));
+        let (you, partner) = (clear_of(c.you, &s, &c.costumes(c.you.0)), clear_of(c.partner, &s, &c.costumes(c.partner.0)));
+        (c.setup, c.playing, c.done) = (Some(s.clone()), true, None);
+        self.challenge_launch(&s, you, partner, out);
+        out.push(Effect::ChallengeSave);
+    }
+
+    /// At the launch: a Challenge match starts with no earlier result waiting and its own rules flags.
+    pub(super) fn challenge_flags(&self, a: Vec<String>) -> Vec<String> {
+        match (&self.challenge.setup, self.challenge.playing) {
+            (Some(s), true) => {
+                save_game::clear_result();
+                challenge_rules(a, s)
+            }
+            _ => a,
+        }
+    }
+
+    /// At the launch, before the loading screen is built: a Challenge match's loading hint picked for it (doubles, the
+    /// third-loss flag, the class), and the third-loss flag lowered once its "don't give up" hint is the one shown.
+    pub(super) fn challenge_hint(&mut self, iso: &str) {
+        let c = &mut self.challenge;
+        let (Some(s), true) = (&c.setup, c.playing) else { return };
+        let Some(p) = c.progress.as_mut() else { return };
+        let mode = crate::loading::HintMode::Challenge { doubles: s.doubles, third_loss: p.give_up_hint, rank: p.rank };
+        if crate::loading::choose(iso, mode) == crate::loading::DONT_GIVE_UP && p.give_up_hint {
+            p.give_up_hint = false;
+            challenge::save(p);
+            *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(p.clone());
+        }
+    }
+
+    /// Every frame (`after_result`): back from a Challenge match, its result taken: a win or a loss counted and the
+    /// result page; a match left before its end counts nothing (back to the list). `true`: it was a Challenge match.
+    pub(super) fn challenge_frame(&mut self, out: &mut Vec<Effect>) -> bool {
+        if !self.challenge.playing || matches!(self.screen, Screen::Playing | Screen::Challenge) {
+            return false;
+        }
+        self.challenge.playing = false;
+        // the result screen's choice: Challenge goes on from its own pages whatever it was
+        crate::play::match_stats::next::take();
+        let r = save_game::take_result().map(|r| {
+            let played = (r.sets[0] + r.sets[1]).clamp(1, 5) as usize;
+            (r.winner, (0..played).map(|i| [r.games[0][i], r.games[1][i]]).collect())
+        });
+        self.challenge_record(r, out);
+        true
+    }
+
+    /// The Challenge match ended: `r` its winning side (0: yours) and each set's games, or `None` (left unfinished).
+    pub(super) fn challenge_record(&mut self, r: Option<(usize, Vec<[i32; 2]>)>, out: &mut Vec<Effect>) {
+        self.screen = Screen::Challenge;
+        let c = &mut self.challenge;
+        let (Some(s), Some((winner, sets))) = (c.setup.take(), r) else {
+            self.challenge_show_list(out);
+            self.sel = self.challenge_row();
+            return;
+        };
+        let Some(p) = c.progress.as_mut() else { return };
+        let e = s.entry;
+        let won = winner == 0;
+        let outcome = if won { p.win(&e) } else { p.lose(&e); Outcome::default() };
+        p.refresh(&c.table, false);
+        c.done = Some(Done { id: e.id, won, sets, outcome, losses: p.losses[e.id], counts_losses: e.rank < LAST_CLASS });
+        if let Some(Done { outcome: Outcome { rank_up: Some(r), .. }, .. }) = c.done {
+            c.class = r.min(LAST_CLASS);
+        }
+        (c.page, self.sel) = (Page::Result, 0);
+        out.extend([Effect::Sound(2), Effect::ChallengeSave]);
+    }
+
+    pub(super) fn challenge_legend(&self) -> Vec<(super::legend::Act, &'static str)> {
+        use super::legend::Act as L;
+        match self.challenge.page {
+            Page::List => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Back")],
+            Page::Pick if self.sel + 1 < self.challenge.pick_rows() => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Match list")],
+            Page::Pick => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Match list")],
+            Page::Result => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Match list")],
+        }
+    }
+}
+
+/// A pick moved off a computer player's own character and costume (the next costume owned that clashes with none).
+fn clear_of(p: Pick, s: &Setup, own: &[usize]) -> Pick {
+    let clash = |k: usize| s.cpus.iter().any(|c| c.character as usize == p.0 && c.costume == Some(k as u8));
+    if !clash(p.1) {
+        return p;
+    }
+    own.iter().copied().find(|&k| !clash(k)).map_or(p, |k| (p.0, k))
+}
+
+/// The faces Challenge's pages show: the highlighted match's computer players, and your side's picks.
+pub(super) fn faces(m: &Menu) -> Vec<Who> {
+    let c = &m.challenge;
+    let mut v: Vec<usize> = Vec::new();
+    if let Some(t) = c.table.get(c.at)
+        && c.playable(c.at)
+    {
+        v.extend(t.opponents.iter().map(|o| o.character() as usize));
+    }
+    if c.page == Page::Pick {
+        v.push(c.you.0);
+        if c.pick_rows() == 5 {
+            v.push(c.partner.0);
+        }
+    }
+    v.into_iter().map(Who::Disc).collect()
+}
+
+/// What an item is, in words: "New character: Jun", "Jun: a new costume".
+fn item_words(m: &Menu, text: &super::Text, i: Item) -> String {
+    let name = |c: u8| CHAR_NAMES.get(c as usize).copied().unwrap_or("?");
+    match i {
+        Item::Character(c) => format!("New character: {}", name(c)),
+        Item::Costumes5To8(c) => format!("{}: four new costumes", name(c)),
+        Item::Costume4(c) | Item::Costume9(c) => format!("{}: a new costume", name(c)),
+        Item::Umpire(u) => format!("New umpire: {}", m.umpire_name(text, u as usize)),
+        Item::Court(k) => format!("New court: {}", m.court_short(text, k as usize)),
+    }
+}
+
+/// The match's rules in words ("None" when it has none), as it is played now (a lost match's are lifted).
+fn rules(t: &Match, lifted: bool) -> Vec<String> {
+    let mut v = Vec::new();
+    if !lifted {
+        v.extend(t.grade.map(|g| ["Beginners only", "Up to intermediate", "Experts only"].get(g as usize).copied().unwrap_or("Experts only").to_string()));
+        v.extend(t.handicap.map(|h| format!("Handicap x{}", h + 1)));
+        if t.fixed_camera {
+            v.push("Camera stays on your side".into());
+        }
+        if t.markers_off {
+            v.push("Shot markers off".into());
+        }
+    }
+    if v.is_empty() {
+        v.push("None".into());
+    }
+    v
+}
+
+/// "1 set, 4 games" / "3 sets, 6 games".
+fn length(t: &Match) -> String {
+    format!("{} set{}, {} games", t.sets, if t.sets == 1 { "" } else { "s" }, t.games)
+}
+
+/// The computer players' names: "Jun" / "Lola & Kent".
+fn opponents(t: &Match) -> String {
+    t.opponents.iter().map(|o| CHAR_NAMES.get(o.character() as usize).copied().unwrap_or("?")).collect::<Vec<_>>().join(" & ")
+}
+
+/// Why a locked match is locked: the class it needs, or the matches to clear first.
+fn locked_why(c: &Challenge, t: &Match) -> String {
+    if c.prog().is_some_and(|p| t.rank > p.rank) {
+        return format!("Reach {} first", class_name(t.rank));
+    }
+    let waits = if t.wins_needed == 0 { &t.needs[..1] } else { &t.needs[..] };
+    let open: Vec<String> = waits.iter().flatten().filter(|&&n| c.prog().is_some_and(|p| p.states[n as usize] != State::Cleared)).map(|n| format!("No. {}", n + 1)).collect();
+    if open.is_empty() { "Locked".into() } else { format!("Clear {} first", open.join(" and ")) }
+}
+
+/// The class's progress line: "3 of 4 wins to class up" / "Class cleared".
+fn class_line(c: &Challenge, class: u8) -> String {
+    let Some(p) = c.prog() else { return String::new() };
+    let ids = c.matches(class);
+    let cleared = ids.iter().filter(|&&i| p.states[i] == State::Cleared).count();
+    let need = ids.first().and_then(|&i| c.table.get(i)).map_or(0, |t| t.wins_needed as usize);
+    if need == 0 {
+        format!("{cleared} of {} cleared", ids.len())
+    } else if p.rank > class {
+        format!("Class cleared - {cleared} of {} won", ids.len())
+    } else {
+        format!("{cleared} of {need} wins to class up")
+    }
+}
+
+/// `HST_MENU=challenge-…` shots: `-list` (Class 2 reached, a few cleared, one lost twice), `-pick`, `-win` (a class
+/// up and an unlock), `-loss`.
+pub(super) fn sample(m: &mut Menu, screen: &str) {
+    let t = table();
+    if t.is_empty() {
+        return;
+    }
+    let mut p = Progress::new(&t);
+    for id in [0, 1, 2, 3, 4, 5] {
+        if let Some(i) = t.get(id) {
+            let e = p.entry(&t, i.id as usize);
+            p.win(&e);
+            p.refresh(&t, false);
+        }
+    }
+    p.tier = 3;
+    let c = &mut m.challenge;
+    (c.table, c.progress) = (t.clone(), Some(p));
+    let mut out = Vec::new();
+    m.challenge_open(&mut out);
+    let c = &mut m.challenge;
+    let open: Vec<usize> = c.matches(c.class).into_iter().filter(|&i| c.playable(i) && c.prog().is_some_and(|p| p.states[i] != State::Cleared)).collect();
+    if let (Some(&lost), Some(p)) = (open.get(1), c.progress.as_mut()) {
+        p.losses[lost] = 2;
+    }
+    m.sel = m.challenge_row();
+    if screen == "challenge-list" {
+        return;
+    }
+    let c = &mut m.challenge;
+    c.you = (1, 0);
+    c.partner = (0, 0);
+    c.fit_picks(c.at);
+    if screen == "challenge-pick" {
+        c.page = Page::Pick;
+        m.sel = c.pick_rows() - 1;
+        return;
+    }
+    let mut s = c.progress.clone().unwrap_or_default().setup(&t, c.at, |_| 0);
+    if screen == "challenge-win" {
+        // the class's last win: a class up and the match's reward
+        s.entry.cleared_count = s.entry.wins_needed.saturating_sub(1) as usize;
+        if s.entry.reward.is_none() {
+            s.entry.reward = Some(Item::Costume4(2));
+        }
+        (c.setup, c.playing) = (Some(s), true);
+        m.challenge_record(Some((0, vec![[4, 2]])), &mut out);
+    } else {
+        if let Some(p) = c.progress.as_mut() {
+            p.losses[c.at] = 1;
+        }
+        (c.setup, c.playing) = (Some(s), true);
+        m.challenge_record(Some((1, vec![[3, 4]])), &mut out);
+    }
+}
+
+pub(super) fn plugin(_app: &mut App) {}
+
+// ---- the pages laid out: wide, the list beside its panel; narrow, the list (or rows) alone ----
+
+/// A cleared match's fill, a new one's tag.
+const DONE_FILL: [f32; 3] = [70.0, 100.0, 70.0];
+const LOCKED: [f32; 3] = [36.0, 36.0, 42.0];
+
+pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
+    d.frame(13, super::WALL);
+    let (top, foot) = home::span(&m.grid);
+    let area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    if m.challenge.table.is_empty() {
+        let [x, y, w, _] = area;
+        d.outlined(|d| d.label("The match table couldn't be read from the disc.", x + w / 2.0, y + 60.0, 16.0, w - 40.0, WHITE));
+        return;
+    }
+    match m.challenge.page {
+        Page::List => list_page(d, m, area, hand_x),
+        Page::Pick => pick_page(d, m, area, hand_x),
+        Page::Result => result_page(d, m, area, hand_x),
+    }
+}
+
+/// The main menu's Challenge picture: seven steps of classes, the one reached lit.
+pub(super) fn picture(d: &mut Draw, [x, y, w, h]: [f32; 4]) {
+    let t = table();
+    let rank = saved(&t).rank.min(LAST_CLASS) as usize;
+    let n = 7.0;
+    let room = h - 37.0 - 14.0;
+    let sw = ((w - 40.0) / n).min(70.0);
+    let x0 = x + (w - sw * n) / 2.0;
+    for k in 0..7 {
+        let sh = room * (k as f32 + 1.0) / n;
+        let r = [x0 + sw * k as f32, y + 10.0 + room - sh, sw - 5.0, sh];
+        let fill = if k == rank { ON } else if k < rank { DONE_FILL } else { OFF };
+        d.box3(r, 6.0, [Some(INK), Some(WHITE), Some(fill)], 128.0);
+        let words = if k == 6 { "SP".to_string() } else { (k + 1).to_string() };
+        d.label(&words, r[0] + r[2] / 2.0, r[1] + 5.0, 13.0, r[2] - 4.0, if k == rank { INK } else { WHITE });
+    }
+}
+
+/// The hand by a chosen row.
+fn hand(d: &mut Draw, x: f32, y: f32, h: f32, hand_x: f32) {
+    d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [x - 56.0 + hand_x, y + h / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
+}
+
+/// A pill with its words, chosen or not; its hit row `i`.
+fn pill(d: &mut Draw, rect: [f32; 4], words: &str, on: bool, i: usize, hand_x: f32) {
+    d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
+    d.label(words, rect[0] + rect[2] / 2.0, rect[1] + (rect[3] - 15.0) / 2.0, 15.0, rect[2] - 14.0, if on { INK } else { WHITE });
+    d.hit(rect, pointer::Act::Row(i, pointer::OK));
+    if on {
+        hand(d, rect[0], rect[1], rect[3], hand_x);
+    }
+}
+
+/// The class tabs over the list: every class, those not reached dim; a tap on a reached one shows it.
+fn tabs(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
+    let c = &m.challenge;
+    let tw = w / 7.0;
+    for k in 0..=LAST_CLASS {
+        let r = [x + tw * k as f32 + 1.0, y, tw - 2.0, h];
+        let open = k <= c.top_class();
+        let on = k == c.class;
+        let fill = if on { ON } else if open { OFF } else { LOCKED };
+        d.box3(r, 6.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(fill)], 128.0);
+        let words = if k == LAST_CLASS { "SP".to_string() } else { (k + 1).to_string() };
+        d.label(&words, r[0] + r[2] / 2.0, r[1] + (h - 13.0) / 2.0, 13.0, r[2] - 4.0, if on { INK } else if open { WHITE } else { [70.0; 3] });
+        if open && !on {
+            let press = if k < c.class { pointer::press(|p| p.left = true) } else { pointer::press(|p| p.right = true) };
+            if k + 1 == c.class || k == c.class + 1 {
+                d.hit(r, press);
+            }
+        }
+    }
+}
+
+/// The match list: the title and our welcome line, the class tabs, the class's matches (scrolled to the highlighted
+/// one), the class and tier lines; beside it (wide) the conditions panel.
+fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
+    let c = &m.challenge;
+    let wide = w >= 560.0;
+    let lw = if wide { (w * 0.46).min(330.0) } else { w.min(420.0) - 40.0 };
+    let lx = if wide { x + 50.0 } else { x + (w - lw) / 2.0 + 20.0 };
+    d.outlined(|d| d.text("Select a match", lx, y, 22.0, WHITE));
+    para(d, "Win matches to climb the classes and unlock characters, costumes, courts and umpires.", lx, y + 28.0, lw, 12.0, 2, WHITE);
+    tabs(d, m, [lx, y + 62.0, lw, 22.0]);
+    d.outlined(|d| fit_text(d, &format!("{}: {}", class_name(c.class), class_line(c, c.class)), lx, y + 90.0, 13.0, lw, GOLD));
+    let ids = c.matches(c.class);
+    let (ly, lh) = (y + 110.0, h - 110.0 - 44.0);
+    let pitch = 30.0;
+    let shown = ((lh / pitch).floor() as usize).max(1);
+    let first = m.sel.saturating_sub(shown / 2).min(ids.len().saturating_sub(shown));
+    for (k, &id) in ids.iter().enumerate().skip(first).take(shown) {
+        let ry = ly + pitch * (k - first) as f32;
+        let rect = [lx, ry, lw, pitch - 4.0];
+        let on = k == m.sel;
+        let Some(t) = c.table.get(id) else { continue };
+        let st = c.prog().map_or(State::Locked, |p| p.states[id]);
+        let fill = match st {
+            _ if on => ON,
+            State::Cleared => DONE_FILL,
+            State::Locked => LOCKED,
+            _ => OFF,
+        };
+        d.box3(rect, (pitch - 4.0) / 2.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(fill)], 128.0);
+        let ink = if on { INK } else if st == State::Locked { [80.0; 3] } else { WHITE };
+        d.text(&format!("No. {}", id + 1), lx + 12.0, ry + 6.0, 13.0, ink);
+        let who = if st == State::Locked { "???".to_string() } else { format!("vs {}", opponents(t)) };
+        fit_text(d, &who, lx + 66.0, ry + 6.0, 13.0, lw - 66.0 - 84.0, ink);
+        let tag = match st {
+            State::Cleared => "CLEARED",
+            State::Locked => "LOCKED",
+            _ if c.fresh.contains(&id) => "NEW",
+            _ => "",
+        };
+        if !tag.is_empty() {
+            let tw = d.width(tag, 11.0);
+            let rgb = if tag == "NEW" && !on { GOLD } else { ink };
+            d.text(tag, lx + lw - 12.0 - tw, ry + 8.0, 11.0, rgb);
+        }
+        d.hit(rect, pointer::Act::Row(k, pointer::OK));
+        if on {
+            hand(d, lx, ry, pitch - 4.0, hand_x);
+        }
+    }
+    // more above / below: a tap moves a page
+    if first > 0 {
+        d.label("more above", lx + lw / 2.0, ly - 12.0 + 2.0, 10.0, lw, MUTED.map(|v| v * 2.5));
+        d.hit([lx, ly - 14.0, lw, 12.0], pointer::Act::Row(first.saturating_sub(shown).max(0), Press::default()));
+    }
+    if first + shown < ids.len() {
+        let by = ly + pitch * shown as f32;
+        d.label("more below", lx + lw / 2.0, by, 10.0, lw, MUTED.map(|v| v * 2.5));
+        d.hit([lx, by - 2.0, lw, 14.0], pointer::Act::Row((first + 2 * shown - 1).min(ids.len() - 1), Press::default()));
+    }
+    if let Some(p) = c.prog() {
+        d.outlined(|d| {
+            fit_text(d, &format!("Current class: {}", class_name(p.rank)), lx, y + h - 36.0, 13.0, lw, WHITE);
+            fit_text(d, &format!("Current tier: {}", tier_name(p.tier)), lx, y + h - 18.0, 13.0, lw, WHITE);
+        });
+    }
+    if wide {
+        let px = lx + lw + 30.0;
+        let pw = (x + w - px).min(340.0);
+        if pw >= 200.0 {
+            conditions(d, m, c.at, [px, y, pw, h - 10.0]);
+        }
+    } else if let Some(t) = c.table.get(c.at) {
+        // narrow: the match's gist under the list (the full panel needs a wide view for now)
+        let gist = if c.playable(c.at) { format!("{} - {} - {}", if t.doubles { "Doubles" } else { "Singles" }, length(t), rules(t, false).join(", ")) } else { locked_why(c, t) };
+        d.outlined(|d| fit_text(d, &gist, lx, y + h - 54.0, 12.0, lw, GOLD));
+    }
+}
+
+/// The conditions panel of match `id`: number and class, format, sets and games, court, umpire, rules, the computer
+/// players' faces, the reward, an eased match's note, and its help line from the disc.
+fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 4]) {
+    let c = &m.challenge;
+    let Some(t) = c.table.get(id) else { return };
+    let Some(p) = c.prog() else { return };
+    d.box3([x, y, w, h], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
+    let mid = x + w / 2.0;
+    d.label("MATCH CONDITIONS", mid, y + 10.0, 11.0, w - 30.0, MUTED);
+    d.label(&format!("No. {} - {}", id + 1, class_name(t.rank)), mid, y + 26.0, 18.0, w - 30.0, INK);
+    let playable = p.playable(id);
+    let mut ly = y + 54.0;
+    if !playable {
+        d.label(&locked_why(c, t), mid, ly + 30.0, 15.0, w - 30.0, INK);
+        d.label("Its opponents stay hidden until it opens.", mid, ly + 54.0, 12.0, w - 30.0, MUTED);
+        return;
+    }
+    let help = p.help_level(id);
+    let court = t.court.map_or("Random Court".to_string(), |k| m.court_short(d.text, k as usize));
+    let umpire = match t.reward {
+        Some(Item::Umpire(u)) if !p.owns(Item::Umpire(u)) => m.umpire_name(d.text, u as usize),
+        _ => "Random".into(),
+    };
+    let rows: [(&str, String); 5] = [
+        ("Format", if t.doubles { "Doubles".into() } else { "Singles".into() }),
+        ("Length", length(t)),
+        ("Court", court),
+        ("Umpire", umpire),
+        ("Rules", rules(t, help > 0).join(", ")),
+    ];
+    let kx = x + 16.0;
+    let vx = x + 86.0;
+    for (k, v) in rows {
+        d.text(k, kx, ly, 12.0, MUTED);
+        fit_text(d, &v, vx, ly - 1.0, 13.0, x + w - 14.0 - vx, INK);
+        ly += 19.0;
+    }
+    // the computer players
+    let size = 40.0f32.min(w / 6.0);
+    let n = t.opponents.len().max(1) as f32;
+    for (k, o) in t.opponents.iter().enumerate() {
+        let fx = x + w * (k as f32 + 0.5) / n;
+        let ch = o.character() as usize;
+        face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), fx, ly + 6.0 + size / 2.0, size, WHITE);
+        d.label(CHAR_NAMES.get(ch).copied().unwrap_or("?"), fx, ly + 10.0 + size, 13.0, w / n - 10.0, INK);
+    }
+    ly += size + 32.0;
+    let reward = match t.reward {
+        Some(i) if p.owns(i) => format!("Reward: {} (yours)", item_words(m, d.text, i)),
+        Some(i) => format!("Reward: {}", item_words(m, d.text, i)),
+        None => "Reward: none".into(),
+    };
+    fit_text(d, &reward, kx, ly, 12.0, w - 32.0, INK);
+    ly += 18.0;
+    let st = p.states[id];
+    let note = match (st, help) {
+        (State::Cleared, _) => "Cleared: a replay wins nothing new".to_string(),
+        (_, 2) if t.opponents.iter().any(|o| o.weak_row.is_some_and(|r| r != o.ai_row)) => "Lost twice: a weaker opponent, no rules".into(),
+        (_, 1..) if rules(t, false) != ["None"] => format!("Lost {}: the rules are lifted", if help == 1 { "once" } else { "twice" }),
+        _ => String::new(),
+    };
+    if !note.is_empty() {
+        fit_text(d, &note, kx, ly, 12.0, w - 32.0, MUTED);
+        ly += 18.0;
+    }
+    let words = d.text.msg(HELP_MSG + id).trim().to_string();
+    if !words.is_empty() {
+        let lines = (((y + h - 8.0 - ly) / 15.0).floor() as usize).clamp(1, 4);
+        para(d, &words, kx, ly + 2.0, w - 32.0, 12.0, lines, MUTED);
+    }
+}
+
+/// The pick page's row values in words.
+fn pick_value(c: &Challenge, i: usize) -> String {
+    let (p, costume) = match i {
+        0 | 1 => (c.you, i == 1),
+        _ => (c.partner, i == 3),
+    };
+    if costume {
+        let own = c.costumes(p.0);
+        let k = own.iter().position(|&x| x == p.1).map_or(1, |k| k + 1);
+        format!("{k} of {}", own.len())
+    } else {
+        CHAR_NAMES.get(p.0).copied().unwrap_or("?").to_string()
+    }
+}
+
+/// The character pick: Character, Costume, (Partner, Partner's costume,) Start; beside them (wide) the conditions.
+fn pick_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
+    let c = &m.challenge;
+    let Some(t) = c.table.get(c.at) else { return };
+    let wide = w >= 560.0;
+    let lw = if wide { (w * 0.46).min(330.0) } else { w.min(420.0) - 40.0 };
+    let lx = if wide { x + 50.0 } else { x + (w - lw) / 2.0 + 20.0 };
+    d.outlined(|d| d.text(&format!("No. {} vs {}", c.at + 1, opponents(t)), lx, y, 22.0, WHITE));
+    let limit = match c.grade(c.at) {
+        Some(0) => "Beginners only: ",
+        Some(1) => "Up to intermediate: ",
+        Some(_) => "Experts only: ",
+        None => "",
+    };
+    let words = format!("{limit}pick from the characters and costumes you have unlocked.{}", if t.doubles { " Your partner is a computer player." } else { "" });
+    para(d, &words, lx, y + 30.0, lw, 12.0, 2, WHITE);
+    let names = ["Character", "Costume", "Partner", "Partner costume"];
+    let n = c.pick_rows();
+    for i in 0..n {
+        let on = i == m.sel;
+        let ry = y + 70.0 + 44.0 * i as f32;
+        if i + 1 == n {
+            pill(d, [lx, ry + 8.0, lw, 40.0], "Start  >", on, i, hand_x);
+            continue;
+        }
+        let rect = [lx, ry, lw, 36.0];
+        d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
+        fit_text(d, &names[i].to_uppercase(), lx + 16.0, ry + 10.0, 13.0, lw * 0.42, if on { INK } else { [100.0; 3] });
+        let v = format!("<  {}  >", pick_value(c, i));
+        let vw = d.width(&v, 15.0).min(lw * 0.5);
+        fit_text(d, &v, lx + lw - 16.0 - vw, ry + 9.0, 15.0, lw * 0.5, if on { INK } else { WHITE });
+        if i % 2 == 0 {
+            let ch = if i == 0 { c.you.0 } else { c.partner.0 };
+            face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), lx + lw * 0.47, ry + 18.0, 26.0, WHITE);
+        }
+        d.hit(rect, pointer::Act::Row(i, pointer::OK));
+        if on {
+            hand(d, lx, ry, 36.0, hand_x);
+        }
+    }
+    if wide {
+        let px = lx + lw + 30.0;
+        let pw = (x + w - px).min(340.0);
+        if pw >= 200.0 {
+            conditions(d, m, c.at, [px, y, pw, h - 10.0]);
+        }
+    } else {
+        let gist = format!("{} - {} - Rules: {}", if t.doubles { "Doubles" } else { "Singles" }, length(t), rules(t, c.prog().is_some_and(|p| p.help_level(c.at) > 0)).join(", "));
+        d.outlined(|d| fit_text(d, &gist, lx, y + h - 20.0, 12.0, lw, GOLD));
+    }
+}
+
+/// Back from a match: won or lost and the score, the class-up or "n more wins" message, what was unlocked, a lost
+/// match's eased next try; Play again or the Match list.
+fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
+    let c = &m.challenge;
+    let Some(r) = c.done.as_ref() else { return };
+    let Some(t) = c.table.get(r.id) else { return };
+    let bw = w.min(460.0);
+    let bx = x + (w - bw) / 2.0;
+    let bh = h.min(340.0);
+    let by = y + (h - bh) / 2.0;
+    d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
+    let mid = x + w / 2.0;
+    d.label(if r.won { "You won!" } else { "You lost" }, mid, by + 12.0, 32.0, bw - 30.0, INK);
+    let score = r.sets.iter().map(|s| format!("{}-{}", s[0], s[1])).collect::<Vec<_>>().join("  ");
+    d.label(&format!("No. {} vs {}   {score}", r.id + 1, opponents(t)), mid, by + 54.0, 15.0, bw - 30.0, INK);
+    let mut lines: Vec<(String, f32, [f32; 3])> = Vec::new();
+    let o = &r.outcome;
+    if r.won {
+        match (o.first_win, o.rank_up, o.wins_to_go) {
+            (false, ..) => lines.push(("Already cleared: nothing new this time.".into(), 13.0, MUTED)),
+            (true, Some(k), _) => lines.push((format!("Class up! You reached {}.", class_name(k)), 22.0, INK)),
+            (true, None, Some(n)) => lines.push((format!("{n} more win{} to class up.", if n == 1 { "" } else { "s" }), 16.0, INK)),
+            (true, None, None) => lines.push(("Match cleared.".into(), 16.0, INK)),
+        }
+        if !o.unlocked.is_empty() {
+            lines.push(("Unlocked".into(), 12.0, MUTED));
+            lines.extend(o.unlocked.iter().map(|&i| (item_words(m, d.text, i), 15.0, INK)));
+        }
+    } else if !r.counts_losses || c.prog().is_some_and(|p| p.states[r.id] == State::Cleared) {
+        lines.push(("Try it again whenever you like.".into(), 13.0, MUTED));
+    } else {
+        let eased = match r.losses {
+            1 if rules(t, false) != ["None"] => "Next time the match's rules are lifted.",
+            2 if t.opponents.iter().any(|o| o.weak_row.is_some_and(|w| w != o.ai_row)) => "Next time you face a weaker opponent.",
+            n if n >= 3 => "Don't give up!",
+            _ => "Try it again.",
+        };
+        lines.push((format!("Lost {} time{}.", r.losses, if r.losses == 1 { "" } else { "s" }), 15.0, INK));
+        lines.push((eased.into(), 13.0, MUTED));
+    }
+    let mut ly = by + 86.0;
+    for (s, size, rgb) in &lines {
+        if *size >= 22.0 {
+            d.outlined(|d| d.label(s, mid, ly, *size, bw - 30.0, GOLD));
+        } else {
+            d.label(s, mid, ly, *size, bw - 30.0, *rgb);
+        }
+        ly += size + 8.0;
+    }
+    let pw = (bw - 48.0) / 2.0;
+    for (i, words) in ["Play again", "Match list"].into_iter().enumerate() {
+        pill(d, [bx + 16.0 + (pw + 16.0) * i as f32, by + bh - 50.0, pw, 32.0], words, i == m.sel, i, hand_x);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Dev;
+    use super::*;
+    use hst_data::challenge::Opponent;
+
+    fn foe(ai_row: u8, weak_row: Option<u8>) -> Opponent {
+        Opponent { ai_row, formation: 0, costume: Some(1), handicap: None, weak_row }
+    }
+
+    fn row(id: u8, rank: u8, wins_needed: u8, needs: [Option<u8>; 2], reward: Option<Item>) -> Match {
+        Match { id, rank, wins_needed, needs, doubles: false, court: None, sets: 1, games: 4, grade: None, handicap: None, reward, fixed_camera: false, markers_off: false, opponents: vec![foe(id + 2, Some(id + 16))] }
+    }
+
+    /// A small ladder: class 0's matches 0 and 1 open, 2 (doubles) needs both; two wins raise the class; class 1's
+    /// match 3 is beginners only with markers off; class 6's match 4 waits on 3.
+    fn table() -> Vec<Match> {
+        let mut t = vec![
+            row(0, 0, 2, [None, None], Some(Item::Court(1))),
+            row(1, 0, 2, [None, None], Some(Item::Character(2))),
+            row(2, 0, 2, [Some(0), Some(1)], Some(Item::Umpire(1))),
+            row(3, 1, 1, [None, None], Some(Item::Costume4(0))),
+            row(4, 6, 0, [Some(3), None], Some(Item::Costume9(0))),
+        ];
+        t[2].doubles = true;
+        t[2].opponents.push(foe(5, None));
+        (t[3].grade, t[3].markers_off) = (Some(0), true);
+        t
+    }
+
+    fn menu() -> Menu {
+        let t = table();
+        let mut m = Menu::default();
+        m.challenge.progress = Some(Progress::new(&t));
+        m.challenge.table = Arc::new(t);
+        m
+    }
+
+    fn press(f: impl FnOnce(&mut Press)) -> Press {
+        let mut p = Press::default();
+        f(&mut p);
+        p
+    }
+
+    /// The main menu's Challenge row opens the list on class 1 (rank 0), the two open matches new; a locked match
+    /// can't be chosen; ✕ on an open one is the pick page with Start chosen; Start launches the match with the row's
+    /// computer player after you.
+    #[test]
+    fn challenge_screen_list_to_launch() {
+        let ok = press(|p| p.ok = true);
+        let mut m = menu();
+        m.sel = m.main_at(home::Row::Challenge);
+        m.step(Dev::Keys, ok);
+        assert_eq!((m.screen, m.challenge.page, m.challenge.class), (Screen::Challenge, Page::List, 0));
+        assert_eq!(m.challenge.fresh, [0, 1]);
+        assert_eq!(m.challenge.at, 0);
+        m.step(Dev::Keys, press(|p| p.down = true));
+        m.step(Dev::Keys, press(|p| p.down = true));
+        assert_eq!(m.challenge.at, 2);
+        let out = m.step(Dev::Keys, ok);
+        assert_eq!((m.challenge.page, out.contains(&Effect::Sound(1))), (Page::List, true), "locked: stays");
+        m.step(Dev::Keys, press(|p| p.down = true)); // wraps to match 0
+        m.step(Dev::Keys, ok);
+        assert_eq!((m.challenge.page, m.sel), (Page::Pick, 2));
+        // only Ashley and Cody are owned: Character steps between them
+        m.step(Dev::Keys, press(|p| p.up = true));
+        m.step(Dev::Keys, press(|p| p.up = true));
+        m.step(Dev::Keys, press(|p| p.right = true));
+        assert_eq!(m.challenge.you.0, 1);
+        m.step(Dev::Keys, press(|p| p.right = true));
+        assert_eq!(m.challenge.you.0, 0);
+        m.step(Dev::Keys, press(|p| p.down = true));
+        m.step(Dev::Keys, press(|p| p.down = true));
+        let out = m.step(Dev::Keys, ok);
+        assert!(out.contains(&Effect::Launch) && out.contains(&Effect::ChallengeSave), "{out:?}");
+        assert_eq!((m.screen, m.challenge.playing, m.doubles), (Screen::Playing, true, false));
+        assert_eq!([m.players[0].char(), m.players[1].char()], [0, 2]);
+        let a = m.challenge_flags(m.args(&[]));
+        assert!(a.contains(&"--singles".to_string()));
+    }
+
+    /// Wins: the first is "1 more win" and the court reward; the second raises the class and opens class 2's match;
+    /// a replay wins nothing. A loss counts; left unfinished counts nothing.
+    #[test]
+    fn challenge_screen_results() {
+        let mut m = menu();
+        let mut out = Vec::new();
+        m.challenge_open(&mut out);
+        m.challenge_start(&mut out);
+        m.screen = Screen::Main;
+        // left before its end: back on the list, nothing counted
+        assert!(m.challenge_frame(&mut out));
+        assert_eq!((m.screen, m.challenge.page, m.challenge.prog().unwrap().losses[0]), (Screen::Challenge, Page::List, 0));
+        // lost
+        m.challenge_start(&mut out);
+        m.challenge_record(Some((1, vec![[2, 4]])), &mut out);
+        let r = m.challenge.done.clone().unwrap();
+        assert_eq!((r.won, r.losses, m.challenge.page), (false, 1, Page::Result));
+        // won: one more to class up, the court owned
+        m.step(Dev::Keys, press(|p| p.ok = true)); // Play again
+        assert!(m.challenge.playing);
+        m.challenge_record(Some((0, vec![[4, 1]])), &mut out);
+        let r = m.challenge.done.clone().unwrap();
+        assert_eq!((r.outcome.wins_to_go, r.outcome.unlocked.clone()), (Some(1), vec![Item::Court(1)]));
+        // Match list: match 1 next, won: class up
+        m.step(Dev::Keys, press(|p| p.right = true));
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!(m.challenge.page, Page::List);
+        m.challenge.at = 1;
+        m.challenge_start(&mut out);
+        m.challenge_record(Some((0, vec![[4, 3]])), &mut out);
+        let r = m.challenge.done.clone().unwrap();
+        assert_eq!((r.outcome.rank_up, r.outcome.unlocked.clone(), m.challenge.class), (Some(1), vec![Item::Character(2)], 1));
+        m.step(Dev::Keys, press(|p| p.back = true));
+        assert_eq!(m.challenge.fresh, [0, 1, 2, 3], "matches 2 and 3 opened");
+        // Jun is now yours; class 2's match 3 is beginners only: Ashley, Cody, Jun
+        assert_eq!(m.challenge.characters(3), [0, 1, 2]);
+        // a replay of match 0 wins nothing
+        m.challenge.at = 0;
+        m.challenge_start(&mut out);
+        m.challenge_record(Some((0, vec![[4, 0]])), &mut out);
+        assert!(!m.challenge.done.as_ref().unwrap().outcome.first_win);
+    }
+
+    /// The class tabs: ← → step through the classes reached only.
+    #[test]
+    fn challenge_screen_classes() {
+        let mut m = menu();
+        let mut out = Vec::new();
+        m.challenge_open(&mut out);
+        m.step(Dev::Keys, press(|p| p.right = true));
+        assert_eq!(m.challenge.class, 0, "class 2 not reached");
+        m.challenge.progress.as_mut().unwrap().rank = 1;
+        m.step(Dev::Keys, press(|p| p.right = true));
+        assert_eq!((m.challenge.class, m.challenge.at, m.sel), (1, 3, 0));
+        m.step(Dev::Keys, press(|p| p.left = true));
+        assert_eq!(m.challenge.class, 0);
+    }
+
+    /// A doubles match's pick has a partner, another character than yours; a pick on a computer player's own
+    /// character and costume is moved to another costume.
+    #[test]
+    fn challenge_screen_doubles_and_clashes() {
+        let mut m = menu();
+        let mut out = Vec::new();
+        m.challenge_open(&mut out);
+        let p = m.challenge.progress.as_mut().unwrap();
+        (p.states[0], p.states[1], p.states[2]) = (State::Cleared, State::Cleared, State::Seen);
+        m.challenge.at = 2;
+        m.challenge.fit_picks(2);
+        assert_eq!(m.challenge.pick_rows(), 5);
+        assert_ne!(m.challenge.you.0, m.challenge.partner.0);
+        let t = table();
+        let s = m.challenge.progress.clone().unwrap().setup(&t, 0, |_| 0);
+        // match 0's computer player is Jun (row 2) in costume 1
+        assert_eq!(clear_of((2, 1), &s, &[0, 1, 2, 3]), (2, 0));
+        assert_eq!(clear_of((2, 3), &s, &[0, 1, 2, 3]), (2, 3));
+    }
+
+    /// The disc's help lines: message 198 + a match's number; the matches that introduce a character say "Meet".
+    #[test]
+    fn challenge_screen_help_lines() {
+        let Ok(mut iso) = hst_data::fixture::iso() else {
+            return hst_data::fixture::skip("no ISO, skipped");
+        };
+        let msg = super::super::disc_text::messages(&mut iso);
+        for id in [0, 1, 2, 3, 11, 12, 13, 16, 18, 20, 24, 28, 29, 30] {
+            assert!(msg[HELP_MSG + id].contains("Meet"), "{id}: {}", msg[HELP_MSG + id]);
+        }
+        assert!(!msg[HELP_MSG + 4].contains("Meet") && !msg[HELP_MSG + 4].is_empty());
+    }
+}
