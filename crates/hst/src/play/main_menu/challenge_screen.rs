@@ -695,7 +695,7 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     // more above / below: a tap moves a page
     if first > 0 {
         d.label("more above", lx + lw / 2.0, ly - 12.0 + 2.0, 10.0, lw, MUTED.map(|v| v * 2.5));
-        d.hit([lx, ly - 14.0, lw, 12.0], pointer::Act::Row(first.saturating_sub(shown).max(0), Press::default()));
+        d.hit([lx, ly - 14.0, lw, 12.0], pointer::Act::Row(first.saturating_sub(shown), Press::default()));
     }
     if first + shown < ids.len() {
         let by = ly + pitch * shown as f32;
@@ -835,7 +835,7 @@ fn pick_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         }
         let rect = [lx, ry, lw, 36.0];
         d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
-        fit_text(d, &names[i].to_uppercase(), lx + 16.0, ry + 10.0, 13.0, lw * 0.42, if on { INK } else { [100.0; 3] });
+        fit_text(d, &names.get(i).copied().unwrap_or_default().to_uppercase(), lx + 16.0, ry + 10.0, 13.0, lw * 0.42, if on { INK } else { [100.0; 3] });
         let v = format!("<  {}  >", pick_value(c, i));
         let vw = d.width(&v, 15.0).min(lw * 0.5);
         fit_text(d, &v, lx + lw - 16.0 - vw, ry + 9.0, 15.0, lw * 0.5, if on { INK } else { WHITE });
