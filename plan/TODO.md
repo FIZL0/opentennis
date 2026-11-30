@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F7** Build the option a person approves on concept K1's page: Gauntlet mode: back-to-back matches against CPUs, pick a starting rank, harder each win, ends on a loss | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/home.rs, crates/hst/src/play/main_menu/gauntlet.rs, crates/hst/src/play/main_menu/over.rs, crates/hst/src/play/save_game.rs, RELEASE_NOTES.md — approved (https://claude.ai/artifact/YW7UZY5G6fjGKVyb2DfJUq): option A: rank ladder, built as real in-game UI (Gauntlet row on the main menu, start-rank pick, between-match ladder screen, run-over result with best run)
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
