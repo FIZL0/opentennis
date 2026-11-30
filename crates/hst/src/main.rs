@@ -160,6 +160,7 @@ fn parse(mut a: impl Iterator<Item = String>) -> Cli {
             "--no-shot-markers" => no_marks = true,
             // F19: a Challenge match's rules, read by `play::challenge_setup::Flags::from_args`
             "--fixed-camera" => {}
+            "--setup-words" => _ = a.next(),
             "--match-hz" => match_hz = a.next().and_then(|r| r.parse().ok()).unwrap_or(match_hz),
             // M98: no HUD in the match (promo screenshots)
             "--no-hud" => play::no_hud::OFF.store(true, std::sync::atomic::Ordering::Relaxed),

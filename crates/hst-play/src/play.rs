@@ -1005,6 +1005,14 @@ fn ai_params(iso: &mut Iso, n: usize, outfit: usize, doubles: bool) -> hst_sim::
     hst_sim::ai::AiParams::table(&arc.read(e).expect("AIParam.csv bytes"))[row]
 }
 
+/// AIParam.csv's rows (`hst_sim::ai::AiParams::table`).
+fn ai_table(iso: &mut Iso) -> Vec<hst_sim::ai::AiParams> {
+    let data = iso.read("PCDATA/PCDATA.XB").expect("character archive on disc");
+    let arc = Archive::parse(&data).expect("xb archive");
+    let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).expect("AIParam.csv");
+    hst_sim::ai::AiParams::table(&arc.read(e).expect("AIParam.csv bytes"))
+}
+
 /// A character's hand (+1 right, −1 left): right only when TParam.csv's 利き腕 column is exactly 右, as the game's
 /// parser. The game keeps it on the model as a left-hand flag, set to (left XOR the player's "switch hand" toggle on
 /// character select), and the player's hand follows that flag: Carol (左) picked with the toggle on plays right-handed.
@@ -1455,6 +1463,7 @@ pub fn setup(
         }
         hand_swap::apply(&mut game, i, swap.as_deref());
         handicap::apply(&mut game, i, handicaps.as_deref());
+        challenge_setup::apply(&mut game, &mut iso, i, c);
         // a CPU gets an AI object, and so does a human beside a CPU partner; making one restarts the AI generator
         // ponytail: who is human is taken from the pads at setup
         let cpu = |k: usize| pads.slot_of(k, n).is_none();

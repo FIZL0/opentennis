@@ -768,8 +768,8 @@ pub(super) fn formations(g: &mut Game, draws: &[u32]) {
         let m = i ^ 2;
         g.players[i].formation = if i < 2 {
             let rows = (g.players[i].ai.formation, g.players[m].ai.formation);
-            // the menus' setup words have no third byte (slots 3 and 5 read 0)
-            Team::pick((human(g, i), human(g, m)), rows, 0, draw)
+            // the menus' setup words have no third byte; a Challenge row's opening formation is in its word
+            Team::pick((human(g, i), human(g, m)), rows, super::challenge_setup::formation(g, i), draw)
         } else {
             g.players[m].formation
         };
