@@ -6,6 +6,7 @@ pub mod iso;
 pub mod layout;
 pub mod ani;
 pub mod bmp;
+pub mod challenge;
 pub mod columns;
 pub mod crossplay;
 pub mod digest;

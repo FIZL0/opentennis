@@ -10,11 +10,11 @@ Where things live, one section per crate: `agent-runner plan <crate>` (e.g. `age
 `crates/hst-data` — disc formats (no game logic)
 
 - `iso.rs` ISO9660 reader · `xb.rs` XB archives · `tim2.rs` textures · `mdl.rs` models (+collision) · `mtl.rs`
-  materials · `ani.rs` ANI2 motions · `layout.rs` court layout/plant records · `exe.rs` GAME.BIN data offsets
+  materials · `ani.rs` ANI2 motions · `layout.rs` court layout/plant records · `challenge.rs` Challenge mode's match table from `challenge.csv` and the unlockable items · `exe.rs` GAME.BIN data offsets
   (the only place with retail offsets) · `mor.rs` face morph/UV tracks · `noi.rs` costume noise deformers · `snd.rs`
   sound banks, SPU pitch · `texhash.rs` PCSX2 texture-replacement names · `uselog.rs` `HST_ASSET_LOG` asset-use log ·
   `fixture.rs` test-only access to the disc and `fixtures/` (never `context/`) · `bin/` xbdump, tm2png, mdlstat, bankwav, noidump, texkeys, texnames
-- tests: `characters.rs`, `collision.rs`, `effects.rs`, `sound.rs`, `npcs.rs`, `texnames.rs`, … (`tests/`)
+- tests: `characters.rs`, `challenge.rs`, `collision.rs`, `effects.rs`, `sound.rs`, `npcs.rs`, `texnames.rs`, … (`tests/`)
 
 
 ## hst-gltf
@@ -111,6 +111,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
   (menu rows of the legend in `main_menu/legend.rs`; Mods → Installed → Texture packs' list in `main_menu/mods_screen/packs.rs`) · `play/menu.rs` the in-match pause screen (embeds the options
   pages) · `loading.rs` · `sandbox.rs` · `mash.rs` · `update.rs` self-updater
 - `play/main_menu/online/cup.rs` online tournament (F9): lobby Tournament mode, host's cup sent to every machine, entrants pick on their own select, watchers
+- `play/challenge.rs` Challenge mode's progress and ladder rules (F12), saved via `save_game::challenge`
 - no `tests/` dir on purpose (in either crate): any file there makes `cargo test -p <crate>` build the whole game a
   second time (as a binary for it); sim-only tests go in hst-sim
 
