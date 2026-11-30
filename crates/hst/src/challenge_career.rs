@@ -326,4 +326,33 @@ mod tests {
         let roster = AiParams::table(&csv);
         assert_eq!(roster[..56].iter().map(|a| a.rank).collect::<Vec<_>>(), want);
     }
+
+    /// Rank-6 Challenge matches recorded in the original over PINE (research/f17_challenge_match.py, converted by
+    /// research/f17_fixture.py): fed the same game counts from the same starting sums, the scores equal the Match
+    /// Ratings the original stored and showed.
+    #[test]
+    fn ratings_match_the_original() {
+        let Ok(text) = fixture::read_to_string("fixtures/challenge/f17_ratings.txt") else {
+            return fixture::skip("fixtures/challenge/f17_ratings.txt missing, recorded ratings skipped");
+        };
+        let mut matches = 0;
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let (head, games) = line.split_once(':').expect("rating line has a ':'");
+            let n: Vec<u32> = head.split_whitespace().map(|w| w.parse().unwrap()).collect();
+            let games: Vec<[u32; 2]> = games
+                .split_whitespace()
+                .map(|g| {
+                    let (a, b) = g.split_once('-').unwrap();
+                    [a.parse().unwrap(), b.parse().unwrap()]
+                })
+                .collect();
+            let mut s = ScoreSums { sums: [n[2], n[3]], games: n[4] };
+            games.iter().for_each(|g| s.game(*g));
+            let won = |side: usize| games.iter().filter(|g| g[side] > g[1 - side]).count();
+            let winner = if won(0) > won(1) { 0 } else { 1 };
+            assert_eq!(s.scores(winner), [n[0], n[1]], "{line}");
+            matches += 1;
+        }
+        assert!(matches > 0, "no recorded matches in the fixture");
+    }
 }
