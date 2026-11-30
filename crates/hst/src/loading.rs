@@ -221,14 +221,15 @@ const HINT: [f32; 4] = [64.0, 96.0, 512.0, 256.0];
 /// What to draw on the loading cover before a match on `court` (the disc's `COURT/nn`); `picture`: a court mod's
 /// own loading picture, drawn in place of the court's (M117).
 pub fn cover(iso: String, court: usize, picture: Option<std::path::PathBuf>) -> impl FnOnce(&mut World, Entity) + Send + Sync {
-    cover_in(iso, court, picture, HintMode::FunTime)
+    cover_in(iso, court, picture, HintMode::FunTime).1
 }
 
-/// [`cover`], its hint picked for `mode`.
-pub fn cover_in(iso: String, court: usize, picture: Option<std::path::PathBuf>, mode: HintMode) -> impl FnOnce(&mut World, Entity) + Send + Sync {
-    move |world, root| {
+/// [`cover`], its hint picked (and marked seen) now for `mode`; also returns that hint, so a Challenge caller lowers
+/// its third-loss flag when it is [`DONT_GIVE_UP`].
+pub fn cover_in(iso: String, court: usize, picture: Option<std::path::PathBuf>, mode: HintMode) -> (usize, impl FnOnce(&mut World, Entity) + Send + Sync) {
+    let hint = next_hint(&iso, mode);
+    (hint, move |world: &mut World, root: Entity| {
         let Ok(mut disc) = Iso::open(&iso) else { return };
-        let hint = next_hint(&iso, mode);
         let wall = entry(&mut disc, &format!("MENU/WALL/WALL{:02}.XB0", hint + 1), &format!("/l_txt{hint:02}.tm2"));
         // a mod picture that won't read or decode falls back to the court's
         let own = picture.and_then(|p| crate::modfs::read(&p).map_err(|e| warn!("{}: {e}", p.display())).ok()).and_then(|d| png(&d));
@@ -284,7 +285,7 @@ pub fn cover_in(iso: String, court: usize, picture: Option<std::path::PathBuf>, 
                 piece(s, WORDS);
             });
         });
-    }
+    })
 }
 
 #[cfg(test)]
@@ -377,9 +378,13 @@ mod tests {
         assert_eq!(pick(lost, &mut seen, 0), DONT_GIVE_UP);
         assert_eq!(seen[DONT_GIVE_UP], 2 | 1);
         assert_eq!(pick(lost, &mut seen, 0), DONT_GIVE_UP);
-        // the welcome still comes first
+        // shown, so the caller lowered the flag: back to the doubles hints
+        let lowered = HintMode::Challenge { doubles: true, third_loss: false, rank: 0 };
+        assert_eq!(pick(lowered, &mut seen, 0), COURT_SIZES);
+        // the welcome still comes first, and isn't 33: the flag stays raised for the next match
         let mut seen = [0u8; HINTS];
-        assert_eq!(pick(lost, &mut seen, 0), WELCOME);
+        assert_ne!(pick(lost, &mut seen, 0), DONT_GIVE_UP);
+        assert_eq!(pick(lost, &mut seen, 0), DONT_GIVE_UP);
     }
 
     /// Override 3: past rank 5, announcers once, over the third loss and doubles.
