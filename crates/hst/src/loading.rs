@@ -8,25 +8,62 @@
 //!
 //! Which hint: the original keeps a "seen" bit per hint and game mode in the save (here `hints.txt` beside the disc).
 //! Hint 0 (the welcome) comes first; then the mode's first list in order while any of it is unseen; then a random
-//! unseen one of its second list; once all are seen, a random one of both.
+//! unseen one of its second list; once all are seen, a random one of both. Challenge puts its own hints over that pick:
+//! court sizes and teamwork in an unseen doubles match, "don't give up" after a third loss, announcers past rank 5.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use hst_data::{iso::Iso, tim2, xb::Archive};
 
-/// Fun Time Tennis's hints (the port's only mode): the first list, shown in order, then the second.
-const FIRST: [usize; 4] = [1, 2, 3, 7];
-const SECOND: [usize; 13] = [4, 5, 6, 11, 12, 13, 15, 28, 29, 30, 31, 35, 37];
-/// Its bit in a hint's seen flags (Challenge and Training use 2; 1 is "seen in any mode").
-const BIT: u8 = 4;
 const HINTS: usize = 38;
+/// The welcome hint, shown first in every mode.
+const WELCOME: usize = 0;
+/// Challenge: court sizes in singles and doubles, then doubles teamwork (shown before it).
+const COURT_SIZES: usize = 28;
+const TEAMWORK: usize = 29;
+/// Challenge: choosing announcers, once the rank is past [`ANNOUNCER_RANK`].
+const ANNOUNCERS: usize = 32;
+const ANNOUNCER_RANK: u8 = 5;
+/// Challenge: "don't give up", after the third loss of a match. The caller lowers its third-loss flag when this is the
+/// hint shown.
+pub const DONT_GIVE_UP: usize = 33;
 
-/// Picks a hint and marks it seen; `rand` is the original's random number (bits 16..30 taken, mod the list).
-fn pick(seen: &mut [u8; HINTS], rand: u32) -> usize {
-    let unseen = |l: &[usize]| l.iter().copied().filter(|&h| seen[h] & BIT == 0).collect::<Vec<_>>();
-    let all: Vec<usize> = FIRST.iter().chain(&SECOND).copied().collect();
-    let (any, first, second) = (unseen(&all), unseen(&FIRST), unseen(&SECOND));
+/// The game mode a loading hint is picked for: each has its own two lists, and its own bit in a hint's seen flags
+/// (Fun Time 4; Challenge and Training share 2, so one seen in either counts for both; 1 is "seen in any mode").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code, reason = "Challenge and Training reach the loading screen with their own screens (F13)")]
+pub enum HintMode {
+    #[default]
+    FunTime,
+    /// `doubles`: a doubles match; `third_loss`: the progress's third-loss flag; `rank`: the player's Challenge rank.
+    Challenge { doubles: bool, third_loss: bool, rank: u8 },
+    Training,
+}
+
+impl HintMode {
+    /// The first list (shown in order while any of it is unseen), the second (then drawn among its unseen ones), and
+    /// the mode's seen bit.
+    fn lists(self) -> (&'static [usize], &'static [usize], u8) {
+        match self {
+            Self::FunTime => (&[1, 2, 3, 7], &[4, 5, 6, 11, 12, 13, 15, 28, 29, 30, 31, 35, 37], 4),
+            Self::Challenge { .. } => (
+                &[1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 7],
+                &[13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 37],
+                2,
+            ),
+            Self::Training => (&[34], &[1, 2, 3, 13, 17, 19, 20, 24], 2),
+        }
+    }
+}
+
+/// Picks a hint for `mode` and marks it seen; `rand` is the original's random number (bits 16..30 taken, mod the list).
+fn pick(mode: HintMode, seen: &mut [u8; HINTS], rand: u32) -> usize {
+    let (first, second, bit) = mode.lists();
+    let unseen_in = |h: usize| seen[h] & bit == 0;
+    let unseen = |l: &[usize]| l.iter().copied().filter(|&h| unseen_in(h)).collect::<Vec<_>>();
+    let all: Vec<usize> = first.iter().chain(second).copied().collect();
+    let (any, first, second) = (unseen(&all), unseen(first), unseen(second));
     let r = (rand >> 16 & 0x7fff) as usize;
     let mut h = if any.is_empty() {
         all[r % all.len()]
@@ -35,12 +72,26 @@ fn pick(seen: &mut [u8; HINTS], rand: u32) -> usize {
     } else {
         first[0]
     };
-    if seen[0] & BIT == 0 {
-        h = 0;
+    // Challenge's overrides, each replacing the pick before it
+    if let HintMode::Challenge { doubles, third_loss, rank } = mode {
+        for c in [TEAMWORK, COURT_SIZES] {
+            if doubles && unseen_in(c) {
+                h = c;
+            }
+        }
+        if third_loss {
+            h = DONT_GIVE_UP;
+        }
+        if rank > ANNOUNCER_RANK && unseen_in(ANNOUNCERS) {
+            h = ANNOUNCERS;
+        }
     }
-    seen[h] |= BIT | 1;
-    if h == 0 {
-        seen[0] |= 7;
+    if unseen_in(WELCOME) {
+        h = WELCOME;
+    }
+    seen[h] |= bit | 1;
+    if h == WELCOME {
+        seen[WELCOME] |= 7;
     }
     h
 }
@@ -49,8 +100,8 @@ fn path(iso: &str) -> std::path::PathBuf {
     crate::store::path(iso, "hints.txt")
 }
 
-/// The next hint, its seen flag saved (`hints.txt`: one hex byte per hint).
-fn next_hint(iso: &str) -> usize {
+/// The next hint for `mode`, its seen flag saved (`hints.txt`: one hex byte per hint).
+fn next_hint(iso: &str, mode: HintMode) -> usize {
     let mut seen = [0u8; HINTS];
     if let Ok(t) = crate::store::read_to_string(path(iso)) {
         for (s, b) in seen.iter_mut().zip(t.trim().as_bytes().chunks(2)) {
@@ -59,7 +110,7 @@ fn next_hint(iso: &str) -> usize {
     }
     // ponytail: any random source does (front end, not the sim's RNG)
     let rand = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), 0u8) as u32;
-    let h = pick(&mut seen, rand);
+    let h = pick(mode, &mut seen, rand);
     let text: String = seen.iter().map(|b| format!("{b:02x}")).collect();
     if let Err(e) = crate::store::write(path(iso), text) {
         warn!("hints.txt: {e}");
@@ -170,9 +221,14 @@ const HINT: [f32; 4] = [64.0, 96.0, 512.0, 256.0];
 /// What to draw on the loading cover before a match on `court` (the disc's `COURT/nn`); `picture`: a court mod's
 /// own loading picture, drawn in place of the court's (M117).
 pub fn cover(iso: String, court: usize, picture: Option<std::path::PathBuf>) -> impl FnOnce(&mut World, Entity) + Send + Sync {
+    cover_in(iso, court, picture, HintMode::FunTime)
+}
+
+/// [`cover`], its hint picked for `mode`.
+pub fn cover_in(iso: String, court: usize, picture: Option<std::path::PathBuf>, mode: HintMode) -> impl FnOnce(&mut World, Entity) + Send + Sync {
     move |world, root| {
         let Ok(mut disc) = Iso::open(&iso) else { return };
-        let hint = next_hint(&iso);
+        let hint = next_hint(&iso, mode);
         let wall = entry(&mut disc, &format!("MENU/WALL/WALL{:02}.XB0", hint + 1), &format!("/l_txt{hint:02}.tm2"));
         // a mod picture that won't read or decode falls back to the court's
         let own = picture.and_then(|p| crate::modfs::read(&p).map_err(|e| warn!("{}: {e}", p.display())).ok()).and_then(|d| png(&d));
@@ -235,21 +291,109 @@ pub fn cover(iso: String, court: usize, picture: Option<std::path::PathBuf>) -> 
 mod tests {
     use super::*;
 
+    const FT: HintMode = HintMode::FunTime;
+    const CH: HintMode = HintMode::Challenge { doubles: false, third_loss: false, rank: 0 };
+
+    /// Seen flags with the welcome already shown.
+    fn welcomed() -> [u8; HINTS] {
+        let mut seen = [0u8; HINTS];
+        seen[WELCOME] = 7;
+        seen
+    }
+
     #[test]
     fn hint_order() {
         let mut seen = [0u8; HINTS];
+        let (first, second, _) = FT.lists();
         // the welcome, then the first list in order, then the second list's unseen ones at random
-        assert_eq!(pick(&mut seen, 0), 0);
+        assert_eq!(pick(FT, &mut seen, 0), 0);
         assert_eq!(seen[0], 7);
-        assert_eq!([1, 2, 3, 4].map(|_| pick(&mut seen, 0)), FIRST);
-        let mut rest: Vec<usize> = (0..SECOND.len()).map(|k| pick(&mut seen, (k as u32 * 7) << 16)).collect();
+        assert_eq!([1, 2, 3, 4].map(|_| pick(FT, &mut seen, 0)), first);
+        let mut rest: Vec<usize> = (0..second.len()).map(|k| pick(FT, &mut seen, (k as u32 * 7) << 16)).collect();
         rest.sort();
-        assert_eq!(rest, SECOND);
+        assert_eq!(rest, second);
         // all seen: any of both lists
-        assert_eq!(pick(&mut seen, 5 << 16), SECOND[1]);
+        assert_eq!(pick(FT, &mut seen, 5 << 16), second[1]);
         // another mode's welcome bit doesn't count
         let mut other = [0u8; HINTS];
         other[0] = 2 | 1;
-        assert_eq!(pick(&mut other, 0), 0);
+        assert_eq!(pick(FT, &mut other, 0), 0);
+    }
+
+    /// Challenge and Training: their lists in order, then the second at random, then both; one shared seen bit.
+    #[test]
+    fn challenge_and_training_lists() {
+        for mode in [CH, HintMode::Training] {
+            let mut seen = [0u8; HINTS];
+            let (first, second, bit) = mode.lists();
+            assert_eq!(bit, 2);
+            assert_eq!(pick(mode, &mut seen, 0), WELCOME);
+            assert_eq!(seen[WELCOME], 7);
+            let shown: Vec<usize> = first.iter().map(|_| pick(mode, &mut seen, 0)).collect();
+            assert_eq!(shown, first);
+            assert!(first.iter().all(|&h| seen[h] == 2 | 1));
+            let mut rest: Vec<usize> = (0..second.len()).map(|k| pick(mode, &mut seen, (k as u32 * 7) << 16)).collect();
+            rest.sort();
+            let mut want = second.to_vec();
+            want.sort();
+            assert_eq!(rest, want);
+            let all: Vec<usize> = first.iter().chain(second).copied().collect();
+            assert_eq!(pick(mode, &mut seen, 3 << 16), all[3 % all.len()]);
+        }
+        let (first, second, _) = CH.lists();
+        assert_eq!(first, [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 7]);
+        assert_eq!(second, [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 37]);
+        // a hint seen in Training counts as seen in Challenge, not in Fun Time
+        let mut seen = welcomed();
+        assert_eq!(pick(HintMode::Training, &mut seen, 0), 34);
+        assert_eq!(pick(HintMode::Training, &mut seen, 0), 1);
+        assert_eq!(pick(CH, &mut seen, 0), 2);
+        assert_eq!(pick(FT, &mut seen, 0), 1);
+    }
+
+    /// Override 1: a doubles match shows court sizes, then teamwork, before the list's pick.
+    #[test]
+    fn challenge_doubles() {
+        let doubles = HintMode::Challenge { doubles: true, third_loss: false, rank: 0 };
+        let mut seen = welcomed();
+        assert_eq!(pick(doubles, &mut seen, 0), COURT_SIZES);
+        assert_eq!(pick(doubles, &mut seen, 0), TEAMWORK);
+        assert_eq!(pick(doubles, &mut seen, 0), 1);
+        // singles: neither
+        let mut seen = welcomed();
+        assert_eq!(pick(CH, &mut seen, 0), 1);
+        // seen in Fun Time only: still unseen here
+        let mut seen = welcomed();
+        seen[COURT_SIZES] = 4 | 1;
+        seen[TEAMWORK] = 4 | 1;
+        assert_eq!(pick(doubles, &mut seen, 0), COURT_SIZES);
+    }
+
+    /// Override 2: the third-loss flag shows "don't give up", over the doubles hints, seen or not.
+    #[test]
+    fn challenge_third_loss() {
+        let lost = HintMode::Challenge { doubles: true, third_loss: true, rank: 0 };
+        let mut seen = welcomed();
+        assert_eq!(pick(lost, &mut seen, 0), DONT_GIVE_UP);
+        assert_eq!(seen[DONT_GIVE_UP], 2 | 1);
+        assert_eq!(pick(lost, &mut seen, 0), DONT_GIVE_UP);
+        // the welcome still comes first
+        let mut seen = [0u8; HINTS];
+        assert_eq!(pick(lost, &mut seen, 0), WELCOME);
+    }
+
+    /// Override 3: past rank 5, announcers once, over the third loss and doubles.
+    #[test]
+    fn challenge_announcers() {
+        let top = HintMode::Challenge { doubles: true, third_loss: true, rank: ANNOUNCER_RANK + 1 };
+        let mut seen = welcomed();
+        assert_eq!(pick(top, &mut seen, 0), ANNOUNCERS);
+        assert_eq!(pick(top, &mut seen, 0), DONT_GIVE_UP);
+        let rank5 = HintMode::Challenge { doubles: false, third_loss: false, rank: ANNOUNCER_RANK };
+        let mut seen = welcomed();
+        assert_eq!(pick(rank5, &mut seen, 0), 1);
+        // the welcome still comes first
+        let mut seen = [0u8; HINTS];
+        assert_eq!(pick(top, &mut seen, 0), WELCOME);
     }
 }
