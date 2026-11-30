@@ -145,7 +145,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if let Some(v) = m.name_acts(np, dev) {
                 return v.into_iter().map(|(a, l)| (a, l.to_string())).collect();
             }
-            if m.can_swap(dev) || m.online_can_swap(dev) {
+            if m.online_can_swap(dev) {
+                // B792: online the host's □ cycles Singles, Doubles, Tournament as the lobby's (`Mode`)
+                v.push((Act::Page, "Mode"));
+            } else if m.can_swap(dev) {
                 v.push((Act::Page, "Singles / Doubles"));
             }
             if m.team_switch(dev).is_some() {

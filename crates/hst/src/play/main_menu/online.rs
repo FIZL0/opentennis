@@ -708,11 +708,6 @@ impl Menu {
         self.net.room.is_some()
     }
 
-    /// Singles / doubles can switch: singles only while the taken seats fit in two.
-    fn can_switch(&self) -> bool {
-        self.net.room.as_ref().is_some_and(|r| !r.doubles || r.seats.iter().flatten().count() <= 2)
-    }
-
     /// B396: the chosen lobby item is this machine's own seat, not on Random (L1 / R1 costume, Select hand).
     pub(super) fn lobby_own(&self) -> bool {
         matches!(self.items().get(self.sel), Some(Item::Seat(i)) if self.mine(*i) && self.players.get(*i).is_some_and(|p| !p.random))
@@ -1694,21 +1689,21 @@ impl Menu {
         self.online_open(out);
     }
 
-    /// B392: whether `dev` may swap the lobby's Singles ↔ Doubles from the online roster: the host's 1P, while not
-    /// picking for a computer player and singles fits everyone seated (as the lobby's Mode item, `can_switch`).
+    /// B392: whether `dev` may move the lobby's mode on from the online roster: the host's 1P, while not picking for a
+    /// computer player. B792: refused only where the lobby's mode pill is (`can_cycle`).
     pub(super) fn online_can_swap(&self, dev: super::Dev) -> bool {
-        self.screen == Screen::Chars && self.net.hosting && !self.net.started && self.net.edit.is_none() && self.seats[0] == Some(dev) && self.can_switch()
+        self.screen == Screen::Chars && self.net.hosting && !self.net.started && self.net.edit.is_none() && self.seats[0] == Some(dev) && self.can_cycle()
     }
 
-    /// B392: the host's □ / Tab (or a tap on the mode pill) on the online roster: the lobby to the other mode for
-    /// everyone (its room comes back and `align` re-seats the select). False: not the host's roster.
+    /// B392: the host's □ / Tab (or a tap on the mode pill) on the online roster: the lobby to its next mode for
+    /// everyone (B792: Singles → Doubles → Tournament → Singles, as the lobby's pill, `Menu::mode_cmd`) (its room comes back and `align` re-seats the select). False: not the host's roster.
     pub(super) fn online_swap(&mut self, dev: super::Dev, out: &mut Vec<Effect>) -> bool {
         if !(self.screen == Screen::Chars && self.online() && self.net.hosting && self.seats[0] == Some(dev)) {
             return false;
         }
         match self.net.room.as_ref().filter(|_| self.online_can_swap(dev)) {
-            Some(r) => out.extend([Effect::Sound(0), Effect::Online(Fx::Net(Cmd::Doubles(!r.doubles)))]),
-            // the help line says why (four seated: doubles only)
+            Some(r) => out.extend([Effect::Sound(0), Effect::Online(Fx::Net(Menu::mode_cmd(r)))]),
+            // the help line says why
             None => out.push(Effect::Sound(1)),
         }
         true
@@ -3568,7 +3563,14 @@ mod tests {
         assert!(!guest.step(dev, page).iter().any(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Doubles(_))))), "only the host swaps");
         let mut full = m.clone();
         full.net.room.as_mut().unwrap().seats = r.seats.iter().map(|_| r.seats[0].clone()).collect();
-        assert_eq!(full.step(dev, page), vec![Effect::Sound(1)], "four seated: doubles only");
+        // B792: four seated, the host's □ goes on to Tournament as the lobby's pill does
+        assert!(full.step(dev, page).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "four seated: on to Tournament");
+        // B792: three seated (a doubles lobby, two guests in) the same, and Tournament's next is Singles
+        let mut three = m.clone();
+        three.net.room.as_mut().unwrap().seats = r.seats.iter().enumerate().map(|(i, s)| if i < 3 { r.seats[0].clone() } else { s.clone() }).collect();
+        assert!(three.step(dev, page).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "three seated: on to Tournament");
+        three.net.room.as_mut().unwrap().tour = true;
+        assert!(three.step(dev, page).contains(&Effect::Online(Fx::Net(Cmd::Tour(false)))), "Tournament: back to Singles");
         // B305: the court and umpire start on Random as offline; the host throws the dice once and every peer gets the
         // same resolved pair, in the lobby and again at Start
         assert_eq!((m.court, m.umpire as usize), (super::super::COURTS, super::super::UMPIRES));

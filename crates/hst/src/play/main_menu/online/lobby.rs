@@ -316,7 +316,7 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
     // its □ on either screen (Swap team)
     let glyph = match guest {
         true => frame::page_glyph(m, if lobby { m.lobby_team() } else { (0..4).find(|&p| m.seats[p].is_some_and(|dev| m.online_team(dev).is_some())) }),
-        false => frame::page_glyph(m, (0..4).find(|&p| m.seats[p].is_some())).filter(|_| if lobby { m.can_cycle() } else { m.can_switch() }),
+        false => frame::page_glyph(m, (0..4).find(|&p| m.seats[p].is_some())).filter(|_| m.can_cycle()),
     };
     frame::bar(d, g, "", r.doubles, guest, glyph, guest || !lobby, on(Item::Mode));
     if m.cup_lobby() && !(guest && m.lobby_team().is_some()) {
