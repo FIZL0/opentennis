@@ -603,6 +603,19 @@ impl Room {
         true
     }
 
+    /// F9: the cup's text (empty: none); false if unchanged. At the draw the lobby's own picks are over: from then on
+    /// only a match's line-up says who picks a character.
+    fn set_cup(&mut self, text: String) -> bool {
+        if text == self.cup {
+            return false;
+        }
+        if self.cup.is_empty() {
+            self.picking.clear();
+        }
+        self.cup = text;
+        true
+    }
+
     /// F9: the cup's next match's line-up (`seats` as many as `doubles` has); false (no change) if they don't fit.
     fn lineup(&mut self, doubles: bool, seats: Vec<Option<Seat>>) -> bool {
         if seats.len() != if doubles { 4 } else { 2 } {
@@ -2786,10 +2799,7 @@ impl Hosted {
             Some(c @ (Cmd::Tour(_) | Cmd::Cup(_) | Cmd::Lineup(..))) if self.starting.is_none() => {
                 let changed = match c {
                     Cmd::Tour(on) => self.room.set_tour(on),
-                    Cmd::Cup(text) if text != self.room.cup => {
-                        self.room.cup = text;
-                        true
-                    }
+                    Cmd::Cup(text) => self.room.set_cup(text),
                     Cmd::Lineup(doubles, seats) => self.room.lineup(doubles, seats),
                     _ => false,
                 };
@@ -4440,6 +4450,19 @@ mod tests {
         let mut r = room(false);
         assert!(r.take("host", &[Pick::disc(0, 0)]) && r.take("g", &[Pick::disc(1, 0)]) && r.set_doubles(true));
         assert_eq!(r.seats.iter().map(|s| s.as_ref().map(|s| s.peer.as_str())).collect::<Vec<_>>(), [Some("host"), Some("g"), None, None]);
+    }
+
+    /// F9a: the draw ends the lobby's own picks (guests still on its select were left "picking", which held the
+    /// Standings' line and nobody's line-up); later cup texts leave a match's pickers alone.
+    #[test]
+    fn the_draw_ends_lobby_picks() {
+        let mut r = room(false);
+        r.picking.extend(["g".to_string(), "w".into()]);
+        assert!(r.set_cup("drawn".into()) && !r.set_cup("drawn".into()));
+        assert!(r.picking.is_empty());
+        r.picking.insert("g".into());
+        assert!(r.set_cup("a result".into()));
+        assert_eq!(r.picking, ["g".to_string()].into(), "mid-cup: the line-up's pickers stay");
     }
 
     /// F9: a Tournament lobby: four seats (doubles-shaped) for the entrants, back to singles when they fit; a match's
