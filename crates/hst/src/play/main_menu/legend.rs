@@ -317,7 +317,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             }
             // B449: the host's □ and Start, from anywhere
             if m.lobby_mode() {
-                v.push((Act::Page, "Singles / Doubles"));
+                v.push((Act::Page, "Mode"));
             }
             if m.lobby_team().is_some() {
                 v.push((Act::Page, "Swap team"));

@@ -350,6 +350,13 @@ pub struct Room {
     /// M197: each guest's player id (its Hello's, `net::player`), by peer: the host's own, never sent.
     #[serde(skip)]
     pub ids: std::collections::BTreeMap<String, String>,
+    /// F9: the lobby plays a tournament (the host's Singles / Doubles / Tournament): its seats are the people entered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tour: bool,
+    /// F9: the tournament's cup as the host drew it (`play::tournament::Cup`'s text; empty: not drawn). Once drawn,
+    /// nobody else joins.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cup: String,
 }
 
 /// M197: the unfinished match a lobby can resume: the line-up it was saved with (seats, court, rules), how it stood,
@@ -579,6 +586,43 @@ impl Room {
         self.seats = taken.into_iter().map(Some).chain(std::iter::repeat(None)).take(n).collect();
         self.ver += 1;
         true
+    }
+
+    /// F9: the lobby to a tournament (four seats, one per person entered) or out of one (back to singles when
+    /// everyone seated fits in two); false if nothing changed.
+    fn set_tour(&mut self, on: bool) -> bool {
+        if on == self.tour {
+            return false;
+        }
+        self.tour = on;
+        self.set_doubles(on);
+        if !on {
+            self.cup.clear();
+        }
+        self.ver += 1;
+        true
+    }
+
+    /// F9: the cup's next match's line-up (`seats` as many as `doubles` has); false (no change) if they don't fit.
+    fn lineup(&mut self, doubles: bool, seats: Vec<Option<Seat>>) -> bool {
+        if seats.len() != if doubles { 4 } else { 2 } {
+            return false;
+        }
+        (self.doubles, self.seats) = (doubles, seats);
+        // a machine with one of its people in the match picks their character on its select first (the others wait);
+        // who's back on the Standings (`ready`) stays so until the match starts
+        let mut held = std::collections::BTreeMap::<&str, usize>::new();
+        for s in self.seats.iter().flatten().filter(|s| s.human()) {
+            *held.entry(&s.peer).or_default() += 1;
+        }
+        self.picking = held.into_iter().filter(|&(_, n)| n == 1).map(|(p, _)| p.to_string()).collect();
+        self.ver += 1;
+        true
+    }
+
+    /// F9: the peers in the lobby who hold no seat in its line-up (they watch the match).
+    pub fn watchers(&self) -> Vec<String> {
+        self.names.keys().filter(|p| !self.seats.iter().flatten().any(|s| s.peer == **p)).cloned().collect()
     }
 
     /// B522: the seat a person's player in seat `i` moves to on the other team (seats 0..half are one team, the rest
@@ -1218,6 +1262,13 @@ pub enum Cmd {
     /// M197: the host's unfinished match to offer in the lobby (or none), and its choice to resume it or not.
     Resume(Option<Resume>),
     ResumeOn(bool),
+    /// F9: the host's lobby plays a tournament (true; its seats are the entrants who joined) or not.
+    Tour(bool),
+    /// F9: the host's drawn cup as text (empty: none), sent to every machine; from then on nobody else joins.
+    Cup(String),
+    /// F9: the host's line-up for the cup's next match: singles or doubles, and the seats (a machine with no seat
+    /// watches the match).
+    Lineup(bool, Vec<Option<Seat>>),
 }
 
 /// What the network tells the app.
@@ -2252,7 +2303,8 @@ impl Hosted {
     /// Started, everyone ready, and with mods everyone has their looks or stand-ins: a countdown, a last round trip;
     /// B281's wait for the players still choosing about a mod.
     fn settle(&mut self, cx: &Ctx) {
-        if self.starting.is_none() && self.count.is_none() && !self.go && self.auto && self.room.all_set() && self.room.resume_ready() {
+        // F9: a cup's matches start on the host's word only
+        if self.starting.is_none() && self.count.is_none() && !self.go && self.auto && !self.room.tour && self.room.all_set() && self.room.resume_ready() {
             self.auto = false;
             self.count_or_hold();
             broadcast(&self.joined, &Msg::Room(self.room.clone()));
@@ -2357,10 +2409,15 @@ impl Hosted {
             // the match more
             let worst = self.joined.iter().map(|(p, ..)| best_rtt(self.recent.get(p))).max().unwrap_or_default();
             self.room.delay = delay_at(worst, self.room.match_hz());
-            self.room.lockstep = std::env::var_os("HST_NET_LOCKSTEP").is_some();
+            // F9: a machine watching a cup's match gets everyone's pads only over the lockstep (the host relays them)
+            self.room.lockstep = std::env::var_os("HST_NET_LOCKSTEP").is_some() || (self.room.tour && !self.room.watchers().is_empty());
             self.room.seed = (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos()) as u32) | 1;
             self.room.resume_seats();
             self.room.bots();
+            if self.room.tour {
+                // F9: back from this match, each machine says so again before the next one
+                self.room.ready.clear();
+            }
             broadcast(&self.joined, &Msg::Start(self.room.clone()));
             cx.say(Event::Status(format!("Round trip {} ms, input delay {} ticks.", worst.as_millis(), self.room.delay)));
             cx.say(Event::Start(self.room.clone(), "host".into()));
@@ -2412,6 +2469,8 @@ impl Hosted {
                     Some(e)
                 } else if let Err(e) = picks_ok(&picks) {
                     Some(e)
+                } else if !self.room.cup.is_empty() {
+                    Some("the tournament has started".into())
                 } else if self.starting.is_some() || picks.len() > spare || !self.room.take_from(&peer, &picks, &back) {
                     Some(format!("not enough open seats ({} open, you bring {})", self.room.open(), picks.len()))
                 } else {
@@ -2711,9 +2770,27 @@ impl Hosted {
             Some(c @ (Cmd::Bot(..) | Cmd::Doubles(_) | Cmd::Swap(..) | Cmd::Handicap(..))) if self.starting.is_none() => {
                 let changed = match c {
                     Cmd::Bot(i, p) => self.room.bot(i, p),
-                    Cmd::Doubles(d) => self.room.set_doubles(d),
+                    // F9: singles or doubles leaves a tournament
+                    Cmd::Doubles(d) => std::mem::take(&mut self.room.tour) | self.room.set_doubles(d),
                     Cmd::Swap(a, b) => self.room.swap(a, b),
                     Cmd::Handicap(i, h) => self.room.set_handicap(i, h),
+                    _ => false,
+                };
+                if changed {
+                    self.ready.clear();
+                    broadcast(&self.joined, &Msg::Room(self.room.clone()));
+                    cx.say(Event::Room(self.room.clone()));
+                    self.dirty = true;
+                }
+            }
+            Some(c @ (Cmd::Tour(_) | Cmd::Cup(_) | Cmd::Lineup(..))) if self.starting.is_none() => {
+                let changed = match c {
+                    Cmd::Tour(on) => self.room.set_tour(on),
+                    Cmd::Cup(text) if text != self.room.cup => {
+                        self.room.cup = text;
+                        true
+                    }
+                    Cmd::Lineup(doubles, seats) => self.room.lineup(doubles, seats),
                     _ => false,
                 };
                 if changed {
@@ -4365,6 +4442,30 @@ mod tests {
         assert_eq!(r.seats.iter().map(|s| s.as_ref().map(|s| s.peer.as_str())).collect::<Vec<_>>(), [Some("host"), Some("g"), None, None]);
     }
 
+    /// F9: a Tournament lobby: four seats (doubles-shaped) for the entrants, back to singles when they fit; a match's
+    /// line-up replaces the seats (its size by singles or doubles) and the people left out watch it.
+    #[test]
+    fn tournament_lobby_and_lineup() {
+        let mut r = room(false);
+        assert!(r.take("host", &[Pick::disc(0, 0)]) && r.take("g", &[Pick::disc(1, 0)]));
+        r.names.extend([("host".to_string(), "Ann".to_string()), ("g".into(), "Bo".into()), ("w".into(), "Cy".into())]);
+        let v = r.ver;
+        assert!(r.set_tour(true) && !r.set_tour(true));
+        assert_eq!((r.tour, r.doubles, r.seats.len(), r.ver > v), (true, true, 4, true));
+        let seat = |p: &str| Some(Seat { peer: p.into(), pick: Pick::disc(3, 1) });
+        assert!(!r.lineup(false, vec![seat("host")]), "singles is two seats");
+        r.ready.insert("g".into());
+        assert!(r.lineup(false, vec![seat("host"), seat(CPU)]));
+        assert_eq!((r.doubles, r.seats.len(), r.ready.len()), (false, 2, 1), "who's back stays back");
+        assert_eq!(r.picking, ["host".to_string()].into(), "the host picks its player");
+        assert!(r.lineup(false, vec![seat("host"), seat("host")]));
+        assert!(r.picking.is_empty(), "two on one machine: neither picks (both drawn)");
+        assert!(r.lineup(false, vec![seat("host"), seat(CPU)]));
+        assert_eq!(r.watchers(), ["g", "w"]);
+        r.cup = "drawn".into();
+        assert!(r.set_tour(false) && r.cup.is_empty() && !r.tour);
+    }
+
     /// B321: Host chosen while the Online screen's search still runs (its LAN wait alone is 3 s) opens the lobby at
     /// once, the search dropped (~1 s).
     #[test]
@@ -5457,6 +5558,67 @@ mod tests {
             assert_eq!((s.peer.as_str(), s.pick.char, s.pick.costume, s.pick.r#mod.as_ref().map(|w| w.id.as_str())), (CPU, 3, 2, Some("x")));
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F9: an online cup over the network: the host's Tournament lobby takes two machines, its cup goes to both, a
+    /// machine joining after the draw is refused, and a match between the host and one guest starts on every machine
+    /// as the host's line-up, over the lockstep for the guest watching it.
+    #[test]
+    fn tournament_cup_lineup_and_watcher() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let testnet = n0_mainline::Testnet::new(3).await.unwrap();
+            let cx = || async {
+                let (ep, _) = endpoint(&Relay::Off).await.unwrap();
+                let (tx, rx) = mpsc::channel();
+                (Ctx { ep: Some(ep), dht: Dht::builder().bootstrap(&testnet.bootstrap).build().unwrap(), lan: Lan::default(), ev: tx, name: "g".into(), courts: Vec::new(), device: Default::default(), seat: None, relays: false }, rx)
+            };
+            async fn next(ev: &mpsc::Receiver<Event>, want: impl Fn(&Event) -> bool) -> Event {
+                for _ in 0..1500 {
+                    while let Ok(e) = ev.try_recv() {
+                        if want(&e) {
+                            return e;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                panic!("timed out")
+            }
+            let ((hcx, hev), (acx, aev), (bcx, bev), (ccx, cev)) = (cx().await, cx().await, cx().await, cx().await);
+            let (hcmd, mut hrx) = amp::unbounded_channel();
+            let (_acmd, mut arx) = amp::unbounded_channel();
+            let (_bcmd, mut brx) = amp::unbounded_channel();
+            let (_ccmd, mut crx) = amp::unbounded_channel();
+            let mut r = room(true);
+            r.take("host", &[Pick::disc(0, 0)]);
+            tokio::spawn(async move { host(&hcx, r, &mut hrx).await });
+            let Event::Code(code) = next(&hev, |e| matches!(e, Event::Code(_))).await else { unreachable!() };
+            hcmd.send(Cmd::Tour(true)).unwrap();
+            next(&hev, |e| matches!(e, Event::Room(r) if r.tour)).await;
+            let (c2, c3) = (code.clone(), code.clone());
+            tokio::spawn(async move { join(&acx, &code, vec![Pick::disc(1, 0)], &mut arx).await });
+            next(&aev, |e| matches!(e, Event::Room(_))).await;
+            tokio::spawn(async move { join(&bcx, &c2, vec![Pick::disc(2, 0)], &mut brx).await });
+            let Event::Room(r) = next(&hev, |e| matches!(e, Event::Room(r) if r.names.len() == 3)).await else { unreachable!() };
+            let a = r.seats[1].as_ref().unwrap().peer.clone();
+            hcmd.send(Cmd::Cup("the cup".into())).unwrap();
+            next(&aev, |e| matches!(e, Event::Room(r) if r.cup == "the cup")).await;
+            next(&bev, |e| matches!(e, Event::Room(r) if r.cup == "the cup")).await;
+            // drawn: nobody else comes in
+            tokio::spawn(async move { join(&ccx, &c3, vec![Pick::disc(3, 0)], &mut crx).await });
+            let Event::Failed(why) = next(&cev, |e| matches!(e, Event::Failed(_))).await else { unreachable!() };
+            assert!(why.contains("tournament"), "{why}");
+            let seat = |p: &str, c: usize| Some(Seat { peer: p.into(), pick: Pick::disc(c, 1) });
+            hcmd.send(Cmd::Lineup(false, vec![seat("host", 5), seat(&a, 6)])).unwrap();
+            next(&bev, |e| matches!(e, Event::Room(r) if !r.doubles)).await;
+            hcmd.send(Cmd::Start).unwrap();
+            for ev in [&hev, &aev, &bev] {
+                let Event::Start(r, _) = next(ev, |e| matches!(e, Event::Start(..))).await else { unreachable!() };
+                let peers: Vec<&str> = r.seats.iter().map(|s| s.as_ref().unwrap().peer.as_str()).collect();
+                assert_eq!((peers, r.seats[1].as_ref().unwrap().pick.char, r.cup.as_str()), (vec!["host", a.as_str()], 6, "the cup"));
+                assert!(r.lockstep && r.watchers().len() == 1, "the guest left out watches over the lockstep");
+            }
+        });
     }
 
     #[test]

@@ -22,15 +22,23 @@ pub const NAME_MAX: usize = 12;
 pub struct Entrant {
     /// The person's name; empty for a computer player.
     pub name: String,
+    /// F9: online, the machine (its lobby peer) a person plays on; empty: the host's (and every name offline).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub peer: String,
 }
 
 impl Entrant {
     pub fn person(name: &str) -> Self {
-        Entrant { name: name.to_string() }
+        Entrant { name: name.to_string(), peer: String::new() }
     }
 
     pub fn computer() -> Self {
-        Entrant { name: String::new() }
+        Entrant { name: String::new(), peer: String::new() }
+    }
+
+    /// F9: a person in an online cup, who plays on machine `peer`.
+    pub fn on(name: &str, peer: &str) -> Self {
+        Entrant { name: name.to_string(), peer: peer.to_string() }
     }
 
     pub fn human(&self) -> bool {
@@ -137,13 +145,29 @@ impl Entry {
         true
     }
 
+    /// F9: an online cup's entry: the lobby's people (name, machine) in order, then computer players up to the smallest
+    /// draw they fit.
+    pub fn online(people: &[(String, String)]) -> Self {
+        let entrants: Vec<Entrant> = people.iter().take(SIZES[SIZES.len() - 1]).map(|(n, p)| Entrant::on(n, p)).collect();
+        let mut e = Entry { size: smallest(entrants.len()), entrants, rules: Rules::default() };
+        e.fill();
+        e
+    }
+
     /// A person added: on the first computer player's line, else a new line (the draw grows when it's full). `false`:
     /// the cup is full of people.
     pub fn add(&mut self, name: &str) -> bool {
         if self.people() >= SIZES[SIZES.len() - 1] {
             return false;
         }
-        let e = Entrant::person(name);
+        self.add_entrant(Entrant::person(name))
+    }
+
+    /// F9: `add` for an entrant who may play on another machine.
+    pub fn add_entrant(&mut self, e: Entrant) -> bool {
+        if self.people() >= SIZES[SIZES.len() - 1] {
+            return false;
+        }
         match self.entrants.iter().position(|e| !e.human()) {
             Some(i) => {
                 // people first, in the order they were added

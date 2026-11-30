@@ -246,7 +246,9 @@ fn side_panel(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 
         cy += 28.0 + fs + 6.0;
         let r = &c.entry.rules;
         let people: Vec<String> = [a, b].iter().filter(|&&e| c.entry.entrants[e].human()).map(|&e| c.name(e)).collect();
-        let hint = if m.tour.skipping.is_some() {
+        let hint = if let Some(h) = m.cup_hint() {
+            h
+        } else if m.tour.skipping.is_some() {
             "Playing it out...".to_string()
         } else {
             let start = match m.tour.start_at {
@@ -263,7 +265,8 @@ fn side_panel(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 
         fit_text(d, &hint, ix, cy, 11.0, iw, INK);
         cy += 16.0;
         let sets = if r.sets == 1 { "1 set".to_string() } else { format!("best of {} sets", r.sets) };
-        fit_text(d, &format!("{sets} · {} games · still in {} of {} · saved", r.games, c.still_in(), c.entry.size), ix, cy, 10.0, iw, MUTED);
+        let saved = if m.tour.online { "" } else { " · saved" };
+        fit_text(d, &format!("{sets} · {} games · still in {} of {}{saved}", r.games, c.still_in(), c.entry.size), ix, cy, 10.0, iw, MUTED);
         cy += 16.0;
         if m.tour.skipping.is_none() {
             let rect = [ix, cy, iw, 28.0];
