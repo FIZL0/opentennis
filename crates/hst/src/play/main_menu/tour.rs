@@ -1,0 +1,859 @@
+//! F8: Tournament mode in the menus (concept K2, option A, the person's mockup v3): the third row of Local's mode list,
+//! the Who's playing? page (names only), the draw, the Standings between matches (the bracket, a W/L/games table, the
+//! last result), matches one after another with the characters drawn for everyone at the draw, and the champion.
+//! The cup itself (draw, bracket, save text) is `play::tournament`; the pages' layout is `tour_screen.rs`.
+
+use std::sync::Mutex;
+
+use bevy::prelude::*;
+use web_time::{Duration, Instant};
+
+use super::{COURTS, Dev, Effect, GAMES, GRID, Menu, Player, Press, SETS, Screen, UMPIRES, dice, osk};
+use crate::play::save_game;
+use crate::play::tournament::{CpuMatches, Cup, Entrant, Entry, NAME_MAX, Score, Side};
+
+/// The Standings' count before the next match starts on its own.
+pub(super) const COUNT: Duration = Duration::from_secs(10);
+/// The draw reveal: a name drops into its line every this long.
+pub(super) const DROP: f32 = 0.15;
+/// A new name being typed (not an entrant's line).
+pub(super) const NEW: usize = usize::MAX;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum Page {
+    #[default]
+    Setup,
+    Standings,
+    Champion,
+}
+
+/// A line of the Who's playing? page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Line {
+    /// Entrant `i`'s line (a person's name, or Computer).
+    Name(usize),
+    Add,
+    Size,
+    Courts,
+    Final,
+    Sets,
+    Games,
+    Cpu,
+    Draw,
+}
+
+/// The computer-match pop-up's choices.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Pill {
+    /// The person plays it after all.
+    Plays,
+    /// Shown, every side played by the computer.
+    Watch,
+    /// Played out in full, unseen.
+    Skip,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Tour {
+    pub page: Page,
+    /// The Who's playing? page's entry (the cup's own once drawn).
+    pub entry: Entry,
+    pub cup: Option<Cup>,
+    /// A name being typed: its line ([`NEW`]: a new one), the text so far, on the on-screen keys.
+    pub typing: Option<(usize, String, bool)>,
+    /// The page's line while the on-screen keys have the cursor.
+    pub row_back: usize,
+    /// The computer-match pop-up is up for this match, its pill.
+    pub ask: Option<(usize, usize)>,
+    pub ask_sel: usize,
+    /// The match out on court now, and the one being played out unseen.
+    pub playing: Option<(usize, usize)>,
+    pub skipping: Option<(usize, usize)>,
+    /// When the draw reveal started, and when the next match starts on its own (none: on Enter only).
+    pub revealed: Option<Instant>,
+    pub start_at: Option<Instant>,
+}
+
+/// The saved cup's text, read at start and kept as written (the main menu's Continue line reads it every frame).
+static SAVED: Mutex<Option<String>> = Mutex::new(None);
+
+fn saved() -> Option<Cup> {
+    SAVED.lock().unwrap_or_else(|e| e.into_inner()).as_deref().and_then(Cup::from_text)
+}
+
+/// The saved cup's next match for Local's Tournament row ("Semifinals: Sam vs Ana"), if one is under way.
+pub(super) fn resume_line() -> Option<String> {
+    saved().filter(|c| c.champion().is_none()).map(|c| c.resume_line())
+}
+
+/// Startup: the saved cup read once.
+pub(super) fn load() {
+    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = save_game::cup::read();
+}
+
+/// `Effect::TourSave`: the cup written between matches; a finished one (or none) cleared.
+pub(super) fn save(m: &Menu) {
+    let mut s = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    match m.tour.cup.as_ref().filter(|c| c.champion().is_none()) {
+        Some(c) => {
+            let t = c.to_text();
+            if let Err(e) = save_game::cup::write(&t) {
+                warn!("tournament.cup: {e}");
+            }
+            *s = Some(t);
+        }
+        None => {
+            save_game::cup::clear();
+            *s = None;
+        }
+    }
+}
+
+/// A typed name kept: the font's characters, no commas (the match's `--names` splits on them), trimmed, at most
+/// [`NAME_MAX`].
+fn clean(s: &str) -> String {
+    let s: String = s.chars().filter(|&c| c != ',' && (c == ' ' || super::FONT.iter().any(|r| r.contains(c)))).collect();
+    s.trim().chars().take(NAME_MAX).collect()
+}
+
+/// A letter typed: capitalised at a word's start.
+fn typed(text: &mut String, c: char) {
+    if text.chars().count() >= NAME_MAX {
+        return;
+    }
+    let c = if text.is_empty() || text.ends_with(' ') { c.to_ascii_uppercase() } else { c };
+    text.push(c);
+}
+
+impl Menu {
+    /// Local's mode list offline: Singles, Doubles, Tournament.
+    pub(super) fn local_mode_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        super::step_rows(k, 3, &mut self.sel, out);
+        let dev = self.p1.unwrap_or(dev);
+        if k.ok {
+            match self.sel {
+                0 => self.local_start(dev, out),
+                1 => {
+                    self.local_start(dev, out);
+                    self.doubles = true;
+                }
+                _ => self.tour_open(out),
+            }
+        } else if k.back {
+            (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
+            out.push(Effect::Sound(1));
+        }
+    }
+
+    /// Tournament chosen: the saved cup's Standings, else Who's playing?.
+    pub(super) fn tour_open(&mut self, out: &mut Vec<Effect>) {
+        if self.tour.cup.is_none() {
+            self.tour.cup = saved().filter(|c| c.champion().is_none());
+        }
+        self.tour.page = if self.tour.cup.is_some() { Page::Standings } else { Page::Setup };
+        (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed) = (None, None, None, None);
+        self.go(Screen::Tournament, out);
+    }
+
+    /// The Who's playing? page's lines.
+    pub(super) fn tour_lines(&self) -> Vec<Line> {
+        let e = &self.tour.entry;
+        let mut v: Vec<Line> = (0..e.entrants.len()).map(Line::Name).collect();
+        if e.people() < crate::play::tournament::SIZES[2] {
+            v.push(Line::Add);
+        }
+        v.extend([Line::Size, Line::Courts, Line::Final, Line::Sets, Line::Games, Line::Cpu, Line::Draw]);
+        v
+    }
+
+    /// The cursor the pointer's row moves on this screen (`pointer::choose`).
+    pub(super) fn tour_cursor(&mut self) -> &mut usize {
+        if self.tour.ask.is_some() { &mut self.tour.ask_sel } else { &mut self.sel }
+    }
+
+    pub(super) fn tour_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        if self.tour.ask.is_some() {
+            return self.tour_ask_step(k, out);
+        }
+        match self.tour.page {
+            Page::Setup => self.tour_setup_step(dev, k, out),
+            Page::Standings => self.tour_standings_step(k, out),
+            Page::Champion => {
+                super::step_rows(k, 2, &mut self.sel, out);
+                if k.ok && self.sel == 0 {
+                    // same names, new draw: back to the names with everyone kept
+                    if let Some(c) = self.tour.cup.take() {
+                        self.tour.entry = c.entry;
+                    }
+                    self.tour.page = Page::Setup;
+                    self.go(Screen::Tournament, out);
+                } else if k.ok || k.back {
+                    self.tour.cup = None;
+                    (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
+                    out.push(Effect::Sound(if k.ok { 2 } else { 1 }));
+                }
+            }
+        }
+    }
+
+    fn tour_setup_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        use Effect::Sound;
+        if let Some((_, _, true)) = self.tour.typing {
+            let mut at = self.sel;
+            let did = osk::step(&mut at, k, out);
+            self.sel = at;
+            let Some((_, text, _)) = self.tour.typing.as_mut() else { return };
+            match did {
+                osk::Did::Type(c) => typed(text, c),
+                osk::Did::Space => typed(text, ' '),
+                osk::Did::Delete => _ = text.pop(),
+                osk::Did::Clear => text.clear(),
+                osk::Did::Done => self.tour_commit(true, out),
+                osk::Did::Close => {
+                    self.tour.typing = None;
+                    self.sel = self.tour.row_back;
+                }
+                osk::Did::Nothing => {}
+            }
+            return;
+        }
+        let lines = self.tour_lines();
+        if self.tour.typing.is_some() {
+            // typed on the keyboard (`typing`): Enter keeps it and starts the next, Esc drops it, ↑↓ keep it and move
+            if k.ok {
+                self.tour_commit(true, out);
+            } else if k.back {
+                self.tour.typing = None;
+                out.push(Sound(1));
+            } else if k.up || k.down {
+                self.tour_commit(false, out);
+                let n = self.tour_lines().len();
+                super::step_rows(k, n, &mut self.sel, out);
+            }
+            return;
+        }
+        super::step_rows(k, lines.len(), &mut self.sel, out);
+        self.sel = self.sel.min(lines.len() - 1);
+        let line = lines[self.sel];
+        let d = k.right as i32 - k.left as i32;
+        let e = &mut self.tour.entry;
+        if k.page {
+            // □ / Tab: the draw size up, round from the biggest to the smallest everyone fits
+            if !e.step_size(true) {
+                while e.step_size(false) {}
+            }
+            out.push(Sound(0));
+            return;
+        }
+        if k.name {
+            return self.tour_draw(out);
+        }
+        if k.back {
+            (self.screen, self.sel) = (Screen::Mode, 2);
+            out.push(Sound(1));
+            return;
+        }
+        let step = if k.ok { 1 } else { d };
+        let r = &mut e.rules;
+        let cycle = |v: Option<usize>, d: i32| -> Option<usize> {
+            // Random, then each court
+            let i = v.map_or(0, |c| c + 1) as i32;
+            let n = COURTS as i32 + 1;
+            let i = (i + d).rem_euclid(n);
+            (i > 0).then(|| i as usize - 1)
+        };
+        match line {
+            Line::Name(i) if k.ok => {
+                let name = if e.entrants[i].human() { e.entrants[i].name.clone() } else { String::new() };
+                let at = if e.entrants[i].human() { i } else { NEW };
+                self.tour_type(dev, at, name, out);
+            }
+            Line::Name(i) if k.card => {
+                out.push(Sound(if e.remove(i) { 1 } else { 3 }));
+                self.sel = self.sel.min(self.tour_lines().len() - 1);
+            }
+            Line::Add if k.ok => self.tour_type(dev, NEW, String::new(), out),
+            Line::Size if step != 0 => {
+                out.push(Sound(if e.step_size(step > 0) { 0 } else { 3 }));
+            }
+            Line::Courts if step != 0 => {
+                r.court = cycle(r.court, step);
+                out.push(Sound(0));
+            }
+            Line::Final if step != 0 => {
+                r.final_court = cycle(r.final_court, step);
+                out.push(Sound(0));
+            }
+            Line::Sets if step != 0 => {
+                let i = SETS.iter().position(|&s| s == r.sets).unwrap_or(0) as i32;
+                r.sets = SETS[(i + step).rem_euclid(SETS.len() as i32) as usize];
+                out.push(Sound(0));
+            }
+            Line::Games if step != 0 => {
+                let i = GAMES.iter().position(|&g| g == r.games).unwrap_or(1) as i32;
+                r.games = GAMES[(i + step).rem_euclid(GAMES.len() as i32) as usize];
+                out.push(Sound(0));
+            }
+            Line::Cpu if step != 0 => {
+                let i = CpuMatches::ALL.iter().position(|&c| c == r.cpu).unwrap_or(0) as i32;
+                r.cpu = CpuMatches::ALL[(i + step).rem_euclid(3) as usize];
+                out.push(Sound(0));
+            }
+            Line::Draw if k.ok => self.tour_draw(out),
+            _ => {}
+        }
+    }
+
+    /// Typing a name starts: a pad (or a touch screen) on the on-screen keys, the keyboard in its line.
+    fn tour_type(&mut self, dev: Dev, at: usize, text: String, out: &mut Vec<Effect>) {
+        let keys = matches!(dev, Dev::Pad(_)) || super::touch_page();
+        self.tour.typing = Some((at, text, keys));
+        if keys {
+            self.tour.row_back = self.sel;
+            self.sel = osk::START;
+        }
+        out.push(Effect::Sound(2));
+    }
+
+    /// The name typed kept: renames its person, or adds one (onto the first Computer line). `next`: and the next name
+    /// starts at once, on the same keys.
+    pub(super) fn tour_commit(&mut self, next: bool, out: &mut Vec<Effect>) {
+        let Some((at, text, keys)) = self.tour.typing.take() else { return };
+        if keys {
+            self.sel = self.tour.row_back;
+        }
+        let name = clean(&text);
+        let e = &mut self.tour.entry;
+        if name.is_empty() {
+            out.push(Effect::Sound(1));
+            return;
+        }
+        if at != NEW && e.entrants.get(at).is_some_and(Entrant::human) {
+            e.entrants[at].name = name;
+        } else if !e.add(&name) {
+            out.push(Effect::Sound(3));
+            return;
+        }
+        out.push(Effect::Sound(0));
+        let lines = self.tour_lines();
+        if next && at == NEW && let Some(i) = lines.iter().position(|l| *l == Line::Add) {
+            if keys {
+                (self.tour.row_back, self.sel) = (i, osk::START);
+            } else {
+                self.sel = i;
+            }
+            self.tour.typing = Some((NEW, String::new(), keys));
+        } else if !keys {
+            self.sel = self.sel.min(lines.len() - 1);
+        }
+    }
+
+    /// Draw ▶: the cup drawn with a seed of its own, the reveal, then the first match after the count.
+    fn tour_draw(&mut self, out: &mut Vec<Effect>) {
+        if !self.tour.entry.ready() {
+            out.push(Effect::Sound(3));
+            return;
+        }
+        self.tour.cup = Some(Cup::draw(self.tour.entry.clone(), dice()));
+        self.tour.page = Page::Standings;
+        let now = Instant::now();
+        self.tour.revealed = Some(now);
+        self.tour.start_at = Some(now + self.reveal_len() + COUNT);
+        self.sel = 0;
+        out.extend([Effect::Sound(2), Effect::TourSave]);
+    }
+
+    /// How long the draw reveal runs.
+    pub(super) fn reveal_len(&self) -> Duration {
+        Duration::from_secs_f32(self.tour.cup.as_ref().map_or(0, |c| c.lines.len()) as f32 * DROP + 0.5)
+    }
+
+    fn tour_standings_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        if self.tour.skipping.is_some() {
+            // Back leaves while a computer match is played out: it's dropped, played again when the cup goes on
+            if k.back {
+                self.tour.skipping = None;
+                (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
+                out.push(Effect::Sound(1));
+            }
+            return;
+        }
+        if k.ok {
+            self.tour_play(out);
+        } else if k.card {
+            // △: the next match's person isn't here: the pop-up
+            if let Some(at) = self.tour.cup.as_ref().and_then(Cup::next) {
+                (self.tour.ask, self.tour.ask_sel, self.tour.start_at) = (Some(at), 0, None);
+                out.push(Effect::Sound(2));
+            }
+        } else if k.page {
+            // the draw reveal again
+            self.tour.revealed = Some(Instant::now());
+            self.tour.start_at = None;
+            out.push(Effect::Sound(0));
+        } else if k.back {
+            // saved after every match: quit any time
+            self.tour.start_at = None;
+            (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
+            out.push(Effect::Sound(1));
+        }
+    }
+
+    /// The next match's two entrants, and who plays it.
+    pub(super) fn tour_next(&self) -> Option<((usize, usize), [usize; 2])> {
+        let c = self.tour.cup.as_ref()?;
+        let at = c.next()?;
+        match c.sides(at.0, at.1) {
+            [Side::In(a), Side::In(b)] => Some((at, [a, b])),
+            _ => None,
+        }
+    }
+
+    /// Enter (or the count) on the Standings: the next match: the people in it play it; two computer players' goes as
+    /// Computer matches says (the pop-up, shown, or played out unseen); none left: the champion.
+    pub(super) fn tour_play(&mut self, out: &mut Vec<Effect>) {
+        self.tour.start_at = None;
+        let Some((at, sides)) = self.tour_next() else {
+            if self.tour.cup.as_ref().is_some_and(|c| c.champion().is_some()) {
+                self.tour.page = Page::Champion;
+                self.sel = 0;
+            }
+            return;
+        };
+        let c = self.tour.cup.as_ref().expect("a next match has its cup");
+        if sides.iter().any(|&e| c.entry.entrants[e].human()) {
+            return self.tour_launch(at, false, out);
+        }
+        match c.entry.rules.cpu {
+            CpuMatches::Ask => {
+                (self.tour.ask, self.tour.ask_sel) = (Some(at), 0);
+                out.push(Effect::Sound(2));
+            }
+            CpuMatches::Watch => self.tour_launch(at, true, out),
+            CpuMatches::Skip => self.tour.skipping = Some(at),
+        }
+    }
+
+    /// The pop-up's pills: the person's own first when the match has one.
+    pub(super) fn ask_pills(&self) -> Vec<Pill> {
+        let human = self.tour_next().is_some_and(|(_, s)| s.iter().any(|&e| self.tour.cup.as_ref().is_some_and(|c| c.entry.entrants[e].human())));
+        if human { vec![Pill::Plays, Pill::Watch, Pill::Skip] } else { vec![Pill::Watch, Pill::Skip] }
+    }
+
+    fn tour_ask_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        let pills = self.ask_pills();
+        let n = pills.len();
+        if k.left || k.right || k.up || k.down {
+            self.tour.ask_sel = if k.right || k.down { (self.tour.ask_sel + 1) % n } else { (self.tour.ask_sel + n - 1) % n };
+            out.push(Effect::Sound(0));
+        }
+        let Some(at) = self.tour.ask else { return };
+        if k.back {
+            self.tour.ask = None;
+            out.push(Effect::Sound(1));
+        } else if k.ok {
+            self.tour.ask = None;
+            match pills[self.tour.ask_sel.min(n - 1)] {
+                Pill::Plays => self.tour_launch(at, false, out),
+                Pill::Watch => self.tour_launch(at, true, out),
+                Pill::Skip => {
+                    self.tour.skipping = Some(at);
+                    out.push(Effect::Sound(2));
+                }
+            }
+        }
+    }
+
+    /// Match `at` started with its two entrants on the characters drawn for them, the cup's court and length: each
+    /// person on a controller (`tour_seats`), unless `cpu` (every side the computer's).
+    fn tour_launch(&mut self, at: (usize, usize), cpu: bool, out: &mut Vec<Effect>) {
+        let Some(c) = self.tour.cup.as_ref() else { return };
+        let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { return };
+        let picks = c.match_picks(a, b);
+        let human = [a, b].map(|e| !cpu && c.entry.entrants[e].human());
+        let (court, sets, games) = (c.court(at).unwrap_or(COURTS), c.entry.rules.sets, c.entry.rules.games);
+        (self.doubles, self.rematch, self.bots) = (false, false, [false; 4]);
+        self.players = [Player::default(); 4];
+        for (p, &(ch, costume)) in picks.iter().enumerate() {
+            let cursor = GRID.iter().position(|g| g.0 == ch).unwrap_or(0);
+            self.players[p] = Player { cursor, costume, ready: true, ..default() };
+        }
+        // a person's seat: a controller handed out at the launch (`tour_seats`)
+        self.seats = [human[0].then_some(Dev::Open), human[1].then_some(Dev::Open), None, None];
+        self.court = court;
+        self.sets = SETS.iter().position(|&s| s == sets).unwrap_or(0);
+        self.games = games;
+        self.roll = dice();
+        if self.umpire as usize > UMPIRES {
+            self.umpire = UMPIRES as u8;
+        }
+        self.tour.playing = Some(at);
+        self.screen = Screen::Playing;
+        out.extend([Effect::Sound(2), Effect::Launch]);
+    }
+
+    /// At the launch: each person's seat gets a controller: the first 1P's, the second the next one plugged in (the
+    /// keyboard, then the pads). One short: that side is the computer's.
+    pub(super) fn tour_seats(&mut self, pads: &[Entity]) {
+        if self.tour.playing.is_none() {
+            return;
+        }
+        let first = self.p1.unwrap_or(Dev::Keys);
+        let mut free = std::iter::once(first).chain(std::iter::once(Dev::Keys)).chain(pads.iter().map(|&e| Dev::Pad(e))).filter(|&d| d != Dev::Open).collect::<Vec<_>>();
+        free.dedup();
+        let mut free = free.into_iter();
+        for p in 0..2 {
+            if self.seats[p] == Some(Dev::Open) {
+                self.seats[p] = free.next();
+            }
+        }
+    }
+
+    /// The launch's flags with the entrants' names on their characters (a computer player's blank).
+    pub(super) fn tour_flags(&self, mut a: Vec<String>) -> Vec<String> {
+        let (Some(at), Some(c)) = (self.tour.playing, self.tour.cup.as_ref()) else { return a };
+        let [Side::In(x), Side::In(y)] = c.sides(at.0, at.1) else { return a };
+        if let Some(i) = a.iter().position(|s| s == "--names") {
+            a.drain(i..(i + 2).min(a.len()));
+        }
+        let name = |e: usize| if c.entry.entrants[e].human() { c.entry.entrants[e].name.clone() } else { String::new() };
+        a.extend(["--names".into(), format!("{},{}", name(x), name(y))]);
+        save_game::clear_result();
+        a
+    }
+
+    /// Match `at` won: its result into the cup (side 0 the upper line's), saved, and the next match counted down.
+    pub(super) fn tour_record(&mut self, at: (usize, usize), winner: usize, sets: [i32; 2], games: [[i32; 5]; 2], out: &mut Vec<Effect>) {
+        let Some(c) = self.tour.cup.as_mut() else { return };
+        let won = crate::play::tournament::won(c.entry.rules.sets, sets, games);
+        let total = [games[0].iter().sum(), games[1].iter().sum()];
+        c.record(at, Score { winner, won, bye: false, games: total });
+        // the Standings after every match, the final's too: the champion's page follows on the count or Enter
+        self.tour.page = Page::Standings;
+        self.tour.start_at = Some(Instant::now() + COUNT);
+        self.sel = 0;
+        out.push(Effect::TourSave);
+    }
+
+    /// Every frame (`after_result`): back from a cup's match, its result recorded and the Standings up (a match quit
+    /// before its end isn't: it's played again); the count's end starts the next match. `true`: it was a cup's match.
+    pub(super) fn tour_frame(&mut self, out: &mut Vec<Effect>) -> bool {
+        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| Instant::now() >= t) {
+            self.tour_play(out);
+        }
+        if self.tour.playing.is_none() || matches!(self.screen, Screen::Playing | Screen::Tournament) {
+            return false;
+        }
+        let at = self.tour.playing.take().expect("checked");
+        // the result screen's choice: the cup goes on from the Standings whatever it was
+        crate::play::match_stats::next::take();
+        self.screen = Screen::Tournament;
+        (self.tour.page, self.tour.revealed, self.tour.start_at, self.sel) = (Page::Standings, None, None, 0);
+        if let Some(r) = save_game::take_result() {
+            self.tour_record(at, r.winner, r.sets, r.games, out);
+        }
+        true
+    }
+
+    /// The legend while the tournament's page is up.
+    pub(super) fn tour_legend(&self) -> Vec<(super::legend::Act, &'static str)> {
+        use super::legend::Act as L;
+        if self.tour.ask.is_some() {
+            return vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Back, "Back")];
+        }
+        match self.tour.page {
+            Page::Setup if self.tour.typing.as_ref().is_some_and(|t| t.2) => osk::legend(self.sel, Some("Next name")),
+            Page::Setup if self.tour.typing.is_some() => vec![(L::Type, "Type name"), (L::Ok, "Next name"), (L::Back, "Cancel")],
+            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Page, "Draw size"), (L::Name, "Draw"), (L::Back, "Back")],
+            Page::Standings if self.tour.skipping.is_some() => vec![(L::Back, "Save & quit")],
+            Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Replay draw"), (L::Back, "Save & quit")],
+            Page::Champion => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
+        }
+    }
+}
+
+/// The keyboard typing a name: letters, Space and Backspace go in (taken from the menu's keys), in its line or into the
+/// on-screen keys' field (a phone's own keyboard types there; its Return, or Enter, is the keys' Next name). Off the
+/// typing, Delete takes the line's entrant out.
+pub(super) fn typing(mut menu: ResMut<Menu>, mut keys: ResMut<ButtonInput<KeyCode>>, mut typed_keys: MessageReader<bevy::input::keyboard::KeyboardInput>) {
+    use bevy::input::keyboard::Key;
+    if menu.screen != Screen::Tournament || menu.tour.page != Page::Setup || menu.tour.ask.is_some() {
+        typed_keys.clear();
+        return;
+    }
+    if menu.tour.typing.is_none() {
+        if keys.just_pressed(KeyCode::Delete) {
+            let lines = menu.tour_lines();
+            if let Some(Line::Name(i)) = lines.get(menu.sel).copied() {
+                menu.tour.entry.remove(i);
+                let n = menu.tour_lines().len();
+                menu.sel = menu.sel.min(n - 1);
+            }
+        }
+        typed_keys.clear();
+        return;
+    }
+    let on_keys = menu.tour.typing.as_ref().is_some_and(|t| t.2);
+    for e in typed_keys.read().filter(|e| e.state.is_pressed()) {
+        let enter = matches!(&e.logical_key, Key::Enter) || matches!(&e.logical_key, Key::Character(c) if c.contains(['\n', '\r']));
+        if enter && on_keys {
+            // the menu's OK then takes the keys' Next name
+            menu.sel = osk::DONE;
+            continue;
+        }
+        let Some((_, text, _)) = menu.tour.typing.as_mut() else { break };
+        match &e.logical_key {
+            Key::Character(c) if !enter => {
+                if !e.repeat {
+                    c.chars().filter(|&c| c != ',' && super::FONT.iter().any(|r| r.contains(c))).for_each(|c| typed(text, c));
+                }
+                keys.clear_just_pressed(e.key_code);
+            }
+            Key::Space => {
+                typed(text, ' ');
+                keys.clear_just_pressed(e.key_code);
+            }
+            Key::Backspace => {
+                text.pop();
+                keys.clear_just_pressed(e.key_code);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A computer-only match being played out unseen (`Skip to result`); kept off the menu (a Bevy app isn't `Send`).
+#[derive(Default)]
+pub(super) struct Skipper(Option<crate::play::play_out::PlayOut>);
+
+/// Each frame: the match being played out ticked for a slice (the menu keeps drawing), its result into the cup once
+/// it's over.
+pub(super) fn skip(mut menu: ResMut<Menu>, mut job: NonSendMut<Skipper>, args: Res<crate::Args>) {
+    let Some(at) = menu.tour.skipping else {
+        job.0 = None;
+        return;
+    };
+    let Some(c) = menu.tour.cup.as_ref() else {
+        menu.tour.skipping = None;
+        return;
+    };
+    let Some(p) = job.0.as_mut() else {
+        let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else {
+            menu.tour.skipping = None;
+            return;
+        };
+        let picks = c.match_picks(a, b);
+        let roll = dice();
+        let s = crate::play::play_out::Setup {
+            iso: args.iso.clone(),
+            chars: picks.map(|p| p.0),
+            outfits: picks.map(|p| p.1),
+            court: c.court(at).unwrap_or((roll % COURTS as u64) as usize),
+            umpire: ((roll >> 8) % UMPIRES as u64) as u8,
+            sets: (c.entry.rules.sets + 1) / 2,
+            games: c.entry.rules.games,
+            seed: (roll >> 16) as u32,
+        };
+        job.0 = Some(crate::play::play_out::PlayOut::new(&s));
+        return;
+    };
+    let mut out = Vec::new();
+    if let Some(o) = p.run_for(0.008) {
+        menu.tour_record(at, o.winner, o.sets, o.games, &mut out);
+    } else if p.stuck() {
+        // ponytail: never seen; given up on, a coin toss sends one side through
+        warn!("a played-out tournament match never ended");
+        let w = (dice() & 1) as usize;
+        menu.tour_record(at, w, [0; 2], [[0; 5]; 2], &mut out);
+    } else {
+        return;
+    }
+    job.0 = None;
+    menu.tour.skipping = None;
+    if out.contains(&Effect::TourSave) {
+        save(&menu);
+    }
+}
+
+/// The faces the tournament's pages show: the next match's two characters, the champion's.
+pub(super) fn faces(m: &Menu) -> Vec<super::Who> {
+    let Some(c) = m.tour.cup.as_ref() else { return vec![] };
+    let mut v: Vec<usize> = m.tour_next().map(|(_, [a, b])| c.match_picks(a, b).map(|p| p.0).to_vec()).unwrap_or_default();
+    v.extend(c.champion().map(|e| c.picks[e].0));
+    v.into_iter().map(super::Who::Disc).collect()
+}
+
+/// `HST_MENU=tour-…` shots: a sample cup at each page (`tour-setup`, `-type`, `-keys`, `-standings`, `-ask`,
+/// `-champion`).
+pub(super) fn sample(m: &mut Menu, screen: &str) {
+    let mut e = Entry::default();
+    for n in ["Dad", "Sam", "Ana", "Grandpa", "Lee"] {
+        e.add(n);
+    }
+    m.tour.entry = e.clone();
+    m.tour.page = Page::Setup;
+    match screen {
+        "tour-type" | "tour-keys" => {
+            let keys = screen == "tour-keys";
+            m.sel = m.tour_lines().iter().position(|l| *l == Line::Add).unwrap_or(0);
+            m.tour.row_back = m.sel;
+            if keys {
+                m.sel = osk::START;
+            }
+            m.tour.typing = Some((NEW, "Mo".into(), keys));
+        }
+        "tour-setup" => {}
+        _ => {
+            let mut c = Cup::draw(e, 7);
+            // the first round played but its last match, Dad's next
+            for _ in 0..3 {
+                let Some(at) = c.next() else { break };
+                c.record(at, Score { winner: 0, won: [4, 2], bye: false, games: [4, 2] });
+            }
+            if screen == "tour-champion" {
+                while let Some(at) = c.next() {
+                    c.record(at, Score { winner: 1, won: [3, 4], bye: false, games: [3, 4] });
+                }
+                m.tour.page = Page::Champion;
+            } else {
+                m.tour.page = Page::Standings;
+                m.tour.start_at = Some(Instant::now() + COUNT);
+            }
+            m.tour.cup = Some(c);
+            if screen == "tour-ask" {
+                m.tour.ask = m.tour.cup.as_ref().and_then(Cup::next);
+            }
+        }
+    }
+}
+
+pub(super) fn plugin(app: &mut App) {
+    app.insert_non_send(Skipper::default());
+    app.add_systems(Startup, load);
+    app.add_systems(Update, (typing.before(super::step), skip.after(super::step)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(f: impl FnOnce(&mut Press)) -> Press {
+        let mut p = Press::default();
+        f(&mut p);
+        p
+    }
+
+    /// Main → Local → Tournament (the mode list's third row) → names typed → Draw: the cup drawn, its Standings up
+    /// and saved.
+    #[test]
+    fn local_mode_list_to_a_drawn_cup() {
+        let (ok, down) = (press(|p| p.ok = true), press(|p| p.down = true));
+        let mut m = Menu::default();
+        m.step(Dev::Keys, ok);
+        assert_eq!(m.screen, Screen::Mode);
+        m.step(Dev::Keys, down);
+        m.step(Dev::Keys, down);
+        m.step(Dev::Keys, ok);
+        assert_eq!((m.screen, m.tour.page), (Screen::Tournament, Page::Setup));
+        // + Add name, typed on the keyboard, Enter, the next name, an empty Enter ends it
+        m.sel = m.tour_lines().iter().position(|l| *l == Line::Add).unwrap();
+        m.step(Dev::Keys, ok);
+        for name in ["dad", "sam"] {
+            name.chars().for_each(|c| typed(&mut m.tour.typing.as_mut().unwrap().1, c));
+            m.step(Dev::Keys, ok);
+        }
+        m.step(Dev::Keys, ok);
+        assert!(m.tour.typing.is_none());
+        let e = &m.tour.entry;
+        assert_eq!((e.people(), e.computers(), e.size), (2, 6, 8));
+        assert_eq!(e.entrants[0].name, "Dad");
+        // □: the draw size up; Start: draw
+        m.step(Dev::Keys, press(|p| p.page = true));
+        assert_eq!(m.tour.entry.size, 16);
+        let out = m.step(Dev::Keys, press(|p| p.name = true));
+        assert!(out.contains(&Effect::TourSave));
+        let c = m.tour.cup.as_ref().unwrap();
+        assert_eq!((m.tour.page, c.lines.len(), c.entry.people()), (Page::Standings, 16, 2));
+        assert!(m.tour.start_at.is_some(), "the first match counts down");
+    }
+
+    /// A person's match starts with no character select: the drawn characters, the cup's rules, the person on 1P's
+    /// controller, the other side the computer's, the entrants' names; its result goes into the cup.
+    #[test]
+    fn a_match_plays_with_the_drawn_characters() {
+        let mut m = Menu::default();
+        let mut e = Entry::default();
+        e.add("Dad");
+        e.step_size(false);
+        e.rules.sets = 3;
+        e.rules.games = 6;
+        m.tour.cup = Some(Cup::draw(e, 42));
+        (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
+        // two computer players' matches first (Skip asked): played out unseen; Dad's next
+        while let Some((at, sides)) = m.tour_next() {
+            let c = m.tour.cup.as_ref().unwrap();
+            if sides.iter().any(|&x| c.entry.entrants[x].human()) {
+                break;
+            }
+            m.tour_record(at, 0, [1, 0], [[4, 0, 0, 0, 0], [1, 0, 0, 0, 0]], &mut vec![]);
+        }
+        let (at, sides) = m.tour_next().unwrap();
+        let picks = m.tour.cup.as_ref().unwrap().match_picks(sides[0], sides[1]);
+        let out = m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!(out, [Effect::Sound(2), Effect::Launch]);
+        assert_eq!((m.screen, m.tour.playing), (Screen::Playing, Some(at)));
+        m.tour_seats(&[]);
+        let a = m.tour_flags(m.args(&[]));
+        let flag = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].clone();
+        assert_eq!(flag("--chars"), format!("{},{}", picks[0].0, picks[1].0));
+        assert_eq!((flag("--sets"), flag("--games")), ("2".into(), "6".into()));
+        let dad = sides.iter().position(|&x| m.tour.cup.as_ref().unwrap().entry.entrants[x].human()).unwrap();
+        assert_eq!(flag("--names"), if dad == 0 { "Dad," } else { ",Dad" });
+        assert_eq!(flag("--pads").split(',').nth(dad), Some("k"));
+        // back from it (the result screen's choice ignored): the result in, the Standings counting down
+        m.screen = Screen::Main;
+        assert!(m.tour_frame(&mut vec![]));
+        assert_eq!((m.screen, m.tour.page, m.tour.playing), (Screen::Tournament, Page::Standings, None));
+        m.tour_record(at, dad, [2, 1], [[6, 3, 6, 0, 0], [4, 6, 2, 0, 0]], &mut vec![]);
+        let c = m.tour.cup.as_ref().unwrap();
+        assert_eq!(c.last, Some(at));
+        assert!(m.tour.start_at.is_some());
+    }
+
+    /// Two computer players' match on Skip: played out, never launched.
+    #[test]
+    fn a_computer_match_on_skip_is_not_launched() {
+        let mut m = Menu::default();
+        let mut e = Entry::default();
+        e.rules.cpu = CpuMatches::Skip;
+        m.tour.cup = Some(Cup::draw(e, 1));
+        (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
+        let out = m.step(Dev::Keys, press(|p| p.ok = true));
+        assert!(!out.contains(&Effect::Launch));
+        assert!(m.tour.skipping.is_some() && m.screen == Screen::Tournament);
+    }
+
+    /// The final's result shows on the Standings too; Enter (or the count) then opens the champion's page.
+    #[test]
+    fn the_final_goes_through_the_standings() {
+        let mut m = Menu::default();
+        let mut e = Entry::default();
+        e.add("Dad");
+        e.step_size(false);
+        m.tour.cup = Some(Cup::draw(e, 3));
+        (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
+        while let Some((at, _)) = m.tour_next() {
+            m.tour_record(at, 0, [1, 0], [[4, 0, 0, 0, 0], [2, 0, 0, 0, 0]], &mut vec![]);
+            assert_eq!(m.tour.page, Page::Standings);
+        }
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!(m.tour.page, Page::Champion);
+    }
+
+    /// Typed names keep the font's characters, never a comma (the match's names flag splits on it).
+    #[test]
+    fn names_are_cleaned() {
+        assert_eq!(clean("  Ann, Lee  "), "Ann Lee");
+        assert_eq!(clean("abcdefghijklmnop"), "abcdefghijkl");
+    }
+}

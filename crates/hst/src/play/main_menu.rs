@@ -87,6 +87,9 @@ mod splash;
 mod takeover;
 mod touch_seat;
 mod update_ask;
+/// F8: Tournament mode's pages (`tour.rs`) and their layout (`tour_screen.rs`).
+mod tour;
+mod tour_screen;
 
 /// Characters on the select screen.
 const CHARS: usize = 14;
@@ -633,6 +636,8 @@ enum Screen {
     Mods,
     /// M97: Extras (`extras.rs`): Donate.
     Extras,
+    /// F8: Tournament mode (`tour.rs`): Who's playing?, the Standings, the champion.
+    Tournament,
     /// A match is running (the window is hidden).
     Playing,
 }
@@ -816,6 +821,8 @@ struct Menu {
     over: Option<(Screen, usize)>,
     /// M149: each input's last pick, for as long as the game stays open.
     last_picks: last_picks::Picks,
+    /// F8: Tournament mode's entry, cup and pages.
+    tour: tour::Tour,
 }
 
 impl Default for Menu {
@@ -889,6 +896,7 @@ impl Default for Menu {
             takeover: default(),
             over: None,
             last_picks: default(),
+            tour: default(),
         }
     }
 }
@@ -922,6 +930,8 @@ enum Effect {
     Hear(u8, u8, u8),
     /// B369: `favorites.txt` written.
     SaveFavorites,
+    /// F8: the tournament's cup written (or cleared once won).
+    TourSave,
 }
 
 /// ↑↓ about `n` rows, wrapping.
@@ -1644,6 +1654,9 @@ impl Menu {
                 self.rows_top = options::page_top(self);
             }
             Screen::Controls => self.controls_step(k, &mut out),
+            // F8: Local's mode list: Singles, Doubles, Tournament
+            Screen::Mode if !self.online() => self.local_mode_step(dev, k, &mut out),
+            Screen::Tournament => self.tour_step(dev, k, &mut out),
             Screen::Mode if self.hosts(dev) => {
                 if k.up || k.down || k.left || k.right {
                     self.doubles = !self.doubles;
@@ -1718,7 +1731,8 @@ impl Menu {
                     self.screen = Screen::Playing;
                 }
                 // B516: whoever chose it, 1P is the splash's
-                Row::Local => self.local_start(self.p1.unwrap_or(dev), out),
+                // F8: Local's mode list (Singles, Doubles, Tournament)
+                Row::Local => self.go(Screen::Mode, out),
                 Row::Online if !self.stale.1 && crate::update::latest().is_some() => {
                     self.stale = (Some(0), true);
                     out.push(Effect::Sound(2));
@@ -2701,6 +2715,8 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
         "code" | "name" | "relay-url" => Screen::Code,
         "addmods" | "browsemods" | "uploadmods" | "mymods" | "signinmods" | "phonemods" | "phonemods-ask" => Screen::Mods,
         "extras" => Screen::Extras,
+        // F8: Tournament mode's pages
+        "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" => Screen::Tournament,
         "press" | "press-claimed" | "press-quit" => Screen::Press,
         // B516: a fresh start opens on the splash
         "" if fresh => Screen::Press,
@@ -2737,6 +2753,9 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
     // M195: `continue*`: saved matches (`continue_screen::sample`)
     if fresh && screen.starts_with("continue") {
         continue_screen::sample(&mut menu, &screen);
+    }
+    if fresh && screen.starts_with("tour-") {
+        tour::sample(&mut menu, &screen);
     }
     if fresh && screen == "main-mods" {
         menu.sel = menu.main_at(home::Row::Mods);
@@ -2963,7 +2982,7 @@ struct Draw<'a> {
 
 const WHITE: [f32; 3] = [128.0; 3];
 /// B141: our colours. Each screen's title and the colour of its bar (the wall's, as the disc's bars had it).
-const TITLES: [(&str, [f32; 3]); 11] = [
+const TITLES: [(&str, [f32; 3]); 12] = [
     ("Main Menu", [102.0, 85.0, 25.0]),
     ("Settings", [110.0, 65.0, 75.0]),
     ("Game Selection", [75.0, 52.0, 85.0]),
@@ -2975,13 +2994,14 @@ const TITLES: [(&str, [f32; 3]); 11] = [
     ("Online", [32.0, 67.0, 98.0]),
     ("Select Umpire", [55.0, 80.0, 42.0]),
     ("Extras", [102.0, 85.0, 25.0]),
+    ("Tournament", [110.0, 80.0, 30.0]),
 ];
 /// Rims and outlines.
 const INK: [f32; 3] = [15.0; 3];
 /// Gold words: play styles, names, "Ready to go!".
 const GOLD: [f32; 3] = [128.0, 112.0, 30.0];
 /// The Singles and Doubles bars' fills.
-const MODE_FILL: [[f32; 3]; 2] = [[110.0, 55.0, 80.0], [30.0, 92.0, 110.0]];
+const MODE_FILL: [[f32; 3]; 3] = [[110.0, 55.0, 80.0], [30.0, 92.0, 110.0], [118.0, 92.0, 30.0]];
 /// The player cards' fills (1P pink, 2P orange, 3P blue, 4P green), darker than [`COLOURS`]' words.
 const CARD_FILL: [[f32; 3]; 4] = [[104.0, 52.0, 72.0], [104.0, 66.0, 26.0], [22.0, 46.0, 66.0], [38.0, 52.0, 18.0]];
 const STYLE_NAMES: [&str; 4] = ["All-round Player", "Baseline Player", "Net Player", "Big Server"];
@@ -3343,6 +3363,18 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         Screen::Main => home::layout(&mut d, m, text, controllers, hand_x),
         Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => options::page_layout(&mut d, m, hand_x),
         Screen::Controls => options::controls_layout(&mut d, m, bind, hand_x),
+        // F8: Local's mode list: Singles, Doubles, Tournament (with the saved cup's next match)
+        Screen::Mode if !m.online() => {
+            d.frame(2, WALL);
+            let cont = tour::resume_line().map(|l| format!("Tournament: {l}"));
+            for (i, words) in ["Singles", "Doubles", cont.as_deref().unwrap_or("Tournament")].into_iter().enumerate() {
+                let rect = [131.0, 127.0 + 64.0 * i as f32, 378.0, 47.0];
+                mode_bar(&mut d, i, i == m.sel, rect, words);
+                d.hit(rect, pointer::Act::Row(i, pointer::OK));
+            }
+            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [76.0 + hand_x, 136.0 + 64.0 * m.sel.min(2) as f32, 64.0, 32.0], WHITE, 128.0);
+            d.info(if m.sel == 2 { "A knockout cup for up to 16: type the players' names, draw, and play it out match by match." } else { text.msg(192) });
+        }
         Screen::Mode => {
             d.frame(2, WALL);
             // the whole pill, its dark rim included (it runs to the sheet's edges), at the same scale and place as before
@@ -3369,6 +3401,7 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         Screen::Online | Screen::Lobbies | Screen::Lobby | Screen::Code => online::layout(&mut d, m, hand_x),
         Screen::Mods => mods_screen::layout(&mut d, m, hand_x),
         Screen::Extras => extras::layout(&mut d, m, hand_x),
+        Screen::Tournament => tour_screen::layout(&mut d, m, text, hand_x),
     }
     // M136: the mod downloads / uploads under way, and the Reload popup once they've changed the mods (any screen)
     mods_screen::transfers_layout(&mut d, m);
@@ -3814,7 +3847,9 @@ fn step(
                         continue;
                     }
                     // M195: a saved match resumed: its own setup
-                    let a = continue_screen::launch_flags(&menu, &pads).unwrap_or_else(|| menu.args(&pads));
+                    // F8: a cup's match: its people on controllers, its names
+                    menu.tour_seats(&pads);
+                    let a = continue_screen::launch_flags(&menu, &pads).unwrap_or_else(|| menu.tour_flags(menu.args(&pads)));
                     // every one asked at once (no short-circuit), then tried again next frame
                     if !a.windows(3).filter(|w| w[0] == "--slot-mod").fold(true, |ok, w| crate::modfs::ready(std::path::Path::new(&w[2])) & ok) | !umpire_mods::launch_ready(&a) {
                         *launching = true;
@@ -3844,6 +3879,7 @@ fn step(
                     });
                     commands.insert_resource(crate::mode::Next(Some(crate::match_mode(&args.iso, &a, back))));
                 }
+                Effect::TourSave => tour::save(&menu),
                 Effect::SaveFavorites => {
                     let path = tabs::path(&args.iso);
                     if let Err(e) = crate::store::write(&path, tabs::text(&menu.favs)) {
@@ -4128,7 +4164,7 @@ impl Screen {
             Screen::Mode | Screen::Assign | Screen::Chars => Some(2),
             Screen::Confirm => Some(3),
             Screen::Online | Screen::Lobbies | Screen::Lobby | Screen::Code => Some(1),
-            Screen::Mods | Screen::Extras => Some(1),
+            Screen::Mods | Screen::Extras | Screen::Tournament => Some(1),
             Screen::Playing => None,
         }
     }
@@ -4191,6 +4227,7 @@ pub fn plugin(app: &mut App) {
     assign_shake::plugin(app);
     mods_screen::plugin(app);
     osk::plugin(app);
+    tour::plugin(app);
     // B221/B244: the menus take taps, so the on-screen pad's stick keeps to its corner there; the match frees it
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Startup, || crate::web::touch_menu(true));
@@ -4554,6 +4591,9 @@ mod tests {
 
     /// B216: 2P a computer player 1P picks for (as an online lobby's), not an open seat's automatic pick.
     fn add_com(m: &mut Menu) {
+        if m.screen == Screen::Mode {
+            m.step(Dev::Keys, press(|p| &mut p.ok)); // F8: Singles on Local's mode list
+        }
         assert_eq!(m.screen, Screen::Chars);
         m.bots[1] = true;
     }
@@ -4566,6 +4606,7 @@ mod tests {
         let (ok, back) = (press(|p| &mut p.ok), press(|p| &mut p.back));
         let mut m = Menu::default();
         m.step(Dev::Keys, ok);
+        m.step(Dev::Keys, ok); // F8: Singles on Local's mode list
         assert_eq!(m.screen, Screen::Chars);
         assert_eq!(m.driven(Dev::Keys), Some(0));
         m.step(Dev::Keys, press(|p| &mut p.right)); // from Random onto Ashley
@@ -4607,6 +4648,7 @@ mod tests {
     fn touch_back_after_1p_picks_undoes_it() {
         let mut m = Menu::default();
         m.step(Dev::Keys, press(|p| &mut p.ok));
+        m.step(Dev::Keys, press(|p| &mut p.ok)); // F8: Singles on Local's mode list
         m.step(Dev::Keys, press(|p| &mut p.right));
         m.step(Dev::Keys, press(|p| &mut p.ok));
         assert!(m.players[0].ready && m.driven(Dev::Keys) == Some(1));
@@ -4627,6 +4669,7 @@ mod tests {
         let pad = Dev::Pad(Entity::from_raw_u32(9).unwrap());
         let mut m = Menu::default();
         m.step(pad, press(|p| &mut p.ok));
+        m.step(pad, press(|p| &mut p.ok)); // F8: Singles on Local's mode list
         assert_eq!((m.screen, m.seats), (Screen::Chars, [Some(pad), None, None, None]));
         m.step(pad, press(|p| &mut p.right));
         m.step(pad, press(|p| &mut p.ok));
@@ -4647,6 +4690,7 @@ mod tests {
         let pad = Dev::Pad(a);
         let mut m = Menu::default();
         m.step(pad, press(|p| &mut p.ok));
+        m.step(pad, press(|p| &mut p.ok)); // F8: Singles on Local's mode list
         assert_eq!(m.seats[0], Some(pad));
         m.takes_lost_1p(Dev::Keys, &[a]);
         assert_eq!(m.seats[0], Some(pad), "1P's pad is in");
@@ -4672,6 +4716,7 @@ mod tests {
         let mut m = Menu::default();
         let ok = press(|p| &mut p.ok);
         m.step(Dev::Keys, ok); // Local: straight to the roster (B331)
+        m.step(Dev::Keys, ok); // F8: Singles on Local's mode list
         assert_eq!(m.screen, Screen::Chars);
         m.step(pad, ok); // the pad joins as 2P
         assert_eq!((m.doubles, m.seats), (false, [Some(Dev::Keys), Some(pad), None, None]));
@@ -5062,6 +5107,7 @@ mod tests {
         assert_eq!((m.screen, m.args(&[])), (Screen::Playing, first));
         (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Local));
         m.step(Dev::Keys, press(|p| &mut p.ok));
+        m.step(Dev::Keys, press(|p| &mut p.ok)); // F8: Singles on Local's mode list
         assert_eq!(m.screen, Screen::Chars);
         m.step(Dev::Keys, press(|p| &mut p.back)); // concept: off 1P's seat, then out
         m.step(Dev::Keys, press(|p| &mut p.back));
@@ -5330,6 +5376,7 @@ mod tests {
         assert_eq!(m.screen, Screen::Main);
         // the keyboard starts Local as 1P; on the select the pad still joins as 2P
         m.step(Dev::Keys, press(|p| &mut p.ok));
+        m.step(Dev::Keys, press(|p| &mut p.ok)); // F8: Singles on Local's mode list
         assert_eq!((m.screen, m.seats[0]), (Screen::Chars, Some(Dev::Keys)));
         m.step(pad, press(|p| &mut p.ok));
         assert_eq!(m.seats[..2], [Some(Dev::Keys), Some(pad)]);
@@ -5341,6 +5388,7 @@ mod tests {
         let ok = press(|p| &mut p.ok);
         let mut m = Menu::default();
         m.step(p1, ok); // a pad chose Local: it is 1P, on the roster (B331)
+        m.step(p1, ok); // F8: Singles on Local's mode list
         assert_eq!(m.screen, Screen::Chars);
         // each device's ✕ joins the next free seat; B361: the third makes it doubles, 2P staying 1P's partner
         m.step(p2, ok);
@@ -5368,6 +5416,7 @@ mod tests {
         // singles: the keyboard can be 2P
         let mut m = Menu::default();
         m.step(p0, ok);
+        m.step(p0, ok); // F8: Singles on Local's mode list
         m.step(Dev::Keys, ok);
         assert_eq!((m.doubles, m.seats), (false, [Some(p0), Some(Dev::Keys), None, None]));
         assert_eq!(m.args(&[]).iter().skip_while(|x| *x != "--pads").nth(1).unwrap(), "-,k");
@@ -5651,6 +5700,7 @@ mod tests {
         // M1n: a costume whose model failed to load is passed by L1 / R1 and can't be readied on
         let mut m = Menu { mods: vec![fake("c", 3, 3)], ..default() };
         m.step(Dev::Keys, ok);
+        m.step(Dev::Keys, ok); // F8: Singles on Local's mode list
         m.put(0, Some(Who::Mod(0)));
         m.broken.insert((0, 1));
         m.step(Dev::Keys, press(|p| &mut p.next));
