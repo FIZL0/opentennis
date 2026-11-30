@@ -33,6 +33,8 @@ mod play {
     pub mod menu;
     /// F8: Tournament mode's cup (the draw, the bracket, its save text).
     pub mod tournament;
+    /// F12: Challenge mode's progress and ladder rules.
+    pub mod challenge;
 }
 
 use bevy::mesh::Indices;
