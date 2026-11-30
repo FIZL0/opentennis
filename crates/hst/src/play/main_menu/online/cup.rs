@@ -133,7 +133,21 @@ impl Menu {
             return Some("The host starts each match".into());
         }
         let waiting = self.cup_waiting();
-        (!waiting.is_empty()).then(|| format!("Waiting for {} to leave the results", waiting.join(", ")))
+        if !waiting.is_empty() {
+            return Some(format!("Waiting for {} to leave the results", waiting.join(", ")));
+        }
+        // its players pick on their own select, so the offline "grab a controller" doesn't fit; a match of two computer
+        // players keeps the offline line
+        let c = self.tour.cup.as_ref()?;
+        let (round, i) = c.next()?;
+        let [Side::In(a), Side::In(b)] = c.sides(round, i) else { return None };
+        if !c.entry.entrants[a].human() && !c.entry.entrants[b].human() {
+            return None;
+        }
+        Some(match self.tour.start_at {
+            Some(t) => format!("Starts in {}", t.saturating_duration_since(Instant::now()).as_secs() + 1),
+            None => "Play when ready".into(),
+        })
     }
 
     /// The host ends the cup (Back, or the champion's page): every machine back in the lobby, its line-up as before.
@@ -263,9 +277,11 @@ impl Menu {
             }
             return;
         }
+        let mut drawn = false;
         if r.cup != self.tour.wire {
             let Some(c) = Cup::from_text(&r.cup) else { return };
             let fresh = !self.tour.online || self.tour.cup.is_none();
+            drawn = fresh;
             self.tour.wire = r.cup.clone();
             self.tour.page = if c.champion().is_some() { Page::Champion } else { Page::Standings };
             if fresh && c.results.iter().flatten().flatten().all(|s| s.bye) {
@@ -273,7 +289,9 @@ impl Menu {
             }
             (self.tour.cup, self.tour.online, self.tour.ask, self.tour.skipping) = (Some(c), true, None, None);
         }
-        if self.tour.online && self.screen == Screen::Lobby && !self.lobby_asking() {
+        // an open lobby sits on its character select: the draw takes a guest off it too
+        let off_select = drawn && !self.tour.picking && matches!(self.screen, Screen::Chars | Screen::Confirm);
+        if self.tour.online && (self.screen == Screen::Lobby || off_select) && !self.lobby_asking() {
             (self.screen, self.sel) = (Screen::Tournament, 0);
         }
     }
@@ -498,6 +516,44 @@ mod tests {
         m.net.room.as_mut().unwrap().cup.clear();
         m.cup_follow();
         assert_eq!((m.screen, m.tour.online, m.tour.cup.is_none()), (Screen::Lobby, false, true));
+    }
+
+    /// F9a: an open lobby sits on its character select; the draw takes a guest from there (or the confirm) onto the
+    /// Standings, but a guest picking for a cup match stays on its select.
+    #[test]
+    fn guest_follows_the_draw_off_its_select() {
+        let cup = Cup::draw(Entry::online(&[("Ann".into(), String::new()), ("Bo".into(), "p2".into())]), 5);
+        for screen in [Screen::Chars, Screen::Confirm] {
+            let mut m = lobby(&[("host", "Ann"), ("p2", "Bo")]);
+            (m.net.hosting, m.net.me, m.screen) = (false, "p2".into(), screen);
+            m.net.go = Some(super::super::Go::Code);
+            m.net.room.as_mut().unwrap().cup = cup.to_text();
+            m.cup_follow();
+            assert_eq!((m.screen, m.tour.page, m.tour.online), (Screen::Tournament, Page::Standings, true), "from {screen:?}");
+        }
+        let mut m = lobby(&[("host", "Ann"), ("p2", "Bo")]);
+        (m.net.hosting, m.net.me, m.screen) = (false, "p2".into(), Screen::Tournament);
+        m.net.room.as_mut().unwrap().cup = cup.to_text();
+        m.cup_follow();
+        (m.screen, m.tour.picking) = (Screen::Chars, true);
+        let mut next = cup.clone();
+        next.picks.clear();
+        m.net.room.as_mut().unwrap().cup = next.to_text();
+        m.cup_follow();
+        assert_eq!(m.screen, Screen::Chars, "picking for a match: stays on the select");
+    }
+
+    /// F9a: the host's Standings give the countdown for a match with a person in it, not the offline "grab a
+    /// controller" (they pick on their own machine); a computer-only match keeps the offline line.
+    #[test]
+    fn host_hint_online() {
+        let mut m = lobby(&[("host", "Ann"), ("p2", "Bo")]);
+        let cup = Cup::draw(Entry::online(&[("Ann".into(), String::new()), ("Bo".into(), "p2".into())]), 5);
+        m.net.room.as_mut().unwrap().ready.insert("p2".into());
+        (m.screen, m.tour.online, m.tour.cup) = (Screen::Tournament, true, Some(cup));
+        assert_eq!(m.cup_hint().as_deref(), Some("Play when ready"));
+        m.net.room.as_mut().unwrap().ready.clear();
+        assert_eq!(m.cup_hint().as_deref(), Some("Waiting for Bo to leave the results"));
     }
 
     /// The launch: every machine's kept menu plays the cup's next match from the room's text, with the names on it;
