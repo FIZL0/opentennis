@@ -1284,7 +1284,7 @@ mod tests {
         np.start_intro();
         np.recover.loaded.extend(["host".to_string(), "g".into()]);
         w.insert_resource(np);
-        let mut age = |w: &mut World, secs: f32| {
+        let age = |w: &mut World, secs: f32| {
             for _ in 0..(secs * 60.0) as u32 {
                 age_watchers(&mut w.resource_mut::<Netplay>(), 1.0 / 60.0);
             }
