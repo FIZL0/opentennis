@@ -400,6 +400,7 @@ fn icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::I
         Screen::Mods => super::mods_screen::faces(&menu),
         // F8: the tournament's next match and champion
         Screen::Tournament => super::tour::faces(&menu),
+        Screen::Gauntlet => super::gauntlet::faces(&menu),
         _ => return,
     };
     let mut reads = 0;
@@ -1079,6 +1080,7 @@ fn bake(
         Screen::Mods => super::mods_screen::faces(&menu),
         // F8: the tournament's next match and champion
         Screen::Tournament => super::tour::faces(&menu),
+        Screen::Gauntlet => super::gauntlet::faces(&menu),
         _ => Vec::new(),
     }
     .into_iter()

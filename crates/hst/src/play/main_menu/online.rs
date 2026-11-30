@@ -3515,7 +3515,7 @@ mod tests {
 
     #[test]
     fn online_flow_host_and_code() {
-        let mut m = Menu { sel: 1, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        let mut m = Menu { sel: 2 /* F7: Local, Gauntlet, Online */, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };
         // B195 / B392: Online → Host → the lobby (no character yet, singles, 1P alone) → its select → lobby

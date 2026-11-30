@@ -90,6 +90,29 @@ pub mod cup {
     }
 }
 
+/// F7: Gauntlet mode's text (the run under way and the best run), kept between matches as `saves/gauntlet.json`; in
+/// the browser the page's storage.
+pub mod gauntlet {
+    use super::{Saves, disk};
+    use std::path::PathBuf;
+
+    fn path() -> (PathBuf, PathBuf) {
+        let dir = Saves::user().dir;
+        (dir.join("gauntlet.json"), dir)
+    }
+
+    pub fn write(text: &str) -> Result<(), String> {
+        let (path, dir) = path();
+        disk::put(&dir, &path, text.as_bytes())
+    }
+
+    /// The saved text (`None`: nothing saved yet).
+    pub fn read() -> Option<String> {
+        let b = disk::get(&path().0).ok()?;
+        String::from_utf8(b).ok().filter(|t| !t.trim().is_empty())
+    }
+}
+
 /// M195: a save the menu chose to resume, put into the next match once it's set up ([`resume_next`]).
 static NEXT: std::sync::Mutex<Option<MatchSave>> = std::sync::Mutex::new(None);
 

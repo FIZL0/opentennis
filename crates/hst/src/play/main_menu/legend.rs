@@ -342,6 +342,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         }
         Screen::Extras => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Open Ko-fi"), (Act::Back, "Back")]),
         Screen::Tournament => v.extend(m.tour_legend()),
+        Screen::Gauntlet => v.extend(m.gauntlet_legend()),
         _ => {}
     }
     // B558: the Settings pages over the select and the lobby

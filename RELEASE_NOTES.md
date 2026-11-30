@@ -1,3 +1,4 @@
 <!-- What's new since the last release, for players, in plain English: one "- " line per change. tools/release.sh puts this in the release and empties it. -->
 - Character select: a computer player on the Random card can now have a costume picked with the costume buttons; it still gets a random character but wears that costume, which sets how strong it plays.
 - Tournament mode: under Local, type up to 16 players' names (computer players fill the rest), draw a knockout cup, and play it out match by match with a random character for everyone; the standings show between matches, and a cup in progress is saved so you can carry on later.
+- Gauntlet mode: a new main menu row. Pick a starting rank and play computer players one after another, each win a rank harder, until you lose; a ladder shows your climb between matches, your best run is kept, and a run in progress is saved so you can carry on later.

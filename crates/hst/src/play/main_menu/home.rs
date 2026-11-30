@@ -19,6 +19,8 @@ pub(super) enum Row {
     Continue,
     Rematch,
     Local,
+    /// F7: Gauntlet mode (`gauntlet.rs`).
+    Gauntlet,
     Online,
     Mods,
     Settings,
@@ -43,7 +45,7 @@ impl Menu {
         if self.rematch {
             v.push(Row::Rematch);
         }
-        v.extend([Row::Local, Row::Online, Row::Mods, Row::Settings, Row::Extras]);
+        v.extend([Row::Local, Row::Gauntlet, Row::Online, Row::Mods, Row::Settings, Row::Extras]);
         if mods_screen::updating(self).0 > 0 {
             v.push(Row::ModUpdates);
         }
@@ -78,6 +80,10 @@ impl Menu {
         self.saved_refresh();
         // F8: back from a cup's match: its Standings, whatever the result screen chose
         if self.tour_frame(out) {
+            return;
+        }
+        // F7: back from a Gauntlet match: its Ladder or the Run over page
+        if self.gauntlet_frame(out) {
             return;
         }
         match next::take() {
@@ -246,6 +252,7 @@ fn backdrop(r: Row) -> [f32; 3] {
         Row::Continue => [70.0, 92.0, 120.0],
         Row::Rematch => [118.0, 104.0, 70.0],
         Row::Local => [100.0, 116.0, 96.0],
+        Row::Gauntlet => [122.0, 92.0, 84.0],
         Row::Online => [92.0, 108.0, 122.0],
         Row::Mods => [114.0, 104.0, 122.0],
         Row::Settings => [118.0, 104.0, 98.0],
@@ -528,6 +535,7 @@ fn name(r: Row) -> &'static str {
         Row::Continue => "Continue",
         Row::Rematch => "Rematch",
         Row::Local => "Local",
+        Row::Gauntlet => "Gauntlet",
         Row::Online => "Online",
         Row::Mods => "Mods",
         Row::Settings => "Settings",
@@ -597,6 +605,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
         },
         Row::Rematch => "Play the last match again: same players, characters, costumes, court, umpire and length. A random court or umpire is drawn again.".to_string(),
         Row::Local => format!("{} Or run a tournament: a knockout cup for 2-16 named players, played match by match.", text.msg(188).trim_end()),
+        Row::Gauntlet => "Computer players one after another, a rank harder each win: pick where you start on the ladder and see how far you climb. One loss ends the run.".into(),
         Row::Online => "Play over the internet or on this network: host a lobby, find one, or join by code.".into(),
         Row::Mods => "Get characters, courts and umpires from the mod store, and manage the ones you have.".into(),
         Row::Settings => text.msg(190).to_string(),
@@ -630,6 +639,12 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
                 let court = m.court_short(text, m.court);
                 v.push(("Last match", format!("{}, {court}", if m.doubles { "Doubles" } else { "Singles" })));
             }
+            v
+        }
+        Row::Gauntlet => {
+            let (run, best) = super::gauntlet::card();
+            let mut v = vec![("Best run", best.unwrap_or_else(|| "None yet".into()))];
+            v.extend(run.map(|r| ("Run saved", r)));
             v
         }
         Row::Online => vec![("Host", "Singles, doubles".into()), ("Join", "Find or by code".into()), ("Players", "Up to 4".into())],
@@ -725,6 +740,7 @@ fn picture(d: &mut Draw, m: &Menu, r: Row, pads: usize, [x, y, w, h]: [f32; 4]) 
             device_tiles(d, &seats, [x, y, w, h]);
             caption(d, "Connected controllers: each one takes a seat", x + w - 13.0, y + h - 21.0, [23.0, 45.0, 22.0]);
         }
+        Row::Gauntlet => super::gauntlet::picture(d, [x, y, w, h]),
         Row::Online => {
             // the courts' tiles (`Confirmation_02`: courts 0–6 down its left column, 7–10 its right)
             let (tw, th) = (92.0 * 0.9, 68.0 * 0.9);
