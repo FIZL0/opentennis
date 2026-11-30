@@ -326,6 +326,124 @@ fn draw<const N: usize>(used: &mut [bool; N], owned: &[bool; N], pick: impl FnOn
     i as u8
 }
 
+/// The character select's grade of character `ch`: 0 beginner, 1 intermediate, 2 expert (its grid's rows).
+pub fn grade_of(ch: u8) -> u8 {
+    match ch {
+        0 | 1 | 2 | 5 => 0,
+        8..=11 => 2,
+        _ => 1,
+    }
+}
+
+/// Whether a match's grade limit lets character `ch` be picked: 0 beginners only, 1 up to intermediate, 2 experts
+/// only, `None` anyone.
+pub fn grade_allows(limit: Option<u8>, ch: u8) -> bool {
+    match limit {
+        None => true,
+        Some(0) => grade_of(ch) == 0,
+        Some(1) => grade_of(ch) <= 1,
+        Some(_) => grade_of(ch) == 2,
+    }
+}
+
+/// One computer player of a Challenge match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cpu {
+    pub character: u8,
+    /// `None`: any costume (it takes one that doesn't clash with the human side's).
+    pub costume: Option<u8>,
+    /// Its match-setup word: the AI row (the weak row once the match has been lost twice), the handicap setting, the
+    /// doubles formation, 0 (low byte first), as `hst_sim::ai::Choice::new` reads it.
+    pub setup: u32,
+}
+
+impl Cpu {
+    /// The AI table row it plays as.
+    pub fn row(&self) -> u8 {
+        self.setup as u8
+    }
+
+    /// The doubles formation its team opens the first point in (0 none, 1 attacking, 2 defensive).
+    pub fn formation(&self) -> u8 {
+        (self.setup >> 16) as u8
+    }
+}
+
+/// A Challenge match as it starts: what [`Progress::setup`] builds from a match of the table and the progress.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setup {
+    /// What the start recorded, for the result.
+    pub entry: Entry,
+    pub doubles: bool,
+    pub court: u8,
+    pub umpire: u8,
+    /// Sets in the match (1 or 3) and the games a set is played to.
+    pub sets: u8,
+    pub games: u8,
+    /// The human side's character pick limited to this grade ([`grade_allows`]).
+    pub grade: Option<u8>,
+    /// The human side's handicap setting (0 "x1", 1 "x2").
+    pub handicap: Option<u8>,
+    /// The camera stays on the same side.
+    pub fixed_camera: bool,
+    pub markers_off: bool,
+    /// The computer players in the order they take the slots after the human side's (the human's partner, a
+    /// computer player picked like the human, is not one of these).
+    pub cpus: Vec<Cpu>,
+}
+
+impl Setup {
+    /// Sets a side must take to win the match.
+    pub fn sets_to_win(&self) -> u8 {
+        self.sets / 2 + 1
+    }
+}
+
+impl Progress {
+    /// Starts match `id`: records its [`Entry`] and builds the match. A match without a fixed court draws one from
+    /// Challenge's court bag; the umpire is the match's reward when that is an umpire not owned yet, else a draw from
+    /// Challenge's umpire bag (court first). `pick(n)` is the draws' random choice of one of `n`. Once the match has
+    /// been lost (help level 1) its grade limit, handicaps, fixed camera and markers-off rules are dropped; lost twice
+    /// (level 2) each computer player plays its weak row.
+    pub fn setup(&mut self, table: &[Match], id: usize, mut pick: impl FnMut(usize) -> usize) -> Setup {
+        let m = &table[id];
+        let entry = self.entry(table, id);
+        let help = self.help_level(id);
+        let court = match m.court {
+            Some(c) => c,
+            None => self.draw_court(BagMode::Challenge, &mut pick),
+        };
+        let umpire = match entry.reward {
+            Some(Item::Umpire(u)) => u,
+            _ => self.draw_umpire(BagMode::Challenge, &mut pick),
+        };
+        let rules = help == 0;
+        let cpus = m
+            .opponents
+            .iter()
+            .map(|o| {
+                let row = if help >= 2 { o.weak_row.unwrap_or(o.ai_row) } else { o.ai_row };
+                let handicap = o.handicap.filter(|_| rules).unwrap_or(0);
+                let setup = u32::from_le_bytes([row, handicap, o.formation, 0]);
+                Cpu { character: o.character(), costume: o.costume, setup }
+            })
+            .collect();
+        Setup {
+            entry,
+            doubles: m.doubles,
+            court,
+            umpire,
+            sets: m.sets,
+            games: m.games,
+            grade: m.grade.filter(|_| rules),
+            handicap: m.handicap.filter(|_| rules),
+            fixed_camera: m.fixed_camera && rules,
+            markers_off: m.markers_off && rules,
+            cpus,
+        }
+    }
+}
+
 /// The saved progress (a new profile when there is none or it can't be read).
 pub fn load(table: &[Match]) -> Progress {
     save_game::challenge::read().and_then(|t| Progress::from_text(&t)).unwrap_or_else(|| Progress::new(table))
@@ -534,5 +652,135 @@ mod tests {
         assert_eq!(Progress::from_text(&old.to_string()), Some(p.clone()));
         p.states.pop();
         assert_eq!(Progress::from_text(&p.to_text()), None);
+    }
+
+    /// A profile with match `id` playable and `losses` against it (nothing else changed).
+    fn at(t: &[Match], id: usize, losses: u8) -> Progress {
+        let mut p = Progress::new(t);
+        p.states[id] = State::Seen;
+        p.losses[id] = losses;
+        p
+    }
+
+    /// Every one of the 66 rows builds: format, sets and games as the table, one computer player per opponent
+    /// group in its order (two in doubles, one in singles), each with its setup word (AI row, no handicap so no
+    /// forced level, the formation, 0); a fixed court as is, a random one from Challenge's bag; the rules as the
+    /// row. The word reads back through the AI's own choice as the row, level and strategy, and every shipped row is
+    /// the one the character's costume picks anyway.
+    #[test]
+    fn challenge_setup_every_row() {
+        use hst_sim::ai::{Choice, menu_row};
+        let Some(t) = table() else { return };
+        for m in &t {
+            let id = m.id as usize;
+            let mut p = at(&t, id, 0);
+            let mut asked = Vec::new();
+            let s = p.setup(&t, id, |n| {
+                asked.push(n);
+                0
+            });
+            assert_eq!(s.entry, at(&t, id, 0).entry(&t, id), "match {id}");
+            assert_eq!((s.doubles, s.sets, s.games), (m.doubles, m.sets, m.games), "match {id}");
+            assert_eq!(s.sets_to_win(), if m.sets == 3 { 2 } else { 1 }, "match {id}");
+            assert_eq!((s.grade, s.handicap, s.fixed_camera, s.markers_off), (m.grade, m.handicap, m.fixed_camera, m.markers_off), "match {id}");
+            assert_eq!(s.cpus.len(), if m.doubles { 2 } else { 1 }, "match {id}");
+            assert_eq!(s.cpus.len(), m.opponents.len(), "match {id}");
+            for (c, o) in s.cpus.iter().zip(&m.opponents) {
+                assert_eq!(c.setup, o.ai_row as u32 | (o.formation as u32) << 16, "match {id}");
+                assert_eq!((c.row(), c.formation(), c.character, c.costume), (o.ai_row, o.formation, o.character(), o.costume), "match {id}");
+                assert_eq!(c.costume.map(|k| menu_row(c.character, k)), Some(o.ai_row), "match {id}: row is the costume's");
+                let choice = Choice::new(c.setup, c.character, m.doubles);
+                assert_eq!((choice.row % 84, choice.level, choice.strategy), (o.ai_row as usize, 3, o.formation), "match {id}");
+            }
+            // a court reward is always that court, fixed; a fresh profile owns no umpire reward
+            if let Some(Item::Court(k)) = m.reward {
+                assert_eq!(m.court, Some(k), "match {id}");
+            }
+            let umpire_reward = matches!(m.reward, Some(Item::Umpire(_)));
+            match m.court {
+                Some(k) => assert_eq!(s.court, k, "match {id}"),
+                None => assert!([0, 3, 5].contains(&s.court), "match {id}: court {} not owned", s.court),
+            }
+            let want_asks = [m.court.is_none().then_some(3), (!umpire_reward).then_some(1)];
+            assert_eq!(asked, want_asks.into_iter().flatten().collect::<Vec<_>>(), "match {id}");
+            if let Some(Item::Umpire(u)) = m.reward {
+                assert_eq!(s.umpire, u, "match {id}");
+            } else {
+                assert_eq!(s.umpire, 0, "match {id}");
+            }
+            // only Challenge's bags are drawn from
+            assert_eq!((&p.bags[0], &p.bags[2]), (&Bags::default(), &Bags::default()), "match {id}");
+            assert_eq!(p.bags[1].courts.iter().filter(|&&u| u).count(), m.court.is_none() as usize, "match {id}");
+        }
+    }
+
+    /// The setup words of every row, two losses in: each computer player plays its weak row (its own when it has
+    /// none), same character, same formation; one loss in only the rules go. A cleared match plays as the table.
+    #[test]
+    fn challenge_setup_losses_weak_rows() {
+        let Some(t) = table() else { return };
+        let mut weak = 0;
+        for m in &t {
+            let id = m.id as usize;
+            let one = at(&t, id, 1).setup(&t, id, |_| 0);
+            assert_eq!((one.grade, one.handicap, one.fixed_camera, one.markers_off), (None, None, false, false), "match {id}");
+            assert_eq!(one.cpus.iter().map(Cpu::row).collect::<Vec<_>>(), m.opponents.iter().map(|o| o.ai_row).collect::<Vec<_>>(), "match {id}");
+            let two = at(&t, id, 2).setup(&t, id, |_| 0);
+            assert_eq!(at(&t, id, 9).setup(&t, id, |_| 0), two, "match {id}: the level stops at 2");
+            for (c, o) in two.cpus.iter().zip(&m.opponents) {
+                let row = o.weak_row.unwrap_or(o.ai_row);
+                assert_eq!(c.setup, row as u32 | (o.formation as u32) << 16, "match {id}");
+                assert_eq!(row % CHARACTERS as u8, o.character(), "match {id}: weak row's character");
+                weak += (row != o.ai_row) as usize;
+            }
+            let mut cleared = at(&t, id, 2);
+            cleared.states[id] = State::Cleared;
+            let replay = cleared.setup(&t, id, |_| 0);
+            assert_eq!(replay.cpus, at(&t, id, 0).setup(&t, id, |_| 0).cpus, "match {id}");
+            assert_eq!((replay.grade, replay.fixed_camera, replay.markers_off), (m.grade, m.fixed_camera, m.markers_off), "match {id}");
+        }
+        // ranks 0..5 have weak rows (one doubles partner at rank 2 hasn't), rank 6 none
+        assert!(weak > 40, "{weak}");
+        assert!(t.iter().filter(|m| m.rank == LAST_RANK).all(|m| m.opponents.iter().all(|o| o.weak_row.is_none_or(|w| w == o.ai_row))));
+    }
+
+    /// The court and umpire draws of a run of random-court matches: each owned court once before any repeats, the
+    /// bag emptied then refilled; an umpire reward not owned is the umpire with no draw, owned it is drawn, and
+    /// once won it is the next random umpire.
+    #[test]
+    fn challenge_setup_bag_draws() {
+        let Some(t) = table() else { return };
+        let random = t.iter().find(|m| m.court.is_none() && m.reward.is_some_and(|r| !matches!(r, Item::Umpire(_)))).unwrap().id as usize;
+        let mut p = at(&t, random, 0);
+        let courts: Vec<u8> = (0..4).map(|_| p.setup(&t, random, |n| n - 1).court).collect();
+        assert_eq!(courts, [5, 3, 0, 5]);
+        assert_eq!(p.bags[1].courts.iter().filter(|&&u| u).count(), 1);
+        // an umpire reward (match 2: umpire 1)
+        let id = t.iter().position(|m| matches!(m.reward, Some(Item::Umpire(_)))).unwrap();
+        let Some(Item::Umpire(u)) = t[id].reward else { unreachable!() };
+        let mut p = at(&t, id, 0);
+        let before = p.bags.clone();
+        let s = p.setup(&t, id, |n| {
+            assert_eq!(n, 3, "only a court is drawn");
+            0
+        });
+        assert_eq!((s.umpire, &p.bags[1].umpires), (u, &before[1].umpires));
+        let won = p.win(&s.entry);
+        assert_eq!(won.unlocked, [Item::Umpire(u)]);
+        // replayed (cleared, owned): drawn, and the first draw is the new umpire
+        let again = p.setup(&t, id, |n| {
+            if n == 1 { 0 } else { n - 1 }
+        });
+        assert_eq!(again.umpire, u);
+        assert_eq!(p.setup(&t, id, |_| 0).umpire, 0);
+    }
+
+    /// Grade rows limit the pick to the select's grades; the limit goes with the first loss.
+    #[test]
+    fn challenge_setup_grades() {
+        assert_eq!((0..14).filter(|&c| grade_allows(Some(0), c)).collect::<Vec<_>>(), [0, 1, 2, 5]);
+        assert_eq!((0..14).filter(|&c| grade_allows(Some(1), c)).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 6, 7, 12, 13]);
+        assert_eq!((0..14).filter(|&c| grade_allows(Some(2), c)).collect::<Vec<_>>(), [8, 9, 10, 11]);
+        assert!((0..14).all(|c| grade_allows(None, c)));
     }
 }

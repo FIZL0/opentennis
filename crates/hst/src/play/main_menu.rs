@@ -54,6 +54,8 @@ mod continue_screen;
 mod extras;
 mod frame;
 mod handicap;
+// F14: a Challenge match's launch
+mod challenge_match;
 mod match_panel;
 mod home;
 mod look;
