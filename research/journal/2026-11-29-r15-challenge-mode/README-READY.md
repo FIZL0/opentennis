@@ -7,7 +7,7 @@ the numbers were read from the user's own disc at analysis time.
 
 Files:
 - `research/journal/2026-11-29-r15-challenge-mode/SPEC.md`: the full spec. Ends with `## Open questions` (none).
-- `research/r15_challenge_table.py` (untracked, not committed): reads `challenge.csv` (Shift-JIS, from the disc, not in
+- `research/r15_challenge_table.py` (committed): reads `challenge.csv` (Shift-JIS, from the disc, not in
   git) plus the menu's message list (pickle, used only for court names) and prints the 66-row match table as markdown.
   Usage: `python3 research/r15_challenge_table.py challenge.csv message-list.pkl > table.md`.
 

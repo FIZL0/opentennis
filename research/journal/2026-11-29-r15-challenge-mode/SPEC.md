@@ -43,7 +43,7 @@ the number modulo 14), **B** strategy (0 none, 1 and 2: stored swapped, so a 1 i
 formation (2) and a 2 is the *attacking* formation (1), the same formation numbering the doubles placement uses),
 **C** costume number (0..9; 99 = any: the opponent keeps the costume it gets, avoiding a clash with the player's),
 **D** handicap for that player (99 = none; 99 in every shipped row), **E** the *weak* computer-player number used
-when the match has been lost twice (section 5), then three unused cells.
+when the match has been lost twice (section 5), then three unused cells. A strategy cell of 99 (second opponent of a doubles row) means none, like 0. A weak number equal to the row's own number (or 99) changes nothing on a second loss.
 
 Where a doubles row sets a strategy, it is the formation the two computer players open the first point in.
 
@@ -146,8 +146,7 @@ builds the match:
 
 - **Format, sets, games**: from cells 5, 7 and 8. The set count is the number of sets in the match; a 3-set match
   is won by taking 2 (a 1-set match by taking the set).
-- **Court**: cell 6. When a match has a fixed court it is used as is. A match whose first reward is an
-  unowned court is always rows with that court fixed. 99 draws from the bag (section 6).
+- **Court**: cell 6. When a match has a fixed court it is used as is. A match that rewards a court always has that court fixed. 99 draws from the bag (section 6).
 - **Umpire**: when the match's reward is an umpire the player does not own yet, that umpire is the match's umpire;
   otherwise one is drawn from the bag (section 6).
 - **Human side**: the human's own character and costume come from the character pick as in any other mode (the
@@ -159,7 +158,7 @@ builds the match:
   none in the shipped table, so 0), **byte 2** the strategy (cell B, stored swapped as in section 2), **byte 3** 0.
   Everything else about the player comes from that row of the AI table exactly as in any other computer match; no
   Challenge-only AI code exists. The third byte is read once, at the match's first point, for a doubles team of two
-  computer players (staggered one time in five, otherwise the byte); two humans have no AI.
+  computer players (one time in five the placement ignores the byte); two humans have no AI.
 - **Rules**: the human side's handicap (cell 10), fixed camera (cell 13) and shot markers off (cell 14) apply to the
   match when set and the match has not been made easier (section 5). Opponent handicaps (cell D) likewise.
 - The match is started as an ordinary computer match with these arguments; when it ends the result is processed
@@ -175,7 +174,7 @@ matches do not count. The match's **help level** is the counter limited to 2, an
 - Level 2: each opponent's AI row is replaced by that group's weak number (cell E), so the match is played against
   the same character one block down the AI table.
 - The third loss of a not-yet-cleared match raises a one-shot flag that makes the next Challenge loading screen show
-  the "don't give up" hint (section 9); showing it clears the flag.
+  the "don't give up" hint (section 11); showing it clears the flag.
 
 The level is applied whenever the list is built, so a win (which clears the match) puts every rule back for replays.
 
@@ -228,8 +227,8 @@ up by one (cap 99; ranks 0..5 only). Nothing else changes.
    - *Rewards*: every reward still unowned is recorded as owned, and listed on the result screen. An umpire reward
      also arranges that the next random umpire is the new one.
    - Matches of rank 6 (wins needed 0) have no rank messages. They are the ones that feed the career stats (tier) of
-     the characters used; that scoring is out of this spec (section 11).
-3. A player's *tier* may rise (separate system, section 11).
+     the characters used; that scoring is out of this spec (follow-up research task).
+3. A player's *tier* may rise (separate system, not specified here).
 
 Replaying a cleared match changes nothing in the progress.
 
@@ -246,8 +245,7 @@ nothing else needed from the disc.
 
 - Each match's help line on the list is message (198 + match number) of the menu's message list: the 14 matches that
   introduce a character (0, 1, 2, 3, 11, 12, 13, 16, 18, 20, 24, 28, 29, 30) say "Meet <name>, <a short blurb>", the
-  other 52 say "Review the match conditions on the left side of the screen." (the message list is read from the disc;
-  nothing is copied here).
+  other 52 say "Review the match conditions on the left side of the screen." (read from the disc's message list at run time; the strings are not shipped).
 - The first line of the list is "Welcome to Hot Shots Challenge! Defeat the slew of opponents that stand in your way
   as you aim for a higher class." and the page title is "Select a match."
 - The match conditions panel names: the format, the number of sets and games ("1 set, 4 games"), the court and umpire,
@@ -312,4 +310,4 @@ ladder page between matches, `take_result` after a match, one save) is reused as
 
 ## Open questions
 
-none
+none. Two things are read from code, not observed, and are checked in the port by the PINE run of the match-setup task, which also checks the doubles slot-to-team layout: the forced-level byte stays 0 in Challenge, and which characters count as beginner / intermediate for the grade rows (16, 24, 28, 30, 35, 36): use the character select's own grade, the same one the Challenge character pick shows.
