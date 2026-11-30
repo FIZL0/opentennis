@@ -14,7 +14,8 @@ use hst_data::challenge::{Item, Match};
 
 use super::challenge_match::{Pick, challenge_rules};
 use super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
-use super::{CHAR_NAMES, CHARS, Draw, Effect, GOLD, INK, Menu, Press, RANK_NAMES, Screen, Tex, WHITE, Who, dice, face_frame, pointer};
+use super::look;
+use super::{Anchor, CHAR_NAMES, CHARS, Draw, Effect, GOLD, INK, Menu, Press, RANK_NAMES, Screen, Tex, WHITE, Who, dice, face_frame, pointer};
 use crate::play::challenge::{self, Outcome, Progress, Setup, State, grade_allows};
 use crate::play::save_game;
 use crate::play::tournament::Dice;
@@ -582,11 +583,86 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         d.outlined(|d| d.label("The match table couldn't be read from the disc.", x + w / 2.0, y + 60.0, 16.0, w - 40.0, WHITE));
         return;
     }
-    match m.challenge.page {
-        Page::List => list_page(d, m, area, hand_x),
-        Page::Pick => pick_page(d, m, area, hand_x),
-        Page::Result => result_page(d, m, area, hand_x),
+    let [l, t, r, b] = m.grid.view;
+    let portrait = b - t > r - l;
+    let page = m.challenge.page;
+    if page == Page::Result {
+        return result_page(d, m, area, hand_x);
     }
+    let [x, y, w, h] = area;
+    if w < WIDE || portrait {
+        // the column, the conditions panel under it, in the window's whole height (a tall view's letterbox too)
+        let room = [x, t + home::TOP, w, b - (432.0 - home::FOOT) - (t + home::TOP)];
+        if let Some((col, panel)) = stacked(m, room) {
+            column(d, m, page, col, false, hand_x);
+            conditions(d, m, m.challenge.at, panel);
+            return;
+        }
+    }
+    // too narrow (and too short to stack) or too short for the panel beside the column: the wide page drawn smaller,
+    // laid out at least `WIDE_VIEW` across and `TALL_VIEW` down, about the area's top centre
+    let z = (w / WIDE_VIEW).min(h / TALL_VIEW).min(1.0);
+    if w >= WIDE && z >= 1.0 {
+        return column(d, m, page, area, true, hand_x);
+    }
+    let zoom = look::Zoom { c: [x + w / 2.0, y], z };
+    let inner = [x + w / 2.0 - w / z / 2.0, y, w / z, h / z];
+    let (n0, h0) = (d.out.len(), d.hits.len());
+    column(d, m, page, inner, true, hand_x);
+    for q in d.out[n0..].iter_mut().filter(|q| q.anchor == Anchor::Centre) {
+        q.dst = zoom.at(q.dst);
+        q.round = q.round.map(|r| r * zoom.z);
+    }
+    for hit in d.hits[h0..].iter_mut().filter(|hit| hit.anchor == Anchor::Centre) {
+        hit.rect = zoom.at(hit.rect);
+    }
+}
+
+/// The narrowest area the list or pick page sets its conditions panel beside the column in.
+const WIDE: f32 = 560.0;
+/// The least width and height the list or pick page lays itself out on with the panel beside the column; a smaller
+/// area draws it smaller.
+const WIDE_VIEW: f32 = 600.0;
+const TALL_VIEW: f32 = 300.0;
+/// The least and most height of the conditions panel under the column (its help line cut to one line at the least).
+const PANEL_MIN_H: f32 = 280.0;
+const PANEL_MAX_H: f32 = 330.0;
+const STACK_GAP: f32 = 16.0;
+
+/// The list or pick page in `area`: with the conditions panel beside it if `beside` (an area `WIDE` or wider), else
+/// the column alone, centred.
+fn column(d: &mut Draw, m: &Menu, page: Page, area: [f32; 4], beside: bool, hand_x: f32) {
+    match page {
+        Page::Pick => pick_page(d, m, area, beside, hand_x),
+        _ => list_page(d, m, area, beside, hand_x),
+    }
+}
+
+/// The column's height that shows all its rows: the list page's matches of the class, or the pick page's rows.
+fn column_h(m: &Menu, page: Page) -> f32 {
+    let c = &m.challenge;
+    match page {
+        Page::Pick => 70.0 + 44.0 * c.pick_rows().saturating_sub(1) as f32 + 48.0 + 8.0,
+        _ => 110.0 + 30.0 * c.matches(c.class).len().max(1) as f32 + 50.0,
+    }
+}
+
+/// A narrow or tall view's column over the conditions panel in `room`, both as wide as the column and centred down
+/// the room; `None` when the room is too short for the panel under the column's rows (the list's first three).
+fn stacked(m: &Menu, [x, y, w, h]: [f32; 4]) -> Option<([f32; 4], [f32; 4])> {
+    let page = m.challenge.page;
+    let natural = column_h(m, page);
+    let least = if page == Page::Pick { natural } else { natural.min(110.0 + 30.0 * 3.0 + 50.0) };
+    let col_h = natural.min(h - STACK_GAP - PANEL_MIN_H);
+    if col_h < least {
+        return None;
+    }
+    let panel_h = (h - col_h - STACK_GAP).min(PANEL_MAX_H);
+    let top = y + (h - col_h - STACK_GAP - panel_h) / 2.0;
+    // the column as the pages lay it out on a narrow area
+    let lw = w.min(420.0) - 40.0;
+    let lx = x + (w - lw) / 2.0 + 20.0;
+    Some(([x, top, w, col_h], [lx, top + col_h + STACK_GAP, lw, panel_h]))
 }
 
 /// The main menu's Challenge picture: seven steps of classes, the one reached lit.
@@ -645,9 +721,8 @@ fn tabs(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
 
 /// The match list: the title and our welcome line, the class tabs, the class's matches (scrolled to the highlighted
 /// one), the class and tier lines; beside it (wide) the conditions panel.
-fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
+fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x: f32) {
     let c = &m.challenge;
-    let wide = w >= 560.0;
     let lw = if wide { (w * 0.46).min(330.0) } else { w.min(420.0) - 40.0 };
     let lx = if wide { x + 50.0 } else { x + (w - lw) / 2.0 + 20.0 };
     d.outlined(|d| d.text("Select a match", lx, y, 22.0, WHITE));
@@ -714,10 +789,6 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         if pw >= 200.0 {
             conditions(d, m, c.at, [px, y, pw, h - 10.0]);
         }
-    } else if let Some(t) = c.table.get(c.at) {
-        // narrow: the match's gist under the list (the full panel needs a wide view for now)
-        let gist = if c.playable(c.at) { format!("{} - {} - {}", if t.doubles { "Doubles" } else { "Singles" }, length(t), rules(t, false).join(", ")) } else { locked_why(c, t) };
-        d.outlined(|d| fit_text(d, &gist, lx, y + h - 54.0, 12.0, lw, GOLD));
     }
 }
 
@@ -809,10 +880,9 @@ fn pick_value(c: &Challenge, i: usize) -> String {
 }
 
 /// The character pick: Character, Costume, (Partner, Partner's costume,) Start; beside them (wide) the conditions.
-fn pick_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
+fn pick_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x: f32) {
     let c = &m.challenge;
     let Some(t) = c.table.get(c.at) else { return };
-    let wide = w >= 560.0;
     let lw = if wide { (w * 0.46).min(330.0) } else { w.min(420.0) - 40.0 };
     let lx = if wide { x + 50.0 } else { x + (w - lw) / 2.0 + 20.0 };
     d.outlined(|d| d.text(&format!("No. {} vs {}", c.at + 1, opponents(t)), lx, y, 22.0, WHITE));
@@ -854,9 +924,6 @@ fn pick_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         if pw >= 200.0 {
             conditions(d, m, c.at, [px, y, pw, h - 10.0]);
         }
-    } else {
-        let gist = format!("{} - {} - Rules: {}", if t.doubles { "Doubles" } else { "Singles" }, length(t), rules(t, c.prog().is_some_and(|p| p.help_level(c.at) > 0)).join(", "));
-        d.outlined(|d| fit_text(d, &gist, lx, y + h - 20.0, 12.0, lw, GOLD));
     }
 }
 
@@ -866,7 +933,8 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let c = &m.challenge;
     let Some(r) = c.done.as_ref() else { return };
     let Some(t) = c.table.get(r.id) else { return };
-    let bw = w.min(460.0);
+    // room left of the box for the hand by its first pill on a narrow view
+    let bw = (w - 48.0).min(460.0);
     let bx = x + (w - bw) / 2.0;
     let bh = h.min(340.0);
     let by = y + (h - bh) / 2.0;
@@ -1085,5 +1153,39 @@ mod tests {
             assert!(msg[HELP_MSG + id].contains("Meet"), "{id}: {}", msg[HELP_MSG + id]);
         }
         assert!(!msg[HELP_MSG + 4].contains("Meet") && !msg[HELP_MSG + 4].is_empty());
+    }
+
+    /// F21: the list and pick pages show the whole conditions panel (the opponent's face in it) on every view shape:
+    /// beside the column (4:3), under it (a tall phone, Menu Size 130 %), drawn smaller (4:3 and 21:9 at 150 %); and
+    /// nothing drawn or tappable reaches past the view.
+    #[test]
+    fn challenge_screen_panel_on_every_shape() {
+        use super::super::{Grid, Text};
+        let text = Text { msg: Vec::new(), glyphs: default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+        let new_draw = || Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+        let mut frame = new_draw();
+        frame.frame(13, super::super::WALL);
+        let (n0, h0) = (frame.out.len(), frame.hits.len());
+        for (aspect, k) in [(4.0 / 3.0, 1.0), (390.0 / 844.0, 1.0), (390.0 / 844.0, 1.3), (4.0 / 3.0, 1.5), (21.0 / 9.0, 1.5)] {
+            for page in [Page::List, Page::Pick] {
+                let mut m = menu();
+                m.grid = Grid::fit_at(aspect, k);
+                m.challenge.page = page;
+                let mut d = new_draw();
+                layout(&mut d, &m, 0.0);
+                let [l, t, r, b] = m.grid.view;
+                let faces = d.out[n0..].iter().filter(|q| matches!(q.tex, Tex::Face(_))).count();
+                // the pick page draws the player's face too
+                assert!(faces >= if page == Page::Pick { 2 } else { 1 }, "{aspect} {k} {page:?}: no panel");
+                let inside = |[x, y, w, h]: [f32; 4]| x >= l - 0.5 && y >= t - 0.5 && x + w <= r + 0.5 && y + h <= b + 0.5;
+                for q in d.out[n0..].iter().filter(|q| q.anchor == Anchor::Centre) {
+                    assert!(inside(q.dst), "{aspect} {k} {page:?}: {:?} {:?} outside {:?}", q.tex, q.dst, m.grid.view);
+                }
+                assert!(d.hits.len() > h0);
+                for h in &d.hits[h0..] {
+                    assert!(inside(h.rect), "{aspect} {k} {page:?}: hit {:?} outside {:?}", h.rect, m.grid.view);
+                }
+            }
+        }
     }
 }
