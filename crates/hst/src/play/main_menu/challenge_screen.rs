@@ -623,10 +623,9 @@ const WIDE: f32 = 560.0;
 /// The least width and height the list or pick page lays itself out on with the panel beside the column; a smaller
 /// area draws it smaller.
 const WIDE_VIEW: f32 = 600.0;
-const TALL_VIEW: f32 = 300.0;
-/// The least and most height of the conditions panel under the column (its help line cut to one line at the least).
-const PANEL_MIN_H: f32 = 280.0;
-const PANEL_MAX_H: f32 = 330.0;
+const TALL_VIEW: f32 = PANEL_H + 10.0;
+/// The conditions panel's height under the column: room for every row, an eased match's note and four help lines.
+const PANEL_H: f32 = 330.0;
 const STACK_GAP: f32 = 16.0;
 
 /// The list or pick page in `area`: with the conditions panel beside it if `beside` (an area `WIDE` or wider), else
@@ -653,11 +652,11 @@ fn stacked(m: &Menu, [x, y, w, h]: [f32; 4]) -> Option<([f32; 4], [f32; 4])> {
     let page = m.challenge.page;
     let natural = column_h(m, page);
     let least = if page == Page::Pick { natural } else { natural.min(110.0 + 30.0 * 3.0 + 50.0) };
-    let col_h = natural.min(h - STACK_GAP - PANEL_MIN_H);
+    let col_h = natural.min(h - STACK_GAP - PANEL_H);
     if col_h < least {
         return None;
     }
-    let panel_h = (h - col_h - STACK_GAP).min(PANEL_MAX_H);
+    let panel_h = PANEL_H;
     let top = y + (h - col_h - STACK_GAP - panel_h) / 2.0;
     // the column as the pages lay it out on a narrow area
     let lw = w.min(420.0) - 40.0;

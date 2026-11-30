@@ -14,12 +14,12 @@ desktop setting to 150 %. The shots were taken with a scratch `HST_DATA` folder 
 ## Change
 
 - The one-line summary is gone. The list and pick pages pick one of three layouts:
-  - (a) wide area (at least 560 wide and 300 tall): the column with the conditions panel beside it, as before;
+  - (a) wide area (at least 560 wide and 340 tall): the column with the conditions panel beside it, as before;
   - (b) narrow or portrait view with room: the column with the full panel under it, using the window's whole height
-    (a tall window's letterbox included), the stack centred down the room. The panel is 280 to 330 tall; the list keeps
+    (a tall window's letterbox included), the stack centred down the room. The panel is always 330 tall, room for four help lines (spec review: a squeezed panel had cut the hint to one line); the list keeps
     at least its first three rows;
   - (c) otherwise (a short narrow view, such as 4:3 at 150 %, or a view too short, such as 21:9 at 130 or 150 %, where
-    the panel ran into the button legend): the wide page laid out at least 600 by 300 and drawn smaller about the top
+    the panel ran into the button legend): the wide page laid out at least 600 by 340 and drawn smaller about the top
     centre of the area, with taps scaled the same way.
 - The result page's box leaves room on its left for the pointer hand, which was cut off at 4:3 at 130 and 150 %.
 
@@ -31,7 +31,7 @@ past the view, on 5 view shapes times the list and pick pages.
 ## Shots
 
 - `context/f21/run1` (before, default size) and `run2` (before, 130 and 150 %).
-- `context/f21/run6` (after): list, pick, win and loss at 4:3 1024x768, 16:9 1280x720, 21:9 1680x720 and phone 390x844,
+- `context/f21/run7` (after): list, pick, win and loss at 4:3 1024x768, 16:9 1280x720, 21:9 1680x720 and phone 390x844,
   each at Menu Size 100, 130 and 150 %. Contact sheets are `sheet-*.png` in the same folder.
 - All checked: nothing cut off, overlapping or stretched.
 
