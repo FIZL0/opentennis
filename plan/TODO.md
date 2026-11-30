@@ -33,6 +33,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 - [ ] **R16** (follow-up, normal) Map the Challenge tier and per-character career stats the original updates after Challenge wins (left out of the R15 spec) | files: research/journal/**
 - [ ] **F14** (follow-up, normal) Challenge match setup: from a match row and progress build the match (opponents, costumes, setup word with weak swap, court/umpire bag draws, sets/games, rules); tests for every row and the bag draws. Spec: research/journal/2026-11-29-r15-challenge-mode/SPEC.md. sections 4-6 | files: crates/hst/src/play/challenge.rs, crates/hst/src/play/main_menu/** | after: F12 | test: challenge_setup — Also check over PINE the doubles slot-to-team layout and that the forced-level byte stays 0 (spec Open questions). Do not run in parallel with F13: both touch main_menu.
 - [ ] **F15** (follow-up, normal) Loading hints for Challenge and Training: the two lists, the picker and the Challenge overrides in loading.rs, unit-tested per override. Spec: research/journal/2026-11-29-r15-challenge-mode/SPEC.md section 11 | files: crates/hst/src/loading.rs | test: loading
+- [ ] **F16** (follow-up, normal) Challenge tier and career stats: tier step, tier 16 and per-character career update after rank-6 matches as pure functions with tests; spec: research/journal/2026-11-30-r16-challenge-tier-career/SPEC.md | files: crates/hst/src/challenge_career.rs | after: F12
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
