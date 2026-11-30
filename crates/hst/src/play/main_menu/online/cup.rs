@@ -548,7 +548,7 @@ mod tests {
         m.cup_follow();
         (m.screen, m.tour.picking) = (Screen::Chars, true);
         let mut next = cup.clone();
-        next.picks.clear();
+        next.played.clear();
         m.net.room.as_mut().unwrap().cup = next.to_text();
         m.cup_follow();
         assert_eq!(m.screen, Screen::Chars, "picking for a match: stays on the select");
