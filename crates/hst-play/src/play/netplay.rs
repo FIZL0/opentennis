@@ -37,6 +37,9 @@ const END: f32 = 5.0;
 const DESYNC: &str = "Out of sync";
 /// How long a desync's note stays up (real seconds).
 const NOTE: f32 = 3.0;
+/// F11: a cup's watcher not heard for this long before it has loaded the match has left: the match starts without it
+/// (the same allowance a seated player's loading gets before it counts as away, `recover::LOADING`).
+const WATCHER_GONE: f32 = 60.0;
 
 /// `--pads`' gamepad for a peer's seat.
 const REMOTE: usize = 99;
@@ -215,6 +218,10 @@ pub struct Netplay {
     pub(super) theirs: BTreeMap<String, (u32, String, bool)>,
     /// B738: the desync report's file and contents, written again as the peers' texts come in.
     filed: Option<(std::path::PathBuf, serde_json::Value)>,
+    /// F11: seconds since each of a cup's watchers was last heard while the match waits for its loading screen, and
+    /// the watchers that left meanwhile (it starts without them, and doesn't wait for them again).
+    watch_quiet: BTreeMap<String, f32>,
+    pub(super) watchers_gone: std::collections::BTreeSet<String>,
 }
 
 /// B738: a hashed tick's state as rollback keeps it: the snapshot and an instant replay's queue while one plays.
@@ -253,6 +260,8 @@ impl Netplay {
             kept: BTreeMap::new(),
             theirs: BTreeMap::new(),
             filed: None,
+            watch_quiet: BTreeMap::new(),
+            watchers_gone: Default::default(),
         }
         .resuming()
     }
@@ -460,6 +469,7 @@ pub fn take(w: &mut World, e: Event) {
         return warn!("online: dropped a {} from {from}: only the host says that", label(m));
     }
     np.recover.heard_from(&e);
+    heard_watcher(&mut np, &e);
     match e {
         Event::Match(_, Msg::Pads { tick, seats }) => np.lock.heard(tick, &seats),
         Event::Match(_, Msg::Intro { tick, seats }) => {
@@ -553,7 +563,39 @@ pub(super) fn loaded(w: &mut World) {
 /// B200: every peer has loaded the match (its ticks, the court intro's too, wait until then). F9: a cup's match waits
 /// for the machines watching it too, so none misses its first pads.
 pub(super) fn started(np: &Netplay) -> bool {
-    np.recover.all_loaded(&np.room) && watching(&np.room).iter().all(|p| np.recover.loaded.contains(p))
+    np.recover.all_loaded(&np.room) && waited_watchers(np).next().is_none()
+}
+
+/// F11: the watchers the match still waits for: not loaded yet, and not gone.
+fn waited_watchers(np: &Netplay) -> impl Iterator<Item = String> + '_ {
+    watching(&np.room).into_iter().filter(|p| !np.recover.loaded.contains(p) && !np.watchers_gone.contains(p))
+}
+
+/// F11: any word from a watcher (its keep-alive, its loading screen down) restarts its silence.
+fn heard_watcher(np: &mut Netplay, e: &Event) {
+    if let Event::Datagram(p, _) | Event::Match(_, Msg::Alive(p) | Msg::Loaded(p) | Msg::Hidden(p)) = e
+        && let Some(q) = np.watch_quiet.get_mut(p)
+    {
+        *q = 0.0;
+    }
+}
+
+/// F11: each frame (`dt` real seconds) before the match starts: a watcher silent for [`WATCHER_GONE`] has left the
+/// cup's lobby (closed the game, lost its network), and the match stops waiting for it. Once gone it stays gone, so a
+/// late word from it can't hold a match that already runs.
+fn age_watchers(np: &mut Netplay, dt: f32) {
+    if started(np) {
+        return;
+    }
+    let waited: Vec<String> = waited_watchers(np).collect();
+    for p in waited {
+        let q = np.watch_quiet.entry(p.clone()).or_default();
+        *q += dt;
+        if *q > WATCHER_GONE {
+            info!("online: watcher {} left before loading the match; starting without it", np.room.names.get(&p).map_or(p.as_str(), String::as_str));
+            np.watchers_gone.insert(p);
+        }
+    }
 }
 
 /// F9: the machines in a cup's lobby with no seat in this match: they watch it (`Room::watchers`).
@@ -695,6 +737,7 @@ fn watch(w: &mut World) {
     // a long frame (loading, a hidden tab) isn't everyone else going silent
     let dt = w.resource::<Time<Real>>().delta_secs().min(0.25);
     let notice = super::recover::tick(w, dt);
+    age_watchers(&mut w.resource_mut::<Netplay>(), dt);
     let remote = w.get_resource::<super::rollback::Rollback>().map(|r| r.remote_seats());
     let dt = w.resource::<Time<Real>>().delta_secs();
     let open = front_end::paused(w);
@@ -715,7 +758,7 @@ fn watch(w: &mut World) {
         None if !notice.is_empty() => notice,
         None if np.stalled > LOAD_STALL && !started(&np) => {
             let mut loading = np.recover.loading(&np.room);
-            loading.extend(watching(&np.room).into_iter().filter(|p| !np.recover.loaded.contains(p)));
+            loading.extend(waited_watchers(&np));
             let who: Vec<String> = loading.iter().map(|p| np.room.names.get(p).cloned().unwrap_or_else(|| p.chars().take(8).collect())).collect();
             format!("Waiting for {} to load...", who.join(", "))
         }
@@ -1225,6 +1268,42 @@ mod tests {
         let mut np = Netplay::new(room, "host".into());
         np.recover.loaded.extend(["host".to_string(), "g".into()]);
         assert!(started(&np));
+    }
+
+    /// F11: a cup's watcher that leaves before its loading screen is down (silent past `WATCHER_GONE`) no longer holds
+    /// the match: it starts without it, and stays started if a late word from it comes in. One still talking is
+    /// waited for.
+    #[test]
+    fn a_watcher_who_leaves_while_loading_doesnt_hold_the_cup_match() {
+        use crate::net::{Pick, Seat};
+        let s = |peer: &str| Some(Seat { peer: peer.into(), pick: Pick::disc(0, 0) });
+        let mut room = Room { seats: vec![s("host"), s("g")], delay: 2, tour: true, ..Default::default() };
+        room.names.extend(["host", "g", "w", "v"].map(|p| (p.to_string(), p.to_string())));
+        let mut w = World::new();
+        let mut np = Netplay::new(room, "host".into());
+        np.start_intro();
+        np.recover.loaded.extend(["host".to_string(), "g".into()]);
+        w.insert_resource(np);
+        let mut age = |w: &mut World, secs: f32| {
+            for _ in 0..(secs * 60.0) as u32 {
+                age_watchers(&mut w.resource_mut::<Netplay>(), 1.0 / 60.0);
+            }
+        };
+        // "v" keeps talking, then loads; "w" said one word and closed its game
+        hear(&mut w, Msg::Alive("w".into()));
+        for _ in 0..4 {
+            age(&mut w, WATCHER_GONE / 4.0);
+            hear(&mut w, Msg::Alive("v".into()));
+        }
+        assert!(!started(w.resource::<Netplay>()), "v still loads");
+        hear(&mut w, Msg::Loaded("v".into()));
+        assert!(!started(w.resource::<Netplay>()), "w not yet given up on");
+        age(&mut w, 1.0);
+        assert!(started(w.resource::<Netplay>()), "w left: the match starts");
+        assert!(w.resource::<Netplay>().watchers_gone.contains("w") && !w.resource::<Netplay>().watchers_gone.contains("v"));
+        assert_eq!(intro_tick(&mut w, false), Some(false));
+        hear(&mut w, Msg::Alive("w".into()));
+        assert!(started(w.resource::<Netplay>()), "a late word doesn't stop it");
     }
 
     /// B602: a guest takes the host's state and lobby only from the host (a forged one from another guest is
