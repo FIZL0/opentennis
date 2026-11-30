@@ -618,6 +618,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         None if m.seats[p] == Some(Dev::Open) => "Open".into(),
         // B573: a computer player's rank under its character, as on its online card and the confirm plate
         None if m.seats[p].is_none() && !pl.random => com_line(m, text, p),
+        // F6: on Random with a costume picked, its rank where every disc character has the same for it
+        None if let Some(line) = random_com_line(m, text, p) => line,
         None => dev_name(m.seats[p], pads),
     };
     let name = match m.who(p) {
@@ -821,6 +823,15 @@ fn com_line(m: &Menu, text: &Text, p: usize) -> String {
     format!("COM - {}", super::RANK_NAMES.get(rank).copied().unwrap_or("COM").trim_start_matches("Tennis "))
 }
 
+/// F6: computer player `p`'s line on the Random card with a costume picked: "COM - Lv 3" when every disc character
+/// has that rank for the costume (the character is drawn at ready), else none.
+fn random_com_line(m: &Menu, text: &Text, p: usize) -> Option<String> {
+    let costume = m.random_costume(p)?;
+    let mut ranks = (0..super::CHARS).map(|ch| super::com_rank(&text.ranks, ch, costume, m.doubles));
+    let rank = ranks.next()?;
+    ranks.all(|r| r == rank).then(|| format!("COM - {}", super::RANK_NAMES.get(rank).copied().unwrap_or("COM").trim_start_matches("Tennis ")))
+}
+
 /// An open seat's line on the online select.
 pub(super) fn open_line(m: &Menu) -> &'static str {
     use super::online::{Go, Reach};
@@ -915,7 +926,7 @@ fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: [f32; 4], p
     }
     cy += ns + 2.0 * PY;
     let hand = if pl.random { "Hand ?" } else if m.hand(text, p) < 0.0 { "Left" } else { "Right" };
-    let costume = if pl.random { "Costume ?".to_string() } else { format!("Costume {}", pl.costume + 1) };
+    let costume = m.costume_shown(p).map_or("Costume ?".to_string(), |c| format!("Costume {}", c + 1));
     let hs = 14.0 * PY;
     d.text(&ellipsis(d, &format!("{hand} - {costume}"), hs, iw), ix, cy, hs, s.soft);
     cy += hs + ROW_GAP * PY;
@@ -1290,8 +1301,8 @@ fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Seat, p: usiz
     let one = !pl.random && m.costumes(m.who(p)) == 1;
     let left = m.hand(text, p) < 0.0;
     let costume = [
-        if pl.random { "Costume ?".to_string() } else if m.blocked(p) { "Taken".to_string() } else { format!("Costume {}", pl.costume + 1) },
-        if pl.random { "?".to_string() } else if m.blocked(p) { "Taken".to_string() } else { (pl.costume + 1).to_string() },
+        if pl.random { m.costume_shown(p).map_or("Costume ?".to_string(), |c| format!("Costume {}", c + 1)) } else if m.blocked(p) { "Taken".to_string() } else { format!("Costume {}", pl.costume + 1) },
+        if pl.random { m.costume_shown(p).map_or("?".to_string(), |c| (c + 1).to_string()) } else if m.blocked(p) { "Taken".to_string() } else { (pl.costume + 1).to_string() },
     ];
     let hand = [
         if pl.random { "Hand ?" } else if left { "Left-handed" } else { "Right-handed" },
@@ -1346,6 +1357,11 @@ fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Seat, p: usiz
     cx += d.width(hand[i], ts) + gap;
     if chips(d, Select, &sel, k) > 0.0 {
         key(d, dev, Select, &sel, [cx, y + (ph - gh) / 2.0], gh);
+    }
+    // F6: a computer player's costume pill on Random takes taps too (its costume, Costume ?)
+    if mine && !pl.ready && pl.random && m.com_on_random(p) {
+        d.hit([cb[0], cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.prev = true));
+        d.hit([cb[0] + cb[2] / 2.0, cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.next = true));
     }
     if mine && !pl.ready && !pl.random {
         if !one {

@@ -650,6 +650,9 @@ struct Player {
     swap: bool,
     /// B217: on the Random card (the ? card until ready; readying draws the pick, `Menu::draw`).
     random: bool,
+    /// F6: on the Random card, a computer player's picked costume (`None`: Costume ?, drawn with the character);
+    /// the costume sets its difficulty ([`Menu::random_costume`]).
+    random_costume: Option<usize>,
     /// B40g1: the handicap, 0 none, 1 or 2 weights (△ on the confirm screen's plate, `handicap.rs`).
     handicap: u8,
     /// B369 / B382: the roster section the cursor is in (`tabs.rs`: a favorite is in two).
@@ -1011,10 +1014,42 @@ impl Menu {
         let mods = if vanilla { 0 } else { self.own_mods() };
         let whos = (0..CHARS).map(Who::Disc).chain((0..mods).filter(|&i| self.mods[i].costume_of.is_none() && !self.mods[i].joke()).map(Who::Mod));
         let n = |w: Who| if vanilla { COSTUMES } else { self.costumes(w) };
-        let open: Vec<(Who, Vec<usize>)> = whos.map(|w| (w, (0..n(w)).filter(|&c| self.free(p, w, c)).collect::<Vec<_>>())).filter(|(_, c)| !c.is_empty()).collect();
+        // F6: a computer player's picked costume: only the character is drawn, on that costume (its last if it has fewer)
+        let fixed = self.random_costume(p);
+        let costumes = |w: Who| match fixed {
+            Some(k) => vec![k.min(n(w).saturating_sub(1))],
+            None => (0..n(w)).collect(),
+        };
+        let open: Vec<(Who, Vec<usize>)> = whos.map(|w| (w, costumes(w).into_iter().filter(|&c| self.free(p, w, c)).collect::<Vec<_>>())).filter(|(_, c)| !c.is_empty()).collect();
         let n = open.len() as u64;
         let (w, cs) = open.get((seed % n.max(1)) as usize)?;
         Some((*w, cs[(seed / n % cs.len() as u64) as usize]))
+    }
+
+    /// F6: the costume computer player `p` picked on the Random card (`None`: Costume ?, or not a computer on Random).
+    fn random_costume(&self, p: usize) -> Option<usize> {
+        let pl = self.players[p];
+        pl.random_costume.filter(|_| self.com_on_random(p))
+    }
+
+    /// F6: the costume player `p`'s card and pill name: its own off the Random card, on it a computer player's picked
+    /// one (`None`: "Costume ?").
+    fn costume_shown(&self, p: usize) -> Option<usize> {
+        if self.players[p].random { self.random_costume(p) } else { Some(self.players[p].costume) }
+    }
+
+    /// F6: player `p` is a computer player on the Random card (its costume pill picks a costume).
+    fn com_on_random(&self, p: usize) -> bool {
+        self.players[p].random && self.bot(p) && !self.remote(p).is_some_and(|s| s.human())
+    }
+
+    /// F6: a computer player's L1 / R1 on the Random card: Costume ?, 1 … the disc's last, round again (`back` the
+    /// other way).
+    fn step_random_costume(&mut self, p: usize, back: bool) {
+        let order: Vec<Option<usize>> = std::iter::once(None).chain((0..COSTUMES).map(Some)).collect();
+        let at = order.iter().position(|&c| c == self.random_costume(p)).unwrap_or(0);
+        let n = order.len();
+        self.players[p].random_costume = order[if back { (at + n - 1) % n } else { (at + 1) % n }];
     }
 
     /// B217: player `p` on Random readies: the drawn pick put on their cursor (still on Random, so ○ shows the ? card
@@ -1940,8 +1975,12 @@ impl Menu {
             out.push(Sound(0));
             return;
         }
-        // a character with one costume (a mod's): L1 / R1 do nothing, silently, as its pill shows greyed
-        if !self.players[p].ready && (k.prev || k.next) && costumes > 1 {
+        // F6: a computer player on Random: L1 / R1 pick its costume (its difficulty), or Costume ? again
+        if !self.players[p].ready && (k.prev || k.next) && self.com_on_random(p) {
+            self.step_random_costume(p, k.prev);
+            out.push(Sound(0));
+        } else if !self.players[p].ready && (k.prev || k.next) && costumes > 1 {
+            // a character with one costume (a mod's): L1 / R1 do nothing, silently, as its pill shows greyed
             // M1n / B66: past a costume that failed to load or that someone else is ready on
             if let Some(c) = if k.next { next_c } else { prev_c } {
                 self.players[p].costume = c;
@@ -2772,6 +2811,11 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
         // B264: 2P's computer readied on Random (`coms-random`, `confirm-random`)
         menu.players[1].random = matches!(screen.as_str(), "coms-random" | "confirm-random");
         menu.players[1].ready |= menu.players[1].random;
+        // F6: in `coms-random` 2P's computer readied on Costume 2, and 3P's, still picking, on Random with Costume 3
+        if screen == "coms-random" {
+            menu.players[1].random_costume = Some(1);
+            (menu.players[2].random, menu.players[2].random_costume) = (true, Some(2));
+        }
         // B64: the court / umpire picker open on Nakagawa River Courts / Lily, as the PCSX2 shots (`context/b64`)
         // B212: the Sets / Games pill picked
         if let Some(sel) = [("sets", 2), ("games", 3)].iter().find(|r| r.0 == screen).map(|r| r.1) {
@@ -4705,6 +4749,50 @@ mod tests {
         assert_eq!(go(&mut m, |p| &mut p.up), Some(Who::Mod(0)));
         assert_eq!(go(&mut m, |p| &mut p.up), Some(Who::Disc(GRID[7].0)), "↑ over the heading");
         assert_eq!(go(&mut m, |p| &mut p.up), None, "the Random card");
+    }
+
+    /// F6: a computer player on Random: L1 / R1 pick a costume (Costume ? first, then 1 …); readied, only the character
+    /// is drawn and the costume kept (a one-costume mod its one); with none picked the costume is drawn too.
+    #[test]
+    fn a_com_on_random_keeps_its_picked_costume() {
+        let one = |i: usize| crate::mods::Mod { id: format!("m{i}"), costumes: vec!["model/c00.glb".into()], ..fake_mod(i) };
+        let fresh = || {
+            let mut m = Menu { screen: Screen::Chars, mods: (0..3).map(one).collect(), seats: [Some(Dev::Keys), None, None, None], bots: [false, true, false, false], ..default() };
+            m.players[0].cursor = 3;
+            m.step(Dev::Keys, press(|p| &mut p.ok));
+            assert_eq!(m.driven(Dev::Keys), Some(1));
+            m.players[1].random = true;
+            m
+        };
+        let mut m = fresh();
+        assert_eq!(m.costume_shown(1), None, "Costume ?");
+        m.step(Dev::Keys, press(|p| &mut p.next));
+        m.step(Dev::Keys, press(|p| &mut p.next));
+        assert_eq!(m.costume_shown(1), Some(1), "Costume 2");
+        m.step(Dev::Keys, press(|p| &mut p.prev));
+        m.step(Dev::Keys, press(|p| &mut p.prev));
+        assert_eq!(m.costume_shown(1), None, "back to Costume ?");
+        m.step(Dev::Keys, press(|p| &mut p.prev));
+        assert_eq!(m.costume_shown(1), Some(COSTUMES - 1), "round the other way");
+        m.players[1].random_costume = Some(1);
+        let mut chars = std::collections::HashSet::new();
+        for seed in 0..400u64 {
+            let (w, c) = m.draw(1, seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)).unwrap();
+            assert_eq!(c, if matches!(w, Who::Mod(_)) { 0 } else { 1 }, "{w:?}");
+            chars.insert(w);
+        }
+        assert!(chars.len() > 10, "the character is still drawn: {chars:?}");
+        assert!(m.roll_random(1));
+        assert!(m.players[1].costume <= 1 && m.players[1].random);
+        // none picked: the costumes are drawn as before
+        let m = fresh();
+        let drawn: std::collections::HashSet<usize> = (0..400u64).filter_map(|s| m.draw(1, s.wrapping_mul(0x9e37_79b9_7f4a_7c15))).map(|d| d.1).collect();
+        assert!(drawn.len() > 3, "{drawn:?}");
+        // a human on Random: L1 / R1 don't pick a costume for the draw
+        let mut m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], ..default() };
+        m.players[0].random = true;
+        m.step(Dev::Keys, press(|p| &mut p.next));
+        assert_eq!((m.players[0].random_costume, m.random_costume(0)), (None, None));
     }
 
     /// B269: with 3 computer players added in doubles, 1P picking Random leaves each next COM's cursor on Random, so
