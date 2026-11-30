@@ -1,6 +1,7 @@
 //! F8: Tournament mode in the menus (concept K2, option A, the person's mockup v3): the third row of Local's mode list,
 //! the Who's playing? page (names only), the draw, the Standings between matches (the bracket, a W/L/games table, the
-//! last result), matches one after another with the characters drawn for everyone at the draw, and the champion.
+//! last result), matches one after another, and the champion. F10: before each match its people pick their characters
+//! on the usual select (any controller, their names on the cards), a computer player's side picked at random.
 //! The cup itself (draw, bracket, save text) is `play::tournament`; the pages' layout is `tour_screen.rs`.
 
 use std::sync::Mutex;
@@ -8,7 +9,7 @@ use std::sync::Mutex;
 use bevy::prelude::*;
 use web_time::{Duration, Instant};
 
-use super::{COURTS, Dev, Effect, GAMES, GRID, Menu, Player, Press, SETS, Screen, UMPIRES, dice, osk};
+use super::{CONFIRM_ROWS, COURTS, Dev, Effect, GAMES, GRID, LEAVE_SOUND, Menu, Player, Press, SETS, Screen, UMPIRES, dice, osk};
 use crate::play::save_game;
 use crate::play::tournament::{CpuMatches, Cup, Entrant, Entry, NAME_MAX, Score, Side};
 
@@ -82,6 +83,8 @@ pub(super) struct Tour {
     pub lined: Option<((usize, usize), u32)>,
     /// F9: this machine is on the select for its player in the cup's next match.
     pub picking: bool,
+    /// F10: the select is up for this match's people to pick their characters (offline).
+    pub pick: Option<(usize, usize)>,
 }
 
 /// The saved cup's text, read at start and kept as written (the main menu's Continue line reads it every frame).
@@ -490,35 +493,147 @@ impl Menu {
         }
     }
 
-    /// Match `at` started with its two entrants on the characters drawn for them, the cup's court and length: each
-    /// person on a controller (`tour_seats`), unless `cpu` (every side the computer's).
+    /// Match `at`: the cup's court and length, its two entrants' sides picked at random (a computer player keeps its
+    /// own); with `cpu` it starts at once, every side the computer's; else (F10) the select opens for its people.
     fn tour_launch(&mut self, at: (usize, usize), cpu: bool, out: &mut Vec<Effect>) {
         if self.tour.online {
             return self.cup_match(at, cpu, out);
         }
         let Some(c) = self.tour.cup.as_ref() else { return };
         let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { return };
-        let picks = c.match_picks(a, b);
+        let picks = crate::play::tournament::random_picks(dice());
         let human = [a, b].map(|e| !cpu && c.entry.entrants[e].human());
         let (court, sets, games) = (c.court(at).unwrap_or(COURTS), c.entry.rules.sets, c.entry.rules.games);
         (self.doubles, self.rematch, self.bots) = (false, false, [false; 4]);
         self.players = [Player::default(); 4];
         for (p, &(ch, costume)) in picks.iter().enumerate() {
             let cursor = GRID.iter().position(|g| g.0 == ch).unwrap_or(0);
-            self.players[p] = Player { cursor, costume, ready: true, ..default() };
+            self.players[p] = Player { cursor, costume, ready: !human[p], ..default() };
         }
-        // a person's seat: a controller handed out at the launch (`tour_seats`)
-        self.seats = [human[0].then_some(Dev::Open), human[1].then_some(Dev::Open), None, None];
         self.court = court;
         self.sets = SETS.iter().position(|&s| s == sets).unwrap_or(0);
         self.games = games;
-        self.roll = dice();
         if self.umpire as usize > UMPIRES {
             self.umpire = UMPIRES as u8;
         }
+        if cpu {
+            self.seats = [None; 4];
+            return self.tour_go(at, out);
+        }
+        // F10: a person's seat waits for any controller's ✕, on the character they played last (else Random); a
+        // computer player's is ready on its random pick
+        let played = [a, b].map(|e| c.played.get(e).copied().flatten());
+        for p in 0..2 {
+            if human[p] {
+                self.players[p] = Player::fresh();
+                if let Some((ch, costume)) = played[p] {
+                    self.players[p] = Player { cursor: GRID.iter().position(|g| g.0 == ch).unwrap_or(0), costume, ..default() };
+                }
+            }
+        }
+        self.seats = [human[0].then_some(Dev::Open), human[1].then_some(Dev::Open), None, None];
+        self.bots = [!human[0], !human[1], false, false];
+        (self.scroll, self.followed, self.focus, self.foot, self.picking) = ([0; 4], [None; 4], 0, None, None);
+        self.tour.pick = Some(at);
+        self.go(Screen::Chars, out);
+    }
+
+    /// Match `at` starts on the menu's picks: each entrant's character kept for the cup's pages, every person seated
+    /// on the select keeps their controller (`tour_seats` hands one to a seat still open).
+    fn tour_go(&mut self, at: (usize, usize), out: &mut Vec<Effect>) {
+        if let Some(c) = self.tour.cup.as_mut()
+            && let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1)
+        {
+            c.set_played(a, (self.players[0].char(), self.players[0].costume));
+            c.set_played(b, (self.players[1].char(), self.players[1].costume));
+        }
+        self.roll = dice();
+        self.tour.pick = None;
         self.tour.playing = Some(at);
+        self.rematch = false;
         self.screen = Screen::Playing;
-        out.extend([Effect::Sound(2), Effect::Launch]);
+        out.extend([Effect::Sound(2), Effect::TourSave, Effect::Launch]);
+    }
+
+    /// F10: entrant `e`'s name on seat `p`'s card while the cup's select is up (`None`: not a cup's pick; a computer
+    /// player's card gets none).
+    pub(super) fn tour_card_name(&self, p: usize) -> Option<Option<String>> {
+        let at = self.tour.pick.filter(|_| !self.tour.online && matches!(self.screen, Screen::Chars | Screen::Confirm | Screen::Playing))?;
+        let c = self.tour.cup.as_ref()?;
+        let e = match c.side(at.0, at.1, p.min(1)) {
+            Side::In(e) if p < 2 => e,
+            _ => return Some(None),
+        };
+        Some(c.entry.entrants[e].human().then(|| c.entry.entrants[e].name.clone()))
+    }
+
+    /// F10: a press on the cup's select (`true`: taken). Its two seats only: any controller's ✕ takes a person's seat
+    /// still open, never the computer player's; no Singles ↔ Doubles, no name picker (the entrant's is on the card),
+    /// the court and length are the cup's; Start begins the match, ○ with nobody seated goes back to the Standings.
+    pub(super) fn tour_pick_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
+        if self.tour.pick.is_none() || self.tour.online || !matches!(self.screen, Screen::Chars | Screen::Confirm) {
+            return false;
+        }
+        let k = Press { page: false, name: false, ..k };
+        let own = (0..2).find(|&p| self.seats[p] == Some(dev));
+        let strip = self.screen == Screen::Confirm && self.drives_foot(dev);
+        let Some(p) = own else {
+            if k.ok && let Some(p) = (0..2).find(|&p| self.seats[p] == Some(Dev::Open)) {
+                self.seats[p] = Some(dev);
+                out.push(Effect::Sound(1));
+            } else if k.back && (self.humans() == 0 || dev == Dev::Keys) {
+                self.tour_pick_cancel(out);
+            }
+            return true;
+        };
+        if strip && self.picking.is_none() {
+            let all = (0..2).all(|q| self.players[q].ready);
+            if k.ok && self.sel == 0 && all {
+                let at = self.tour.pick.expect("checked");
+                self.tour_go(at, out);
+            } else if k.ok && (1..4).contains(&self.sel) || k.ok && self.sel >= CONFIRM_ROWS && self.bot(self.sel - CONFIRM_ROWS) {
+                // the cup's court, sets and games; a computer player's random pick
+                out.push(Effect::Sound(1));
+            } else if k.back {
+                // off the strip: this person picks again (never the computer player)
+                self.unready(p);
+                (self.screen, self.sel, self.foot) = (Screen::Chars, 0, None);
+                out.push(Effect::Sound(1));
+            } else {
+                self.confirm_rows_step(dev, k, out);
+            }
+            return true;
+        }
+        if self.screen == Screen::Confirm && self.picking.is_some() {
+            return false;
+        }
+        // the select: a person's ↓ once ready works the strip (1P's seat may be the computer player's)
+        if self.players[p].ready && k.down && self.names.open[p].is_none() {
+            (self.screen, self.sel, self.foot) = (Screen::Confirm, 1, Some(dev));
+            out.push(Effect::Sound(0));
+            return true;
+        }
+        if k.back && !self.players[p].ready && self.names.open[p].is_none() {
+            // off the seat, open for another controller
+            self.seats[p] = Some(Dev::Open);
+            out.push(Effect::Sound(LEAVE_SOUND));
+            return true;
+        }
+        self.chars_step(dev, k, out);
+        if self.screen == Screen::Confirm && !self.drives_foot(dev) {
+            self.foot = Some(dev);
+        }
+        true
+    }
+
+    /// F10: ○ off the cup's select: the Standings again, the match still next.
+    fn tour_pick_cancel(&mut self, out: &mut Vec<Effect>) {
+        self.tour.pick = None;
+        self.seats = [None; 4];
+        self.bots = [false; 4];
+        self.foot = None;
+        (self.screen, self.tour.page, self.tour.start_at, self.sel) = (Screen::Tournament, Page::Standings, None, 0);
+        out.push(Effect::Sound(1));
     }
 
     /// At the launch: each person's seat gets a controller: the first 1P's, the second the next one plugged in (the
@@ -674,8 +789,8 @@ pub(super) fn skip(mut menu: ResMut<Menu>, mut job: NonSendMut<Skipper>, args: R
             menu.tour.skipping = None;
             return;
         };
-        let picks = c.match_picks(a, b);
         let roll = dice();
+        let picks = crate::play::tournament::random_picks(dice());
         let s = crate::play::play_out::Setup {
             iso: args.iso.clone(),
             chars: picks.map(|p| p.0),
@@ -687,6 +802,11 @@ pub(super) fn skip(mut menu: ResMut<Menu>, mut job: NonSendMut<Skipper>, args: R
             seed: (roll >> 16) as u32,
         };
         job.0 = Some(crate::play::play_out::PlayOut::new(&s));
+        // F10: the computer players' random picks, for the cup's faces
+        if let Some(c) = menu.tour.cup.as_mut() {
+            c.set_played(a, picks[0]);
+            c.set_played(b, picks[1]);
+        }
         return;
     };
     let mut out = Vec::new();
@@ -710,13 +830,13 @@ pub(super) fn skip(mut menu: ResMut<Menu>, mut job: NonSendMut<Skipper>, args: R
 /// The faces the tournament's pages show: the next match's two characters, the champion's.
 pub(super) fn faces(m: &Menu) -> Vec<super::Who> {
     let Some(c) = m.tour.cup.as_ref() else { return vec![] };
-    let mut v: Vec<usize> = m.tour_next().map(|(_, [a, b])| c.match_picks(a, b).map(|p| p.0).to_vec()).unwrap_or_default();
-    v.extend(c.champion().map(|e| c.picks[e].0));
+    let mut v: Vec<usize> = m.tour_next().map(|(_, [a, b])| [a, b].iter().filter_map(|&e| c.played.get(e).copied().flatten()).map(|p| p.0).collect()).unwrap_or_default();
+    v.extend(c.champion().and_then(|e| c.played.get(e).copied().flatten()).map(|p| p.0));
     v.into_iter().map(super::Who::Disc).collect()
 }
 
 /// `HST_MENU=tour-…` shots: a sample cup at each page (`tour-setup`, `-type`, `-keys`, `-standings`, `-ask`,
-/// `-champion`).
+/// `-champion`; F10: `-pick`, the select for the Standings' next match, the keyboard on its first person's seat).
 pub(super) fn sample(m: &mut Menu, screen: &str) {
     let mut e = Entry::default();
     for n in ["Dad", "Sam", "Ana", "Grandpa", "Lee"] {
@@ -754,6 +874,13 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
             m.tour.cup = Some(c);
             if screen == "tour-ask" {
                 m.tour.ask = m.tour.cup.as_ref().and_then(Cup::next);
+            }
+            if screen == "tour-pick" && let Some((at, _)) = m.tour_next() {
+                m.screen = Screen::Tournament;
+                m.tour_launch(at, false, &mut vec![]);
+                if let Some(p) = (0..2).find(|&p| m.seats[p] == Some(Dev::Open)) {
+                    m.seats[p] = Some(Dev::Keys);
+                }
             }
         }
     }
@@ -809,10 +936,8 @@ mod tests {
         assert!(m.tour.start_at.is_some(), "the first match counts down");
     }
 
-    /// A person's match starts with no character select: the drawn characters, the cup's rules, the person on 1P's
-    /// controller, the other side the computer's, the entrants' names; its result goes into the cup.
-    #[test]
-    fn a_match_plays_with_the_drawn_characters() {
+    /// A cup with Dad in it on the Standings, the computer players' matches before his recorded.
+    fn dads_match() -> (Menu, (usize, usize), [usize; 2]) {
         let mut m = Menu::default();
         let mut e = Entry::default();
         e.add("Dad");
@@ -821,7 +946,6 @@ mod tests {
         e.rules.games = 6;
         m.tour.cup = Some(Cup::draw(e, 42));
         (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
-        // two computer players' matches first (Skip asked): played out unseen; Dad's next
         while let Some((at, sides)) = m.tour_next() {
             let c = m.tour.cup.as_ref().unwrap();
             if sides.iter().any(|&x| c.entry.entrants[x].human()) {
@@ -830,18 +954,50 @@ mod tests {
             m.tour_record(at, 0, [1, 0], [[4, 0, 0, 0, 0], [1, 0, 0, 0, 0]], &mut vec![]);
         }
         let (at, sides) = m.tour_next().unwrap();
-        let picks = m.tour.cup.as_ref().unwrap().match_picks(sides[0], sides[1]);
+        (m, at, sides)
+    }
+
+    /// F10: Play on the Standings opens the select for the match's two entrants: the person's seat open to any
+    /// controller and named on the card, the computer player's ready on a random pick; the person picks, Start plays
+    /// it with the cup's rules and names, the characters kept for the cup's pages; its result goes into the cup.
+    #[test]
+    fn a_match_starts_after_its_person_picks() {
+        let (mut m, at, sides) = dads_match();
+        let dad = sides.iter().position(|&x| m.tour.cup.as_ref().unwrap().entry.entrants[x].human()).unwrap();
         let out = m.step(Dev::Keys, press(|p| p.ok = true));
-        assert_eq!(out, [Effect::Sound(2), Effect::Launch]);
-        assert_eq!((m.screen, m.tour.playing), (Screen::Playing, Some(at)));
-        m.tour_seats(&[]);
-        let a = m.tour_flags(m.args(&[]));
+        assert!(!out.contains(&Effect::Launch));
+        assert_eq!((m.screen, m.tour.pick, m.doubles), (Screen::Chars, Some(at), false));
+        assert_eq!(m.seats[dad], Some(Dev::Open));
+        assert_eq!((m.seats[1 - dad], m.players[1 - dad].ready), (None, true), "the computer player's random pick");
+        assert_eq!((m.player_name(dad), m.player_name(1 - dad)), (Some("Dad".into()), None));
+        // a pad's ✕ takes Dad's seat; a second device's finds no seat (never the computer player's, no doubles)
+        let pad = Entity::from_raw_u32(7).unwrap();
+        m.step(Dev::Pad(pad), press(|p| p.ok = true));
+        assert_eq!(m.seats[dad], Some(Dev::Pad(pad)));
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!((m.seats[1 - dad], m.doubles), (None, false));
+        // off Random onto a character, ready: the strip, Start
+        m.step(Dev::Pad(pad), press(|p| p.right = true));
+        m.step(Dev::Pad(pad), press(|p| p.ok = true));
+        assert!(m.players[dad].ready);
+        assert_eq!(m.screen, Screen::Confirm);
+        // the cup's length can't be changed here
+        m.sel = 2;
+        m.step(Dev::Pad(pad), press(|p| p.ok = true));
+        assert!(m.picking.is_none());
+        m.sel = 0;
+        let out = m.step(Dev::Pad(pad), press(|p| p.ok = true));
+        assert!(out.contains(&Effect::Launch) && out.contains(&Effect::TourSave), "{out:?}");
+        assert_eq!((m.screen, m.tour.playing, m.tour.pick), (Screen::Playing, Some(at), None));
+        let picks = [0, 1].map(|p| (m.players[p].char(), m.players[p].costume));
+        let c = m.tour.cup.as_ref().unwrap();
+        assert_eq!([c.played[sides[0]], c.played[sides[1]]], picks.map(Some));
+        m.tour_seats(&[pad]);
+        let a = m.tour_flags(m.args(&[pad]));
         let flag = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].clone();
         assert_eq!(flag("--chars"), format!("{},{}", picks[0].0, picks[1].0));
         assert_eq!((flag("--sets"), flag("--games")), ("2".into(), "6".into()));
-        let dad = sides.iter().position(|&x| m.tour.cup.as_ref().unwrap().entry.entrants[x].human()).unwrap();
         assert_eq!(flag("--names"), if dad == 0 { "Dad," } else { ",Dad" });
-        assert_eq!(flag("--pads").split(',').nth(dad), Some("k"));
         // back from it (the result screen's choice ignored): the result in, the Standings counting down
         m.screen = Screen::Main;
         assert!(m.tour_frame(&mut vec![]));
@@ -850,6 +1006,39 @@ mod tests {
         let c = m.tour.cup.as_ref().unwrap();
         assert_eq!(c.last, Some(at));
         assert!(m.tour.start_at.is_some());
+    }
+
+    /// F10: ○ on the cup's select with nobody seated goes back to the Standings, the match still next; a person's
+    /// next match starts on the character they played last.
+    #[test]
+    fn back_off_the_select_and_the_last_pick_comes_back() {
+        let (mut m, at, sides) = dads_match();
+        let dad = sides.iter().position(|&x| m.tour.cup.as_ref().unwrap().entry.entrants[x].human()).unwrap();
+        m.tour.cup.as_mut().unwrap().set_played(sides[dad], (5, 3));
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!((m.players[dad].char(), m.players[dad].costume, m.players[dad].random), (5, 3, false));
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!(m.seats[dad], Some(Dev::Keys));
+        // ○: off the seat, then off the select
+        m.step(Dev::Keys, press(|p| p.back = true));
+        assert_eq!((m.seats[dad], m.screen), (Some(Dev::Open), Screen::Chars));
+        m.step(Dev::Keys, press(|p| p.back = true));
+        assert_eq!((m.screen, m.tour.page, m.tour.pick, m.tour.playing), (Screen::Tournament, Page::Standings, None, None));
+        assert_eq!(m.tour_next().map(|n| n.0), Some(at));
+    }
+
+    /// Watch: a match of computer players starts at once, both sides on random picks.
+    #[test]
+    fn a_watched_match_starts_at_once() {
+        let mut m = Menu::default();
+        let mut e = Entry::default();
+        e.rules.cpu = CpuMatches::Watch;
+        m.tour.cup = Some(Cup::draw(e, 1));
+        (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
+        let out = m.step(Dev::Keys, press(|p| p.ok = true));
+        assert!(out.contains(&Effect::Launch));
+        assert_eq!((m.screen, m.seats), (Screen::Playing, [None; 4]));
+        assert!(m.players[0].ready && m.players[1].ready);
     }
 
     /// Two computer players' match on Skip: played out, never launched.

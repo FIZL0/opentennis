@@ -1650,6 +1650,10 @@ impl Menu {
             out.push(Sound(LEAVE_SOUND));
             return out;
         }
+        // F10: a cup's select (its two entrants only)
+        if self.tour_pick_step(dev, k, &mut out) {
+            return out;
+        }
         // concept: the local select is one screen; the strip under it is the confirm rows, the others keep picking
         let screen = if self.screen == Screen::Confirm && !self.online() && !self.drives_foot(dev) { Screen::Chars } else { self.screen };
         match screen {
@@ -2728,7 +2732,7 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
         "addmods" | "browsemods" | "uploadmods" | "mymods" | "signinmods" | "phonemods" | "phonemods-ask" => Screen::Mods,
         "extras" => Screen::Extras,
         // F8: Tournament mode's pages
-        "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" => Screen::Tournament,
+        "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" => Screen::Tournament,
         // F7: Gauntlet mode's pages
         "gauntlet-setup" | "gauntlet-ladder" | "gauntlet-over" => Screen::Gauntlet,
         "press" | "press-claimed" | "press-quit" => Screen::Press,
@@ -2822,7 +2826,7 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
     if !fresh && menu.screen != Screen::Lobby {
         menu.after_match();
         pause::seats_back(&mut menu);
-    } else if !lobby && !linked && menu.screen != Screen::Main {
+    } else if !lobby && !linked && menu.screen != Screen::Main && menu.tour.pick.is_none() {
         menu.seats[0] = Some(Dev::Keys);
         menu.doubles = true;
         // B216: 2P and 3P computer players added, 4P left open

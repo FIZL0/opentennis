@@ -237,10 +237,13 @@ fn side_panel(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 
         fit_text(d, &format!("NEXT MATCH · {}", c.match_name(at).to_uppercase()), ix, cy, 10.0, iw, MUTED);
         let court = c.court(at).map_or("Random court".to_string(), |k| m.court_short(text, k));
         fit_text(d, &court, ix, cy + 12.0, 11.0, iw, MUTED);
-        let picks = c.match_picks(a, b);
         let fs = 34.0;
-        face_frame(d, (Tex::Face(Who::Disc(picks[0].0)), [0.0, 0.0, 64.0, 64.0]), ix + fs / 2.0, cy + 28.0 + fs / 2.0, fs, WHITE);
-        face_frame(d, (Tex::Face(Who::Disc(picks[1].0)), [0.0, 0.0, 64.0, 64.0]), ix + iw - fs / 2.0, cy + 28.0 + fs / 2.0, fs, WHITE);
+        // F10: each side's character from their last match (picked again on the select before this one)
+        for (e, fx) in [(a, ix + fs / 2.0), (b, ix + iw - fs / 2.0)] {
+            if let Some((ch, _)) = c.played.get(e).copied().flatten() {
+                face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), fx, cy + 28.0 + fs / 2.0, fs, WHITE);
+            }
+        }
         let vs = format!("{}  VS  {}", c.name(a), c.name(b));
         d.label(&vs, x + w / 2.0, cy + 38.0, 14.0, iw - 2.0 * fs - 8.0, INK);
         cy += 28.0 + fs + 6.0;
@@ -316,8 +319,9 @@ fn champion(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let by = y + (h - bh) / 2.0;
     d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     d.label("Champion!", x + w / 2.0, by + 12.0, 34.0, bw - 30.0, GOLD);
-    let (ch, _) = c.picks[e];
-    face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), x + w / 2.0, by + 78.0, 44.0, WHITE);
+    if let Some((ch, _)) = c.played.get(e).copied().flatten() {
+        face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), x + w / 2.0, by + 78.0, 44.0, WHITE);
+    }
     d.label(&c.name(e), x + w / 2.0, by + 104.0, 22.0, bw - 30.0, INK);
     d.label(&format!("{}-player cup", c.entry.size), x + w / 2.0, by + 130.0, 12.0, bw - 30.0, MUTED);
     let mut ry = by + 152.0;
