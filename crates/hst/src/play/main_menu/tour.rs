@@ -285,8 +285,8 @@ impl Menu {
                 out.push(Sound(0));
             }
             Line::Sets if step != 0 => {
-                let i = SETS.iter().position(|&s| s as i32 == r.sets).unwrap_or(0) as i32;
-                r.sets = SETS[(i + step).rem_euclid(SETS.len() as i32) as usize] as i32;
+                let i = SETS.iter().position(|&s| s == r.sets).unwrap_or(0) as i32;
+                r.sets = SETS[(i + step).rem_euclid(SETS.len() as i32) as usize];
                 out.push(Sound(0));
             }
             Line::Games if step != 0 => {
@@ -481,7 +481,7 @@ impl Menu {
         // a person's seat: a controller handed out at the launch (`tour_seats`)
         self.seats = [human[0].then_some(Dev::Open), human[1].then_some(Dev::Open), None, None];
         self.court = court;
-        self.sets = SETS.iter().position(|&s| s as i32 == sets).unwrap_or(0);
+        self.sets = SETS.iter().position(|&s| s == sets).unwrap_or(0);
         self.games = games;
         self.roll = dice();
         if self.umpire as usize > UMPIRES {
