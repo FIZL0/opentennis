@@ -25,7 +25,7 @@
 
 ## Not verified / not 1:1
 
-- Not played live: the rest of the cup, a match result recorded on every machine, the results screen → Standings return, the second semifinal (HOSTA vs ANNB, both picking at once), the final, and the champion page. The session ran out of context during semifinal 1. Filed as a follow-up.
+- Not played live: the rest of the cup, a match result recorded on every machine, the results screen → Standings return, the second semifinal (HOSTA vs ANNB, both picking at once), the final, and the champion page. The session ran out of context during semifinal 1. Filed as F9b (after F9a).
 - Fix 3 is covered by a unit test only. The instances were running the build from before it.
 - Quickplay didn't join the host's open doubles lobby (it hosted its own; the list still showed "Singles 1/2"). Find worked. Not looked into, not this task's files.
 - The original has no online tournament, so there is nothing to match.
