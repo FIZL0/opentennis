@@ -408,6 +408,7 @@ mod tests {
         m.screen = Screen::Main;
         m.sel = m.main_at(super::super::home::Row::Local);
         m.step(Dev::Keys, super::super::Press { ok: true, ..default() });
+        m.step(Dev::Keys, super::super::Press { ok: true, ..default() }); // F8: Singles on Local's mode list
         assert_eq!((m.screen, m.seats), (Screen::Chars, [Some(Dev::Pad(e)), None, None, None]));
         m.takes_lost_p1(Dev::Keys, &[e]);
         assert_eq!(m.p1, Some(Dev::Pad(e)));

@@ -426,6 +426,7 @@ mod tests {
         m.add.changed = true;
         m.add.enqueue(entry("x"), false, 1);
         m.step(Dev::Keys, ok());
+        m.step(Dev::Keys, ok()); // F8: Singles on Local's mode list
         assert_eq!((m.screen, m.add.ask), (Screen::Chars, None), "not while queued");
         m.add.finish(&entry("x").key(), &Ok("X".into()));
         m.add.next(false, 1);
@@ -435,9 +436,11 @@ mod tests {
         assert_eq!(super::super::ask_words(&m.add).1, ["Reload now", "Play without them"]);
         m.step(Dev::Keys, crate::play::main_menu::Press { down: true, ..Default::default() });
         m.step(Dev::Keys, ok());
+        m.step(Dev::Keys, ok()); // F8: Singles on Local's mode list
         assert_eq!((m.screen, m.add.ask, m.add.play), (Screen::Chars, None, None));
         (m.screen, m.sel) = (Screen::Main, m.main_at(Row::Local));
         m.step(Dev::Keys, ok());
+        m.step(Dev::Keys, ok()); // F8: Singles on Local's mode list
         assert_eq!((m.screen, m.add.ask), (Screen::Chars, None), "once per change");
         m.add.changed();
         assert!(play_ask(&mut m, Dev::Keys));

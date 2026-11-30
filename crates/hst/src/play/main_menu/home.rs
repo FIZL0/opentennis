@@ -76,6 +76,10 @@ impl Menu {
         use std::sync::atomic::Ordering::Relaxed;
         // M195: the saved matches, read once the menu is up
         self.saved_refresh();
+        // F8: back from a cup's match: its Standings, whatever the result screen chose
+        if self.tour_frame(out) {
+            return;
+        }
         match next::take() {
             Some(Next::Rematch) if self.online() => HOST_REMATCH.store(self.online_rematch(out), Relaxed),
             Some(Next::Rematch) => {
@@ -592,7 +596,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
             None => String::new(),
         },
         Row::Rematch => "Play the last match again: same players, characters, costumes, court, umpire and length. A random court or umpire is drawn again.".to_string(),
-        Row::Local => text.msg(188).to_string(),
+        Row::Local => format!("{} Or run a tournament: a knockout cup for 2-16 named players, played match by match.", text.msg(188).trim_end()),
         Row::Online => "Play over the internet or on this network: host a lobby, find one, or join by code.".into(),
         Row::Mods => "Get characters, courts and umpires from the mod store, and manage the ones you have.".into(),
         Row::Settings => text.msg(190).to_string(),
@@ -619,7 +623,9 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
             vec![("Players", format!("{humans} + {} COM", m.players() - humans)), ("Games", m.games.to_string()), ("Umpire", umpire(m, text))]
         }
         Row::Local => {
-            let mut v = vec![("Singles", "1-2 players".to_string()), ("Doubles", "1-4 players".into())];
+            // F8 (mockup v4): the third card beside Singles and Doubles
+            let cup = if super::tour::resume_line().is_some() { "Cup saved" } else { "2-16 names" }.to_string();
+            let mut v = vec![("Singles", "1-2 players".to_string()), ("Doubles", "1-4 players".into()), ("Tournament", cup)];
             if m.rematch {
                 let court = m.court_short(text, m.court);
                 v.push(("Last match", format!("{}, {court}", if m.doubles { "Doubles" } else { "Singles" })));

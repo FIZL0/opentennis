@@ -27,6 +27,67 @@ const MAGIC: &[u8; 8] = b"HSTSAVE1";
 pub fn plugin(app: &mut App) {
     app.init_resource::<PointStart>().add_systems(FixedUpdate, keep.after(instant_replay::run));
     app.add_systems(PreUpdate, resume_next);
+    app.add_systems(FixedUpdate, note_result.after(instant_replay::run));
+}
+
+/// F8: how a match that was played to its end finished: the winning side (0: match slot 0's, with 2 in doubles) and
+/// each side's sets and games by set. The tournament takes it once the menu is back ([`take_result`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchResult {
+    pub winner: usize,
+    pub sets: [i32; 2],
+    pub games: [[i32; 5]; 2],
+}
+
+static RESULT: std::sync::Mutex<Option<MatchResult>> = std::sync::Mutex::new(None);
+
+/// F8: the last match's result, once (`None`: it wasn't played to the end, or was taken already).
+pub fn take_result() -> Option<MatchResult> {
+    RESULT.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// F8: forgets a result nobody took (a match is about to start).
+pub fn clear_result() {
+    take_result();
+}
+
+/// After each tick: once the match is over, its result (read only).
+fn note_result(g: Option<Res<Game>>) {
+    let Some(g) = g else { return };
+    let s = &g.score;
+    if !s.match_over {
+        return;
+    }
+    let r = MatchResult { winner: (s.sets[1] > s.sets[0]) as usize, sets: s.sets, games: s.set_games.map(|g| std::array::from_fn(|i| g.get(i).copied().unwrap_or(0))) };
+    *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+}
+
+/// F8: the tournament in progress, kept between its matches as text (`saves/tournament.cup`; in the browser the
+/// page's storage). One at a time: a new one replaces it.
+pub mod cup {
+    use super::{Saves, disk};
+    use std::path::PathBuf;
+
+    fn path() -> (PathBuf, PathBuf) {
+        let dir = Saves::user().dir;
+        (dir.join("tournament.cup"), dir)
+    }
+
+    pub fn write(text: &str) -> Result<(), String> {
+        let (path, dir) = path();
+        disk::put(&dir, &path, text.as_bytes())
+    }
+
+    /// The saved tournament's text (`None`: there is none).
+    pub fn read() -> Option<String> {
+        let b = disk::get(&path().0).ok()?;
+        String::from_utf8(b).ok().filter(|t| !t.trim().is_empty())
+    }
+
+    pub fn clear() {
+        let (path, dir) = path();
+        disk::remove(&dir, &path);
+    }
 }
 
 /// M195: a save the menu chose to resume, put into the next match once it's set up ([`resume_next`]).

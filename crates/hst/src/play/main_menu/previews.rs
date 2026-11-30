@@ -398,6 +398,8 @@ fn icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::I
         // the main screen's pictures' faces (`home::faces`), as the baker draws them
         Screen::Main => super::home::faces(&menu),
         Screen::Mods => super::mods_screen::faces(&menu),
+        // F8: the tournament's next match and champion
+        Screen::Tournament => super::tour::faces(&menu),
         _ => return,
     };
     let mut reads = 0;
@@ -1075,6 +1077,8 @@ fn bake(
     let home: Vec<Key> = match menu.screen {
         Screen::Main => super::home::faces(&menu),
         Screen::Mods => super::mods_screen::faces(&menu),
+        // F8: the tournament's next match and champion
+        Screen::Tournament => super::tour::faces(&menu),
         _ => Vec::new(),
     }
     .into_iter()

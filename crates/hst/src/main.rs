@@ -31,6 +31,8 @@ mod play {
     pub use hst_play::play::*;
     pub mod main_menu;
     pub mod menu;
+    /// F8: Tournament mode's cup (the draw, the bracket, its save text).
+    pub mod tournament;
 }
 
 use bevy::mesh::Indices;

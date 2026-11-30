@@ -1,0 +1,656 @@
+//! F8: Tournament mode's cup (concept K2, option A: a knockout cup). Entrants by name only (the two in a match pick
+//! their characters on the usual character select before it); the lines a draw size has left over are computer
+//! players. One shuffle places everyone (its own
+//! seed, never a match's generators); with fewer entrants than the draw has lines, the lines left are byes, each
+//! against a different entrant, so nobody meets nobody. Lose once and you're out. The cup is kept as text between its
+//! matches (`save_game::cup`).
+//!
+//! Nothing here draws or reads the screen: the front-end's Tournament pages (`main_menu/tournament_screen.rs`) show it.
+
+use serde::{Deserialize, Serialize};
+
+/// The draw sizes: lines in the first round.
+pub const SIZES: [usize; 3] = [4, 8, 16];
+/// The disc characters and the costumes each has.
+pub const CHARS: usize = 14;
+pub const COSTUMES: usize = 10;
+/// Longest name kept (the menus' name entry's).
+pub const NAME_MAX: usize = 12;
+
+/// Someone in the cup: a person by name, or a computer player.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entrant {
+    /// The person's name; empty for a computer player.
+    pub name: String,
+}
+
+impl Entrant {
+    pub fn person(name: &str) -> Self {
+        Entrant { name: name.to_string() }
+    }
+
+    pub fn computer() -> Self {
+        Entrant { name: String::new() }
+    }
+
+    pub fn human(&self) -> bool {
+        !self.name.is_empty()
+    }
+
+    /// The name shown: the person's, or Computer.
+    pub fn shown(&self) -> &str {
+        if self.human() { &self.name } else { "Computer" }
+    }
+}
+
+/// What a match between two computer players does: asks first, is shown, or is played out unseen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CpuMatches {
+    #[default]
+    Ask,
+    Watch,
+    Skip,
+}
+
+impl CpuMatches {
+    pub const ALL: [CpuMatches; 3] = [CpuMatches::Ask, CpuMatches::Watch, CpuMatches::Skip];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            CpuMatches::Ask => "Ask",
+            CpuMatches::Watch => "Watch",
+            CpuMatches::Skip => "Skip",
+        }
+    }
+}
+
+/// How the cup's matches are played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rules {
+    /// Sets in the match (1, 3 or 5: best of), games to win a set.
+    pub sets: i32,
+    pub games: i32,
+    /// The rounds' court (`None`: a random one each round) and the final's.
+    pub court: Option<usize>,
+    pub final_court: Option<usize>,
+    pub cpu: CpuMatches,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules { sets: 1, games: 4, court: None, final_court: None, cpu: CpuMatches::Ask }
+    }
+}
+
+/// The cup before its draw: who's playing, the draw size, the rules (the Who's playing? page).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub entrants: Vec<Entrant>,
+    pub size: usize,
+    pub rules: Rules,
+}
+
+impl Default for Entry {
+    fn default() -> Self {
+        let mut e = Entry { entrants: Vec::new(), size: 8, rules: Rules::default() };
+        e.fill();
+        e
+    }
+}
+
+impl Entry {
+    /// An entry for these names (the first `size` of them), the rest of the draw computer players.
+    #[cfg(test)]
+    pub fn with_names(names: &[&str], size: usize) -> Self {
+        let mut e = Entry { entrants: names.iter().map(|n| Entrant::person(n)).collect(), size, rules: Rules::default() };
+        e.size = e.size.max(smallest(e.people()));
+        e.fill();
+        e
+    }
+
+    pub fn people(&self) -> usize {
+        self.entrants.iter().filter(|e| e.human()).count()
+    }
+
+    pub fn computers(&self) -> usize {
+        self.entrants.len() - self.people()
+    }
+
+    /// Computer players onto the draw's free lines, or off it past its size (the last ones first).
+    pub fn fill(&mut self) {
+        while self.entrants.len() < self.size {
+            self.entrants.push(Entrant::computer());
+        }
+        while self.entrants.len() > self.size {
+            let Some(i) = self.entrants.iter().rposition(|e| !e.human()) else { break };
+            self.entrants.remove(i);
+        }
+    }
+
+    /// The next draw size up or down (`up`), if everyone named still fits; computer players fill it again.
+    pub fn step_size(&mut self, up: bool) -> bool {
+        let at = SIZES.iter().position(|&s| s == self.size).unwrap_or(1);
+        let to = if up { at + 1 } else { at.wrapping_sub(1) };
+        let Some(&size) = SIZES.get(to).filter(|&&s| s >= self.people().max(2)) else { return false };
+        self.size = size;
+        self.fill();
+        true
+    }
+
+    /// A person added: on the first computer player's line, else a new line (the draw grows when it's full). `false`:
+    /// the cup is full of people.
+    pub fn add(&mut self, name: &str) -> bool {
+        if self.people() >= SIZES[SIZES.len() - 1] {
+            return false;
+        }
+        let e = Entrant::person(name);
+        match self.entrants.iter().position(|e| !e.human()) {
+            Some(i) => {
+                // people first, in the order they were added
+                self.entrants.remove(i);
+                let at = self.people();
+                self.entrants.insert(at, e);
+            }
+            None => {
+                let at = self.people();
+                self.entrants.insert(at, e);
+                self.size = smallest(self.entrants.len()).max(self.size);
+                self.fill();
+            }
+        }
+        true
+    }
+
+    /// Entrant `i` taken out of the draw. A person's line goes back to a computer player; a computer player's to a bye,
+    /// while more than half the draw is still playing (a bye is always against someone). `false`: kept.
+    pub fn remove(&mut self, i: usize) -> bool {
+        let Some(e) = self.entrants.get(i) else { return false };
+        if e.human() {
+            self.entrants.remove(i);
+            self.fill();
+            return true;
+        }
+        if self.entrants.len() - 1 <= self.size / 2 {
+            return false;
+        }
+        self.entrants.remove(i);
+        true
+    }
+
+    /// The lines with nobody on them.
+    pub fn byes(&self) -> usize {
+        self.size - self.entrants.len()
+    }
+
+    /// The cup can be drawn: two people or more in it, everyone on a line.
+    pub fn ready(&self) -> bool {
+        self.entrants.len() >= 2 && self.entrants.len() <= self.size && self.entrants.len() > self.size / 2 - (self.size == 4) as usize
+    }
+}
+
+/// The smallest draw `n` entrants fit.
+pub fn smallest(n: usize) -> usize {
+    SIZES.into_iter().find(|&s| s >= n).unwrap_or(SIZES[SIZES.len() - 1])
+}
+
+/// The draw's dice: SplitMix64 from the cup's seed (its own; online every machine draws the same from the host's).
+#[derive(Clone, Copy, Debug)]
+pub struct Dice(u64);
+
+impl Dice {
+    pub fn new(seed: u64) -> Self {
+        Dice(seed)
+    }
+
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// 0..n, evenly.
+    pub fn below(&mut self, n: usize) -> usize {
+        (((self.next() >> 32) * n as u64) >> 32) as usize
+    }
+
+    pub fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            v.swap(i, self.below(i + 1));
+        }
+    }
+}
+
+/// A finished match: the side that won (0 the upper line's), what each side won (games in a one-set match, else
+/// sets) and each side's games in all; a bye's walkover has no score.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Score {
+    pub winner: usize,
+    pub won: [i32; 2],
+    pub bye: bool,
+    #[serde(default)]
+    pub games: [i32; 2],
+}
+
+/// Who is on one side of a match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Not known yet: the match before it is still to play.
+    Open,
+    Bye,
+    In(usize),
+}
+
+/// A drawn cup: its entry, the seed it was drawn with, the first round's lines, the characters drawn, the results.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cup {
+    pub entry: Entry,
+    pub seed: u64,
+    /// The first round's lines, top to bottom: an entrant, or a bye.
+    pub lines: Vec<Option<usize>>,
+    /// Each entrant's character and costume, drawn at random with the draw and kept for the whole cup.
+    pub picks: Vec<(usize, usize)>,
+    /// Results by round, then by match top to bottom.
+    pub results: Vec<Vec<Option<Score>>>,
+    /// The match played last (the Standings' last result).
+    #[serde(default)]
+    pub last: Option<(usize, usize)>,
+}
+
+impl Cup {
+    /// Draws `entry` with `seed`: the entrants shuffled onto the lines, each bye on a match of its own (a random one,
+    /// on a random side), everyone's random character drawn, and the byes' walkovers decided.
+    pub fn draw(entry: Entry, seed: u64) -> Cup {
+        let mut dice = Dice::new(seed);
+        let size = entry.size;
+        let n = entry.entrants.len().min(size);
+        let mut order: Vec<usize> = (0..n).collect();
+        dice.shuffle(&mut order);
+        let mut matches: Vec<usize> = (0..size / 2).collect();
+        dice.shuffle(&mut matches);
+        let byes = &matches[..size - n];
+        let mut lines = vec![None; size];
+        let mut next = order.into_iter();
+        for m in 0..size / 2 {
+            if byes.contains(&m) {
+                let side = dice.below(2);
+                lines[2 * m + side] = next.next();
+            } else {
+                lines[2 * m] = next.next();
+                lines[2 * m + 1] = next.next();
+            }
+        }
+        let picks = entry.entrants.iter().map(|_| (dice.below(CHARS), dice.below(COSTUMES))).collect();
+        let rounds = size.trailing_zeros() as usize;
+        let results = (0..rounds).map(|r| vec![None; size >> (r + 1)]).collect();
+        let mut cup = Cup { entry, seed, lines, picks, results, last: None };
+        cup.walkovers();
+        cup
+    }
+
+    pub fn rounds(&self) -> usize {
+        self.results.len()
+    }
+
+    /// Who is on side `s` of round `r`'s match `i`.
+    pub fn side(&self, r: usize, i: usize, s: usize) -> Side {
+        if r == 0 {
+            return self.lines[2 * i + s].map_or(Side::Bye, Side::In);
+        }
+        let a = 2 * i + s;
+        match self.results[r - 1][a] {
+            None => Side::Open,
+            Some(sc) => self.side(r - 1, a, sc.winner),
+        }
+    }
+
+    /// Both sides of a match.
+    pub fn sides(&self, r: usize, i: usize) -> [Side; 2] {
+        [self.side(r, i, 0), self.side(r, i, 1)]
+    }
+
+    /// Byes' matches decided: the one side there goes through.
+    fn walkovers(&mut self) {
+        for r in 0..self.rounds() {
+            for i in 0..self.results[r].len() {
+                if self.results[r][i].is_some() {
+                    continue;
+                }
+                match self.sides(r, i) {
+                    [Side::In(_), Side::Bye] => self.results[r][i] = Some(Score { winner: 0, won: [0; 2], bye: true, games: [0; 2] }),
+                    [Side::Bye, Side::In(_)] => self.results[r][i] = Some(Score { winner: 1, won: [0; 2], bye: true, games: [0; 2] }),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// The next match to play (round, match): the first undecided one, round by round, top to bottom.
+    pub fn next(&self) -> Option<(usize, usize)> {
+        (0..self.rounds()).flat_map(|r| (0..self.results[r].len()).map(move |i| (r, i))).find(|&(r, i)| self.results[r][i].is_none() && matches!(self.sides(r, i), [Side::In(_), Side::In(_)]))
+    }
+
+    /// The match's result in: the winner goes through.
+    pub fn record(&mut self, (r, i): (usize, usize), score: Score) {
+        self.results[r][i] = Some(score);
+        self.last = Some((r, i));
+        self.walkovers();
+    }
+
+    /// The cup's winner, once the final is played.
+    pub fn champion(&self) -> Option<usize> {
+        let r = self.rounds() - 1;
+        match self.results[r][0] {
+            Some(s) => match self.side(r, 0, s.winner) {
+                Side::In(e) => Some(e),
+                _ => None,
+            },
+            None => None,
+        }
+    }
+
+    /// The Standings' table: each entrant's wins, losses, games won and games lost (byes' walkovers don't count), in
+    /// draw order.
+    pub fn table(&self) -> Vec<Row> {
+        let mut rows: Vec<Row> = (0..self.entry.entrants.len()).map(|e| Row { entrant: e, won: 0, lost: 0, games: [0; 2], out: false }).collect();
+        for r in 0..self.rounds() {
+            for i in 0..self.results[r].len() {
+                let Some(sc) = self.results[r][i].filter(|s| !s.bye) else { continue };
+                for k in 0..2 {
+                    if let Side::In(e) = self.side(r, i, k) {
+                        let row = &mut rows[e];
+                        if sc.winner == k { row.won += 1 } else { (row.lost, row.out) = (row.lost + 1, true) }
+                        row.games[0] += sc.games[k];
+                        row.games[1] += sc.games[1 - k];
+                    }
+                }
+            }
+        }
+        rows
+    }
+
+    /// The entrants not knocked out yet.
+    pub fn still_in(&self) -> usize {
+        let lost = self.results.iter().flatten().filter(|s| s.is_some_and(|s| !s.bye)).count();
+        self.entry.entrants.len().min(self.entry.size) - lost
+    }
+
+    /// The matches played on court, in order (byes' walkovers aren't): a match's number is its place here, from 1.
+    pub fn played_order(&self) -> Vec<(usize, usize)> {
+        (0..self.rounds()).flat_map(|r| (0..self.results[r].len()).map(move |i| (r, i))).filter(|&(r, i)| !self.results[r][i].is_some_and(|s| s.bye) && !self.is_walkover(r, i)).collect()
+    }
+
+    /// A match that is (or will be) a bye's walkover.
+    fn is_walkover(&self, r: usize, i: usize) -> bool {
+        r == 0 && (self.lines[2 * i].is_none() || self.lines[2 * i + 1].is_none())
+    }
+
+    /// Match (round, match)'s number among those played, from 1, and how many there are.
+    pub fn number(&self, at: (usize, usize)) -> (usize, usize) {
+        let all = self.played_order();
+        (all.iter().position(|&x| x == at).map_or(0, |k| k + 1), all.len())
+    }
+
+    /// Round `r`'s name: Round 1, 2, …, Quarterfinals, Semifinals, Final.
+    pub fn round_name(&self, r: usize) -> String {
+        match self.rounds() - r {
+            1 => "Final".into(),
+            2 => "Semifinals".into(),
+            3 => "Quarterfinals".into(),
+            _ => format!("Round {}", r + 1),
+        }
+    }
+
+    /// A match's name on its own: Final, Semifinal 2, Quarterfinal 3, Round 1 match 4.
+    pub fn match_name(&self, (r, i): (usize, usize)) -> String {
+        match self.rounds() - r {
+            1 => "Final".into(),
+            2 => format!("Semifinal {}", i + 1),
+            3 => format!("Quarterfinal {}", i + 1),
+            _ => format!("Round {} match {}", r + 1, i + 1),
+        }
+    }
+
+    /// The court a match is on (`None`: drawn at random when it starts).
+    pub fn court(&self, (r, _): (usize, usize)) -> Option<usize> {
+        if r + 1 == self.rounds() { self.entry.rules.final_court } else { self.entry.rules.court }
+    }
+
+    /// Entrant `e`'s name: a person's, or Computer (numbered when there's more than one: Computer 2).
+    pub fn name(&self, e: usize) -> String {
+        let ents = &self.entry.entrants;
+        if ents[e].human() || self.entry.computers() < 2 {
+            return ents[e].shown().to_string();
+        }
+        format!("Computer {}", ents[..=e].iter().filter(|x| !x.human()).count())
+    }
+
+    /// The two sides' characters and costumes for a match: a costume the other side has on that character too moves
+    /// on to the next one.
+    pub fn match_picks(&self, a: usize, b: usize) -> [(usize, usize); 2] {
+        let (pa, mut pb) = (self.picks[a], self.picks[b]);
+        if pa == pb {
+            pb.1 = (pb.1 + 1) % COSTUMES;
+        }
+        [pa, pb]
+    }
+
+    /// The champion's road: each match it played (round, the other side, what each won, from its side).
+    pub fn road(&self, e: usize) -> Vec<(usize, usize, [i32; 2])> {
+        let mut out = Vec::new();
+        for r in 0..self.rounds() {
+            for i in 0..self.results[r].len() {
+                let Some(sc) = self.results[r][i].filter(|s| !s.bye) else { continue };
+                let sides = self.sides(r, i);
+                let me = sides.iter().position(|s| *s == Side::In(e));
+                if let (Some(k), Side::In(o)) = (me, sides[me.map_or(0, |k| 1 - k)]) {
+                    out.push((r, o, [sc.won[k], sc.won[1 - k]]));
+                }
+            }
+        }
+        out
+    }
+
+    /// The next match in words for the Continue line: "Semifinals: Sam vs Ana", or the champion.
+    pub fn resume_line(&self) -> String {
+        if let Some(e) = self.champion() {
+            return format!("{} won the cup", self.name(e));
+        }
+        match self.next() {
+            Some((r, i)) => match self.sides(r, i) {
+                [Side::In(a), Side::In(b)] => format!("{}: {} vs {}", self.round_name(r), self.name(a), self.name(b)),
+                _ => self.round_name(r),
+            },
+            None => String::new(),
+        }
+    }
+
+    pub fn to_text(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// A saved cup read back (`None`: damaged, or not one this build reads).
+    pub fn from_text(t: &str) -> Option<Cup> {
+        let c: Cup = serde_json::from_str(t).ok()?;
+        let size = c.entry.size;
+        let ok = SIZES.contains(&size)
+            && c.lines.len() == size
+            && c.picks.len() == c.entry.entrants.len()
+            && c.results.len() == size.trailing_zeros() as usize
+            && c.results.iter().enumerate().all(|(r, v)| v.len() == size >> (r + 1))
+            && c.lines.iter().flatten().all(|&e| e < c.entry.entrants.len())
+            && c.picks.iter().all(|&(ch, co)| ch < CHARS && co < COSTUMES);
+        ok.then_some(c)
+    }
+}
+
+/// One entrant's line in the Standings' table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub entrant: usize,
+    pub won: i32,
+    pub lost: i32,
+    /// Games won, games lost.
+    pub games: [i32; 2],
+    /// Knocked out.
+    pub out: bool,
+}
+
+/// What a match's result shows in the bracket: games in a one-set match (`sets`: the match's sets), else sets.
+pub fn won(sets: i32, won_sets: [i32; 2], games: [[i32; 5]; 2]) -> [i32; 2] {
+    if sets == 1 { [games[0][0], games[1][0]] } else { won_sets }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(n: usize, size: usize) -> Entry {
+        let names: Vec<String> = (0..n).map(|k| format!("P{k}")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut e = Entry::with_names(&refs, size);
+        e.size = size;
+        e.entrants.truncate(n);
+        e
+    }
+
+    #[test]
+    fn computer_players_fill_the_draw_and_people_come_first() {
+        let mut e = Entry::with_names(&["Sam", "Ana", "Dad"], 8);
+        assert_eq!((e.entrants.len(), e.people(), e.computers()), (8, 3, 5));
+        assert!(e.add("Mia"));
+        assert_eq!(e.entrants[3].name, "Mia");
+        assert_eq!((e.entrants.len(), e.computers()), (8, 4));
+        assert!(e.step_size(true));
+        assert_eq!((e.size, e.entrants.len()), (16, 16));
+        assert!(e.step_size(false) && e.step_size(false));
+        assert_eq!((e.size, e.entrants.len(), e.people()), (4, 4, 4));
+        // five people don't fit a draw of 4
+        assert!(e.add("Leo"));
+        assert_eq!((e.size, e.people(), e.entrants.len()), (8, 5, 8));
+        assert!(!e.step_size(false));
+    }
+
+    #[test]
+    fn a_computer_player_taken_off_leaves_a_bye_while_more_than_half_play() {
+        let mut e = Entry::with_names(&["A", "B", "C", "D", "E"], 8);
+        assert!(e.remove(7) && e.remove(6));
+        assert_eq!(e.byes(), 2);
+        // 5 of 8 left on: one more would be half the draw
+        assert!(e.remove(5));
+        assert!(!e.remove(0) || e.people() == 4);
+    }
+
+    #[test]
+    fn the_draw_puts_everyone_on_a_line_and_each_bye_against_someone() {
+        for n in 2..=16 {
+            let size = smallest(n).max(4);
+            for seed in 0..50 {
+                let c = Cup::draw(entry(n, size), seed);
+                let mut seen: Vec<usize> = c.lines.iter().flatten().copied().collect();
+                seen.sort();
+                assert_eq!(seen, (0..n).collect::<Vec<_>>(), "n {n} seed {seed}");
+                for m in 0..size / 2 {
+                    assert!(c.lines[2 * m].is_some() || c.lines[2 * m + 1].is_some(), "bye vs bye: n {n} seed {seed}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_seed_draws_the_same_cup() {
+        let a = Cup::draw(entry(7, 8), 42);
+        assert_eq!(a, Cup::draw(entry(7, 8), 42));
+        assert!((0..20).any(|s| Cup::draw(entry(7, 8), s).lines != a.lines));
+    }
+
+    #[test]
+    fn byes_walk_over_and_go_to_different_entrants_across_seeds() {
+        let mut lucky = std::collections::HashSet::new();
+        for seed in 0..40 {
+            let c = Cup::draw(entry(7, 8), seed);
+            let walk: Vec<_> = (0..4).filter(|&i| c.results[0][i].is_some_and(|s| s.bye)).collect();
+            assert_eq!(walk.len(), 1);
+            if let Side::In(e) = c.side(1, walk[0] / 2, walk[0] % 2) {
+                lucky.insert(e);
+            }
+        }
+        assert!(lucky.len() > 3, "the bye always went to the same few: {lucky:?}");
+    }
+
+    #[test]
+    fn a_cup_of_eight_plays_seven_matches_to_a_champion() {
+        let mut c = Cup::draw(entry(8, 8), 3);
+        let mut played = 0;
+        while let Some(at) = c.next() {
+            assert_eq!(c.number(at), (played + 1, 7));
+            c.record(at, Score { winner: 0, won: [4, 2], bye: false, games: [0; 2] });
+            played += 1;
+            assert_eq!(c.still_in(), 8 - played);
+        }
+        assert_eq!(played, 7);
+        let champ = c.champion().unwrap();
+        assert_eq!(c.side(0, 0, 0), Side::In(champ));
+        let road = c.road(champ);
+        assert_eq!(road.len(), 3);
+        assert!(road.iter().all(|r| r.2 == [4, 2]));
+        assert_eq!(c.resume_line(), format!("{} won the cup", c.name(champ)));
+    }
+
+    #[test]
+    fn three_entrants_play_two_matches() {
+        let mut c = Cup::draw(entry(3, 4), 9);
+        assert_eq!(c.played_order().len(), 2);
+        let first = c.next().unwrap();
+        assert_eq!(first.0, 0);
+        c.record(first, Score { winner: 1, won: [1, 4], bye: false, games: [0; 2] });
+        assert_eq!(c.next(), Some((1, 0)));
+        c.record((1, 0), Score { winner: 0, won: [4, 3], bye: false, games: [0; 2] });
+        assert!(c.champion().is_some());
+    }
+
+    #[test]
+    fn a_saved_cup_reads_back_and_a_damaged_one_does_not() {
+        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana"], 4), 5);
+        c.record(c.next().unwrap(), Score { winner: 0, won: [4, 1], bye: false, games: [0; 2] });
+        assert_eq!(Cup::from_text(&c.to_text()), Some(c.clone()));
+        assert_eq!(Cup::from_text("{}"), None);
+        let mut bad = c;
+        bad.lines.pop();
+        assert_eq!(Cup::from_text(&bad.to_text()), None);
+    }
+
+    #[test]
+    fn random_characters_are_drawn_and_a_clash_in_a_match_changes_a_costume() {
+        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana"], 4), 1);
+        assert_eq!(c.picks.len(), 4);
+        assert!(c.picks.iter().all(|&(ch, co)| ch < CHARS && co < COSTUMES));
+        c.picks[0] = (6, 2);
+        c.picks[1] = (6, 2);
+        assert_eq!(c.match_picks(0, 1), [(6, 2), (6, 3)]);
+    }
+
+    #[test]
+    fn round_names_count_back_from_the_final() {
+        let c = Cup::draw(entry(16, 16), 0);
+        let names: Vec<String> = (0..4).map(|r| c.round_name(r)).collect();
+        assert_eq!(names, ["Round 1", "Quarterfinals", "Semifinals", "Final"]);
+        assert_eq!(c.match_name((1, 2)), "Quarterfinal 3");
+    }
+
+    /// The Standings' table counts each played match once per side: a win, a loss, the games both ways; the last
+    /// result is the match recorded last.
+    #[test]
+    fn the_table_counts_wins_losses_and_games() {
+        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana", "Mia", "Bo"], 4), 3);
+        let at = c.next().unwrap();
+        let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { panic!() };
+        c.record(at, Score { winner: 1, won: [2, 4], bye: false, games: [2, 4] });
+        let t = c.table();
+        assert_eq!((t[a].won, t[a].lost, t[a].games, t[a].out), (0, 1, [2, 4], true));
+        assert_eq!((t[b].won, t[b].lost, t[b].games, t[b].out), (1, 0, [4, 2], false));
+        assert_eq!(c.last, Some(at));
+        assert_eq!(Cup::from_text(&c.to_text()), Some(c));
+    }
+}

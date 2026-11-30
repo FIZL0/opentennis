@@ -22,6 +22,7 @@ hst-play = { path = "../hst-play" }
 # `debug`: type names, which `mode.rs` tells its resources by; `bevy_debug_stepping`: its executor's skip list, which
 # `mode.rs` runs a mode's start a slice a frame with (P50)
 bevy = { workspace = true, features = ["debug", "bevy_debug_stepping"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # `SystemTime` that also works in the browser (std's panics on wasm32-unknown-unknown)
 web-time = "1"

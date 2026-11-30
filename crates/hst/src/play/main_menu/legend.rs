@@ -99,6 +99,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         // B609: Reset is the banner's square, over the table's rows (M164: ← the Swap pill)
         Screen::Controls if m.sel >= super::super::controls::action_names().count() => v.extend([(Act::Move, "Choose"), (Act::Ok, "Reset to defaults"), (Act::Card, "Reset to defaults"), (Act::Costume, "Page"), (Act::Back, "Back")]),
         Screen::Controls => v.extend([(Act::Move, "Choose"), (Act::Ok, "Rebind"), (Act::Card, "Reset to defaults"), (Act::Costume, "Page"), (Act::Back, "Back")]),
+        Screen::Mode if !m.online() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Back")]),
         Screen::Mode if host => v.extend([(Act::Move, "Singles / Doubles"), (Act::Ok, "Choose"), (Act::Back, "Back")]),
         Screen::Assign if host && m.keep.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
         Screen::Assign if host && m.held => v.extend([(Act::LeftRight, "Move controller"), (Act::Select, "Put down"), (Act::Back, "Put down")]),
@@ -340,6 +341,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             v.extend(m.add.kind_switch().into_iter().chain([(Act::Back, "Back")]));
         }
         Screen::Extras => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Open Ko-fi"), (Act::Back, "Back")]),
+        Screen::Tournament => v.extend(m.tour_legend()),
         _ => {}
     }
     // B558: the Settings pages over the select and the lobby

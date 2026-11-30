@@ -143,7 +143,9 @@ impl Menu {
             // B40g2 (concept): the Offbeat Rules box's rules
             Screen::Confirm if self.rules.is_some() => super::offbeat::choose(self, i),
             _ if self.mod_asking() => Some(std::mem::replace(&mut self.net.ask_row, i)),
+            Screen::Mode if !self.online() => Some(std::mem::replace(&mut self.sel, i)),
             Screen::Mode => Some(std::mem::replace(&mut self.doubles, i == 1) as usize),
+            Screen::Tournament => Some(std::mem::replace(self.tour_cursor(), i)),
             Screen::Mods => Some(std::mem::replace(self.mods_cursor(), i)),
             // B609: the Controls table's cells (`options::controls_cell`)
             Screen::Controls => Some(self.controls_choose(i)),
@@ -598,7 +600,9 @@ pub(super) mod tests {
     #[test]
     fn taps_from_main_menu_to_match() {
         let mut m = Menu::default();
-        tap(&mut m, 150.0, 69.0); // Local (B297: the left list): straight to the roster (B331)
+        tap(&mut m, 150.0, 69.0); // Local (B297: the left list): its mode list (F8)
+        assert_eq!(m.screen, Screen::Mode);
+        tap(&mut m, 320.0, 150.0); // Singles
         assert_eq!(m.screen, Screen::Chars);
         // B375: the mode bar over the roster swaps Singles ↔ Doubles for 1P (the mouse is the keyboard's)
         let [sx, sy, sw, _] = m.grid.strip;

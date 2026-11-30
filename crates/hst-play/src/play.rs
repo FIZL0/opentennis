@@ -121,6 +121,8 @@ mod carts;
 mod serve_retime;
 mod fifty_hz;
 pub mod save_game;
+/// F8: a computer-only match played out unseen (the tournament's Skip to result).
+pub mod play_out;
 pub use hst_base::widescreen;
 
 /// The original's default exhibition: one set to 4 games, deuce on.
