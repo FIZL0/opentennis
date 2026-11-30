@@ -545,14 +545,20 @@ pub(super) fn loaded(w: &mut World) {
         info!("online: loaded the match");
         np.out.push(Msg::Loaded(me));
     }
-    if np.recover.all_loaded(&np.room) {
+    if started(&np) {
         w.remove_resource::<crate::mode::Hush>();
     }
 }
 
-/// B200: every peer has loaded the match (its ticks, the court intro's too, wait until then).
+/// B200: every peer has loaded the match (its ticks, the court intro's too, wait until then). F9: a cup's match waits
+/// for the machines watching it too, so none misses its first pads.
 pub(super) fn started(np: &Netplay) -> bool {
-    np.recover.all_loaded(&np.room)
+    np.recover.all_loaded(&np.room) && watching(&np.room).iter().all(|p| np.recover.loaded.contains(p))
+}
+
+/// F9: the machines in a cup's lobby with no seat in this match: they watch it (`Room::watchers`).
+fn watching(room: &Room) -> Vec<String> {
+    if room.tour { room.watchers() } else { Vec::new() }
 }
 
 /// The match's tick gate: true runs the next tick on every seat's pads.
@@ -708,7 +714,9 @@ fn watch(w: &mut World) {
         Some(why) => why.clone(),
         None if !notice.is_empty() => notice,
         None if np.stalled > LOAD_STALL && !started(&np) => {
-            let who: Vec<String> = np.recover.loading(&np.room).iter().map(|p| np.room.names.get(p).cloned().unwrap_or_else(|| p.chars().take(8).collect())).collect();
+            let mut loading = np.recover.loading(&np.room);
+            loading.extend(watching(&np.room).into_iter().filter(|p| !np.recover.loaded.contains(p)));
+            let who: Vec<String> = loading.iter().map(|p| np.room.names.get(p).cloned().unwrap_or_else(|| p.chars().take(8).collect())).collect();
             format!("Waiting for {} to load...", who.join(", "))
         }
         None if np.stalled > STALL && !result => {
@@ -1200,6 +1208,25 @@ mod tests {
         assert!(w.resource::<Netplay>().out.iter().all(|m| !matches!(m, Msg::Loaded(_))), "said once");
     }
 
+    /// F9: a cup's match waits for the machine watching it too (its first pads would be lost otherwise); a lobby's
+    /// match doesn't know watchers.
+    #[test]
+    fn a_cup_match_waits_for_its_watcher() {
+        use crate::net::{Pick, Seat};
+        let s = |peer: &str| Some(Seat { peer: peer.into(), pick: Pick::disc(0, 0) });
+        let mut room = Room { seats: vec![s("host"), s("g")], delay: 2, tour: true, ..Default::default() };
+        room.names.extend(["host", "g", "w"].map(|p| (p.to_string(), p.to_string())));
+        let mut np = Netplay::new(room.clone(), "host".into());
+        np.recover.loaded.extend(["host".to_string(), "g".into()]);
+        assert!(!started(&np));
+        np.recover.loaded.insert("w".into());
+        assert!(started(&np));
+        room.tour = false;
+        let mut np = Netplay::new(room, "host".into());
+        np.recover.loaded.extend(["host".to_string(), "g".into()]);
+        assert!(started(&np));
+    }
+
     /// B602: a guest takes the host's state and lobby only from the host (a forged one from another guest is
     /// dropped); the host takes neither from a guest.
     #[test]
@@ -1471,6 +1498,47 @@ mod tests {
             assert!(n > 1400, "{n} ticks");
             eprintln!("computer seats in sync over {n} ticks");
             assert_eq!(a.lock.log[..n], b.lock.log[..n]);
+        }
+
+        /// F9: a cup's singles match between the host and a guest, watched by a third machine in the lobby: every
+        /// message relayed to everyone (as the host's network does in a lockstep), the watcher runs the same ticks on
+        /// the same pads as the two playing.
+        #[test]
+        fn a_watcher_plays_the_same_match() {
+            if !hst_data::fixture::has_iso() {
+                return;
+            }
+            let s = |peer: &str, char| Some(Seat { peer: peer.into(), pick: Pick::disc(char, 0) });
+            let mut room = Room { games: 1, sets: 0, umpire: 4, seats: vec![s("host", 6), s("g", 2)], delay: 4, seed: 0x28c7c4a1, tour: true, ..Default::default() };
+            room.names.extend(["host", "g", "w"].map(|p| (p.to_string(), p.to_string())));
+            let me = ["host", "g", "w"];
+            let mut apps = me.map(|m| app(&room, m));
+            let mut wire: Vec<(usize, u32, Msg)> = Vec::new();
+            for round in 0..1500 {
+                for (to, at, msg) in std::mem::take(&mut wire) {
+                    if at <= round {
+                        let from = if to == 0 { "g" } else { "host" };
+                        take(apps[to].world_mut(), Event::Match(from.into(), msg));
+                    } else {
+                        wire.push((to, at, msg));
+                    }
+                }
+                for (i, app) in apps.iter_mut().enumerate() {
+                    let w = app.world_mut();
+                    if gate(w) {
+                        w.run_schedule(FixedUpdate);
+                    }
+                    let out = std::mem::take(&mut w.resource_mut::<Netplay>().out);
+                    wire.extend(out.into_iter().flat_map(|m| (0..3).filter(move |&to| to != i).map(move |to| (to, round + 3, m.clone()))));
+                }
+            }
+            let [h, g, w] = apps.each_ref().map(|a| a.world().resource::<Netplay>());
+            assert_eq!((h.end.as_deref(), g.end.as_deref(), w.end.as_deref()), (None, None, None));
+            assert!(w.lock.mine.is_empty());
+            let n = h.lock.log.len().min(g.lock.log.len()).min(w.lock.log.len());
+            assert!(n > 1000, "{n} ticks");
+            assert_eq!(w.lock.log[..n], h.lock.log[..n]);
+            assert_eq!(g.lock.log[..n], h.lock.log[..n]);
         }
 
         fn in_sync(limit: u32, to_the_end: bool) -> [App; 2] {

@@ -72,6 +72,16 @@ pub(super) struct Tour {
     /// When the draw reveal started, and when the next match starts on its own (none: on Enter only).
     pub revealed: Option<Instant>,
     pub start_at: Option<Instant>,
+    /// F9: the cup is an online lobby's (`online/cup.rs`), never saved here.
+    pub online: bool,
+    /// F9: the cup's text last sent to the lobby (the host) or taken from it (a guest).
+    pub wire: String,
+    /// F9: the host's lobby line-up before the cup (singles or doubles, its seats), put back when the cup ends.
+    pub lobby: Option<(bool, Vec<Option<crate::net::Seat>>)>,
+    /// F9: the host's next match whose line-up went out, and the lobby's version then (its picks are awaited).
+    pub lined: Option<((usize, usize), u32)>,
+    /// F9: this machine is on the select for its player in the cup's next match.
+    pub picking: bool,
 }
 
 /// The saved cup's text, read at start and kept as written (the main menu's Continue line reads it every frame).
@@ -93,6 +103,9 @@ pub(super) fn load() {
 
 /// `Effect::TourSave`: the cup written between matches; a finished one (or none) cleared.
 pub(super) fn save(m: &Menu) {
+    if m.tour.online {
+        return;
+    }
     let mut s = SAVED.lock().unwrap_or_else(|e| e.into_inner());
     match m.tour.cup.as_ref().filter(|c| c.champion().is_none()) {
         Some(c) => {
@@ -111,7 +124,7 @@ pub(super) fn save(m: &Menu) {
 
 /// A typed name kept: the font's characters, no commas (the match's `--names` splits on them), trimmed, at most
 /// [`NAME_MAX`].
-fn clean(s: &str) -> String {
+pub(super) fn clean(s: &str) -> String {
     let s: String = s.chars().filter(|&c| c != ',' && (c == ' ' || super::FONT.iter().any(|r| r.contains(c)))).collect();
     s.trim().chars().take(NAME_MAX).collect()
 }
@@ -147,6 +160,9 @@ impl Menu {
 
     /// Tournament chosen: the saved cup's Standings, else Who's playing?.
     pub(super) fn tour_open(&mut self, out: &mut Vec<Effect>) {
+        if std::mem::take(&mut self.tour.online) {
+            self.tour.cup = None;
+        }
         if self.tour.cup.is_none() {
             self.tour.cup = saved().filter(|c| c.champion().is_none());
         }
@@ -174,6 +190,9 @@ impl Menu {
     pub(super) fn tour_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
         if self.tour.ask.is_some() {
             return self.tour_ask_step(k, out);
+        }
+        if self.tour.online && self.cup_step(k, out) {
+            return;
         }
         match self.tour.page {
             Page::Setup => self.tour_setup_step(dev, k, out),
@@ -247,6 +266,9 @@ impl Menu {
         }
         if k.name {
             return self.tour_draw(out);
+        }
+        if k.back && self.tour.online {
+            return self.cup_end(out);
         }
         if k.back {
             (self.screen, self.sel) = (Screen::Mode, 2);
@@ -413,6 +435,10 @@ impl Menu {
     /// Computer matches says (the pop-up, shown, or played out unseen); none left: the champion.
     pub(super) fn tour_play(&mut self, out: &mut Vec<Effect>) {
         self.tour.start_at = None;
+        // F9: online, the host starts each match for everyone
+        if self.tour.online && !self.net.hosting {
+            return;
+        }
         let Some((at, sides)) = self.tour_next() else {
             if self.tour.cup.as_ref().is_some_and(|c| c.champion().is_some()) {
                 self.tour.page = Page::Champion;
@@ -467,6 +493,9 @@ impl Menu {
     /// Match `at` started with its two entrants on the characters drawn for them, the cup's court and length: each
     /// person on a controller (`tour_seats`), unless `cpu` (every side the computer's).
     fn tour_launch(&mut self, at: (usize, usize), cpu: bool, out: &mut Vec<Effect>) {
+        if self.tour.online {
+            return self.cup_match(at, cpu, out);
+        }
         let Some(c) = self.tour.cup.as_ref() else { return };
         let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { return };
         let picks = c.match_picks(a, b);
@@ -560,6 +589,9 @@ impl Menu {
         use super::legend::Act as L;
         if self.tour.ask.is_some() {
             return vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Back, "Back")];
+        }
+        if let Some(v) = self.cup_legend() {
+            return v;
         }
         match self.tour.page {
             Page::Setup if self.tour.typing.as_ref().is_some_and(|t| t.2) => osk::legend(self.sel, Some("Next name")),
