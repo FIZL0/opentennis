@@ -20,7 +20,7 @@ Read from the user's disc and from a live save state of the original; nothing is
 At the end of every Challenge match (the Challenge mode flag set, the normal end-of-match path):
 
 1. **Tier step** (section 3), only if the player's side won, for every match type.
-2. **Career update** (section 4), for rank-6 matches only, **win or loss**, every time the match is played (a
+2. **Career update** (section 4), for rank-6 matches only. Note: not only after wins as the task text assumed: it runs **win or loss**, every time the match is played (a
    replay of a cleared match too), after the rank/reward/loss handling of R15 section 8.
 
 Matches that are not Challenge matches change neither value.
@@ -28,7 +28,7 @@ Matches that are not Challenge matches change neither value.
 ## 3. Tier step
 
 - Each opponent row has a **roster tier**: a number stored with the row in the roster data (0..15). The match's
-  tier is the roster tier of the first opponent group's row (the row in cell 15 of the match table; the weak-swap
+  tier is the roster tier of the first opponent group's row (the character row of the first opponent group of the match; the weak-swap
   of a lost match does not change it, the table's own row is used).
 - On a win: if the player's tier is below the match's tier, the tier rises by **one** (never more than one per
   match, never falls). The result screen then lists a "tier up" message (after the reward lines).
@@ -45,8 +45,7 @@ Inputs: the human side's *score*, the winner, and the character (and `hand`) the
 
 **Score.** During the match, after every point is scored, two running sums grow and a point counter goes up by 1.
 Let `a` and `b` be the two sides' point counts in the current game at that moment, `m = max(a, b)`:
-side 0's sum adds `round(100 / m × a)` and side 1's sum adds `round(100 / m × b)` (round half up; a 0-0 count cannot
-occur there). At the end: each side's average = `round(sum / points)` (half up), and side 0's score =
+side 0's sum adds `round(100 / m × a)` and side 1's sum adds `round(100 / m × b)` (in 32-bit floats: `100 / m` first, times the count, plus 0.5, truncated to an integer; the PS2 float ops of `hst_sim::ps2`; the count of the scoring side is at least 1 at the feeding place, so m ≥ 1 is expected). At the end: each side's average = `trunc(sum / points + 0.5)` in floats, and side 0's score =
 `round(avg0 / (avg0 + avg1) × 100)`; side 1's = 100 − side 0's. Then, so that the winner always shows more than the
 loser: if the winner's score is below 50 it is set to 51 and the loser's to 49; if it is exactly 50 the winner gets
 51 and the loser 49. The human is side 0, so the stored *best score* compares the human's score after this fix
@@ -70,7 +69,7 @@ message in this match, one is listed.
 ## 5. Where else the tier is read
 
 On the match and result screens each player row carries a tier: a human in Challenge shows the saved tier (a human
-whose row flag is set shows 17); a human outside Challenge shows 17; a computer player shows its roster tier.
+whose player-row "computer-controlled" marker is set shows 17); a human outside Challenge shows 17; a computer player shows its roster tier.
 
 ## 6. For the port
 
@@ -80,7 +79,7 @@ recorded match results of the original (the end-of-match percentages the origina
 
 ## Open questions
 
-none. Not established, to check in the port's PINE run: (a) what the `hand` choice means to the player (two cells per
+none for the spec's rules. Read from code only, checked by the port's PINE run (see README): (a) what the `hand` choice means to the player (two cells per
 character on the Challenge pick screen; only its value matters to the stored data); (b) whether the score sums are
 fed at every point or only at the points that end a game (the original has two feeding places, one in the game-won
 path); the port checks the end-of-match percentage against the original on a recorded match.
