@@ -56,6 +56,8 @@ mod frame;
 mod handicap;
 // F14: a Challenge match's launch
 mod challenge_match;
+/// F13: Challenge mode's screens (`challenge_screen.rs`): the match list by class, the conditions, the pick, the result.
+mod challenge_screen;
 mod match_panel;
 mod home;
 mod look;
@@ -644,6 +646,8 @@ enum Screen {
     Tournament,
     /// F7: Gauntlet mode (`gauntlet.rs`): the start-rank pick, the ladder between matches, the run over.
     Gauntlet,
+    /// F13: Challenge mode (`challenge_screen.rs`): the match list, the pick, the result.
+    Challenge,
     /// A match is running (the window is hidden).
     Playing,
 }
@@ -831,6 +835,8 @@ struct Menu {
     tour: tour::Tour,
     /// F7: Gauntlet mode's picks, run and pages.
     gauntlet: gauntlet::Gauntlet,
+    /// F13: Challenge mode's progress, list and pages.
+    challenge: challenge_screen::Challenge,
 }
 
 impl Default for Menu {
@@ -906,6 +912,7 @@ impl Default for Menu {
             last_picks: default(),
             tour: default(),
             gauntlet: default(),
+            challenge: default(),
         }
     }
 }
@@ -943,6 +950,8 @@ enum Effect {
     TourSave,
     /// F7: Gauntlet's run and best run written.
     GauntletSave,
+    /// F13: Challenge's progress written.
+    ChallengeSave,
 }
 
 /// ↑↓ about `n` rows, wrapping.
@@ -1673,6 +1682,7 @@ impl Menu {
             Screen::Mode if !self.online() => self.local_mode_step(dev, k, &mut out),
             Screen::Tournament => self.tour_step(dev, k, &mut out),
             Screen::Gauntlet => self.gauntlet_step(k, &mut out),
+            Screen::Challenge => self.challenge_step(k, &mut out),
             Screen::Mode if self.hosts(dev) => {
                 if k.up || k.down || k.left || k.right {
                     self.doubles = !self.doubles;
@@ -1750,6 +1760,7 @@ impl Menu {
                 // F8: Local's mode list (Singles, Doubles, Tournament)
                 Row::Local => self.go(Screen::Mode, out),
                 Row::Gauntlet => self.gauntlet_open(out),
+                Row::Challenge => self.challenge_open(out),
                 Row::Online if !self.stale.1 && crate::update::latest().is_some() => {
                     self.stale = (Some(0), true);
                     out.push(Effect::Sound(2));
@@ -2630,6 +2641,11 @@ fn read_text(mut commands: Commands, args: Res<Args>, mut sheets: ResMut<Sheets>
     let ai = pc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).and_then(|e| pc.read(e).ok()).unwrap_or_default();
     let ranks: Vec<u8> = hst_sim::ai::AiParams::table(&ai).iter().map(|r| r.rank).collect();
     gauntlet::set_ranks(&ranks);
+    // F13: Challenge's match table
+    challenge_screen::set_table(hst_data::challenge::read(&mut iso).unwrap_or_else(|e| {
+        warn!("challenge.csv: {e}");
+        Vec::new()
+    }));
     // the custom roster: a mod whose row can't be read is left out like a broken one
     let mods_dir = Settings::path(&args.iso).with_file_name("mods");
     mods_screen::set_root(mods_dir.clone());
@@ -2737,6 +2753,8 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
         "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" => Screen::Tournament,
         // F7: Gauntlet mode's pages
         "gauntlet-setup" | "gauntlet-ladder" | "gauntlet-over" => Screen::Gauntlet,
+        // F13: Challenge mode's pages
+        "challenge-list" | "challenge-pick" | "challenge-win" | "challenge-loss" => Screen::Challenge,
         "press" | "press-claimed" | "press-quit" => Screen::Press,
         // B516: a fresh start opens on the splash
         "" if fresh => Screen::Press,
@@ -2776,6 +2794,9 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
     }
     if fresh && screen.starts_with("gauntlet-") {
         gauntlet::sample(&mut menu, &screen);
+    }
+    if fresh && screen.starts_with("challenge-") {
+        challenge_screen::sample(&mut menu, &screen);
     }
     if fresh && screen.starts_with("tour-") {
         tour::sample(&mut menu, &screen);
@@ -3005,7 +3026,7 @@ struct Draw<'a> {
 
 const WHITE: [f32; 3] = [128.0; 3];
 /// B141: our colours. Each screen's title and the colour of its bar (the wall's, as the disc's bars had it).
-const TITLES: [(&str, [f32; 3]); 13] = [
+const TITLES: [(&str, [f32; 3]); 14] = [
     ("Main Menu", [102.0, 85.0, 25.0]),
     ("Settings", [110.0, 65.0, 75.0]),
     ("Game Selection", [75.0, 52.0, 85.0]),
@@ -3019,6 +3040,7 @@ const TITLES: [(&str, [f32; 3]); 13] = [
     ("Extras", [102.0, 85.0, 25.0]),
     ("Tournament", [110.0, 80.0, 30.0]),
     ("Gauntlet", [100.0, 40.0, 40.0]),
+    ("Challenge", [40.0, 70.0, 105.0]),
 ];
 /// Rims and outlines.
 const INK: [f32; 3] = [15.0; 3];
@@ -3427,6 +3449,7 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         Screen::Extras => extras::layout(&mut d, m, hand_x),
         Screen::Tournament => tour_screen::layout(&mut d, m, text, hand_x),
         Screen::Gauntlet => gauntlet::layout(&mut d, m, hand_x),
+        Screen::Challenge => challenge_screen::layout(&mut d, m, hand_x),
     }
     // M136: the mod downloads / uploads under way, and the Reload popup once they've changed the mods (any screen)
     mods_screen::transfers_layout(&mut d, m);
@@ -3874,7 +3897,7 @@ fn step(
                     // M195: a saved match resumed: its own setup
                     // F8: a cup's match: its people on controllers, its names
                     menu.tour_seats(&pads);
-                    let a = continue_screen::launch_flags(&menu, &pads).unwrap_or_else(|| menu.gauntlet_flags(menu.tour_flags(menu.args(&pads))));
+                    let a = continue_screen::launch_flags(&menu, &pads).unwrap_or_else(|| menu.challenge_flags(menu.gauntlet_flags(menu.tour_flags(menu.args(&pads)))));
                     // every one asked at once (no short-circuit), then tried again next frame
                     if !a.windows(3).filter(|w| w[0] == "--slot-mod").fold(true, |ok, w| crate::modfs::ready(std::path::Path::new(&w[2])) & ok) | !umpire_mods::launch_ready(&a) {
                         *launching = true;
@@ -3895,6 +3918,8 @@ fn step(
                     info!("starting the match: {}", a.join(" "));
                     continue_screen::started(&mut menu);
                     crate::rules_choice::settle();
+                    // F13: a Challenge match's loading hint, picked before the menu is kept
+                    menu.challenge_hint(&args.iso);
                     // the match in this app; its quit comes back to this menu as it is now
                     // the offbeat rules don't carry over: back from this match (rematch too), they're all off
                     let (base, kept) = (args.clone(), Menu { offbeat: default(), ..menu.clone() });
@@ -3906,6 +3931,7 @@ fn step(
                 }
                 Effect::TourSave => tour::save(&menu),
                 Effect::GauntletSave => gauntlet::save(&menu),
+                Effect::ChallengeSave => challenge_screen::save(&menu),
                 Effect::SaveFavorites => {
                     let path = tabs::path(&args.iso);
                     if let Err(e) = crate::store::write(&path, tabs::text(&menu.favs)) {
@@ -4190,7 +4216,7 @@ impl Screen {
             Screen::Mode | Screen::Assign | Screen::Chars => Some(2),
             Screen::Confirm => Some(3),
             Screen::Online | Screen::Lobbies | Screen::Lobby | Screen::Code => Some(1),
-            Screen::Mods | Screen::Extras | Screen::Tournament | Screen::Gauntlet => Some(1),
+            Screen::Mods | Screen::Extras | Screen::Tournament | Screen::Gauntlet | Screen::Challenge => Some(1),
             Screen::Playing => None,
         }
     }
@@ -4255,6 +4281,7 @@ pub fn plugin(app: &mut App) {
     osk::plugin(app);
     tour::plugin(app);
     gauntlet::plugin(app);
+    challenge_screen::plugin(app);
     // B221/B244: the menus take taps, so the on-screen pad's stick keeps to its corner there; the match frees it
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Startup, || crate::web::touch_menu(true));

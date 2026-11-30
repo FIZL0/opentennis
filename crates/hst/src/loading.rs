@@ -218,6 +218,17 @@ fn pieces() -> Vec<Piece> {
 const WORDS: Piece = ([0.0, 152.0, 256.0, 104.0], [416.0, 392.0, 256.0, 104.0], 1.0);
 const HINT: [f32; 4] = [64.0, 96.0, 512.0, 256.0];
 
+/// F13: a hint picked ahead by [`choose`], for the next cover.
+static CHOSEN: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// F13: the next match's hint picked (and marked seen) now for `mode`; the next cover shows it, whatever mode it is
+/// built for. The menu calls it for a Challenge match, whose loading screen is built by the match's own start.
+pub fn choose(iso: &str, mode: HintMode) -> usize {
+    let h = next_hint(iso, mode);
+    *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+    h
+}
+
 /// What to draw on the loading cover before a match on `court` (the disc's `COURT/nn`); `picture`: a court mod's
 /// own loading picture, drawn in place of the court's (M117).
 pub fn cover(iso: String, court: usize, picture: Option<std::path::PathBuf>) -> impl FnOnce(&mut World, Entity) + Send + Sync {
@@ -227,7 +238,7 @@ pub fn cover(iso: String, court: usize, picture: Option<std::path::PathBuf>) -> 
 /// [`cover`], its hint picked (and marked seen) now for `mode`; also returns that hint, so a Challenge caller lowers
 /// its third-loss flag when it is [`DONT_GIVE_UP`].
 pub fn cover_in(iso: String, court: usize, picture: Option<std::path::PathBuf>, mode: HintMode) -> (usize, impl FnOnce(&mut World, Entity) + Send + Sync) {
-    let hint = next_hint(&iso, mode);
+    let hint = CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_else(|| next_hint(&iso, mode));
     (hint, move |world: &mut World, root: Entity| {
         let Ok(mut disc) = Iso::open(&iso) else { return };
         let wall = entry(&mut disc, &format!("MENU/WALL/WALL{:02}.XB0", hint + 1), &format!("/l_txt{hint:02}.tm2"));

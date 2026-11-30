@@ -648,10 +648,10 @@ pub(super) mod tests {
     #[test]
     fn hover_then_click_and_arrows() {
         let mut m = Menu::default();
-        // B297: the list's Settings pill (Local, Gauntlet (F7), Online, Mods, Settings from y 50, 46 apart, x 64..264 at 4:3)
-        let a = act_at(&m, 150.0, 50.0 + 46.0 * 4.0 + 19.0).unwrap();
+        // B297: the list's Settings pill (Local, Challenge (F13), Gauntlet (F7), Online, Mods, Settings from y 50, 46 apart, x 64..264 at 4:3)
+        let a = act_at(&m, 150.0, 50.0 + 46.0 * 5.0 + 19.0).unwrap();
         assert_eq!(m.point(Dev::Keys, a, false), [Effect::Sound(0)]);
-        assert_eq!((m.screen, m.sel), (Screen::Main, 4));
+        assert_eq!((m.screen, m.sel), (Screen::Main, 5));
         m.point(Dev::Keys, a, true);
         assert_eq!(m.screen, Screen::Display);
         // B294: the Graphics tab, then its VSync value's arrows (an On/Off row: more choices are a dropdown)
