@@ -13,20 +13,22 @@
 use bevy::prelude::*;
 
 use super::{COSTUMES, Dev, Effect, GRID, Menu, Player, SETS, Screen};
-use crate::play::challenge::{Cpu, Setup};
+use crate::play::challenge::{Cpu, Setup, grade_allows};
 
 /// A character pick: (character, costume).
 pub(super) type Pick = (usize, usize);
 
 impl Menu {
     /// F14: starts Challenge match `s` with `you` on 1P's device and, in doubles, `partner` beside you as a
-    /// computer player. A computer player with any costume takes the lowest one the human side's same character
-    /// isn't wearing.
-    pub(super) fn challenge_launch(&mut self, s: &Setup, you: Pick, partner: Option<Pick>, out: &mut Vec<Effect>) {
+    /// computer player (`partner` is unused in singles). Both picks must be ones the match's grade limit allows (the
+    /// select offers no others). A computer player with any costume takes the lowest one the human side's same
+    /// character isn't wearing.
+    pub(super) fn challenge_launch(&mut self, s: &Setup, you: Pick, partner: Pick, out: &mut Vec<Effect>) {
         let mut picks = vec![you];
         if s.doubles {
-            picks.push(partner.unwrap_or(you));
+            picks.push(partner);
         }
+        debug_assert!(picks.iter().all(|&(ch, _)| grade_allows(s.grade, ch as u8)), "a pick outside the grade limit");
         let human_side = picks.clone();
         picks.extend(s.cpus.iter().map(|c| cpu_pick(c, &human_side)));
         (self.doubles, self.rematch, self.bots) = (s.doubles, false, [false; 4]);
@@ -98,7 +100,7 @@ mod tests {
             let s = p.setup(&t, id, |_| 0);
             let mut menu = Menu { no_marks: true, ..Menu::default() };
             let mut out = Vec::new();
-            menu.challenge_launch(&s, (2, 1), Some((5, 0)), &mut out);
+            menu.challenge_launch(&s, (2, 1), (5, 0), &mut out);
             assert!(out.contains(&Effect::Launch), "match {id}");
             let a = challenge_rules(menu.args(&[]), &s);
             assert_eq!(a.contains(&"--singles".to_string()), !m.doubles, "match {id}");
