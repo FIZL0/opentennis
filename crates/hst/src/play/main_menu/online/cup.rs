@@ -285,7 +285,17 @@ impl Menu {
         if !room.tour {
             return flags;
         }
-        let Some(c) = Cup::from_text(&room.cup) else { return flags };
+        let Some(mut c) = Cup::from_text(&room.cup) else { return flags };
+        // F10: the two sides' picks kept for the cup's faces
+        if let Some((r, i)) = c.next()
+            && let [Side::In(a), Side::In(b)] = c.sides(r, i)
+        {
+            for (e, s) in [a, b].into_iter().zip(&room.seats) {
+                if let Some(s) = s {
+                    c.set_played(e, (s.pick.char, s.pick.costume));
+                }
+            }
+        }
         (self.tour.playing, self.tour.online, self.tour.wire) = (c.next(), true, room.cup.clone());
         self.tour.cup = Some(c);
         self.tour_flags(flags)

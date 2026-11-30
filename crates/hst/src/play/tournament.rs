@@ -455,7 +455,7 @@ impl Cup {
 
     /// F10: entrant `e` plays match after match on character and costume `pick` (the faces on the cup's pages).
     pub fn set_played(&mut self, e: usize, pick: (usize, usize)) {
-        if let Some(p) = self.played.get_mut(e) {
+        if let Some(p) = self.played.get_mut(e).filter(|_| pick.0 < CHARS && pick.1 < COSTUMES) {
             *p = Some(pick);
         }
     }

@@ -520,16 +520,10 @@ impl Menu {
             self.seats = [None; 4];
             return self.tour_go(at, out);
         }
-        // F10: a person's seat waits for any controller's ✕, on the character they played last (else Random); a
-        // computer player's is ready on its random pick
-        let played = [a, b].map(|e| c.played.get(e).copied().flatten());
-        for p in 0..2 {
-            if human[p] {
-                self.players[p] = Player::fresh();
-                if let Some((ch, costume)) = played[p] {
-                    self.players[p] = Player { cursor: GRID.iter().position(|g| g.0 == ch).unwrap_or(0), costume, ..default() };
-                }
-            }
+        // F10: a person's seat waits for any controller's ✕, on the Random card; a computer player's is ready on its
+        // random pick
+        for p in (0..2).filter(|&p| human[p]) {
+            self.players[p] = Player::fresh();
         }
         self.seats = [human[0].then_some(Dev::Open), human[1].then_some(Dev::Open), None, None];
         self.bots = [!human[0], !human[1], false, false];
@@ -558,7 +552,7 @@ impl Menu {
     /// F10: entrant `e`'s name on seat `p`'s card while the cup's select is up (`None`: not a cup's pick; a computer
     /// player's card gets none).
     pub(super) fn tour_card_name(&self, p: usize) -> Option<Option<String>> {
-        let at = self.tour.pick.filter(|_| !self.tour.online && matches!(self.screen, Screen::Chars | Screen::Confirm | Screen::Playing))?;
+        let at = self.tour.pick.filter(|_| !self.tour.online && matches!(self.screen, Screen::Chars | Screen::Confirm))?;
         let c = self.tour.cup.as_ref()?;
         let e = match c.side(at.0, at.1, p.min(1)) {
             Side::In(e) if p < 2 => e,
@@ -581,7 +575,7 @@ impl Menu {
             if k.ok && let Some(p) = (0..2).find(|&p| self.seats[p] == Some(Dev::Open)) {
                 self.seats[p] = Some(dev);
                 out.push(Effect::Sound(1));
-            } else if k.back && (self.humans() == 0 || dev == Dev::Keys) {
+            } else if k.back && self.humans() == 0 {
                 self.tour_pick_cancel(out);
             }
             return true;
@@ -1008,15 +1002,13 @@ mod tests {
         assert!(m.tour.start_at.is_some());
     }
 
-    /// F10: ○ on the cup's select with nobody seated goes back to the Standings, the match still next; a person's
-    /// next match starts on the character they played last.
+    /// F10: ○ on the cup's select with nobody seated goes back to the Standings, the match still next.
     #[test]
-    fn back_off_the_select_and_the_last_pick_comes_back() {
+    fn back_off_the_select() {
         let (mut m, at, sides) = dads_match();
         let dad = sides.iter().position(|&x| m.tour.cup.as_ref().unwrap().entry.entrants[x].human()).unwrap();
-        m.tour.cup.as_mut().unwrap().set_played(sides[dad], (5, 3));
         m.step(Dev::Keys, press(|p| p.ok = true));
-        assert_eq!((m.players[dad].char(), m.players[dad].costume, m.players[dad].random), (5, 3, false));
+        assert!(m.players[dad].random, "the person starts on the Random card");
         m.step(Dev::Keys, press(|p| p.ok = true));
         assert_eq!(m.seats[dad], Some(Dev::Keys));
         // ○: off the seat, then off the select
