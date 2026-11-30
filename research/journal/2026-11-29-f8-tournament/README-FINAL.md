@@ -57,3 +57,7 @@
 - Mod characters are never drawn; disc characters only.
 - Singles only. Online Tournament is follow-up F9.
 - If a played-out match never ends (never seen), a coin toss decides it.
+- A cup needs at least one named player to be drawn (one person against computer players is allowed).
+- The final's result shows on the Standings first; the champion's page follows on the count or Enter.
+- Back while a computer match is being played out unseen drops that play-out; it's played again when the cup goes on.
+- Kept from the earlier mockup though v3 says "names only": the rules rows (draw size, courts, final court, sets, games, computer matches), the "isn't here?" pop-up, Replay draw, byes. The count before the next match is 10 s.

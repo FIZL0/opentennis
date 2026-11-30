@@ -1,5 +1,5 @@
-//! F8: Tournament mode's cup (concept K2, option A: a knockout cup). Entrants by name only (the two in a match pick
-//! their characters on the usual character select before it); the lines a draw size has left over are computer
+//! F8: Tournament mode's cup (concept K2, option A: a knockout cup). Entrants by name only (each gets a random character
+//! and costume at the draw and keeps it all cup; there's no character select between matches); the lines a draw size has left over are computer
 //! players. One shuffle places everyone (its own
 //! seed, never a match's generators); with fewer entrants than the draw has lines, the lines left are byes, each
 //! against a different entrant, so nobody meets nobody. Lose once and you're out. The cup is kept as text between its
@@ -182,9 +182,9 @@ impl Entry {
         self.size - self.entrants.len()
     }
 
-    /// The cup can be drawn: two people or more in it, everyone on a line.
+    /// The cup can be drawn: a person named in it, everyone on a line.
     pub fn ready(&self) -> bool {
-        self.entrants.len() >= 2 && self.entrants.len() <= self.size && self.entrants.len() > self.size / 2 - (self.size == 4) as usize
+        self.people() >= 1 && self.entrants.len() <= self.size && self.entrants.len() > self.size / 2 - (self.size == 4) as usize
     }
 }
 

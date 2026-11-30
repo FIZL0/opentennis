@@ -370,6 +370,12 @@ impl Menu {
 
     fn tour_standings_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         if self.tour.skipping.is_some() {
+            // Back leaves while a computer match is played out: it's dropped, played again when the cup goes on
+            if k.back {
+                self.tour.skipping = None;
+                (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
+                out.push(Effect::Sound(1));
+            }
             return;
         }
         if k.ok {
@@ -522,9 +528,9 @@ impl Menu {
         let won = crate::play::tournament::won(c.entry.rules.sets, sets, games);
         let total = [games[0].iter().sum(), games[1].iter().sum()];
         c.record(at, Score { winner, won, bye: false, games: total });
-        let done = c.champion().is_some();
-        self.tour.page = if done { Page::Champion } else { Page::Standings };
-        self.tour.start_at = (!done).then(|| Instant::now() + COUNT);
+        // the Standings after every match, the final's too: the champion's page follows on the count or Enter
+        self.tour.page = Page::Standings;
+        self.tour.start_at = Some(Instant::now() + COUNT);
         self.sel = 0;
         out.push(Effect::TourSave);
     }
@@ -559,7 +565,7 @@ impl Menu {
             Page::Setup if self.tour.typing.as_ref().is_some_and(|t| t.2) => osk::legend(self.sel, Some("Next name")),
             Page::Setup if self.tour.typing.is_some() => vec![(L::Type, "Type name"), (L::Ok, "Next name"), (L::Back, "Cancel")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Page, "Draw size"), (L::Name, "Draw"), (L::Back, "Back")],
-            Page::Standings if self.tour.skipping.is_some() => vec![],
+            Page::Standings if self.tour.skipping.is_some() => vec![(L::Back, "Save & quit")],
             Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Replay draw"), (L::Back, "Save & quit")],
             Page::Champion => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
@@ -825,6 +831,23 @@ mod tests {
         let out = m.step(Dev::Keys, press(|p| p.ok = true));
         assert!(!out.contains(&Effect::Launch));
         assert!(m.tour.skipping.is_some() && m.screen == Screen::Tournament);
+    }
+
+    /// The final's result shows on the Standings too; Enter (or the count) then opens the champion's page.
+    #[test]
+    fn the_final_goes_through_the_standings() {
+        let mut m = Menu::default();
+        let mut e = Entry::default();
+        e.add("Dad");
+        e.step_size(false);
+        m.tour.cup = Some(Cup::draw(e, 3));
+        (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
+        while let Some((at, _)) = m.tour_next() {
+            m.tour_record(at, 0, [1, 0], [[4, 0, 0, 0, 0], [2, 0, 0, 0, 0]], &mut vec![]);
+            assert_eq!(m.tour.page, Page::Standings);
+        }
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!(m.tour.page, Page::Champion);
     }
 
     /// Typed names keep the font's characters, never a comma (the match's names flag splits on it).

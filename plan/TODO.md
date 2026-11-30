@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F8** Build the option a person approves on concept K2's page: Tournament mode: named entrants, random draw, offline and online | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/tournament.rs, crates/hst/src/play/online.rs, crates/hst-play/src/play/save_game.rs — approved (https://claude.ai/artifact/T22TipUiwAnh5PnjjpRKMm): A
 - [~] **F7** Build the option a person approves on concept K1's page: Gauntlet mode: back-to-back matches against CPUs, pick a starting rank, harder each win, ends on a loss | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/home.rs, crates/hst/src/play/main_menu/gauntlet.rs, crates/hst/src/play/main_menu/over.rs, crates/hst/src/play/save_game.rs, RELEASE_NOTES.md BLOCKED: waiting for your OK on https://claude.ai/artifact/YW7UZY5G6fjGKVyb2DfJUq (asked 2026-11-29 22:01)
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
@@ -28,6 +27,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **F9** (follow-up, normal) Online tournament (concept K2 option A, the person's mockup v3/v4): the online lobby's Singles/Doubles switch gets a third choice, Tournament. The host types the names (or each guest's lobby name is an entrant), draws with the cup's own seed and sends the cup to every machine; matches play one after another between the entrants on their own machines, others spectate; the Standings show on every machine between matches; no late joins. Reuse play::tournament (Cup, to_text/from_text) and main_menu/tour.rs's flow; offline Tournament landed in F8. Check: two local instances over the relay play a 4-entrant cup to a champion, both showing the same bracket. | files: crates/hst/src/play/main_menu/online.rs, crates/hst/src/play/main_menu/online/lobby.rs, crates/hst-play/src/play/netplay.rs, crates/hst/src/play/main_menu/tour.rs, crates/hst/src/play/tournament.rs | after: F8
 ### Stretch
 
 - [~] **P6** Serve details, lets — user 2026-10-16: get a let serve by driving the real game with the virtual pad (tools/vpad.py, as P11k4/k5 do), recording with PINE; vary the server's character, serve power/aim and position until a serve clips the net cord and lands in the box. Then port and verify the let path against that recording. Time limit: stop after 2 hours of trying for a let; if none, write what was tried in the journal and re-block with that — user 2026-10-16: don't play rallies out: save a state just before the serve (scratch slot 8/9) and reload it after each serve that isn't a let, then serve again with a new character/power/aim/position — user 2026-10-16: Carol probably can't hit a let; serve with other characters — user 2026-10-16: try the expert characters for the let | files: crates/hst-sim/src/serve.rs, crates/hst-play/src/play.rs, crates/hst-sim/src/ball.rs | test: serve.rs BLOCKED: user 2026-11-16: keep blocked until the user unblocks it
