@@ -58,6 +58,8 @@ mod smash_marker;
 mod bodyhit;
 mod look;
 mod change_ends;
+/// F19: a Challenge match's own rules (match flags).
+pub mod challenge_setup;
 pub mod controls;
 mod cutaway;
 mod foot_fx;
@@ -487,6 +489,9 @@ pub struct Game {
     emitters: Vec<npc::Emitter>,
     /// Which players are on a controller (the gallery favours their side).
     humans: Vec<bool>,
+    /// F19: the match's Challenge rules (`challenge_setup`); all off outside Challenge.
+    #[serde(default)]
+    challenge: challenge_setup::Flags,
     /// The racket impact a shot started this tick.
     hit_effect: Option<effects::Hit>,
     /// Per player its character's smash top and window middle (TParam, m) and the landing markers' state.
@@ -1401,6 +1406,7 @@ pub fn setup(
     match_mod: Option<Res<crate::mods::MatchMod>>,
     swap: Option<Res<hand_swap::SwapHands>>,
     handicaps: Option<Res<handicap::Handicaps>>,
+    challenge: Option<Res<challenge_setup::Flags>>,
     mut fx_materials: Option<ResMut<Assets<effects::Fx>>>,
 ) {
     // the headless tests register only StandardMaterial: the effects get a store of their own
@@ -1413,6 +1419,7 @@ pub fn setup(
     let mut iso = Iso::open(&args.iso).expect("open iso");
     let art = balloon_art(&mut iso, &mut images);
     let (mut game, shot_params) = new_game(&mut iso, &args, match_rng.as_deref());
+    game.challenge = challenge.as_deref().cloned().unwrap_or_default();
     let n = game.players.len();
     // M183: the characters' motions play at the build's rate (the European program's 50 Hz rescale)
     let build = build_rules::of(&mut iso);
@@ -1599,6 +1606,7 @@ fn new_game(iso: &mut Iso, args: &Args, match_rng: Option<&MatchRng>) -> (Game, 
         applause: None,
         emitters: Vec::new(),
         humans: Vec::new(),
+        challenge: default(),
         jingle: None,
         music_hold: false,
         instant: default(),
@@ -1912,7 +1920,7 @@ fn reset_positions(g: &mut Game) {
         }
     }
     // with more than one human the camera keeps its end through changes of ends; only solo games turn it
-    if g.humans.iter().filter(|&&h| h).count() <= 1 {
+    if g.humans.iter().filter(|&&h| h).count() <= 1 && !challenge_setup::keeps_end(g) {
         g.cam.turned = g.cam_owner.is_some_and(|i| g.players[i].pos[2] > 0.0);
     }
     g.cam.cut();

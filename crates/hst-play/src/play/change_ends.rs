@@ -139,6 +139,53 @@ mod tests {
         glide(None, None, &[6, 1, 2, 3]);
     }
 
+    /// F19: with Challenge's fixed camera the match camera stays at player 0's starting end through the change of
+    /// ends (player 0 then plays from the far end), and the glide ends on that camera's view; without it the
+    /// camera turns with player 0 (skipped without the ISO).
+    #[test]
+    fn challenge_fixed_camera_keeps_its_end() {
+        for fixed in [true, false] {
+            let Some((before, after, eye_z, p0_z)) = fixed_camera_run(fixed) else { return };
+            assert!(!before, "the camera starts at player 0's end");
+            assert_eq!(after, !fixed, "fixed camera {fixed}: turned after the change of ends");
+            assert_eq!(eye_z > 0.0, after, "fixed camera {fixed}: the glide ends at the camera's end");
+            assert!(p0_z > 0.0, "player 0 went to the far end");
+        }
+    }
+
+    /// A bot singles match to its first change of ends: the camera's `turned` before it and after, the glide's end
+    /// view's eye z and player 0's z after it.
+    fn fixed_camera_run(fixed: bool) -> Option<(bool, bool, f32, f32)> {
+        if !hst_data::fixture::has_iso() {
+            return None;
+        }
+        crate::play::AUTOPLAY.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<SkinnedMeshInverseBindposes>();
+        app.insert_resource(Args { iso: ISO.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles: true, chars: vec![6, 1], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 4, pads: None });
+        app.insert_resource(challenge_setup::Flags { fixed_camera: fixed, ..default() });
+        app.init_resource::<Pads>().init_resource::<tick_input::TickPads>();
+        app.world_mut().spawn((GameSpace, Transform::default(), Visibility::default()));
+        app.add_plugins((cutaway::plugin, super::plugin));
+        app.add_systems(Startup, setup);
+        // the camera follows player 0, as a human's (every player a bot)
+        app.add_systems(FixedUpdate, (remember, control, |mut g: ResMut<Game>| g.cam_owner = Some(0), simulate, motions, character::tick, played_out, held_ball).chain());
+        app.update();
+        let before = app.world().resource::<Game>().cam.turned;
+        let mut seen = false;
+        for _ in 0..60 * 600 {
+            app.world_mut().run_schedule(FixedUpdate);
+            let g = app.world().resource::<Game>();
+            match g.phase {
+                Phase::ChangeEnds(_) => seen = true,
+                _ if seen => return Some((before, g.cam.turned, g.cam.view.eye[2], g.players[0].pos[2])),
+                _ => {}
+            }
+        }
+        panic!("no change of ends");
+    }
+
     fn glide(stage: Option<u32>, owner: Option<usize>, chars: &[usize]) {
         if !hst_data::fixture::has_iso() {
             return;

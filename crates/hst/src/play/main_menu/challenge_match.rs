@@ -55,15 +55,19 @@ fn cpu_pick(c: &Cpu, human_side: &[Pick]) -> Pick {
 }
 
 /// F14: the match's flags `a` (the menu's `args`) with Challenge match `s`'s rules in place of the player's own
-/// settings: shot markers off only by the match's rule, and the human side's handicap ("x1" one weight, "x2" two;
-/// the human and, in doubles, the partner) or none.
+/// settings: shot markers off only by the match's rule, the human side's handicap ("x1" one weight, "x2" two;
+/// the human and, in doubles, the partner) or none, and the camera fixed at the human's starting end by the match's
+/// rule (F19).
 pub(super) fn challenge_rules(mut a: Vec<String>, s: &Setup) -> Vec<String> {
-    a.retain(|f| f != "--no-shot-markers");
+    a.retain(|f| f != "--no-shot-markers" && f != "--fixed-camera");
     if let Some(i) = a.iter().position(|f| f == "--handicap") {
         a.drain(i..(i + 2).min(a.len()));
     }
     if s.markers_off {
         a.push("--no-shot-markers".into());
+    }
+    if s.fixed_camera {
+        a.push("--fixed-camera".into());
     }
     if let Some(h) = s.handicap {
         // match slots: the human 0, the partner 2
@@ -77,6 +81,7 @@ pub(super) fn challenge_rules(mut a: Vec<String>, s: &Setup) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play;
     use crate::play::challenge::{Entry, Progress, State};
     use hst_data::fixture;
 
@@ -109,6 +114,8 @@ mod tests {
             assert_eq!(flag(&a, "--sets"), Some(s.sets_to_win().to_string()), "match {id}");
             assert_eq!(flag(&a, "--games"), Some(m.games.to_string()), "match {id}");
             assert_eq!(a.contains(&"--no-shot-markers".to_string()), m.markers_off, "match {id}");
+            assert_eq!(a.contains(&"--fixed-camera".to_string()), m.fixed_camera, "match {id}");
+            assert_eq!(play::challenge_setup::Flags::from_args(&a).fixed_camera, m.fixed_camera, "match {id}");
             assert_eq!(flag(&a, "--handicap"), None, "match {id}");
             let cpu = |i: usize| (s.cpus[i].character as usize, s.cpus[i].costume.unwrap() as usize);
             let (chars, outfits) = if m.doubles {
@@ -125,7 +132,7 @@ mod tests {
     /// A rule's flags replace the player's own; a costume left open avoids the human side's.
     #[test]
     fn challenge_setup_rules_and_open_costume() {
-        let base = || vec!["--play".to_string(), "--no-shot-markers".into(), "--handicap".into(), "2,0".into(), "--games".into(), "4".into()];
+        let base = || vec!["--play".to_string(), "--no-shot-markers".into(), "--fixed-camera".into(), "--handicap".into(), "2,0".into(), "--games".into(), "4".into()];
         let mut s = Setup {
             entry: Entry { id: 0, rank: 0, wins_needed: 4, reward: None, was_cleared: false, cleared_count: 0 },
             doubles: false,
@@ -140,8 +147,8 @@ mod tests {
             cpus: vec![],
         };
         assert_eq!(challenge_rules(base(), &s), ["--play", "--games", "4"]);
-        (s.markers_off, s.handicap) = (true, Some(1));
-        assert_eq!(challenge_rules(base(), &s), ["--play", "--games", "4", "--no-shot-markers", "--handicap", "2,0"]);
+        (s.markers_off, s.handicap, s.fixed_camera) = (true, Some(1), true);
+        assert_eq!(challenge_rules(base(), &s), ["--play", "--games", "4", "--no-shot-markers", "--fixed-camera", "--handicap", "2,0"]);
         s.doubles = true;
         assert_eq!(flag(&challenge_rules(base(), &s), "--handicap"), Some("2,0,2,0".into()));
         let open = Cpu { character: 3, costume: None, setup: 3 };
