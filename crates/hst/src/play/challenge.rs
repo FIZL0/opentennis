@@ -76,7 +76,8 @@ pub struct Progress {
     /// Per loading hint, its seen bits by mode group (kept here; the picker that sets them is the loading screen's).
     #[serde(default = "no_hints")]
     pub hints_seen: Vec<u8>,
-    /// The player's tier and each character's career stats (kept here; how they are scored is still to be found).
+    /// The player's tier and the career stats by `2 × character + hand` (an older save's 14 are padded on use; see
+    /// `challenge_career`).
     #[serde(default)]
     pub tier: u8,
     #[serde(default = "no_careers")]
@@ -97,7 +98,7 @@ fn no_hints() -> Vec<u8> {
 }
 
 fn no_careers() -> Vec<Career> {
-    vec![Career::default(); CHARACTERS]
+    vec![Career::default(); 2 * CHARACTERS]
 }
 
 /// What starting a match records, for when its result comes in.
@@ -157,7 +158,7 @@ impl Progress {
         let p: Progress = serde_json::from_str(t).ok()?;
         let ok = p.states.len() == MATCHES && p.losses.len() == MATCHES && p.owned.len() == ITEMS
             && p.hints_seen.len() == HINTS
-            && p.careers.len() == CHARACTERS
+            && (p.careers.len() == CHARACTERS || p.careers.len() == 2 * CHARACTERS)
             && p.rank <= TOP_RANK;
         ok.then_some(p)
     }
