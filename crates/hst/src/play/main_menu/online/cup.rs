@@ -59,7 +59,7 @@ impl Menu {
     }
 
     /// The host starts the cup's match `at` (every side the computer's with `cpu`): the cup as it stands, the court
-    /// and length, the line-up (singles, the two entrants on their drawn characters), then Start as any lobby.
+    /// and length, the line-up (singles, the two entrants on random characters a person picks again), then Start as any lobby.
     pub(in super::super) fn cup_match(&mut self, at: (usize, usize), cpu: bool, out: &mut Vec<Effect>) {
         let again = |m: &mut Self| m.tour.start_at = Some(Instant::now() + std::time::Duration::from_secs(1));
         if !self.cup_waiting().is_empty() {
@@ -79,7 +79,8 @@ impl Menu {
         }
         let (Some(c), Some(r)) = (self.tour.cup.as_ref(), self.net.room.as_ref()) else { return };
         let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { return };
-        let picks = c.match_picks(a, b);
+        // F10: starting picks (a person picks again on their select; a computer player keeps its random one)
+        let picks = crate::play::tournament::random_picks(dice());
         let seats: Vec<Option<Seat>> = [a, b]
             .iter()
             .zip(picks)
@@ -94,7 +95,7 @@ impl Menu {
         self.tour.wire = text.clone();
         out.push(Effect::Online(Fx::Net(Cmd::Cup(text))));
         self.send_venue(out);
-        // a machine with one player in it picks their character first (two typed names on the host's meet as drawn)
+        // a machine with one player in it picks their character first (two typed names on the host's meet on random picks)
         let mut held = std::collections::BTreeMap::<&str, usize>::new();
         for s in seats.iter().flatten().filter(|s| s.human()) {
             *held.entry(s.peer.as_str()).or_default() += 1;
@@ -302,7 +303,17 @@ impl Menu {
         if !room.tour {
             return flags;
         }
-        let Some(c) = Cup::from_text(&room.cup) else { return flags };
+        let Some(mut c) = Cup::from_text(&room.cup) else { return flags };
+        // F10: the two sides' picks kept for the cup's faces
+        if let Some((r, i)) = c.next()
+            && let [Side::In(a), Side::In(b)] = c.sides(r, i)
+        {
+            for (e, s) in [a, b].into_iter().zip(&room.seats) {
+                if let Some(s) = s {
+                    c.set_played(e, (s.pick.char, s.pick.costume));
+                }
+            }
+        }
         (self.tour.playing, self.tour.online, self.tour.wire) = (c.next(), true, room.cup.clone());
         self.tour.cup = Some(c);
         self.tour_flags(flags)
@@ -510,9 +521,9 @@ mod tests {
         m.tour_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
         assert!(net(&out).is_empty() && m.tour.playing.is_none(), "{out:?}");
         // its own record stays until the host's text changes
-        m.tour.cup.as_mut().unwrap().picks.clear();
+        m.tour.cup.as_mut().unwrap().played.clear();
         m.cup_follow();
-        assert!(m.tour.cup.as_ref().unwrap().picks.is_empty());
+        assert!(m.tour.cup.as_ref().unwrap().played.is_empty());
         m.net.room.as_mut().unwrap().cup.clear();
         m.cup_follow();
         assert_eq!((m.screen, m.tour.online, m.tour.cup.is_none()), (Screen::Lobby, false, true));

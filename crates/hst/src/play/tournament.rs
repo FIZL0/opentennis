@@ -1,5 +1,6 @@
-//! F8: Tournament mode's cup (concept K2, option A: a knockout cup). Entrants by name only (each gets a random character
-//! and costume at the draw and keeps it all cup; there's no character select between matches); the lines a draw size has left over are computer
+//! F8: Tournament mode's cup (concept K2, option A: a knockout cup). Entrants by name only; F10: the two people in a
+//! match pick their characters on the select before it (a computer player's side is picked at random), and the cup
+//! keeps only what each entrant played last, for its faces. The lines a draw size has left over are computer
 //! players. One shuffle places everyone (its own
 //! seed, never a match's generators); with fewer entrants than the draw has lines, the lines left are byes, each
 //! against a different entrant, so nobody meets nobody. Lose once and you're out. The cup is kept as text between its
@@ -266,15 +267,17 @@ pub enum Side {
     In(usize),
 }
 
-/// A drawn cup: its entry, the seed it was drawn with, the first round's lines, the characters drawn, the results.
+/// A drawn cup: its entry, the seed it was drawn with, the first round's lines, the results.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cup {
     pub entry: Entry,
     pub seed: u64,
     /// The first round's lines, top to bottom: an entrant, or a bye.
     pub lines: Vec<Option<usize>>,
-    /// Each entrant's character and costume, drawn at random with the draw and kept for the whole cup.
-    pub picks: Vec<(usize, usize)>,
+    /// F10: each entrant's character and costume in the last match they played (none yet: not played). A save from
+    /// before F10 has its drawn `picks` instead: they're dropped and read back as not played.
+    #[serde(default)]
+    pub played: Vec<Option<(usize, usize)>>,
     /// Results by round, then by match top to bottom.
     pub results: Vec<Vec<Option<Score>>>,
     /// The match played last (the Standings' last result).
@@ -284,7 +287,7 @@ pub struct Cup {
 
 impl Cup {
     /// Draws `entry` with `seed`: the entrants shuffled onto the lines, each bye on a match of its own (a random one,
-    /// on a random side), everyone's random character drawn, and the byes' walkovers decided.
+    /// on a random side), and the byes' walkovers decided.
     pub fn draw(entry: Entry, seed: u64) -> Cup {
         let mut dice = Dice::new(seed);
         let size = entry.size;
@@ -305,10 +308,10 @@ impl Cup {
                 lines[2 * m + 1] = next.next();
             }
         }
-        let picks = entry.entrants.iter().map(|_| (dice.below(CHARS), dice.below(COSTUMES))).collect();
+        let played = vec![None; entry.entrants.len()];
         let rounds = size.trailing_zeros() as usize;
         let results = (0..rounds).map(|r| vec![None; size >> (r + 1)]).collect();
-        let mut cup = Cup { entry, seed, lines, picks, results, last: None };
+        let mut cup = Cup { entry, seed, lines, played, results, last: None };
         cup.walkovers();
         cup
     }
@@ -450,14 +453,11 @@ impl Cup {
         format!("Computer {}", ents[..=e].iter().filter(|x| !x.human()).count())
     }
 
-    /// The two sides' characters and costumes for a match: a costume the other side has on that character too moves
-    /// on to the next one.
-    pub fn match_picks(&self, a: usize, b: usize) -> [(usize, usize); 2] {
-        let (pa, mut pb) = (self.picks[a], self.picks[b]);
-        if pa == pb {
-            pb.1 = (pb.1 + 1) % COSTUMES;
+    /// F10: entrant `e` plays match after match on character and costume `pick` (the faces on the cup's pages).
+    pub fn set_played(&mut self, e: usize, pick: (usize, usize)) {
+        if let Some(p) = self.played.get_mut(e).filter(|_| pick.0 < CHARS && pick.1 < COSTUMES) {
+            *p = Some(pick);
         }
-        [pa, pb]
     }
 
     /// The champion's road: each match it played (round, the other side, what each won, from its side).
@@ -496,17 +496,31 @@ impl Cup {
 
     /// A saved cup read back (`None`: damaged, or not one this build reads).
     pub fn from_text(t: &str) -> Option<Cup> {
-        let c: Cup = serde_json::from_str(t).ok()?;
+        let mut c: Cup = serde_json::from_str(t).ok()?;
         let size = c.entry.size;
+        // a save from before F10 (drawn picks, no `played`), or a damaged list: nobody's played yet
+        if c.played.len() != c.entry.entrants.len() || c.played.iter().flatten().any(|&(ch, co)| ch >= CHARS || co >= COSTUMES) {
+            c.played = vec![None; c.entry.entrants.len()];
+        }
         let ok = SIZES.contains(&size)
             && c.lines.len() == size
-            && c.picks.len() == c.entry.entrants.len()
             && c.results.len() == size.trailing_zeros() as usize
             && c.results.iter().enumerate().all(|(r, v)| v.len() == size >> (r + 1))
-            && c.lines.iter().flatten().all(|&e| e < c.entry.entrants.len())
-            && c.picks.iter().all(|&(ch, co)| ch < CHARS && co < COSTUMES);
+            && c.lines.iter().flatten().all(|&e| e < c.entry.entrants.len());
         ok.then_some(c)
     }
+}
+
+/// F10: two sides' characters and costumes drawn at random with `seed` (a computer player's side, or an online
+/// line-up's starting picks): a costume the other side has on that character too moves on to the next one.
+pub fn random_picks(seed: u64) -> [(usize, usize); 2] {
+    let mut dice = Dice::new(seed);
+    let pa = (dice.below(CHARS), dice.below(COSTUMES));
+    let mut pb = (dice.below(CHARS), dice.below(COSTUMES));
+    if pa == pb {
+        pb.1 = (pb.1 + 1) % COSTUMES;
+    }
+    [pa, pb]
 }
 
 /// One entrant's line in the Standings' table.
@@ -646,13 +660,28 @@ mod tests {
     }
 
     #[test]
-    fn random_characters_are_drawn_and_a_clash_in_a_match_changes_a_costume() {
+    fn no_characters_are_drawn_and_random_picks_never_clash() {
         let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana"], 4), 1);
-        assert_eq!(c.picks.len(), 4);
-        assert!(c.picks.iter().all(|&(ch, co)| ch < CHARS && co < COSTUMES));
-        c.picks[0] = (6, 2);
-        c.picks[1] = (6, 2);
-        assert_eq!(c.match_picks(0, 1), [(6, 2), (6, 3)]);
+        assert_eq!(c.played, vec![None; 4]);
+        c.set_played(1, (6, 2));
+        assert_eq!(c.played[1], Some((6, 2)));
+        for seed in 0..2000 {
+            let [a, b] = random_picks(seed);
+            assert!(a != b && a.0 < CHARS && b.0 < CHARS && a.1 < COSTUMES && b.1 < COSTUMES);
+        }
+        assert_ne!(random_picks(1), random_picks(2));
+    }
+
+    /// A cup saved before F10 (each entrant's drawn character in `picks`) still reads back, nobody played yet.
+    #[test]
+    fn a_cup_saved_with_drawn_picks_still_loads() {
+        let c = Cup::draw(Entry::with_names(&["Sam", "Ana"], 4), 5);
+        let mut v: serde_json::Value = serde_json::from_str(&c.to_text()).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("played");
+        o.insert("picks".into(), serde_json::json!([[1, 2], [3, 4], [5, 6], [7, 8]]));
+        let old = Cup::from_text(&v.to_string()).expect("an old save reads back");
+        assert_eq!((old.lines, old.played), (c.lines, vec![None; 4]));
     }
 
     #[test]

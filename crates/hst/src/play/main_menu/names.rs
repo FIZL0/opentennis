@@ -118,6 +118,10 @@ impl Names {
 impl Menu {
     /// Seat `p`'s player's name: its device's here, or (online) the one another machine sent with its pick.
     pub(super) fn player_name(&self, p: usize) -> Option<String> {
+        // F10: a cup's select names its cards after the match's entrants
+        if let Some(n) = self.tour_card_name(p) {
+            return n;
+        }
         match self.seats.get(p).copied().flatten() {
             Some(Dev::Open) | None => {
                 let r = self.net.room.as_ref()?;

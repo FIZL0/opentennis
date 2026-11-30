@@ -595,8 +595,14 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // an unjoined seat: an empty card, dashed and dim, its number and the join prompt in the middle; B434: a seat held
     // open for a device and an online seat waiting for a player too: no figure in either, it reads as an open seat
     // concept: 1P left the local roster with nobody else seated: every card open
-    if m.seats[p] == Some(Dev::Open) || !active && (online || m.local_roster()) || m.local_roster() && m.humans() == 0 {
+    // F10: a cup's select keeps its computer player's card up while nobody's joined yet
+    if m.seats[p] == Some(Dev::Open) || !active && (online || m.local_roster()) || m.local_roster() && m.humans() == 0 && !(m.tour.pick.is_some() && m.bot(p)) {
         open_seat(d, &s, at.card, p, !online || m.seats[p] == Some(Dev::Open));
+        // F10: on a cup's select, the entrant the seat waits for
+        if let Some(Some(name)) = m.tour_card_name(p) {
+            let [x, y, w, h] = at.card;
+            d.centred(&name, x + w / 2.0, y + h / 2.0 + 40.0 * PY, 28.0 * PY, hex(look::INK));
+        }
         return;
     }
     // the card: the main menu's panel (B471: off-white in a dark outline), the outline dashed for a computer player
