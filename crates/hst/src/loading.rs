@@ -32,7 +32,7 @@ pub const DONT_GIVE_UP: usize = 33;
 /// The game mode a loading hint is picked for: each has its own two lists, and its own bit in a hint's seen flags
 /// (Fun Time 4; Challenge and Training share 2, so one seen in either counts for both; 1 is "seen in any mode").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code, reason = "Challenge and Training reach the loading screen with their own screens (F13)")]
+#[allow(dead_code, reason = "Training reaches the loading screen with its own screens")]
 pub enum HintMode {
     #[default]
     FunTime,

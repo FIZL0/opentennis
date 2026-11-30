@@ -112,6 +112,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
   pages) · `loading.rs` · `sandbox.rs` · `mash.rs` · `update.rs` self-updater
 - `play/main_menu/online/cup.rs` online tournament (F9): lobby Tournament mode, host's cup sent to every machine, entrants pick on their own select, watchers
 - `play/challenge.rs` Challenge mode's progress and ladder rules (F12), saved via `save_game::challenge`
+- `play/main_menu/challenge_screen.rs` Challenge mode's screens (F13): main menu row, match list by class, conditions panel, character pick, result page (class up, unlocks); `challenge_match.rs` its launch (F14)
 - no `tests/` dir on purpose (in either crate): any file there makes `cargo test -p <crate>` build the whole game a
   second time (as a binary for it); sim-only tests go in hst-sim
 

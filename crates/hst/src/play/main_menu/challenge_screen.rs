@@ -715,7 +715,7 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
             conditions(d, m, c.at, [px, y, pw, h - 10.0]);
         }
     } else if let Some(t) = c.table.get(c.at) {
-        // narrow: the match's gist under its row; the whole panel is on the pick page
+        // narrow: the match's gist under the list (the full panel needs a wide view for now)
         let gist = if c.playable(c.at) { format!("{} - {} - {}", if t.doubles { "Doubles" } else { "Singles" }, length(t), rules(t, false).join(", ")) } else { locked_why(c, t) };
         d.outlined(|d| fit_text(d, &gist, lx, y + h - 54.0, 12.0, lw, GOLD));
     }
