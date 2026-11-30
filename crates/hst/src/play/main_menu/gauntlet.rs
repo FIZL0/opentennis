@@ -551,10 +551,10 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
         let v = format!("<  {}  >", value(m, l, i));
         let vw = d.width(&v, 15.0).min(lw * 0.56);
         fit_text(d, &v, lx + lw - 16.0 - vw, ry + 9.0, 15.0, lw * 0.56, if on { INK } else { WHITE });
-        if i == 1 {
-            if let Some(c) = m.gauntlet.you {
-                face_frame(d, (Tex::Face(Who::Disc(c)), [0.0, 0.0, 64.0, 64.0]), lx + lw * 0.47, ry + 18.0, 26.0, WHITE);
-            }
+        if i == 1
+            && let Some(c) = m.gauntlet.you
+        {
+            face_frame(d, (Tex::Face(Who::Disc(c)), [0.0, 0.0, 64.0, 64.0]), lx + lw * 0.47, ry + 18.0, 26.0, WHITE);
         }
         d.hit(rect, pointer::Act::Row(i, pointer::OK));
         if on {
