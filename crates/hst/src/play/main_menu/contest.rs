@@ -384,6 +384,9 @@ mod tests {
         assert_eq!((run.you, run.swap), ((3, costume), true));
         m.sel = 0;
         m.gauntlet_step(Press { ok: true, ..default() }, &mut out);
+        // F26: the rung's character select opens on the kept pick
+        assert_eq!((m.players[0].char(), m.players[0].costume, m.players[0].swap), (3, costume, true));
+        ready(&mut m, &mut out);
         assert!(out.contains(&Effect::Launch));
         assert_eq!((m.players[0].char(), m.players[0].swap), (3, true));
         // the picked costume, unless the computer player wears it on the same character

@@ -18,3 +18,4 @@
 - Local matches: Singles or Doubles is picked on Play's list; the character select no longer swaps it with the square button, and costume, hand and leave are shown on each player's card instead of the footer.
 - Challenge and Gauntlet: a new look with the planet seen from orbit behind the board, the classes or the ladder as medals up the right edge, and the match's characters big in 3D with their grades.
 - Extras is now one big Support my work button for Ko-fi.
+- Gauntlet mode: you're no longer stuck with one character for the whole run. Before each match, Pick & play opens the character select on your last pick, so you can keep it or switch; the run remembers your latest choice, and the computer opponent is never on your character.

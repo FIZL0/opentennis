@@ -1,8 +1,9 @@
 //! F7: Gauntlet mode (concept K1, option A: the rank ladder). A row of its own on the main menu: pick a starting rank
 //! (and a character, and the games in the set), then play computer players one after another, each win a rung up the
 //! ladder of the computer players' ranks (the disc's AI table: a character in a costume plays at one rank), until a
-//! loss ends the run. Between matches the Ladder page; at the end the Run over page with the best run. The run under
-//! way and the best run are kept between sessions (`save_game::gauntlet`).
+//! loss ends the run. Between matches the Ladder page, whose Play opens the character select on the last pick to keep
+//! or change (F26); at the end the Run over page with the best run. The run under way and the best run are kept
+//! between sessions (`save_game::gauntlet`).
 
 use std::sync::Mutex;
 
@@ -73,13 +74,13 @@ pub(super) struct Run {
     /// The rank it started at, and the rank of the next match.
     pub start: u8,
     pub rank: u8,
-    /// Your character and costume, kept all run, and the next computer player's.
+    /// Your character and costume (F26: the latest pick, made again before each match), and the next computer player's.
     pub you: (usize, usize),
     pub foe: (usize, usize),
     /// Games in the one set each match plays.
     pub games: i32,
     pub beaten: Vec<Beat>,
-    /// B794: you play with the other hand (Select on the roster), kept all run.
+    /// B794: you play with the other hand (Select on the roster), as last picked.
     #[serde(default)]
     pub swap: bool,
 }
@@ -261,7 +262,7 @@ impl Menu {
                     // the run stays kept: Gauntlet goes on from here
                     self.gauntlet_home(out, 1);
                 } else if k.ok && self.sel == 0 {
-                    self.gauntlet_launch(out);
+                    self.gauntlet_rung_pick(out);
                 } else if k.ok {
                     self.gauntlet_end(None, out);
                 }
@@ -304,8 +305,38 @@ impl Menu {
         }
     }
 
+    /// The roster's pick made: a new run from the Setup page, or (a run under way) this rung's match on it.
     pub(super) fn gauntlet_begin_picked(&mut self, out: &mut Vec<Effect>) {
+        if self.gauntlet.run.is_some() {
+            return self.gauntlet_rung_picked(out);
+        }
         self.gauntlet_begin(out);
+    }
+
+    /// F26: Play on the Ladder: the normal character select on the run's latest pick (keep it or change it), the
+    /// opponent this rung's computer player, locked.
+    fn gauntlet_rung_pick(&mut self, out: &mut Vec<Effect>) {
+        let Some(r) = self.gauntlet.run.as_ref() else { return };
+        let (you, swap, foe) = (r.you, r.swap, r.foe);
+        (self.gauntlet.you, self.gauntlet.costume, self.gauntlet.swap) = (Some(you.0), you.1, swap);
+        self.contest_gauntlet(out);
+        let cursor = GRID.iter().position(|g| g.0 == foe.0).unwrap_or(0);
+        self.players[1] = Player { cursor, costume: foe.1, ready: true, ..default() };
+    }
+
+    /// F26: this rung's pick readied: the run keeps it (Random: drawn now), the computer player drawn again if it was
+    /// on your new character, the run saved, the match launched.
+    fn gauntlet_rung_picked(&mut self, out: &mut Vec<Effect>) {
+        let g = &mut self.gauntlet;
+        let Some(r) = g.run.as_mut() else { return };
+        let ch = g.you.unwrap_or_else(|| Dice::new(dice()).below(CHARS));
+        r.you = (ch, if g.you.is_some() { g.costume } else { 0 });
+        r.swap = g.swap;
+        if r.foe.0 == ch {
+            r.draw_foe(&rungs());
+        }
+        out.push(Effect::GauntletSave);
+        self.gauntlet_launch(out);
     }
 
     /// F22: the roster strip's cells for a Gauntlet run.
@@ -648,7 +679,7 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     }
     line(d, &best_line(m.gauntlet.best.as_ref()), MUTED);
     let pw = (cw - 40.0) / 2.0;
-    for (i, words) in ["Play", "Give up"].into_iter().enumerate() {
+    for (i, words) in ["Pick & play", "Give up"].into_iter().enumerate() {
         pill(d, [cx + 10.0 + (pw + 20.0) * i as f32, y + ch + 16.0, pw, 36.0], words, i == m.sel, i, hand_x);
     }
 }
@@ -782,7 +813,9 @@ mod tests {
         assert!(out.contains(&Effect::GauntletSave));
         let r = m.gauntlet.run.clone().expect("a run");
         assert_eq!((r.start, r.you.0, r.games, m.gauntlet.page), (1, 0, 4, Page::Ladder));
-        let out = m.step(Dev::Keys, ok); // Play
+        m.step(Dev::Keys, ok); // Play: the character select on the run's pick, the opponent locked on its own
+        assert_eq!((m.screen, m.players[0].char(), m.players[1].char(), m.players[1].ready), (Screen::Chars, 0, r.foe.0, true));
+        let out = m.step(Dev::Keys, ok);
         assert!(out.contains(&Effect::Launch));
         assert_eq!((m.screen, m.doubles, m.seats[0], m.seats[1], m.games, m.sets), (Screen::Playing, false, Some(Dev::Keys), None, 4, 0));
         assert_eq!([m.players[0].char(), m.players[1].char()], [r.you.0, r.foe.0]);
@@ -832,6 +865,48 @@ mod tests {
         m.step(Dev::Keys, press(|p| p.ok = true)); // Try again
         let r = m.gauntlet.run.as_ref().unwrap();
         assert_eq!((r.start, r.you.0, r.games, r.wins()), (5, 3, 6, 0));
+    }
+
+    /// F26: a rung won, Play opens the character select on the last pick; another character readied plays the next
+    /// match and is kept in the saved run; the computer player is drawn again when it was on that character.
+    #[test]
+    fn gauntlet_pick_changes_between_rungs() {
+        set_ranks(&ranks());
+        let l = ladder(&ranks());
+        let ok = press(|p| p.ok = true);
+        let mut m = Menu::default();
+        let mut out = Vec::new();
+        m.gauntlet.run = Some(Run::new(&l, 3, Some(0), 4, 7));
+        m.gauntlet_open(&mut out);
+        m.screen = Screen::Gauntlet;
+        m.gauntlet_record(0, [4, 1], &mut out);
+        let r = m.gauntlet.run.clone().unwrap();
+        assert_eq!((r.wins(), r.you.0), (1, 0));
+        m.sel = 0;
+        m.step(Dev::Keys, ok); // Play
+        assert_eq!((m.screen, m.players[0].char(), m.players[0].ready), (Screen::Chars, 0, false));
+        // onto the computer player's own character: it is drawn again on another
+        let to = r.foe.0;
+        m.players[0].cursor = GRID.iter().position(|g| g.0 == to).unwrap();
+        m.players[0].costume = 2;
+        let out = m.step(Dev::Keys, ok);
+        assert!(out.contains(&Effect::GauntletSave) && out.contains(&Effect::Launch), "{out:?}");
+        let r = m.gauntlet.run.clone().unwrap();
+        assert_eq!((r.you, r.wins()), ((to, 2), 1));
+        assert_ne!(r.foe.0, to);
+        assert!(l[rung_of(&l, r.rank)].picks.contains(&r.foe));
+        assert_eq!((m.screen, [m.players[0].char(), m.players[1].char()]), (Screen::Playing, [to, r.foe.0]));
+        assert_eq!(m.players[0].costume, 2);
+        // the saved run keeps the latest pick
+        let back: Saved = serde_json::from_str(&serde_json::to_string(&Saved { run: m.gauntlet.run.clone(), best: None }).unwrap()).unwrap();
+        assert_eq!(back.run.unwrap().you, (to, 2));
+        // ○ on the pick goes back to the Ladder with the run as it was
+        m.screen = Screen::Gauntlet;
+        m.gauntlet.playing = false;
+        m.sel = 0;
+        m.step(Dev::Keys, ok);
+        m.step(Dev::Keys, press(|p| p.back = true));
+        assert_eq!((m.screen, m.gauntlet.page, m.gauntlet.run.as_ref().map(|r| r.you)), (Screen::Gauntlet, Page::Ladder, Some((to, 2))));
     }
 
     #[test]
