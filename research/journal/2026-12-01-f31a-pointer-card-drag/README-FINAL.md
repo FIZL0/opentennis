@@ -26,12 +26,11 @@
   - 3P (a pad human) is dragged onto 2P's slot (a computer player). They swap, and the pad follows.
   - Dropped off every slot, the card goes back.
   - A still press is the tap.
-  - The mouse path goes through `Act::Carry` / `Act::Land`, and 1P's slot rule holds.
+- `pointer::tests::the_mouse_drags_a_player_card`: the mouse through the real `pointer` system (button held, a 1 px move still a press, past `DRAG_CARD` the card lifts, release on 2P's slot swaps), at 16:9, 4:3, 21:9 and 9:16; it and B233's resting-mouse test share a lock because `MOUSE_IDLE` is a global.
 - 523 main_menu tests pass.
 
 ## Not verified / not 1:1
 
 - The front-end is ours to design (PLAN.md: menus don't have to match the original). The original has no equivalent to check against.
 - Touch drag on the controllers screen was not added. This task is scoped to Ready to play?.
-- The mouse press and release are covered by the existing B597 path, not by a new system-level test. `MOUSE_IDLE` is a global that another test toggles, so a mouse system test could flake.
 - No live screenshot of a pointer drag was taken. The look is F31's held card, verified by its tests.
