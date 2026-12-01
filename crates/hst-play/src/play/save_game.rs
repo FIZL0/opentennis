@@ -37,6 +37,9 @@ pub struct MatchResult {
     pub winner: usize,
     pub sets: [i32; 2],
     pub games: [[i32; 5]; 2],
+    /// F24: each side's Match Rating (the stats screen's, 0..100), once the match's stats are in.
+    #[serde(default)]
+    pub rating: Option<[i32; 2]>,
 }
 
 static RESULT: std::sync::Mutex<Option<MatchResult>> = std::sync::Mutex::new(None);
@@ -58,7 +61,8 @@ fn note_result(g: Option<Res<Game>>) {
     if !s.match_over {
         return;
     }
-    let r = MatchResult { winner: (s.sets[1] > s.sets[0]) as usize, sets: s.sets, games: s.set_games.map(|g| std::array::from_fn(|i| g.get(i).copied().unwrap_or(0))) };
+    let rating = g.match_stats.result.as_ref().map(|t| [t.rows[0][8] as i32, t.rows[1][8] as i32]);
+    let r = MatchResult { winner: (s.sets[1] > s.sets[0]) as usize, sets: s.sets, games: s.set_games.map(|g| std::array::from_fn(|i| g.get(i).copied().unwrap_or(0))), rating };
     *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
 }
 

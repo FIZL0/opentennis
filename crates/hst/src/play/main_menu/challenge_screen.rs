@@ -432,7 +432,14 @@ impl Menu {
         self.challenge.playing = false;
         // the result screen's choice: Challenge goes on from its own pages whatever it was
         crate::play::match_stats::next::take();
-        let r = save_game::take_result().map(|r| {
+        let result = save_game::take_result();
+        // F24: your side's Match Rating kept as the match's best
+        if let (Some(id), Some(r)) = (self.challenge.setup.as_ref().map(|s| s.entry.id), result.and_then(|r| r.rating))
+            && let Some(p) = self.challenge.progress.as_mut()
+        {
+            p.note_rating(id, r[0]);
+        }
+        let r = result.map(|r| {
             let played = (r.sets[0] + r.sets[1]).clamp(1, 5) as usize;
             (r.winner, (0..played).map(|i| [r.games[0][i], r.games[1][i]]).collect())
         });

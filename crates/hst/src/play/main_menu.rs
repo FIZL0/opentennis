@@ -59,6 +59,7 @@ mod extras;
 mod frame;
 mod handicap;
 // F14: a Challenge match's launch
+mod challenge_cards;
 mod challenge_match;
 /// F13: Challenge mode's screens (`challenge_screen.rs`): the match list by class, the conditions, the pick, the result.
 mod challenge_screen;
