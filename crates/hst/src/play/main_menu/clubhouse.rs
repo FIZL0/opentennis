@@ -293,7 +293,9 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     d.anchor = Anchor::Centre;
     let [x, y, w, h] = lay.tab;
     d.pill_at(lay.tab, [INK, WHITE, [128.0, 110.0, 20.0]], 128.0);
-    d.label("Main Menu", x + w / 2.0, y + 6.0, 22.0, w - 20.0, INK);
+    // the back arrow inside the pill, the words after it
+    d.text("<", x + 12.0, y + 5.0, 24.0, INK);
+    d.label("Main Menu", x + w / 2.0 + 9.0, y + 6.0, 22.0, w - 38.0, INK);
     d.hit([x, y, w, h], pointer::press(|k| k.back = true));
     header(d, m, pads);
     // Quit along the foot, bottom left
