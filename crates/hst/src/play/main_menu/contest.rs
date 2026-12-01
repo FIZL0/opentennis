@@ -385,7 +385,9 @@ mod tests {
         m.gauntlet_step(Press { ok: true, ..default() }, &mut out);
         assert!(out.contains(&Effect::Launch));
         assert_eq!((m.players[0].char(), m.players[0].swap), (3, true));
-        assert_eq!(m.players[0].costume, run.match_picks()[0].1);
+        // the picked costume, unless the computer player wears it on the same character
+        let want = if run.foe == run.you { (costume + 1) % COSTUMES } else { costume };
+        assert_eq!(m.players[0].costume, want);
         // the run over: Try again starts on the same pick
         (m.screen, m.sel) = (Screen::Gauntlet, 1);
         m.gauntlet.playing = false;
@@ -404,7 +406,11 @@ mod tests {
         let mut out = Vec::new();
         m.step(Dev::Keys, Press { ok: true, ..default() });
         assert!(m.players[0].ready);
+        // the partner's hand too
+        m.step(Dev::Keys, Press { hand: true, ..default() });
+        assert!(m.players[1].swap);
         ready(&mut m, &mut out);
+        assert!(m.players[1].swap && !m.players[0].swap, "the partner's hand in the match");
         assert!(out.contains(&Effect::Launch), "{out:?}");
         assert_eq!(m.players[1].char(), 1, "Cody, the one other owned character");
         assert!(m.challenge.partner_picked && m.challenge.partner.0 == 1);
@@ -420,6 +426,11 @@ mod tests {
         challenge_sample(&mut m, false);
         assert_eq!(m.contest_costume_hint(0), Some(true));
         m.players[0].cursor = GRID.iter().position(|g| g.0 == 7).unwrap();
+        assert_eq!(m.contest_costume_hint(0), Some(false));
+        // one costume owned (costume 9 alone): nothing for L1 / R1 to step to
+        let ch = 7;
+        m.challenge.progress.as_mut().unwrap().owned[hst_data::challenge::Item::Costume9(ch as u8).number()] = true;
+        assert_eq!(m.challenge.owned_costumes(ch), [9]);
         assert_eq!(m.contest_costume_hint(0), Some(false));
         m.players[0].random = true;
         assert_eq!(m.contest_costume_hint(0), Some(false));

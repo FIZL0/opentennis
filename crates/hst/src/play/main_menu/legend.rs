@@ -607,6 +607,8 @@ mod tests {
         // B794: a Challenge pick (greyed tiles: no costume owned), singles; a doubles partner on its Random card
         let mut m = base(Screen::Main);
         super::super::contest::challenge_sample(&mut m, false);
+        // one costume owned on a character not owned (costume 9 alone)
+        m.challenge.progress.as_mut().unwrap().owned[hst_data::challenge::Item::Costume9(7).number()] = true;
         starts.push((m, Dev::Keys));
         let mut m = base(Screen::Main);
         super::super::contest::challenge_sample(&mut m, true);
