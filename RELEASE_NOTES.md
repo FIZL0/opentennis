@@ -9,3 +9,6 @@
 - Challenge mode fits phones, narrow windows and large Menu Sizes: the match list and character pick always show the full match conditions (court, umpire, opponents' faces, reward and hint).
 - Online tournaments: ending a cup (End cup, or Lobby on the champion page) now takes the host back to the lobby with everyone else instead of leaving them on an empty page; the champion page's button says Lobby, only the host sees its buttons, and Same names, new draw puts everyone back in the lobby as it was while the host draws again.
 - Online, the host's Tab on the character select now cycles Singles, Doubles and Tournament like the lobby's mode button, even with three or four players seated.
+- Challenge mode: matches marked "Camera - same side" keep the camera at your starting end through every change of ends.
+- Challenge and Training have their own loading-screen hints; in Challenge a doubles match first explains court sizes and teamwork, a third loss in a match brings a "don't give up" hint, and past rank 5 a hint shows how to choose announcers.
+- Challenge mode: each computer opponent plays with the strength and style its match sets, and doubles pairs line up for the first point the way the match sets them.
