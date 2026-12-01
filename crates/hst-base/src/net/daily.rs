@@ -169,8 +169,11 @@ mod tests {
         let e = Entry { name: "F41 TEST".into(), id: format!("{:016x}", crate::net::unix_micros()), character: 9, partner: None, tiers: 3, games: [11, 7], rating: Some(77) };
         let posted = crate::runtime().block_on(post(&day, e.clone())).unwrap();
         assert!(posted.contains(&e), "{posted:?}");
+        // F43: a team's entry (its teammate's character on it) beside it
+        let t = Entry { name: "F43 A & B".into(), id: format!("{}t", e.id), partner: Some(4), ..e.clone() };
+        crate::runtime().block_on(post(&day, t.clone())).unwrap();
         let read = crate::runtime().block_on(board(&day)).unwrap();
-        assert!(read.contains(&e), "{read:?}");
+        assert!(read.contains(&e) && read.contains(&t), "{read:?}");
     }
 
     /// The UTC date of a unix time, both sides of midnight and a leap day.

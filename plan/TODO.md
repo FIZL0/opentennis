@@ -45,7 +45,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [ ] **F24** (follow-up, normal) Challenge Special Class cards: group the 28 Special matches into 14 opponent cards, each with a Singles and a Doubles button and a match rating per format, as in research/journal/2026-11-30-r19-challenge-format-choice/SPEC.md | files: crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs | test: challenge_cards
-- [ ] **F43** (follow-up, normal) Team-up Daily challenge: the day's tiers as a doubles run for a Team up lobby (two CPUs a tier, overrides sent to guests through team.rs's overs), one team entry on the day's leaderboard. Check: host and guest get the same tier and overrides; the team's run posts and shows on the board. | files: crates/hst/src/play/main_menu/daily_challenge.rs, crates/hst/src/play/main_menu/online/team.rs, crates/hst-base/src/net/daily.rs | after: F41
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
