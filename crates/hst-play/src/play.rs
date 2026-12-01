@@ -60,6 +60,8 @@ mod look;
 mod change_ends;
 /// F19: a Challenge match's own rules (match flags).
 pub mod challenge_setup;
+/// F40: a computer player's own stats and skill level (match flag).
+pub mod cpu_override;
 pub mod controls;
 mod cutaway;
 mod foot_fx;
@@ -1487,6 +1489,7 @@ pub fn setup(
         let look = (c, outfit, game.players[i].body.handicap, game.players[i].hand < 0.0);
         handicap::wear(&mut commands, &mut iso, f, &data, look, &mut meshes, &mut materials, &mut images);
     }
+    cpu_override::apply(&mut game, &mut iso, match_mod.as_deref());
     build_rules::apply(&mut game, build_rules::of(&mut iso));
     match_sounds(&mut commands, &mut iso, &args, &mut game, &mut voices, &mut gallery_used);
     // the match starts (the sound manager's reseed), then its first point

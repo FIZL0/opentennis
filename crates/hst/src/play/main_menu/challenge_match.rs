@@ -55,10 +55,13 @@ pub(super) fn cpu_pick(c: &Cpu, human_side: &[Pick]) -> Pick {
 /// F14: the match's flags `a` (the menu's `args`) with Challenge match `s`'s rules in place of the player's own
 /// settings: shot markers off only by the match's rule, the human side's handicap ("x1" one weight, "x2" two;
 /// the human and, in doubles, the partner) or none, the camera fixed at the human's starting end by the match's
-/// rule (F19), and each computer player's setup word in its match slot (F18).
+/// rule (F19), each computer player's setup word in its match slot (F18) and its CPU override, if any (F40).
 pub(super) fn challenge_rules(mut a: Vec<String>, s: &Setup) -> Vec<String> {
     a.retain(|f| f != "--no-shot-markers" && f != "--fixed-camera");
     if let Some(i) = a.iter().position(|f| f == "--setup-words") {
+        a.drain(i..(i + 2).min(a.len()));
+    }
+    if let Some(i) = a.iter().position(|f| f == "--cpu-overrides") {
         a.drain(i..(i + 2).min(a.len()));
     }
     if let Some(i) = a.iter().position(|f| f == "--handicap") {
@@ -71,6 +74,9 @@ pub(super) fn challenge_rules(mut a: Vec<String>, s: &Setup) -> Vec<String> {
         a.push("--fixed-camera".into());
     }
     a.extend(["--setup-words".into(), play::challenge_setup::words_flag(&setup_words(s))]);
+    if let Some(o) = play::cpu_override::flag(&cpu_overrides(s)) {
+        a.extend(["--cpu-overrides".into(), o]);
+    }
     if let Some(h) = s.handicap {
         // match slots: the human 0, the partner 2
         let level = (h + 1).to_string();
@@ -88,6 +94,15 @@ fn setup_words(s: &Setup) -> [Option<u32>; 4] {
         w[slot] = Some(c.setup);
     }
     w
+}
+
+/// F40: each match slot's CPU override, in the slots the setup words take; none for the human side.
+fn cpu_overrides(s: &Setup) -> [play::cpu_override::Override; 4] {
+    let mut o = [Default::default(); 4];
+    for (c, slot) in s.cpus.iter().zip([1, 3]) {
+        o[slot] = c.over;
+    }
+    o
 }
 
 #[cfg(test)]
@@ -196,8 +211,39 @@ mod tests {
         assert_eq!(challenge_rules(base(), &s), ["--play", "--games", "4", "--no-shot-markers", "--fixed-camera", "--setup-words", ",,,", "--handicap", "2,0"]);
         s.doubles = true;
         assert_eq!(flag(&challenge_rules(base(), &s), "--handicap"), Some("2,0,2,0".into()));
-        let open = Cpu { character: 3, costume: None, setup: 3 };
+        let open = Cpu { character: 3, costume: None, setup: 3, over: Default::default() };
         assert_eq!(cpu_pick(&open, &[(3, 0), (3, 1)]), (3, 2));
         assert_eq!(cpu_pick(&open, &[(4, 0)]), (3, 0));
+    }
+
+    /// F40: a computer player's override reaches the match flags in its slot (a doubles match's second computer player
+    /// in match slot 3) and replaces a stale one; with none the flag is left out and the match is as before.
+    #[test]
+    fn challenge_setup_cpu_overrides() {
+        use play::cpu_override::Override;
+        let over = Override { stats: Some([5, 4, 3, 2, 1]), rank: Some(10) };
+        let cpu = |over| Cpu { character: 9, costume: Some(0), setup: 9, over };
+        let mut s = Setup {
+            entry: Entry { id: 0, rank: 0, wins_needed: 4, reward: None, was_cleared: false, cleared_count: 0 },
+            doubles: true,
+            court: 0,
+            umpire: 0,
+            sets: 1,
+            games: 4,
+            grade: None,
+            handicap: None,
+            fixed_camera: false,
+            markers_off: false,
+            cpus: vec![cpu(Override::default()), cpu(over)],
+        };
+        let stale = || vec!["--play".to_string(), "--cpu-overrides".into(), "A:,,,".into()];
+        let a = challenge_rules(stale(), &s);
+        assert_eq!(flag(&a, "--cpu-overrides").as_deref(), Some(",,,ABCDE:10"));
+        let f = play::challenge_setup::Flags::from_args(&a);
+        assert_eq!(f.cpus, [Override::default(), Override::default(), Override::default(), over]);
+        s.cpus = vec![cpu(Override::default()); 2];
+        let a = challenge_rules(stale(), &s);
+        assert_eq!(flag(&a, "--cpu-overrides"), None);
+        assert_eq!(play::challenge_setup::Flags::from_args(&a).cpus, [Override::default(); 4]);
     }
 }

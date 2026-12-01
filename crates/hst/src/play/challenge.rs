@@ -359,6 +359,8 @@ pub struct Cpu {
     /// Its match-setup word: the AI row (the weak row once the match has been lost twice), the handicap setting, the
     /// doubles formation, 0 (low byte first), as `hst_sim::ai::Choice::new` reads it.
     pub setup: u32,
+    /// F40: its own stats and skill level on top of the costume (the default: the costume's own).
+    pub over: crate::play::cpu_override::Override,
 }
 
 impl Cpu {
@@ -429,7 +431,7 @@ impl Progress {
                 let row = if help >= 2 { o.weak_row.unwrap_or(o.ai_row) } else { o.ai_row };
                 let handicap = o.handicap.filter(|_| rules).unwrap_or(0);
                 let setup = u32::from_le_bytes([row, handicap, o.formation, 0]);
-                Cpu { character: o.character(), costume: o.costume, setup }
+                Cpu { character: o.character(), costume: o.costume, setup, over: Default::default() }
             })
             .collect();
         Setup {

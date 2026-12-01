@@ -161,6 +161,8 @@ fn parse(mut a: impl Iterator<Item = String>) -> Cli {
             // F19: a Challenge match's rules, read by `play::challenge_setup::Flags::from_args`
             "--fixed-camera" => {}
             "--setup-words" => _ = a.next(),
+            // F40: CPU overrides, read by `play::challenge_setup::Flags::from_args`
+            "--cpu-overrides" => _ = a.next(),
             // F32a: who serves first, read by `play::first_server::FirstServer::from_args`
             "--first-server" => _ = a.next(),
             "--match-hz" => match_hz = a.next().and_then(|r| r.parse().ok()).unwrap_or(match_hz),
