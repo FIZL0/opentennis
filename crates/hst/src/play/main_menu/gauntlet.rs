@@ -24,10 +24,15 @@ pub(super) struct Rung {
 
 /// The ladder, lowest rank first: one rung for each rank some disc character plays at in some costume.
 pub(super) fn ladder(ranks: &[u8]) -> Vec<Rung> {
+    ladder_of(ranks, false)
+}
+
+/// F34: the singles ladder, or (`doubles`) the team-up ladder of the computer players' doubles ranks.
+pub(super) fn ladder_of(ranks: &[u8], doubles: bool) -> Vec<Rung> {
     let mut v: Vec<Rung> = Vec::new();
     for ch in 0..CHARS {
         for co in 0..COSTUMES {
-            let rank = super::com_rank(ranks, ch, co, false) as u8;
+            let rank = super::com_rank(ranks, ch, co, doubles) as u8;
             match v.iter_mut().find(|r| r.rank == rank) {
                 Some(r) => r.picks.push((ch, co)),
                 None => v.push(Rung { rank, picks: vec![(ch, co)] }),
@@ -47,6 +52,11 @@ pub(super) fn set_ranks(r: &[u8]) {
 
 fn rungs() -> Vec<Rung> {
     ladder(&RANKS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// F34: the team-up ladder (doubles ranks).
+fn team_rungs() -> Vec<Rung> {
+    ladder_of(&RANKS.lock().unwrap_or_else(|e| e.into_inner()), true)
 }
 
 /// Rank `r`'s name, short ("Lv 3", "Tier II", "Master").
@@ -83,6 +93,9 @@ pub(super) struct Run {
     /// B794: you play with the other hand (Select on the roster), as last picked.
     #[serde(default)]
     pub swap: bool,
+    /// F34: a team-up run's second computer player (the first is `foe`); `None`: a singles run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<(usize, usize)>,
 }
 
 impl Run {
@@ -91,7 +104,16 @@ impl Run {
         let mut d = Dice::new(seed);
         let you = you.unwrap_or_else(|| d.below(CHARS));
         let rank = l.get(start).map_or(0, |r| r.rank);
-        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (0, 0), games, beaten: Vec::new(), swap: false };
+        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (0, 0), games, beaten: Vec::new(), swap: false, pair: None };
+        r.draw_foe(l);
+        r
+    }
+
+    /// F34: a team-up run from rung `start` of the doubles ladder `l`, `you` the host's pick (for the faces): each
+    /// match a pair of the rung's computer players, two characters.
+    pub fn team(l: &[Rung], start: usize, you: (usize, usize), games: i32, seed: u64) -> Run {
+        let mut r = Run::new(l, start, Some(you.0), games, seed);
+        (r.you, r.pair) = (you, Some((0, 0)));
         r.draw_foe(l);
         r
     }
@@ -107,6 +129,12 @@ impl Run {
         let others: Vec<_> = rung.picks.iter().copied().filter(|p| p.0 != self.you.0).collect();
         let from = if others.is_empty() { &rung.picks } else { &others };
         self.foe = from[d.below(from.len())];
+        if self.pair.is_some() {
+            // F34: the foe's partner, another character of the same rung (yours and the foe's avoided where it can)
+            let apart: Vec<_> = rung.picks.iter().copied().filter(|p| p.0 != self.foe.0 && p.0 != self.you.0).collect();
+            let apart = if apart.is_empty() { rung.picks.iter().copied().filter(|p| *p != self.foe).collect() } else { apart };
+            self.pair = Some(apart.get(d.below(apart.len().max(1))).copied().unwrap_or(self.foe));
+        }
     }
 
     /// The match won, by `games` (yours first): a rung up (at the top: another of the top's), the next drawn.
@@ -138,12 +166,12 @@ pub(super) struct Best {
 
 impl Best {
     /// The run's best: the highest rank played (`played`: the last match was; given up, it wasn't).
-    fn of(r: &Run, played: bool) -> Best {
+    pub(super) fn of(r: &Run, played: bool) -> Best {
         let top = if played { r.rank } else { r.beaten.last().map_or(r.start, |b| b.rank) };
         Best { wins: r.wins(), start: r.start, top }
     }
 
-    fn beats(&self, o: Option<&Best>) -> bool {
+    pub(super) fn beats(&self, o: Option<&Best>) -> bool {
         o.is_none_or(|o| (self.wins, self.top) > (o.wins, o.top))
     }
 }
@@ -153,12 +181,15 @@ impl Best {
 pub(super) struct Saved {
     pub run: Option<Run>,
     pub best: Option<Best>,
+    /// F34: the best team-up run this machine played in (kept apart from the solo run and best).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<Best>,
 }
 
 /// The kept text, read at start and as last written (the main menu's card reads it every frame).
 static SAVED: Mutex<Option<Saved>> = Mutex::new(None);
 
-fn saved() -> Saved {
+pub(super) fn saved() -> Saved {
     SAVED.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
@@ -170,7 +201,8 @@ fn load() {
 
 /// `Effect::GauntletSave`: the run under way (or none) and the best written.
 pub(super) fn save(m: &Menu) {
-    let s = Saved { run: m.gauntlet.run.clone(), best: m.gauntlet.best };
+    let s = saved_text(m, saved());
+    let s = if m.gauntlet.team { s } else { Saved { run: m.gauntlet.run.clone(), best: m.gauntlet.best, ..s } };
     match serde_json::to_string(&s) {
         Ok(t) => {
             if let Err(e) = save_game::gauntlet::write(&t) {
@@ -180,6 +212,12 @@ pub(super) fn save(m: &Menu) {
         Err(e) => warn!("gauntlet.json: {e}"),
     }
     *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
+}
+
+/// F34: what `save` keeps: a team-up run's best as the team best, the solo run and best as they were (a team run itself
+/// isn't kept: it lives in its lobby).
+pub(super) fn saved_text(m: &Menu, old: Saved) -> Saved {
+    if m.gauntlet.team { Saved { team: m.gauntlet.best, ..old } } else { old }
 }
 
 /// The main menu card's facts: the run under way ("3 wins, next Tier II") and the best run.
@@ -228,11 +266,20 @@ pub(super) struct Gauntlet {
     pub over: Option<Over>,
     /// A run's match is out on court.
     pub playing: bool,
+    /// F34: the pages show the lobby's team-up run (its best the team best), not the solo one.
+    pub team: bool,
 }
 
 impl Default for Gauntlet {
     fn default() -> Self {
-        Gauntlet { page: Page::Setup, start: 0, you: None, costume: 0, swap: false, games: 1, run: None, best: None, over: None, playing: false }
+        Gauntlet { page: Page::Setup, start: 0, you: None, costume: 0, swap: false, games: 1, run: None, best: None, over: None, playing: false, team: false }
+    }
+}
+
+impl Gauntlet {
+    /// The ladder this run climbs: the singles one, or a team-up run's doubles one.
+    pub(super) fn ladder(&self) -> Vec<Rung> {
+        if self.team { team_rungs() } else { rungs() }
     }
 }
 
@@ -254,6 +301,10 @@ impl Menu {
     }
 
     pub(super) fn gauntlet_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        // F34: a team-up run's pages answer to the lobby (only the host moves them)
+        if self.gauntlet.team && self.team_gauntlet_step(k, out) {
+            return;
+        }
         match self.gauntlet.page {
             Page::Setup => self.gauntlet_setup_step(k, out),
             Page::Ladder => {
@@ -288,7 +339,7 @@ impl Menu {
         if k.back {
             return self.gauntlet_home(out, 1);
         }
-        let n = rungs().len().max(1);
+        let n = self.gauntlet.ladder().len().max(1);
         let g = &mut self.gauntlet;
         // ←→ (✕ or a tap: the next) change a row's value; ✕ on Start starts
         let step = if k.left { -1 } else if k.right || k.ok && self.sel < 2 { 1 } else { 0 };
@@ -355,9 +406,11 @@ impl Menu {
     }
 
     /// A new run from the Setup page's picks: its Ladder up.
-    fn gauntlet_begin(&mut self, out: &mut Vec<Effect>) {
+    pub(super) fn gauntlet_begin(&mut self, out: &mut Vec<Effect>) {
         let g = &mut self.gauntlet;
-        let mut run = Run::new(&rungs(), g.start, g.you, GAMES[g.games.min(GAMES.len() - 1)], dice());
+        let games = GAMES[g.games.min(GAMES.len() - 1)];
+        // F34: a team-up run's rungs are computer pairs
+        let mut run = if g.team { Run::team(&g.ladder(), g.start, (g.you.unwrap_or(0), g.costume), games, dice()) } else { Run::new(&g.ladder(), g.start, g.you, games, dice()) };
         // B794: your costume (a drawn character starts on its first) and hand
         if g.you.is_some() {
             run.you.1 = g.costume;
@@ -370,11 +423,11 @@ impl Menu {
     }
 
     /// The run over: lost by `lost` (yours first), or given up (`None`); the best kept if it beat it.
-    fn gauntlet_end(&mut self, lost: Option<[i32; 2]>, out: &mut Vec<Effect>) {
+    pub(super) fn gauntlet_end(&mut self, lost: Option<[i32; 2]>, out: &mut Vec<Effect>) {
         let g = &mut self.gauntlet;
         let Some(run) = g.run.take() else { return };
         // Try again and New start rank begin from this run's picks (a resumed run's too)
-        (g.start, g.you, g.costume, g.swap) = (rung_of(&rungs(), run.start), Some(run.you.0), run.you.1, run.swap);
+        (g.start, g.you, g.costume, g.swap) = (rung_of(&g.ladder(), run.start), Some(run.you.0), run.you.1, run.swap);
         g.games = GAMES.iter().position(|&n| n == run.games).unwrap_or(g.games);
         let b = Best::of(&run, lost.is_some());
         let new_best = b.beats(g.best.as_ref());
@@ -439,8 +492,9 @@ impl Menu {
         if winner != 0 {
             return self.gauntlet_end(Some(games), out);
         }
+        let l = self.gauntlet.ladder();
         let Some(r) = self.gauntlet.run.as_mut() else { return };
-        r.won(&rungs(), games);
+        r.won(&l, games);
         (self.gauntlet.page, self.sel) = (Page::Ladder, 0);
         out.push(Effect::GauntletSave);
     }
@@ -450,6 +504,8 @@ impl Menu {
         match self.gauntlet.page {
             Page::Setup if self.sel < 2 => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Back")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
+            Page::Ladder if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Give up")],
+            Page::Over if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
             Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Save & quit")],
             Page::Over => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
@@ -463,7 +519,7 @@ pub(super) fn faces(m: &Menu) -> Vec<Who> {
         Page::Over => g.over.as_ref().map(|o| &o.run),
         _ => g.run.as_ref(),
     };
-    let mut v: Vec<usize> = r.map(|r| vec![r.you.0, r.foe.0]).unwrap_or_default();
+    let mut v: Vec<usize> = r.map(|r| [r.you.0, r.foe.0].into_iter().chain(r.pair.map(|p| p.0)).collect()).unwrap_or_default();
     if g.page == Page::Setup {
         v.extend(g.you);
     }
@@ -513,7 +569,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     super::arena::over_wall(d, m.grid.view, 0.0, &super::arena::DUSK, |d| d.frame(12, super::WALL));
     let (top, foot) = home::span(&m.grid);
     let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
-    let l = rungs();
+    let l = m.gauntlet.ladder();
     // F25: the ladder as medals up the right edge under the trophy, the rung you're on in gold
     if area[2] > 480.0 && !l.is_empty() {
         let g = &m.gauntlet;
@@ -656,15 +712,23 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     }
     let ch = h - 60.0;
     d.box3([cx, y, cw, ch], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
-    d.label(&format!("MATCH {}", r.wins() + 1), cx + cw / 2.0, y + 12.0, 12.0, cw - 30.0, MUTED);
+    let head = if r.pair.is_some() { format!("MATCH {} - YOUR TEAM AGAINST", r.wins() + 1) } else { format!("MATCH {}", r.wins() + 1) };
+    d.label(&head, cx + cw / 2.0, y + 12.0, 12.0, cw - 30.0, MUTED);
     let [you, foe] = r.match_picks();
     // F25: you and the computer player big in 3D with your grades, the lines kept under them
     let card_h = (ch - 32.0 - 4.0 * 19.0 - 10.0).max(140.0);
     let bw = (cw - 60.0) / 2.0;
-    for (k, (who, words)) in [(you.0, "You".to_string()), (foe.0, format!("COM - {}", rank_name(r.rank)))].into_iter().enumerate() {
+    // F34: a team-up run's next match is its two computer players, your team named over them
+    let cards = match r.pair {
+        Some(p) => [(foe.0, format!("COM - {}", rank_name(r.rank))), (p.0, format!("COM - {}", rank_name(r.rank)))],
+        None => [(you.0, "You".to_string()), (foe.0, format!("COM - {}", rank_name(r.rank)))],
+    };
+    for (k, (who, words)) in cards.into_iter().enumerate() {
         super::clubhouse::big_card(d, k, Who::Disc(who), &words, [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h]);
     }
-    d.label("vs", cx + cw / 2.0, y + 30.0 + card_h * 0.3, 20.0, 40.0, INK);
+    let vs = if r.pair.is_some() { "&" } else { "vs" };
+    d.label(vs, cx + cw / 2.0, y + 30.0 + card_h * 0.3, 20.0, 40.0, INK);
+
     let mut ly = y + 38.0 + card_h;
     let mut line = |d: &mut Draw, s: &str, rgb: [f32; 3]| {
         d.label(s, cx + cw / 2.0, ly, 13.0, cw - 30.0, rgb);
@@ -711,7 +775,8 @@ fn over(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32)
         d.label(&best_line(m.gauntlet.best.as_ref()), mid, by + 196.0, 13.0, bw - 30.0, MUTED);
     }
     let pw = (bw - 64.0) / 3.0;
-    for (i, words) in ["Try again", "New start rank", "Main menu"].into_iter().enumerate() {
+    let last = if m.gauntlet.team { "Lobby" } else { "Main menu" };
+    for (i, words) in ["Try again", "New start rank", last].into_iter().enumerate() {
         pill(d, [bx + 16.0 + (pw + 16.0) * i as f32, by + bh - 50.0, pw, 32.0], words, i == m.sel, i, hand_x);
     }
 }
@@ -783,11 +848,27 @@ mod tests {
     }
 
     #[test]
+    fn team_run_draws_a_pair() {
+        // F34: a team-up run's rung is two computer players of the same rank, two characters where the rung has them;
+        // the first is drawn as a solo run's
+        let l = vec![Rung { rank: 0, picks: vec![(0, 0), (1, 0), (2, 1)] }, Rung { rank: 3, picks: vec![(4, 2), (5, 0), (6, 3)] }];
+        for seed in 0..20 {
+            let solo = Run::new(&l, 1, Some(4), 4, seed);
+            let mut r = Run::team(&l, 1, (4, 2), 4, seed);
+            assert_eq!((r.foe, r.you), (solo.foe, (4, 2)));
+            let pair = r.pair.unwrap();
+            assert!(pair.0 != r.foe.0 && pair.0 != 4 && l[1].picks.contains(&pair), "{seed}: {r:?}");
+            r.won(&l, [4, 1]);
+            assert!(r.pair.is_some_and(|p| p.0 != r.foe.0));
+        }
+    }
+
+    #[test]
     fn saved_text_round_trips() {
         let l = ladder(&ranks());
         let mut r = Run::new(&l, 2, None, 6, 5);
         r.won(&l, [6, 4]);
-        let s = Saved { run: Some(r), best: Some(Best { wins: 7, start: 1, top: 8 }) };
+        let s = Saved { run: Some(r), best: Some(Best { wins: 7, start: 1, top: 8 }), team: None };
         let back: Saved = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
     }
@@ -898,7 +979,7 @@ mod tests {
         assert_eq!((m.screen, [m.players[0].char(), m.players[1].char()]), (Screen::Playing, [to, r.foe.0]));
         assert_eq!(m.players[0].costume, 2);
         // the saved run keeps the latest pick
-        let back: Saved = serde_json::from_str(&serde_json::to_string(&Saved { run: m.gauntlet.run.clone(), best: None }).unwrap()).unwrap();
+        let back: Saved = serde_json::from_str(&serde_json::to_string(&Saved { run: m.gauntlet.run.clone(), best: None, team: None }).unwrap()).unwrap();
         assert_eq!(back.run.unwrap().you, (to, 2));
         // ○ on the pick goes back to the Ladder with the run as it was
         m.screen = Screen::Gauntlet;
