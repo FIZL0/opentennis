@@ -101,6 +101,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
   voice ticks, the 50 Hz bot-match test (`EU_DISC` lock for European-disc tests) · `play/dive_ik.rs` a contact dive's arm
   solve (`pose::DiveIk`) into `Player::arm`/`racket` · `play/save_game.rs` match saves (M193): setup + point-start
   state (`PointStart`, `capture`/`resume`), `Saves` (data dir `saves/`, one per line-up+mode, newest 5), `Head::check` · `play/player_stats.rs` career stats per player name (F23): match-end counts summed, saves/career.json, read by the Clubhouse card · `mode.rs` mode switches/teardown · `preload.rs` · `stage.rs` court models/layout/sky (from main.rs)
+- `play/cpu_override.rs` CPU overrides (F40): `--cpu-overrides`, a computer player's own stats (select grades) and skill level (AI rank) on a stock costume, applied at match setup
 
 
 ## hst
@@ -113,7 +114,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
 - `play/main_menu/online/cup.rs` online tournament (F9): lobby Tournament mode, host's cup sent to every machine, entrants pick on their own select, watchers
 - `play/main_menu/online/team.rs` online Team up (F34): lobby players in doubles vs the computer sharing a Gauntlet run or Challenge list; Team up menu (Online menu bar, team-up lobby's mode pill), host's line-up per match, guests follow the run (`Room::team`/`run`)
 - `play/challenge.rs` Challenge mode's progress and ladder rules (F12), saved via `save_game::challenge`
-- `play/main_menu/challenge_screen.rs` Challenge mode's screens (F13): main menu row, match list by class, conditions panel, character pick, result page (class up, unlocks); `challenge_match.rs` its launch (F14)
+- `play/main_menu/challenge_screen.rs` Challenge mode's screens (F13): main menu row, match list by class, conditions panel, character pick, result page (class up, unlocks); `challenge_match.rs` its launch (F14), with the computer players' CPU overrides (F40)
 - `play/main_menu/clubhouse.rs` the Clubhouse main screen (F22): tiles, player card, sky by local hour, layout by view · `play/main_menu/contest.rs` Challenge / Gauntlet picks on the roster (F22): locked opponents, greyed disallowed characters, conditions strip · `play/main_menu/arena.rs` the orbit stage behind Challenge and Gauntlet (F25): sky, stars, planet, trophy and the medals column
 - no `tests/` dir on purpose (in either crate): any file there makes `cargo test -p <crate>` build the whole game a
   second time (as a binary for it); sim-only tests go in hst-sim
