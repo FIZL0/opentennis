@@ -1,6 +1,5 @@
 //! Menu tests: online and store.
 use super::*;
-use Effect::*;
 
 /// B553: back from an online match (`online.rs` `launch`'s way back keeps the menu on its lobby): the menu starts
 /// on that lobby with its seats, picks and connection state, not on the home screen or the sample lobby.

@@ -1,6 +1,5 @@
 //! Menu tests: com picks.
 use super::*;
-use Effect::*;
 
 /// B216 / B258 / B346: a singles match with nobody on 2P: once 1P is ready, 2P's COM card starts on 1P's
 /// character (its next free costume); ✕ keeps it, or 1P picks another; ○ (B355) undoes 1P's pick instead of

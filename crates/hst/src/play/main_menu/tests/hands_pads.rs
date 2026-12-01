@@ -1,6 +1,5 @@
 //! Menu tests: hands pads.
 use super::*;
-use Effect::*;
 
 /// A third device makes the local roster doubles, across the net from 1P and 2P; □ moves a non-1P human to the other
 /// team (onto a computer's seat, picks following), 1P's □ stays Singles / Doubles.

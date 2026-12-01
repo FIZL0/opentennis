@@ -1,6 +1,5 @@
 //! Menu tests: setup pickers.
 use super::*;
-use Effect::*;
 
 /// Back while a launch waits on the picks' faces calls it off: back on the confirm screen, nothing launched.
 #[test]

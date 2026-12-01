@@ -1,6 +1,5 @@
 //! Menu tests: devices.
 use super::*;
-use Effect::*;
 
 #[test]
 fn a_dropped_device_frees_its_seat() {

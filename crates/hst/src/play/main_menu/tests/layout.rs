@@ -1,6 +1,5 @@
 //! Menu tests: layout.
 use super::*;
-use Effect::*;
 
 /// B368: the select's player columns at any aspect, 1 to 4 of them: side by side in the view, apart, over the
 /// legend strip; each part of a column inside its card, in order down it; tiles square on screen, filling the grid's

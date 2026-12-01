@@ -1,6 +1,5 @@
 //! Menu tests: look settings.
 use super::*;
-use Effect::*;
 
 /// B243: a locked row under the hand stays a dim grey pill, never the chosen row's gold; it can still be tapped.
 #[test]

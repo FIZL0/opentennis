@@ -1,6 +1,5 @@
 //! Menu tests: roster mods.
 use super::*;
-use Effect::*;
 
 /// B306: one roster, no filters: Random, the disc's 14, every mod. B375: 1P's □ / Tab swaps Singles ↔ Doubles,
 /// 2P becoming 1P's partner and back; nobody else's does (B361: they change it by joining and leaving).
