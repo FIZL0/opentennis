@@ -167,7 +167,7 @@ impl Draw<'_> {
         let mut tab = tab;
         if let Some(chip) = CHIP.get() {
             let w = self.width(chip, CHIP_SIZE) + 2.0 * CHIP_PAD;
-            let x = tab.sides(CHIP_Y + CHIP_H / 2.0).1 + CHIP_GAP;
+            let x = tab.sides(CHIP_Y).1 + CHIP_GAP;
             self.pill_at([x, CHIP_Y, w, CHIP_H], [DARK, WHITE, WHITE], 128.0);
             self.label(chip, x + w / 2.0, CHIP_Y + (CHIP_H - CHIP_SIZE) / 2.0, CHIP_SIZE, w - 8.0, DARK);
             tab.right += w + CHIP_GAP;

@@ -150,7 +150,7 @@ pub(super) fn lay(view: [f32; 4], rows: &[Row]) -> Lay {
     let x0 = l + (w - block) / 2.0;
     let height = lines as f32 * th + GAP * (lines - 1) as f32;
     // a tall view (a phone held up): the tiles down to the middle of the room under the switch
-    let y0 = top + ((foot - top - height) / 2.0).clamp(0.0, 40.0);
+    let y0 = top + ((foot - top - height) / 2.0).clamp(0.0, 16.0);
     let tiles = (0..n)
         .map(|t| {
             let (col, row) = (t % cols, t / cols);
