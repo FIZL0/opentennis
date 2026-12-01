@@ -77,7 +77,6 @@ pub(super) fn draw(
                 }
             },
             Tex::Sheet(k) => art.0[2 + k].clone(),
-            Tex::Pill => art.0.last().expect("pill").clone(),
             Tex::Logo => match &logo {
                 Some(l) => l.0.clone(),
                 None => {

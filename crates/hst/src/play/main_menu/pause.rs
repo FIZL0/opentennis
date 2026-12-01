@@ -158,7 +158,7 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
     for (xb, name) in super::SHEETS {
         art.push(super::super::menu_art::image(&mut images, &sheet(&mut iso, xb, &format!("/{name}.tm2")), name));
     }
-    // `Tex::Pill` is the last sheet, as in the main menu
+    // the pill sheet stays last, as in the main menu (B798: pills there are drawn as whole rounded quads)
     art.push(super::super::menu_art::pill_layers(&mut images));
     let msg = super::disc_text::messages(&mut iso);
     // M124: the characters' grades, play styles and hands for the assignment's cards, as the select reads them
@@ -480,7 +480,6 @@ fn notice_draw(
             (Some(c), _) => c.image.clone(),
             (_, Tex::Solid) => art.0[0].clone(),
             (_, Tex::Font) => art.0[1].clone(),
-            (_, Tex::Pill) => art.0.last().expect("pill").clone(),
             _ => {
                 vis.set_if_neq(Visibility::Hidden);
                 continue;
@@ -596,7 +595,6 @@ fn saved_draw(
             (Some(c), _) => c.image.clone(),
             (_, Tex::Solid) => art.0[0].clone(),
             (_, Tex::Font) => art.0[1].clone(),
-            (_, Tex::Pill) => art.0.last().expect("pill").clone(),
             _ => {
                 vis.set_if_neq(Visibility::Hidden);
                 continue;

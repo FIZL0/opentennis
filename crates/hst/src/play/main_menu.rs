@@ -1043,8 +1043,6 @@ enum Tex {
     /// A plain fill (as `Solid`) drawn only once that face is baked: covers what stands in for it until then (the
     /// main screen's Mods tiles' initials).
     Cover(Who),
-    /// Our button pill's layers (`menu_art::pill_layers`).
-    Pill,
     /// B362: a style's ✕ (the keyboard's Enter) in the legend's art (`legend::Buttons`), whole.
     Button(legend::Style),
     /// B383: a style's kind-switch button `i` (0 back, 1 on: L2 / R2, the keyboard's 1 / 3) in the legend's art, whole.
