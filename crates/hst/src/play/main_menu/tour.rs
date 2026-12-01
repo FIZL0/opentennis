@@ -162,6 +162,12 @@ pub(super) fn clean(s: &str) -> String {
     s.trim().chars().take(NAME_MAX).collect()
 }
 
+/// The offline Mode list's rows: Singles, Doubles, and Tournament in the list menu only (F55: the Clubhouse has a
+/// Tournament tile).
+pub(super) fn mode_rows() -> usize {
+    if super::clubhouse::on() { 2 } else { 3 }
+}
+
 /// A letter typed: capitalised at a word's start.
 fn typed(text: &mut String, c: char) {
     if text.chars().count() >= NAME_MAX {
@@ -172,9 +178,10 @@ fn typed(text: &mut String, c: char) {
 }
 
 impl Menu {
-    /// Local's mode list offline: Singles, Doubles, Tournament.
+    /// Local's mode list offline: Singles, Doubles, and in the list menu Tournament (F55: the Clubhouse has its own
+    /// tile).
     pub(super) fn local_mode_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
-        super::step_rows(k, 3, &mut self.sel, out);
+        super::step_rows(k, mode_rows(), &mut self.sel, out);
         let dev = self.p1.unwrap_or(dev);
         if k.ok {
             match self.sel {
@@ -328,7 +335,12 @@ impl Menu {
             return self.cup_end(out);
         }
         if k.back {
-            (self.screen, self.sel) = (Screen::Mode, 2);
+            // F55: back to the Clubhouse's Tournament tile (the list menu's Mode list, on Tournament)
+            if super::clubhouse::on() {
+                (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Tournament));
+            } else {
+                (self.screen, self.sel) = (Screen::Mode, 2);
+            }
             out.push(Sound(1));
             return;
         }
@@ -989,8 +1001,8 @@ mod tests {
         p
     }
 
-    /// Main → Local → Tournament (the mode list's third row) → names typed → Draw: the cup drawn, its Standings up
-    /// and saved.
+    /// Tournament (F55: the Clubhouse's tile; the Mode list is Singles and Doubles) → names typed → Draw: the cup drawn,
+    /// its Standings up and saved. Back from its names goes home on the Tournament tile.
     #[test]
     fn local_mode_list_to_a_drawn_cup() {
         let (ok, down) = (press(|p| p.ok = true), press(|p| p.down = true));
@@ -999,8 +1011,12 @@ mod tests {
         assert_eq!(m.screen, Screen::Mode);
         m.step(Dev::Keys, down);
         m.step(Dev::Keys, down);
-        m.step(Dev::Keys, ok);
+        assert_eq!(m.sel, 0, "two rows: Singles, Doubles, round again");
+        m.tour_open(&mut Vec::new());
         assert_eq!((m.screen, m.tour.page), (Screen::Tournament, Page::Setup));
+        m.step(Dev::Keys, press(|p| p.back = true));
+        assert_eq!((m.screen, m.sel), (Screen::Main, m.main_at(super::super::home::Row::Tournament)));
+        m.tour_open(&mut Vec::new());
         // + Add name, typed on the keyboard, Enter, the next name, an empty Enter ends it
         m.sel = m.tour_lines().iter().position(|l| *l == Line::Add).unwrap();
         m.step(Dev::Keys, ok);

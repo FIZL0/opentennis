@@ -86,7 +86,8 @@ pub(super) fn rows(m: &Menu) -> Vec<Row> {
         v.push(Row::Update);
     }
     if m.club.party == Party::Online {
-        v.extend([Row::FindLobby, Row::JoinCode, Row::Online]);
+        // F55: Name and Relay are in Settings › Online & Mods now (F53's pill for them gone)
+        v.extend([Row::FindLobby, Row::JoinCode]);
     }
     v.extend([Row::Switch, Row::Mods, Row::Settings, Row::Extras]);
     if cfg!(not(any(target_os = "ios", target_os = "android"))) {
@@ -278,6 +279,15 @@ impl Menu {
         (self.screen, self.sel) = (Screen::Main, self.main_at(r));
         out.push(Effect::Online(super::online::Fx::Off));
         true
+    }
+
+    /// F55: back home from an online page, the network let go: on the tile that opened it (`home_from_online`), else
+    /// Match's.
+    pub(super) fn online_home(&mut self, out: &mut Vec<Effect>) {
+        if !self.home_from_online(out) {
+            (self.screen, self.sel) = (Screen::Main, self.main_at(Row::Local));
+            out.push(Effect::Online(super::online::Fx::Off));
+        }
     }
 
     /// Each frame (the live menu): a pressed tile's ✕, due once its squash has played.

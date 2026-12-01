@@ -91,11 +91,11 @@ phone players can all play together.
   Private ones only take the code or link.
 - **Join** takes the code, or the host's copied link (opening the link joins too).
 - Players connect directly where they can; otherwise traffic goes through a relay (iroh's public ones by default, or
-  your own: Online → Relay → Custom...).
+  your own: Settings › Online & Mods › Relay › Own relay...).
 - Codes are looked up through our code server, `pkarr.opentennis.dev`. If it's down the game switches to the public
   `relay.pkarr.org` by itself; that one is rate-limited per network, so a house full of players can hit "no answer".
 
-**Same network, no internet** (Relay → Off):
+**Same network, no internet** (Settings › Online & Mods › Relay → Off (LAN)):
 
 - Desktop and phone apps find each other's lobbies in Find.
 - Browsers can't see the local network, so there's no code: the host copies their link (Copy link) and sends it;

@@ -37,8 +37,6 @@ const LETTERS: &[u8; 7] = b"FEDCBAS";
 const ROWS: usize = 3;
 const PLAY_ROW: usize = 1;
 const BACK_ROW: usize = 2;
-/// The Online menu's Daily challenge bar.
-pub(super) const BAR_FILL: [f32; 3] = [120.0, 58.0, 34.0];
 
 /// One tier of a day: the computer player (character, costume), where and how long it's played, and its override.
 #[derive(Clone, Debug, PartialEq)]
@@ -355,7 +353,7 @@ impl Menu {
     }
 
     /// A press on the Daily challenge page: ↑↓ a row, ←→ your character (before the run starts), Play the next tier
-    /// (or, the run over, read the board again), ○ or Back to the Online menu.
+    /// (or, the run over, read the board again), ○ or Back home.
     pub(super) fn daily_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         super::step_rows(k, ROWS, &mut self.sel, out);
         let started = self.net.daily.shown().is_some();
@@ -366,10 +364,9 @@ impl Menu {
         }
         if k.back || k.ok && self.sel == BACK_ROW {
             self.net.daily.open = false;
-            self.sel = super::online::DAILY_ROW;
-            // F53: opened from the Clubhouse's Daily tile: back there
-            self.home_from_online(out);
-            return out.push(Effect::Sound(1));
+            // F53: opened from the Clubhouse's Daily tile: back there (F55: no Online menu: else home too)
+            out.push(Effect::Sound(1));
+            return self.online_home(out);
         }
         if k.ok && self.sel == PLAY_ROW {
             if self.net.daily.shown().is_some_and(|r| r.over) {
@@ -609,17 +606,6 @@ pub(super) fn sample(m: &mut Menu) {
 
 // ---- drawn ----
 
-/// The Online menu's Daily challenge bar (a mode bar in its own colour).
-pub(super) fn bar(d: &mut Draw, on: bool, [x, y, w, h]: [f32; 4], words: &str) {
-    let fill = if on { BAR_FILL } else { BAR_FILL.map(|c| c * 0.7) };
-    d.pill_at([x, y, w, h], [INK, if on { WHITE } else { [90.0; 3] }, fill], if on { 128.0 } else { 90.0 });
-    let start = d.out.len();
-    d.label(words, x + w / 2.0, y + h * 0.09, h * 0.8, w - h, if on { WHITE } else { [100.0; 3] });
-    if !on {
-        d.out[start..].iter_mut().for_each(|q| q.alpha = 90.0);
-    }
-}
-
 /// The YYYYMMDD day as YYYY-MM-DD.
 fn dashed(day: &str) -> String {
     match (day.get(..4), day.get(4..6), day.get(6..)) {
@@ -820,8 +806,8 @@ mod tests {
             k
         };
         let net = super::super::online::View { cfg: Some(crate::net::Online::default()), ..Default::default() };
-        let mut m = Menu { screen: Screen::Online, sel: super::super::online::DAILY_ROW, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
-        m.step(Dev::Keys, press(|k| k.ok = true));
+        let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
+        m.daily_open(&mut Vec::new());
         assert!(m.net.daily.open && m.sel == 0);
         m.step(Dev::Keys, press(|k| k.right = true));
         m.step(Dev::Keys, press(|k| k.right = true));
@@ -841,7 +827,8 @@ mod tests {
         assert_eq!((r.you, r.cleared, r.over, m.screen, m.net.daily.open), (2, 0, true, Screen::Online, true));
         assert!(!m.daily_frame(&mut out), "taken once");
         m.step(Dev::Keys, press(|k| k.back = true));
-        assert_eq!((m.screen, m.sel, m.net.daily.open), (Screen::Online, super::super::online::DAILY_ROW, false));
+        // F55: no Online menu under it: home
+        assert_eq!((m.screen, m.sel, m.net.daily.open), (Screen::Main, m.main_at(super::super::home::Row::Local), false));
     }
 
     /// F43: a day's team tiers are the same on every machine: each tier's own computer player and a second one, a

@@ -18,7 +18,7 @@
 //! it, and a character with none free is drawn dark and passed over by the cursor); the computer players added are
 //! picked by player 1 after the humans. B368: the select is one column per player (`roster`), each browsing and
 //! scrolling the roster on its own device, its stats card always up (△ opens its name picker, B371).
-//! `HST_MENU=<screen>` (main, rematch = main with a Rematch card, settings, graphics, sound, controls, mode, assign, chars, coms = chars with 1P ready (the COM cards), coms-random / confirm-random = 2P's computer readied on Random, chars-random = 1P on the Random card, names / names-type / names-card = chars with 1P named and its name picker open on the list / typing / closed (B371, B541), attrs / mods-attrs = chars / mods (B368: the stats card is always up), roster1–roster4 = 1–4 humans (B368), roster4-names = four humans all typing a name (B577), roster2-favs / roster4-favs = them with four favorites, 1P in Favorites and 2P on the last section (B382), roster2-deep = 2P's column scrolled to a mod far down, lobby-bot = the host's lobby with a computer player, lobby-singles = a singles lobby (B490), lobby-wait = the host's lobby waiting on a player choosing about a mod (B281), lobby-fetching = the host's lobby with a player still downloading a mod (M122), confirm-court = confirm on Nakagawa River Courts (B192), confirm-handicap = confirm with 1P on one weight and 2P on two, 1P's plate chosen (B40g1), umpires-mod / confirm-umpire-mod = the umpire select / confirm on the first umpire mod (M8f3), courts-mod / confirm-court-mod = the court select / confirm on the first court mod (M8f6), chars4 = four humans on one portrait, mods = chars with 1P on the first mod, main-mods = main with the Mods row highlighted, main-update = main with B317's New version card highlighted (with `HST_LATEST`), rematch-update = both cards (M97), main-extras / extras = main on Extras / the Extras screen (M97), confirm, sets / games = confirm with that pill picked, assign-moved = assign with 1P moved to 3P, pending (B437), assign-drag = assign in doubles with 1P's card dragged most of the way onto 2P's pad (B597), online-custom / relay-url = the Relay row on Custom... / its URL entry, renderer = Display with the Renderer switch's confirm popup up (B327), rendering = Graphics with the Rendering switch's (Software) popup up (B707), takeover / takeover-toast = main with the pad takeover prompt up / its Yes's toast (M127), graphics-list / graphics-fps = Graphics with Preset's / Frame Limit's dropdown open (B498)) opens on that screen (for `--shot`).
+//! `HST_MENU=<screen>` (main, rematch = main with a Rematch card, settings, graphics, sound, controls, mode, assign, chars, coms = chars with 1P ready (the COM cards), coms-random / confirm-random = 2P's computer readied on Random, chars-random = 1P on the Random card, names / names-type / names-card = chars with 1P named and its name picker open on the list / typing / closed (B371, B541), attrs / mods-attrs = chars / mods (B368: the stats card is always up), roster1–roster4 = 1–4 humans (B368), roster4-names = four humans all typing a name (B577), roster2-favs / roster4-favs = them with four favorites, 1P in Favorites and 2P on the last section (B382), roster2-deep = 2P's column scrolled to a mod far down, lobby-bot = the host's lobby with a computer player, lobby-singles = a singles lobby (B490), lobby-wait = the host's lobby waiting on a player choosing about a mod (B281), lobby-fetching = the host's lobby with a player still downloading a mod (M122), confirm-court = confirm on Nakagawa River Courts (B192), confirm-handicap = confirm with 1P on one weight and 2P on two, 1P's plate chosen (B40g1), umpires-mod / confirm-umpire-mod = the umpire select / confirm on the first umpire mod (M8f3), courts-mod / confirm-court-mod = the court select / confirm on the first court mod (M8f6), chars4 = four humans on one portrait, mods = chars with 1P on the first mod, main-mods = main with the Mods row highlighted, main-update = main with B317's New version card highlighted (with `HST_LATEST`), rematch-update = both cards (M97), main-extras / extras = main on Extras / the Extras screen (M97), confirm, sets / games = confirm with that pill picked, assign-moved = assign with 1P moved to 3P, pending (B437), assign-drag = assign in doubles with 1P's card dragged most of the way onto 2P's pad (B597), name / relay-url = Settings › Online & Mods' name keys / Relay's Own relay... URL keys (F55), renderer = Display with the Renderer switch's confirm popup up (B327), rendering = Graphics with the Rendering switch's (Software) popup up (B707), takeover / takeover-toast = main with the pad takeover prompt up / its Yes's toast (M127), graphics-list / graphics-fps = Graphics with Preset's / Frame Limit's dropdown open (B498)) opens on that screen (for `--shot`).
 //!
 //! Custom characters (remaster-only): every standard mod under `mods/` beside the disc image (`mods::list`) is on a
 //! second page of the select, switched for everyone by Tab / □: B133: a grid like the disc characters', as many
@@ -1658,15 +1658,18 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         Screen::Main => home::layout(&mut d, m, text, controllers, hand_x),
         Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => options::page_layout(&mut d, m, hand_x),
         Screen::Controls => options::controls_layout(&mut d, m, bind, hand_x),
-        // F8: Local's mode list: Singles, Doubles, Tournament (B803: just that; Continue lists a saved cup)
+        // F8: Local's mode list: Singles, Doubles, Tournament (B803: just that; Continue lists a saved cup; F55: no
+        // Tournament with the Clubhouse)
         Screen::Mode if !m.online() => {
             d.frame(2, WALL);
-            for (i, words) in ["Singles", "Doubles", "Tournament"].into_iter().enumerate() {
+            // F55: Tournament in the list menu only (the Clubhouse has its tile)
+            let n = tour::mode_rows();
+            for (i, words) in ["Singles", "Doubles", "Tournament"].into_iter().take(n).enumerate() {
                 let rect = [131.0, 127.0 + 64.0 * i as f32, 378.0, 47.0];
                 mode_bar(&mut d, i, i == m.sel, rect, words);
                 d.hit(rect, pointer::Act::Row(i, pointer::OK));
             }
-            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [76.0 + hand_x, 136.0 + 64.0 * m.sel.min(2) as f32, 64.0, 32.0], WHITE, 128.0);
+            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [76.0 + hand_x, 136.0 + 64.0 * m.sel.min(n - 1) as f32, 64.0, 32.0], WHITE, 128.0);
             d.info(if m.sel == 2 { "A knockout cup for up to 16: type the players' names, draw, and play it out match by match." } else { text.msg(192) });
         }
         Screen::Mode => {
@@ -1692,6 +1695,15 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         // B451: the umpire picker over the players
         Screen::Confirm if m.picking.is_some() && m.sel == 4 => umpire_picker::draw_over(&mut d, m, text, bind, pads),
         Screen::Confirm | Screen::Playing => confirm(&mut d, m, text, bind, pads),
+        // F55: the name's keys over Settings' Online & Mods, Join by code's over the home screen
+        Screen::Code if m.net.naming && !m.net.url => {
+            options::page_layout(&mut d, &m.under_keys(), hand_x);
+            online::layout(&mut d, m, hand_x);
+        }
+        Screen::Code if !m.net.url => {
+            home::layout(&mut d, &m.under_code(), text, controllers, hand_x);
+            online::layout(&mut d, m, hand_x);
+        }
         Screen::Online | Screen::Lobbies | Screen::Lobby | Screen::Code => online::layout(&mut d, m, hand_x),
         Screen::Mods => mods_screen::layout(&mut d, m, hand_x),
         Screen::Extras => extras::layout(&mut d, m, hand_x),

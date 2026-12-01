@@ -522,11 +522,12 @@ impl Menu {
         true
     }
 
-    /// Main → Online, as `dev`.
+    /// The list menu's Online, as `dev` (F55: no Online menu any more): the open lobbies (Join by code on their list),
+    /// back on Online.
     pub(super) fn go_online(&mut self, dev: Dev, out: &mut Vec<Effect>) {
-        self.club.came = None;
         self.online_prep(dev, out);
-        self.go(Screen::Online, out);
+        self.club.came = Some(Row::Online);
+        self.club_online(Row::FindLobby, out);
     }
 
     /// Online's players set (`go_online`), the network loaded, the screen left as it is (F53: the Clubhouse's online
@@ -640,7 +641,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
         Row::Local => format!("{} Or run a tournament: a knockout cup for 2-16 named players, played match by match.", text.msg(188).trim_end()),
         Row::Challenge => "Climb the classes match by match against set opponents and rules, and unlock characters, costumes, courts and umpires. Lost matches get easier.".into(),
         Row::Gauntlet => "Computer players one after another, a rank harder each win: pick where you start on the ladder and see how far you climb. One loss ends the run.".into(),
-        Row::Online => "Play over the internet or on this network: host a lobby, find one, or join by code.".into(),
+        Row::Online => "Play over the internet or on this network: find a lobby or join one by code (the Clubhouse's Online tiles host one).".into(),
         Row::Mods => "Get characters, courts and umpires from the mod store, and manage the ones you have.".into(),
         Row::Settings => text.msg(190).to_string(),
         Row::Extras => "Donate: what building OpenTennis has taken so far, and a link to support my work on Ko-fi.".into(),
@@ -686,7 +687,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
             v.extend(run.map(|r| ("Run saved", r)));
             v
         }
-        Row::Online => vec![("Host", "Singles, doubles".into()), ("Join", "Find or by code".into()), ("Players", "Up to 4".into())],
+        Row::Online => vec![("Join", "Find or by code".into()), ("Players", "Up to 4".into())],
         Row::Mods => {
             let mut v = vec![("Installed", format!("{} character{}", m.mods.len(), if m.mods.len() == 1 { "" } else { "s" }))];
             if let Some(u) = mods_screen::updates(m) {
