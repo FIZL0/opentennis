@@ -883,7 +883,7 @@ mod tests {
         let mut m = Menu::default();
         let solo = gauntlet::Best { wins: 3, start: 0, top: 2 };
         let team = gauntlet::Best { wins: 1, start: 0, top: 0 };
-        let old = gauntlet::Saved { run: None, best: Some(solo), team: None };
+        let old = gauntlet::Saved { run: None, best: Some(solo), team: None, ..Default::default() };
         m.gauntlet = gauntlet::Gauntlet { team: true, best: Some(team), ..Default::default() };
         let s = gauntlet::saved_text(&m, old.clone());
         assert_eq!((s.best, s.team), (Some(solo), Some(team)));

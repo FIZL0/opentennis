@@ -8,9 +8,15 @@ impl Menu {
     pub(in crate::play::main_menu) fn gauntlet_open(&mut self, out: &mut Vec<Effect>) {
         let s = saved();
         if self.gauntlet.run.is_none() {
-            self.gauntlet.run = s.run;
+            // F37: the last format's kept run, else the other's (a run under way is never hidden behind a Setup page)
+            let d = self.gauntlet.doubles;
+            if s.of(d).0.is_none() && s.of(!d).0.is_some() {
+                self.gauntlet.doubles = !d;
+                self.gauntlet.best = None;
+            }
+            self.gauntlet.run = s.of(self.gauntlet.doubles).0;
         }
-        self.gauntlet.best = self.gauntlet.best.or(s.best);
+        self.gauntlet.best = self.gauntlet.best.or(s.of(self.gauntlet.doubles).1);
         // F30: a kept run's mod character removed since: the run carries on without it
         self.gauntlet_heal();
         self.gauntlet.page = if self.gauntlet.run.is_some() { Page::Ladder } else { Page::Setup };
@@ -29,6 +35,8 @@ impl Menu {
         }
         match self.gauntlet.page {
             Page::Setup => self.gauntlet_setup_step(k, out),
+            // F37: □ / Tab on the Ladder: the other format's run (or its Setup page)
+            Page::Ladder if k.page && !self.gauntlet.team => self.gauntlet_format(!self.gauntlet.doubles, out),
             Page::Ladder => {
                 super::super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
                 if k.back {
@@ -57,18 +65,22 @@ impl Menu {
     }
 
     fn gauntlet_setup_step(&mut self, k: Press, out: &mut Vec<Effect>) {
-        super::super::step_rows(k, SETUP_ROWS.len(), &mut self.sel, out);
+        super::super::step_rows(k, self.gauntlet_setup_rows().len(), &mut self.sel, out);
         if k.back {
             return self.gauntlet_home(out, 1);
         }
+        let row = self.gauntlet_setup_row();
+        // ←→ (✕ or a tap: the next) change a row's value; ✕ on Start starts; □ / Tab: Singles / Doubles (F37)
+        let step = if k.left { -1 } else if k.right || k.ok && row != SetupRow::Go { 1 } else { 0 };
+        if !self.gauntlet.team && (k.page || step != 0 && row == SetupRow::Format) {
+            return self.gauntlet_format(!self.gauntlet.doubles, out);
+        }
         let n = self.gauntlet_ladder().len().max(1);
         let g = &mut self.gauntlet;
-        // ←→ (✕ or a tap: the next) change a row's value; ✕ on Start starts
-        let step = if k.left { -1 } else if k.right || k.ok && self.sel < 2 { 1 } else { 0 };
-        if step != 0 && self.sel < 2 {
+        if step != 0 && row != SetupRow::Go {
             let turn = |v: usize, n: usize| ((v + n) as i64 + step).rem_euclid(n as i64) as usize;
-            match self.sel {
-                0 => g.start = turn(g.start.min(n - 1), n),
+            match row {
+                SetupRow::Start => g.start = turn(g.start.min(n - 1), n),
                 _ => g.games = turn(g.games, GAMES.len()),
             }
             out.push(Effect::Sound(0));
@@ -76,6 +88,22 @@ impl Menu {
             // F22: the player is picked on the normal roster
             self.contest_gauntlet(out);
         }
+    }
+
+    /// F37: Singles / Doubles: the pages show that format's kept run (its Ladder) or its Setup page, and its best.
+    pub(in crate::play::main_menu) fn gauntlet_format(&mut self, doubles: bool, out: &mut Vec<Effect>) {
+        let s = saved();
+        let g = &mut self.gauntlet;
+        let page = g.page;
+        (g.doubles, g.over) = (doubles, None);
+        (g.run, g.best) = s.of(doubles);
+        self.gauntlet_heal();
+        let g = &mut self.gauntlet;
+        g.page = if g.run.is_some() { Page::Ladder } else { Page::Setup };
+        if g.page != page {
+            self.sel = 0;
+        }
+        out.push(Effect::Sound(0));
     }
 
     /// The roster's pick made: a new run from the Setup page, or (a run under way) this rung's match on it.
@@ -92,10 +120,21 @@ impl Menu {
         // F30: a mod character uninstalled while the menu was up
         self.gauntlet_heal();
         let Some(r) = self.gauntlet.run.as_ref() else { return };
-        let (you, swap, foe) = (r.you.clone(), r.swap, r.foe.clone());
+        let (you, swap, foe, mate, mate_swap) = (r.you.clone(), r.swap, r.foe.clone(), r.mate.clone(), r.mate_swap);
+        let pair = r.pair.clone();
         (self.gauntlet.you, self.gauntlet.costume, self.gauntlet.swap) = (self.gauntlet_who(&you.0), you.1, swap);
+        if let Some(m) = &mate {
+            // F37: the partner as the run last had it
+            (self.gauntlet.partner, self.gauntlet.partner_costume, self.gauntlet.partner_swap) = (self.gauntlet_who(&m.0), m.1, mate_swap);
+        }
         self.contest_gauntlet(out);
-        self.gauntlet_put(1, &foe);
+        match (mate, pair) {
+            (Some(_), Some(pair)) => {
+                self.gauntlet_put(2, &foe);
+                self.gauntlet_put(3, &pair);
+            }
+            _ => self.gauntlet_put(1, &foe),
+        }
     }
 
     /// F30: seat `p` on a run's character and costume, ready (a disc character or a mod character).
@@ -111,13 +150,23 @@ impl Menu {
     fn gauntlet_rung_picked(&mut self, out: &mut Vec<Effect>) {
         let l = self.gauntlet_ladder();
         let ch = self.gauntlet.you.and_then(|w| self.gauntlet_char(w));
+        let mate = self.gauntlet.partner.and_then(|w| self.gauntlet_char(w));
         let g = &mut self.gauntlet;
         let Some(r) = g.run.as_mut() else { return };
         let costume = if ch.is_some() { g.costume } else { 0 };
         let ch = ch.unwrap_or_else(|| Char::Disc(Dice::new(dice()).below(CHARS)));
         r.you = (ch, costume);
         r.swap = g.swap;
-        if r.foe.0 == r.you.0 {
+        let mut clash = r.foe.0 == r.you.0;
+        if r.mate.is_some() {
+            // F37: the partner as picked (Random: another than yours, drawn now); a computer player on your side's
+            // characters is drawn again
+            let k = if mate.is_some() { g.partner_costume } else { 0 };
+            r.mate = Some((mate.unwrap_or_else(|| r.other_char(dice())), k));
+            r.mate_swap = g.partner_swap;
+            clash = r.ours(&r.foe.0) || r.pair.as_ref().is_some_and(|p| r.ours(&p.0));
+        }
+        if clash {
             r.draw_foe(&l);
         }
         out.push(Effect::GauntletSave);
@@ -130,7 +179,7 @@ impl Menu {
         let g = &self.gauntlet;
         let top = l.last().map_or("-".to_string(), |r| rank_name(r.rank).to_string());
         vec![
-            ("FORMAT", "Singles ladder".into()),
+            ("FORMAT", if g.doubles && !g.team { "Doubles ladder" } else { "Singles ladder" }.into()),
             ("START RANK", value(self, &l, 0)),
             ("GAMES", value(self, &l, 1)),
             ("OPPONENTS", format!("{} rungs to {top}", l.len().saturating_sub(g.start))),
@@ -146,12 +195,25 @@ impl Menu {
         let g = &mut self.gauntlet;
         let games = GAMES[g.games.min(GAMES.len() - 1)];
         // F34: a team-up run's rungs are computer pairs (disc characters)
-        let mut run = if g.team { Run::team(&l, g.start, (you.as_ref().and_then(Char::disc).unwrap_or(0), g.costume), games, dice()) } else { Run::new(&l, g.start, you, games, dice()) };
+        let mate = g.partner.and_then(|w| self.gauntlet_char(w));
+        let g = &mut self.gauntlet;
+        let mut run = if g.team {
+            Run::team(&l, g.start, (you.as_ref().and_then(Char::disc).unwrap_or(0), g.costume), games, dice())
+        } else if g.doubles {
+            // F37: you and your partner against the rung's computer pairs
+            Run::doubles(&l, g.start, you, mate.clone(), games, dice())
+        } else {
+            Run::new(&l, g.start, you, games, dice())
+        };
         // B794: your costume (a drawn character starts on its first) and hand
         if g.you.is_some() {
             run.you.1 = g.costume;
         }
         run.swap = g.swap;
+        if let (Some(m), true) = (run.mate.as_mut(), mate.is_some()) {
+            m.1 = g.partner_costume;
+        }
+        run.mate_swap = g.partner_swap && run.mate.is_some();
         g.run = Some(run);
         (g.over, g.page) = (None, Page::Ladder);
         self.go(Screen::Gauntlet, out);
@@ -162,8 +224,13 @@ impl Menu {
     pub(in crate::play::main_menu) fn gauntlet_end(&mut self, lost: Option<[i32; 2]>, out: &mut Vec<Effect>) {
         let l = self.gauntlet_ladder();
         let you = self.gauntlet.run.as_ref().and_then(|r| self.gauntlet_who(&r.you.0));
+        let mate = self.gauntlet.run.as_ref().and_then(|r| r.mate.as_ref()).map(|m| (self.gauntlet_who(&m.0), m.1));
         let g = &mut self.gauntlet;
         let Some(run) = g.run.take() else { return };
+        // F37: Try again keeps the partner too
+        if let Some((w, k)) = mate {
+            (g.partner, g.partner_costume, g.partner_swap) = (w, k, run.mate_swap);
+        }
         // Try again and New start rank begin from this run's picks (a resumed run's too)
         (g.start, g.you, g.costume, g.swap) = (rung_of(&l, run.start), you, run.you.1, run.swap);
         g.games = GAMES.iter().position(|&n| n == run.games).unwrap_or(g.games);
@@ -180,6 +247,9 @@ impl Menu {
     /// The next match: you on 1P's controller against the computer player, a random court, one set.
     pub(super) fn gauntlet_launch(&mut self, out: &mut Vec<Effect>) {
         let Some(r) = self.gauntlet.run.as_ref() else { return };
+        if r.mate.is_some() && !self.gauntlet.team {
+            return self.gauntlet_launch_doubles(out);
+        }
         let (picks, swap, games) = (r.match_picks(), r.swap, r.games);
         (self.doubles, self.rematch, self.bots) = (false, false, [false; 4]);
         self.players = [Player::default(); 4];
@@ -192,6 +262,38 @@ impl Menu {
         }
         self.players[0].swap = swap;
         self.seats = [Some(self.p1.unwrap_or(Dev::Keys)), None, None, None];
+        (self.court, self.sets, self.games) = (COURTS, 0, games);
+        self.roll = dice();
+        if self.umpire as usize > UMPIRES {
+            self.umpire = UMPIRES as u8;
+        }
+        self.gauntlet.playing = true;
+        self.screen = Screen::Playing;
+        out.extend([Effect::Sound(2), Effect::Launch]);
+    }
+
+    /// F37: a doubles run's match: you and your partner (a computer player, or the second human on its device) against
+    /// the rung's computer pair, a random court, one set.
+    fn gauntlet_launch_doubles(&mut self, out: &mut Vec<Effect>) {
+        let Some(r) = self.gauntlet.run.as_ref() else { return };
+        let (picks, swaps, games) = (r.doubles_picks(), [r.swap, r.mate_swap], r.games);
+        (self.doubles, self.rematch, self.bots) = (true, false, [false; 4]);
+        self.players = [Player::default(); 4];
+        for (p, pick) in picks.iter().enumerate() {
+            self.gauntlet_put(p, pick);
+        }
+        // a mod character twice in one costume: the later one's next
+        for p in 1..4 {
+            if let (w @ Who::Mod(_), k) = self.pick(p)
+                && (0..p).any(|q| self.pick(q) == (w, k))
+            {
+                self.players[p].costume = (k + 1) % self.costumes(w).max(1);
+            }
+        }
+        (self.players[0].swap, self.players[1].swap) = (swaps[0], swaps[1]);
+        let p1 = self.p1.unwrap_or(Dev::Keys);
+        let mate_dev = self.gauntlet.partner_dev.filter(|&d| d != p1);
+        self.seats = [Some(p1), mate_dev, None, None];
         (self.court, self.sets, self.games) = (COURTS, 0, games);
         self.roll = dice();
         if self.umpire as usize > UMPIRES {
@@ -243,11 +345,11 @@ impl Menu {
     pub(in crate::play::main_menu) fn gauntlet_legend(&self) -> Vec<(super::super::legend::Act, &'static str)> {
         use super::super::legend::Act as L;
         match self.gauntlet.page {
-            Page::Setup if self.sel < 2 => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Back")],
+            Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Back")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
             Page::Ladder if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Give up")],
             Page::Over if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
-            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Save & quit")],
+            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Page, "Singles / Doubles"), (L::Back, "Save & quit")],
             Page::Over => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
     }
@@ -260,16 +362,24 @@ pub(in crate::play::main_menu) fn faces(m: &Menu) -> Vec<Who> {
         Page::Over => g.over.as_ref().map(|o| &o.run),
         _ => g.run.as_ref(),
     };
-    let mut v: Vec<Who> = r.map(|r| [&r.you.0, &r.foe.0].into_iter().chain(r.pair.as_ref().map(|p| &p.0)).map(|c| m.gauntlet_face(c)).collect()).unwrap_or_default();
+    let mut v: Vec<Who> = r.map(|r| [&r.you.0, &r.foe.0].into_iter().chain(r.pair.as_ref().map(|p| &p.0)).chain(r.mate.as_ref().map(|p| &p.0)).map(|c| m.gauntlet_face(c)).collect()).unwrap_or_default();
     if g.page == Page::Setup {
         v.extend(g.you);
+        v.extend(g.partner.filter(|_| g.doubles));
     }
     v
 }
 
 /// `HST_MENU=gauntlet-…` shots: `-setup`, `-ladder` (three wins in), `-over` (lost the fourth, a new best); F30:
-/// `-roster-mods` (1P on the first mod character) and `-ladder-mods` (the next computer player a mod character).
+/// `-roster-mods` (1P on the first mod character) and `-ladder-mods` (the next computer player a mod character); F37:
+/// `-setup-doubles`, `-roster-doubles`, `-ladder-doubles` and `-over-doubles`, a doubles run's (partner Kaito).
 pub(in crate::play::main_menu) fn sample(m: &mut Menu, screen: &str) {
+    let doubles = screen.ends_with("-doubles");
+    let screen = &*screen.replace("-doubles", "");
+    m.gauntlet.doubles = doubles;
+    if doubles {
+        (m.gauntlet.partner, m.gauntlet.partner_costume) = (Some(Who::Disc(3)), 0);
+    }
     let mut l = m.gauntlet_ladder();
     if l.len() < 6 {
         // no disc table (a test): a ladder of five ranks
@@ -288,7 +398,7 @@ pub(in crate::play::main_menu) fn sample(m: &mut Menu, screen: &str) {
         }
         return;
     }
-    let mut r = Run::new(&l, 2, Some(Char::Disc(6)), 4, 11);
+    let mut r = if doubles { Run::doubles(&l, 2, Some(Char::Disc(6)), Some(Char::Disc(3)), 4, 11) } else { Run::new(&l, 2, Some(Char::Disc(6)), 4, 11) };
     for score in [[4, 2], [4, 3], [5, 3]] {
         r.won(&l, score);
     }

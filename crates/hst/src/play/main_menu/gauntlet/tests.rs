@@ -1,13 +1,18 @@
 use super::*;
 
 /// Ranks by row as on the disc's AI table, for a small made-up ladder: each character's costumes 0–3 at rank
-/// `ch`, 5–8 at `ch + 1`, 4 and 9 at `ch + 2`.
-fn ranks() -> Vec<u8> {
-    let mut v = vec![0u8; 14 * 6];
+/// `ch`, 5–8 at `ch + 1`, 4 and 9 at `ch + 2`; in doubles characters 0–3 at rank 0, 4–7 at 1, 8–11 at 2, 12–13 at 3.
+/// One table for every Gauntlet test: they share the menu's ranks.
+pub(super) fn ranks() -> Vec<u8> {
+    let mut v = vec![0u8; 14 * 10];
     for ch in 0..14 {
         v[ch] = ch as u8;
         v[14 + ch] = ch as u8 + 1;
         v[42 + ch] = ch as u8 + 2;
+        // F37: doubles, four characters to a rank (the last two)
+        for row in [84, 98, 126] {
+            v[row + ch] = (ch / 4) as u8;
+        }
     }
     v
 }
@@ -90,7 +95,7 @@ fn saved_text_round_trips() {
     let l = ladder(&ranks());
     let mut r = Run::new(&l, 2, None, 6, 5);
     r.won(&l, [6, 4]);
-    let s = Saved { run: Some(r), best: Some(Best { wins: 7, start: 1, top: 8 }), team: None };
+    let s = Saved { run: Some(r), best: Some(Best { wins: 7, start: 1, top: 8 }), team: None, ..Default::default() };
     let back: Saved = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
     assert_eq!(back, s);
 }
@@ -105,9 +110,11 @@ fn main_menu_to_a_run_and_its_end() {
     m.sel = m.main_at(home::Row::Gauntlet);
     m.step(Dev::Keys, ok);
     assert_eq!((m.screen, m.gauntlet.page), (Screen::Gauntlet, Page::Setup));
+    m.step(Dev::Keys, press(|p| p.down = true)); // past Format (F37)
     m.step(Dev::Keys, press(|p| p.right = true)); // start one rank up
+    m.step(Dev::Keys, press(|p| p.up = true));
     m.step(Dev::Keys, press(|p| p.up = true)); // wraps to Choose your player
-    assert_eq!(m.sel, 2);
+    assert_eq!((m.sel, m.gauntlet.doubles), (3, false));
     // F22: the character select, the opponent a locked Random card; 1P on Ashley, ready: the run starts
     m.gauntlet.you = Some(Who::Disc(0));
     m.step(Dev::Keys, ok);
@@ -201,7 +208,7 @@ fn gauntlet_pick_changes_between_rungs() {
     assert_eq!((m.screen, [m.players[0].char(), m.players[1].char()]), (Screen::Playing, [to, r.foe.0.disc().unwrap()]));
     assert_eq!(m.players[0].costume, 2);
     // the saved run keeps the latest pick
-    let back: Saved = serde_json::from_str(&serde_json::to_string(&Saved { run: m.gauntlet.run.clone(), best: None, team: None }).unwrap()).unwrap();
+    let back: Saved = serde_json::from_str(&serde_json::to_string(&Saved { run: m.gauntlet.run.clone(), best: None, team: None, ..Default::default() }).unwrap()).unwrap();
     assert_eq!(back.run.unwrap().you, d(to, 2));
     // ○ on the pick goes back to the Ladder with the run as it was
     m.screen = Screen::Gauntlet;

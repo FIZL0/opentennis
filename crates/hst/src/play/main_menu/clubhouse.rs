@@ -112,7 +112,7 @@ impl Menu {
                     super::gauntlet::Page::Ladder => g
                         .run
                         .iter()
-                        .flat_map(|r| r.match_picks())
+                        .flat_map(|r| r.card_picks())
                         .map(|(c, k)| {
                             (
                                 self.gauntlet_face(&c),

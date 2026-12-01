@@ -168,10 +168,10 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         // F8: Tournament mode's pages
         "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" | "tour-table" | "tour-big" => Screen::Tournament,
         // F7: Gauntlet mode's pages
-        "gauntlet-setup" | "gauntlet-ladder" | "gauntlet-ladder-mods" | "gauntlet-over" => Screen::Gauntlet,
+        "gauntlet-setup" | "gauntlet-ladder" | "gauntlet-ladder-mods" | "gauntlet-over" | "gauntlet-setup-doubles" | "gauntlet-ladder-doubles" | "gauntlet-over-doubles" => Screen::Gauntlet,
         // F13: Challenge mode's pages
         "challenge-list" | "challenge-pick" | "challenge-win" | "challenge-loss" => Screen::Challenge,
-        "challenge-roster" | "challenge-roster-doubles" | "gauntlet-roster" | "gauntlet-roster-mods" => Screen::Chars,
+        "challenge-roster" | "challenge-roster-doubles" | "gauntlet-roster" | "gauntlet-roster-mods" | "gauntlet-roster-doubles" => Screen::Chars,
         "press" | "press-claimed" | "press-quit" => Screen::Press,
         // B516: a fresh start opens on the splash
         "" if fresh => Screen::Press,
