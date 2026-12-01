@@ -82,7 +82,8 @@ impl Menu {
             Screen::Gauntlet => {
                 let g = &self.gauntlet;
                 match g.page {
-                    super::gauntlet::Page::Ladder => g.run.iter().flat_map(|r| r.match_picks()).map(disc).collect(),
+                    // F30: a mod character as itself, on its own costume
+                    super::gauntlet::Page::Ladder => g.run.iter().flat_map(|r| r.match_picks()).map(|(c, k)| (self.gauntlet_face(&c), if matches!(c, super::gauntlet::Char::Disc(_)) { k % super::COSTUMES } else { k })).collect(),
                     _ => Vec::new(),
                 }
             }
@@ -594,7 +595,16 @@ fn card(d: &mut Draw, m: &Menu, [cx, cy, cw, ch]: [f32; 4], full: bool) {
 
 /// F25: a match card's character, big in 3D (preview `i`, `previews.rs`), its name, a line under it
 /// (`sub`) and its five grades, in `[x, y, w, h]`.
-pub(super) fn big_card(d: &mut Draw, i: usize, who: Who, sub: &str, [x, y, w, h]: [f32; 4]) {
+pub(super) fn big_card(d: &mut Draw, i: usize, who: Who, sub: &str, rect: [f32; 4]) {
+    let name = match who {
+        Who::Disc(ch) => super::CHAR_NAMES.get(ch).copied().unwrap_or("?"),
+        Who::Mod(_) => "",
+    };
+    big_card_named(d, i, who, name, sub, rect);
+}
+
+/// F30: [`big_card`] with the name given (a mod character's own, which the drawing has no list of).
+pub(super) fn big_card_named(d: &mut Draw, i: usize, who: Who, name: &str, sub: &str, [x, y, w, h]: [f32; 4]) {
     // a wide box: the model on the left, the words and grades beside it; else stacked
     let wide = w > h * 1.3;
     let stats_h = if wide { h - 44.0 } else { (h * 0.3).clamp(40.0, 80.0) };
@@ -602,10 +612,6 @@ pub(super) fn big_card(d: &mut Draw, i: usize, who: Who, sub: &str, [x, y, w, h]
     d.box3(model, 12.0, [Some(INK), Some(WHITE), Some([80.0, 100.0, 120.0])], 128.0);
     d.q(Tex::Preview(i), super::previews::FIT, [model[0] + 4.0, model[1] + 4.0, model[2] - 8.0, model[3] - 8.0], WHITE, 128.0);
     let [ix, ny, iw] = if wide { [x + model[2] + 12.0, y, w - model[2] - 12.0] } else { [x, y + model[3] + 4.0, w] };
-    let name = match who {
-        Who::Disc(ch) => super::CHAR_NAMES.get(ch).copied().unwrap_or("?"),
-        Who::Mod(_) => "",
-    };
     d.label(name, ix + iw / 2.0, ny, 16.0, iw, INK);
     d.label(sub, ix + iw / 2.0, ny + 18.0, 11.0, iw, super::home::MUTED);
     let grades = super::grades_of(d.text, who);
