@@ -52,11 +52,11 @@ last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' 2>/dev/
 # new_notes DIR: the "New in" list as DIR/new.md (DIR/new-raw.md: the commit subjects as written); one line per commit
 # piles up overlap and internal work, so Claude rewrites it for players
 new_notes() {
-    # plan: commits are task-list housekeeping; the lines once added to RELEASE_NOTES.md (removed by T33: tasks wrote one
-    # per player-visible change until then) carry what vaguer subjects of that time don't, so the first release after
-    # v1.10.0 still has them; later ranges never touch that file and add nothing
-    { git log --format='- %s' "$last..HEAD" --no-merges | grep -v '^- plan: '
-      git log -p --format= "$last..HEAD" --no-merges -- RELEASE_NOTES.md | sed -n 's/^+- /- /p'; } > "$1/new-raw.md"
+    # the lines once added to RELEASE_NOTES.md (removed by T33: tasks wrote one per player-visible change until then)
+    # carry what vaguer subjects of that time don't, so the first release after v1.10.0 still has them; later ranges
+    # never touch that file and add nothing. Each line once (merges repeat a branch's subjects and lines).
+    { git log --format='- %s' "$last..HEAD" --no-merges
+      git log -p --format= "$last..HEAD" --no-merges -- RELEASE_NOTES.md | sed -n 's/^+- /- /p'; } | awk '!seen[$0]++' > "$1/new-raw.md"
     cp "$1/new-raw.md" "$1/new.md"
     [ -z "${HST_RELEASE_RAW_NOTES:-}" ] || return 0
     claude -p "These are release notes for a game, one '- ' line per change, written from commit subjects. Rewrite them for players: merge lines about the same thing into one, drop duplicates and anything internal (tests, tooling, refactors, research, merge repairs, plan or release housekeeping), keep plain English with no jargon, task IDs, crate names, or names of character mods or the mod store (product names like Steam, Windows or a controller stay). Keep every change a player would notice. Output only the '- ' lines, nothing else." < "$1/new-raw.md" 2>/dev/null | grep '^- ' > "$1/new-claude.md" || true
