@@ -169,7 +169,7 @@ fn name(r: Row) -> &'static str {
 }
 
 /// B805: the Continue tile's line: how many matches are saved, never which.
-fn continue_tagline(n: usize) -> String {
+pub(super) fn continue_tagline(n: usize) -> String {
     match n {
         0 | 1 => "Pick up where you left off".into(),
         n => format!("{n} saved matches to pick up"),
