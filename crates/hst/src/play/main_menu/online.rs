@@ -2391,12 +2391,15 @@ fn online_screen(d: &mut Draw, m: &Menu, hand_x: f32) {
     let relay = if m.net.custom { "Custom...".into() } else { relay_name(&cfg) };
     // B441: the name's popup up over it: its row on, the hand the popup's
     let popup = m.screen == Screen::Code;
-    let sel = if !popup { m.sel.min(RELAY_ROW) } else if m.net.naming { NAME_ROW } else { FIND_ROW };
+    let sel = online_back_row(m);
     let rects = row_rects(&m.grid);
-    // B695: scrolled on a short view to keep the chosen row on it
+    // B695: scrolled on a short view to keep the chosen row on it; B807: with no scroll bar (it showed as a stray blue
+    // line through the bars), the hand keeping its row on the page
     let (top, foot) = card_span(&m.grid);
     let hs: Vec<f32> = (0..rects.len()).map(|i| rects.get(i + 1).map_or(rects[i][3] + 4.0, |n| n[1] - rects[i][1])).collect();
+    let quads = d.out.len();
     let at = super::home::scrolled(d, &hs, sel, top, foot - top + 4.0, rects[0][0] + 205.0);
+    d.out.truncate(quads);
     let mut you = None;
     for (i, &r) in rects.iter().enumerate() {
         let on = i == sel;
@@ -2430,6 +2433,20 @@ fn online_screen(d: &mut Draw, m: &Menu, hand_x: f32) {
 
     let words = online_words(m, sel);
     d.info(if m.net.status.is_empty() { &words } else { &m.net.status });
+}
+
+/// The Online menu's row the page scrolls to and the help line is for: the name's or code's popup's row while one is up,
+/// Team up while its menu is (B807: the popup's ↑↓ move only the popup), else the chosen row.
+pub(super) fn online_back_row(m: &Menu) -> usize {
+    if m.net.team.ask.is_some() {
+        TEAM_ROW
+    } else if m.screen != Screen::Code {
+        m.sel.min(RELAY_ROW)
+    } else if m.net.naming {
+        NAME_ROW
+    } else {
+        FIND_ROW
+    }
 }
 
 /// The Online screen's help line for row `sel`.
