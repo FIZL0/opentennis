@@ -3521,7 +3521,9 @@ mod tests {
         three.net.room.as_mut().unwrap().seats = r.seats.iter().enumerate().map(|(i, s)| if i < 3 { r.seats[0].clone() } else { s.clone() }).collect();
         assert!(three.step(dev, page).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "three seated: on to Tournament");
         three.net.room.as_mut().unwrap().tour = true;
-        assert!(three.step(dev, page).contains(&Effect::Online(Fx::Net(Cmd::Tour(false)))), "Tournament: back to Singles");
+        // F42: Tournament's next is the Team up menu, on its Singles row: ✕ goes back to Singles
+        assert!(three.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(Fx::Net(_)))) && three.net.team.ask.is_some(), "Tournament: the Team up menu");
+        assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(false)))), "Tournament: back to Singles");
         // B305: the court and umpire start on Random as offline; the host throws the dice once and every peer gets the
         // same resolved pair, in the lobby and again at Start
         assert_eq!((m.court, m.umpire as usize), (super::super::COURTS, super::super::UMPIRES));
@@ -4566,6 +4568,8 @@ mod tests {
         assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(true)));
         m.net.room.as_mut().unwrap().tour = true;
         m.sel = m.items().iter().position(|it| *it == Item::Mode).unwrap();
+        // F42: by way of the Team up menu, on its Singles row
+        assert_eq!((net(&m.step(dev, ok)), m.net.team.ask), (None, Some(true)));
         assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(false)));
     }
 

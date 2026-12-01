@@ -1,9 +1,11 @@
 //! F34: an online lobby's Team up (concept K5, option A): the lobby's people play doubles together against the
 //! computer, sharing one run of Gauntlet or Challenge. The host picks the mode (the Online menu's Team up bar, or the
-//! lobby's mode pill once in team-up: a small menu of Gauntlet, Challenge, or back to Singles, the party kept) and
+//! lobby's mode pill on from Tournament or once in team-up: a small menu of Gauntlet, Challenge, or Singles, the party
+//! kept; F42) and
 //! drives the run's pages; the room carries the run to every machine (`Room::run`), which follows it.
 //!
-//! Each match is a line-up as the online cup's are (`Cmd::Lineup`): the first two people (the host first) on one side
+//! Each match is a line-up as the online cup's are (`Cmd::Lineup`): the first two players (the host's first, a
+//! machine's second local player too) on one side
 //! on their lobby picks, the run's two computer players on the other; a third person watches. A teammate who leaves
 //! is played by the computer and the run goes on; the host leaving closes the lobby, which ends it.
 //!
@@ -30,12 +32,16 @@ const HOST: &str = "host";
 /// The Team up menu's rows from the Online menu, and from a lobby (whose Singles leaves team-up, the party kept).
 const MENU_ROWS: [&str; 3] = ["Gauntlet", "Challenge", "Cancel"];
 const LOBBY_ROWS: [&str; 4] = ["Gauntlet", "Challenge", "Singles", "Cancel"];
+const SINGLES_ROW: usize = 2;
 
 /// Team up's state on this machine (`View::team`).
 #[derive(Clone, Debug, Default)]
 pub struct Team {
     /// The Team up menu is up: opened over the lobby (true) or the Online menu.
     pub ask: Option<bool>,
+    /// F42: the screen (and its row) the lobby's Team up menu was opened from, where closing it goes back: the online
+    /// character select's Tab opens it over the lobby.
+    pub from: Option<(Screen, usize)>,
     /// The host has the run's pages up (its run goes out to the lobby).
     pub on: bool,
     /// The host's next try at starting the line-up's match, and the room version the line-up went out after.
@@ -123,6 +129,10 @@ impl Menu {
 
     /// The Online menu's Team up bar, or the host's mode pill on a team-up lobby: the Team up menu.
     pub(super) fn team_ask(&mut self, lobby: bool, out: &mut Vec<Effect>) {
+        self.net.team.from = None;
+        if lobby && self.screen != Screen::Lobby {
+            self.net.team.from = Some((self.screen, self.sel));
+        }
         (self.net.team.ask, self.sel) = (Some(lobby), 0);
         if lobby {
             self.screen = Screen::Lobby;
@@ -130,12 +140,18 @@ impl Menu {
         out.push(Effect::Sound(2));
     }
 
-    /// The host's mode pill (□, Tab or a tap): Singles → Doubles → Tournament → Singles as before; on a team-up
-    /// lobby, the Team up menu again (Gauntlet, Challenge, or out to Singles), the party kept.
+    /// The host's mode pill (□, Tab or a tap): Singles → Doubles → Tournament as before; from Tournament (F42) or on a
+    /// team-up lobby, the Team up menu (Gauntlet, Challenge, or on to Singles), the party kept. From Tournament its
+    /// Singles row is chosen already, so ✕ goes on round the cycle as before.
     pub(super) fn mode_next(&mut self, sound: u8, out: &mut Vec<Effect>) {
         let Some(r) = self.net.room.as_ref() else { return };
-        if r.team != 0 {
-            return self.team_ask(true, out);
+        if r.team != 0 || r.tour {
+            let tour = r.tour;
+            self.team_ask(true, out);
+            if tour {
+                self.sel = SINGLES_ROW;
+            }
+            return;
         }
         let c = Menu::mode_cmd(r);
         out.extend([Effect::Sound(sound), Effect::Online(Fx::Net(c))]);
@@ -151,14 +167,21 @@ impl Menu {
             return;
         }
         self.net.team.ask = None;
-        let back = |m: &mut Self| m.sel = if lobby { 0 } else { super::TEAM_ROW };
+        // back where it was opened: the Online menu's Team up bar, the lobby, or (F42) the online character select
+        let back = |m: &mut Self| match m.net.team.from.take() {
+            Some((screen, sel)) => (m.screen, m.sel) = (screen, sel),
+            None => m.sel = if lobby { 0 } else { super::TEAM_ROW },
+        };
         if k.back || self.sel + 1 == rows {
             back(self);
             return out.push(Effect::Sound(1));
         }
+        let tour = self.net.room.as_ref().is_some_and(|r| r.tour);
         let cmd = match self.sel {
             0 => Cmd::TeamUp(TEAM_GAUNTLET),
             1 => Cmd::TeamUp(TEAM_CHALLENGE),
+            // from Tournament, on round the cycle as its pill always went
+            _ if tour => Cmd::Tour(false),
             _ => Cmd::Doubles(false),
         };
         back(self);
@@ -347,13 +370,14 @@ impl Menu {
         let seat_of = |p: &str| r.seats.iter().position(|s| s.as_ref().is_some_and(|s| s.peer == p)).unwrap_or(usize::MAX);
         let mut guests: Vec<&str> = r.names.keys().map(String::as_str).filter(|p| *p != HOST).collect();
         guests.sort_by_key(|p| seat_of(p));
+        // F42: every player a machine has seated joins, in seat order (a machine's second local player too)
         let mut people: Vec<Seat> = std::iter::once(HOST)
             .chain(guests)
-            .take(2)
-            .map(|peer| {
-                let pick = r.seats.iter().flatten().find(|s| s.peer == peer && s.human()).map(|s| s.pick.clone());
-                Seat { peer: peer.into(), pick: pick.unwrap_or_else(|| Pick::disc(d.below(super::super::CHARS), 0)) }
+            .flat_map(|peer| {
+                let mine: Vec<Seat> = r.seats.iter().flatten().filter(|s| s.peer == peer && s.human()).cloned().collect();
+                if mine.is_empty() { vec![Seat { peer: peer.into(), pick: Pick::disc(d.below(super::super::CHARS), 0) }] } else { mine }
             })
+            .take(2)
             .collect();
         if people.len() < 2 {
             // the teammate left: the computer plays their side from here on
@@ -593,7 +617,10 @@ mod tests {
         m.net.room.as_mut().unwrap().tour = true;
         out.clear();
         m.mode_next(2, &mut out);
-        assert_eq!((m.net.team.ask, net(&out)), (None, vec![Cmd::Tour(false)]), "Tournament: back to Singles as before");
+        assert_eq!((m.net.team.ask, m.sel, net(&out).len()), (Some(true), SINGLES_ROW, 0), "Tournament: the Team up menu, on Singles");
+        m.team_ask_step(Press { ok: true, ..Default::default() }, &mut out);
+        assert_eq!((m.net.team.ask, net(&out)), (None, vec![Cmd::Tour(false)]), "✕: back to Singles as before");
+        m.net.room.as_mut().unwrap().tour = false;
         m.net.room.as_mut().unwrap().team = TEAM_GAUNTLET;
         out.clear();
         m.mode_next(2, &mut out);
@@ -616,6 +643,86 @@ mod tests {
         out.clear();
         m.team_ask_step(Press { back: true, ..Default::default() }, &mut out);
         assert_eq!((m.net.team.ask, net(&out).len(), m.screen), (None, 0, Screen::Lobby));
+    }
+
+    /// F42: an ordinary lobby goes into Team up without re-hosting: Doubles → Tournament → the Team up menu, whose
+    /// Gauntlet or Challenge changes the lobby's mode for everyone.
+    #[test]
+    fn ordinary_lobby_into_team_up() {
+        let up = Press { up: true, ..Default::default() };
+        let ok = Press { ok: true, ..Default::default() };
+        for (ups, mode) in [(2, TEAM_GAUNTLET), (1, TEAM_CHALLENGE)] {
+            let mut m = lobby(0, true);
+            m.net.room.as_mut().unwrap().tour = true;
+            let mut out = Vec::new();
+            m.mode_next(2, &mut out);
+            for _ in 0..ups {
+                m.team_ask_step(up, &mut out);
+            }
+            out.clear();
+            m.team_ask_step(ok, &mut out);
+            assert_eq!((m.net.team.ask, m.screen, net(&out)), (None, Screen::Lobby, vec![Cmd::TeamUp(mode)]));
+        }
+    }
+
+    /// F42: the Team up menu opened by Tab on the online character select goes back there on Cancel (or ○), and after
+    /// a mode change too; from the lobby it stays in the lobby.
+    #[test]
+    fn team_menu_from_chars_goes_back() {
+        let back = Press { back: true, ..Default::default() };
+        let ok = Press { ok: true, ..Default::default() };
+        let down = Press { down: true, ..Default::default() };
+        let mut m = lobby(TEAM_GAUNTLET, true);
+        (m.screen, m.sel) = (Screen::Chars, 5);
+        let mut out = Vec::new();
+        m.mode_next(0, &mut out);
+        assert_eq!((m.net.team.ask, m.screen), (Some(true), Screen::Lobby), "drawn over the lobby");
+        m.team_ask_step(back, &mut out);
+        assert_eq!((m.net.team.ask, m.screen, m.sel), (None, Screen::Chars, 5), "○: the select again");
+        m.mode_next(0, &mut out);
+        for _ in 0..3 {
+            m.team_ask_step(down, &mut out);
+        }
+        out.clear();
+        m.team_ask_step(ok, &mut out);
+        assert_eq!((m.screen, net(&out).len()), (Screen::Chars, 0), "Cancel: the select again");
+        m.mode_next(0, &mut out);
+        m.team_ask_step(down, &mut out);
+        out.clear();
+        m.team_ask_step(ok, &mut out);
+        assert_eq!((m.screen, net(&out)), (Screen::Chars, vec![Cmd::TeamUp(TEAM_CHALLENGE)]), "a mode change: the select too");
+        m.screen = Screen::Lobby;
+        m.mode_next(0, &mut out);
+        m.team_ask_step(back, &mut out);
+        assert_eq!((m.screen, m.sel, m.net.team.from), (Screen::Lobby, 0, None));
+    }
+
+    /// F42: a machine's second local player joins the team: the host's two players on side one, the guest watching;
+    /// with one player each, the host and the guest seated first.
+    #[test]
+    fn second_local_player_joins() {
+        let mut m = lobby(TEAM_GAUNTLET, true);
+        let r = m.net.room.as_mut().unwrap();
+        r.seats[1] = Some(Seat { peer: HOST.into(), pick: Pick::disc(7, 2) });
+        r.seats[2] = Some(Seat { peer: "g".into(), pick: Pick::disc(5, 0) });
+        m.gauntlet = gauntlet::Gauntlet { team: true, run: Some(Run::team(&ladder(), 0, (3, 1), 4, 9)), page: Page::Ladder, ..Default::default() };
+        let mut out = Vec::new();
+        m.team_match(&mut out);
+        let cmds = net(&out);
+        let Some(Cmd::Lineup(true, seats)) = cmds.iter().find(|c| matches!(c, Cmd::Lineup(..))) else { panic!("{cmds:?}") };
+        let side: Vec<(&str, usize)> = seats[..2].iter().map(|s| s.as_ref().map(|s| (s.peer.as_str(), s.pick.char)).unwrap()).collect();
+        assert_eq!(side, [(HOST, 3), (HOST, 7)]);
+        assert!(seats[2..].iter().all(|s| s.as_ref().is_some_and(|s| !s.human())));
+        // a guest's second local player: the host and the guest's first player
+        let mut m = lobby(TEAM_GAUNTLET, true);
+        m.net.room.as_mut().unwrap().seats[2] = Some(Seat { peer: "g".into(), pick: Pick::disc(9, 0) });
+        m.gauntlet = gauntlet::Gauntlet { team: true, run: Some(Run::team(&ladder(), 0, (3, 1), 4, 9)), page: Page::Ladder, ..Default::default() };
+        out.clear();
+        m.team_match(&mut out);
+        let cmds = net(&out);
+        let Some(Cmd::Lineup(true, seats)) = cmds.iter().find(|c| matches!(c, Cmd::Lineup(..))) else { panic!("{cmds:?}") };
+        let side: Vec<(&str, usize)> = seats[..2].iter().map(|s| s.as_ref().map(|s| (s.peer.as_str(), s.pick.char)).unwrap()).collect();
+        assert_eq!(side, [(HOST, 3), ("g", 5)]);
     }
 
     /// The host's Gauntlet: Start opens the team's Setup (its best the team best), a run is a doubles ladder of
