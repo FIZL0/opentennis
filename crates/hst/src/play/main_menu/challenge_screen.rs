@@ -32,7 +32,7 @@ pub(super) fn set_table(t: Vec<Match>) {
     *TABLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(t));
 }
 
-fn table() -> Arc<Vec<Match>> {
+pub(super) fn table() -> Arc<Vec<Match>> {
     TABLE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }
 
@@ -40,7 +40,7 @@ fn table() -> Arc<Vec<Match>> {
 static SAVED: Mutex<Option<Progress>> = Mutex::new(None);
 
 /// The kept progress: as last written, else read from the save (a new profile when there's none).
-fn saved(t: &[Match]) -> Progress {
+pub(super) fn saved(t: &[Match]) -> Progress {
     let mut s = SAVED.lock().unwrap_or_else(|e| e.into_inner());
     s.get_or_insert_with(|| challenge::load(t)).clone()
 }
@@ -93,6 +93,8 @@ pub(super) struct Done {
     /// The match's losses after it, and whether it counts them (the last class's don't).
     pub losses: u8,
     pub counts_losses: bool,
+    /// F34: a team-up guest's match left its own save alone (a loss, or a match not open there yet).
+    pub uncounted: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -117,6 +119,10 @@ pub(super) struct Challenge {
     pub setup: Option<Setup>,
     pub playing: bool,
     pub done: Option<Done>,
+    /// F34: the pages serve an online team-up lobby (its doubles matches only); `guest`: this machine isn't its host
+    /// (only a win on a match already open here counts).
+    pub team: bool,
+    pub guest: bool,
 }
 
 impl Challenge {
@@ -136,7 +142,7 @@ impl Challenge {
 
     /// Whether match `id` can be played now.
     pub(super) fn playable(&self, id: usize) -> bool {
-        self.prog().is_some_and(|p| p.playable(id))
+        self.prog().is_some_and(|p| p.playable(id)) && (!self.team || self.table.get(id).is_some_and(|t| t.doubles))
     }
 
     /// The grade limit match `id` is played under now (none once it has been lost).
@@ -276,6 +282,10 @@ impl Menu {
     }
 
     pub(super) fn challenge_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        // F34: a team-up lobby's pages: the host's ✕ starts the match for the whole team
+        if self.challenge.team && self.team_challenge_step(k, out) {
+            return;
+        }
         match self.challenge.page {
             Page::List => self.challenge_list_step(k, out),
             Page::Pick => self.challenge_pick_step(k, out),
@@ -319,7 +329,9 @@ impl Menu {
         super::step_rows(k, ids.len(), &mut self.sel, out);
         let c = &mut self.challenge;
         c.at = ids[self.sel];
-        if k.ok {
+        if k.ok && c.team {
+            self.team_challenge_pick(out);
+        } else if k.ok {
             if c.playable(c.at) {
                 c.fit_picks(c.at);
                 // F22: the picks on the normal roster, the conditions in its strip
@@ -459,9 +471,18 @@ impl Menu {
         let Some(p) = c.progress.as_mut() else { return };
         let e = s.entry;
         let won = winner == 0;
-        let outcome = if won { p.win(&e) } else { p.lose(&e); Outcome::default() };
+        // F34: a team-up guest's save takes only a win on a match already open on it
+        let uncounted = c.team && c.guest && !(won && p.playable(e.id));
+        let outcome = if uncounted {
+            Outcome::default()
+        } else if won {
+            p.win(&e)
+        } else {
+            p.lose(&e);
+            Outcome::default()
+        };
         p.refresh(&c.table, false);
-        c.done = Some(Done { id: e.id, won, sets, outcome, losses: p.losses[e.id], counts_losses: e.rank < LAST_CLASS });
+        c.done = Some(Done { id: e.id, won, sets, outcome, losses: p.losses[e.id], counts_losses: e.rank < LAST_CLASS, uncounted });
         if let Some(Done { outcome: Outcome { rank_up: Some(r), .. }, .. }) = c.done {
             c.class = r.min(LAST_CLASS);
         }
@@ -550,6 +571,9 @@ fn opponents(t: &Match) -> String {
 
 /// Why a locked match is locked: the class it needs, or the matches to clear first.
 fn locked_why(c: &Challenge, t: &Match) -> String {
+    if c.team && !t.doubles {
+        return "Play it on your own".into();
+    }
     if c.prog().is_some_and(|p| t.rank > p.rank) {
         return format!("Reach {} first", class_name(t.rank));
     }
@@ -882,11 +906,12 @@ fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 4]) {
     let mid = x + w / 2.0;
     d.label("MATCH CONDITIONS", mid, y + 10.0, 11.0, w - 30.0, MUTED);
     d.label(&format!("No. {} - {}", id + 1, class_name(t.rank)), mid, y + 26.0, 18.0, w - 30.0, INK);
-    let playable = p.playable(id);
+    let playable = c.playable(id);
     let mut ly = y + 54.0;
     if !playable {
         d.label(&locked_why(c, t), mid, ly + 30.0, 15.0, w - 30.0, INK);
-        d.label("Its opponents stay hidden until it opens.", mid, ly + 54.0, 12.0, w - 30.0, MUTED);
+        let note = if c.team && !t.doubles { "A singles match: no seat for your teammate." } else { "Its opponents stay hidden until it opens." };
+        d.label(note, mid, ly + 54.0, 12.0, w - 30.0, MUTED);
         return;
     }
     let help = p.help_level(id);
@@ -1031,7 +1056,10 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     d.label(&format!("No. {} vs {}   {score}", r.id + 1, opponents(t)), mid, by + 54.0, 15.0, bw - 30.0, INK);
     let mut lines: Vec<(String, f32, [f32; 3])> = Vec::new();
     let o = &r.outcome;
-    if r.won {
+    if r.uncounted {
+        let why = if r.won { "This match isn't open on your own save yet: nothing changed there." } else { "Losses count on the host's save only." };
+        lines.push((why.into(), 13.0, MUTED));
+    } else if r.won {
         match (o.first_win, o.rank_up, o.wins_to_go) {
             (false, ..) => lines.push(("Already cleared: nothing new this time.".into(), 13.0, MUTED)),
             (true, Some(k), _) => lines.push((format!("Class up! You reached {}.", class_name(k)), 22.0, INK)),
@@ -1064,7 +1092,9 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         ly += size + 8.0;
     }
     let pw = (bw - 48.0) / 2.0;
-    for (i, words) in ["Play again", "Match list"].into_iter().enumerate() {
+    // F34: a team-up guest goes back to the lobby; its host plays again or picks another match for the team
+    let rows: &[&str] = if c.team && c.guest { &["Lobby"] } else { &["Play again", "Match list"] };
+    for (i, &words) in rows.iter().enumerate() {
         pill(d, [bx + 16.0 + (pw + 16.0) * i as f32, by + bh - 50.0, pw, 32.0], words, i == m.sel, i, hand_x);
     }
 }
@@ -1223,6 +1253,48 @@ mod tests {
         // match 0's computer player is Jun (row 2) in costume 1
         assert_eq!(clear_of((2, 1), &s, &[0, 1, 2, 3]), (2, 0));
         assert_eq!(clear_of((2, 3), &s, &[0, 1, 2, 3]), (2, 3));
+    }
+
+    /// F34: a team-up's list offers only doubles matches open on the host's save (a singles one is for playing alone);
+    /// a guest's save takes only a win on a match already open there, never a loss.
+    #[test]
+    fn challenge_screen_team_up() {
+        let mut m = menu();
+        let mut out = Vec::new();
+        m.challenge_open(&mut out);
+        m.challenge.team = true;
+        assert!(!m.challenge.playable(0) && !m.challenge.playable(2), "singles; doubles not open yet");
+        assert_eq!(locked_why(&m.challenge, &m.challenge.table[0].clone()), "Play it on your own");
+        m.challenge.at = 0;
+        out.clear();
+        m.team_challenge_pick(&mut out);
+        assert!(out == [Effect::Sound(1)] && m.challenge.setup.is_none());
+        let p = m.challenge.progress.as_mut().unwrap();
+        (p.states[0], p.states[1], p.states[2]) = (State::Cleared, State::Cleared, State::Seen);
+        assert!(m.challenge.playable(2));
+        // a guest whose save has match 2 shut: neither a win nor a loss counts there
+        m.challenge.guest = true;
+        let t = table();
+        let mut shut = Progress::new(&t);
+        for winner in [0, 1] {
+            m.challenge.progress = Some(shut.clone());
+            m.challenge.setup = Some(shut.setup(&t, 2, |_| 0));
+            m.challenge_record(Some((winner, vec![[4, 2]])), &mut out);
+            let r = m.challenge.done.clone().unwrap();
+            assert!(r.uncounted && r.outcome == Default::default(), "{winner}");
+            assert_eq!(m.challenge.prog().unwrap().losses[2], 0);
+        }
+        // open there: a win counts, a loss doesn't
+        let p = m.challenge.progress.as_mut().unwrap();
+        (p.states[0], p.states[1], p.states[2]) = (State::Cleared, State::Cleared, State::Seen);
+        let mut open = p.clone();
+        m.challenge.setup = Some(open.setup(&t, 2, |_| 0));
+        m.challenge_record(Some((1, vec![[2, 4]])), &mut out);
+        assert!(m.challenge.done.clone().unwrap().uncounted && m.challenge.prog().unwrap().losses[2] == 0);
+        m.challenge.setup = Some(open.setup(&t, 2, |_| 0));
+        m.challenge_record(Some((0, vec![[4, 2]])), &mut out);
+        let r = m.challenge.done.clone().unwrap();
+        assert!(!r.uncounted && r.won && r.outcome.first_win);
     }
 
     /// The disc's help lines: message 198 + a match's number; the matches that introduce a character say "Meet".

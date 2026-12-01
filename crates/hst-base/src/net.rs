@@ -357,6 +357,21 @@ pub struct Room {
     /// nobody else joins.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cup: String,
+    /// F34: the lobby teams up against the computer (the host's Team up): 0 not, [`TEAM_GAUNTLET`] or
+    /// [`TEAM_CHALLENGE`]. Its people play doubles on one side, sharing one run.
+    #[serde(default, skip_serializing_if = "team_off")]
+    pub team: u8,
+    /// F34: the team-up run as the host's menu has it (its own text; empty: none under way).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub run: String,
+}
+
+/// F34: a team-up lobby's two modes (`Room::team`).
+pub const TEAM_GAUNTLET: u8 = 1;
+pub const TEAM_CHALLENGE: u8 = 2;
+
+fn team_off(t: &u8) -> bool {
+    *t == 0
 }
 
 /// M197: the unfinished match a lobby can resume: the line-up it was saved with (seats, court, rules), how it stood,
@@ -600,6 +615,47 @@ impl Room {
             self.cup.clear();
         }
         self.ver += 1;
+        true
+    }
+
+    /// F34: the lobby to team-up mode `mode` (doubles, out of a tournament, no run yet) or out of it (`0`: back to
+    /// singles when everyone seated fits in two); false if nothing changed.
+    fn set_team(&mut self, mode: u8) -> bool {
+        if mode == self.team {
+            return false;
+        }
+        self.team = mode;
+        self.run.clear();
+        if mode != 0 {
+            self.tour = false;
+            self.cup.clear();
+        }
+        self.set_doubles(mode != 0);
+        self.ver += 1;
+        true
+    }
+
+    /// F34: out of team-up mode, as singles / doubles or Tournament take the lobby; false if it wasn't in it.
+    fn leave_team(&mut self) -> bool {
+        self.run.clear();
+        std::mem::take(&mut self.team) != 0
+    }
+
+    /// F34: the team-up run's text (empty: none); false if unchanged. Once a run is under way only its line-ups say
+    /// who's in a match, so nobody is left picking on the lobby's own select.
+    fn set_run(&mut self, text: String) -> bool {
+        if self.team == 0 {
+            return false;
+        }
+        // a run's text (sent again with each line-up) ends the lobby's own picks
+        let picks = !text.is_empty() && !self.picking.is_empty();
+        if picks {
+            self.picking.clear();
+        }
+        if text == self.run {
+            return picks;
+        }
+        self.run = text;
         true
     }
 
@@ -1282,6 +1338,10 @@ pub enum Cmd {
     /// F9: the host's line-up for the cup's next match: singles or doubles, and the seats (a machine with no seat
     /// watches the match).
     Lineup(bool, Vec<Option<Seat>>),
+    /// F34: the host's lobby teams up against the computer (`Room::team`'s mode; 0: not).
+    TeamUp(u8),
+    /// F34: the host's team-up run as text (empty: none), sent to every machine.
+    TeamRun(String),
 }
 
 /// What the network tells the app.
@@ -2317,7 +2377,7 @@ impl Hosted {
     /// B281's wait for the players still choosing about a mod.
     fn settle(&mut self, cx: &Ctx) {
         // F9: a cup's matches start on the host's word only
-        if self.starting.is_none() && self.count.is_none() && !self.go && self.auto && !self.room.tour && self.room.all_set() && self.room.resume_ready() {
+        if self.starting.is_none() && self.count.is_none() && !self.go && self.auto && !self.room.tour && self.room.team == 0 && self.room.all_set() && self.room.resume_ready() {
             self.auto = false;
             self.count_or_hold();
             broadcast(&self.joined, &Msg::Room(self.room.clone()));
@@ -2423,11 +2483,11 @@ impl Hosted {
             let worst = self.joined.iter().map(|(p, ..)| best_rtt(self.recent.get(p))).max().unwrap_or_default();
             self.room.delay = delay_at(worst, self.room.match_hz());
             // F9: a machine watching a cup's match gets everyone's pads only over the lockstep (the host relays them)
-            self.room.lockstep = std::env::var_os("HST_NET_LOCKSTEP").is_some() || (self.room.tour && !self.room.watchers().is_empty());
+            self.room.lockstep = std::env::var_os("HST_NET_LOCKSTEP").is_some() || ((self.room.tour || self.room.team != 0) && !self.room.watchers().is_empty());
             self.room.seed = (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos()) as u32) | 1;
             self.room.resume_seats();
             self.room.bots();
-            if self.room.tour {
+            if self.room.tour || self.room.team != 0 {
                 // F9: back from this match, each machine says so again before the next one
                 self.room.ready.clear();
             }
@@ -2784,7 +2844,7 @@ impl Hosted {
                 let changed = match c {
                     Cmd::Bot(i, p) => self.room.bot(i, p),
                     // F9: singles or doubles leaves a tournament
-                    Cmd::Doubles(d) => std::mem::take(&mut self.room.tour) | self.room.set_doubles(d),
+                    Cmd::Doubles(d) => std::mem::take(&mut self.room.tour) | self.room.leave_team() | self.room.set_doubles(d),
                     Cmd::Swap(a, b) => self.room.swap(a, b),
                     Cmd::Handicap(i, h) => self.room.set_handicap(i, h),
                     _ => false,
@@ -2796,9 +2856,11 @@ impl Hosted {
                     self.dirty = true;
                 }
             }
-            Some(c @ (Cmd::Tour(_) | Cmd::Cup(_) | Cmd::Lineup(..))) if self.starting.is_none() => {
+            Some(c @ (Cmd::Tour(_) | Cmd::Cup(_) | Cmd::Lineup(..) | Cmd::TeamUp(_) | Cmd::TeamRun(_))) if self.starting.is_none() => {
                 let changed = match c {
-                    Cmd::Tour(on) => self.room.set_tour(on),
+                    Cmd::Tour(on) => (on && self.room.leave_team()) | self.room.set_tour(on),
+                    Cmd::TeamUp(m) => self.room.set_team(m),
+                    Cmd::TeamRun(text) => self.room.set_run(text),
                     Cmd::Cup(text) => self.room.set_cup(text),
                     Cmd::Lineup(doubles, seats) => self.room.lineup(doubles, seats),
                     _ => false,
@@ -4480,6 +4542,32 @@ mod tests {
         r.picking.insert("g".into());
         assert!(r.set_cup("a result".into()));
         assert_eq!(r.picking, ["g".to_string()].into(), "mid-cup: the line-up's pickers stay");
+    }
+
+    /// F34: a team-up lobby: doubles, out of a tournament; its run's text clears the lobby's own picks, and singles /
+    /// doubles or Tournament take it out of team-up mode (its run gone).
+    #[test]
+    fn team_up_lobby_and_run() {
+        let mut r = room(false);
+        assert!(r.take("host", &[Pick::disc(0, 0)]) && r.take("g", &[Pick::disc(1, 0)]));
+        assert!(!r.set_run("early".into()), "no run outside team-up mode");
+        r.tour = true;
+        r.cup = "drawn".into();
+        let v = r.ver;
+        assert!(r.set_team(TEAM_GAUNTLET) && !r.set_team(TEAM_GAUNTLET));
+        assert_eq!((r.team, r.tour, r.cup.as_str(), r.doubles, r.seats.len(), r.ver > v), (TEAM_GAUNTLET, false, "", true, 4, true));
+        r.picking.insert("g".into());
+        assert!(r.set_run("run".into()) && !r.set_run("run".into()));
+        assert!(r.picking.is_empty());
+        assert!(r.set_team(TEAM_CHALLENGE));
+        assert_eq!((r.team, r.run.as_str(), r.doubles), (TEAM_CHALLENGE, "", true), "the other mode starts with no run");
+        assert!(r.set_run("run".into()) && r.leave_team());
+        assert_eq!((r.team, r.run.as_str()), (0, ""));
+        assert!(!r.leave_team());
+        assert!(r.set_team(TEAM_GAUNTLET) && r.set_team(0));
+        assert_eq!((r.team, r.doubles, r.seats.len()), (0, false, 2), "off: back to singles when the seats fit");
+        let text = serde_json::to_string(&r).unwrap();
+        assert!(!text.contains("\"team\"") && !text.contains("\"run\""), "off and empty: not on the wire");
     }
 
     /// F9: a Tournament lobby: four seats (doubles-shaped) for the entrants, back to singles when they fit; a match's

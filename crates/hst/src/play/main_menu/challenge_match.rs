@@ -46,7 +46,7 @@ impl Menu {
 }
 
 /// A computer player's character and costume.
-fn cpu_pick(c: &Cpu, human_side: &[Pick]) -> Pick {
+pub(super) fn cpu_pick(c: &Cpu, human_side: &[Pick]) -> Pick {
     let ch = c.character as usize;
     let costume = c.costume.map(usize::from).unwrap_or_else(|| (0..COSTUMES).find(|&k| !human_side.contains(&(ch, k))).unwrap_or(0));
     (ch, costume)

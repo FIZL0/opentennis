@@ -284,8 +284,9 @@ fn resume(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) ->
     }
 }
 
-/// F9: the mode pill of a Tournament lobby, drawn over Singles / Doubles: gold, its □ glyph and the word.
-fn tour_pill(d: &mut Draw, g: &frame::Geo, glyph: Option<super::super::legend::Style>, sel: bool) {
+/// F9: the mode pill of a Tournament lobby (F34: or a team-up one), drawn over Singles / Doubles: gold, its □ glyph and
+/// the word.
+fn tour_pill(d: &mut Draw, g: &frame::Geo, glyph: Option<super::super::legend::Style>, sel: bool, word: &str) {
     let [mx, my, mw, mh] = g.mode;
     frame::ringed(d, g.mode, mh / 2.0, g.x(2.0), WHITE, Some(frame::GOLD));
     if sel {
@@ -302,7 +303,7 @@ fn tour_pill(d: &mut Draw, g: &frame::Geo, glyph: Option<super::super::legend::S
     };
     let ws = g.y(20.0);
     let w = mx + mw - g.x(16.0) - lx;
-    d.label("Tournament", lx + w / 2.0, my + (mh - ws) / 2.0, ws, w, frame::NAVY);
+    d.label(word, lx + w / 2.0, my + (mh - ws) / 2.0, ws, w, frame::NAVY);
 }
 
 /// The top bar's buttons right of the title: Copy link (dim until there's a link), the host's Public / Private (a
@@ -320,8 +321,8 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
     };
     // B795: a singles lobby has no team to swap to: its guests see Singles there, as the host does
     frame::bar(d, g, "", r.doubles, guest && r.doubles, glyph, guest || !lobby, on(Item::Mode));
-    if m.cup_lobby() && !(guest && m.lobby_team().is_some()) {
-        tour_pill(d, g, glyph, on(Item::Mode));
+    if let Some(word) = m.mode_word().filter(|_| (m.cup_lobby() || r.team != 0) && !(guest && m.lobby_team().is_some())) {
+        tour_pill(d, g, glyph, on(Item::Mode), word);
     }
     if lobby && !guest {
         hit(d, Item::Mode, g.mode, OK);
