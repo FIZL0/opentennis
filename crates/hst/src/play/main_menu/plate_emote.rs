@@ -86,6 +86,8 @@ fn input(
     // a picker over the cards (the court's or umpire's: its L1 / R1 page), the lobby's question: no flicks
     let covered = menu.picking.is_some() || menu.lobby_asking();
     let select = menu.screen == Screen::Chars;
+    // B797: online, a controller emotes only in the window in front, as it steps the menus (`pad_heard`)
+    let pads_heard = super::pad_heard(true, menu.online(), super::WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed));
     for (e, mut g, name) in pads.iter_mut().filter(|_| !covered) {
         let touch = name.is_some_and(|n| emote::is_touch(n));
         // B463: on the select only the stick's left / right (up / down are the preview's win / loss), no touch L1 / R1
@@ -106,7 +108,7 @@ fn input(
                 }
             }
         }
-        if let Some(d) = d.filter(|d| Some(*d) != was) {
+        if let Some(d) = d.filter(|d| pads_heard && Some(*d) != was) {
             flicks.push((Dev::Pad(e), d));
         }
     }
