@@ -108,12 +108,12 @@ pub(super) fn menu(online: bool, sel: usize) -> Vec<Quad> {
     let opts = pills(online);
     let quad = |tex, src, dst, rgb, alpha| Quad { tex, src, dst, rgb, alpha };
     for (i, rgb) in [INK, WHITE, PANEL].into_iter().enumerate() {
-        out.extend(super::super::menu_art::box_quads(i, [0.0, 0.0, BOX_W, box_h(opts.len())], 16.0).into_iter().map(|(src, dst)| quad(Tex::Pill, src, dst, rgb, 128.0)));
+        out.extend(super::super::pill::box_pieces(i, [0.0, 0.0, BOX_W, box_h(opts.len())], 16.0).into_iter().map(|(src, dst)| quad(Tex::Pill, src, dst, rgb, 128.0)));
     }
     for (k, r) in rects(online).into_iter().enumerate() {
         let fill = if k == sel { CHOSEN } else { UNCHOSEN };
         for (i, rgb) in [INK, WHITE, fill].into_iter().enumerate() {
-            out.extend(super::super::menu_art::pill_quads(i, r).iter().map(|&(src, dst)| quad(Tex::Pill, src, dst, rgb, 128.0)));
+            out.extend(super::super::pill::pill_pieces(i, r).iter().map(|&(src, dst)| quad(Tex::Pill, src, dst, rgb, 128.0)));
         }
     }
     for (k, (&n, r)) in opts.iter().zip(rects(online)).enumerate() {

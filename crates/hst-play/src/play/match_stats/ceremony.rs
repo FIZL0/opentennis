@@ -155,7 +155,7 @@ pub(super) fn quads(plan: &Plan, doubles: bool) -> Vec<Quad> {
     if doubles {
         let tint = if plan.shown == 0 { [127.0, 77.0, 77.0] } else { [67.0, 101.0, 127.0] };
         for (i, rgb) in [[15.0; 3], WHITE, tint].into_iter().enumerate() {
-            for (src, dst) in crate::play::menu_art::pill_quads(i, [240.0, 335.0, 160.0, 32.0]) {
+            for (src, dst) in crate::play::pill::pill_pieces(i, [240.0, 335.0, 160.0, 32.0]) {
                 out.push(Quad { tex: Tex::Pill, src, dst, rgb, alpha: 128.0 });
             }
         }

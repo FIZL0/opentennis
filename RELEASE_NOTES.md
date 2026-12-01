@@ -39,3 +39,4 @@
 - Challenge mode: each computer opponent plays with the strength and style its match sets, and doubles pairs line up for the first point the way the match sets them.
 - The Play menu's Tournament row now just says "Tournament" (it used to show the saved cup's next match and get cut off). A tournament in progress shows on the Continue screen as its own card after your saved matches, with its next round, next match and how many players are still in; you can resume it or delete it there.
 - Main menu: the tile you're on gently pulses again, and the court behind the menu slowly fades to a different court every half minute (court mods included).
+- Menu buttons and panels no longer show a thin vertical line through them at some window sizes (seen on the Gauntlet's Try again button); buttons on the pause menu, end screen and team banners can't split either.

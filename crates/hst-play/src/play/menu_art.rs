@@ -800,7 +800,7 @@ pub fn pill_layers(images: &mut Assets<Image>) -> Handle<Image> {
 }
 
 /// Where [`pill_layers`]' boxes start on the sheet (disc px).
-const BOX_Y: f32 = 120.0;
+pub(crate) const BOX_Y: f32 = 120.0;
 
 /// B141a: our icons on [`pill_layers`]' sheet below the boxes (disc px): the confirm screen's meter balls, lit and
 /// not, and its bounce and speed meters' icons.
@@ -1000,31 +1000,6 @@ pub(crate) fn rounded(l: f32, t: f32, rr: f32, b: f32, r: f32) -> tiny_skia::Pat
     pb.cubic_to(l, t + r - c, l + r - c, t, l + r, t);
     pb.close();
     pb.finish().expect("rounded box")
-}
-
-/// [`pill_layers`]' slices on the sheet (disc px): layer `i`'s left end, middle and right end, 38 tall.
-pub(crate) fn pill_slices(i: usize) -> [[f32; 4]; 3] {
-    let y = 40.0 * i as f32 + 1.0;
-    [[1.0, y, 19.0, 38.0], [20.0, y, 24.0, 38.0], [44.0, y, 19.0, 38.0]]
-}
-
-/// Pill layer `i` over `[x, y, w, h]`: (source, destination) for its left end, middle and right end, the ends `h / 2`
-/// wide so they stay round at any height.
-pub fn pill_quads(i: usize, [x, y, w, h]: [f32; 4]) -> [([f32; 4], [f32; 4]); 3] {
-    let [l, m, r] = pill_slices(i);
-    let e = (h / 2.0).min(w / 2.0);
-    [(l, [x, y, e, h]), (m, [x + e, y, w - 2.0 * e, h]), (r, [x + w - e, y, e, h])]
-}
-
-/// Box layer `i` over `[x, y, w, h]` with `c`-px corners: (source, destination) for each of its nine slices.
-pub fn box_quads(i: usize, [x, y, w, h]: [f32; 4], c: f32) -> [([f32; 4], [f32; 4]); 9] {
-    let (u, v, s) = (1.0, BOX_Y + 64.0 * i as f32 + 1.0, 16.0);
-    let cols = [(u, s, x, c), (u + s, 62.0 - 2.0 * s, x + c, w - 2.0 * c), (u + 62.0 - s, s, x + w - c, c)];
-    let rows = [(v, s, y, c), (v + s, 62.0 - 2.0 * s, y + c, h - 2.0 * c), (v + 62.0 - s, s, y + h - c, c)];
-    std::array::from_fn(|k| {
-        let ((su, sw, dx, dw), (sv, sh, dy, dh)) = (cols[k % 3], rows[k / 3]);
-        ([su, sv, sw, sh], [dx, dy, dw, dh])
-    })
 }
 
 /// A label's colours, from its disc pixels: the bright fill per row, the dark outline and its width.
@@ -1385,18 +1360,6 @@ mod tests {
         assert_eq!((at(0, 5 * k), at(5 * k, 0), at(0, 0)), (dark, dark, dark));
         assert_eq!((at(8 * k, 5 * k), at(5 * k, 8 * k), at(8 * k, 0)), (faint, faint, dark));
         assert_eq!((at(9 * k, 3 * k), at(3 * k, 3 * k)), (paper, paper));
-    }
-
-    /// Our pill and box slices tile their box exactly, the pill's ends round (h / 2 wide), the box's corners `c`.
-    #[test]
-    fn pill_and_box_tile() {
-        let q = pill_quads(2, [10.0, 20.0, 100.0, 30.0]);
-        assert_eq!(q.map(|(_, d)| d), [[10.0, 20.0, 15.0, 30.0], [25.0, 20.0, 70.0, 30.0], [95.0, 20.0, 15.0, 30.0]]);
-        let b = box_quads(1, [0.0, 0.0, 200.0, 100.0], 12.0);
-        let area: f32 = b.iter().map(|(_, d)| d[2] * d[3]).sum();
-        assert_eq!(area, 200.0 * 100.0);
-        assert_eq!(b[8].1, [188.0, 88.0, 12.0, 12.0]);
-        assert!(b.iter().all(|(s, _)| s[1] >= BOX_Y + 64.0 && s[1] + s[3] <= BOX_Y + 128.0));
     }
 
     /// A white word with a black ring on a transparent sheet comes back white-on-black, in its box, `K`× bigger.

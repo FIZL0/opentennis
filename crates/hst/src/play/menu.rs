@@ -567,7 +567,7 @@ fn dialog(v: &View) -> (Vec<Quad>, f32, Vec<[f32; 4]>) {
     let h = end + if v.ask.is_some() { NOTE_GAP + NOTE_H } else { 0.0 } + BOTTOM;
     let quad = |tex, src, dst, rgb, alpha| Quad { tex, src, dst, rgb, alpha };
     for (i, rgb) in [INK, WHITE, PANEL].into_iter().enumerate() {
-        out.extend(super::menu_art::box_quads(i, [0.0, 0.0, BOX_W, h], 16.0).into_iter().map(|(src, dst)| quad(PILL, src, dst, rgb, 128.0)));
+        out.extend(super::pill::box_pieces(i, [0.0, 0.0, BOX_W, h], 16.0).into_iter().map(|(src, dst)| quad(PILL, src, dst, rgb, 128.0)));
     }
     if v.ask.is_some() {
         // the title as the main menu's popups': 22 px high
@@ -577,7 +577,7 @@ fn dialog(v: &View) -> (Vec<Quad>, f32, Vec<[f32; 4]>) {
     for (k, &r) in pills.iter().enumerate() {
         let fill = if k == sel { CHOSEN } else { UNCHOSEN };
         for (i, rgb) in [INK, WHITE, fill].into_iter().enumerate() {
-            out.extend(super::menu_art::pill_quads(i, r).iter().map(|&(src, dst)| quad(PILL, src, dst, rgb, 128.0)));
+            out.extend(super::pill::pill_pieces(i, r).iter().map(|&(src, dst)| quad(PILL, src, dst, rgb, 128.0)));
         }
     }
     for (k, (&row, r)) in rows.iter().zip(&pills).enumerate() {

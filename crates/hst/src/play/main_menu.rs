@@ -1402,28 +1402,37 @@ impl Draw<'_> {
         self.pill3(x, y, w, [[30.0; 3], WHITE, rgb]);
     }
 
-    /// A pill (our own, `menu_art::pill_layers`, three-sliced) with its rim, ring and fill each in its own colour.
+    /// A pill (our own pill's look) with its rim, ring and fill each in its own colour.
     fn pill3(&mut self, x: f32, y: f32, w: f32, cols: [[f32; 3]; 3]) {
         self.pill_at([x, y, w, 38.0], cols, 128.0);
     }
 
-    /// [`Self::pill3`] over any box (B141), at `alpha`.
+    /// [`Self::pill3`] over any box (B141), at `alpha`. B798: each layer one whole stadium (`pill::pill_layers`), so
+    /// no seam can show at any size; every menu pill goes through here.
     fn pill_at(&mut self, dst: [f32; 4], cols: [[f32; 3]; 3], alpha: f32) {
-        for (i, rgb) in cols.into_iter().enumerate() {
-            for (src, dst) in super::menu_art::pill_quads(i, dst) {
-                self.q(Tex::Pill, src, dst, rgb, alpha);
-            }
+        for (rect, rgb) in super::pill::pill_layers(dst).into_iter().zip(cols) {
+            self.q(Tex::Solid, [0.0; 4], rect, rgb, alpha);
+            // past half the height: the renderer clamps a corner to half the box's shorter side, a true half circle
+            self.out.last_mut().unwrap().round = [rect[3]; 4];
         }
     }
 
-    /// Our rounded box (B141, `menu_art::pill_layers`' boxes, nine-sliced, `c`-px corners): rim, ring and fill each
-    /// its own colour, or left out (`None`: a see-through fill, no ring).
+    /// B798: a round disc filling `[x, y, w, h]` (a face's frame), one whole quad.
+    fn disc(&mut self, dst: [f32; 4], rgb: [f32; 3]) {
+        self.q(Tex::Solid, [0.0; 4], dst, rgb, 128.0);
+        self.out.last_mut().unwrap().round = [dst[2].max(dst[3]); 4];
+    }
+
+    /// Our rounded box (B141, our pill sheet's boxes' look, `c`-px corners): rim, ring and fill each its own colour,
+    /// or left out (`None`: a see-through fill, no ring). B798: each layer one whole rounded quad (`pill::box_layers`),
+    /// the rim and ring as outlines, so no seam can show.
     fn box3(&mut self, dst: [f32; 4], c: f32, cols: [Option<[f32; 3]>; 3], alpha: f32) {
-        for (i, rgb) in cols.into_iter().enumerate() {
+        for (band, rgb) in super::pill::box_layers(dst, c).into_iter().zip(cols) {
             let Some(rgb) = rgb else { continue };
-            for (src, dst) in super::menu_art::box_quads(i, dst, c) {
-                self.q(Tex::Pill, src, dst, rgb, alpha);
-            }
+            self.q(Tex::Solid, [0.0; 4], band.rect, rgb, alpha);
+            let q = self.out.last_mut().unwrap();
+            q.round = [band.radius; 4];
+            q.rim = band.width.unwrap_or(0.0);
         }
     }
 
@@ -1763,9 +1772,7 @@ fn shirt(d: &mut Draw, [x, y, w, h]: [f32; 4], rgb: [f32; 3], bg: [f32; 3]) {
         }
     }
     for (r, rgb) in [(w * 0.14 + 1.5, INK), (w * 0.14, bg)] {
-        for (src, dst) in super::menu_art::pill_quads(0, [x + w / 2.0 - r, y + h * 0.1 - r, 2.0 * r, 2.0 * r]) {
-            d.q(Tex::Pill, src, dst, rgb, 128.0);
-        }
+        d.disc([x + w / 2.0 - r, y + h * 0.1 - r, 2.0 * r, 2.0 * r], rgb);
     }
 }
 
@@ -1781,9 +1788,7 @@ fn face_frame(d: &mut Draw, (tex, src): (Tex, [f32; 4]), x: f32, y: f32, size: f
     let layers: &[(f32, [f32; 3])] = if size < 40.0 { &[(0.0, INK), (1.5, FACE_FILL)] } else { &[(0.0, INK), (1.5, ring), (3.0, FACE_FILL)] };
     for &(inset, rgb) in layers {
         let r = size / 2.0 - inset;
-        for (src, dst) in super::menu_art::pill_quads(0, [x - r, y - r, 2.0 * r, 2.0 * r]) {
-            d.q(Tex::Pill, src, dst, rgb, 128.0);
-        }
+        d.disc([x - r, y - r, 2.0 * r, 2.0 * r], rgb);
     }
     let f = size / 2.0 - 3.5;
     if src == RANDOM_TILE {
@@ -1837,9 +1842,7 @@ fn confirm(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]
 fn random_face(d: &mut Draw, src: [f32; 4], [x, y]: [f32; 2], size: f32) {
     for (inset, rgb) in [(0.0, [36.0, 35.0, 34.0]), (0.7, WHITE)] {
         let r = size / 2.0 - inset;
-        for (src, dst) in super::menu_art::pill_quads(0, [x - r, y - r, 2.0 * r, 2.0 * r]) {
-            d.q(Tex::Pill, src, dst, rgb, 128.0);
-        }
+        d.disc([x - r, y - r, 2.0 * r, 2.0 * r], rgb);
     }
     let r = size / 2.0 - 2.2;
     d.q(C02, src, [x - r, y - r, 2.0 * r, 2.0 * r], WHITE, 128.0);

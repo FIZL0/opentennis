@@ -1664,3 +1664,25 @@ fn com_ranks_and_hands() {
     let hands = hands(&csv("tparam.csv"));
     assert_eq!((0..14).filter(|&c| hands[c] < 0.0).collect::<Vec<_>>(), [6, 11]);
 }
+
+/// B798: the menus' pills, boxes and face discs are whole rounded quads, one per layer (nothing to split into a
+/// seam), at the shared shapes' boxes (`pill::pill_layers`, `pill::box_layers`), rounded at least half their height.
+#[test]
+fn menu_pills_are_whole_quads() {
+    let t = Text { msg: Vec::new(), glyphs: default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+    let mut d = Draw { out: Vec::new(), text: &t, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+    let rect = [101.3, 77.7, 183.9, 31.4];
+    d.pill_at(rect, [[30.0; 3], WHITE, [10.0; 3]], 90.0);
+    assert_eq!(d.out.len(), 3);
+    for (q, r) in d.out.iter().zip(super::super::pill::pill_layers(rect)) {
+        assert_eq!((q.tex, q.dst, q.alpha, q.rim), (Tex::Solid, r, 90.0, 0.0));
+        assert!(q.round.iter().all(|&c| c >= r[3] / 2.0));
+    }
+    d.out.clear();
+    d.box3(rect, 12.0, [Some([30.0; 3]), None, Some([10.0; 3])], 128.0);
+    let bands = super::super::pill::box_layers(rect, 12.0);
+    assert_eq!(d.out.iter().map(|q| (q.tex, q.dst, q.round[0], q.rim)).collect::<Vec<_>>(), [(Tex::Solid, bands[0].rect, bands[0].radius, bands[0].width.unwrap()), (Tex::Solid, bands[2].rect, bands[2].radius, 0.0)]);
+    d.out.clear();
+    d.disc([10.0, 10.0, 20.0, 20.0], WHITE);
+    assert!(d.out.len() == 1 && d.out[0].tex == Tex::Solid && d.out[0].round[0] >= 10.0);
+}
