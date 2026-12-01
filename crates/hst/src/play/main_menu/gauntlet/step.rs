@@ -482,7 +482,7 @@ pub(in crate::play::main_menu) fn sample(m: &mut Menu, screen: &str) {
     let screen = &*screen.replace("-rules-box", "").replace("-rules", "");
     if rules {
         let offbeat = crate::play::offbeat::Offbeat { irregular: true, turbo: true, ..default() };
-        m.gauntlet.rules = RunRules { sets: 1, handicap: [1, 0], offbeat, first_serve: 0 };
+        m.gauntlet.rules = RunRules { sets: 1, handicap: [1, 0], offbeat, first_serve: 0, mods: true };
     }
     sample_page(m, screen);
     if rules && m.gauntlet.page == Page::Setup && m.contest.is_none() {

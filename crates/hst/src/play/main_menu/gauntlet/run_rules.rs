@@ -21,6 +21,9 @@ pub(in crate::play::main_menu) struct RunRules {
     /// First serve: 0 Random, else that player (1P..4P in the match's order: you, [partner,] the computer players).
     #[serde(default)]
     pub first_serve: u8,
+    /// F29: mod characters meet you on the ladder too, at the rungs their AI skill fits (off: disc characters only).
+    #[serde(default)]
+    pub mods: bool,
 }
 
 impl RunRules {
@@ -76,6 +79,7 @@ impl Menu {
             SetupRow::Games => g.games = turn(g.games.min(GAMES.len() - 1), GAMES.len()),
             SetupRow::YourHandicap => g.rules.handicap[0] = turn(g.rules.handicap[0].min(2) as usize, 3) as u8,
             SetupRow::ComHandicap => g.rules.handicap[1] = turn(g.rules.handicap[1].min(2) as usize, 3) as u8,
+            SetupRow::Mods => g.rules.mods = !g.rules.mods,
             _ => {}
         }
     }

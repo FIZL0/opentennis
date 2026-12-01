@@ -403,13 +403,15 @@ pub(super) enum SetupRow {
     YourHandicap,
     ComHandicap,
     Rules,
+    /// F29: the strip's Mod opponents cell (only with mod characters installed): mod characters on the ladder or not.
+    Mods,
     Go,
 }
 
 impl SetupRow {
     /// F28: a cell of the Setup page's strip (a local run's Games is one; a team-up run's is a row).
     pub(super) fn in_strip(self) -> bool {
-        matches!(self, SetupRow::Sets | SetupRow::Games | SetupRow::YourHandicap | SetupRow::ComHandicap | SetupRow::Rules)
+        matches!(self, SetupRow::Sets | SetupRow::Games | SetupRow::YourHandicap | SetupRow::ComHandicap | SetupRow::Rules | SetupRow::Mods)
     }
 }
 
@@ -494,9 +496,9 @@ impl Menu {
             team_rungs()
         } else if self.gauntlet.doubles {
             // F37: a local doubles run climbs the doubles ranks, mod characters on it as in singles
-            ladder_with(&RANKS.lock().unwrap_or_else(|e| e.into_inner()), &self.gauntlet_mods(), true)
+            ladder_with(&RANKS.lock().unwrap_or_else(|e| e.into_inner()), &self.gauntlet_mod_foes(), true)
         } else {
-            rungs_with(&self.gauntlet_mods())
+            rungs_with(&self.gauntlet_mod_foes())
         }
     }
 
@@ -505,7 +507,7 @@ impl Menu {
         if !self.gauntlet.team {
             // F28: Format, Start rank, the strip (Sets, Games, the handicaps, Offbeat Rules), Start
             let head = [(SetupRow::Format, FORMAT), (SetupRow::Start, SETUP_ROWS[0])];
-            return head.into_iter().chain(STRIP).chain([(SetupRow::Go, SETUP_ROWS[2])]).collect();
+            return head.into_iter().chain(STRIP).chain(self.gauntlet_mods_cell()).chain([(SetupRow::Go, SETUP_ROWS[2])]).collect();
         }
         let rows = [(SetupRow::Start, SETUP_ROWS[0]), (SetupRow::Games, SETUP_ROWS[1]), (SetupRow::Go, SETUP_ROWS[2])];
         (!self.gauntlet.team).then_some((SetupRow::Format, FORMAT)).into_iter().chain(rows).collect()
@@ -599,6 +601,7 @@ impl Menu {
 }
 
 mod draw;
+mod mod_foes;
 mod partner;
 mod run_rules;
 mod step;
@@ -608,6 +611,8 @@ mod tests;
 mod tests_doubles;
 #[cfg(test)]
 mod tests_mods;
+#[cfg(test)]
+mod tests_mod_foes;
 #[cfg(test)]
 mod tests_rules;
 

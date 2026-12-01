@@ -187,6 +187,7 @@ fn caption(m: &Menu, row: SetupRow) -> &'static str {
         SetupRow::YourHandicap if m.gauntlet.doubles => "YOUR TEAM HANDICAP",
         SetupRow::YourHandicap => "YOUR HANDICAP",
         SetupRow::ComHandicap => "COM HANDICAP",
+        SetupRow::Mods => "MOD OPPONENTS",
         _ => "OFFBEAT RULES",
     }
 }
@@ -199,7 +200,9 @@ fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], [x, top, w, 
     let mut g = m.confirm_geo();
     g.k = 1.2;
     let (ch, gap) = (g.y(64.0), 6.0);
-    let cols = if w / cells.len() as f32 >= 124.0 { cells.len() } else { cells.len().div_ceil(2) };
+    // F29: six cells (Mod opponents too) want more room each, or "No handicap" is cut short
+    let need = if cells.len() > 5 { 150.0 } else { 124.0 };
+    let cols = if w / cells.len() as f32 >= need { cells.len() } else { cells.len().div_ceil(2) };
     let lines = cells.len().div_ceil(cols);
     let sy = top + (room - (ch + gap) * lines as f32 + gap).max(0.0);
     g.panels = (0..lines).map(|k| [x, sy + (ch + gap) * k as f32, w, ch]).collect();
@@ -220,6 +223,7 @@ fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], [x, top, w, 
                 SetupRow::Games => GAMES[m.gauntlet.games.min(GAMES.len() - 1)].to_string(),
                 SetupRow::YourHandicap => super::super::handicap::label(gr.handicap[0]).to_string(),
                 SetupRow::ComHandicap => super::super::handicap::label(gr.handicap[1]).to_string(),
+                SetupRow::Mods => if gr.mods { "On" } else { "Off" }.to_string(),
                 _ => gr.rules_list(n),
             };
             let arrows = row != SetupRow::Rules;

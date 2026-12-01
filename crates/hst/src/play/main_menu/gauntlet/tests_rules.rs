@@ -51,7 +51,11 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     m.step(Dev::Keys, press(|p| p.ok = true));
     m.step(Dev::Keys, press(|p| p.right = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Rules);
-    m.step(Dev::Keys, press(|p| p.right = true)); // the strip's end: stays
+    // F29: → Mod opponents (a mod character installed), the strip's end: stays; ← back
+    m.step(Dev::Keys, press(|p| p.right = true));
+    m.step(Dev::Keys, press(|p| p.right = true));
+    assert_eq!(m.gauntlet_setup_row(), SetupRow::Mods);
+    m.step(Dev::Keys, press(|p| p.left = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Rules);
     m.step(Dev::Keys, press(|p| p.ok = true));
     assert_eq!(m.rules, Some(0));
@@ -63,7 +67,7 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     m.step(Dev::Keys, press(|p| p.ok = true));
     m.step(Dev::Keys, press(|p| p.back = true));
     assert_eq!((m.rules, m.screen), (None, Screen::Gauntlet), "○ closes the box, the page stays");
-    let want = RunRules { sets: 1, handicap: [1, 2], offbeat: Offbeat { irregular: true, ..default() }, first_serve: 2 };
+    let want = RunRules { sets: 1, handicap: [1, 2], offbeat: Offbeat { irregular: true, ..default() }, first_serve: 2, mods: true };
     assert_eq!(m.gauntlet.rules, want);
     assert_eq!((m.offbeat, m.first_serve), (Offbeat::default(), 0), "Play's own rules untouched");
     assert_eq!(m.gauntlet_strip_rows()[2..], [("SETS", "3".to_string()), ("GAMES", "4".into()), ("HANDICAP", "You 1 weight, COM 2 weights".into()), ("OFFBEAT RULES", "2P serves, Bounce".into())]);
