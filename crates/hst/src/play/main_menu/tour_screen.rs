@@ -61,9 +61,10 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
         n => format!(" · {n} byes"),
     });
     let room = h - 34.0 - 22.0;
-    let hs: Vec<f32> = lines.iter().map(|l| if matches!(l, Line::Name(_) | Line::Add) { 28.0 } else if *l == Line::Draw { 44.0 } else { 32.0 }).collect();
+    let hs: Vec<f32> = lines.iter().map(|l| if matches!(l, Line::Name(_) | Line::Add | Line::Saved(_)) { 28.0 } else if *l == Line::Draw { 44.0 } else { 32.0 }).collect();
     let tops = home::scrolled(d, &hs, m.sel, y + 34.0, room, lx + lw + 6.0);
     let typing = m.tour.typing.as_ref();
+    let saved = m.tour_saved();
     for (i, (l, at)) in lines.iter().zip(&tops).enumerate() {
         let Some(ry) = *at else { continue };
         let on = i == m.sel && m.tour.typing.as_ref().is_none_or(|t| !t.2);
@@ -86,6 +87,12 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
                 d.box3(rect, 8.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(if on { ON } else { [40.0, 40.0, 48.0] })], 110.0);
                 let s = editing.map_or("+ Add name".to_string(), |t| format!("{}_", t.1));
                 fit_text(d, &s, lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE });
+            }
+            Line::Saved(j) => {
+                // a saved name, ready to pick
+                let name = saved.get(j).map_or("", String::as_str);
+                d.box3(rect, 8.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(if on { ON } else { [40.0, 40.0, 48.0] })], 110.0);
+                fit_text(d, &format!("+ {name}"), lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE });
             }
             Line::Draw => {
                 let ready = e.ready();
@@ -122,7 +129,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
         }
         d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
         d.text(&format!("{}-player cup", e.size), px + 16.0, y + 48.0, 24.0, INK);
-        let words = "Type a name, Enter, then the next. The lines past the last name are computer players. Everyone gets a random character at the draw and keeps it for the cup; the matches then play one after another.";
+        let words = "Pick a saved name, or type a new one, Enter, then the next. The lines past the last name are computer players. Everyone gets a random character at the draw and keeps it for the cup; the matches then play one after another.";
         para(d, words, px + 16.0, y + 84.0, pw - 32.0, 13.0, 9, MUTED);
     }
 }
