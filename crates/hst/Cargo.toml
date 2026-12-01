@@ -55,6 +55,8 @@ web-sys = { version = "0.3", features = ["Location", "Storage", "Window"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # the window icon (`main.rs` window_icon), on bevy's own winit
 winit = { version = "0.30", default-features = false }
+# F22: the Clubhouse main menu's sky follows the local hour (`play/main_menu/clubhouse.rs`; already in the lock)
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # the crypto reqwest uses for the self-updater's downloads (`update.rs` get): iroh's own ring
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

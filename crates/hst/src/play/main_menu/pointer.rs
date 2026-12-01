@@ -596,11 +596,18 @@ pub(super) mod tests {
         m.point(Dev::Keys, a, true)
     }
 
+    /// The middle of row `i`'s hit area (the main screen's tile or pill for it).
+    fn row_centre(m: &Menu, i: usize) -> (f32, f32) {
+        let h = hits(m).0.into_iter().find(|h| matches!(h.act, Act::Row(r, _) if r == i)).unwrap_or_else(|| panic!("no row {i} on {:?}", m.screen));
+        (h.rect[0] + h.rect[2] / 2.0, h.rect[1] + h.rect[3] / 2.0)
+    }
+
     /// The task's test: main menu → character select → the match starting, by taps alone.
     #[test]
     fn taps_from_main_menu_to_match() {
         let mut m = Menu::default();
-        tap(&mut m, 150.0, 69.0); // Local (B297: the left list): its mode list (F8)
+        let (x, y) = row_centre(&m, m.main_at(super::super::home::Row::Local));
+        tap(&mut m, x, y); // Local: its mode list (F8)
         assert_eq!(m.screen, Screen::Mode);
         tap(&mut m, 320.0, 150.0); // Singles
         assert_eq!(m.screen, Screen::Chars);
@@ -648,8 +655,9 @@ pub(super) mod tests {
     #[test]
     fn hover_then_click_and_arrows() {
         let mut m = Menu::default();
-        // B297: the list's Settings pill (Local, Challenge (F13), Gauntlet (F7), Online, Mods, Settings from y 50, 46 apart, x 64..264 at 4:3)
-        let a = act_at(&m, 150.0, 50.0 + 46.0 * 5.0 + 19.0).unwrap();
+        // the Settings tile (F22: the Clubhouse's; B297: the list's pill)
+        let (x, y) = row_centre(&m, m.main_at(super::super::home::Row::Settings));
+        let a = act_at(&m, x, y).unwrap();
         assert_eq!(m.point(Dev::Keys, a, false), [Effect::Sound(0)]);
         assert_eq!((m.screen, m.sel), (Screen::Main, 5));
         m.point(Dev::Keys, a, true);

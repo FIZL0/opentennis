@@ -436,11 +436,24 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     // the top bar: the title (Back for the pointer, after the "<" `drawn` puts over it), the players and the mode
     let size = 30.0 * PY;
     // M121: online, the select is the lobby
-    let title = if m.online() { "Online lobby" } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
+    let contest = m.contest_title();
+    let title = if let Some(t) = &contest { t.as_str() } else if m.online() { "Online lobby" } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
     d.outlined(|d| d.text(title, l + 32.0, t + 16.0 * PY, size, WHITE));
     d.hit([l, t, d.width(title, size) + 40.0, TOP_BAR * PY], pointer::press(|k| k.back = true));
     if m.online() {
         return online_chars(d, m, text, bind, pads);
+    }
+    if contest.is_some() {
+        // F22: no mode pill (the match sets it), the match's conditions in the strip
+        let c = player_columns(d, m, text, bind, pads);
+        let g = m.confirm_geo();
+        super::contest::strip(d, &g, &m.contest_cells(text));
+        let n = m.players();
+        let ready = (0..n).filter(|&p| m.players[p].ready).count();
+        let note = if ready == n { "Everyone ready".to_string() } else { format!("{ready} of {n} ready") };
+        super::frame::start(d, &g, "Play match", &note, ready == n, false);
+        names(d, m, &c);
+        return;
     }
     let (mode, fill) = if m.doubles { ("Doubles", 0x2f7d4f) } else { ("Singles", 0x2f5f9d) };
     let ms = 16.0 * PY;
@@ -533,7 +546,8 @@ fn names(d: &mut Draw, m: &Menu, c: &Columns) {
 fn is_active(m: &Menu, n: usize, p: usize) -> bool {
     let picking = |q: usize| m.seats[q].is_some() || m.bot(q) && (0..n).filter(|&o| m.bot(o)).all(|o| o >= q || m.players[o].ready) && (0..n).any(|o| m.seats[o].is_some() && m.players[o].ready);
     let picking = |q: usize| if m.select_online() { m.seats[q].is_some() || m.remote(q).is_some() || m.net.edit == Some(q) } else { picking(q) };
-    picking(p) || m.players[p].ready
+    // F22: a Challenge partner's card is up from the start
+    picking(p) || m.players[p].ready || m.contest.is_some()
 }
 
 /// B434: an open seat's card `[x, y, w, h]`: empty, dashed and dimmer than a computer player's, seat `p`'s number in
@@ -584,7 +598,12 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // a pick locked in (and no pad waiting to take a computer's seat): the same compact card, the roster put away
     if pl.ready && m.seats[p] != Some(Dev::Open) && join_glyph(m, p).is_none() {
         let com = m.seats[p].is_none();
-        let owner = if com { "Computer".to_string() } else { dev_name(m.seats[p], pads) };
+        // F22: a Challenge / Gauntlet computer card says who it is to you
+        let owner = match m.contest_owner(p) {
+            Some((who, _)) if com => who.to_string(),
+            _ if com => "Computer".to_string(),
+            _ => dev_name(m.seats[p], pads),
+        };
         let rank = com.then(|| com_line(m, text, p).trim_start_matches("COM - ").to_string());
         let device = (online && !com).then(|| *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()));
         let f = super::online::Facts { owner, ping: None, path: None, state: "Ready", rank, device, fetching: None };
@@ -757,7 +776,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         } else {
             rounded(d, rect, 10.0, s.tile, 128.0);
         }
-        let full = active && m.full(p, cell);
+        // F22: a character the Challenge / Gauntlet doesn't allow greys as a full one
+        let full = active && (m.full(p, cell) || m.contest_barred(p, cell));
         let inset = if on { 5.0 } else { 3.0 };
         let [cx, cy, cw, ch] = rect;
         let (tex, src) = tile_face(cell);
@@ -879,7 +899,7 @@ fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: [f32; 4], p
     };
     let sub = match f.ping {
         Some(ms) => super::online::ping_line(ms, f.path),
-        None if com => "Computer".into(),
+        None if com => m.contest_owner(p).map_or("Computer", |o| o.1).into(),
         None if m.online() => "Online".into(),
         None => "This machine".into(),
     };

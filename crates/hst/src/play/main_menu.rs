@@ -51,6 +51,10 @@ mod child;
 mod confirm;
 /// M195: the main menu's Continue card's saves and the Continue screen.
 mod continue_screen;
+/// F22: Challenge and Gauntlet pick on the normal character select.
+mod contest;
+/// F22: the Clubhouse main menu (tiles, mascots, the player card).
+mod clubhouse;
 mod extras;
 mod frame;
 mod handicap;
@@ -837,6 +841,12 @@ struct Menu {
     gauntlet: gauntlet::Gauntlet,
     /// F13: Challenge mode's progress, list and pages.
     challenge: challenge_screen::Challenge,
+    /// F22: the roster open as a Challenge / Gauntlet pick.
+    contest: Option<contest::Contest>,
+    /// F22: the setup a Challenge / Gauntlet pick replaced, put back when it is left.
+    contest_was: Option<contest::Was>,
+    /// F22: the Clubhouse main menu's ball hop and pressed tile.
+    club: clubhouse::Club,
 }
 
 impl Default for Menu {
@@ -913,6 +923,9 @@ impl Default for Menu {
             tour: default(),
             gauntlet: default(),
             challenge: default(),
+            contest: None,
+            contest_was: None,
+            club: default(),
         }
     }
 }
@@ -1282,7 +1295,10 @@ impl Menu {
     }
 
     /// The local select done: on to the court and umpire once every card is ready.
-    fn chars_done(&mut self, _out: &mut Vec<Effect>) {
+    fn chars_done(&mut self, out: &mut Vec<Effect>) {
+        if self.contest_done(out) {
+            return;
+        }
         self.preset_coms();
         // concept: the strip under the cards takes 1P's presses, the screen stays (no slide)
         if (0..self.players()).all(|q| self.players[q].ready) && self.screen != Screen::Confirm {
@@ -1506,7 +1522,7 @@ impl Menu {
     /// B375: whether `dev` may swap Singles ↔ Doubles by hand: 1P's device on a local roster (B361 took it from
     /// everyone; the other players still only change it by joining and leaving).
     fn can_swap(&self, dev: Dev) -> bool {
-        self.local_roster() && self.seats[0] == Some(dev)
+        self.local_roster() && self.seats[0] == Some(dev) && self.contest.is_none()
     }
 
     /// Local doubles: a seated human other than 1P switches team with □ / Tab, onto the other team's first computer
@@ -1730,6 +1746,10 @@ impl Menu {
             return;
         }
         let main = self.main_rows();
+        // F22: the Clubhouse's tiles: ←→ to the other column; a pressed tile squashes before it opens
+        if self.club_step(dev, k, out) {
+            return;
+        }
         step_rows(k, main.len(), &mut self.sel, out);
         // B374: ○ on the update notice: not again this run (the row above takes the hand)
         if k.back && main.get(self.sel) == Some(&home::Row::Update) {
@@ -1932,6 +1952,9 @@ impl Menu {
     /// The character select: a device's own card.
     fn chars_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
         use Effect::*;
+        if self.contest_step(dev, k, out) {
+            return;
+        }
         // who each seated device picks for before a join: one whose computer player the join takes moves on with
         // the last pick readied (e.g. Random), as after its own ✕
         let before: Vec<_> = self.seats.iter().flatten().map(|&d| (d, self.driven(d))).collect();
@@ -2755,6 +2778,7 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
         "gauntlet-setup" | "gauntlet-ladder" | "gauntlet-over" => Screen::Gauntlet,
         // F13: Challenge mode's pages
         "challenge-list" | "challenge-pick" | "challenge-win" | "challenge-loss" => Screen::Challenge,
+        "challenge-roster" | "challenge-roster-doubles" | "gauntlet-roster" => Screen::Chars,
         "press" | "press-claimed" | "press-quit" => Screen::Press,
         // B516: a fresh start opens on the splash
         "" if fresh => Screen::Press,
@@ -2849,7 +2873,7 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
     if !fresh && menu.screen != Screen::Lobby {
         menu.after_match();
         pause::seats_back(&mut menu);
-    } else if !lobby && !linked && menu.screen != Screen::Main && menu.tour.pick.is_none() {
+    } else if !lobby && !linked && menu.screen != Screen::Main && menu.tour.pick.is_none() && menu.contest.is_none() {
         menu.seats[0] = Some(Dev::Keys);
         menu.doubles = true;
         // B216: 2P and 3P computer players added, 4P left open
@@ -3837,6 +3861,10 @@ fn step(
         #[cfg(target_arch = "wasm32")]
         if dev == Dev::Keys && let Some((text, again)) = crate::web::clipboard_read() {
             fx.push(Effect::Online(online::Fx::Clip(text, again)));
+        }
+        // F22: a Clubhouse tile's press, opened once its squash has played
+        if dev == Dev::Keys && let Some((d, k)) = menu.club_due(dt) {
+            fx.extend(menu.step(d, k));
         }
         if k == Press::default() && fx.is_empty() {
             continue;
