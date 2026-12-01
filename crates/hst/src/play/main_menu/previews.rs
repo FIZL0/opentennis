@@ -775,7 +775,7 @@ fn sync(
     let mut quads = match slide.incoming() {
         // B192: and the confirm screen's players
         // B370: and the lobby's seat cards; the Controllers screen's
-        Some(_) if matches!(menu.screen, Screen::Chars | Screen::Confirm | Screen::Lobby | Screen::Assign) => layout(&menu, &art.2, &bind, &[], 0.0).0,
+        Some(_) if matches!(menu.screen, Screen::Chars | Screen::Confirm | Screen::Lobby | Screen::Assign) || (menu.screen == Screen::Main && super::charm::style() == Some('b')) => layout(&menu, &art.2, &bind, &[], 0.0).0,
         _ => Vec::new(),
     };
     let dx = slide.incoming().map_or(0.0, |s| s.0);

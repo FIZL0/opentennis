@@ -22,8 +22,13 @@ Shots: `HST_MENU=challenge-roster`, `challenge-roster-doubles`, `gauntlet-roster
   mascot on each roof, the chosen booth at the front, and its name large and outlined. Clouds drift, the fountain
   sprays and a tip ticker scrolls.
 - `HST_MAIN_STYLE=b`, *Clubhouse*: the golf / Get a Grip style. Big colour tiles with mascots peeking over them, a
-  bouncing ball by the chosen tile, a player card, a slowly panning court photo and the ticker. The card's
-  numbers are placeholders.
+  ball hopping along the chosen tile, a player card, a slowly panning court photo and the ticker.
+  Round 2: the chosen mascot pops up, rocks and greets you in a bubble ("Let's play!"). The sky follows the hour
+  (morning, day, sunset, night; `HST_CLUB_HOUR=18` to pick one). Taglines wrap to two lines. The player card
+  shows the saved names in turn, slot 1's character live in 3D, the real Challenge class, cleared count and tier,
+  and the Gauntlet best. The original's Data > Stats rows (matches, fastest serve, service game wins, sweet spot
+  hits, net play, forehands, misses, double faults) are listed as "not tracked yet". `HST_CLUB_RAW=1` shows the
+  disc's court photo untreated.
 
 Shot with `HST_MENU=main HST_MAIN_STYLE=a tools/shot.sh out.png`. With the variable unset, the menu is the current
 one.
