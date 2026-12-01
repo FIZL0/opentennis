@@ -2,11 +2,36 @@
 //! in from the other side. Ours, not the original's (menus need not be 1:1, user 2026-10-12): the wall and title bar
 //! (`Anchor::Span`) switch at the midpoint without moving; a forward step (a later `Screen`) moves left, back moves right.
 //! Between two Settings tabs nothing slides: the page switches at once (user 2026-10-21).
+//! F47: out of a Clubhouse tile, and back into it, the zoom instead (`zoom.rs`); Continue, a page over the main
+//! screen rather than a screen of its own, moves as one too.
+
+mod zoom;
 
 use bevy::prelude::*;
 
 use super::super::widescreen::Anchor;
 use super::{Quad, Screen};
+pub(super) use zoom::Tile;
+use zoom::Zoom;
+
+/// F47: what the menu shows: its screen, and on the main screen whether Continue's saved games are up over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Page {
+    pub screen: Screen,
+    pub saved: bool,
+}
+
+impl Page {
+    /// The Clubhouse's home: the main screen with nothing over it.
+    fn home(self) -> bool {
+        self.screen == Screen::Main && !self.saved
+    }
+
+    /// The same page for the zoom: the Settings tabs are one.
+    fn same(self, other: Page) -> bool {
+        self == other || (settings(self.screen) && settings(other.screen))
+    }
+}
 
 /// Frames (60 Hz) for each half: out, then in.
 const HALF: f32 = 8.0;
@@ -15,7 +40,7 @@ const TRAVEL: f32 = 160.0;
 
 #[derive(Resource)]
 pub(super) struct Slide {
-    on: Option<Screen>,
+    on: Option<Page>,
     /// The last frame's quads, and those of the screen being left.
     last: Vec<Quad>,
     old: Vec<Quad>,
@@ -23,30 +48,77 @@ pub(super) struct Slide {
     t: f32,
     /// +1 forward, −1 back.
     dir: f32,
+    /// F47: the zoom under way instead of the slide.
+    zoom: Option<Zoom>,
+    /// F47: the home screen's chosen tile, as last shown.
+    tile: Option<Tile>,
+    /// F47: the page a tile opened, and the tile: it wears the tile's colour, and Back from it zooms into the tile.
+    opened: Option<(Page, Tile)>,
+    /// F47: the zoom's last frame up to its last 3D card (`Tex::Preview`): where the cards were drawn, in draw order.
+    cards: Vec<Quad>,
 }
 
 impl Default for Slide {
     fn default() -> Self {
-        Slide { on: None, last: Vec::new(), old: Vec::new(), t: 2.0 * HALF, dir: 1.0 }
+        Slide { on: None, last: Vec::new(), old: Vec::new(), t: 2.0 * HALF, dir: 1.0, zoom: None, tile: None, opened: None, cards: Vec::new() }
     }
 }
 
 impl Slide {
     /// Feeds this frame's screen and quads (`dt` in 60 Hz frames); returns what to draw.
+    #[cfg(test)]
     pub(super) fn step(&mut self, screen: Screen, quads: Vec<Quad>, dt: f32) -> Vec<Quad> {
-        if let Some(from) = self.on.filter(|&s| s != screen) {
+        self.flow(Page { screen, saved: false }, None, quads, dt)
+    }
+
+    /// F47: feeds this frame's page, the home screen's chosen tile while the Clubhouse shows one, and the quads (`dt`
+    /// in 60 Hz frames); returns what to draw.
+    pub(super) fn flow(&mut self, page: Page, tile: Option<Tile>, mut quads: Vec<Quad>, dt: f32) -> Vec<Quad> {
+        if let Some((_, t)) = self.opened.filter(|(p, _)| p.same(page)) {
+            zoom::recolour(&mut quads, t.hue);
+        }
+        if let Some(from) = self.on.filter(|&s| s != page) {
+            let screen = page.screen;
+            let from_screen = from.screen;
             // no slide into a match (the window hides) or out of one (back to the menus)
             // M121: nor between the online select and the lobby, one screen with the cursor moving; nor between
             // Settings tabs
-            let still = matches!(screen, Screen::Playing) || matches!(from, Screen::Playing) || matches!((from, screen), (Screen::Chars, Screen::Lobby) | (Screen::Lobby, Screen::Chars)) || (settings(from) && settings(screen));
+            let still = matches!(screen, Screen::Playing) || matches!(from_screen, Screen::Playing) || matches!((from_screen, screen), (Screen::Chars, Screen::Lobby) | (Screen::Lobby, Screen::Chars)) || (settings(from_screen) && settings(screen));
             self.t = if still { 2.0 * HALF } else { 0.0 };
-            self.dir = if screen as u8 > from as u8 { 1.0 } else { -1.0 };
+            self.dir = if screen as u8 > from_screen as u8 || (screen == from_screen && page.saved) { 1.0 } else { -1.0 };
             self.old = std::mem::take(&mut self.last);
+            self.zoom = None;
+            if !still {
+                if let Some(t) = self.tile.filter(|_| from.home()) {
+                    // out of the chosen tile
+                    self.zoom = Some(Zoom { tile: t, back: false });
+                    self.opened = Some((page, t));
+                    zoom::recolour(&mut quads, t.hue);
+                } else if let Some((_, t)) = self.opened.filter(|(p, _)| p.same(from) && page.home()) {
+                    // back into the tile it came from, where it is now
+                    self.zoom = Some(Zoom { tile: tile.unwrap_or(t), back: true });
+                }
+            }
+            if page.home() {
+                self.opened = None;
+            }
         } else {
-            self.t += dt;
+            self.t += dt / slow();
         }
-        self.on = Some(screen);
+        if page.home() {
+            self.tile = tile;
+        }
+        self.on = Some(page);
         self.last = quads.clone();
+        if let Some(z) = &self.zoom {
+            if self.t < z.len() {
+                let out = z.frame(self.t, &self.old, quads);
+                let n = out.iter().rposition(|q| matches!(q.tex, super::Tex::Preview(_))).map_or(0, |i| i + 1);
+                self.cards = out[..n].to_vec();
+                return out;
+            }
+            self.zoom = None;
+        }
         match self.incoming() {
             Some((dx, a)) => shift(quads, dx, a),
             None => {
@@ -56,13 +128,29 @@ impl Slide {
         }
     }
 
+    /// F47: while a zoom out of a tile still shows the leaving home screen's 3D card, the frame up to it (the card
+    /// moved with the home screen, at its place in the draw order: `previews.rs` finds it as `Tex::Preview`), else
+    /// nothing.
+    pub(super) fn leaving(&self) -> Vec<Quad> {
+        if self.zoom.as_ref().is_some_and(|z| z.leaving(self.t)) { self.cards.clone() } else { Vec::new() }
+    }
+
     /// The new screen's x shift and alpha factor, or `None` while the old one is still leaving.
     pub(super) fn incoming(&self) -> Option<(f32, f32)> {
+        if let Some(z) = &self.zoom {
+            return z.incoming(self.t).map(|dx| (dx, 1.0));
+        }
         (self.t >= HALF).then(|| {
             let e = ease((self.t - HALF) / HALF);
             (self.dir * TRAVEL * (1.0 - e), e)
         })
     }
+}
+
+/// F47: `HST_SLIDE_SLOW=8` plays the slides and zooms 8 times slower (for shots of them mid-way).
+fn slow() -> f32 {
+    static SLOW: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| std::env::var("HST_SLIDE_SLOW").ok().and_then(|s| s.parse().ok()).filter(|&s: &f32| s > 0.0).unwrap_or(1.0));
+    *SLOW
 }
 
 /// The Settings tabs' pages (`Display..=Gameplay`).

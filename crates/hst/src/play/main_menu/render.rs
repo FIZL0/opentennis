@@ -52,7 +52,9 @@ pub(super) fn draw(
     }
     // concept: the local strip focused is the select itself, no slide
     let page = if menu.screen == Screen::Confirm && !menu.online() { Screen::Chars } else { menu.screen };
-    let quads = slide.step(page, quads, time.delta_secs() * 60.0);
+    // F47: Continue's page over the main screen moves as a page of its own; out of a Clubhouse tile, the zoom
+    let page = slide::Page { screen: page, saved: page == Screen::Main && menu.saved.open };
+    let quads = slide.flow(page, clubhouse::chosen_tile(&menu), quads, time.delta_secs() * 60.0);
     grow(&mut commands, &parents, quads.len());
     let scale = window.single().map_or(1.0, super::super::widescreen::unit_px) * super::super::widescreen::menu_scale();
     let (share, vshare) = super::super::widescreen::window_menu_shares(&window);
