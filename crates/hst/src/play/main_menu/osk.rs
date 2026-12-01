@@ -1,6 +1,7 @@
 //! B372 / B441: the on-screen keyboard popup over the dimmed page, one for every short text the menus type: the Mods
 //! page's search, the Online menu's name and Join by code. Its field shows the text so far; four rows of ten keys,
-//! then Space (Join by code's: Paste), Delete, Clear and Done (the name's: Save; the code's: Join). A pad's arrows move round it, ✕ presses the key, □ deletes, ○ closes.
+//! then Space (Join by code's: Paste), Delete, Clear and Done (the name's: Save; the code's: Join). A pad's arrows move round it, ✕ presses the key, □ deletes, ○ closes; Start
+//! (the keyboard's Enter) is Done from any key (B802).
 //!
 //! Mobile keyboard mode (a phone or tablet played by touch, no controller): the popup sits at the top of the screen
 //! with only its field and the wide keys, and the device's own keyboard comes up under it (the page's input in the
@@ -45,6 +46,13 @@ pub(super) enum Did {
 /// One press while the popup is up (it takes them all): moves `at` (in mobile keyboard mode only along the wide keys)
 /// and plays its sound; returns what it does to the text.
 pub(super) fn step(at: &mut usize, k: Press, out: &mut Vec<Effect>) -> Did {
+    // B802: Start (a pad's; the keyboard's Enter puts the cursor on Done through the typing systems) is the Done key
+    // from anywhere on the grid
+    if k.name {
+        *at = DONE;
+        out.push(Effect::Sound(2));
+        return Did::Done;
+    }
     let mobile = mobile();
     let was = if mobile && *at < SPACE { DONE } else { *at };
     let to = if mobile { wide_move(was, k) } else { osk_move(was, k) };
@@ -194,11 +202,13 @@ pub(super) fn draw(d: &mut Draw, text: &str, at: usize, hand_x: f32, look: Look)
 }
 
 /// The legend's words while the popup is up with the cursor on `at`: ✕ there types, or (Done) says `done` (none: it
-/// does nothing yet, as Save on a blank name).
+/// does nothing yet, as Save on a blank name); Start (Enter) Done (B802) except where it does nothing: on the Done key
+/// while the text can't be taken (off it, it still brings the cursor there).
 pub(super) fn legend(at: usize, done: Option<&'static str>) -> Vec<(super::legend::Act, &'static str)> {
     use super::legend::Act as L;
     let ok = if at == DONE { done } else { Some("Type") };
-    [(L::Move, "Move")].into_iter().chain(ok.map(|w| (L::Ok, w))).chain([(L::Page, "Delete"), (L::Back, "Close")]).collect()
+    let start = (done.is_some() || at != DONE).then_some((L::Go, "Done"));
+    [(L::Move, "Move")].into_iter().chain(ok.map(|w| (L::Ok, w))).chain(start).chain([(L::Page, "Delete"), (L::Back, "Close")]).collect()
 }
 
 /// A popup is up: the Mods page's keyboard, the Online menu's name or code, or a tournament player's name (F8).

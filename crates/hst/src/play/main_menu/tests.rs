@@ -10,6 +10,7 @@ mod devices;
 mod layout;
 mod roster_mods;
 mod hands_pads;
+mod osk_done;
 
 fn press(f: impl FnOnce(&mut Press) -> &mut bool) -> Press {
     let mut p = Press::default();
