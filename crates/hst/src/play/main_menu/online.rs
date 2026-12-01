@@ -29,6 +29,8 @@ pub(super) use settings::{RELAY_CHOICES, relay_hint};
 // F27: Gauntlet's and Challenge's Open to online
 mod open;
 pub(super) use open::OPEN_TO_ONLINE;
+// F57: the list menu's Online page
+mod hosts;
 pub(super) use open::as_doubles;
 use crate::mods_online::{self as mo, Ask, Wire};
 use crate::net::{Cmd, Event, Listing, Live, Msg, Net, Online, Pick, Relay, Room, SHORT, SYMBOLS, Seat, is_short};
@@ -45,6 +47,8 @@ pub enum Go {
 /// The Online screens' state, in `Menu`.
 #[derive(Clone, Debug, Default)]
 pub struct View {
+    /// F57: on the list menu's Online page (`hosts`), or in what it opened: the row it was opened from.
+    pub hosts: Option<usize>,
     /// F41: the Daily challenge's page and run.
     pub daily: super::daily_challenge::Daily,
     pub go: Option<Go>,
@@ -1195,6 +1199,8 @@ impl Menu {
         }
         match self.screen {
             Screen::Online if self.net.daily.open => self.daily_step(k, out),
+            // F57: the list menu's Online page
+            Screen::Online if self.on_hosts() => self.hosts_step(k, out),
             // F55: no Online menu any more (its rows went to the Clubhouse and Settings): ○ home
             Screen::Online if k.back => self.online_home(out),
             // F34: the Team up menu over the lobby
@@ -1594,7 +1600,10 @@ impl Menu {
         }
         self.net.status.clear();
         out.push(Effect::Sound(1));
-        self.online_home(out);
+        // F57: opened from the list menu's Online page: back there
+        if !self.hosts_back() {
+            self.online_home(out);
+        }
     }
 
     /// A symbol typed into Join by Code (any case; others ignored); the code full: the cursor to Join. Naming: any
@@ -1660,7 +1669,8 @@ impl Menu {
         }
         // F27: opened to online from Gauntlet or Challenge: back on its page
         self.open_back(opened, out);
-        if self.screen == Screen::Online {
+        // F57: opened from the list menu's Online page: back there
+        if self.screen == Screen::Online && !self.hosts_back() {
             self.online_home(out);
         }
     }
@@ -2074,6 +2084,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         // F41: the Daily challenge's page
         Screen::Online if m.net.daily.open => super::daily_challenge::layout(d, m, hand_x),
         // F55: no Online menu any more (○ goes home)
+        // F57: the list menu's Online page
+        Screen::Online if m.on_hosts() => hosts::layout(d, m, hand_x),
         Screen::Online => d.frame(8, super::WALL),
         Screen::Lobbies => {
             d.frame(8, super::WALL);
@@ -2836,6 +2848,10 @@ pub(super) fn sample(m: &mut Menu) {
     // F41: the Daily challenge's page, a run under way beside a sample board
     if menu.starts_with("online-daily") {
         super::daily_challenge::sample(m);
+    }
+    // F57: the list menu's Online page
+    if menu == "online-hosts" {
+        m.net.hosts = Some(0);
     }
     let peers = ["k51qzi5uqu5d", "r8mxw2pa0c1e"];
     let seats = vec![Some(Seat { peer: "host".into(), pick: pick(6) }), Some(Seat { peer: peers[0].into(), pick: pick(1) }), Some(Seat { peer: peers[1].into(), pick: pick(10) }), None];
