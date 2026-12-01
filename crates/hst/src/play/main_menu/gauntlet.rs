@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
-use super::{CHAR_NAMES, CHARS, COSTUMES, COURTS, Dev, Draw, Effect, GAMES, GOLD, INK, Menu, Player, Press, RANK_NAMES, Screen, Tex, UMPIRES, WHITE, Who, dice, face_frame, pointer};
+use super::{CHAR_NAMES, CHARS, COSTUMES, COURTS, Dev, Draw, Effect, GAMES, GOLD, INK, Menu, Player, Press, RANK_NAMES, SETS, Screen, Tex, UMPIRES, WHITE, Who, dice, face_frame, pointer};
 use crate::play::save_game;
 use crate::play::tournament::Dice;
 
@@ -155,6 +155,9 @@ pub(super) struct Run {
     pub mate: Option<(Char, usize)>,
     #[serde(default)]
     pub mate_swap: bool,
+    /// F28: the run's rules (sets, handicaps, Offbeat Rules), set before it and kept for every rung.
+    #[serde(default, skip_serializing_if = "RunRules::is_default")]
+    pub rules: RunRules,
 }
 
 impl Run {
@@ -164,7 +167,7 @@ impl Run {
         let mut d = Dice::new(seed);
         let you = you.unwrap_or_else(|| Char::Disc(d.below(CHARS)));
         let rank = l.get(start).map_or(0, |r| r.rank);
-        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (Char::Disc(0), 0), games, beaten: Vec::new(), swap: false, pair: None, mate: None, mate_swap: false };
+        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (Char::Disc(0), 0), games, beaten: Vec::new(), swap: false, pair: None, mate: None, mate_swap: false, rules: RunRules::default() };
         r.draw_foe(l);
         r
     }
@@ -394,9 +397,25 @@ pub(super) const FORMAT: &str = "Format";
 pub(super) enum SetupRow {
     Format,
     Start,
+    /// F28: the strip's cells (a local run's): Sets, Games, your side's and the computer side's handicaps, Offbeat Rules.
+    Sets,
     Games,
+    YourHandicap,
+    ComHandicap,
+    Rules,
     Go,
 }
+
+impl SetupRow {
+    /// F28: a cell of the Setup page's strip (a local run's Games is one; a team-up run's is a row).
+    pub(super) fn in_strip(self) -> bool {
+        matches!(self, SetupRow::Sets | SetupRow::Games | SetupRow::YourHandicap | SetupRow::ComHandicap | SetupRow::Rules)
+    }
+}
+
+/// F28: a local run's Setup strip: its cells, in order, with their captions.
+pub(super) const STRIP: [(SetupRow, &str); 5] =
+    [(SetupRow::Sets, "Sets"), (SetupRow::Games, "Games"), (SetupRow::YourHandicap, "Your handicap"), (SetupRow::ComHandicap, "COM handicap"), (SetupRow::Rules, "Offbeat Rules")];
 
 /// A finished run, for the Run over page.
 #[derive(Clone, Debug, PartialEq)]
@@ -433,6 +452,10 @@ pub(super) struct Gauntlet {
     pub partner_costume: usize,
     pub partner_swap: bool,
     pub partner_dev: Option<Dev>,
+    /// F28: the Setup page's run rules (a new run takes them), and Play's own First serve while a run's match has its
+    /// own in place.
+    pub rules: RunRules,
+    pub play_serve: Option<u8>,
 }
 
 impl Default for Gauntlet {
@@ -454,6 +477,8 @@ impl Default for Gauntlet {
             partner_costume: 0,
             partner_swap: false,
             partner_dev: None,
+            rules: RunRules::default(),
+            play_serve: None,
         }
     }
 }
@@ -477,6 +502,11 @@ impl Menu {
 
     /// F37: the Setup page's rows in order (a team-up run's has no Format row: its lobby plays doubles).
     pub(super) fn gauntlet_setup_rows(&self) -> Vec<(SetupRow, &'static str)> {
+        if !self.gauntlet.team {
+            // F28: Format, Start rank, the strip (Sets, Games, the handicaps, Offbeat Rules), Start
+            let head = [(SetupRow::Format, FORMAT), (SetupRow::Start, SETUP_ROWS[0])];
+            return head.into_iter().chain(STRIP).chain([(SetupRow::Go, SETUP_ROWS[2])]).collect();
+        }
         let rows = [(SetupRow::Start, SETUP_ROWS[0]), (SetupRow::Games, SETUP_ROWS[1]), (SetupRow::Go, SETUP_ROWS[2])];
         (!self.gauntlet.team).then_some((SetupRow::Format, FORMAT)).into_iter().chain(rows).collect()
     }
@@ -570,6 +600,7 @@ impl Menu {
 
 mod draw;
 mod partner;
+mod run_rules;
 mod step;
 #[cfg(test)]
 mod tests;
@@ -577,8 +608,11 @@ mod tests;
 mod tests_doubles;
 #[cfg(test)]
 mod tests_mods;
+#[cfg(test)]
+mod tests_rules;
 
 pub(super) use draw::{layout, picture};
+pub(super) use run_rules::RunRules;
 pub(super) use step::{faces, sample};
 
 pub(super) fn plugin(app: &mut App) {

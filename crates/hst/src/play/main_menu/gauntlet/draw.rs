@@ -23,6 +23,10 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         Page::Ladder => ladder_page(d, m, &l, area, hand_x),
         Page::Over => over(d, m, &l, area, hand_x),
     }
+    // F28: the Offbeat Rules box over the Setup page
+    if m.gauntlet.page == Page::Setup {
+        super::super::offbeat::draw_gauntlet(d, m);
+    }
 }
 
 /// The main menu's Gauntlet picture: a staircase of ranks climbing to the right, the lowest to the highest.
@@ -46,6 +50,8 @@ pub(super) fn value(m: &Menu, l: &[Rung], i: usize) -> String {
     let g = &m.gauntlet;
     match i {
         0 => l.get(g.start.min(l.len().saturating_sub(1))).map_or("-".into(), |r| rank_name(r.rank).to_string()),
+        // F28: a local run's sets are their own cell; a team-up run's match is one set
+        _ if !g.team => GAMES[g.games.min(GAMES.len() - 1)].to_string(),
         _ => format!("{} (one set)", GAMES[g.games.min(GAMES.len() - 1)]),
     }
 }
@@ -136,9 +142,16 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
     let rows = m.gauntlet_setup_rows();
     // F37: four rows (Format on top) closer together than three, so the page keeps its height
     let pitch = if rows.len() > 3 { 40.0 } else { 44.0 };
+    // F28: a local run's strip along the bottom, over the best line; the list's rows step over its cells
+    let strip_top = if rows.iter().any(|r| r.0.in_strip()) { Some(strip(d, m, &rows, [x, y + 216.0, w, h - 216.0 - 24.0])) } else { None };
+    let mut line = 0.0;
     for (i, &(row, name)) in rows.iter().enumerate() {
+        if row.in_strip() {
+            continue;
+        }
         let on = i == m.sel;
-        let ry = y + 84.0 + pitch * i as f32;
+        let ry = y + 84.0 + pitch * line;
+        line += 1.0;
         let rect = [lx, ry, lw, 36.0];
         if row == SetupRow::Go {
             pill(d, [lx, ry + 8.0, lw, 40.0], "Choose your player  >", on, i, hand_x);
@@ -160,9 +173,64 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
         let pw = (x + w - px).min(260.0);
         if pw >= 140.0 {
             d.outlined(|d| d.text("The ladder", px, y, 18.0, WHITE));
-            rungs_drawn(d, l, m.gauntlet.start.min(l.len().saturating_sub(1)), None, &[], [px, y + 28.0, pw, h - 28.0]);
+            let bottom = strip_top.map_or(y + h, |t| t - 10.0);
+            rungs_drawn(d, l, m.gauntlet.start.min(l.len().saturating_sub(1)), None, &[], [px, y + 28.0, pw, bottom - y - 28.0]);
         }
     }
+}
+
+/// F28: a Setup strip cell's caption (the confirm strip's are capitals).
+fn caption(m: &Menu, row: SetupRow) -> &'static str {
+    match row {
+        SetupRow::Sets => "SETS",
+        SetupRow::Games => "GAMES",
+        SetupRow::YourHandicap if m.gauntlet.doubles => "YOUR TEAM HANDICAP",
+        SetupRow::YourHandicap => "YOUR HANDICAP",
+        SetupRow::ComHandicap => "COM HANDICAP",
+        _ => "OFFBEAT RULES",
+    }
+}
+
+/// F28: a local run's Setup strip, Play's confirm strip (`frame::strip`) less Court and Umpire: Sets, Games, the two
+/// handicaps and Offbeat Rules, at the bottom of `[x, top, w, room]` on one line, or two where the page is narrow (each
+/// cell kept wide enough for its words: never squeezed). Its top.
+fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], [x, top, w, room]: [f32; 4]) -> f32 {
+    let cells: Vec<(usize, SetupRow)> = rows.iter().enumerate().filter(|r| r.1.0.in_strip()).map(|(i, r)| (i, r.0)).collect();
+    let mut g = m.confirm_geo();
+    g.k = 1.2;
+    let (ch, gap) = (g.y(64.0), 6.0);
+    let cols = if w / cells.len() as f32 >= 124.0 { cells.len() } else { cells.len().div_ceil(2) };
+    let lines = cells.len().div_ceil(cols);
+    let sy = top + (room - (ch + gap) * lines as f32 + gap).max(0.0);
+    g.panels = (0..lines).map(|k| [x, sy + (ch + gap) * k as f32, w, ch]).collect();
+    g.cells = [[0.0; 4]; 6];
+    for (j, _) in cells.iter().enumerate().take(6) {
+        let (k, col) = (j / cols, j % cols);
+        let n = cols.min(cells.len() - k * cols);
+        let cw = w / n as f32;
+        g.cells[j] = [x + cw * col as f32, sy + (ch + gap) * k as f32, cw, ch];
+    }
+    let gr = &m.gauntlet.rules;
+    let n = m.gauntlet_court_players();
+    let shown: Vec<super::super::frame::Cell> = cells
+        .iter()
+        .map(|&(i, row)| {
+            let value = match row {
+                SetupRow::Sets => SETS[gr.sets.min(SETS.len() - 1)].to_string(),
+                SetupRow::Games => GAMES[m.gauntlet.games.min(GAMES.len() - 1)].to_string(),
+                SetupRow::YourHandicap => super::super::handicap::label(gr.handicap[0]).to_string(),
+                SetupRow::ComHandicap => super::super::handicap::label(gr.handicap[1]).to_string(),
+                _ => gr.rules_list(n),
+            };
+            let arrows = row != SetupRow::Rules;
+            super::super::frame::Cell { label: caption(m, row), value, arrows, sel: m.rules.is_none() && i == m.sel, thumb: super::super::frame::Thumb::None }
+        })
+        .collect();
+    super::super::frame::strip(d, m, &g, &shown);
+    for (j, &(i, _)) in cells.iter().enumerate() {
+        d.hit(g.cells[j], pointer::Act::Row(i, pointer::OK));
+    }
+    sy
 }
 
 /// Between matches: the ladder (the run's start up to the top, the won rungs, the next glowing) beside the next match
@@ -190,7 +258,9 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     d.label(&head, cx + cw / 2.0, y + 12.0, 12.0, cw - 30.0, MUTED);
     let [you, foe] = r.match_picks();
     // F25: you and the computer player big in 3D with your grades, the lines kept under them
-    let card_h = (ch - 32.0 - 4.0 * 19.0 - 10.0).max(140.0);
+    // F28: a line more under the cards for the run's rules
+    let lines = if r.rules.is_default() || m.gauntlet.team { 4.0 } else { 5.0 };
+    let card_h = (ch - 32.0 - lines * 19.0 - 10.0).max(140.0);
     let bw = (cw - 60.0) / 2.0;
     // F34: a team-up run's next match is its two computer players, your team named over them
     let cards = match &r.pair {
@@ -209,6 +279,11 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
         ly += 19.0;
     };
     line(d, &format!("{} so far, started at {}", wins(r.wins()), rank_name(r.start)), INK);
+    // F28: the run's rules, while any is set
+    if !r.rules.is_default() && !m.gauntlet.team {
+        let n = m.gauntlet_court_players();
+        line(d, &format!("{} set{} · Handicap: {} · Rules: {}", SETS[r.rules.sets.min(SETS.len() - 1)], if r.rules.sets == 0 { "" } else { "s" }, r.rules.handicap_words(r.mate.is_some()), r.rules.rules_list(n)), MUTED);
+    }
     if let Some(b) = r.beaten.last() {
         line(d, &format!("Last: beat {} ({}) {}-{}", foes_named(m, &b.foe, b.pair.as_ref()), rank_name(b.rank), b.games[0], b.games[1]), MUTED);
     }
