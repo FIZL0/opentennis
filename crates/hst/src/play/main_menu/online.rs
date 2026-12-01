@@ -1249,6 +1249,8 @@ impl Menu {
             Screen::Lobby if self.net.kick.is_some() => self.kick_step(k, out),
             Screen::Lobby if self.net.leave.is_some() => self.leave_step(k, out),
             Screen::Lobby if self.net.grab.is_some() => self.carry_step(k, out),
+            // F43: the host's team Daily challenge page over the lobby
+            Screen::Lobby if self.net.daily.team => self.daily_team_step(k, out),
             Screen::Lobby => self.lobby_step(k, out),
             _ => {}
         }
@@ -2296,6 +2298,11 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
                 // a mod this machine doesn't have: its looks, or its donor as a stand-in, asked over the lobby; the gold
                 // pill is the cursor, and it has to be answered
                 ask_popup(d, name, court, room.map_or(0, |r| r.wait), m.sel, None);
+                return;
+            }
+            // F43: the host's team Daily challenge page over the lobby
+            if m.net.daily.team {
+                super::daily_challenge::layout(d, m, hand_x);
                 return;
             }
             if let Some((title, help)) = m.kick_words() {

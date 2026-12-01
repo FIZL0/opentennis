@@ -12,6 +12,10 @@
 //! Saves: a Gauntlet run ends as a team best on every machine in it (`gauntlet::Saved::team`), never touching the solo
 //! run. In Challenge the host's progress picks the match and takes its result; a guest's save takes a win only on a
 //! match already open there. Only Challenge's doubles matches are offered (the singles ones read "Play it on your own").
+//!
+//! F43: the Daily challenge is a third mode: the day's tiers as a doubles run (`daily_challenge`), its page the host's
+//! alone over the lobby; each tier's match and its CPU overrides go out in the run like a Challenge match, and the
+//! host keeps the team's run and puts it on the day's board.
 
 use serde::{Deserialize, Serialize};
 use web_time::Instant;
@@ -21,6 +25,7 @@ use super::super::gauntlet::{self, Page, Run};
 use super::super::pointer::Act;
 use super::super::{COURTS, Draw, Effect, Menu, Press, SETS, Screen, dice, step_rows};
 use super::Fx;
+use crate::net::daily::TEAM_DAILY;
 use crate::net::{CPU, Cmd, Net, Pick, Room, Seat, TEAM_CHALLENGE, TEAM_GAUNTLET};
 use crate::play::challenge::{Cpu, Setup};
 use crate::play::save_game;
@@ -30,9 +35,9 @@ use crate::play::tournament::Dice;
 const HOST: &str = "host";
 
 /// The Team up menu's rows from the Online menu, and from a lobby (whose Singles leaves team-up, the party kept).
-const MENU_ROWS: [&str; 3] = ["Gauntlet", "Challenge", "Cancel"];
-const LOBBY_ROWS: [&str; 4] = ["Gauntlet", "Challenge", "Singles", "Cancel"];
-const SINGLES_ROW: usize = 2;
+const MENU_ROWS: [&str; 4] = ["Gauntlet", "Challenge", "Daily challenge", "Cancel"];
+const LOBBY_ROWS: [&str; 5] = ["Gauntlet", "Challenge", "Daily challenge", "Singles", "Cancel"];
+const SINGLES_ROW: usize = 3;
 
 /// Team up's state on this machine (`View::team`).
 #[derive(Clone, Debug, Default)]
@@ -53,7 +58,8 @@ pub struct Team {
     pub partner: Option<Pick>,
 }
 
-/// A team-up run as the room carries it: the Gauntlet's pages, or the Challenge match being lined up.
+/// A team-up run as the room carries it: the Gauntlet's pages, or the Challenge (or Daily challenge) match being lined
+/// up.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Wire {
     /// Gauntlet: the page (0 Setup, 1 Ladder, 2 Run over), the Setup page's start rung and games, the run, and a
@@ -184,6 +190,7 @@ impl Menu {
         let cmd = match self.sel {
             0 => Cmd::TeamUp(TEAM_GAUNTLET),
             1 => Cmd::TeamUp(TEAM_CHALLENGE),
+            2 => Cmd::TeamUp(TEAM_DAILY),
             // from Tournament, on round the cycle as its pill always went
             _ if tour => Cmd::Tour(false),
             _ => Cmd::Doubles(false),
@@ -219,6 +226,7 @@ impl Menu {
         match r.team {
             TEAM_GAUNTLET => Some("Gauntlet"),
             TEAM_CHALLENGE => Some("Challenge"),
+            TEAM_DAILY => Some("Daily"),
             _ => r.tour.then_some("Tournament"),
         }
     }
@@ -242,6 +250,8 @@ impl Menu {
                 (g.you, g.costume) = (Some(ch), co);
             }
             self.go(Screen::Gauntlet, out);
+        } else if mode == TEAM_DAILY {
+            self.daily_team_open();
         } else {
             (self.challenge.team, self.challenge.guest) = (true, false);
             self.challenge_open(out);
@@ -259,6 +269,20 @@ impl Menu {
         if std::mem::take(&mut c.team) {
             (c.guest, c.setup, c.done, c.playing) = (false, None, None, false);
         }
+        let d = &mut self.net.daily;
+        if std::mem::take(&mut d.team) {
+            (d.setup, d.playing) = (None, false);
+        }
+    }
+
+    /// F43: the host's Lobby (or ○) on the team's Daily challenge page: back in the lobby, its guests too.
+    pub(in super::super) fn team_close(&mut self, out: &mut Vec<Effect>) {
+        self.team_to_lobby(out);
+    }
+
+    /// The team's match rules as the host's pages built them: the Challenge match, or the Daily challenge's tier.
+    fn team_rules(&self) -> Option<&Setup> {
+        if self.team_mode() == TEAM_DAILY { self.net.daily.setup.as_ref() } else { self.challenge.setup.as_ref() }
     }
 
     /// The host closes the run's pages: back in the lobby (its guests too), the run dropped.
@@ -338,8 +362,8 @@ impl Menu {
                 let r = self.gauntlet.run.as_ref()?;
                 Some([Pick::disc(r.foe.0, r.foe.1), r.pair.map_or(Pick::disc(r.foe.0, r.foe.1), |p| Pick::disc(p.0, p.1))])
             }
-            TEAM_CHALLENGE => {
-                let s = self.challenge.setup.as_ref()?;
+            TEAM_CHALLENGE | TEAM_DAILY => {
+                let s = self.team_rules()?;
                 let v: Vec<Pick> = s.cpus.iter().map(|c| cpu_pick(c, people)).map(|(ch, co)| Pick::disc(ch, co)).collect();
                 Some([v.first()?.clone(), v.get(1).or(v.first())?.clone()])
             }
@@ -397,6 +421,8 @@ impl Menu {
                 s.pick.costume = (s.pick.costume + 1) % super::super::COSTUMES;
             }
         }
+        // F43: the team as a Daily challenge run's board names it
+        let who: Vec<(String, usize)> = people.iter().map(|s| (r.names.get(&s.peer).cloned().unwrap_or_else(|| "CPU".into()), s.pick.char)).collect();
         let ver = r.ver;
         let seats: Vec<Option<Seat>> = people.into_iter().chain(foes.into_iter().map(|pick| Seat { peer: CPU.into(), pick })).map(Some).collect();
         match self.team_mode() {
@@ -404,11 +430,14 @@ impl Menu {
                 let games = self.gauntlet.run.as_ref().map_or(4, |r| r.games);
                 (self.court, self.sets, self.games) = (COURTS, 0, games);
             }
-            _ => {
-                let Some(s) = self.challenge.setup.as_ref() else { return };
+            mode => {
+                let Some(s) = self.team_rules().cloned() else { return };
                 (self.court, self.umpire) = (s.court as usize, s.umpire);
                 self.sets = SETS.iter().position(|&n| n == s.sets as i32).unwrap_or(0);
                 self.games = s.games as i32;
+                if mode == TEAM_DAILY {
+                    self.daily_team_lined(&who);
+                }
             }
         }
         self.roll = dice();
@@ -440,7 +469,7 @@ impl Menu {
                 over: g.over.as_ref().map(|o| (o.run.clone(), o.lost)),
                 challenge: None,
             },
-            TEAM_CHALLENGE => Wire { challenge: self.challenge.setup.as_ref().map(Match::of), ..Wire::default() },
+            TEAM_CHALLENGE | TEAM_DAILY => Wire { challenge: self.team_rules().map(Match::of), ..Wire::default() },
             _ => return String::new(),
         };
         serde_json::to_string(&w).unwrap_or_default()
@@ -473,7 +502,7 @@ impl Menu {
         let mode = self.team_mode();
         if mode == 0 {
             // out of team-up (the host's mode pill): the pages go back to their solo selves
-            if self.gauntlet.team || self.challenge.team {
+            if self.gauntlet.team || self.challenge.team || self.net.daily.team {
                 self.team_pages_off();
                 self.net.team.on = false;
                 if matches!(self.screen, Screen::Gauntlet | Screen::Challenge) {
@@ -494,8 +523,8 @@ impl Menu {
             }
             return;
         }
-        if mode == TEAM_GAUNTLET {
-            // a guest's Gauntlet result is the host's to record (it comes back in the run): none left lying here
+        if mode == TEAM_GAUNTLET || mode == TEAM_DAILY {
+            // a guest's Gauntlet (or Daily challenge) result is the host's to record (it comes back in the run): none left lying here
             save_game::take_result();
         }
         self.team_follow(out);
@@ -565,6 +594,14 @@ impl Menu {
             return flags;
         }
         let Some(m) = w.challenge else { return flags };
+        if room.team == TEAM_DAILY {
+            // F43: the tier as the host sent it, on every machine; its result is the host's team run's
+            if self.net.hosting {
+                self.daily_team_kept();
+            }
+            let entry = crate::play::challenge::Entry { id: m.id, rank: 0, wins_needed: 0, reward: None, was_cleared: false, cleared_count: 0 };
+            return challenge_rules(flags, &m.setup(entry));
+        }
         let c = &mut self.challenge;
         if c.table.is_empty() {
             c.table = super::super::challenge_screen::table();
@@ -637,7 +674,7 @@ mod tests {
         assert_eq!((m.net.team.ask, net(&out)), (None, vec![Cmd::TeamUp(TEAM_CHALLENGE)]));
         let mut m = lobby(TEAM_GAUNTLET, true);
         m.mode_next(2, &mut out);
-        for _ in 0..2 {
+        for _ in 0..3 {
             m.team_ask_step(down, &mut out);
         }
         out.clear();
@@ -650,12 +687,12 @@ mod tests {
     }
 
     /// F42: an ordinary lobby goes into Team up without re-hosting: Doubles → Tournament → the Team up menu, whose
-    /// Gauntlet or Challenge changes the lobby's mode for everyone.
+    /// Gauntlet, Challenge or (F43) Daily challenge changes the lobby's mode for everyone.
     #[test]
     fn ordinary_lobby_into_team_up() {
         let up = Press { up: true, ..Default::default() };
         let ok = Press { ok: true, ..Default::default() };
-        for (ups, mode) in [(2, TEAM_GAUNTLET), (1, TEAM_CHALLENGE)] {
+        for (ups, mode) in [(3, TEAM_GAUNTLET), (2, TEAM_CHALLENGE), (1, TEAM_DAILY)] {
             let mut m = lobby(0, true);
             m.net.room.as_mut().unwrap().tour = true;
             let mut out = Vec::new();
@@ -684,7 +721,7 @@ mod tests {
         m.team_ask_step(back, &mut out);
         assert_eq!((m.net.team.ask, m.screen, m.sel), (None, Screen::Chars, 5), "○: the select again");
         m.mode_next(0, &mut out);
-        for _ in 0..3 {
+        for _ in 0..4 {
             m.team_ask_step(down, &mut out);
         }
         out.clear();
@@ -820,6 +857,43 @@ mod tests {
         m.gauntlet = gauntlet::Gauntlet { team: true, best: Some(team), ..Default::default() };
         let s = gauntlet::saved_text(&m, old.clone());
         assert_eq!((s.best, s.team), (Some(solo), Some(team)));
+    }
+
+    /// F43: the host's Start on a Daily challenge lobby opens the team run's page over the lobby; Play lines the day's
+    /// first tier up (the two people against its two computer players) and the run's wire gives host and guest the
+    /// same match: the same flags, the tier's override on both computer players. The host's launch takes the result.
+    #[test]
+    fn daily_team_same_tier_on_host_and_guest() {
+        use super::super::super::daily_challenge::{team_pairs, team_setup_of, tiers};
+        let mut host = lobby(TEAM_DAILY, true);
+        let mut out = Vec::new();
+        assert!(host.team_setup(&mut out));
+        assert!(host.net.daily.team && host.screen == Screen::Lobby);
+        out.clear();
+        host.online_step(Press { ok: true, ..Default::default() }, &mut out);
+        let day = host.net.daily.saved.day.clone();
+        let (t, pair) = (tiers(&day)[0].clone(), team_pairs(&day)[0]);
+        let cmds = net(&out);
+        let Some(Cmd::Lineup(true, seats)) = cmds.iter().find(|c| matches!(c, Cmd::Lineup(..))) else { panic!("{cmds:?}") };
+        let chars: Vec<usize> = seats.iter().map(|s| s.as_ref().unwrap().pick.char).collect();
+        assert_eq!(chars, [3, 5, t.foe.0, pair.0]);
+        let Some(Cmd::TeamRun(wire)) = cmds.iter().find(|c| matches!(c, Cmd::TeamRun(_))) else { panic!("{cmds:?}") };
+        let team = host.net.daily.saved.team.clone().unwrap();
+        assert_eq!((team.team.as_deref(), team.you, team.partner), (Some("Ann & Bo"), 3, Some(5)));
+
+        let mut room = host.net.room.clone().unwrap();
+        room.run = wire.clone();
+        let mut kept = host.clone();
+        let hf = kept.team_kept(&room, vec!["--play".into()]);
+        let gf = lobby(TEAM_DAILY, false).team_kept(&room, vec!["--play".into()]);
+        assert_eq!(hf, gf, "host and guest play the same match");
+        assert_eq!(hf, challenge_rules(vec!["--play".into()], &team_setup_of(&day, 0).unwrap()));
+        let f = crate::play::challenge_setup::Flags::from_args(&hf);
+        assert_eq!((f.cpus[1], f.cpus[3]), (t.over, t.over));
+        assert!(kept.net.daily.playing && kept.net.daily.saved.team.as_ref().unwrap().playing, "the host's launch takes the result");
+        // the host closes the page: back in the lobby, the team page off
+        host.online_step(Press { back: true, ..Default::default() }, &mut out);
+        assert!(!host.net.daily.team && host.net.daily.setup.is_none() && host.screen == Screen::Lobby);
     }
 
     /// A Challenge match's launch on a guest: its own save's record of the match, the host's rules in the flags.

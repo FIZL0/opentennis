@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 pub const SLOTS: usize = 8;
 /// A slot's text at most: a DHT item holds 1000 bytes, the DNS packet around it takes some.
 const SLOT_BYTES: usize = 900;
+/// F43: a Team up lobby playing the day's tiers as a doubles run (`Room::team`, beside `TEAM_GAUNTLET` and
+/// `TEAM_CHALLENGE`).
+pub const TEAM_DAILY: u8 = 3;
 /// A slot written longer ago than this is written again by the next player who reads it (DHT items fade in hours).
 const REFRESH_MICROS: i64 = 45 * 60 * 1_000_000;
 
@@ -26,6 +29,9 @@ pub struct Entry {
     /// The character they played.
     #[serde(rename = "c")]
     pub character: u8,
+    /// F43: a team's entry: the teammate's character (the name holds both players').
+    #[serde(rename = "p", default, skip_serializing_if = "Option::is_none")]
+    pub partner: Option<u8>,
     /// Tiers cleared.
     #[serde(rename = "t")]
     pub tiers: u8,
@@ -151,7 +157,7 @@ mod tests {
     use super::*;
 
     fn e(name: &str, tiers: u8, games: [u16; 2]) -> Entry {
-        Entry { name: name.into(), id: format!("id-{name}"), character: 0, tiers, games, rating: None }
+        Entry { name: name.into(), id: format!("id-{name}"), character: 0, partner: None, tiers, games, rating: None }
     }
 
     /// A finished run posted to today's (test) board shows up there, read back by a second reader as by the poster.
@@ -160,7 +166,7 @@ mod tests {
     #[ignore = "writes the pkarr relays"]
     fn daily_board_live_post_and_read_back() {
         let day = today();
-        let e = Entry { name: "F41 TEST".into(), id: format!("{:016x}", crate::net::unix_micros()), character: 9, tiers: 3, games: [11, 7], rating: Some(77) };
+        let e = Entry { name: "F41 TEST".into(), id: format!("{:016x}", crate::net::unix_micros()), character: 9, partner: None, tiers: 3, games: [11, 7], rating: Some(77) };
         let posted = crate::runtime().block_on(post(&day, e.clone())).unwrap();
         assert!(posted.contains(&e), "{posted:?}");
         let read = crate::runtime().block_on(board(&day)).unwrap();
@@ -190,11 +196,22 @@ mod tests {
     fn daily_board_slot_fits_a_record() {
         let mut slot = Vec::new();
         for k in 0..40u8 {
-            slot = merged(slot, Entry { name: format!("PLAYER NAME {k:02}"), id: format!("{k:016x}"), character: k % 14, tiers: k % 6, games: [k as u16, 3], rating: Some(80) });
+            slot = merged(slot, Entry { name: format!("PLAYER NAME {k:02}"), id: format!("{k:016x}"), character: k % 14, partner: None, tiers: k % 6, games: [k as u16, 3], rating: Some(80) });
         }
         assert!(slot_text(&slot).len() <= SLOT_BYTES && slot.len() >= 5, "{} entries", slot.len());
         assert!(slot.iter().all(|e| e.tiers >= 4), "the best kept");
         assert_eq!(slot_of("abcdef0123456789"), slot_of("abcdef0123456789"));
         assert!(record("20261201", SLOTS - 1).len() <= 15);
+    }
+
+    /// F43: a team's entry keeps its teammate's character through a record; a player's own carries none.
+    #[test]
+    fn daily_board_team_entry_round_trip() {
+        let t = Entry { name: "Ana & Bo".into(), id: "abc t".into(), character: 2, partner: Some(7), tiers: 3, games: [9, 4], rating: None };
+        let v = merged(vec![e("A", 1, [3, 0])], t.clone());
+        let back: Vec<Entry> = serde_json::from_str(&slot_text(&v)).unwrap();
+        assert_eq!(back[0], t);
+        assert_eq!(back[1].partner, None);
+        assert!(!slot_text(&[e("A", 1, [3, 0])]).contains("\"p\""));
     }
 }
