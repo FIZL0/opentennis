@@ -38,10 +38,8 @@ impl Menu {
         if self.paused && (self.bots[p] || self.bots[q]) {
             return false;
         }
-        let f = self.first_seat();
-        let empties_1p = q == f && self.seats[p].is_none() || p == f && self.seats[q].is_none();
         let differ = self.seats[p] != self.seats[q] || !self.paused && self.bots[p] != self.bots[q];
-        !empties_1p && differ
+        !self.empties_1p(p, q) && differ
     }
 
     /// Whether the mouse can pick up seat `p`'s card: something on it (a controller, or before a match a computer
@@ -115,8 +113,13 @@ pub(super) fn lift(d: &mut super::Draw, m: &Menu, p: usize, card: [f32; 4], quad
         d.out.extend(quads);
         return Vec::new();
     };
+    lift_by(d, p, card, quads, drag.offset())
+}
+
+/// Seat `p`'s card `quads` (drawn at `card`) lifted off by `[dx, dy]`: a dashed outline left on its seat, a soft
+/// shadow under it; returned to draw over everything else (the controllers screen's drag, F31's held player card).
+pub(super) fn lift_by(d: &mut super::Draw, p: usize, card: [f32; 4], quads: Vec<Quad>, [dx, dy]: [f32; 2]) -> Vec<Quad> {
     dashed(d, card, 14.0, look::RIM, seat(p).ring, hex(BG));
-    let [dx, dy] = drag.offset();
     let start = d.out.len();
     // a soft shadow under the lifted card
     rounded(d, [card[0] + 8.0 * PX, card[1] + 10.0 * PY, card[2], card[3]], 14.0, [0.0; 3], 60.0);
@@ -134,7 +137,11 @@ pub(super) fn lift(d: &mut super::Draw, m: &Menu, p: usize, card: [f32; 4], quad
 pub(super) fn target(d: &mut super::Draw, m: &Menu) {
     let Some(drag) = m.drag else { return };
     let Some(q) = m.drop_target(drag.from, drag.at) else { return };
-    let [x, y, w, h] = cards(m.grid.view, m.players())[q];
+    gold_ring(d, cards(m.grid.view, m.players())[q]);
+}
+
+/// The gold ring around a card a carried card would swap with.
+pub(super) fn gold_ring(d: &mut super::Draw, [x, y, w, h]: [f32; 4]) {
     super::frame::ringed(d, [x - 6.0 * PX, y - 6.0 * PY, w + 12.0 * PX, h + 12.0 * PY], 20.0 * PX, 4.0 * PX, GOLD, None);
 }
 

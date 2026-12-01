@@ -72,6 +72,10 @@ impl Menu {
         if let Some(q) = own && self.name_step(q, dev, k, out) {
             return;
         }
+        // F31: 1P picks up a player card and carries it to another slot
+        if self.card_carry_step(dev, k, out) {
+            return;
+        }
         // B449: the arrows go about the screen as its parts lie; ✕ on Start starts once every card is ready
         let k = Press { ok: k.ok && !k.name, ..k };
         let all = (0..self.players()).all(|q| self.players[q].ready);
