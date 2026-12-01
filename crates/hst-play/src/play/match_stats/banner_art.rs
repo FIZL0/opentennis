@@ -383,14 +383,14 @@ mod tests {
         let scale = 4.0;
         for d in std::iter::once(&GAME_SET_MATCH).chain(&ROWS) {
             let p = draw(d, scale);
-            let (_, rows) = ink(&p);
-            let top = rows.iter().position(|&r| r).unwrap() as f32 / scale;
-            let wd = &d.words[0];
-            assert!(
-                (top - (wd.y[0] - d.rw)).abs() <= 1.5,
-                "{}: top {top}",
-                wd.text
-            );
+            let w = p.width() as usize;
+            // every word's own top (NARROW WIN's and NARROW LOSS's second words start lower)
+            for wd in d.words {
+                let (x0, x1) = ((wd.x[0] * scale) as usize, (wd.x[1] * scale) as usize);
+                let inked = |y: usize| (x0..x1).any(|x| p.pixels()[y * w + x].alpha() >= 128);
+                let top = (0..p.height() as usize).find(|&y| inked(y)).unwrap() as f32 / scale;
+                assert!((top - (wd.y[0] - d.rw)).abs() <= 1.5, "{}: top {top}", wd.text);
+            }
         }
         let p = draw(&GAME_SET_MATCH, scale);
         let w = p.width() as usize;

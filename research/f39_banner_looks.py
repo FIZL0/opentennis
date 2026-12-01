@@ -64,9 +64,6 @@ def main():
         measure(rows[r * 80:(r + 1) * 80], f"row {r}")
 
 
-if __name__ == "__main__":
-    main()
-
 
 def stops(px, top, bot, n=7, mode=True):
     """The fill's most common (or mean) colour at n heights from `top` to `bot` (3-row windows), inside the dark outline."""
@@ -102,3 +99,7 @@ def vivid(sel):
     sat = a.max(1) - a.min(1)
     a = a[sat >= np.median(sat)]
     return tuple(int(v) for v in a.mean(0))
+
+
+if __name__ == "__main__":
+    main()
