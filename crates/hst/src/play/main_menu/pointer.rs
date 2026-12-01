@@ -611,11 +611,10 @@ pub(super) mod tests {
         assert_eq!(m.screen, Screen::Mode);
         tap(&mut m, 320.0, 150.0); // Singles
         assert_eq!(m.screen, Screen::Chars);
-        // B375: the mode bar over the roster swaps Singles ↔ Doubles for 1P (the mouse is the keyboard's)
+        // F25: the mode pill over the roster only says the format (Play's mode list picked it): no tap swaps it
         let [sx, sy, sw, _] = m.grid.strip;
-        tap(&mut m, sx + sw - 60.0, sy - 19.0);
-        assert!(m.doubles);
-        tap(&mut m, sx + sw - 60.0, sy - 19.0);
+        let (h, _) = hits(&m);
+        assert!(hit_at(&h, Vec2::new((sx + sw - 60.0) / 640.0, (sy - 19.0) / 448.0), 4.0 / 3.0, 1.0, SLOP_TOUCH).is_none());
         assert!(!m.doubles);
         // a face (B296: roster cell 1 + its place in the disc grid, after the Random card) in 1P's column (B368): 1P
         // moves there and is ready; then the face for the computer's pick, in its column

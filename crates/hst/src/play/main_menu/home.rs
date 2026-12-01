@@ -54,6 +54,13 @@ impl Menu {
         if crate::update::latest().is_some() {
             v.push(Row::Update);
         }
+        // F25: the Clubhouse puts Online at the top of the right column
+        if super::clubhouse::on()
+            && let Some(at) = v.iter().position(|&r| r == Row::Online)
+        {
+            v.remove(at);
+            v.insert((v.len() + 1).div_ceil(2), Row::Online); // the right column's top: tiles fill column by column
+        }
         if cfg!(not(any(target_os = "ios", target_os = "android"))) {
             v.push(Row::Quit);
         }

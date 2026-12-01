@@ -13,3 +13,8 @@
 - Challenge and Gauntlet: you now pick your player on the usual character select. In a doubles Challenge you pick your computer partner there too, the opponents are shown locked in, characters the match doesn't allow are greyed out, and the match's conditions are listed under the cards.
 - The main menu's player card now keeps your career stats: matches played and won, points won, sweet spot, net play and forehand rates, missed shots, double faults and your fastest serve.
 - Challenge and Gauntlet keep the costume and playing hand you pick on the character select, and a doubles Challenge partner starts on the Random card.
+- Main menu: calmer tiles (no characters peeking or bouncing ball, no tip ticker), Online at the top of the right column, and the player card stays on player 1; L1 / R1 flip it to your other saved players.
+- Online now offers the same choices as Play: Singles and Doubles find (or open) a lobby of that kind, Tournament opens a lobby already set for a cup, and Find a lobby lists the open ones (Join by Code is there too).
+- Local matches: Singles or Doubles is picked on Play's list; the character select no longer swaps it with the square button, and costume, hand and leave are shown on each player's card instead of the footer.
+- Challenge and Gauntlet: a new look with the planet seen from orbit behind the board, the classes or the ladder as medals up the right edge, and the match's characters big in 3D with their grades.
+- Extras is now one big Support my work button for Ko-fi.
