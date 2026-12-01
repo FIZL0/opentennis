@@ -114,7 +114,7 @@ impl Menu {
     }
 
     /// The Rematch card's words: "Singles - Carol vs Kent", "Random Court - 1 set".
-    fn rematch_lines(&self, text: &Text) -> (String, String) {
+    pub(super) fn rematch_lines(&self, text: &Text) -> (String, String) {
         let name = |p: usize| match self.pick(p).0 {
             Who::Disc(c) => CHAR_NAMES[c].to_string(),
             Who::Mod(i) => self.mods.get(i).map_or("?".into(), |m| m.name.clone()),
@@ -280,6 +280,13 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
     // M195: the Continue screen over it
     if m.saved.open {
         return super::continue_screen::layout(d, m, text, hand_x);
+    }
+    // F22: the Clubhouse (tiles and the player card), the update and stale asks over it as over the list
+    if super::clubhouse::on() {
+        super::clubhouse::layout(d, m, text, pads);
+        stale_layout(d, m, hand_x);
+        super::update_ask::layout(d, m, hand_x);
+        return;
     }
     d.frame(0, super::WALL);
     // the header's right: pads and disc (the US or, M163a1a, the Japanese release: `exe`), B302's build version and commit
@@ -1024,6 +1031,8 @@ pub(super) fn faces(m: &Menu) -> Vec<Who> {
         v.extend((0..m.players()).map(|p| m.pick(p).0));
     }
     v.extend(shown_mods(m).into_iter().map(Who::Mod));
+    // F22: the Clubhouse's mascots and player card
+    v.extend(super::clubhouse::faces(m));
     let mut seen = std::collections::HashSet::new();
     v.retain(|w| seen.insert(*w));
     v

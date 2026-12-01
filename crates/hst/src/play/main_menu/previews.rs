@@ -776,6 +776,8 @@ fn sync(
         // B192: and the confirm screen's players
         // B370: and the lobby's seat cards; the Controllers screen's
         Some(_) if matches!(menu.screen, Screen::Chars | Screen::Confirm | Screen::Lobby | Screen::Assign) => layout(&menu, &art.2, &bind, &[], 0.0).0,
+        // F22: the Clubhouse main menu's player card
+        Some(_) if super::clubhouse::card_shown(&menu) => layout(&menu, &art.2, &bind, &[], 0.0).0,
         _ => Vec::new(),
     };
     let dx = slide.incoming().map_or(0.0, |s| s.0);
@@ -794,7 +796,7 @@ fn sync(
     let (shown, since) = &mut *cards;
     for (p, slot) in shown.iter_mut().enumerate() {
         let want = quads.iter().enumerate().find(|(_, q)| q.tex == Tex::Preview(p));
-        let key = want.map(|_| menu.pick(p));
+        let key = want.map(|_| menu.preview_pick(p));
         if since[p].map(|s| s.0) != key {
             since[p] = key.map(|k| (k, now));
             pending.0[p] = None;

@@ -3907,6 +3907,7 @@ name = "hst"
 version = "1.10.0"
 dependencies = [
  "bevy",
+ "chrono",
  "hst-base",
  "hst-data",
  "hst-play",
