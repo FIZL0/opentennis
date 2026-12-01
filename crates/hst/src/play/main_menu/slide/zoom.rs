@@ -256,11 +256,8 @@ fn flown(quads: &[Quad], tile: &Tile, s: f32) -> Vec<Quad> {
 fn morph(rect: [f32; 4], r: f32, ring: [f32; 3], fill: [f32; 3]) -> Vec<Quad> {
     [INK, ring, fill]
         .into_iter()
-        .enumerate()
-        .flat_map(|(i, rgb)| {
-            crate::play::menu_art::box_quads(i, rect, r)
-                .map(|(src, dst)| Quad { tex: Tex::Pill, src, dst, rgb, alpha: 128.0, tile: false, anchor: Anchor::Centre, angle: 0.0, round: [0.0; 4], rim: 0.0 })
-        })
+        .zip(crate::play::pill::box_layers(rect, r))
+        .map(|(rgb, band)| Quad { tex: Tex::Solid, src: [0.0; 4], dst: band.rect, rgb, alpha: 128.0, tile: false, anchor: Anchor::Centre, angle: 0.0, round: [band.radius; 4], rim: band.width.unwrap_or(0.0) })
         .collect()
 }
 
@@ -335,6 +332,15 @@ mod tests {
         Quad { tex, src: [0.0; 4], dst, rgb, alpha: 128.0, tile: false, anchor, angle: 0.0, round: [0.0; 4], rim: 0.0 }
     }
 
+    /// A rounded box layer (B798: boxes are whole rounded quads).
+    fn rounded(anchor: Anchor, dst: [f32; 4], rgb: [f32; 3]) -> Quad {
+        Quad { round: [16.0; 4], ..quad(Tex::Solid, anchor, dst, rgb) }
+    }
+
+    fn boxy(q: &Quad) -> bool {
+        q.tex == Tex::Solid && q.round != [0.0; 4]
+    }
+
     const BAND: [f32; 3] = [40.0, 70.0, 105.0];
     const HUE: [f32; 3] = [60.0, 100.0, 50.0];
 
@@ -343,7 +349,7 @@ mod tests {
         vec![
             quad(Tex::Sheet(0), Anchor::Span, [0.0, 0.0, 640.0, 448.0], WHITE),
             quad(Tex::Solid, Anchor::Span, [0.0, 0.0, 640.0, 14.0], BAND),
-            quad(Tex::Pill, Anchor::Span, [-30.0, -30.0, 200.0, 70.0], BAND),
+            rounded(Anchor::Span, [-30.0, -30.0, 200.0, 70.0], BAND),
             quad(Tex::Font, Anchor::Span, [38.0, 3.0, 22.0, 38.0], WHITE),
             quad(Tex::Solid, Anchor::Centre, [100.0, 200.0, 200.0, 100.0], [90.0; 3]),
         ]
@@ -357,7 +363,7 @@ mod tests {
     fn home() -> Vec<Quad> {
         vec![
             quad(Tex::Solid, Anchor::Centre, [-100.0, 0.0, 840.0, 448.0], [30.0; 3]),
-            quad(Tex::Pill, Anchor::Centre, [20.0, 100.0, 178.0, 68.0], HUE),
+            rounded(Anchor::Centre, [20.0, 100.0, 178.0, 68.0], HUE),
             quad(Tex::Font, Anchor::Centre, [32.0, 110.0, 15.0, 22.0], WHITE),
         ]
     }
@@ -391,12 +397,14 @@ mod tests {
         let z = Zoom { tile: tile(), back: false };
         let first = z.frame(0.0, &home(), page());
         // the morph starts as the tile's box, in its colour, and the name is at the tile's
-        let fill: Vec<&Quad> = first.iter().filter(|q| q.tex == Tex::Pill && q.rgb == HUE && q.anchor == Anchor::Centre).collect();
-        let l = fill.iter().map(|q| q.dst[0]).fold(f32::MAX, f32::min);
+        assert!(first.iter().any(|q| boxy(q) && q.rgb == HUE && q.anchor == Anchor::Centre));
+        // B798: the layers are inset whole quads, so the outer rim is the one at the tile's edge
+        let rim: Vec<&Quad> = first.iter().filter(|q| boxy(q) && q.rgb == INK && q.anchor == Anchor::Centre).collect();
+        let l = rim.iter().map(|q| q.dst[0]).fold(f32::MAX, f32::min);
         assert!((l - 20.0).abs() < 0.01, "{l}");
         assert!(first.iter().any(|q| q.tex == Tex::Font && q.dst[..2] == [32.0, 110.0]));
         // the page's tab waits for it; the band hasn't started across
-        assert!(!first.iter().any(|q| q.anchor == Anchor::Span && q.tex == Tex::Pill));
+        assert!(!first.iter().any(|q| q.anchor == Anchor::Span && boxy(q)));
         let mid = z.frame(open::MORPH / 2.0, &home(), page());
         let band = mid.iter().find(|q| q.dst[3] == 14.0).unwrap();
         assert!(band.dst[0] == -100.0 && band.dst[2] > 0.0 && band.dst[2] < 840.0);
@@ -412,8 +420,8 @@ mod tests {
         let z = Zoom { tile: tile(), back: true };
         let first = z.frame(0.0, &page(), home());
         // the page's tab is gone at once, the morph in its place; the home's tile waits
-        assert!(!first.iter().any(|q| q.anchor == Anchor::Span && q.tex == Tex::Pill));
-        assert!(!first.iter().any(|q| q.anchor == Anchor::Centre && q.tex == Tex::Pill && q.dst == [20.0, 100.0, 178.0, 68.0]));
+        assert!(!first.iter().any(|q| q.anchor == Anchor::Span && boxy(q)));
+        assert!(!first.iter().any(|q| q.anchor == Anchor::Centre && boxy(q) && q.dst == [20.0, 100.0, 178.0, 68.0]));
         let end = z.frame(z.len(), &page(), home());
         // the page's wall stays under the home's backdrop until the next frame drops the old screen
         assert_eq!(&end[1..], home().as_slice());
