@@ -1,0 +1,184 @@
+//! The mouse, fingers and wheel turned into `Pending` acts (the `pointer` system).
+
+use super::*;
+
+/// Where the mouse was, the finger down (its id, where it went down, where the last drag step was, whether it
+/// dragged), the wheel's part-notches and when a finger last touched (the browser's mouse events copied from a touch
+/// are dropped).
+#[derive(Default)]
+pub(in crate::play::main_menu) struct State {
+    mouse: Option<Vec2>,
+    /// B233: the row or face the mouse is over: hovering selects only on moving onto a new one, so a resting mouse
+    /// that reports a jitter (sub-pixel moves, a compositor re-sending it, a pad's touchpad) can't pull the pad's or
+    /// keyboard's cursor back every frame.
+    hovered: Option<Act>,
+    finger: Option<(u64, Vec2, Vec2, bool)>,
+    wheel: f32,
+    touched: f32,
+    /// B597: the left button went down on a card the assignment can drag: its seat, where it went down (window px),
+    /// where it was last carried to (none until it moves far enough to be a drag); its click waits for the release.
+    press: Option<(usize, Vec2, Option<Vec2>)>,
+}
+
+/// B597: how far (448-high px) the mouse moves with the button held before a card's press is a drag, not a click.
+const DRAG_CARD: f32 = 6.0;
+
+/// A point in the view (fractions, 0..1) in the menus' centred 640×448 units (`Anchor::Centre`'s inverse).
+pub(in crate::play::main_menu) fn to_menu(p: Vec2, aspect: f32, k: f32) -> [f32; 2] {
+    let (share, vshare) = widescreen::menu_shares(aspect, k);
+    [(p.x * 100.0 - 50.0 * (1.0 - share)) * 6.4 / share, (p.y * 100.0 - 50.0 * (1.0 - vshare)) * 4.48 / vshare]
+}
+
+/// B748: the share of the screen, each way, a finger's tap on the splash must land in to start (user 2026-11-20): a
+/// grip touch on an edge or in a corner as the phone is picked up doesn't.
+const SPLASH_MIDDLE: f32 = 0.75;
+
+/// Whether `p` lies in the middle [`SPLASH_MIDDLE`] of a screen `size`, both ways.
+pub(super) fn splash_middle(p: Vec2, size: Vec2) -> bool {
+    let edge = size * (1.0 - SPLASH_MIDDLE) / 2.0;
+    p.cmpge(edge).all() && p.cmple(size - edge).all()
+}
+
+/// The mouse, fingers and wheel → `Pending`.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::play) fn pointer(
+    window: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
+    mut wheel: MessageReader<MouseWheel>,
+    hits: Res<Hits>,
+    time: Res<Time>,
+    mut pending: ResMut<Pending>,
+    mut st: Local<State>,
+    menu: Option<Res<Menu>>,
+) {
+    let Ok(win) = window.single() else { return };
+    #[allow(unused_mut)]
+    let mut size = Vec2::new(win.width().max(1.0), win.height().max(1.0));
+    // the browser's touches and mouse come in the page's CSS px, which the canvas (the whole page) needn't match: a
+    // phone's backing store can be smaller than CSS × devicePixelRatio (seen at half in Chrome's phone emulation)
+    #[cfg(target_arch = "wasm32")]
+    if let Some(css) = crate::web::page_size() {
+        size = css;
+    }
+    // B748: the splash's tap-anywhere counts only in the middle of the whole screen
+    let screen = size;
+    let splash = menu.as_ref().is_some_and(|m| m.splash_open());
+    // B117: measured in the view (a fixed aspect ratio's centred rect)
+    let off = widescreen::view(size).min;
+    let size = widescreen::in_view(size, off).0;
+    let aspect = size.x / size.y;
+    let at = |p: Vec2, slop: f32| hit_at(&hits.0, (p - off) / size, aspect, widescreen::menu_scale(), slop);
+    let mut out = |a: Option<Act>, tap: bool| pending.0.extend(a.map(|a| (a, tap)));
+    let mut at_now = AT.lock().unwrap_or_else(|e| e.into_inner());
+    let now = time.elapsed_secs();
+    let hover = |a: Option<Act>| a.filter(|a| matches!(a, Act::Row(..) | Act::Cell(..) | Act::Wipe(_)));
+    // the mouse also hovers Browse's tiles (a finger doesn't: it scrolls them)
+    let mouse_hover = |a: Option<Act>| a.filter(|a| matches!(a, Act::Row(..) | Act::Cell(..) | Act::Tile(_) | Act::Wipe(_)));
+    // B368: the select column under a point (its tiles or the grid round them): the wheel and drags scroll it
+    let column = |a: Option<Act>| match a {
+        Some(Act::Cell(p, _) | Act::Grid(p) | Act::Section(p, _) | Act::Page(p, _)) => Some(p),
+        _ => None,
+    };
+    // touch
+    for t in touches.iter_just_pressed() {
+        if st.finger.is_none() {
+            st.finger = Some((t.id(), t.position(), t.position(), false));
+            *at_now = Some(((t.position() - off) / size, aspect));
+            out(hover(at(t.position(), SLOP_TOUCH)), false);
+        }
+    }
+    if let Some((id, start, last, dragged)) = st.finger.as_mut() {
+        if let Some(t) = touches.get_pressed(*id) {
+            let d = (t.position() - *last) / size * 448.0;
+            let step = |v: f32| if v.abs() >= DRAG { v.signum() as i32 } else { 0 };
+            let (sx, sy) = (step(d.x * size.x / size.y), step(d.y));
+            if let Some(p) = column(at(*start, SLOP_TOUCH)) {
+                // B368: a drag on a select column's grid scrolls that column, up and down only
+                if sy != 0 {
+                    *dragged = true;
+                    *last = t.position();
+                    out(Some(Act::Scroll(p, -sy)), true);
+                }
+            } else if sx != 0 || sy != 0 {
+                *dragged = true;
+                *last = t.position();
+                // the finger pulls the list: up moves the cursor down
+                out(Some(press(|k| (k.down, k.up, k.right, k.left) = (sy < 0, sy > 0, sx < 0, sx > 0))), true);
+            }
+        } else if touches.iter_just_released().chain(touches.iter_just_canceled()).any(|t| t.id() == *id) {
+            if !*dragged && touches.iter_just_released().any(|t| t.id() == *id) {
+                let a = at(*start, SLOP_TOUCH);
+                out(a.or(hits.1.filter(|_| !splash || splash_middle(*start, screen))), true);
+            }
+            st.finger = None;
+        } else {
+            st.finger = None;
+        }
+    }
+    if touches.iter().next().is_some() || touches.iter_just_released().next().is_some() {
+        st.touched = now;
+    }
+    // mouse (not the browser's copy of a touch)
+    if now - st.touched > 0.6 && MOUSE_IDLE.load(Ordering::Relaxed) {
+        // hidden: still follow what's under it, so waking it (a compositor's stray motion as the pointer hides or shows)
+        // doesn't pull the pad's or keyboard's cursor back to the row it rests on; only moving onto another row does
+        if let Some(c) = win.cursor_position() {
+            (st.mouse, st.hovered) = (Some(c), mouse_hover(at(c, SLOP)));
+        }
+        *at_now = None;
+    } else if now - st.touched > 0.6 {
+        let c = win.cursor_position();
+        *at_now = c.map(|c| ((c - off) / size, aspect));
+        // no position (the pointer left, or the compositor's leave / enter as it hides): what it was over stays, so
+        // coming back to the same row doesn't select it again
+        if c.is_some() && c != st.mouse {
+            st.mouse = c;
+            let a = c.and_then(|c| mouse_hover(at(c, SLOP)));
+            // B597: a card held down doesn't move the focus about as it passes over the others
+            if a != st.hovered && st.press.is_none() {
+                st.hovered = a;
+                out(a, false);
+            }
+        }
+        if mouse.just_pressed(MouseButton::Left)
+            && let Some(c) = c
+        {
+            let a = at(c, SLOP);
+            // B597: a press on a card the assignment can drag waits: a drag carries it, a click is the click on release
+            match a {
+                Some(Act::Row(p, _)) if menu.as_ref().is_some_and(|m| m.draggable(p)) => st.press = Some((p, c, None)),
+                _ => out(a.or(hits.1), true),
+            }
+        }
+    }
+    // B597: the held card: past `DRAG_CARD` it follows the mouse; let go, it lands (or, never moved, is the click)
+    let (mouse_at, on_assign) = (st.mouse, menu.as_ref().is_some_and(|m| m.screen == Screen::Assign));
+    if let Some((p, start, carried)) = st.press.as_mut() {
+        let now_at = mouse_at.unwrap_or(*start);
+        let menu_at = |c: Vec2| to_menu((c - off) / size, aspect, widescreen::menu_scale());
+        if !mouse.pressed(MouseButton::Left) {
+            if carried.is_some() {
+                out(Some(Act::Land(*p, menu_at(now_at))), true);
+            } else if on_assign {
+                out(at(*start, SLOP).or(hits.1), true);
+            }
+            st.press = None;
+        } else if *carried != Some(now_at) && (carried.is_some() || (now_at - *start).length() / size.y * 448.0 >= DRAG_CARD) {
+            *carried = Some(now_at);
+            out(Some(Act::Carry(*p, menu_at(*start), menu_at(now_at))), true);
+        }
+    }
+    for e in wheel.read() {
+        st.wheel += if e.unit == MouseScrollUnit::Line { e.y } else { e.y / 40.0 };
+    }
+    while st.wheel.abs() >= 1.0 {
+        let up = st.wheel > 0.0;
+        st.wheel -= st.wheel.signum();
+        // B368: over a select column, the wheel scrolls its grid
+        match st.mouse.and_then(|c| column(at(c, SLOP))) {
+            Some(p) => out(Some(Act::Scroll(p, if up { -1 } else { 1 })), true),
+            None => out(Some(Act::Wheel(!up)), true),
+        }
+    }
+}
