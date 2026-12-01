@@ -4280,8 +4280,9 @@ fn bgm(menu: Res<Menu>, tracks: Option<Res<MenuBgm>>, sound: Option<Res<Sound>>,
 /// B795: whether the primary window has the focus (`track_focus`; none yet counts as focused).
 static WINDOW_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// A browser hands its tab the pads only while the tab shows, and its canvas may lack focus until clicked: native only.
 fn track_focus(windows: Query<&Window, With<bevy::window::PrimaryWindow>>) {
-    let focused = windows.single().map_or(true, |w| w.focused);
+    let focused = cfg!(target_arch = "wasm32") || windows.single().map_or(true, |w| w.focused);
     WINDOW_FOCUSED.store(focused, std::sync::atomic::Ordering::Relaxed);
 }
 
