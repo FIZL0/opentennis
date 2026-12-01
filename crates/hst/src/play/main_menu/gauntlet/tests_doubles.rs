@@ -156,7 +156,8 @@ fn a_second_human_partners_on_its_own_device() {
 #[test]
 fn format_rows_and_the_team_setup() {
     let mut m = Menu::default();
-    assert_eq!(m.gauntlet_setup_rows().iter().map(|r| r.1).collect::<Vec<_>>(), [FORMAT, "Start rank", "Games", "Start"]);
+    // F28: a local run's strip (Sets, Games, the handicaps, Offbeat Rules) between Start rank and Start
+    assert_eq!(m.gauntlet_setup_rows().iter().map(|r| r.1).collect::<Vec<_>>(), [FORMAT, "Start rank", "Sets", "Games", "Your handicap", "COM handicap", "Offbeat Rules", "Start"]);
     m.gauntlet.team = true;
     assert_eq!(m.gauntlet_setup_rows().len(), SETUP_ROWS.len());
     m.sel = 0;

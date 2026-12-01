@@ -31,7 +31,7 @@ fn mod_char(id: &str, donor: usize, ai_row: usize, costumes: usize) -> crate::mo
     }
 }
 
-fn menu_with_mods() -> Menu {
+pub(super) fn menu_with_mods() -> Menu {
     set_ranks(&ranks());
     let mut m = Menu::default();
     let mut joke = mod_char("joke", 2, 2, 1);

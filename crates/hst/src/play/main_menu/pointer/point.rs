@@ -16,6 +16,8 @@ impl Menu {
             _ if self.listing.is_some() => self.listing.replace(i),
             // B40g2 (concept): the Offbeat Rules box's rules
             Screen::Confirm if self.rules.is_some() => super::super::offbeat::choose(self, i),
+            // F28: the box over the Gauntlet Setup page
+            Screen::Gauntlet if self.rules.is_some() => super::super::offbeat::choose(self, i),
             _ if self.mod_asking() => Some(std::mem::replace(&mut self.net.ask_row, i)),
             Screen::Mode if !self.online() => Some(std::mem::replace(&mut self.sel, i)),
             Screen::Mode => Some(std::mem::replace(&mut self.doubles, i == 1) as usize),

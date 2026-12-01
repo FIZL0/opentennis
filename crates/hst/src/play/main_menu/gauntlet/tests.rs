@@ -114,7 +114,7 @@ fn main_menu_to_a_run_and_its_end() {
     m.step(Dev::Keys, press(|p| p.right = true)); // start one rank up
     m.step(Dev::Keys, press(|p| p.up = true));
     m.step(Dev::Keys, press(|p| p.up = true)); // wraps to Choose your player
-    assert_eq!((m.sel, m.gauntlet.doubles), (3, false));
+    assert_eq!((m.gauntlet_setup_row(), m.gauntlet.doubles), (SetupRow::Go, false));
     // F22: the character select, the opponent a locked Random card; 1P on Ashley, ready: the run starts
     m.gauntlet.you = Some(Who::Disc(0));
     m.step(Dev::Keys, ok);

@@ -34,6 +34,10 @@ impl Menu {
         if self.gauntlet.team && self.team_gauntlet_step(k, out) {
             return;
         }
+        // F28: the Offbeat Rules box over the Setup page takes every press while it's up
+        if self.gauntlet.page == Page::Setup && self.gauntlet_rules_step(k, out) {
+            return;
+        }
         // F27: △ on Setup or the Ladder: Open to online, a buddy joining as your partner
         if k.card && !self.gauntlet.team && self.gauntlet.page != Page::Over {
             return self.open_to_online(crate::net::TEAM_GAUNTLET, out);
@@ -70,6 +74,9 @@ impl Menu {
     }
 
     fn gauntlet_setup_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        if !self.gauntlet.team {
+            return self.gauntlet_local_setup_step(k, out);
+        }
         super::super::step_rows(k, self.gauntlet_setup_rows().len(), &mut self.sel, out);
         if k.back {
             return self.gauntlet_home(out, 1);
@@ -93,6 +100,60 @@ impl Menu {
             // F22: the player is picked on the normal roster
             self.contest_gauntlet(out);
         }
+    }
+
+    /// F28: a local run's Setup page: ↑↓ go between Format, Start rank, the strip and Start; in the strip ←→ go
+    /// between its cells and ✕ (or a tap) steps the chosen one (Offbeat Rules: opens its box, as Select / C does
+    /// anywhere on the page); on Format and Start rank ←→ (or ✕) change it; ✕ on Start picks your player.
+    fn gauntlet_local_setup_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        if k.back {
+            return self.gauntlet_home(out, 1);
+        }
+        if k.hand {
+            return self.gauntlet_rules_open(out);
+        }
+        let rows = self.gauntlet_setup_rows();
+        let row = self.gauntlet_setup_row();
+        if row.in_strip() && (k.left || k.right) {
+            let to = if k.left { self.sel.checked_sub(1) } else { Some(self.sel + 1) };
+            if let Some(to) = to.filter(|&t| rows.get(t).is_some_and(|r| r.0.in_strip())) {
+                self.sel = to;
+                out.push(Effect::Sound(0));
+            }
+            return;
+        }
+        if k.up || k.down {
+            // the strip is one line: in from above or below on its first cell
+            let lines: Vec<usize> = (0..rows.len()).filter(|&i| i == 0 || !(rows[i].0.in_strip() && rows[i - 1].0.in_strip())).collect();
+            let at = lines.iter().rposition(|&i| i <= self.sel).unwrap_or(0);
+            let n = lines.len();
+            self.sel = lines[if k.up { (at + n - 1) % n } else { (at + 1) % n }];
+            out.push(Effect::Sound(0));
+            return;
+        }
+        match row {
+            SetupRow::Rules if k.ok => self.gauntlet_rules_open(out),
+            SetupRow::Go if k.ok => self.contest_gauntlet(out),
+            SetupRow::Format if k.ok || k.left || k.right || k.page => self.gauntlet_format(!self.gauntlet.doubles, out),
+            _ if k.page => self.gauntlet_format(!self.gauntlet.doubles, out),
+            SetupRow::Start if k.ok || k.left || k.right => {
+                let n = self.gauntlet_ladder().len().max(1);
+                let g = &mut self.gauntlet;
+                g.start = ((g.start.min(n - 1) + n) as i64 + if k.left { -1 } else { 1 }).rem_euclid(n as i64) as usize;
+                out.push(Effect::Sound(0));
+            }
+            r if r.in_strip() && k.ok => {
+                self.gauntlet_rule_step(r, false);
+                out.push(Effect::Sound(0));
+            }
+            _ => {}
+        }
+    }
+
+    /// F28: the Offbeat Rules box up over the Setup page, on its first rule.
+    fn gauntlet_rules_open(&mut self, out: &mut Vec<Effect>) {
+        self.rules = Some(0);
+        out.push(Effect::Sound(2));
     }
 
     /// F37: Singles / Doubles: the pages show that format's kept run (its Ladder) or its Setup page, and its best.
@@ -183,8 +244,22 @@ impl Menu {
         let l = self.gauntlet_ladder();
         let g = &self.gauntlet;
         let top = l.last().map_or("-".to_string(), |r| rank_name(r.rank).to_string());
+        let format = ("FORMAT", if g.doubles && !g.team { "Doubles ladder" } else { "Singles ladder" }.into());
+        if !g.team {
+            // F28: the run's rules, as Play's confirm strip has them (no Court or Umpire: random at each rung)
+            let r = g.run.as_ref().map_or(g.rules, |r| r.rules);
+            let n = self.gauntlet_court_players();
+            return vec![
+                format,
+                ("START RANK", value(self, &l, 0)),
+                ("SETS", SETS[r.sets.min(SETS.len() - 1)].to_string()),
+                ("GAMES", value(self, &l, 1)),
+                ("HANDICAP", r.handicap_words(g.doubles)),
+                ("OFFBEAT RULES", r.rules_list(n)),
+            ];
+        }
         vec![
-            ("FORMAT", if g.doubles && !g.team { "Doubles ladder" } else { "Singles ladder" }.into()),
+            format,
             ("START RANK", value(self, &l, 0)),
             ("GAMES", value(self, &l, 1)),
             ("OPPONENTS", format!("{} rungs to {top}", l.len().saturating_sub(g.start))),
@@ -221,6 +296,10 @@ impl Menu {
             m.1 = g.partner_costume;
         }
         run.mate_swap = g.partner_swap && run.mate.is_some();
+        // F28: the Setup page's rules, kept for the whole run (a team-up run's lobby carries none)
+        if !g.team {
+            run.rules = g.rules;
+        }
         g.run = Some(run);
         (g.over, g.page) = (None, Page::Ladder);
         self.go(Screen::Gauntlet, out);
@@ -241,6 +320,10 @@ impl Menu {
         // Try again and New start rank begin from this run's picks (a resumed run's too)
         (g.start, g.you, g.costume, g.swap) = (rung_of(&l, run.start), you, run.you.1, run.swap);
         g.games = GAMES.iter().position(|&n| n == run.games).unwrap_or(g.games);
+        // F28: and its rules
+        if !g.team {
+            g.rules = run.rules;
+        }
         let b = Best::of(&run, lost.is_some());
         let new_best = b.beats(g.best.as_ref());
         if new_best {
@@ -274,6 +357,7 @@ impl Menu {
         if self.umpire as usize > UMPIRES {
             self.umpire = UMPIRES as u8;
         }
+        self.gauntlet_rules_apply();
         self.gauntlet.playing = true;
         self.screen = Screen::Playing;
         out.extend([Effect::Sound(2), Effect::Launch]);
@@ -306,6 +390,7 @@ impl Menu {
         if self.umpire as usize > UMPIRES {
             self.umpire = UMPIRES as u8;
         }
+        self.gauntlet_rules_apply();
         self.gauntlet.playing = true;
         self.screen = Screen::Playing;
         out.extend([Effect::Sound(2), Effect::Launch]);
@@ -327,6 +412,7 @@ impl Menu {
             return false;
         }
         self.gauntlet.playing = false;
+        self.gauntlet_rules_restore();
         // the result screen's choice: the run goes on from its own pages whatever it was
         crate::play::match_stats::next::take();
         (self.screen, self.gauntlet.page, self.sel) = (Screen::Gauntlet, Page::Ladder, 0);
@@ -353,6 +439,12 @@ impl Menu {
         use super::super::legend::Act as L;
         match self.gauntlet.page {
             Page::Setup if self.gauntlet.team => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
+            // F28: the rules box up
+            Page::Setup if self.rules.is_some() => vec![(L::UpDown, "Move"), (L::Ok, "Change"), (L::Back, "Close")],
+            Page::Setup if self.gauntlet_setup_row().in_strip() => {
+                let ok = if self.gauntlet_setup_row() == SetupRow::Rules { "Open" } else { "Change" };
+                vec![(L::Move, "Move"), (L::Ok, ok), (L::Hand, "Rules"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")]
+            }
             Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Ladder if self.gauntlet.team && self.net.team.own => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
@@ -381,8 +473,25 @@ pub(in crate::play::main_menu) fn faces(m: &Menu) -> Vec<Who> {
 
 /// `HST_MENU=gauntlet-…` shots: `-setup`, `-ladder` (three wins in), `-over` (lost the fourth, a new best); F30:
 /// `-roster-mods` (1P on the first mod character) and `-ladder-mods` (the next computer player a mod character); F37:
-/// `-setup-doubles`, `-roster-doubles`, `-ladder-doubles` and `-over-doubles`, a doubles run's (partner Kaito).
+/// `-setup-doubles`, `-roster-doubles`, `-ladder-doubles` and `-over-doubles`, a doubles run's (partner Kaito); F28:
+/// `-rules` after any of them, the run with rules set (3 sets, your handicap 1 weight, Bounce and Turbo), on Setup the
+/// Offbeat Rules cell chosen, and `-rules-box` its box up.
 pub(in crate::play::main_menu) fn sample(m: &mut Menu, screen: &str) {
+    let rules = screen.contains("-rules");
+    let boxed = screen.ends_with("-rules-box");
+    let screen = &*screen.replace("-rules-box", "").replace("-rules", "");
+    if rules {
+        let offbeat = crate::play::offbeat::Offbeat { irregular: true, turbo: true, ..default() };
+        m.gauntlet.rules = RunRules { sets: 1, handicap: [1, 0], offbeat, first_serve: 0 };
+    }
+    sample_page(m, screen);
+    if rules && m.gauntlet.page == Page::Setup && m.contest.is_none() {
+        m.sel = m.gauntlet_setup_rows().iter().position(|r| r.0 == SetupRow::Rules).unwrap_or(0);
+        m.rules = boxed.then_some(0);
+    }
+}
+
+fn sample_page(m: &mut Menu, screen: &str) {
     let doubles = screen.ends_with("-doubles");
     let screen = &*screen.replace("-doubles", "");
     m.gauntlet.doubles = doubles;
@@ -408,6 +517,7 @@ pub(in crate::play::main_menu) fn sample(m: &mut Menu, screen: &str) {
         return;
     }
     let mut r = if doubles { Run::doubles(&l, 2, Some(Char::Disc(6)), Some(Char::Disc(3)), 4, 11) } else { Run::new(&l, 2, Some(Char::Disc(6)), 4, 11) };
+    r.rules = m.gauntlet.rules;
     for score in [[4, 2], [4, 3], [5, 3]] {
         r.won(&l, score);
     }

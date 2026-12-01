@@ -84,6 +84,29 @@ impl Menu {
         chips(&self.offbeat)
     }
 
+    /// F28: the Gauntlet Setup page's press while the box is up: as on the confirm screen, but on the run's own rules
+    /// (`gauntlet.rules`: Play's stay as they are), First serve over the run's players on court. False: the box is
+    /// closed.
+    pub(super) fn gauntlet_rules_step(&mut self, k: Press, out: &mut Vec<Effect>) -> bool {
+        let Some(at) = self.rules else { return false };
+        let n = self.gauntlet_court_players();
+        let r = &mut self.gauntlet.rules;
+        if k.back || k.hand {
+            self.rules = None;
+            out.push(Effect::Sound(1));
+        } else if k.ok && at == FIRST_SERVE {
+            r.cycle_serve(n);
+            out.push(Effect::Sound(0));
+        } else if k.ok {
+            r.offbeat.cycle(at);
+            out.push(Effect::Sound(0));
+        } else if k.up || k.down {
+            self.rules = Some(if k.up { (at + PILLS - 1) % PILLS } else { (at + 1) % PILLS });
+            out.push(Effect::Sound(0));
+        }
+        true
+    }
+
     /// `--offbeat` for the match, none online or with every rule off.
     pub(super) fn offbeat_flags(&self) -> Vec<String> {
         match self.offbeat.flag() {
@@ -97,6 +120,18 @@ impl Menu {
 /// pill per rule with its On / Off, the chosen rule's help under them.
 pub(super) fn draw(d: &mut Draw, m: &Menu) {
     let Some(at) = m.rules else { return };
+    draw_box(d, at, &m.offbeat, m.first_serve_choice());
+}
+
+/// F28: the box over the Gauntlet Setup page, on the run's own rules.
+pub(super) fn draw_gauntlet(d: &mut Draw, m: &Menu) {
+    let Some(at) = m.rules else { return };
+    let r = &m.gauntlet.rules;
+    draw_box(d, at, &r.offbeat, r.serve(m.gauntlet_court_players()));
+}
+
+/// The box with rule `at` chosen, the rules `o` and First serve choice `serve`.
+fn draw_box(d: &mut Draw, at: usize, o: &crate::play::offbeat::Offbeat, serve: u8) {
     d.anchor = super::Anchor::Span;
     d.q(super::Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, 448.0], [0.0; 3], 64.0);
     d.anchor = super::Anchor::Centre;
@@ -107,13 +142,13 @@ pub(super) fn draw(d: &mut Draw, m: &Menu) {
     d.label("Offbeat Rules", sx + sw / 2.0, sy + 14.0, 14.0, sw - 20.0, super::BROWN);
     for (i, (name, choices, _)) in RULES.iter().enumerate() {
         let rect = [sx + 10.0, sy + 40.0 + 32.0 * i as f32, sw - 20.0, 27.0];
-        let words = format!("{name}: {}", choices[m.offbeat.get(i) as usize]);
+        let words = format!("{name}: {}", choices[o.get(i) as usize]);
         super::side_button(d, rect, &words, at == i, false);
         d.hit(rect, Act::Row(i, Press { ok: true, ..Default::default() }));
     }
     // F32b: First serve, Random or a player on court
     let rect = [sx + 10.0, sy + 40.0 + 32.0 * FIRST_SERVE as f32, sw - 20.0, 27.0];
-    let words = format!("First serve: {}", super::first_serve::CHOICES[m.first_serve_choice() as usize]);
+    let words = format!("First serve: {}", super::first_serve::CHOICES[serve as usize]);
     super::side_button(d, rect, &words, at == FIRST_SERVE, false);
     d.hit(rect, Act::Row(FIRST_SERVE, Press { ok: true, ..Default::default() }));
     let help = RULES.get(at).map_or(FIRST_SERVE_HELP, |r| r.2);
