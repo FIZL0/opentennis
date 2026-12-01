@@ -679,7 +679,7 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     }
     line(d, &best_line(m.gauntlet.best.as_ref()), MUTED);
     let pw = (cw - 40.0) / 2.0;
-    for (i, words) in ["Pick & play", "Give up"].into_iter().enumerate() {
+    for (i, words) in ["Play", "Give up"].into_iter().enumerate() {
         pill(d, [cx + 10.0 + (pw + 20.0) * i as f32, y + ch + 16.0, pw, 36.0], words, i == m.sel, i, hand_x);
     }
 }
