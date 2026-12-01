@@ -231,6 +231,10 @@ impl Menu {
         if k.ok && on_switch {
             return true;
         }
+        // F56: the row ✕ (or a tap) lands on is the one whose pages wear the chip, whatever was hovered before
+        if k.ok {
+            self.club.mode = Some(rows[sel]).filter(|r| switch::MODES.contains(r));
+        }
         if k.ok && std::mem::take(&mut self.club.firing) {
             return false;
         }

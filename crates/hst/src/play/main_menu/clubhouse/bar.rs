@@ -25,6 +25,7 @@ pub(super) fn tab(d: &mut Draw, rect: [f32; 4]) {
 /// The header, bottom right: pads and disc, the build's version under it (as the list menu's). F56: pinned to the
 /// view's foot (over the legend strip) and right edge, on a tall or short view as on 4:3.
 pub(super) fn header(d: &mut Draw, m: &Menu, pads: usize) {
+    d.anchor = Anchor::Centre;
     let [_, _, right, foot] = m.grid.view;
     let head = format!(
         "{pads} pad{}  -  Disc: {}",

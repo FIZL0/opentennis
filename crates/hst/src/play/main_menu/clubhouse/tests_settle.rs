@@ -71,8 +71,11 @@ fn deeper_mode_pages_wear_the_chip() {
     m.screen = Screen::Lobby;
     assert_eq!(m.page_chip(None), Some("Online"), "a lobby's up");
     m.net.go = None;
-    m.screen = Screen::Display;
-    assert_eq!(m.page_chip(None), None, "Settings");
+    // the pages with pills right of their title tab (`look::top`) never wear it, so none get pushed along
+    for screen in [Screen::Display, Screen::ModSettings, Screen::Mods, Screen::Extras] {
+        m.screen = screen;
+        assert_eq!(m.page_chip(None), None, "{screen:?}");
+    }
     // opened from a pill: no chip on the pages after it
     let mut m = home_on(Row::Settings);
     m.club_settle();
