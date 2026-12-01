@@ -11,3 +11,4 @@
 - Online, the host's Tab on the character select now cycles Singles, Doubles and Tournament like the lobby's mode button, even with three or four players seated.
 - New main menu: big colour tiles with a character peeking over each, a ball hopping on the one you've chosen, a sky that follows your local time of day, and a player card showing your name, your favorite character in 3D and your Challenge and Gauntlet progress. Left and right move between the two columns of tiles.
 - Challenge and Gauntlet: you now pick your player on the usual character select. In a doubles Challenge you pick your computer partner there too, the opponents are shown locked in, characters the match doesn't allow are greyed out, and the match's conditions are listed under the cards.
+- The main menu's player card now keeps your career stats: matches played and won, points won, sweet spot, net play and forehand rates, missed shots, double faults and your fastest serve.

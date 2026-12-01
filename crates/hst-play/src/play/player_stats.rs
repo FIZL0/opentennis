@@ -77,7 +77,7 @@ impl Career {
 
     /// The fastest serve in mph, as the stats screen shows it (whole km/h, then converted).
     pub fn fastest_mph(&self) -> f32 {
-        (self.fastest_kmh.clamp(0.0, 999.0) as i32) as f32 * 0.62137
+        (hst_sim::ps2::F((self.fastest_kmh.clamp(0.0, 999.0) as i32) as f32) * 0.62137).0
     }
 
     /// The card's rows, label then value: matches, points won, sweet spot, net play, forehand, missed shots, double
