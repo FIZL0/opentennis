@@ -17,6 +17,7 @@ all of that from your own copy of the disc when it runs. Trademarks are their ow
 | [GGRS](https://github.com/gschup/ggrs) | MIT / Apache-2.0 | rollback netcode; patched copy in `third_party/` |
 | [iroh](https://github.com/n0-computer/iroh) | MIT / Apache-2.0 | peer-to-peer connections for online play |
 | [M PLUS Rounded 1c](https://github.com/coz-m/MPLUS_FONTS) | SIL OFL 1.1 (`crates/hst/assets/fonts/OFL.txt`) | menu font |
+| [Lilita One](https://fonts.google.com/specimen/Lilita+One) | SIL OFL 1.1 (`crates/hst/assets/fonts/LilitaOne-OFL.txt`) | result banners (Game, Set, Match!, Victory, Defeat…) |
 | [ps2-float](https://github.com/FIZL0/ps2-float), [ps2-oracle](https://github.com/FIZL0/ps2-oracle) | MIT / Apache-2.0 | our own: PS2 float arithmetic, and the interpreter the tests compare against |
 
 Plus the crates in `Cargo.lock`, each under its own licence. The patched copies in `third_party/` keep their

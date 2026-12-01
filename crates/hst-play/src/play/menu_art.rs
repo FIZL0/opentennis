@@ -58,7 +58,6 @@ const SHEETS: &[Sheet] = &[
     sheet("keyassign_inpane", RESULT_KEYS),
     stamped("result_gameset01", &[], &DIGITS_PAST),
     stamped("result_gameset02", &[], &DIGITS_NOW),
-    stamped("result_gameset05", &[], BANNERS),
     stamped("inpane_pause00", &[], POINTS),
     stamped("inpane_pause01", &[], TIEBREAK),
     // the match's pop-ups: the game/set result words, the result board's sets, the shot banners
@@ -282,16 +281,6 @@ const fn digits(l: Look) -> [Stamp; 11] {
     }
     out
 }
-
-/// The result banners, one 80-px row each (`ceremony`'s rows).
-const BANNERS: &[Stamp] = &[
-    ((8, 12, 240, 54), "DOMINATION", look([255, 245, 140], [200, 150, 0], [80, 60, 0], 3.0, 0.0)),
-    ((8, 92, 240, 54), "ANNIHILATION", look([225, 232, 236], [80, 95, 108], [28, 34, 40], 3.0, 0.0)),
-    ((8, 172, 240, 54), "VICTORY", look([255, 210, 150], [225, 60, 30], [100, 20, 10], 3.0, 0.0)),
-    ((8, 252, 240, 54), "DEFEAT", look([235, 205, 255], [125, 75, 180], [50, 20, 80], 3.0, 0.0)),
-    ((8, 332, 240, 54), "NARROW WIN", look([255, 230, 195], [200, 125, 65], [90, 50, 20], 3.0, 0.0)),
-    ((8, 412, 240, 54), "NARROW LOSS", look([195, 232, 255], [35, 125, 200], [10, 45, 90], 3.0, 0.0)),
-];
 
 /// The pause board's points (64×48 cells as `menu::POINT_U`/`POINT_V` place them): gold, the tiebreak's red.
 const GOLD: Look = look([255, 240, 130], [230, 160, 20], [90, 50, 10], 2.5, 0.15);

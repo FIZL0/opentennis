@@ -19,6 +19,7 @@
 //!
 //! Before it, the original's first state: the winners' ceremony ([`ceremony`]), the banner already up.
 
+mod banner_art;
 mod board;
 mod ceremony;
 pub(super) use ceremony::END_JINGLE;
@@ -462,6 +463,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, banner_space.after(ceremony::show))
         .add_systems(Update, ceremony::warm.before(ceremony::begin))
         .add_systems(Update, legend.after(step))
+        .add_systems(Update, banner_art::redraw.before(draw))
         .add_systems(Update, ceremony::pose.after(crate::character::animate).after(crate::character::uv_offsets).before(crate::character::texture_faces))
         .add_systems(PostUpdate, ceremony::hide.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         // in Update after the match camera: written in PostUpdate the fov never reached the camera's clip matrix (B246)
@@ -529,7 +531,14 @@ fn setup(
     for s in next::NOTES {
         art.push(super::word_label::label_w(&mut iso, &mut images, s, next::NOTE_W));
     }
-    art.extend(banner_art);
+    // F39: our crisp banners in place of the disc's (the end screen's, then the ceremony's rows), unless `--original`
+    if banner_art::on() {
+        let crisp = banner_art::reserve(&mut images);
+        art.extend(crisp.images.iter().cloned());
+        commands.insert_resource(crisp);
+    } else {
+        art.extend(banner_art);
+    }
     let bank = crate::audio::SoundBank::load(&mut iso, "SND/SE/SYS/SYS_SE00.XB", "data/sound/SE/sys/sys_se00.hd");
     commands.insert_resource(Art(art, bank.map(std::sync::Arc::new)));
     commands
