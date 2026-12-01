@@ -1085,6 +1085,21 @@ mod tests {
         assert_eq!(m.tour_next().map(|n| n.0), Some(at));
     }
 
+    /// B804: the cup's select shows no change-name hint (its entrants are named); a plain select does.
+    #[test]
+    fn no_name_hint_on_the_cups_select() {
+        use super::super::legend::{Act, acts};
+        let (mut m, _, _) = dads_match();
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!(m.screen, Screen::Chars);
+        assert!(!m.name_hint());
+        assert!(!acts(&m, Dev::Keys).iter().any(|(a, _)| *a == Act::Name), "{:?}", acts(&m, Dev::Keys));
+        m.tour.pick = None;
+        assert!(m.name_hint());
+        assert!(acts(&m, Dev::Keys).iter().any(|(a, _)| *a == Act::Name), "a plain select keeps it");
+    }
+
     /// Watch: a match of computer players starts at once, both sides on random picks.
     #[test]
     fn a_watched_match_starts_at_once() {

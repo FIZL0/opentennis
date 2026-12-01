@@ -200,6 +200,12 @@ impl Menu {
         if names.iter().all(|n| n.is_empty()) { vec![] } else { vec!["--names".into(), names.join(",")] }
     }
 
+    /// B804: whether the change-name hint shows: not on a tournament's character select, whose entrants are
+    /// already named (Start there begins the match).
+    pub(super) fn name_hint(&self) -> bool {
+        self.tour_card_name(0).is_none()
+    }
+
     /// Whether seat `p`'s picker is open.
     pub(super) fn naming(&self, p: usize) -> bool {
         self.names.open.get(p).is_some_and(Option::is_some)

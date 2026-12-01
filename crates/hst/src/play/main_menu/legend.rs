@@ -207,7 +207,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                 v.push((Act::Card, "Favorite"));
             }
             // B371 / B375: Start names the player on the device's own seat (Stats / Picture is the card's pill)
-            if (0..m.players()).any(|q| m.seats[q] == Some(dev)) {
+            if m.name_hint() && (0..m.players()).any(|q| m.seats[q] == Some(dev)) {
                 v.push((Act::Name, "Name"));
             }
             if !me.ready && !m.blocked(p) && !m.contest_barred(p, m.cell(p)) {
@@ -281,7 +281,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                 v.push((Act::Hand, words));
             }
             // the name picker, for the device's own seat
-            if (0..m.players()).any(|p| m.seats[p] == Some(dev)) {
+            if m.name_hint() && (0..m.players()).any(|p| m.seats[p] == Some(dev)) {
                 v.push((Act::Name, "Name"));
             }
             v.push((Act::Back, "Back"));
