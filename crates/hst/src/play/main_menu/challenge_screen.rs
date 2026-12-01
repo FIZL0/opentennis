@@ -135,7 +135,7 @@ impl Challenge {
     }
 
     /// Whether match `id` can be played now.
-    fn playable(&self, id: usize) -> bool {
+    pub(super) fn playable(&self, id: usize) -> bool {
         self.prog().is_some_and(|p| p.playable(id))
     }
 
@@ -649,9 +649,16 @@ const DONE_FILL: [f32; 3] = [70.0, 100.0, 70.0];
 const LOCKED: [f32; 3] = [36.0, 36.0, 42.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    d.frame(13, super::WALL);
+    super::arena::over_wall(d, m.grid.view, 0.0, &super::arena::ORBIT, |d| d.frame(13, super::WALL));
     let (top, foot) = home::span(&m.grid);
-    let area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    // F25: the classes as medals up the right edge under the trophy, as the original stacks them
+    if area[2] > 480.0 && !m.challenge.table.is_empty() {
+        let c = &m.challenge;
+        let labels: Vec<String> = (0..=LAST_CLASS).map(|k| if k == LAST_CLASS { "SP".into() } else { (k + 1).to_string() }).collect();
+        super::arena::medals(d, [area[0] + area[2] - 52.0, area[1] + 4.0, 52.0, area[3] - 8.0], "CLASSES", &labels, c.top_class() as usize, c.class as usize);
+        area[2] -= 66.0;
+    }
     if m.challenge.table.is_empty() {
         let [x, y, w, _] = area;
         d.outlined(|d| d.label("The match table couldn't be read from the disc.", x + w / 2.0, y + 60.0, 16.0, w - 40.0, WHITE));
@@ -902,16 +909,22 @@ fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 4]) {
         fit_text(d, &v, vx, ly - 1.0, 13.0, x + w - 14.0 - vx, INK);
         ly += 19.0;
     }
-    // the computer players
-    let size = 40.0f32.min(w / 6.0);
+    // F25: the computer players big in 3D with their grades, the room under them kept for the reward
     let n = t.opponents.len().max(1) as f32;
+    let card_h = y + h - 64.0 - ly;
+    let cw = (w - 24.0 - 10.0 * (n - 1.0)) / n;
     for (k, o) in t.opponents.iter().enumerate() {
-        let fx = x + w * (k as f32 + 0.5) / n;
         let ch = o.character() as usize;
-        face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), fx, ly + 6.0 + size / 2.0, size, WHITE);
-        d.label(CHAR_NAMES.get(ch).copied().unwrap_or("?"), fx, ly + 10.0 + size, 13.0, w / n - 10.0, INK);
+        if card_h >= 90.0 {
+            super::clubhouse::big_card(d, k, Who::Disc(ch), "COM", [x + 12.0 + (cw + 10.0) * k as f32, ly, cw, card_h]);
+        } else {
+            // a short panel: the faces
+            let (size, fx) = (40.0f32.min(w / 6.0), x + w * (k as f32 + 0.5) / n);
+            face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), fx, ly + 6.0 + size / 2.0, size, WHITE);
+            d.label(CHAR_NAMES.get(ch).copied().unwrap_or("?"), fx, ly + 10.0 + size, 13.0, w / n - 10.0, INK);
+        }
     }
-    ly += size + 32.0;
+    ly += if card_h >= 90.0 { card_h + 6.0 } else { 40.0f32.min(w / 6.0) + 32.0 };
     let reward = match t.reward {
         Some(i) if p.owns(i) => format!("Reward: {} (yours)", item_words(m, d.text, i)),
         Some(i) => format!("Reward: {}", item_words(m, d.text, i)),
@@ -1234,7 +1247,8 @@ mod tests {
         let text = Text { msg: Vec::new(), glyphs: default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
         let new_draw = || Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
         let mut frame = new_draw();
-        frame.frame(13, super::super::WALL);
+        // F25: the frame over the orbit stage (as many quads whatever the view; it runs off the view's foot)
+        super::super::arena::over_wall(&mut frame, Grid::default().view, 0.0, &super::super::arena::ORBIT, |d| d.frame(13, super::super::WALL));
         let (n0, h0) = (frame.out.len(), frame.hits.len());
         for (aspect, k) in [(4.0 / 3.0, 1.0), (390.0 / 844.0, 1.0), (390.0 / 844.0, 1.3), (4.0 / 3.0, 1.5), (21.0 / 9.0, 1.5)] {
             for page in [Page::List, Page::Pick] {
@@ -1244,7 +1258,7 @@ mod tests {
                 let mut d = new_draw();
                 layout(&mut d, &m, 0.0);
                 let [l, t, r, b] = m.grid.view;
-                let faces = d.out[n0..].iter().filter(|q| matches!(q.tex, Tex::Face(_))).count();
+                let faces = d.out[n0..].iter().filter(|q| matches!(q.tex, Tex::Face(_) | Tex::Preview(_))).count();
                 // the pick page draws the player's face too
                 assert!(faces >= if page == Page::Pick { 2 } else { 1 }, "{aspect} {k} {page:?}: no panel");
                 let inside = |[x, y, w, h]: [f32; 4]| x >= l - 0.5 && y >= t - 0.5 && x + w <= r + 0.5 && y + h <= b + 0.5;

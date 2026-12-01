@@ -63,6 +63,7 @@ mod challenge_cards;
 mod challenge_match;
 /// F13: Challenge mode's screens (`challenge_screen.rs`): the match list by class, the conditions, the pick, the result.
 mod challenge_screen;
+mod arena;
 mod match_panel;
 mod home;
 mod look;
@@ -1520,10 +1521,10 @@ impl Menu {
         self.join_seat().is_some() || self.local_roster() && !self.doubles
     }
 
-    /// B375: whether `dev` may swap Singles ↔ Doubles by hand: 1P's device on a local roster (B361 took it from
-    /// everyone; the other players still only change it by joining and leaving).
-    fn can_swap(&self, dev: Dev) -> bool {
-        self.local_roster() && self.seats[0] == Some(dev) && self.contest.is_none()
+    /// B375: whether `dev` may swap Singles ↔ Doubles by hand on a local roster. F25: never: the format is picked on
+    /// Play's mode list (Singles / Doubles / Tournament), so □ doesn't swap it.
+    fn can_swap(&self, _dev: Dev) -> bool {
+        false
     }
 
     /// Local doubles: a seated human other than 1P switches team with □ / Tab, onto the other team's first computer
@@ -1536,10 +1537,9 @@ impl Menu {
         (if p < 2 { 2..4 } else { 0..2 }).find(|&q| self.seats[q].is_none()).map(|q| (p, q))
     }
 
-    /// B449: 1P may swap Singles ↔ Doubles on the confirm screen: a local match, and singles only while at most two
-    /// people play.
+    /// B449: whether 1P may swap Singles ↔ Doubles on the confirm screen. F25: never (Play's mode list picks it).
     fn confirm_swap(&self) -> bool {
-        !self.online() && (!self.doubles || self.humans() <= 2)
+        false
     }
 
     /// B331: the local roster (not online): devices join it with ✕; B361: its mode follows them
@@ -3072,7 +3072,7 @@ const INK: [f32; 3] = [15.0; 3];
 /// Gold words: play styles, names, "Ready to go!".
 const GOLD: [f32; 3] = [128.0, 112.0, 30.0];
 /// The Singles and Doubles bars' fills.
-const MODE_FILL: [[f32; 3]; 3] = [[110.0, 55.0, 80.0], [30.0, 92.0, 110.0], [118.0, 92.0, 30.0]];
+const MODE_FILL: [[f32; 3]; 4] = [[110.0, 55.0, 80.0], [30.0, 92.0, 110.0], [118.0, 92.0, 30.0], [50.0, 96.0, 52.0]];
 /// The player cards' fills (1P pink, 2P orange, 3P blue, 4P green), darker than [`COLOURS`]' words.
 const CARD_FILL: [[f32; 3]; 4] = [[104.0, 52.0, 72.0], [104.0, 66.0, 26.0], [22.0, 46.0, 66.0], [38.0, 52.0, 18.0]];
 const STYLE_NAMES: [&str; 4] = ["All-round Player", "Baseline Player", "Net Player", "Big Server"];
@@ -3483,7 +3483,8 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
     rules_note::draw_rules_over(&mut d, m);
     takeover::layout(&mut d, m, hand_x);
     // B221: the screens with no Back row show the title tab's Back (B449: the confirm screen has its own)
-    if (matches!(m.screen, Screen::Main | Screen::Mode | Screen::Assign | Screen::Chars) || m.local_roster()) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
+    // the main menu's pill draws its own arrow (`clubhouse::layout`)
+    if (matches!(m.screen, Screen::Mode | Screen::Assign | Screen::Chars) || m.local_roster()) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
         d.anchor = Anchor::Span;
         d.outlined(|d| d.text("<", 10.0, 5.0, 30.0, WHITE));
         d.anchor = Anchor::Centre;
@@ -5704,19 +5705,13 @@ mod tests {
         assert_eq!(r.len(), 1 + CHARS + 4);
         assert_eq!((r[0], r[1], r[CHARS + 1]), (None, Some(Who::Disc(GRID[0].0)), Some(Who::Mod(0))));
         let was = m.players;
-        m.step(Dev::Keys, press(|p| &mut p.page));
-        assert_eq!((m.doubles, m.seats), (true, [Some(Dev::Keys), Some(Dev::Keys), None, None]));
+        // F25: nobody's □ swaps Singles / Doubles (Play's mode list picked it), 1P's included
         m.step(Dev::Keys, press(|p| &mut p.page));
         assert_eq!((m.doubles, m.seats), (false, [Some(Dev::Keys), Some(Dev::Keys), None, None]));
         assert_eq!(m.players[..2], was[..2]);
-        // only 1P's device swaps: 2P's □ doesn't
         let pad = Dev::Pad(Entity::from_raw_u32(5).unwrap());
         m.seats[1] = Some(pad);
         m.step(pad, press(|p| &mut p.page));
-        assert_eq!((m.doubles, m.seats), (false, [Some(Dev::Keys), Some(pad), None, None]));
-        m.step(Dev::Keys, press(|p| &mut p.page));
-        assert_eq!((m.doubles, m.seats), (true, [Some(Dev::Keys), Some(pad), None, None]));
-        m.step(Dev::Keys, press(|p| &mut p.page));
         assert_eq!((m.doubles, m.seats), (false, [Some(Dev::Keys), Some(pad), None, None]));
         // the shown player: the one who pressed last while picking
         m.step(Dev::Keys, press(|p| &mut p.right));
@@ -5871,7 +5866,7 @@ mod tests {
         m.step(b, page);
         assert_eq!((m.seats, m.players[1].cursor), ([Some(Dev::Keys), Some(b), None, Some(a)], 5), "b joins 1P, pick with it");
         m.step(Dev::Keys, page);
-        assert!(!m.doubles, "1P's □ still swaps the mode");
+        assert!(m.doubles, "F25: 1P's □ doesn't swap the mode");
     }
 
     /// B79: Select flips the hand. Ashley (right) + Select and Will (left) + Select go to the match as

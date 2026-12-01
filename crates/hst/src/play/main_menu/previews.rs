@@ -778,6 +778,8 @@ fn sync(
         Some(_) if matches!(menu.screen, Screen::Chars | Screen::Confirm | Screen::Lobby | Screen::Assign) => layout(&menu, &art.2, &bind, &[], 0.0).0,
         // F22: the Clubhouse main menu's player card
         Some(_) if super::clubhouse::card_shown(&menu) => layout(&menu, &art.2, &bind, &[], 0.0).0,
+        // F25: Challenge's and Gauntlet's match cards
+        Some(_) if matches!(menu.screen, Screen::Challenge | Screen::Gauntlet) => layout(&menu, &art.2, &bind, &[], 0.0).0,
         _ => Vec::new(),
     };
     let dx = slide.incoming().map_or(0.0, |s| s.0);

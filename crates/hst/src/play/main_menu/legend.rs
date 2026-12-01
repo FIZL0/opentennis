@@ -14,6 +14,28 @@ pub(crate) use super::super::legend::Last;
 
 /// What `dev`'s presses do on `m`'s screen as it stands (`Menu::step`): the legend lists exactly these (the test
 /// probes `step` for them).
+/// F25: what the select's player card shows on its own pills for `dev` (Costume, Hand, Leave), which the footer leaves
+/// out: the same presses still work.
+pub(super) fn card_pills(m: &Menu, dev: Dev) -> Vec<Act> {
+    // the prompts `acts` answers first take the presses instead
+    let asking = m.takeover_asking() || m.add.ask.is_some() || m.mod_asking() || m.switch.is_some() || m.reset_ask.is_some();
+    let Some(p) = m.driven(dev).filter(|_| m.screen == Screen::Chars && !asking) else { return vec![] };
+    let me = m.players[p];
+    if me.ready || (0..m.players()).any(|q| m.seats[q] == Some(dev) && m.naming(q)) {
+        return vec![];
+    }
+    let mut v = vec![];
+    if m.contest_costume_hint(p).unwrap_or(me.random || m.costumes(m.who(p)) > 1) {
+        v.push(Act::Costume);
+    }
+    v.push(Act::Hand);
+    let backs = m.online() && m.net.edit == Some(p) || m.seats[p].is_none() && m.players.iter().take(m.players()).any(|q| q.ready);
+    if !backs && m.seats[p] == Some(dev) && m.droppable(p) {
+        v.push(Act::Back);
+    }
+    v
+}
+
 pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
     let mut v: Vec<(Act, &str)> = Vec::new();
     let host = if m.screen == Screen::Confirm { m.drives_foot(dev) } else { m.hosts(dev) };
@@ -60,7 +82,13 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         _ if m.switch.is_some() || m.reset_ask.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
         Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::ModUpdates) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, "Update all"), (Act::Back, "Back")]),
         Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::Update) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, crate::update::button()), (Act::Back, "Later")]),
-        Screen::Main => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, if m.main_rows().get(s) == Some(&super::home::Row::Quit) { if cfg!(target_arch = "wasm32") { "Launcher" } else { "Quit" } } else { "Choose" }), (Act::Back, "Back")]),
+        Screen::Main => {
+            v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, if m.main_rows().get(s) == Some(&super::home::Row::Quit) { if cfg!(target_arch = "wasm32") { "Launcher" } else { "Quit" } } else { "Choose" }), (Act::Back, "Back")]);
+            // F25: L1 / R1 flip the player card through the saved players
+            if super::clubhouse::card_flips(m) {
+                v.push((Act::Costume, "Player"));
+            }
+        }
         Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {
             let open = options::page(m.screen).get(s).is_some_and(|o| !options::locked(*o));
             let listed = open && options::page(m.screen).get(s).is_some_and(|o| options::listed(*o));
@@ -162,10 +190,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if !me.ready {
                 // a tile alone in its row (nothing open beside it): ↑↓ only
                 v.push((if m.row_open(p) { Act::Move } else { Act::UpDown }, "Character"));
-                if m.contest_costume_hint(p).unwrap_or(me.random || m.costumes(m.who(p)) > 1) {
-                    v.push((Act::Costume, "Costume"));
-                }
-                v.push((Act::Hand, "Hand"));
+                // F25: Costume and Hand are on the card's own pills (`card_pills`), not down here
                 // B382: L2 / R2 jump between the grid's sections (with more than one)
                 if m.sections().len() > 1 {
                     v.push((Act::Kind, "Section"));
@@ -192,7 +217,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             } else if m.online() && m.net.edit == Some(p) || m.seats[p].is_none() && m.players.iter().take(m.players()).any(|q| q.ready) {
                 v.push((Act::Back, "Back"));
             } else if m.seats[p] == Some(dev) && m.droppable(p) {
-                v.push((Act::Back, "Leave"));
+                // F25: Leave is the card's pill (`card_pills`)
             } else if p == 0 && m.seats[p].is_some() {
                 v.push((Act::Back, "Back"));
             }
@@ -636,7 +661,8 @@ mod tests {
                 }
                 for (dev, _) in drivers(&m, last) {
                     let acts = acts(&m, dev);
-                    let has = |a: &[Act]| acts.iter().any(|(x, _)| a.contains(x));
+                    let pills = card_pills(&m, dev);
+                    let has = |a: &[Act]| acts.iter().any(|(x, _)| a.contains(x)) || pills.iter().any(|x| a.contains(x));
                     let h = |f| handled(&m, dev, f);
                     // ✕ there reloads the game, opens a file picker or reaches the store: taken as handled
                     let ok = matches!(m.screen, Screen::Mods) && !m.add.empty_kind() || m.add.ask.is_some() || m.screen == Screen::Main && m.stale.0 == Some(0) || h(|p| &mut p.ok);
@@ -684,7 +710,9 @@ mod tests {
         let g = groups(&m, Dev::Keys, &bind);
         let keys = |a: Act| g[0].items.iter().find(|it| it.act == a).map(|it| it.keys.clone());
         assert_eq!(menu_keys(Act::Kind, &bind, true), ["Q", "E"]);
-        assert_eq!(keys(Act::Costume), Some(vec!["Z".into(), "X".into()]));
+        // F25: the costume is the card's pill (its caps there: `button_names` below), not in the footer
+        assert_eq!(keys(Act::Costume), None);
+        assert_eq!(card_pills(&m, Dev::Keys), [Act::Costume, Act::Hand, Act::Back]);
         assert_eq!(keys(Act::Emote), Some(vec!["1-4".into()]));
         // B475: one Emote hint for the right stick's four ways and the emote keys, no R / F
         assert_eq!(g[0].items.iter().filter(|it| it.label.contains("Emote") || it.label.contains("Win")).count(), 1);

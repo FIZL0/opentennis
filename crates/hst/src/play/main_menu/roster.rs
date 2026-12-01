@@ -457,7 +457,8 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     }
     let (mode, fill) = if m.doubles { ("Doubles", 0x2f7d4f) } else { ("Singles", 0x2f5f9d) };
     let ms = 16.0 * PY;
-    let swaps = m.local_roster();
+    // F25: the pill only says the format (Play's mode list picked it): `can_swap` lets no □ swap it
+    let swaps = m.seats[0].is_some_and(|d| m.can_swap(d));
     // B427: the button that swaps it (□ / X / Tab) in 1P's device's art, as the costume and hand pills show theirs
     let glyph = match m.seats[0] {
         Some(Dev::Pad(e)) if swaps => Some(legend::dev_style(Some(e))),

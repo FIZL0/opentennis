@@ -479,10 +479,18 @@ const GLOW: [f32; 3] = [128.0, 116.0, 50.0];
 const DONE: [f32; 3] = [70.0, 100.0, 70.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    d.frame(12, super::WALL);
+    super::arena::over_wall(d, m.grid.view, 0.0, &super::arena::DUSK, |d| d.frame(12, super::WALL));
     let (top, foot) = home::span(&m.grid);
-    let area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     let l = rungs();
+    // F25: the ladder as medals up the right edge under the trophy, the rung you're on in gold
+    if area[2] > 480.0 && !l.is_empty() {
+        let g = &m.gauntlet;
+        let at = g.run.as_ref().and_then(|r| l.iter().position(|x| x.rank == r.rank)).unwrap_or(g.start).min(l.len() - 1);
+        let labels: Vec<String> = (1..=l.len()).map(|k| k.to_string()).collect();
+        super::arena::medals(d, [area[0] + area[2] - 52.0, area[1] + 4.0, 52.0, area[3] - 8.0], "LADDER", &labels, at, at);
+        area[2] -= 66.0;
+    }
     match m.gauntlet.page {
         Page::Setup => setup(d, m, &l, area, hand_x),
         Page::Ladder => ladder_page(d, m, &l, area, hand_x),
@@ -615,19 +623,18 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
             rungs_drawn(d, l, rung_of(l, r.rank), Some(r.start), &r.beaten, [x + 30.0, y + 28.0, lw, h - 28.0]);
         }
     }
-    let ch = (h - 60.0).min(300.0);
+    let ch = h - 60.0;
     d.box3([cx, y, cw, ch], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     d.label(&format!("MATCH {}", r.wins() + 1), cx + cw / 2.0, y + 12.0, 12.0, cw - 30.0, MUTED);
     let [you, foe] = r.match_picks();
-    let size = 52.0f32.min(cw / 5.0);
+    // F25: you and the computer player big in 3D with your grades, the lines kept under them
+    let card_h = (ch - 32.0 - 4.0 * 19.0 - 10.0).max(140.0);
+    let bw = (cw - 60.0) / 2.0;
     for (k, (who, words)) in [(you.0, "You".to_string()), (foe.0, format!("COM - {}", rank_name(r.rank)))].into_iter().enumerate() {
-        let fx = cx + cw * (0.25 + 0.5 * k as f32);
-        face_frame(d, (Tex::Face(Who::Disc(who)), [0.0, 0.0, 64.0, 64.0]), fx, y + 40.0 + size / 2.0, size, WHITE);
-        d.label(CHAR_NAMES[who], fx, y + 48.0 + size, 16.0, cw / 2.0 - 16.0, INK);
-        d.label(&words, fx, y + 68.0 + size, 12.0, cw / 2.0 - 16.0, MUTED);
+        super::clubhouse::big_card(d, k, Who::Disc(who), &words, [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h]);
     }
-    d.label("vs", cx + cw / 2.0, y + 30.0 + size / 2.0, 20.0, 40.0, INK);
-    let mut ly = y + 96.0 + size;
+    d.label("vs", cx + cw / 2.0, y + 30.0 + card_h * 0.3, 20.0, 40.0, INK);
+    let mut ly = y + 38.0 + card_h;
     let mut line = |d: &mut Draw, s: &str, rgb: [f32; 3]| {
         d.label(s, cx + cw / 2.0, ly, 13.0, cw - 30.0, rgb);
         ly += 19.0;
