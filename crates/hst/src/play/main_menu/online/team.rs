@@ -370,15 +370,15 @@ impl Menu {
         let seat_of = |p: &str| r.seats.iter().position(|s| s.as_ref().is_some_and(|s| s.peer == p)).unwrap_or(usize::MAX);
         let mut guests: Vec<&str> = r.names.keys().map(String::as_str).filter(|p| *p != HOST).collect();
         guests.sort_by_key(|p| seat_of(p));
-        // F42: every player a machine has seated joins, in seat order (a machine's second local player too)
-        let mut people: Vec<Seat> = std::iter::once(HOST)
-            .chain(guests)
-            .flat_map(|peer| {
-                let mine: Vec<Seat> = r.seats.iter().flatten().filter(|s| s.peer == peer && s.human()).cloned().collect();
-                if mine.is_empty() { vec![Seat { peer: peer.into(), pick: Pick::disc(d.below(super::super::CHARS), 0) }] } else { mine }
-            })
-            .take(2)
-            .collect();
+        // F42: each machine's first player, then a machine's second local player in a seat still free
+        let (mut people, mut more): (Vec<Seat>, Vec<Seat>) = (Vec::new(), Vec::new());
+        for peer in std::iter::once(HOST).chain(guests) {
+            let mut mine = r.seats.iter().flatten().filter(|s| s.peer == peer && s.human()).cloned();
+            people.push(mine.next().unwrap_or_else(|| Seat { peer: peer.into(), pick: Pick::disc(d.below(super::super::CHARS), 0) }));
+            more.extend(mine);
+        }
+        people.extend(more);
+        people.truncate(2);
         if people.len() < 2 {
             // the teammate left: the computer plays their side from here on
             let pick = self.net.team.partner.clone().unwrap_or_else(|| Pick::disc(d.below(super::super::CHARS), 0));
@@ -697,14 +697,14 @@ mod tests {
         assert_eq!((m.screen, m.sel, m.net.team.from), (Screen::Lobby, 0, None));
     }
 
-    /// F42: a machine's second local player joins the team: the host's two players on side one, the guest watching;
-    /// with one player each, the host and the guest seated first.
+    /// F42: a machine's second local player joins the team in a seat no other machine's player takes: the host's two
+    /// players on side one when alone; with a guest in, the host and the guest's first player.
     #[test]
     fn second_local_player_joins() {
         let mut m = lobby(TEAM_GAUNTLET, true);
         let r = m.net.room.as_mut().unwrap();
         r.seats[1] = Some(Seat { peer: HOST.into(), pick: Pick::disc(7, 2) });
-        r.seats[2] = Some(Seat { peer: "g".into(), pick: Pick::disc(5, 0) });
+        r.names.remove("g");
         m.gauntlet = gauntlet::Gauntlet { team: true, run: Some(Run::team(&ladder(), 0, (3, 1), 4, 9)), page: Page::Ladder, ..Default::default() };
         let mut out = Vec::new();
         m.team_match(&mut out);
@@ -713,9 +713,10 @@ mod tests {
         let side: Vec<(&str, usize)> = seats[..2].iter().map(|s| s.as_ref().map(|s| (s.peer.as_str(), s.pick.char)).unwrap()).collect();
         assert_eq!(side, [(HOST, 3), (HOST, 7)]);
         assert!(seats[2..].iter().all(|s| s.as_ref().is_some_and(|s| !s.human())));
-        // a guest's second local player: the host and the guest's first player
+        // two players on each machine: the host's first and the guest's first
         let mut m = lobby(TEAM_GAUNTLET, true);
         m.net.room.as_mut().unwrap().seats[2] = Some(Seat { peer: "g".into(), pick: Pick::disc(9, 0) });
+        m.net.room.as_mut().unwrap().seats[3] = Some(Seat { peer: HOST.into(), pick: Pick::disc(7, 2) });
         m.gauntlet = gauntlet::Gauntlet { team: true, run: Some(Run::team(&ladder(), 0, (3, 1), 4, 9)), page: Page::Ladder, ..Default::default() };
         out.clear();
         m.team_match(&mut out);
