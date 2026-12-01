@@ -82,6 +82,14 @@ impl Score {
         Score { receiver: 1, ..Score::default() }
     }
 
+    /// A fresh match with `server` serving first (0-3; in doubles it also picks the serving team; a player not on
+    /// court, 3P or 4P in singles, gives player 0). The rotation goes on from that player in the usual order, so
+    /// player 0 is `Score::new()`, the original's start.
+    pub fn first_server(server: i32, players: i32) -> Self {
+        let server = if (0..players).contains(&server) { server } else { 0 };
+        Score { rotation: server, server, receiver: receiver_of(server, DEUCE_COURT, players), ..Score::default() }
+    }
+
     /// `winner` takes the point. Returns the scoreboard event, or `None` when the match is already decided.
     pub fn point(&mut self, r: &Rules, winner: usize) -> Option<Event> {
         let loser = winner ^ 1;
@@ -225,13 +233,7 @@ impl Score {
             self.server = self.rotation % r.players;
             self.game_changed = false;
             self.side = if !self.tiebreak { DEUCE_COURT } else { (self.side == DEUCE_COURT) as i32 };
-            let first_team = self.server == 0 || self.server == 2;
-            self.receiver = match (self.side, first_team) {
-                (DEUCE_COURT, true) => 1,
-                (DEUCE_COURT, false) => 0,
-                (_, true) => 3,
-                (_, false) => 2,
-            } % r.players;
+            self.receiver = receiver_of(self.server, self.side, r.players);
         } else {
             self.side ^= 1;
             if r.players > 2 {
@@ -284,4 +286,16 @@ impl Score {
         let lead = (self.games[t] - self.games[t ^ 1] > 0) as i32;
         (self.games[t] >= r.games - lead && self.sets[t] >= r.sets - 1).then_some(t)
     }
+}
+
+/// Who receives the first point of a game `server` serves from court `side`: the other team's player on that side.
+fn receiver_of(server: i32, side: i32, players: i32) -> i32 {
+    let first_team = server == 0 || server == 2;
+    let receiver = match (side, first_team) {
+        (DEUCE_COURT, true) => 1,
+        (DEUCE_COURT, false) => 0,
+        (_, true) => 3,
+        (_, false) => 2,
+    };
+    receiver % players
 }

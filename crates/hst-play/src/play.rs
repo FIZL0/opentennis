@@ -78,6 +78,7 @@ mod mod_match;
 mod skeleton_reach;
 pub mod hand_swap;
 pub mod handicap;
+pub mod first_server;
 pub mod offbeat;
 pub mod net_hide;
 mod own_camera;
@@ -1417,6 +1418,7 @@ pub fn setup(
     handicaps: Option<Res<handicap::Handicaps>>,
     challenge: Option<Res<challenge_setup::Flags>>,
     mut fx_materials: Option<ResMut<Assets<effects::Fx>>>,
+    first_server: Option<Res<first_server::FirstServer>>,
 ) {
     // the headless tests register only StandardMaterial: the effects get a store of their own
     let mut own_fx = None;
@@ -1429,6 +1431,7 @@ pub fn setup(
     let art = balloon_art(&mut iso, &mut images);
     let (mut game, shot_params) = new_game(&mut iso, &args, match_rng.as_deref());
     game.challenge = challenge.as_deref().cloned().unwrap_or_default();
+    first_server::apply(&mut game, first_server.as_deref());
     let n = game.players.len();
     // M183: the characters' motions play at the build's rate (the European program's 50 Hz rescale)
     let build = build_rules::of(&mut iso);
