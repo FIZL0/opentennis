@@ -104,6 +104,8 @@ fn daily_co_op_team_run() {
     m.sel = m.main_at(Row::Daily);
     m.step(Dev::Keys, ok());
     assert!(m.net.daily.open && m.net.daily.duo);
+    // today's own run already over: the team run still starts
+    m.net.daily.saved.run = Some(crate::play::main_menu::daily_challenge::Run { over: true, ..Default::default() });
     assert_eq!(m.sel, 0);
     m.step(pad(), ok());
     assert_eq!(m.co_op_mate(), Some(pad()));
@@ -118,7 +120,7 @@ fn daily_co_op_team_run() {
     assert_eq!(m.players[1].char(), mate);
     let run = m.net.daily.saved.team.clone().unwrap();
     assert_eq!(run.partner, Some(mate));
-    assert!(m.net.daily.saved.run.is_none(), "your own run untouched");
+    assert!(m.net.daily.saved.run.as_ref().is_some_and(|r| r.over && r.cleared == 0), "your own run untouched");
     // Just me: your own singles run
     let mut m = friends();
     m.club.party = Party::Solo;

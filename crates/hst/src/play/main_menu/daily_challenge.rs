@@ -372,7 +372,7 @@ impl Menu {
             return out.push(Effect::Sound(1));
         }
         if k.ok && self.sel == PLAY_ROW {
-            if self.net.daily.saved.run.as_ref().is_some_and(|r| r.over) {
+            if self.net.daily.shown().is_some_and(|r| r.over) {
                 self.daily_refresh();
                 return out.push(Effect::Sound(0));
             }
@@ -466,7 +466,7 @@ impl Menu {
         self.daily_today();
         let d = &mut self.net.daily;
         save(&d.saved);
-        d.team = true;
+        (d.team, d.duo) = (true, false);
         (self.screen, self.sel) = (Screen::Lobby, PLAY_ROW);
         self.daily_refresh();
     }
