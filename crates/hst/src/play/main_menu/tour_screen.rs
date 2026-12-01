@@ -263,7 +263,7 @@ fn places(c: &Cup, [x, y, w, h]: [f32; 4]) -> Places {
     let fpw = (fw - 12.0).min(170.0);
     let cy = y + h / 2.0 + rh;
     let final_rect = [x + (w - fpw) / 2.0, cy - ph / 2.0, fpw, ph];
-    let s = (cy - ph / 2.0 - y - 10.0).min(fw * 0.7).min(90.0).max(0.0);
+    let s = (cy - ph / 2.0 - y - 10.0).min(fw * 0.7).clamp(0.0, 90.0);
     let cup = [x + w / 2.0, cy - ph / 2.0 - 8.0 - s, s];
     plates.push(vec![final_rect]);
     Places { plates, cup }
