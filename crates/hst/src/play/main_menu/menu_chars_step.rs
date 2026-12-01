@@ -95,6 +95,7 @@ impl Menu {
         } else if k.down && self.players[p].ready && !self.online() && self.lead() == Some(dev) {
             // concept: 1P's ↓, once its pick is in, to the court and umpire strip
             (self.screen, self.sel) = (Screen::Confirm, 1);
+            self.throw_serve_dice();
             out.push(Sound(0));
             return;
         }

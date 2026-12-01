@@ -57,6 +57,18 @@ mod tests {
         }
     }
 
+    /// F32b: an online match takes the host's first server from the room, the same on every machine.
+    #[test]
+    fn offbeat_first_server_comes_from_the_hosts_room() {
+        let room = crate::net::Room { doubles: true, seats: vec![None; 4], first_server: 2, ..Default::default() };
+        for me in ["host", "g"] {
+            let a = crate::play::netplay::flags(&room, me, &[], &[]);
+            assert_eq!(FirstServer::from_args(&a), FirstServer(2), "{me}");
+        }
+        let a = crate::play::netplay::flags(&crate::net::Room { first_server: 0, ..room }, "g", &[], &[]);
+        assert!(!a.contains(&"--first-server".to_string()), "1P: no flag");
+    }
+
     /// A doubles match of computer players with 3P serving first: 3P serves the first game from where 1P would,
     /// the first serve is 3P's, and the next game goes to 4P.
     #[test]

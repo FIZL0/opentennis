@@ -894,6 +894,8 @@ pub fn flags(room: &Room, me: &str, devices: &[Option<super::controls::Seat>], e
     if room.no_marks {
         a.push("--no-shot-markers".into());
     }
+    // F32b: the host's first server
+    a.extend(super::first_server::FirstServer(room.first_server).flag().into_iter().flatten());
     // M176: the host's Match Speed
     a.extend(crate::match_speed::flags(room.match_hz()));
     // B370: the select's hand toggles, by match slot

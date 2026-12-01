@@ -670,6 +670,7 @@ impl Menu {
         // the select: a person's ↓ once ready works the strip (1P's seat may be the computer player's)
         if self.players[p].ready && k.down && self.names.open[p].is_none() {
             (self.screen, self.sel, self.foot) = (Screen::Confirm, 1, Some(dev));
+            self.throw_serve_dice();
             out.push(Effect::Sound(0));
             return true;
         }

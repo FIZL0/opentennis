@@ -114,6 +114,7 @@ mod menu_chars_step;
 mod com_cursor;
 mod menu_confirm_step;
 mod menu_match;
+mod first_serve;
 mod render;
 mod setup;
 mod step_sys;
@@ -869,6 +870,10 @@ struct Menu {
     club: clubhouse::Club,
     /// B799: the cursors of humans picking for computer players, apart from their cards (`com_cursor.rs`).
     com_cursor: com_cursor::ComCursor,
+    /// F32b: Offbeat Rules' First serve: 0 Random, else that player (1P..4P, menu order; `first_serve.rs`).
+    first_serve: u8,
+    /// F32b: the dice for a Random first server, thrown as the setup reaches the confirm screen (not the match's RNG).
+    serve_dice: u64,
 }
 
 impl Default for Menu {
@@ -949,6 +954,8 @@ impl Default for Menu {
             contest_was: None,
             club: default(),
             com_cursor: default(),
+            first_serve: 0,
+            serve_dice: 0,
         }
     }
 }

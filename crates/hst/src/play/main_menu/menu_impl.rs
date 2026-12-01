@@ -329,6 +329,7 @@ impl Menu {
         // concept: the strip under the cards takes 1P's presses, the screen stays (no slide)
         if (0..self.players()).all(|q| self.players[q].ready) && self.screen != Screen::Confirm {
             (self.screen, self.sel) = (Screen::Confirm, 0);
+            self.throw_serve_dice();
         }
     }
 
