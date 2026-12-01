@@ -82,7 +82,7 @@ impl Zoom {
 
     fn opening(&self, t: f32, old: &[Quad], new: Vec<Quad>) -> Vec<Quad> {
         let tile = &self.tile;
-        let (tab, parts) = split(new);
+        let (tab, parts) = split(&new);
         let landed = t >= open::MORPH || tab.is_none();
         let mut out: Vec<Quad> = parts.iter().filter(|(p, _)| *p == Part::Back).map(|(_, q)| *q).collect();
         // the home screen slides out to the left as it fades, its tile gone (the morph is it)
@@ -122,7 +122,7 @@ impl Zoom {
 
     fn closing(&self, t: f32, old: &[Quad], new: Vec<Quad>) -> Vec<Quad> {
         let tile = &self.tile;
-        let (tab, parts) = split(old.to_vec());
+        let (tab, parts) = split(old);
         let landed = t >= close::MORPH;
         let mut out = Vec::new();
         // the page's panels leave to the right, the bottom one first; its tab is the morph now
@@ -189,7 +189,7 @@ enum Part {
 }
 
 /// A page's quads, in their order, each with its part; and the title tab's box (window units), if it has one.
-fn split(quads: Vec<Quad>) -> (Option<[f32; 4]>, Vec<(Part, Quad)>) {
+fn split(quads: &[Quad]) -> (Option<[f32; 4]>, Vec<(Part, Quad)>) {
     // along the top: its middle above the tab's foot, and no taller than the tab (words' cells reach past it a little)
     let title = |q: &Quad| q.anchor == Anchor::Span && q.dst[1] + q.dst[3] / 2.0 < TAB_FOOT && q.dst[3] <= 2.0 * TAB_FOOT;
     // the tab's box: what hangs from above the window's top (its slices and its bleed strips past the safe area)
@@ -211,7 +211,7 @@ fn split(quads: Vec<Quad>) -> (Option<[f32; 4]>, Vec<(Part, Quad)>) {
             Part::Rest
         }
     };
-    (tab, quads.into_iter().map(|q| (part(&q), q)).collect())
+    (tab, quads.iter().map(|q| (part(q), *q)).collect())
 }
 
 /// A screen's title band and tab in the tile's colour: its `Span` quads along the top filled the band's colour.
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn splits_a_page() {
-        let (tab, parts) = split(page());
+        let (tab, parts) = split(&page());
         assert_eq!(parts.iter().map(|p| p.0).collect::<Vec<_>>(), [Part::Back, Part::Band, Part::Tab, Part::Tab, Part::Rest]);
         assert_eq!(tab, Some([-30.0, -30.0, 200.0, 70.0]));
     }
