@@ -281,6 +281,10 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
     if m.saved.open {
         return super::continue_screen::layout(d, m, text, hand_x);
     }
+    // concept (menu-charm): HST_MAIN_STYLE=a|b
+    if let Some(style) = super::charm::style() {
+        return super::charm::layout(d, m, text, style);
+    }
     d.frame(0, super::WALL);
     // the header's right: pads and disc (the US or, M163a1a, the Japanese release: `exe`), B302's build version and commit
     // under it (`+` if built with local changes; the font has no `·`); `Sides` pins each side of 320 to its own
@@ -1024,6 +1028,10 @@ pub(super) fn faces(m: &Menu) -> Vec<Who> {
         v.extend((0..m.players()).map(|p| m.pick(p).0));
     }
     v.extend(shown_mods(m).into_iter().map(Who::Mod));
+    if super::charm::style().is_some() {
+        v.extend((0..12).map(|i| Who::Disc(super::GRID[(i * 3 + 1) % super::GRID.len()].0)));
+        v.push(m.pick(0).0);
+    }
     let mut seen = std::collections::HashSet::new();
     v.retain(|w| seen.insert(*w));
     v

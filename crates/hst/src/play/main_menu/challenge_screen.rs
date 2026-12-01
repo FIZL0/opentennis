@@ -180,6 +180,40 @@ impl Challenge {
         }
     }
 
+    /// Concept: whether character `ch` may play the highlighted match (owned, inside its grade limit).
+    pub(super) fn allowed(&self, ch: usize) -> bool {
+        self.characters(self.at).contains(&ch)
+    }
+
+    /// Concept: the roster's title for the highlighted match ("Challenge No. 7 vs Cody").
+    pub(super) fn title(&self) -> String {
+        self.table.get(self.at).map_or("Challenge".into(), |t| format!("Challenge No. {} vs {}", self.at + 1, opponents(t)))
+    }
+
+    /// Concept: the roster strip's cells for the highlighted match.
+    pub(super) fn strip_rows(&self, m: &Menu, text: &super::Text) -> Vec<(&'static str, String)> {
+        let Some(t) = self.table.get(self.at) else { return vec![] };
+        let Some(p) = self.prog() else { return vec![] };
+        let court = t.court.map_or("Random Court".to_string(), |k| m.court_short(text, k as usize));
+        let umpire = match t.reward {
+            Some(Item::Umpire(u)) if !p.owns(Item::Umpire(u)) => m.umpire_name(text, u as usize),
+            _ => "Random".into(),
+        };
+        let reward = match t.reward {
+            Some(i) if p.owns(i) => format!("{} (yours)", item_words(m, text, i)),
+            Some(i) => item_words(m, text, i),
+            None => "None".into(),
+        };
+        vec![
+            ("FORMAT", format!("{} - {}", if t.doubles { "Doubles" } else { "Singles" }, class_name(t.rank))),
+            ("LENGTH", length(t)),
+            ("COURT", court),
+            ("UMPIRE", umpire),
+            ("RULES", rules(t, p.help_level(self.at) > 0).join(", ")),
+            ("REWARD", reward),
+        ]
+    }
+
     /// The pick page's rows: Character, Costume, (Partner, Partner's costume,) Start.
     fn pick_rows(&self) -> usize {
         if self.table.get(self.at).is_some_and(|m| m.doubles) { 5 } else { 3 }
@@ -279,10 +313,8 @@ impl Menu {
         if k.ok {
             if c.playable(c.at) {
                 c.fit_picks(c.at);
-                c.page = Page::Pick;
-                self.go(Screen::Challenge, out);
-                // Start first: ✕ ✕ plays the match with the last picks
-                self.sel = self.challenge.pick_rows() - 1;
+                // concept (menu-charm): the picks on the normal roster, the conditions in its strip
+                self.contest_challenge(out);
             } else {
                 out.push(Effect::Sound(1));
             }
@@ -340,6 +372,15 @@ impl Menu {
         (c.setup, c.playing, c.done) = (Some(s.clone()), true, None);
         self.challenge_launch(&s, you, partner, out);
         out.push(Effect::ChallengeSave);
+    }
+
+    pub(super) fn challenge_start_picked(&mut self, out: &mut Vec<Effect>) {
+        self.challenge_start(out);
+    }
+
+    pub(super) fn challenge_back_to_list(&mut self) {
+        self.challenge.page = Page::List;
+        self.sel = self.challenge_row();
     }
 
     /// At the launch: a Challenge match starts with no earlier result waiting and its own rules flags.
@@ -542,6 +583,17 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     let c = &mut m.challenge;
     c.you = (1, 0);
     c.partner = (0, 0);
+    if screen.starts_with("challenge-roster") {
+        // concept: a doubles match (the first one the table has) or the list's highlighted singles one
+        if screen == "challenge-roster-doubles"
+            && let Some(t) = c.table.iter().find(|t| t.doubles && t.opponents.len() == 2)
+        {
+            c.at = t.id as usize;
+        }
+        c.fit_picks(c.at);
+        m.contest_challenge(&mut out);
+        return;
+    }
     c.fit_picks(c.at);
     if screen == "challenge-pick" {
         c.page = Page::Pick;

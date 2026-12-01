@@ -198,7 +198,7 @@ pub(super) enum Page {
 }
 
 /// The Setup page's rows.
-pub(super) const SETUP_ROWS: [&str; 4] = ["Start rank", "Character", "Games", "Start"];
+pub(super) const SETUP_ROWS: [&str; 3] = ["Start rank", "Games", "Start"];
 
 /// A finished run, for the Run over page.
 #[derive(Clone, Debug, PartialEq)]
@@ -284,18 +284,37 @@ impl Menu {
         let n = rungs().len().max(1);
         let g = &mut self.gauntlet;
         // ←→ (✕ or a tap: the next) change a row's value; ✕ on Start starts
-        let step = if k.left { -1 } else if k.right || k.ok && self.sel < 3 { 1 } else { 0 };
-        if step != 0 && self.sel < 3 {
+        let step = if k.left { -1 } else if k.right || k.ok && self.sel < 2 { 1 } else { 0 };
+        if step != 0 && self.sel < 2 {
             let turn = |v: usize, n: usize| ((v + n) as i64 + step).rem_euclid(n as i64) as usize;
             match self.sel {
                 0 => g.start = turn(g.start.min(n - 1), n),
-                1 => g.you = turn(g.you.map_or(0, |c| c + 1), CHARS + 1).checked_sub(1),
                 _ => g.games = turn(g.games, GAMES.len()),
             }
             out.push(Effect::Sound(0));
         } else if k.ok {
-            self.gauntlet_begin(out);
+            // concept (menu-charm): the player is picked on the normal roster
+            self.contest_gauntlet(out);
         }
+    }
+
+    pub(super) fn gauntlet_begin_picked(&mut self, out: &mut Vec<Effect>) {
+        self.gauntlet_begin(out);
+    }
+
+    /// Concept: the roster strip's cells for a Gauntlet run.
+    pub(super) fn gauntlet_strip_rows(&self) -> Vec<(&'static str, String)> {
+        let l = rungs();
+        let g = &self.gauntlet;
+        let top = l.last().map_or("-".to_string(), |r| rank_name(r.rank).to_string());
+        vec![
+            ("FORMAT", "Singles ladder".into()),
+            ("START RANK", value(self, &l, 0)),
+            ("GAMES", value(self, &l, 1)),
+            ("OPPONENTS", format!("{} rungs to {top}", l.len().saturating_sub(g.start))),
+            ("RULE", "One loss ends the run".into()),
+            ("BEST", best_line(g.best.as_ref()).trim_start_matches("Best run: ").to_string()),
+        ]
     }
 
     /// A new run from the Setup page's picks: its Ladder up.
@@ -385,7 +404,7 @@ impl Menu {
     pub(super) fn gauntlet_legend(&self) -> Vec<(super::legend::Act, &'static str)> {
         use super::legend::Act as L;
         match self.gauntlet.page {
-            Page::Setup if self.sel < 3 => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Back")],
+            Page::Setup if self.sel < 2 => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Back")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
             Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Save & quit")],
             Page::Over => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
@@ -416,8 +435,11 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     }
     let g = &mut m.gauntlet;
     (g.start, g.you, g.games) = (2.min(l.len() - 1), Some(6), 1);
-    if screen == "gauntlet-setup" {
+    if screen == "gauntlet-setup" || screen == "gauntlet-roster" {
         g.best = Some(Best { wins: 5, start: l[0].rank, top: l[5.min(l.len() - 1)].rank });
+        if screen == "gauntlet-roster" {
+            m.contest_gauntlet(&mut Vec::new());
+        }
         return;
     }
     let mut r = Run::new(&l, 2, Some(6), 4, 11);
@@ -476,7 +498,6 @@ fn value(m: &Menu, l: &[Rung], i: usize) -> String {
     let g = &m.gauntlet;
     match i {
         0 => l.get(g.start.min(l.len().saturating_sub(1))).map_or("-".into(), |r| rank_name(r.rank).to_string()),
-        1 => g.you.map_or("Random".into(), |c| CHAR_NAMES[c].to_string()),
         _ => format!("{} (one set)", GAMES[g.games.min(GAMES.len() - 1)]),
     }
 }
@@ -542,8 +563,8 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
         let on = i == m.sel;
         let ry = y + 84.0 + 44.0 * i as f32;
         let rect = [lx, ry, lw, 36.0];
-        if i == 3 {
-            pill(d, [lx, ry + 8.0, lw, 40.0], "Start  >", on, i, hand_x);
+        if i == 2 {
+            pill(d, [lx, ry + 8.0, lw, 40.0], "Choose your player  >", on, i, hand_x);
             continue;
         }
         d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
@@ -551,11 +572,6 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
         let v = format!("<  {}  >", value(m, l, i));
         let vw = d.width(&v, 15.0).min(lw * 0.56);
         fit_text(d, &v, lx + lw - 16.0 - vw, ry + 9.0, 15.0, lw * 0.56, if on { INK } else { WHITE });
-        if i == 1
-            && let Some(c) = m.gauntlet.you
-        {
-            face_frame(d, (Tex::Face(Who::Disc(c)), [0.0, 0.0, 64.0, 64.0]), lx + lw * 0.47, ry + 18.0, 26.0, WHITE);
-        }
         d.hit(rect, pointer::Act::Row(i, pointer::OK));
         if on {
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [lx - 60.0 + hand_x, ry + 2.0, 64.0, 32.0], WHITE, 128.0);

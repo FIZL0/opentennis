@@ -51,6 +51,8 @@ mod child;
 mod confirm;
 /// M195: the main menu's Continue card's saves and the Continue screen.
 mod continue_screen;
+mod contest;
+mod charm;
 mod extras;
 mod frame;
 mod handicap;
@@ -837,6 +839,8 @@ struct Menu {
     gauntlet: gauntlet::Gauntlet,
     /// F13: Challenge mode's progress, list and pages.
     challenge: challenge_screen::Challenge,
+    /// Concept (menu-charm): the roster open as a Challenge / Gauntlet pick.
+    contest: Option<contest::Contest>,
 }
 
 impl Default for Menu {
@@ -913,6 +917,7 @@ impl Default for Menu {
             tour: default(),
             gauntlet: default(),
             challenge: default(),
+            contest: None,
         }
     }
 }
@@ -1282,7 +1287,10 @@ impl Menu {
     }
 
     /// The local select done: on to the court and umpire once every card is ready.
-    fn chars_done(&mut self, _out: &mut Vec<Effect>) {
+    fn chars_done(&mut self, out: &mut Vec<Effect>) {
+        if self.contest_done(out) {
+            return;
+        }
         self.preset_coms();
         // concept: the strip under the cards takes 1P's presses, the screen stays (no slide)
         if (0..self.players()).all(|q| self.players[q].ready) && self.screen != Screen::Confirm {
@@ -1932,6 +1940,9 @@ impl Menu {
     /// The character select: a device's own card.
     fn chars_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
         use Effect::*;
+        if self.contest_step(dev, k, out) {
+            return;
+        }
         // who each seated device picks for before a join: one whose computer player the join takes moves on with
         // the last pick readied (e.g. Random), as after its own ✕
         let before: Vec<_> = self.seats.iter().flatten().map(|&d| (d, self.driven(d))).collect();
@@ -2755,6 +2766,7 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
         "gauntlet-setup" | "gauntlet-ladder" | "gauntlet-over" => Screen::Gauntlet,
         // F13: Challenge mode's pages
         "challenge-list" | "challenge-pick" | "challenge-win" | "challenge-loss" => Screen::Challenge,
+        "challenge-roster" | "challenge-roster-doubles" | "gauntlet-roster" => Screen::Chars,
         "press" | "press-claimed" | "press-quit" => Screen::Press,
         // B516: a fresh start opens on the splash
         "" if fresh => Screen::Press,
@@ -2849,7 +2861,7 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
     if !fresh && menu.screen != Screen::Lobby {
         menu.after_match();
         pause::seats_back(&mut menu);
-    } else if !lobby && !linked && menu.screen != Screen::Main && menu.tour.pick.is_none() {
+    } else if !lobby && !linked && menu.screen != Screen::Main && menu.tour.pick.is_none() && menu.contest.is_none() {
         menu.seats[0] = Some(Dev::Keys);
         menu.doubles = true;
         // B216: 2P and 3P computer players added, 4P left open

@@ -436,11 +436,24 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     // the top bar: the title (Back for the pointer, after the "<" `drawn` puts over it), the players and the mode
     let size = 30.0 * PY;
     // M121: online, the select is the lobby
-    let title = if m.online() { "Online lobby" } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
+    let contest = m.contest_title();
+    let title = if let Some(t) = &contest { t.as_str() } else if m.online() { "Online lobby" } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
     d.outlined(|d| d.text(title, l + 32.0, t + 16.0 * PY, size, WHITE));
     d.hit([l, t, d.width(title, size) + 40.0, TOP_BAR * PY], pointer::press(|k| k.back = true));
     if m.online() {
         return online_chars(d, m, text, bind, pads);
+    }
+    if contest.is_some() {
+        // concept (menu-charm): no mode pill (the match sets it), the match's conditions in the strip
+        let c = player_columns(d, m, text, bind, pads);
+        let g = m.confirm_geo();
+        super::frame::strip(d, m, &g, &m.contest_cells(text));
+        let n = m.players();
+        let ready = (0..n).filter(|&p| m.players[p].ready).count();
+        let note = if ready == n { "Everyone ready".to_string() } else { format!("{ready} of {n} ready") };
+        super::frame::start(d, &g, "Play match", &note, ready == n, false);
+        names(d, m, &c);
+        return;
     }
     let (mode, fill) = if m.doubles { ("Doubles", 0x2f7d4f) } else { ("Singles", 0x2f5f9d) };
     let ms = 16.0 * PY;
@@ -533,7 +546,8 @@ fn names(d: &mut Draw, m: &Menu, c: &Columns) {
 fn is_active(m: &Menu, n: usize, p: usize) -> bool {
     let picking = |q: usize| m.seats[q].is_some() || m.bot(q) && (0..n).filter(|&o| m.bot(o)).all(|o| o >= q || m.players[o].ready) && (0..n).any(|o| m.seats[o].is_some() && m.players[o].ready);
     let picking = |q: usize| if m.select_online() { m.seats[q].is_some() || m.remote(q).is_some() || m.net.edit == Some(q) } else { picking(q) };
-    picking(p) || m.players[p].ready
+    // concept (menu-charm): a Challenge partner's card is up from the start
+    picking(p) || m.players[p].ready || m.contest.is_some()
 }
 
 /// B434: an open seat's card `[x, y, w, h]`: empty, dashed and dimmer than a computer player's, seat `p`'s number in
@@ -820,6 +834,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
 /// B573: computer player `p`'s line under its character on a full card: "COM - Lv 3", its rank for the character
 /// (a mod's donor) and costume it has now, in this match's singles/doubles.
 fn com_line(m: &Menu, text: &Text, p: usize) -> String {
+    if let Some(l) = m.contest_line(p) {
+        return l;
+    }
     let (who, costume) = m.pick(p);
     let ch = match who {
         Who::Mod(i) => m.mods[i].donor,
