@@ -40,6 +40,8 @@ pub(super) fn menu_with_mods() -> Menu {
     pack.costume_of = Some(4);
     // body of character 9, AI row 3: it plays (and so ranks) as row 3
     m.mods = vec![mod_char("hst_m", 9, 3, 6), joke, pack];
+    // F29: Mod opponents on (the Setup page's choice; off, the ladder is disc characters only)
+    m.gauntlet.rules.mods = true;
     m
 }
 
