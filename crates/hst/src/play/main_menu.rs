@@ -2774,7 +2774,7 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
         "addmods" | "browsemods" | "uploadmods" | "mymods" | "signinmods" | "phonemods" | "phonemods-ask" => Screen::Mods,
         "extras" => Screen::Extras,
         // F8: Tournament mode's pages
-        "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" => Screen::Tournament,
+        "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" | "tour-table" | "tour-big" => Screen::Tournament,
         // F7: Gauntlet mode's pages
         "gauntlet-setup" | "gauntlet-ladder" | "gauntlet-over" => Screen::Gauntlet,
         // F13: Challenge mode's pages

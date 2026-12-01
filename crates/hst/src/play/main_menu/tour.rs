@@ -87,6 +87,8 @@ pub(super) struct Tour {
     pub picking: bool,
     /// F10: the select is up for this match's people to pick their characters (offline).
     pub pick: Option<(usize, usize)>,
+    /// F38: the standings table is up over the bracket (Tab).
+    pub table: bool,
 }
 
 /// The saved cup's text, read at start and kept as written (the main menu's Continue line reads it every frame).
@@ -216,6 +218,9 @@ impl Menu {
     pub(super) fn tour_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
         if self.tour.ask.is_some() {
             return self.tour_ask_step(k, out);
+        }
+        if self.tour_table_step(k, out) {
+            return;
         }
         if self.tour.online && self.cup_step(k, out) {
             return;
@@ -436,17 +441,27 @@ impl Menu {
                 (self.tour.ask, self.tour.ask_sel, self.tour.start_at) = (Some(at), 0, None);
                 out.push(Effect::Sound(2));
             }
-        } else if k.page {
-            // the draw reveal again
-            self.tour.revealed = Some(Instant::now());
-            self.tour.start_at = None;
-            out.push(Effect::Sound(0));
         } else if k.back {
             // saved after every match: quit any time
             self.tour.start_at = None;
             (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
             out.push(Effect::Sound(1));
         }
+    }
+
+    /// F38: Tab on the bracket shows the standings table over it, and again (or Back) puts it away. `true`: the press
+    /// was the table's, or came while it was up (online too, before Back can end the cup).
+    fn tour_table_step(&mut self, k: Press, out: &mut Vec<Effect>) -> bool {
+        if self.tour.page != Page::Standings {
+            return false;
+        }
+        if !(k.page || k.back && self.tour.table) {
+            // with the table up, the bracket's own buttons wait (no Play from under it)
+            return self.tour.table;
+        }
+        self.tour.table = !self.tour.table;
+        out.push(Effect::Sound(if self.tour.table { 0 } else { 1 }));
+        true
     }
 
     /// The next match's two entrants, and who plays it.
@@ -724,6 +739,9 @@ impl Menu {
         if self.tour.ask.is_some() {
             return vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Back, "Back")];
         }
+        if self.tour.page == Page::Standings && self.tour.table {
+            return vec![(L::Page, "Bracket"), (L::Back, "Close")];
+        }
         if let Some(v) = self.cup_legend() {
             return v;
         }
@@ -731,8 +749,8 @@ impl Menu {
             Page::Setup if self.tour.typing.as_ref().is_some_and(|t| t.2) => osk::legend(self.sel, Some("Next name")),
             Page::Setup if self.tour.typing.is_some() => vec![(L::Type, "Type name"), (L::Ok, "Next name"), (L::Back, "Cancel")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Page, "Draw size"), (L::Name, "Draw"), (L::Back, "Back")],
-            Page::Standings if self.tour.skipping.is_some() => vec![(L::Back, "Save & quit")],
-            Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Replay draw"), (L::Back, "Save & quit")],
+            Page::Standings if self.tour.skipping.is_some() => vec![(L::Page, "Standings"), (L::Back, "Save & quit")],
+            Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Standings"), (L::Back, "Save & quit")],
             Page::Champion => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
     }
@@ -846,20 +864,34 @@ pub(super) fn skip(mut menu: ResMut<Menu>, mut job: NonSendMut<Skipper>, args: R
     }
 }
 
-/// The faces the tournament's pages show: the next match's two characters, the champion's.
+/// The faces the tournament's pages show: the next match's two characters and the champion's first, then (F38: a face
+/// on every name in the bracket) everyone else's.
 pub(super) fn faces(m: &Menu) -> Vec<super::Who> {
     let Some(c) = m.tour.cup.as_ref() else { return vec![] };
     let mut v: Vec<usize> = m.tour_next().map(|(_, [a, b])| [a, b].iter().filter_map(|&e| c.played.get(e).copied().flatten()).map(|p| p.0).collect()).unwrap_or_default();
     v.extend(c.champion().and_then(|e| c.played.get(e).copied().flatten()).map(|p| p.0));
+    for ch in c.played.iter().flatten().map(|p| p.0) {
+        if !v.contains(&ch) {
+            v.push(ch);
+        }
+    }
     v.into_iter().map(super::Who::Disc).collect()
 }
 
 /// `HST_MENU=tour-…` shots: a sample cup at each page (`tour-setup`, `-type`, `-keys`, `-standings`, `-ask`,
-/// `-champion`; F10: `-pick`, the select for the Standings' next match, the keyboard on its first person's seat).
+/// `-champion`; F10: `-pick`, the select for the Standings' next match, the keyboard on its first person's seat; F38:
+/// `-table`, the standings table up over the bracket, `-big`, a 16-player cup's bracket).
 pub(super) fn sample(m: &mut Menu, screen: &str) {
     let mut e = Entry::default();
     for n in ["Dad", "Sam", "Ana", "Grandpa", "Lee"] {
         e.add(n);
+    }
+    if screen == "tour-big" {
+        for n in ["Kim", "Robin", "Jo", "Mo", "Alex", "Pat"] {
+            e.add(n);
+        }
+        e.size = 16;
+        e.fill();
     }
     m.tour.entry = e.clone();
     m.tour.page = Page::Setup;
@@ -878,8 +910,15 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
         _ => {
             let mut c = Cup::draw(e, 7);
             // the first round played but its last match, Dad's next
-            for _ in 0..3 {
+            let played = if screen == "tour-big" { 9 } else { 3 };
+            for k in 0..played {
                 let Some(at) = c.next() else { break };
+                // F38: the ones who played on a character each (faces in the bracket)
+                for (s, side) in c.sides(at.0, at.1).into_iter().enumerate() {
+                    if let Side::In(x) = side {
+                        c.set_played(x, ((5 * x + 3 * k + s) % super::CHARS, 0));
+                    }
+                }
                 c.record(at, Score { winner: 0, won: [4, 2], bye: false, games: [4, 2] });
             }
             if screen == "tour-champion" {
@@ -895,6 +934,7 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
             if screen == "tour-ask" {
                 m.tour.ask = m.tour.cup.as_ref().and_then(Cup::next);
             }
+            m.tour.table = screen == "tour-table";
             if screen == "tour-pick" && let Some((at, _)) = m.tour_next() {
                 m.screen = Screen::Tournament;
                 m.tour_launch(at, false, &mut vec![]);
@@ -1070,6 +1110,24 @@ mod tests {
         let out = m.step(Dev::Keys, press(|p| p.ok = true));
         assert!(!out.contains(&Effect::Launch));
         assert!(m.tour.skipping.is_some() && m.screen == Screen::Tournament);
+    }
+
+    /// F38: Tab puts the standings table over the bracket and takes it away again; Back with it up only closes it.
+    #[test]
+    fn tab_shows_the_standings_table() {
+        let (mut m, _, _) = dads_match();
+        m.step(Dev::Keys, press(|p| p.page = true));
+        assert!(m.tour.table);
+        assert!(m.tour_legend().iter().any(|l| l.1 == "Bracket"));
+        m.step(Dev::Keys, press(|p| p.page = true));
+        assert!(!m.tour.table);
+        m.step(Dev::Keys, press(|p| p.page = true));
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!((m.tour.pick, m.tour.table), (None, true), "no Play from under the table");
+        m.step(Dev::Keys, press(|p| p.back = true));
+        assert_eq!((m.screen, m.tour.page, m.tour.table), (Screen::Tournament, Page::Standings, false));
+        m.step(Dev::Keys, press(|p| p.back = true));
+        assert_eq!(m.screen, Screen::Main);
     }
 
     /// The final's result shows on the Standings too; Enter (or the count) then opens the champion's page.

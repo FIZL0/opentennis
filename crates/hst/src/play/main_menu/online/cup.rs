@@ -205,7 +205,7 @@ impl Menu {
         }
         match self.tour.page {
             Page::Standings if self.tour.skipping.is_some() => Some(vec![(L::Back, "End cup")]),
-            Page::Standings => Some(vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Replay draw"), (L::Back, "End cup")]),
+            Page::Standings => Some(vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Standings"), (L::Back, "End cup")]),
             Page::Champion => Some(vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")]),
             Page::Setup => None,
         }
