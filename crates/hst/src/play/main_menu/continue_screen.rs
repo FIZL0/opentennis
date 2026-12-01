@@ -257,11 +257,6 @@ impl Menu {
         format!("{a} vs {b}")
     }
 
-    /// The main card's line: "Carol vs Will · 6-4 4-2 · 30-15".
-    pub(super) fn save_line(&self, h: &Head) -> String {
-        format!("{} · {} · {}", self.save_players(h), h.summary.games_line(), h.summary.points_line())
-    }
-
     /// The serving player's name.
     pub(super) fn save_server(&self, h: &Head) -> String {
         self.save_name(h, h.summary.server.clamp(0, 3) as usize)
@@ -377,7 +372,6 @@ pub(super) const READY: [f32; 3] = [23.0, 84.0, 48.0];
 pub(super) const STUCK: [f32; 3] = [46.0, 50.0, 58.0];
 /// A card's fact boxes' height (design units).
 pub(super) const FACT_H: f32 = 28.0;
-const SERVE: [f32; 3] = frame::GOLD;
 
 /// B750: a card's design width (units, scaled as one to fit), its mode band's height, the most a card
 /// is scaled up and the gap between cards. B805: sized as if the most saves kept ([`save_game::KEEP`]) were all there,
@@ -594,39 +588,6 @@ fn card(d: &mut Draw, m: &Menu, text: &Text, c: &Card, on: bool, [x, y, ch]: [f3
     }
 }
 
-/// The score in `[x, y, w, h]` on navy: a row a side, its first player's name, the serve dot, each set's games and
-/// the points.
-pub(super) fn mini_board(d: &mut Draw, m: &Menu, h: &Head, [x, y, w, bh]: [f32; 4]) {
-    frame::rounded(d, [x, y, w, bh], 5.0, frame::NAVY, 128.0);
-    let s = &h.summary;
-    let serving = (s.server.clamp(0, 3) % 2) as usize;
-    let rh = bh / 2.0;
-    let size = rh * 0.62;
-    let sets: Vec<[i32; 2]> = s.set_games.iter().copied().chain([s.games]).collect();
-    let pw = (size * 1.9).max(d.width("AD", size) + 6.0);
-    let gw = size * 0.95;
-    for (t, team) in Menu::save_teams(h).iter().enumerate() {
-        let ry = y + rh * t as f32;
-        let ty = ry + (rh - size) / 2.0;
-        if t == serving {
-            let r = size * 0.22;
-            d.q(Tex::Solid, [0.0; 4], [x + 5.0, ry + rh / 2.0 - r, 2.0 * r, 2.0 * r], SERVE, 128.0);
-            d.out.last_mut().unwrap().round = [r; 4];
-        }
-        let name = m.save_name(h, team[0]);
-        let room = w - 14.0 - pw - gw * sets.len() as f32 - 4.0;
-        let name = frame::ellipsis(d, &name, size, room.max(10.0));
-        d.text(&name, x + 12.0, ty, size, WHITE);
-        for (k, g) in sets.iter().enumerate() {
-            let gx = x + w - pw - gw * (sets.len() - k) as f32;
-            let last = k + 1 == sets.len();
-            d.centred(&g[t].to_string(), gx + gw / 2.0, ty, size, if last { WHITE } else { frame::CAPTION });
-        }
-        frame::rounded(d, [x + w - pw, ry + 1.5, pw - 2.0, rh - 3.0], 3.0, frame::BUTTON, 128.0);
-        d.centred(&s.call(t), x + w - pw / 2.0 - 1.0, ty, size, frame::GOLD);
-    }
-}
-
 /// The chosen save's navy bar (court, umpire, length, server) in `bar` and its Resume button in `start`.
 fn foot_bar(d: &mut Draw, m: &Menu, text: &Text, c: &Card, sel: usize, bar: [f32; 4], start: [f32; 4]) {
     let h = &c.head;
@@ -795,7 +756,7 @@ pub(super) mod tests {
     fn lines() {
         let m = Menu::default();
         let h = head(Mode::Local, 0);
-        assert_eq!(m.save_line(&h), "Carol vs Will · 6-4 4-2 · 30-15");
+        assert_eq!(m.save_players(&h), "Carol vs Will");
         assert_eq!((m.save_server(&h), length_words(&h), mode_words(&h)), ("Carol".into(), "Best of 3, 6 games".into(), "Local, singles".into()));
         let mut d = h.clone();
         d.setup.singles = false;

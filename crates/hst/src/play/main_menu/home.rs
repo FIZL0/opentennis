@@ -350,23 +350,14 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
         let drawn = d.mark();
         let rect = match r {
             Row::Continue => {
-                // M195: "Continue" big over the newest save's line ("Carol vs Will · 6-4 4-2 · 30-15")
+                // M195: "Continue" big over its line; B808: the Clubhouse tile's generic line, never which match
                 let rect = [x, y, LIST_W, CONTINUE_H];
                 d.box3(rect, 12.0, [Some(INK), Some(if on { ON } else { WHITE }), Some(if on { ON } else { CONTINUE_FILL })], 128.0);
                 d.text(name(r), x + 14.0, y + 7.0, 26.0, if on { WHITE } else { INK });
                 if on {
                     d.text(">", x + LIST_W - 28.0, y + 9.0, 22.0, WHITE);
                 }
-                if let Some(c) = m.newest_save() {
-                    super::frame::dotted(d, &m.save_line(&c.head), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
-                } else if let Some(c) = &m.saved.cup {
-                    // B803: only the saved tournament
-                    super::frame::dotted(d, &format!("Tournament · {}", super::continue_cup::round(c)), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
-                }
-                let more = m.continue_len().saturating_sub(1);
-                if more > 0 {
-                    d.text(&format!("+{more} more saved"), x + 14.0, y + 53.0, 10.0, if on { WHITE } else { MUTED });
-                }
+                super::frame::dotted(d, &super::clubhouse::continue_tagline(m.continue_len()), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
                 rect
             }
             Row::Rematch if rows.contains(&Row::Continue) => {
@@ -620,22 +611,11 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
     d.box3([x, y, w, h], 16.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
     let save = m.newest_save().map(|c| &c.head);
     let words = match r {
-        Row::Continue => match save {
-            Some(h) => {
-                let more = m.continue_len() - 1;
-                let rest = match more {
-                    0 => String::new(),
-                    1 if m.saved.cup.is_some() => " A tournament is saved too: Continue lists both.".into(),
-                    1 => " One more match is saved: Continue lists both.".into(),
-                    n => format!(" {n} more are saved: Continue lists them all."),
-                };
-                format!("Picks up on {}'s serve at {}. The match you left, as it stood: same players, court and umpire.{rest}", m.save_server(h), h.summary.points_line())
-            }
-            None => match &m.saved.cup {
-                Some(c) => format!("Picks up the tournament where you left it: same names, draw and results. Next up: {}.", c.resume_line()),
-                None => String::new(),
-            },
-        },
+        // B808: generic, as the Clubhouse tile: never the saved match's players or score (B803: a saved cup counts)
+        Row::Continue if m.saved.list.is_empty() && m.saved.cup.is_some() => {
+            "Picks up the tournament where you left it: same names, draw and results.".into()
+        }
+        Row::Continue => continue_words(m.continue_len()),
         Row::Rematch => "Play the last match again: same players, characters, costumes, court, umpire and length. A random court or umpire is drawn again.".to_string(),
         Row::Local => format!("{} Or run a tournament: a knockout cup for 2-16 named players, played match by match.", text.msg(188).trim_end()),
         Row::Challenge => "Climb the classes match by match against set opponents and rules, and unlock characters, costumes, courts and umpires. Lost matches get easier.".into(),
@@ -841,21 +821,11 @@ fn picture(d: &mut Draw, m: &Menu, r: Row, pads: usize, [x, y, w, h]: [f32; 4]) 
     }
 }
 
-/// M195: the Continue picture: the sides' faces either side of a navy scoreboard, the save's chip over it.
+/// M195: the Continue picture; B808: generic, the saved count big over the newest save's chip (never its players or score).
 fn save_picture(d: &mut Draw, m: &Menu, c: &super::continue_screen::Card, [x, y, w, _]: [f32; 4]) {
-    let head = &c.head;
-    let bw = (w * 0.46).min(250.0);
-    let board = [x + (w - bw) / 2.0, y + 40.0, bw, 62.0];
-    super::continue_screen::mini_board(d, m, head, board);
-    let teams = Menu::save_teams(head);
-    let size = if head.setup.singles { 76.0f32 } else { 54.0 }.min((w - bw) / 2.0 - 16.0);
-    for (side, team) in teams.iter().enumerate() {
-        let cx = if side == 0 { x + (w - bw) / 4.0 } else { x + w - (w - bw) / 4.0 };
-        for (k, &p) in team.iter().enumerate() {
-            let dx = if team.len() == 1 { 0.0 } else { (k as f32 - 0.5) * (size * 0.8) };
-            face_frame(d, (Tex::Face(m.save_who(head, p)), [0.0, 0.0, 64.0, 64.0]), cx + dx, y + 71.0, size, WHITE);
-        }
-    }
+    let n = m.saved.list.len();
+    d.centred(&n.to_string(), x + w / 2.0, y + 40.0, 54.0, INK);
+    d.centred(if n == 1 { "saved match" } else { "saved matches" }, x + w / 2.0, y + 98.0, 14.0, MUTED);
     let (words, fill) = match &c.refusal {
         Some(r) => (r.clone(), [46.0, 50.0, 58.0]),
         None => ("Ready".to_string(), [23.0, 84.0, 48.0]),
@@ -872,6 +842,12 @@ fn settings_pills(n: usize, w: f32, h: f32) -> (usize, f32) {
     let rows = (((h - 37.0 - 4.0 - 14.0 - 32.0) / 40.0).max(0.0) as usize + 1).max(1);
     let cols = (((w - 20.0) / 160.0) as usize).clamp(1, 3).max(n.div_ceil(rows));
     (cols, ((w - 20.0) / cols as f32 - 10.0).min(150.0))
+}
+
+/// B808: the Continue panel's words for `n` saved matches: what Continue does, never which match.
+fn continue_words(n: usize) -> String {
+    let which = if n > 1 { format!(" {n} games are saved: Continue lists them all.") } else { String::new() };
+    format!("Pick up a saved match where you left it, as it stood: same players, court and umpire.{which}")
 }
 
 /// `s` at 8.5 units ending at `right`.
@@ -1063,7 +1039,7 @@ pub(super) fn faces(m: &Menu) -> Vec<Who> {
 /// packed start << 32 | end; taken each frame by [`breath_marks`].
 static BREATH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn breathing(r: std::ops::Range<usize>) {
+pub(super) fn breathing(r: std::ops::Range<usize>) {
     BREATH.store((r.start as u64) << 32 | r.end as u64, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -1193,5 +1169,17 @@ mod tests {
             let end = TOP + 5.0 * pitch + cards.iter().map(|r| if *r == Rematch { CARD_H + 12.0 } else { UPDATE_H + 8.0 }).sum::<f32>();
             assert!(end <= FOOT - 32.0 && (24.0..=PILL_H).contains(&ph), "{cards:?}: {end} {ph}");
         }
+    }
+
+    /// B808: the list menu's Continue card line and panel words say what Continue does, never the saved match's
+    /// players or score.
+    #[test]
+    fn continue_is_generic() {
+        let m = super::super::continue_screen::tests::with_saves(2);
+        let n = m.saved.list.len();
+        for s in [super::super::clubhouse::continue_tagline(n), continue_words(n), continue_words(1)] {
+            assert!(!s.contains("Carol") && !s.contains("Will") && !s.contains("30-15") && !s.contains("6-4"), "{s}");
+        }
+        assert!(continue_words(2).contains("2 matches are saved"));
     }
 }
