@@ -1203,6 +1203,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **D1** Release notes: add player lines for the Challenge fixed camera, Challenge and Training loading hints, and computer players in Challenge using their own AI setting and doubles starting formation. Check: RELEASE_NOTES.md has the three lines. | files: RELEASE_NOTES.md — dropped: finished by hand on task/D1 but the run never merged it and it held RELEASE_NOTES.md for 13 tasks; redone as a fresh task
 - [x] **K9** 3D character hub behind the main menu | files: crates/hst/src/play/main_menu/clubhouse.rs, crates/hst/src/play/main_menu/home.rs — concept page: https://claude.ai/artifact/22oNqv3L29Hzw17SzJCRPT
 - [x] **K10** Rework offline and online play menus into one, co-op vs computer offline too | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/clubhouse.rs, crates/hst/src/play/main_menu/online.rs, crates/hst/src/play/main_menu/online/team.rs — concept page: https://claude.ai/artifact/3LLqwNKAysU24Cg5RV86jQ
+- [x] **K11** Free human-made art: trophy and other menu art | files: crates/hst/src/play/main_menu/arena.rs, crates/hst/src/play/main_menu/tour_screen.rs — concept page: https://claude.ai/artifact/B2jaMrpy4MRfqKZwMVsJ9k
 
 
 ### Shots
