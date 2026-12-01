@@ -1,0 +1,223 @@
+//! The Gauntlet's pages laid out and drawn.
+
+use super::*;
+
+const GLOW: [f32; 3] = [128.0, 116.0, 50.0];
+const DONE: [f32; 3] = [70.0, 100.0, 70.0];
+
+pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
+    super::super::arena::over_wall(d, m.grid.view, 0.0, &super::super::arena::DUSK, |d| d.frame(12, super::super::WALL));
+    let (top, foot) = home::span(&m.grid);
+    let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    let l = m.gauntlet.ladder();
+    // F25: the ladder as medals up the right edge under the trophy, the rung you're on in gold
+    if area[2] > 480.0 && !l.is_empty() {
+        let g = &m.gauntlet;
+        let at = g.run.as_ref().and_then(|r| l.iter().position(|x| x.rank == r.rank)).unwrap_or(g.start).min(l.len() - 1);
+        let labels: Vec<String> = (1..=l.len()).map(|k| k.to_string()).collect();
+        super::super::arena::medals(d, [area[0] + area[2] - 52.0, area[1] + 4.0, 52.0, area[3] - 8.0], "LADDER", &labels, at, at);
+        area[2] -= 66.0;
+    }
+    match m.gauntlet.page {
+        Page::Setup => setup(d, m, &l, area, hand_x),
+        Page::Ladder => ladder_page(d, m, &l, area, hand_x),
+        Page::Over => over(d, m, &l, area, hand_x),
+    }
+}
+
+/// The main menu's Gauntlet picture: a staircase of ranks climbing to the right, the lowest to the highest.
+pub(in crate::play::main_menu) fn picture(d: &mut Draw, [x, y, w, h]: [f32; 4]) {
+    let l = rungs();
+    let names: Vec<&str> = if l.len() >= 2 { [0, l.len() / 3, 2 * l.len() / 3, l.len() - 1].iter().map(|&i| rank_name(l[i].rank)).collect() } else { vec!["Lv 5", "Tier II", "Master", "King"] };
+    let n = names.len() as f32;
+    let room = h - 37.0 - 14.0;
+    let sw = ((w - 40.0) / n).min(130.0);
+    let x0 = x + (w - sw * n) / 2.0;
+    for (k, name) in names.iter().enumerate() {
+        let sh = room * (k as f32 + 1.0) / n;
+        let r = [x0 + sw * k as f32, y + 10.0 + room - sh, sw - 6.0, sh];
+        d.box3(r, 8.0, [Some(INK), Some(WHITE), Some(if k + 1 == names.len() { ON } else { OFF })], 128.0);
+        d.label(name, r[0] + r[2] / 2.0, r[1] + 6.0, 13.0, r[2] - 8.0, if k + 1 == names.len() { INK } else { WHITE });
+    }
+}
+
+/// A row's value in words on the Setup page.
+pub(super) fn value(m: &Menu, l: &[Rung], i: usize) -> String {
+    let g = &m.gauntlet;
+    match i {
+        0 => l.get(g.start.min(l.len().saturating_sub(1))).map_or("-".into(), |r| rank_name(r.rank).to_string()),
+        _ => format!("{} (one set)", GAMES[g.games.min(GAMES.len() - 1)]),
+    }
+}
+
+/// A pill with its words, chosen or not; its hit row `i`, and the hand by it when chosen.
+fn pill(d: &mut Draw, rect: [f32; 4], words: &str, on: bool, i: usize, hand_x: f32) {
+    d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
+    d.label(words, rect[0] + rect[2] / 2.0, rect[1] + (rect[3] - 15.0) / 2.0, 15.0, rect[2] - 14.0, if on { INK } else { WHITE });
+    d.hit(rect, pointer::Act::Row(i, pointer::OK));
+    if on {
+        d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rect[0] - 52.0 + hand_x, rect[1] + rect[3] / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
+    }
+}
+
+fn wins(n: usize) -> String {
+    format!("{n} win{}", if n == 1 { "" } else { "s" })
+}
+
+/// The best run's line.
+pub(super) fn best_line(b: Option<&Best>) -> String {
+    b.map_or("Best run: none yet".into(), |b| format!("Best run: {} from {}, reached {}", wins(b.wins), rank_name(b.start), rank_name(b.top)))
+}
+
+/// The ladder drawn in `[x, y, w, h]`, top rank at the top: `mark` the rung that glows (the start pick or the next
+/// match), `from` the run's start, `beaten` the ranks won.
+fn rungs_drawn(d: &mut Draw, l: &[Rung], mark: usize, from: Option<u8>, beaten: &[Beat], [x, y, w, h]: [f32; 4]) {
+    if l.is_empty() {
+        return;
+    }
+    let pitch = (h / l.len() as f32).min(24.0);
+    let rh = pitch - 3.0;
+    let y0 = y + (h - pitch * l.len() as f32) / 2.0;
+    for (i, r) in l.iter().enumerate().rev() {
+        let ry = y0 + pitch * (l.len() - 1 - i) as f32;
+        let won = beaten.iter().filter(|b| b.rank == r.rank).count();
+        let below = from.is_some_and(|f| r.rank < f);
+        let fill = if i == mark { GLOW } else if won > 0 { DONE } else if below { [40.0, 40.0, 46.0] } else { OFF };
+        d.box3([x, ry, w, rh], rh / 2.0, [Some(INK), Some(if i == mark { WHITE } else { [70.0; 3] }), Some(fill)], 128.0);
+        let ink = if i == mark { INK } else if below { [70.0; 3] } else { WHITE };
+        fit_text(d, rank_name(r.rank), x + 12.0, ry + (rh - 13.0) / 2.0, 13.0, w * 0.6, ink);
+        let tag = match won {
+            0 if i == mark && from.is_some() => "NEXT".to_string(),
+            0 => String::new(),
+            1 => "WON".to_string(),
+            n => format!("WON x{n}"),
+        };
+        if !tag.is_empty() {
+            let tw = d.width(&tag, 11.0);
+            d.text(&tag, x + w - 12.0 - tw, ry + (rh - 11.0) / 2.0, 11.0, ink);
+        }
+    }
+}
+
+/// The start-rank pick: Start rank, Character, Games, Start; beside them the ladder with the start glowing.
+fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32) {
+    let wide = w >= 520.0;
+    let lw = if wide { (w * 0.5).min(340.0) } else { w.min(400.0) };
+    let lx = if wide { x + 50.0 } else { x + (w - lw) / 2.0 };
+    d.outlined(|d| d.text("Gauntlet", lx, y, 24.0, WHITE));
+    let words = "Computer players one after another, each win a rank up the ladder. One loss ends the run.";
+    para(d, words, lx, y + 32.0, lw, 13.0, 3, WHITE);
+    for (i, name) in SETUP_ROWS.iter().enumerate() {
+        let on = i == m.sel;
+        let ry = y + 84.0 + 44.0 * i as f32;
+        let rect = [lx, ry, lw, 36.0];
+        if i == 2 {
+            pill(d, [lx, ry + 8.0, lw, 40.0], "Choose your player  >", on, i, hand_x);
+            continue;
+        }
+        d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
+        fit_text(d, &name.to_uppercase(), lx + 16.0, ry + 10.0, 13.0, lw * 0.4, if on { INK } else { [100.0; 3] });
+        let v = format!("<  {}  >", value(m, l, i));
+        let vw = d.width(&v, 15.0).min(lw * 0.56);
+        fit_text(d, &v, lx + lw - 16.0 - vw, ry + 9.0, 15.0, lw * 0.56, if on { INK } else { WHITE });
+        d.hit(rect, pointer::Act::Row(i, pointer::OK));
+        if on {
+            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [lx - 60.0 + hand_x, ry + 2.0, 64.0, 32.0], WHITE, 128.0);
+        }
+    }
+    d.outlined(|d| fit_text(d, &best_line(m.gauntlet.best.as_ref()), lx, y + h - 18.0, 13.0, lw, GOLD));
+    if wide {
+        let px = lx + lw + 40.0;
+        let pw = (x + w - px).min(260.0);
+        if pw >= 140.0 {
+            d.outlined(|d| d.text("The ladder", px, y, 18.0, WHITE));
+            rungs_drawn(d, l, m.gauntlet.start.min(l.len().saturating_sub(1)), None, &[], [px, y + 28.0, pw, h - 28.0]);
+        }
+    }
+}
+
+/// Between matches: the ladder (the run's start up to the top, the won rungs, the next glowing) beside the next match
+/// (you against the computer player, its rank), the wins so far, the last win, the best; Play or Give up.
+fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32) {
+    let Some(r) = m.gauntlet.run.as_ref() else { return };
+    let wide = w >= 520.0;
+    let cw = if wide { (w * 0.52).min(360.0) } else { w.min(400.0) };
+    let cx = if wide { x + w - cw - 30.0 } else { x + (w - cw) / 2.0 };
+    if wide {
+        let lw = (cx - 40.0 - (x + 30.0)).min(240.0);
+        if lw >= 120.0 {
+            d.outlined(|d| d.text("The ladder", x + 30.0, y, 18.0, WHITE));
+            rungs_drawn(d, l, rung_of(l, r.rank), Some(r.start), &r.beaten, [x + 30.0, y + 28.0, lw, h - 28.0]);
+        }
+    }
+    let ch = h - 60.0;
+    d.box3([cx, y, cw, ch], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
+    let head = if r.pair.is_some() { format!("MATCH {} - YOUR TEAM AGAINST", r.wins() + 1) } else { format!("MATCH {}", r.wins() + 1) };
+    d.label(&head, cx + cw / 2.0, y + 12.0, 12.0, cw - 30.0, MUTED);
+    let [you, foe] = r.match_picks();
+    // F25: you and the computer player big in 3D with your grades, the lines kept under them
+    let card_h = (ch - 32.0 - 4.0 * 19.0 - 10.0).max(140.0);
+    let bw = (cw - 60.0) / 2.0;
+    // F34: a team-up run's next match is its two computer players, your team named over them
+    let cards = match r.pair {
+        Some(p) => [(foe.0, format!("COM - {}", rank_name(r.rank))), (p.0, format!("COM - {}", rank_name(r.rank)))],
+        None => [(you.0, "You".to_string()), (foe.0, format!("COM - {}", rank_name(r.rank)))],
+    };
+    for (k, (who, words)) in cards.into_iter().enumerate() {
+        super::super::clubhouse::big_card(d, k, Who::Disc(who), &words, [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h]);
+    }
+    let vs = if r.pair.is_some() { "&" } else { "vs" };
+    d.label(vs, cx + cw / 2.0, y + 30.0 + card_h * 0.3, 20.0, 40.0, INK);
+
+    let mut ly = y + 38.0 + card_h;
+    let mut line = |d: &mut Draw, s: &str, rgb: [f32; 3]| {
+        d.label(s, cx + cw / 2.0, ly, 13.0, cw - 30.0, rgb);
+        ly += 19.0;
+    };
+    line(d, &format!("{} so far, started at {}", wins(r.wins()), rank_name(r.start)), INK);
+    if let Some(b) = r.beaten.last() {
+        line(d, &format!("Last: beat {} ({}) {}-{}", CHAR_NAMES[b.foe], rank_name(b.rank), b.games[0], b.games[1]), MUTED);
+    }
+    if l.last().is_some_and(|t| t.rank == r.rank) && r.wins() > 0 && r.beaten.last().is_some_and(|b| b.rank == r.rank) {
+        line(d, "Top of the ladder: every win from here stays at the top", MUTED);
+    }
+    line(d, &best_line(m.gauntlet.best.as_ref()), MUTED);
+    let pw = (cw - 40.0) / 2.0;
+    for (i, words) in ["Play", "Give up"].into_iter().enumerate() {
+        pill(d, [cx + 10.0 + (pw + 20.0) * i as f32, y + ch + 16.0, pw, 36.0], words, i == m.sel, i, hand_x);
+    }
+}
+
+/// Run over: who ended it and by what, the wins and the rank reached, the best run (New best!); Try again, New start
+/// rank, Main menu.
+fn over(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32) {
+    let Some(o) = m.gauntlet.over.as_ref() else { return };
+    let r = &o.run;
+    let bw = w.min(440.0);
+    let bx = x + (w - bw) / 2.0;
+    let bh = h.min(330.0);
+    let by = y + (h - bh) / 2.0;
+    d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
+    let mid = x + w / 2.0;
+    d.label("Run over", mid, by + 12.0, 32.0, bw - 30.0, INK);
+    face_frame(d, (Tex::Face(Who::Disc(r.foe.0)), [0.0, 0.0, 64.0, 64.0]), mid, by + 82.0, 44.0, WHITE);
+    let ended = match o.lost {
+        Some(g) => format!("Lost to {} ({}) {}-{}", CHAR_NAMES[r.foe.0], rank_name(r.rank), g[0], g[1]),
+        None => format!("Given up or left against {} ({})", CHAR_NAMES[r.foe.0], rank_name(r.rank)),
+    };
+    d.label(&ended, mid, by + 112.0, 16.0, bw - 30.0, INK);
+    d.label(&wins(r.wins()), mid, by + 136.0, 28.0, bw - 30.0, INK);
+    let steps = rung_of(l, r.rank).saturating_sub(rung_of(l, r.start));
+    d.label(&format!("From {} to {}: {} rank{} up", rank_name(r.start), rank_name(r.rank), steps, if steps == 1 { "" } else { "s" }), mid, by + 170.0, 13.0, bw - 30.0, MUTED);
+    if o.new_best {
+        d.outlined(|d| d.label("New best!", mid, by + 192.0, 20.0, bw - 30.0, GOLD));
+    } else {
+        d.label(&best_line(m.gauntlet.best.as_ref()), mid, by + 196.0, 13.0, bw - 30.0, MUTED);
+    }
+    let pw = (bw - 64.0) / 3.0;
+    let last = if m.gauntlet.team { "Lobby" } else { "Main menu" };
+    for (i, words) in ["Try again", "New start rank", last].into_iter().enumerate() {
+        pill(d, [bx + 16.0 + (pw + 16.0) * i as f32, by + bh - 50.0, pw, 32.0], words, i == m.sel, i, hand_x);
+    }
+}
+
