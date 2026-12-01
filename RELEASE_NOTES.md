@@ -22,3 +22,4 @@
 - Online Singles no longer drops you into a doubles lobby: Quickplay skips a lobby whose host has just switched it to Doubles, a controller only works the game window in front while online (so two windows on one computer no longer both take its buttons), and a guest in a Singles lobby now sees Singles on the mode button instead of Swap team.
 - Online lobby: a controller's emotes now play only in the game window in front, so a second window on the same computer no longer emotes too.
 - Online, the "Controller detected, use it for 1P?" prompt no longer pops up in a game window that is not in front, where the controller could not answer it.
+- Tournament mode: the names you've saved before (the same ones as on the player card) are listed on the Who's playing? page ready to pick, so you only type a name that's new; a new name typed there is saved for next time.

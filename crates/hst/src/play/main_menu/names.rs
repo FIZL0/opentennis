@@ -106,6 +106,23 @@ impl Names {
         }
     }
 
+    /// A name kept elsewhere (the Tournament setup's people), saved at the top of the list like a picked one.
+    pub(super) fn remember(&mut self, n: &str) {
+        let n = clean(n);
+        if n.is_empty() {
+            return;
+        }
+        self.saved.retain(|s| !s.eq_ignore_ascii_case(&n));
+        self.saved.insert(0, n);
+        self.saved.truncate(KEEP);
+        self.dirty = true;
+    }
+
+    /// The saved names no one in `entered` goes by, the most recent first, at most `most`.
+    pub(super) fn unpicked<'a>(&self, entered: impl Iterator<Item = &'a str> + Clone, most: usize) -> Vec<String> {
+        self.saved.iter().filter(|s| !entered.clone().any(|e| e.eq_ignore_ascii_case(s))).take(most).cloned().collect()
+    }
+
     /// `HST_MENU=names` / `names-type` (for `--shot`s): `d` on seat `p` named ANNA, a few names saved, `p`'s picker
     /// open on its list or typing; nothing is written to disk.
     pub(super) fn demo(&mut self, p: usize, d: Dev, typing: bool) {
@@ -702,4 +719,34 @@ mod tests {
         m.type_name(0, None);
         assert_eq!(m.names.open[0], Some(Picker::Typing("Ann L".into(), 0)));
     }
+
+    /// B801a: the Tournament setup lists the saved names ready to pick; a typed new one is saved like the others.
+    #[test]
+    fn the_tournament_setup_lists_saved_names_and_saves_a_typed_one() {
+        use super::super::tour::Line;
+        let mut m = Menu { screen: Screen::Tournament, ..default() };
+        m.names.saved = vec!["ANNA".into(), "Bo".into()];
+        let ok = |m: &mut Menu| m.step(Dev::Keys, Press { ok: true, ..default() });
+        assert_eq!(m.tour_saved(), ["ANNA", "Bo"]);
+        let lines = m.tour_lines();
+        let add = lines.iter().position(|l| *l == Line::Add).unwrap();
+        assert_eq!(&lines[add - 2..add], [Line::Saved(0), Line::Saved(1)], "above + Add name");
+        // Enter on ANNA puts her in the cup; Bo slides up under the cursor
+        m.sel = add - 2;
+        ok(&mut m);
+        assert_eq!(m.tour.entry.entrants[0].name, "ANNA");
+        assert_eq!((m.tour_saved(), m.tour_lines()[m.sel]), (vec!["Bo".to_string()], Line::Saved(0)));
+        // a new name typed on + Add name joins the cup and the saved names, at the top
+        m.sel = m.tour_lines().iter().position(|l| *l == Line::Add).unwrap();
+        ok(&mut m);
+        m.tour.typing.as_mut().unwrap().1.push_str("Kim");
+        ok(&mut m);
+        m.tour.typing = None;
+        assert_eq!(m.tour.entry.people(), 2);
+        assert_eq!(m.tour.entry.entrants[1].name, "Kim");
+        assert_eq!(m.names.saved, ["Kim", "ANNA", "Bo"]);
+        assert!(m.names.dirty, "written to names.txt");
+        assert_eq!(m.tour_saved(), ["Bo"]);
+    }
+
 }

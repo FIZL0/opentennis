@@ -19,6 +19,8 @@ pub(super) const COUNT: Duration = Duration::from_secs(10);
 pub(super) const DROP: f32 = 0.15;
 /// A new name being typed (not an entrant's line).
 pub(super) const NEW: usize = usize::MAX;
+/// The most saved names listed ready to pick on the Who's playing? page.
+const SAVED_ROWS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum Page {
@@ -34,6 +36,8 @@ pub(super) enum Line {
     /// Entrant `i`'s line (a person's name, or Computer).
     Name(usize),
     Add,
+    /// The `i`th saved name not in the cup yet ([`Menu::tour_saved`]), picked with Enter.
+    Saved(usize),
     Size,
     Courts,
     Final,
@@ -179,10 +183,31 @@ impl Menu {
         let e = &self.tour.entry;
         let mut v: Vec<Line> = (0..e.entrants.len()).map(Line::Name).collect();
         if e.people() < crate::play::tournament::SIZES[2] {
+            v.extend((0..self.tour_saved().len()).map(Line::Saved));
             v.push(Line::Add);
         }
         v.extend([Line::Size, Line::Courts, Line::Final, Line::Sets, Line::Games, Line::Cpu, Line::Draw]);
         v
+    }
+
+    /// The saved names (as on the player card and in Settings) not in the cup yet, listed ready to pick.
+    pub(super) fn tour_saved(&self) -> Vec<String> {
+        self.names.unpicked(self.tour.entry.entrants.iter().map(|e| e.name.as_str()), SAVED_ROWS)
+    }
+
+    /// A saved name picked into the cup (onto the first Computer line), kept at the top of the saved names.
+    fn tour_pick_saved(&mut self, j: usize, out: &mut Vec<Effect>) {
+        let Some(name) = self.tour_saved().into_iter().nth(j) else { return };
+        if !self.tour.entry.add(&name) {
+            out.push(Effect::Sound(3));
+            return;
+        }
+        self.names.remember(&name);
+        out.push(Effect::Sound(0));
+        let lines = self.tour_lines();
+        // the cursor stays on the saved names (the next one slides up, or the last one left), else on + Add name
+        let at = lines.iter().rposition(|l| matches!(l, Line::Saved(x) if *x <= j)).or_else(|| lines.iter().position(|l| *l == Line::Add));
+        self.sel = at.unwrap_or(self.sel).min(lines.len() - 1);
     }
 
     /// The cursor the pointer's row moves on this screen (`pointer::choose`).
@@ -298,6 +323,7 @@ impl Menu {
                 self.sel = self.sel.min(self.tour_lines().len() - 1);
             }
             Line::Add if k.ok => self.tour_type(dev, NEW, String::new(), out),
+            Line::Saved(j) if k.ok => self.tour_pick_saved(j, out),
             Line::Size if step != 0 => {
                 out.push(Sound(if e.step_size(step > 0) { 0 } else { 3 }));
             }
@@ -354,11 +380,12 @@ impl Menu {
             return;
         }
         if at != NEW && e.entrants.get(at).is_some_and(Entrant::human) {
-            e.entrants[at].name = name;
+            e.entrants[at].name = name.clone();
         } else if !e.add(&name) {
             out.push(Effect::Sound(3));
             return;
         }
+        self.names.remember(&name);
         out.push(Effect::Sound(0));
         let lines = self.tour_lines();
         if next && at == NEW && let Some(i) = lines.iter().position(|l| *l == Line::Add) {
@@ -838,6 +865,7 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     }
     m.tour.entry = e.clone();
     m.tour.page = Page::Setup;
+    m.names.saved = ["Dad", "Kim", "Robin", "Jo"].map(String::from).to_vec();
     match screen {
         "tour-type" | "tour-keys" => {
             let keys = screen == "tour-keys";
