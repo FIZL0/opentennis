@@ -694,7 +694,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // the footer: where the tile is in its tab and the whole cast (B424), without the tab's name if that won't fit;
     // M128: "Ready!" in a pill at its right end
     // B616: the local confirm screen's handicap stepper, the footer stepped down to fit it
-    if super::handicap::stepper(d, m, bind, p, at.foot, &tabs::foot(m, p), s.soft) {
+    if super::handicap::stepper(d, m, bind, p, at.foot, &tabs::foot(view.as_ref().unwrap_or(m), p), s.soft) {
         return;
     }
     let [fx, fy, mut fw, fh] = at.foot;
@@ -706,7 +706,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     }
     fw = super::handicap::pill(d, m, p, [fx, fy, fw, fh]);
     let fs = 12.0 * PY;
-    let [long, short] = tabs::foot(m, p);
+    let [long, short] = tabs::foot(view.as_ref().unwrap_or(m), p);
     let line = if d.width(&long, fs) <= fw { long } else { short };
     let lw = d.width(&line, fs).min(fw);
     d.label(&line, fx + lw / 2.0, fy + (fh - fs) / 2.0, fs, lw, s.soft);

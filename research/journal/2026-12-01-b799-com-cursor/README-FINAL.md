@@ -26,6 +26,5 @@ A menu shot with the computer select open, after keys right, right, down. The 2P
 
 - The front-end is ours to design (PLAN.md), so no comparison with the original is needed. The original's select has no free-roaming computer cursor.
 - While the cursor is off the card's face, the pills draw from a copy of the menu with the cursor in the card's place (a clone per frame, only then); not profiled, no hitch seen.
-- The column footer ("2 of 15 in Hot Shots Tennis") still counts the card's tile, not the cursor's, while the cursor is away.
 - The 3D preview and the card stats show the card throughout. This is intended.
 - Online lobbies and the Tournament and Challenge (contest) selects are unchanged. The computer cursor applies only to the local select.
