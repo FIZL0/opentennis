@@ -112,7 +112,8 @@ pub(super) fn lift(d: &mut Draw, m: &Menu, p: usize, start: usize) -> Vec<Quad> 
     let quads: Vec<Quad> = d.out.drain(start..).collect();
     // most of the way over, so the player it would swap with still shows beside it
     let up = 18.0 * super::roster::PY;
-    super::assign_drag::lift_by(d, p, a, quads, [(b[0] - a[0]) * 0.75, (b[1] - a[1]) * 0.75 - up])
+    let off = super::assign_drag::held_by_pointer(m, p).unwrap_or([(b[0] - a[0]) * 0.75, (b[1] - a[1]) * 0.75 - up]);
+    super::assign_drag::lift_by(d, p, a, quads, off)
 }
 
 /// The slot the carried card would swap with rings gold, then the card itself over everything.

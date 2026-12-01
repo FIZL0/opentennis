@@ -18,6 +18,9 @@ pub(in crate::play::main_menu) struct State {
     /// B597: the left button went down on a card the assignment can drag: its seat, where it went down (window px),
     /// where it was last carried to (none until it moves far enough to be a drag); its click waits for the release.
     press: Option<(usize, Vec2, Option<Vec2>)>,
+    /// F31a: the finger went down on a player card the Ready to play? screen can drag: its slot, where the finger was
+    /// last carried to (none until it moves far enough to be a drag; else a tap).
+    finger_card: Option<(usize, Option<Vec2>)>,
 }
 
 /// B597: how far (448-high px) the mouse moves with the button held before a card's press is a drag, not a click.
@@ -53,6 +56,8 @@ pub(in crate::play) fn pointer(
     menu: Option<Res<Menu>>,
 ) {
     let Ok(win) = window.single() else { return };
+    // (its fields borrowed apart)
+    let st = &mut *st;
     #[allow(unused_mut)]
     let mut size = Vec2::new(win.width().max(1.0), win.height().max(1.0));
     // the browser's touches and mouse come in the page's CSS px, which the canvas (the whole page) needn't match: a
@@ -85,11 +90,24 @@ pub(in crate::play) fn pointer(
         if st.finger.is_none() {
             st.finger = Some((t.id(), t.position(), t.position(), false));
             *at_now = Some(((t.position() - off) / size, aspect));
-            out(hover(at(t.position(), SLOP_TOUCH)), false);
+            let a = at(t.position(), SLOP_TOUCH);
+            // F31a: a finger on a player card the Ready to play? screen can move: a drag carries it
+            st.finger_card = match a {
+                Some(Act::Row(r, _)) if menu.as_ref().is_some_and(|m| m.screen == Screen::Confirm) => menu.as_ref().and_then(|m| m.lifts(r)).map(|p| (p, None)),
+                _ => None,
+            };
+            out(hover(a), false);
         }
     }
     if let Some((id, start, last, dragged)) = st.finger.as_mut() {
-        if let Some(t) = touches.get_pressed(*id) {
+        let menu_at = |c: Vec2| to_menu((c - off) / size, aspect, widescreen::menu_scale());
+        if let (Some(t), Some((p, carried))) = (touches.get_pressed(*id), st.finger_card.as_mut()) {
+            // F31a: past `DRAG_CARD` the card follows the finger
+            if *carried != Some(t.position()) && (carried.is_some() || (t.position() - *start).length() / size.y * 448.0 >= DRAG_CARD) {
+                (*carried, *dragged, *last) = (Some(t.position()), true, t.position());
+                out(Some(Act::Carry(*p, menu_at(*start), menu_at(t.position()))), true);
+            }
+        } else if let Some(t) = touches.get_pressed(*id) {
             let d = (t.position() - *last) / size * 448.0;
             let step = |v: f32| if v.abs() >= DRAG { v.signum() as i32 } else { 0 };
             let (sx, sy) = (step(d.x * size.x / size.y), step(d.y));
@@ -107,6 +125,11 @@ pub(in crate::play) fn pointer(
                 out(Some(press(|k| (k.down, k.up, k.right, k.left) = (sy < 0, sy > 0, sx < 0, sx > 0))), true);
             }
         } else if touches.iter_just_released().chain(touches.iter_just_canceled()).any(|t| t.id() == *id) {
+            // F31a: a carried card lands where the finger left it (lifted off, it goes back to its slot)
+            if let Some((p, Some(_))) = st.finger_card.take() {
+                let gone = touches.iter_just_canceled().any(|t| t.id() == *id);
+                out(Some(Act::Land(p, menu_at(if gone { *start } else { *last }))), true);
+            }
             if !*dragged && touches.iter_just_released().any(|t| t.id() == *id) {
                 let a = at(*start, SLOP_TOUCH);
                 out(a.or(hits.1.filter(|_| !splash || splash_middle(*start, screen))), true);
@@ -115,6 +138,9 @@ pub(in crate::play) fn pointer(
         } else {
             st.finger = None;
         }
+    }
+    if st.finger.is_none() {
+        st.finger_card = None;
     }
     if touches.iter().next().is_some() || touches.iter_just_released().next().is_some() {
         st.touched = now;
@@ -147,13 +173,14 @@ pub(in crate::play) fn pointer(
             let a = at(c, SLOP);
             // B597: a press on a card the assignment can drag waits: a drag carries it, a click is the click on release
             match a {
-                Some(Act::Row(p, _)) if menu.as_ref().is_some_and(|m| m.draggable(p)) => st.press = Some((p, c, None)),
+                Some(Act::Row(r, _)) if let Some(p) = menu.as_ref().and_then(|m| m.lifts(r)) => st.press = Some((p, c, None)),
                 _ => out(a.or(hits.1), true),
             }
         }
     }
     // B597: the held card: past `DRAG_CARD` it follows the mouse; let go, it lands (or, never moved, is the click)
-    let (mouse_at, on_assign) = (st.mouse, menu.as_ref().is_some_and(|m| m.screen == Screen::Assign));
+    // (F31a: the Ready to play? screen's player cards too)
+    let (mouse_at, on_assign) = (st.mouse, menu.as_ref().is_some_and(|m| matches!(m.screen, Screen::Assign | Screen::Confirm)));
     if let Some((p, start, carried)) = st.press.as_mut() {
         let now_at = mouse_at.unwrap_or(*start);
         let menu_at = |c: Vec2| to_menu((c - off) / size, aspect, widescreen::menu_scale());

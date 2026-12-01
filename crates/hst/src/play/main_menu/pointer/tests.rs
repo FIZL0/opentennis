@@ -193,11 +193,15 @@ fn touches_and_clicks_reach_pending() {
     assert!(app.world().resource::<Pending>().0.contains(&(Act::Row(3, OK), true)), "{:?}", app.world().resource::<Pending>().0);
 }
 
+/// The tests that drive the mouse through `pointer`, one at a time (one toggles the shared `MOUSE_IDLE`).
+static MOUSE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// B233: a resting mouse that jitters (sub-pixel moves every frame) over Copy Link, or over E on the name
 /// entry, doesn't pull the pad's cursor back: → from Copy Link stays on Leave while the code fills in, and the
 /// pad walks the whole entry grid.
 #[test]
 fn resting_mouse_keeps_the_pads_cursor() {
+    let _one = MOUSE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
     app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
@@ -303,4 +307,162 @@ fn splash_tap_only_in_the_middle() {
     assert!(!m.splash_open());
     (m.quit, m.p1) = (None, Some(Dev::Keys));
     assert!(!m.splash_open());
+}
+
+/// F31a: on the local doubles Ready to play? screen a finger drags 3P's card (a human's, on a pad) onto 2P's slot (a
+/// computer player's): the two players swap, the pad going with its player; dragged off every slot it goes back, and
+/// a press that never moves is the plain tap. The mouse's drag sends the same carry and landing. Every aspect.
+#[test]
+fn dragging_a_player_card_swaps_two_slots() {
+    use super::super::CONFIRM_ROWS;
+    use bevy::input::touch::{TouchInput, TouchPhase};
+    let pad = Dev::Pad(Entity::from_raw_u32(5).unwrap());
+    let fresh = |a: f32| {
+        let mut m = Menu { screen: Screen::Confirm, doubles: true, seats: [Some(Dev::Keys), None, Some(pad), None], bots: [false, true, false, false], ..default() };
+        for (p, pl) in m.players.iter_mut().enumerate() {
+            (pl.cursor, pl.ready) = (p * 3 + 1, true);
+        }
+        m.grid = super::super::Grid::fit(a);
+        m
+    };
+    for (w, h) in [(1280, 720), (1680, 1050), (1024, 768), (2520, 1080), (720, 1280), (1600, 400)] {
+        let a = w as f32 / h as f32;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+        app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
+        let win = app.world_mut().spawn((Window { resolution: (w, h).into(), ..default() }, PrimaryWindow)).id();
+        let mut m = fresh(a);
+        let picks = m.players;
+        // a slot's card's middle in window px (`to_menu`'s inverse)
+        let (share, vshare) = widescreen::menu_shares(a, widescreen::menu_scale());
+        let px = |m: &Menu, p: usize| {
+            let [x, y, cw, ch] = m.confirm_geo().plates[p];
+            let [mx, my] = [x + cw / 2.0, y + ch / 2.0];
+            Vec2::new((mx * share / 6.4 + 50.0 * (1.0 - share)) / 100.0 * w as f32, (my * vshare / 4.48 + 50.0 * (1.0 - vshare)) / 100.0 * h as f32)
+        };
+        // one touch event, the frame's acts played as the menu's step does (the menu put back into the system)
+        let touch = |app: &mut App, m: &mut Menu, phase, at: Vec2| {
+            let (hs, outside) = hits(m);
+            app.insert_resource(Hits(hs, outside));
+            app.insert_resource(m.clone());
+            app.world_mut().write_message(TouchInput { phase, position: at, window: win, force: None, id: 3 });
+            app.update();
+            let acts = std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0);
+            for &(act, tap) in &acts {
+                m.point(Dev::Keys, act, tap);
+            }
+            acts
+        };
+        let (from, to) = (px(&m, 2), px(&m, 1));
+        touch(&mut app, &mut m, TouchPhase::Started, from);
+        // a few px is still a press; past them the card lifts and follows the finger, 2P's slot ringed
+        let acts = touch(&mut app, &mut m, TouchPhase::Moved, from + Vec2::new(1.0, 0.0));
+        assert!(acts.is_empty() && m.carry.is_none(), "{a}: {acts:?}");
+        let half = from.lerp(to, 0.5);
+        let acts = touch(&mut app, &mut m, TouchPhase::Moved, half);
+        assert!(matches!(acts[..], [(Act::Carry(2, ..), true)]), "{a}: {acts:?}");
+        assert_eq!((m.carry, m.drag.map(|d| d.from)), (Some(2), Some(2)), "{a}");
+        touch(&mut app, &mut m, TouchPhase::Moved, to);
+        assert_eq!(m.carry_over(), Some(1), "{a}");
+        let acts = touch(&mut app, &mut m, TouchPhase::Ended, to);
+        assert!(matches!(acts[..], [(Act::Land(2, _), true)]), "{a}: {acts:?}");
+        assert_eq!((m.carry, m.drag), (None, None), "{a}");
+        assert_eq!(m.seats, [Some(Dev::Keys), Some(pad), None, None], "{a}");
+        assert_eq!(m.bots, [false, false, true, false], "{a}");
+        assert_eq!([m.players[1], m.players[2]], [picks[2], picks[1]], "{a}");
+        assert_eq!((m.sel, m.driven(pad)), (CONFIRM_ROWS + 1, Some(1)), "{a}");
+        // dragged off every slot (to the screen's corner): back where it was
+        let corner = Vec2::new(1.0, 1.0);
+        let one = px(&m, 1);
+        touch(&mut app, &mut m, TouchPhase::Started, one);
+        touch(&mut app, &mut m, TouchPhase::Moved, corner);
+        assert_eq!(m.carry, Some(1), "{a}");
+        touch(&mut app, &mut m, TouchPhase::Ended, corner);
+        assert_eq!((m.carry, m.sel, m.seats), (None, CONFIRM_ROWS + 1, [Some(Dev::Keys), Some(pad), None, None]), "{a}");
+        // a press that never moves is the tap, ✕: the card picked up for the arrows; again, that card picked again
+        let four = px(&m, 3);
+        let acts = touch(&mut app, &mut m, TouchPhase::Started, four);
+        assert_eq!(touch(&mut app, &mut m, TouchPhase::Ended, four), [(acts[0].0, true)], "{a}");
+        assert_eq!((m.carry, m.drag), (Some(3), None), "{a}");
+        touch(&mut app, &mut m, TouchPhase::Started, four);
+        touch(&mut app, &mut m, TouchPhase::Ended, four);
+        assert_eq!((m.carry, m.screen, m.players[3].ready), (None, Screen::Chars, false), "{a}");
+        // the mouse's drag: the same carry and landing; 1P's slot never left without a controller
+        let mut m = fresh(a);
+        let at = |p: usize| {
+            let [x, y, cw, ch] = m.confirm_geo().plates[p];
+            [x + cw / 2.0, y + ch / 2.0]
+        };
+        let (c0, c1, c2) = (at(0), at(1), at(2));
+        assert_eq!((m.lifts(CONFIRM_ROWS + 2), m.lifts(CONFIRM_ROWS + 1)), (Some(2), Some(1)), "{a}");
+        m.point(Dev::Keys, Act::Carry(1, c1, c0), true);
+        assert_eq!(m.player_target(1, c0), None, "{a}: a computer player onto 1P's slot");
+        m.point(Dev::Keys, Act::Land(1, c0), true);
+        assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), None, Some(pad), None], [false, true, false, false]), "{a}");
+        m.point(Dev::Keys, Act::Carry(2, c2, c1), true);
+        m.point(Dev::Keys, Act::Land(2, c1), true);
+        assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(pad), None, None], [false, false, true, false]), "{a}");
+    }
+}
+
+/// F31a: the mouse through `pointer`: held on 3P's card on the local doubles Ready to play? screen, a move of a few px
+/// is still a press, past them the card lifts and follows it, and letting go on 2P's slot swaps the two players, the
+/// pad going with its player. Every aspect.
+#[test]
+fn the_mouse_drags_a_player_card() {
+    use super::super::CONFIRM_ROWS;
+    use bevy::input::ButtonState;
+    use bevy::input::mouse::MouseButtonInput;
+    let _one = MOUSE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let pad = Dev::Pad(Entity::from_raw_u32(5).unwrap());
+    for (w, h) in [(1280, 720), (1024, 768), (2520, 1080), (720, 1280)] {
+        let a = w as f32 / h as f32;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+        app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
+        // the mouse counts 0.6 s after the last touch: past that from the first frame
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+        (0..4).for_each(|_| app.update());
+        let win = app.world_mut().spawn((Window { resolution: (w, h).into(), ..default() }, PrimaryWindow)).id();
+        let mut m = Menu { screen: Screen::Confirm, doubles: true, seats: [Some(Dev::Keys), None, Some(pad), None], bots: [false, true, false, false], ..default() };
+        for (p, pl) in m.players.iter_mut().enumerate() {
+            (pl.cursor, pl.ready) = (p * 3 + 1, true);
+        }
+        m.grid = super::super::Grid::fit(a);
+        let (share, vshare) = widescreen::menu_shares(a, widescreen::menu_scale());
+        let px = |m: &Menu, p: usize| {
+            let [x, y, cw, ch] = m.confirm_geo().plates[p];
+            let [mx, my] = [x + cw / 2.0, y + ch / 2.0];
+            Vec2::new((mx * share / 6.4 + 50.0 * (1.0 - share)) / 100.0 * w as f32, (my * vshare / 4.48 + 50.0 * (1.0 - vshare)) / 100.0 * h as f32)
+        };
+        // one frame with the mouse at `at` (the button pressed or let go first), its acts played on the menu
+        let frame = |app: &mut App, m: &mut Menu, at: Vec2, button: Option<ButtonState>| {
+            let (hs, outside) = hits(m);
+            app.insert_resource(Hits(hs, outside));
+            app.insert_resource(m.clone());
+            app.world_mut().get_mut::<Window>(win).unwrap().set_cursor_position(Some(at));
+            if let Some(state) = button {
+                app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state, window: win });
+            }
+            app.update();
+            let acts = std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0);
+            for &(act, tap) in &acts {
+                m.point(Dev::Keys, act, tap);
+            }
+            acts
+        };
+        let (from, to) = (px(&m, 2), px(&m, 1));
+        frame(&mut app, &mut m, from, None);
+        frame(&mut app, &mut m, from, Some(ButtonState::Pressed));
+        assert!(frame(&mut app, &mut m, from + Vec2::new(1.0, 0.0), None).is_empty() && m.carry.is_none(), "{a}");
+        let acts = frame(&mut app, &mut m, from.lerp(to, 0.5), None);
+        assert!(matches!(acts[..], [(Act::Carry(2, ..), true)]), "{a}: {acts:?}");
+        frame(&mut app, &mut m, to, None);
+        assert_eq!((m.carry, m.carry_over()), (Some(2), Some(1)), "{a}");
+        let acts = frame(&mut app, &mut m, to, Some(ButtonState::Released));
+        assert!(matches!(acts[..], [(Act::Land(2, _), true)]), "{a}: {acts:?}");
+        assert_eq!((m.carry, m.drag, m.sel), (None, None, CONFIRM_ROWS + 1), "{a}");
+        assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(pad), None, None], [false, false, true, false]), "{a}");
+        assert_eq!(m.driven(pad), Some(1), "{a}");
+    }
 }

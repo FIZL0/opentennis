@@ -6,7 +6,7 @@
 
 use super::assign::cards;
 use super::roster::{BG, PX, PY, dashed, hex, rounded, seat};
-use super::{Effect, GOLD, Menu, Quad, Screen, look};
+use super::{CONFIRM_ROWS, Effect, GOLD, Menu, Quad, Screen, look};
 
 /// The card being dragged: its seat, where the pointer grabbed it and where the pointer is now (centred 640×448 units).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +58,9 @@ impl Menu {
 
     /// The pointer carries seat `p`'s card, grabbed at `grab`, to `at`.
     pub(super) fn carry(&mut self, p: usize, grab: [f32; 2], at: [f32; 2], out: &mut Vec<Effect>) {
+        if self.screen == Screen::Confirm {
+            return self.carry_player(p, grab, at, out);
+        }
         if !self.draggable(p) {
             self.drag = None;
             return;
@@ -72,6 +75,9 @@ impl Menu {
 
     /// The card from `p` let go at `at`: on a seat it can trade with, the two swap and the focus follows it there.
     pub(super) fn land(&mut self, p: usize, at: [f32; 2], out: &mut Vec<Effect>) {
+        if self.screen == Screen::Confirm {
+            return self.land_player(p, at, out);
+        }
         let was = self.drag.take();
         if self.screen != Screen::Assign || was.is_none() {
             return;
@@ -89,6 +95,74 @@ impl Menu {
         (self.sel, self.held) = (q, false);
         out.push(Effect::Sound(0));
     }
+}
+
+/// F31a: the same drag on the local Ready to play? screen's player cards: the pointer lifts a card F31's carry could
+/// pick up (`card_carry.rs`), it follows the pointer, the slot it can swap with rings gold, and letting go there swaps
+/// the two players (controllers, computer players and picks with them); anywhere else puts it back.
+impl Menu {
+    /// The seat a pointer press on row `row` would lift, if a drag there carries a card: the controllers screen's
+    /// draggable seats, or a player card on the Ready to play? screen F31's carry could pick up (none while the pads'
+    /// or keys' carry holds one).
+    pub(in crate::play) fn lifts(&self, row: usize) -> Option<usize> {
+        match self.screen {
+            Screen::Assign => Some(row).filter(|&p| self.draggable(p)),
+            Screen::Confirm if self.carry.is_none() || self.drag.is_some() => {
+                row.checked_sub(CONFIRM_ROWS).filter(|&p| p < self.players() && self.carries_cards() && self.card_carriable(p))
+            }
+            _ => None,
+        }
+    }
+
+    /// The slot a player card from `p` let go at `at` swaps with, if any.
+    pub(super) fn player_target(&self, p: usize, at: [f32; 2]) -> Option<usize> {
+        let inside = |[x, y, w, h]: [f32; 4]| (x..=x + w).contains(&at[0]) && (y..=y + h).contains(&at[1]);
+        self.confirm_geo().plates.into_iter().position(inside).filter(|&q| self.card_swaps(p, q))
+    }
+
+    /// The pointer carries slot `p`'s player card, grabbed at `grab`, to `at`: picked up as 1P's ✕ would, the slot
+    /// under the pointer it can swap with focused (ringed gold), else its own.
+    fn carry_player(&mut self, p: usize, grab: [f32; 2], at: [f32; 2], out: &mut Vec<Effect>) {
+        if self.lifts(CONFIRM_ROWS + p).is_none() || self.carry.is_some_and(|c| c != p) {
+            // a card this drag held goes back to its slot
+            if self.drag.take().is_some_and(|d| d.from == p) && self.carry == Some(p) {
+                (self.carry, self.sel) = (None, CONFIRM_ROWS + p);
+            }
+            return;
+        }
+        if self.drag.is_none_or(|d| d.from != p) {
+            out.push(Effect::Sound(2));
+        }
+        self.carry = Some(p);
+        self.drag = Some(Drag { from: p, grab, at });
+        self.sel = CONFIRM_ROWS + self.player_target(p, at).unwrap_or(p);
+    }
+
+    /// The player card from `p` let go at `at`: on a slot it can swap with the two players trade places (the focus
+    /// staying there), anywhere else it goes back to its own slot.
+    fn land_player(&mut self, p: usize, at: [f32; 2], out: &mut Vec<Effect>) {
+        let was = self.drag.take();
+        if was.is_none() || self.carry != Some(p) {
+            return;
+        }
+        self.carry = None;
+        match self.player_target(p, at) {
+            Some(q) => {
+                self.swap_players(p, q);
+                self.sel = CONFIRM_ROWS + q;
+                out.push(Effect::Sound(0));
+            }
+            None => {
+                self.sel = CONFIRM_ROWS + p;
+                out.push(Effect::Sound(1));
+            }
+        }
+    }
+}
+
+/// F31a: how far the pointer has carried slot `p`'s player card, while it drags it (else F31's carry places it).
+pub(super) fn held_by_pointer(m: &Menu, p: usize) -> Option<[f32; 2]> {
+    m.drag.filter(|d| d.from == p && m.screen == Screen::Confirm).map(|d| d.offset())
 }
 
 /// `HST_MENU=assign-drag` (for `--shot`s), on each fit of the view: doubles, the keyboard on 1P and a pad on 2P,
