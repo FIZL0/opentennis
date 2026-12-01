@@ -175,7 +175,7 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         // F7: Gauntlet mode's pages
         "gauntlet-setup" | "gauntlet-ladder" | "gauntlet-ladder-mods" | "gauntlet-over" | "gauntlet-setup-doubles" | "gauntlet-ladder-doubles" | "gauntlet-over-doubles" => Screen::Gauntlet,
         // F13: Challenge mode's pages
-        "challenge-list" | "challenge-pick" | "challenge-win" | "challenge-loss" => Screen::Challenge,
+        "challenge-list" | "challenge-pick" | "challenge-win" | "challenge-loss" | "challenge-special" | "challenge-choice" => Screen::Challenge,
         "challenge-roster" | "challenge-roster-doubles" | "gauntlet-roster" | "gauntlet-roster-mods" | "gauntlet-roster-doubles" => Screen::Chars,
         "press" | "press-claimed" | "press-quit" => Screen::Press,
         // B516: a fresh start opens on the splash

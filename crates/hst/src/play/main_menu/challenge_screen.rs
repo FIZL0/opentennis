@@ -77,6 +77,8 @@ pub(super) enum Page {
     List,
     /// The character pick for the chosen match.
     Pick,
+    /// F24b: a Special Class card's Singles / Doubles choice.
+    Choice,
     /// Back from a match: what it changed.
     Result,
 }
@@ -168,7 +170,7 @@ impl Challenge {
 
     /// The picks made valid for match `id`: a character it allows and a costume owned (the partner another character
     /// where there is one).
-    fn fit_picks(&mut self, id: usize) {
+    pub(super) fn fit_picks(&mut self, id: usize) {
         let chars = self.characters(id);
         let Some(&first) = chars.first() else { return };
         if !chars.contains(&self.you.0) {
@@ -256,6 +258,7 @@ impl Menu {
         let c = &mut self.challenge;
         let ids = c.matches(c.class);
         c.at = ids.iter().copied().find(|&i| c.playable(i) && c.prog().is_some_and(|p| p.states[i] != State::Cleared)).or(ids.first().copied()).unwrap_or(0);
+        c.at = c.list_row_of(c.at);
         self.go(Screen::Challenge, out);
         self.sel = self.challenge_row();
     }
@@ -273,9 +276,10 @@ impl Menu {
     }
 
     /// The highlighted match's place in its class's list.
-    fn challenge_row(&self) -> usize {
+    pub(super) fn challenge_row(&self) -> usize {
         let c = &self.challenge;
-        c.matches(c.class).iter().position(|&i| i == c.at).unwrap_or(0)
+        let at = c.list_row_of(c.at);
+        c.rows(c.class).iter().position(|&i| i == at).unwrap_or(0)
     }
 
     fn challenge_home(&mut self, out: &mut Vec<Effect>) {
@@ -292,6 +296,7 @@ impl Menu {
         match self.challenge.page {
             Page::List => self.challenge_list_step(k, out),
             Page::Pick => self.challenge_pick_step(k, out),
+            Page::Choice => self.challenge_choice_step(k, out),
             Page::Result => {
                 super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
                 if k.back || k.ok && self.sel == 1 {
@@ -328,7 +333,7 @@ impl Menu {
             self.sel = self.challenge_row();
             return;
         }
-        let ids = c.matches(c.class);
+        let ids = c.rows(c.class);
         if ids.is_empty() {
             return;
         }
@@ -336,6 +341,11 @@ impl Menu {
         super::step_rows(k, ids.len(), &mut self.sel, out);
         let c = &mut self.challenge;
         c.at = ids[self.sel];
+        // F24b: a Special Class card opens its Singles / Doubles choice
+        if k.ok && self.challenge_card_open(out) {
+            return;
+        }
+        let c = &mut self.challenge;
         if k.ok && c.team {
             self.team_challenge_pick(out);
         } else if k.ok {
@@ -422,6 +432,10 @@ impl Menu {
     }
 
     pub(super) fn challenge_back_to_list(&mut self) {
+        // F24b: back to the card's choice page when the match was picked there
+        if self.challenge_card_back() {
+            return;
+        }
         self.challenge.page = Page::List;
         self.sel = self.challenge_row();
     }
@@ -514,6 +528,7 @@ impl Menu {
             Page::List => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Card, super::online::OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Pick if self.sel + 1 < self.challenge.pick_rows() => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Match list")],
             Page::Pick => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Match list")],
+            Page::Choice => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Match list")],
             Page::Result => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Match list")],
         }
     }
@@ -549,6 +564,10 @@ pub(super) fn faces(m: &Menu) -> Vec<Who> {
         && c.playable(c.at)
     {
         v.extend(t.opponents.iter().map(|o| o.character() as usize));
+    }
+    // F24b: the card's character on its choice page
+    if let Some((_, card)) = c.card_of(c.at) {
+        v.push(card.character);
     }
     if c.page == Page::Pick {
         v.push(c.you.0);
@@ -635,6 +654,10 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     if t.is_empty() {
         return;
     }
+    // F24b: the Special Class's cards and a card's choice page
+    if screen == "challenge-special" || screen == "challenge-choice" {
+        return super::challenge_cards::sample(m, screen);
+    }
     let mut p = Progress::new(&t);
     for id in [0, 1, 2, 3, 4, 5] {
         if let Some(i) = t.get(id) {
@@ -700,8 +723,8 @@ pub(super) fn plugin(_app: &mut App) {}
 // ---- the pages laid out: wide, the list beside its panel; narrow, the list (or rows) alone ----
 
 /// A cleared match's fill, a new one's tag.
-const DONE_FILL: [f32; 3] = [70.0, 100.0, 70.0];
-const LOCKED: [f32; 3] = [36.0, 36.0, 42.0];
+pub(super) const DONE_FILL: [f32; 3] = [70.0, 100.0, 70.0];
+pub(super) const LOCKED: [f32; 3] = [36.0, 36.0, 42.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     super::arena::over_wall(d, m.grid.view, 0.0, &super::arena::ORBIT, |d| d.frame(13, super::WALL));
@@ -769,6 +792,7 @@ const STACK_GAP: f32 = 16.0;
 fn column(d: &mut Draw, m: &Menu, page: Page, area: [f32; 4], beside: bool, hand_x: f32) {
     match page {
         Page::Pick => pick_page(d, m, area, beside, hand_x),
+        Page::Choice => super::challenge_cards::choice_page(d, m, area, beside, hand_x),
         _ => list_page(d, m, area, beside, hand_x),
     }
 }
@@ -778,7 +802,8 @@ fn column_h(m: &Menu, page: Page) -> f32 {
     let c = &m.challenge;
     match page {
         Page::Pick => 70.0 + 44.0 * c.pick_rows().saturating_sub(1) as f32 + 48.0 + 8.0,
-        _ => 110.0 + 30.0 * c.matches(c.class).len().max(1) as f32 + 50.0,
+        Page::Choice => super::challenge_cards::CHOICE_H,
+        _ => 110.0 + 30.0 * c.rows(c.class).len().max(1) as f32 + 50.0,
     }
 }
 
@@ -787,7 +812,7 @@ fn column_h(m: &Menu, page: Page) -> f32 {
 fn stacked(m: &Menu, [x, y, w, h]: [f32; 4]) -> Option<([f32; 4], [f32; 4])> {
     let page = m.challenge.page;
     let natural = column_h(m, page);
-    let least = if page == Page::Pick { natural } else { natural.min(110.0 + 30.0 * 3.0 + 50.0) };
+    let least = if matches!(page, Page::Pick | Page::Choice) { natural } else { natural.min(110.0 + 30.0 * 3.0 + 50.0) };
     let col_h = natural.min(h - STACK_GAP - PANEL_H);
     if col_h < least {
         return None;
@@ -824,7 +849,7 @@ fn hand(d: &mut Draw, x: f32, y: f32, h: f32, hand_x: f32) {
 }
 
 /// A pill with its words, chosen or not; its hit row `i`.
-fn pill(d: &mut Draw, rect: [f32; 4], words: &str, on: bool, i: usize, hand_x: f32) {
+pub(super) fn pill(d: &mut Draw, rect: [f32; 4], words: &str, on: bool, i: usize, hand_x: f32) {
     d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
     d.label(words, rect[0] + rect[2] / 2.0, rect[1] + (rect[3] - 15.0) / 2.0, 15.0, rect[2] - 14.0, if on { INK } else { WHITE });
     d.hit(rect, pointer::Act::Row(i, pointer::OK));
@@ -864,7 +889,7 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
     para(d, "Win matches to climb the classes and unlock characters, costumes, courts and umpires.", lx, y + 28.0, lw, 12.0, 2, WHITE);
     tabs(d, m, [lx, y + 62.0, lw, 22.0]);
     d.outlined(|d| fit_text(d, &format!("{}: {}", class_name(c.class), class_line(c, c.class)), lx, y + 90.0, 13.0, lw, GOLD));
-    let ids = c.matches(c.class);
+    let ids = c.rows(c.class);
     let (ly, lh) = (y + 110.0, h - 110.0 - 44.0);
     let pitch = 30.0;
     let shown = ((lh / pitch).floor() as usize).max(1);
@@ -874,7 +899,9 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
         let rect = [lx, ry, lw, pitch - 4.0];
         let on = k == m.sel;
         let Some(t) = c.table.get(id) else { continue };
-        let st = c.prog().map_or(State::Locked, |p| p.states[id]);
+        // F24b: a Special Class card: cleared once both its matches are
+        let card = c.card_of(id).filter(|_| c.class == super::challenge_cards::SPECIAL);
+        let st = card.map_or_else(|| c.prog().map_or(State::Locked, |p| p.states[id]), |(_, k)| c.card_state(k));
         let fill = match st {
             _ if on => ON,
             State::Cleared => DONE_FILL,
@@ -883,7 +910,8 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
         };
         d.box3(rect, (pitch - 4.0) / 2.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(fill)], 128.0);
         let ink = if on { INK } else if st == State::Locked { [80.0; 3] } else { WHITE };
-        d.text(&format!("No. {}", id + 1), lx + 12.0, ry + 6.0, 13.0, ink);
+        let number = card.map_or(format!("No. {}", id + 1), |(n, _)| format!("Card {}", n + 1));
+        d.text(&number, lx + 12.0, ry + 6.0, 13.0, ink);
         let who = if st == State::Locked { "???".to_string() } else { format!("vs {}", opponents(t)) };
         fit_text(d, &who, lx + 66.0, ry + 6.0, 13.0, lw - 66.0 - 84.0, ink);
         let tag = match st {
@@ -892,7 +920,9 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
             _ if c.fresh.contains(&id) => "NEW",
             _ => "",
         };
-        if !tag.is_empty() {
+        if let Some((_, k)) = card.filter(|_| st != State::Locked) {
+            super::challenge_cards::row_ratings(d, c, k, [lx, ry, lw, pitch - 4.0], ink);
+        } else if !tag.is_empty() {
             let tw = d.width(tag, 11.0);
             let rgb = if tag == "NEW" && !on { GOLD } else { ink };
             d.text(tag, lx + lw - 12.0 - tw, ry + 8.0, 11.0, rgb);
@@ -929,7 +959,7 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
 
 /// The conditions panel of match `id`: number and class, format, sets and games, court, umpire, rules, the computer
 /// players' faces, the reward, an eased match's note, and its help line from the disc.
-fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 4]) {
+pub(super) fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 4]) {
     let c = &m.challenge;
     let Some(t) = c.table.get(id) else { return };
     let Some(p) = c.prog() else { return };
