@@ -21,7 +21,7 @@ mod card;
 pub(super) use draw::*;
 pub(super) use stats::*;
 pub(super) use band::*;
-pub(super) use pills::*;
+use pills::*;
 pub(super) use card::*;
 
 /// One mockup pixel in the menu's units: down, and across (a unit across is 14/15 of one down on screen: 640 across
