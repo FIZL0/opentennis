@@ -7,7 +7,7 @@ use web_time::Instant;
 use super::frame::{dashed, rounded};
 use super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
 use super::tour::{DROP, Line, Page, Pill};
-use super::{Draw, GOLD, INK, Menu, Tex, Text, WHITE, Who, face_frame, osk, pointer};
+use super::{Draw, GOLD, INK, Menu, Tex, Text, WHITE, Who, face_frame, options, osk, pointer};
 use crate::play::tournament::{Cup, CpuMatches, Side};
 
 /// A faded (knocked out) name's ink.
@@ -50,6 +50,17 @@ fn value(m: &Menu, text: &Text, l: Line) -> String {
     }
 }
 
+/// B801b: the line the setup list scrolls to: the cursor's, or while the on-screen keys are up (the cursor on a key),
+/// the line they type into, so moving round the keys never scrolls the list.
+pub(super) fn list_row(m: &Menu) -> usize {
+    if m.tour.typing.as_ref().is_some_and(|t| t.2) { m.tour.row_back } else { m.sel }
+}
+
+/// A rule's line (drawn as a Settings row), not a name, + Add name, a saved name or Draw.
+fn rule(l: Line) -> bool {
+    !matches!(l, Line::Name(_) | Line::Add | Line::Saved(_) | Line::Draw)
+}
+
 /// Who's playing?: the names, one to a line (past them, up to the draw size, Computer), + Add name, the rules, Draw.
 fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let e = &m.tour.entry;
@@ -65,7 +76,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
     });
     let room = h - 34.0 - 22.0;
     let hs: Vec<f32> = lines.iter().map(|l| if matches!(l, Line::Name(_) | Line::Add | Line::Saved(_)) { 28.0 } else if *l == Line::Draw { 44.0 } else { 32.0 }).collect();
-    let tops = home::scrolled(d, &hs, m.sel, y + 34.0, room, lx + lw + 6.0);
+    let tops = home::scrolled(d, &hs, list_row(m), y + 34.0, room, lx + lw + 6.0);
     let typing = m.tour.typing.as_ref();
     let saved = m.tour_saved();
     for (i, (l, at)) in lines.iter().zip(&tops).enumerate() {
@@ -103,22 +114,21 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
                 d.label("Draw  >", lx + lw / 2.0, ry + 8.0, 22.0, lw - 20.0, if on { INK } else { WHITE });
             }
             l => {
+                // B801b: a Settings page's row: its label, the ‹ value › stepper (and its own pointer hits)
                 let name = match l {
-                    Line::Size => "Draw size",
+                    Line::Size => "Draw Size",
                     Line::Courts => "Courts",
-                    Line::Final => "Final on",
+                    Line::Final => "Final On",
                     Line::Sets => "Sets",
                     Line::Games => "Games",
-                    _ => "Computer matches",
+                    _ => "Computer Matches",
                 };
-                d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
-                fit_text(d, &name.to_uppercase(), lx + 16.0, ry + 8.0, 13.0, lw * 0.45, if on { INK } else { [100.0; 3] });
-                let v = format!("<  {}  >", value(m, text, l));
-                let vw = d.width(&v, 15.0).min(lw * 0.5);
-                fit_text(d, &v, lx + lw - 16.0 - vw, ry + 7.0, 15.0, lw * 0.5, if on { INK } else { WHITE });
+                options::stepper_row(d, rect, i, on, name, &value(m, text, l));
             }
         }
-        d.hit(rect, pointer::Act::Row(i, pointer::OK));
+        if !rule(*l) {
+            d.hit(rect, pointer::Act::Row(i, pointer::OK));
+        }
         if on {
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [lx - 60.0 + hand_x, ry + rh / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
         }

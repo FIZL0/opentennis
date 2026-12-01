@@ -11,6 +11,7 @@ mod layout;
 mod roster_mods;
 mod hands_pads;
 mod osk_done;
+mod tour_setup;
 
 fn press(f: impl FnOnce(&mut Press) -> &mut bool) -> Press {
     let mut p = Press::default();
