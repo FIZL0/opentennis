@@ -86,6 +86,9 @@ struct Match {
     markers_off: bool,
     /// Each computer player: character, costume (none: any), setup word.
     cpus: Vec<(u8, Option<u8>, u32)>,
+    /// F40/F41: each computer player's CPU override (its stats and skill level), so every machine plays the same one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    overs: Vec<crate::play::cpu_override::Override>,
 }
 
 impl Match {
@@ -101,6 +104,7 @@ impl Match {
             fixed_camera: s.fixed_camera,
             markers_off: s.markers_off,
             cpus: s.cpus.iter().map(|c| (c.character, c.costume, c.setup)).collect(),
+            overs: if s.cpus.iter().all(|c| c.over.is_none()) { Vec::new() } else { s.cpus.iter().map(|c| c.over).collect() },
         }
     }
 
@@ -117,7 +121,7 @@ impl Match {
             handicap: self.handicap,
             fixed_camera: self.fixed_camera,
             markers_off: self.markers_off,
-            cpus: self.cpus.iter().map(|&(character, costume, setup)| Cpu { character, costume, setup, over: Default::default() }).collect(),
+            cpus: self.cpus.iter().enumerate().map(|(i, &(character, costume, setup))| Cpu { character, costume, setup, over: self.overs.get(i).copied().unwrap_or_default() }).collect(),
         }
     }
 }
@@ -821,11 +825,26 @@ mod tests {
     /// A Challenge match's launch on a guest: its own save's record of the match, the host's rules in the flags.
     #[test]
     fn challenge_wire_to_setup() {
-        let m = Match { id: 4, court: 2, umpire: 1, sets: 1, games: 4, grade: None, handicap: Some(0), fixed_camera: true, markers_off: false, cpus: vec![(1, None, 7), (2, Some(3), 9)] };
+        let m = Match { id: 4, court: 2, umpire: 1, sets: 1, games: 4, grade: None, handicap: Some(0), fixed_camera: true, markers_off: false, cpus: vec![(1, None, 7), (2, Some(3), 9)], overs: vec![] };
         let entry = crate::play::challenge::Entry { id: 4, rank: 0, wins_needed: 1, reward: None, was_cleared: false, cleared_count: 0 };
         let s = m.setup(entry);
         assert_eq!(Match::of(&s), m);
         let flags = challenge_rules(vec![], &s);
         assert!(flags.contains(&"--fixed-camera".to_string()) && flags.contains(&"--handicap".to_string()));
+    }
+
+    /// F41: a computer player's CPU override goes out with the match, so a guest's match plays it too.
+    #[test]
+    fn challenge_wire_carries_cpu_overrides() {
+        use crate::play::cpu_override::Override;
+        let over = Override { stats: Some([6; 5]), rank: Some(12) };
+        let m = Match { id: 4, court: 2, umpire: 1, sets: 1, games: 4, grade: None, handicap: None, fixed_camera: false, markers_off: false, cpus: vec![(1, None, 7), (2, Some(3), 9)], overs: vec![Override::default(), over] };
+        let entry = crate::play::challenge::Entry { id: 4, rank: 0, wins_needed: 1, reward: None, was_cleared: false, cleared_count: 0 };
+        let back: Match = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        let s = back.setup(entry);
+        assert_eq!((s.cpus[0].over, s.cpus[1].over), (Override::default(), over));
+        assert_eq!(Match::of(&s), m);
+        let f = crate::play::challenge_setup::Flags::from_args(&challenge_rules(vec![], &s));
+        assert_eq!(f.cpus[3], over);
     }
 }

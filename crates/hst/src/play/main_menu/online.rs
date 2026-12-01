@@ -38,6 +38,8 @@ pub enum Go {
 /// The Online screens' state, in `Menu`.
 #[derive(Clone, Debug, Default)]
 pub struct View {
+    /// F41: the Daily challenge's page and run.
+    pub daily: super::daily_challenge::Daily,
     pub go: Option<Go>,
     pub cfg: Option<Online>,
     pub status: String,
@@ -173,13 +175,15 @@ const NAME_MAX: usize = 16;
 const URL_KEYS: &[u8; 40] = b"abcdefghijklmnopqrstuvwxyz0123456789.-:/";
 const URL_MAX: usize = 120;
 /// F25: the modes as Play's (Singles, Doubles, Tournament), then Find a lobby (its list has Join by Code).
-const ROWS: [&str; 8] = ["Singles", "Doubles", "Tournament", "Team up", "Find a lobby", "Name", "Relay", "Back"];
-/// F34: `ROWS`' places after the modes: Team up (its menu: Gauntlet or Challenge), Find a lobby, Name, Relay, Back.
+const ROWS: [&str; 9] = ["Singles", "Doubles", "Tournament", "Team up", "Daily challenge", "Find a lobby", "Name", "Relay", "Back"];
+/// F34: `ROWS`' places after the modes: Team up (its menu: Gauntlet or Challenge), F41's Daily challenge, Find a lobby,
+/// Name, Relay, Back.
 const TEAM_ROW: usize = 3;
-const FIND_ROW: usize = 4;
-const NAME_ROW: usize = 5;
-const RELAY_ROW: usize = 6;
-const BACK_ROW: usize = 7;
+pub(super) const DAILY_ROW: usize = 4;
+const FIND_ROW: usize = 5;
+const NAME_ROW: usize = 6;
+const RELAY_ROW: usize = 7;
+const BACK_ROW: usize = 8;
 /// Where `ROWS` are drawn (Back has none: the title tab and ○ are Back), before `online_screen` scrolls them. B695: on
 /// a short view (a big Menu Size) the big pills close up to fit over the help line, then stop at 36 apart (the list
 /// scrolls).
@@ -1215,6 +1219,7 @@ impl Menu {
         }
         match self.screen {
             // F34: the Team up menu over the Online menu or the lobby
+            Screen::Online if self.net.daily.open => self.daily_step(k, out),
             Screen::Online | Screen::Lobby if self.net.team.ask.is_some() => self.team_ask_step(k, out),
             Screen::Online => self.online_menu_step(k, out),
             Screen::Lobbies => self.lobbies_step(k, out),
@@ -1283,6 +1288,9 @@ impl Menu {
         } else if k.ok && self.sel == TEAM_ROW {
             // F34: Team up's menu (Gauntlet or Challenge), its lobby opened on the mode chosen
             self.team_ask(false, out);
+        } else if k.ok && self.sel == DAILY_ROW {
+            // F41: the Daily challenge's page
+            self.daily_open(out);
         } else if k.ok && self.sel == FIND_ROW {
             // B195: every open lobby first, singles and doubles; the players after choosing one
             self.net.go = Some(Go::Find);
@@ -2116,6 +2124,8 @@ fn other_build(l: &Listing) -> String {
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let text = d.text;
     match m.screen {
+        // F41: the Daily challenge's page over the Online menu
+        Screen::Online if m.net.daily.open => super::daily_challenge::layout(d, m, hand_x),
         Screen::Online => {
             online_screen(d, m, hand_x);
             // F34: the Team up menu over it
@@ -2388,7 +2398,10 @@ fn online_screen(d: &mut Draw, m: &Menu, hand_x: f32) {
         let [x, y, w, h] = r;
         if i < NAME_ROW {
             // F34: Team up in its own colour, Find a lobby keeping its green
-            super::mode_bar(d, [0, 1, 2, 4, 3][i], on, r, ROWS[i]);
+            match i {
+                DAILY_ROW => super::daily_challenge::bar(d, on, r, ROWS[i]),
+                _ => super::mode_bar(d, [0, 1, 2, 4, 0, 3][i], on, r, ROWS[i]),
+            }
         } else {
             if i == NAME_ROW {
                 you = Some([x, y]);
@@ -2420,6 +2433,7 @@ fn online_words(m: &Menu, sel: usize) -> String {
         1 => "Doubles, 1-4 players: join the fullest open doubles lobby with room for your players, or open one.".into(),
         2 => "Open a lobby for a knockout cup: friends join by code or the list, you draw it and play it out match by match.".into(),
         TEAM_ROW => "Team up with friends in a doubles lobby: play Gauntlet or Challenge together against the computer.".into(),
+        DAILY_ROW => "One hard challenge a day, the same for every player: climb its tiers against the computer and post how far you got.".into(),
         FIND_ROW => "Every open lobby, on this network first (no internet needed), then over the internet; or join one by its code.".into(),
         NAME_ROW => format!("Your name on your lobby seats (now {}).", cfg.name),
         _ if m.net.custom => "Advanced, for self-hosted relays: OK types your own iroh-relay's URL (kept in online.txt). Every player needs the same one.".into(),
@@ -2946,6 +2960,10 @@ pub(super) fn chat_arm(menu: Res<Menu>, touches: Res<Touches>, hits: Res<super::
 pub(super) fn sample(m: &mut Menu) {
     let pick = |char| Pick::disc(char, 0);
     let menu = std::env::var("HST_MENU").unwrap_or_default();
+    // F41: the Daily challenge's page, a run under way beside a sample board
+    if menu.starts_with("online-daily") {
+        super::daily_challenge::sample(m);
+    }
     let peers = ["k51qzi5uqu5d", "r8mxw2pa0c1e"];
     let seats = vec![Some(Seat { peer: "host".into(), pick: pick(6) }), Some(Seat { peer: peers[0].into(), pick: pick(1) }), Some(Seat { peer: peers[1].into(), pick: pick(10) }), None];
     let names = [("host", "MAYA"), (peers[0], "Sunny Day"), (peers[1], "ACE-42")].map(|(p, n)| (p.to_string(), n.to_string())).into();
@@ -2968,7 +2986,7 @@ pub(super) fn sample(m: &mut Menu) {
         (m.net.url, m.net.custom, m.net.entry) = (true, true, "https://relay.example.org".into());
     }
     if menu == "online-custom" {
-        (m.net.custom, m.sel) = (true, 5);
+        (m.net.custom, m.sel) = (true, RELAY_ROW);
     }
     // B201: ACE-42 on Kaoru's second costume, live; as 2P (Sunny Day) on the shared select, the host ready beside them
     let r = m.net.room.as_mut().unwrap();
@@ -4613,9 +4631,9 @@ mod tests {
                 assert_eq!(m.sel, *to, "step {n} on {:?}", m.screen);
             }
         };
-        // Quickplay, Host, Team up, Find, then Name and Relay: one column
+        // Quickplay, Host, Team up, Daily challenge, Find, then Name and Relay: one column
         let mut m = Menu { screen: Screen::Online, sel: 0, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-        walk(&mut m, &[(l, 0), (d, 1), (r, 1), (d, 2), (d, 3), (d, 4), (d, 5), (d, 6), (d, 6), (u, 5), (u, 4), (u, 3), (u, 2), (u, 1), (u, 0), (u, 0)]);
+        walk(&mut m, &[(l, 0), (d, 1), (r, 1), (d, 2), (d, 3), (d, 4), (d, 5), (d, 6), (d, 7), (d, 7), (u, 6), (u, 5), (u, 4), (u, 3), (u, 2), (u, 1), (u, 0), (u, 0)]);
         let relay = m.net.cfg.clone();
         m.sel = RELAY_ROW;
         m.step(dev, r);

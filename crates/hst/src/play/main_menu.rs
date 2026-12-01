@@ -63,6 +63,8 @@ mod challenge_cards;
 mod challenge_match;
 /// F13: Challenge mode's screens (`challenge_screen.rs`): the match list by class, the conditions, the pick, the result.
 mod challenge_screen;
+/// F41: the Daily challenge on the Online menu (`daily_challenge.rs`): the day's tiers, the run, the leaderboard.
+mod daily_challenge;
 mod arena;
 mod match_panel;
 mod home;
@@ -2765,7 +2767,7 @@ fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>, mut r
         "assign" | "assign-moved" | "assign-drag" => Screen::Assign,
         "chars" | "chars2" | "chars4" | "chars4-pads" | "roster1" | "roster2" | "roster3" | "roster4" | "roster4-names" | "roster2-favs" | "roster4-favs" | "roster2-deep" | "mods" | "attrs" | "mods-attrs" | "coms" | "coms-random" | "chars-online" | "chars-hosting" | "chars-joining" | "chars-relay" | "chars-random" | "names" | "names-type" | "names-card" => Screen::Chars,
         "confirm" | "confirm-random" | "confirm-court" | "confirm-handicap" | "confirm-offbeat" | "courts" | "umpires" | "umpires-mod" | "confirm-umpire-mod" | "courts-mod" | "confirm-court-mod" | "sets" | "games" => Screen::Confirm,
-        "online" | "online-custom" | "online-unread" => Screen::Online,
+        "online" | "online-custom" | "online-unread" | "online-daily" | "online-daily-narrow" => Screen::Online,
         "lobbies" | "lobbies-searching" | "lobbies-more" | "lobbies-none" | "lobbies-failed" => Screen::Lobbies,
         "lobby" | "lobby-ios" | "lobby-bot" | "lobby-move" | "lobby-kick" | "lobby-singles" | "lobby-courts" | "lobby-ask" | "lobby-wait" | "lobby-fetching" | "lobby-guest" | "lobby-hosting" | "lobby-joining" | "lobby-failed" | "lobby-relay" => Screen::Lobby,
         // M197: a lobby resuming an unfinished match (and its New match)
@@ -3931,7 +3933,7 @@ fn step(
                     // M195: a saved match resumed: its own setup
                     // F8: a cup's match: its people on controllers, its names
                     menu.tour_seats(&pads);
-                    let a = continue_screen::launch_flags(&menu, &pads).unwrap_or_else(|| menu.challenge_flags(menu.gauntlet_flags(menu.tour_flags(menu.args(&pads)))));
+                    let a = continue_screen::launch_flags(&menu, &pads).unwrap_or_else(|| menu.daily_flags(menu.challenge_flags(menu.gauntlet_flags(menu.tour_flags(menu.args(&pads))))));
                     // every one asked at once (no short-circuit), then tried again next frame
                     if !a.windows(3).filter(|w| w[0] == "--slot-mod").fold(true, |ok, w| crate::modfs::ready(std::path::Path::new(&w[2])) & ok) | !umpire_mods::launch_ready(&a) {
                         *launching = true;
