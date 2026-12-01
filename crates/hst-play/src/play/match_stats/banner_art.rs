@@ -283,6 +283,10 @@ static PACK_KEYS: Mutex<[Option<(String, Vec<String>)>; 2]> = Mutex::new([None, 
 
 /// F52: the end screen's banner as the disc's texture `t` is keyed.
 pub(super) fn know_banner(t: &mtl::Texture) {
+    // (`textures::add_mtl` keys none without levels)
+    if t.levels.is_empty() {
+        return;
+    }
     let g = t.gs();
     PACK_KEYS.lock().unwrap()[0] = Some((g.key(), g.pcsx2_names(t.width, texhash::TEXA)));
 }
@@ -300,7 +304,8 @@ fn packed(i: usize) -> bool {
 }
 
 /// F52: whether the end screen's banner is ours: not `--original`, and no texture pack replaces the disc's (a pack's
-/// picture wins, as over the menus' rebuilt sheets). Asked each frame, so a pack turned on or off shows at once.
+/// picture wins, as over the menus' rebuilt sheets). Asked each frame, so a pack installed or reordered shows without
+/// a restart.
 pub(super) fn banner_ours() -> bool {
     on() && !packed(0)
 }
