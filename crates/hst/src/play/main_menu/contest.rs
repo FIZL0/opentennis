@@ -9,7 +9,7 @@
 use bevy::prelude::*;
 
 use super::frame::{self, CAPTION, Geo, PANEL, RULE};
-use super::{Dev, Draw, Effect, GRID, Menu, Player, Press, Screen, Text, WHITE, Who};
+use super::{CHARS, COSTUMES, Dev, Draw, Effect, GRID, Menu, Player, Press, Screen, Text, WHITE, Who, dice};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Contest {
@@ -33,12 +33,19 @@ impl Menu {
     pub(super) fn contest_challenge(&mut self, out: &mut Vec<Effect>) {
         let c = &self.challenge;
         let Some(t) = c.table.get(c.at).cloned() else { return };
-        let (you, partner) = (c.you, c.partner);
+        let (you, partner, swaps, partner_picked) = (c.you, c.partner, c.swaps, c.partner_picked);
         self.contest_seat(t.doubles);
         self.contest_put(0, you, false);
+        self.players[0].swap = swaps[0];
         let mut q = 1;
         if t.doubles {
-            self.contest_put(1, partner, false);
+            // a partner never picked starts as any seat entering the select does: on the Random card
+            if partner_picked {
+                self.contest_put(1, partner, false);
+            } else {
+                self.players[1] = Player::fresh();
+            }
+            self.players[1].swap = swaps[1];
             q = 2;
         }
         for o in &t.opponents {
@@ -57,9 +64,10 @@ impl Menu {
     pub(super) fn contest_gauntlet(&mut self, out: &mut Vec<Effect>) {
         self.contest_seat(false);
         match self.gauntlet.you {
-            Some(c) => self.contest_put(0, (c, 0), false),
+            Some(c) => self.contest_put(0, (c, self.gauntlet.costume), false),
             None => self.players[0] = Player { random: true, ..default() },
         }
+        self.players[0].swap = self.gauntlet.swap;
         self.players[1] = Player { random: true, ready: true, ..default() };
         self.contest = Some(Contest::Gauntlet);
         self.go(Screen::Chars, out);
@@ -94,6 +102,8 @@ impl Menu {
     pub(super) fn contest_barred(&self, p: usize, cell: Option<Who>) -> bool {
         match self.contest {
             _ if self.contest_locked(p) => false,
+            // the partner's Random card draws from the characters the match allows
+            Some(Contest::Challenge) if cell.is_none() => p == 0,
             Some(Contest::Challenge) => !matches!(cell, Some(Who::Disc(ch)) if self.challenge.allowed(ch)),
             Some(Contest::Gauntlet) => matches!(cell, Some(Who::Mod(_))),
             None => false,
@@ -104,10 +114,13 @@ impl Menu {
     pub(super) fn contest_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         let Some(kind) = self.contest else { return false };
         // nobody joins, no Singles / Doubles swap, no strip to move down to
-        if !self.seats.contains(&Some(dev)) || k.page || (k.down && self.players[0].ready) {
+        if !self.seats.contains(&Some(dev)) || k.page {
             return true;
         }
         let Some(p) = self.driven(dev) else { return true };
+        if k.down && self.players[p].ready {
+            return true;
+        }
         if k.back && p == 0 && !self.players[0].ready {
             self.contest_leave(out);
             return true;
@@ -118,9 +131,19 @@ impl Menu {
             out.push(Effect::Sound(1));
             return true;
         }
+        if kind == Contest::Challenge && k.ok && p > 0 && self.players[p].random && !self.players[p].ready {
+            // the partner's Random card: an allowed character drawn onto the card, readied below as a picked one
+            let Some(pick) = self.contest_partner_draw(dice()) else {
+                out.push(Effect::Sound(1));
+                return true;
+            };
+            let swap = self.players[p].swap;
+            self.contest_put(p, pick, false);
+            self.players[p].swap = swap;
+        }
         let pl = self.players[p];
         let cell = if pl.random { None } else { Some(self.who(p)) };
-        if kind == Contest::Challenge && !pl.ready && !pl.random && (k.prev || k.next) {
+        if kind == Contest::Challenge && !pl.ready && (k.prev || k.next) {
             // L1 / R1 step through the costumes this save owns only
             if let Some(Who::Disc(ch)) = cell {
                 let owned = self.challenge.owned_costumes(ch);
@@ -159,14 +182,21 @@ impl Menu {
         match kind {
             Contest::Challenge => {
                 self.challenge.you = pick(0);
+                self.challenge.swaps[0] = self.players[0].swap;
                 if self.doubles {
                     self.challenge.partner = pick(1);
+                    self.challenge.swaps[1] = self.players[1].swap;
+                    self.challenge.partner_picked = true;
                 }
                 self.contest = None;
                 self.challenge_start_picked(out);
             }
             Contest::Gauntlet => {
-                self.gauntlet.you = (!self.players[0].random).then(|| pick(0).0);
+                let you = (!self.players[0].random).then(|| pick(0));
+                self.gauntlet.you = you.map(|y| y.0);
+                // a mod's costume on a disc character stays out of the Gauntlet (mods are)
+                self.gauntlet.costume = you.map_or(0, |y| if y.1 < COSTUMES { y.1 } else { 0 });
+                self.gauntlet.swap = self.players[0].swap;
                 self.contest = None;
                 self.gauntlet_begin_picked(out);
             }
@@ -190,6 +220,32 @@ impl Menu {
             None => {}
         }
         out.push(Effect::Sound(1));
+    }
+
+    /// The partner's Random card in a doubles Challenge: a character the match allows, another than yours where there
+    /// is one, on a costume this save owns.
+    fn contest_partner_draw(&self, seed: u64) -> Option<(usize, usize)> {
+        let c = &self.challenge;
+        let allowed: Vec<usize> = (0..CHARS).filter(|&ch| c.allowed(ch)).collect();
+        let you = self.players[0].char();
+        let others: Vec<usize> = allowed.iter().copied().filter(|&ch| ch != you).collect();
+        let from = if others.is_empty() { &allowed } else { &others };
+        let ch = *from.get((seed % from.len().max(1) as u64) as usize)?;
+        let own = c.owned_costumes(ch);
+        let n = own.len().max(1) as u64;
+        Some((ch, own.get((seed / from.len() as u64 % n) as usize).copied().unwrap_or(0)))
+    }
+
+    /// Whether the legend offers Costume (L1 / R1) to seat `p` in this pick (`None`: not a pick, the roster's own
+    /// rule): in a Challenge only a character with more than one costume owned.
+    pub(super) fn contest_costume_hint(&self, p: usize) -> Option<bool> {
+        match self.contest? {
+            Contest::Challenge => Some(match self.cell(p) {
+                Some(Who::Disc(ch)) => self.challenge.owned_costumes(ch).len() > 1,
+                _ => false,
+            }),
+            Contest::Gauntlet => None,
+        }
     }
 
     /// The top bar's title on the roster.
@@ -267,9 +323,119 @@ pub(super) fn strip(d: &mut Draw, g: &Geo, cells: &[(&'static str, String)]) {
     }
 }
 
+/// B794: a Challenge pick open on the roster for tests: a one-match table (doubles or singles) on a new save (Bea and
+/// Cody owned, four costumes each), 1P on Bea.
+#[cfg(test)]
+pub(super) fn challenge_sample(m: &mut Menu, doubles: bool) {
+    use crate::play::challenge::Progress;
+    use hst_data::challenge::{Match, Opponent};
+    let foe = |ai_row| Opponent { ai_row, formation: 0, costume: Some(1), handicap: None, weak_row: None };
+    let mut opponents = vec![foe(4)];
+    if doubles {
+        opponents.push(foe(5));
+    }
+    let t = vec![Match { id: 0, rank: 0, wins_needed: 1, needs: [None, None], doubles, court: None, sets: 1, games: 4, grade: None, handicap: None, reward: None, fixed_camera: false, markers_off: false, opponents }];
+    m.challenge.progress = Some(Progress::new(&t));
+    m.challenge.table = std::sync::Arc::new(t);
+    (m.challenge.at, m.challenge.you) = (0, (0, 0));
+    m.contest_challenge(&mut Vec::new());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ready(m: &mut Menu, out: &mut Vec<Effect>) {
+        out.extend(m.step(Dev::Keys, Press { ok: true, ..default() }));
+    }
+
+    /// B794: a costume (L1 / R1) and a hand (Select) picked on the roster reach the launched match's players, for a
+    /// Challenge and a Gauntlet run; the Gauntlet keeps them for the run's next match and for Try again.
+    #[test]
+    fn contest_picks_keep_costume_and_hand() {
+        let mut m = Menu::default();
+        challenge_sample(&mut m, false);
+        m.step(Dev::Keys, Press { next: true, ..default() });
+        m.step(Dev::Keys, Press { hand: true, ..default() });
+        let costume = m.players[0].costume;
+        assert_ne!(costume, 0);
+        assert!(m.players[0].swap);
+        let mut out = Vec::new();
+        ready(&mut m, &mut out);
+        assert!(out.contains(&Effect::Launch), "{out:?}");
+        assert_eq!((m.players[0].char(), m.players[0].costume, m.players[0].swap), (0, costume, true));
+        // the next pick starts on them again
+        m.challenge.playing = false;
+        m.contest_challenge(&mut Vec::new());
+        assert_eq!((m.players[0].costume, m.players[0].swap), (costume, true));
+
+        let mut m = Menu::default();
+        m.gauntlet.you = Some(3);
+        m.contest_gauntlet(&mut Vec::new());
+        assert_eq!(m.players[0].char(), 3);
+        m.step(Dev::Keys, Press { next: true, ..default() });
+        m.step(Dev::Keys, Press { hand: true, ..default() });
+        let costume = m.players[0].costume;
+        assert_ne!(costume, 0);
+        let mut out = Vec::new();
+        ready(&mut m, &mut out);
+        let run = m.gauntlet.run.clone().expect("a run");
+        assert_eq!((run.you, run.swap), ((3, costume), true));
+        m.sel = 0;
+        m.gauntlet_step(Press { ok: true, ..default() }, &mut out);
+        assert!(out.contains(&Effect::Launch));
+        assert_eq!((m.players[0].char(), m.players[0].swap), (3, true));
+        // the picked costume, unless the computer player wears it on the same character
+        let want = if run.foe == run.you { (costume + 1) % COSTUMES } else { costume };
+        assert_eq!(m.players[0].costume, want);
+        // the run over: Try again starts on the same pick
+        (m.screen, m.sel) = (Screen::Gauntlet, 1);
+        m.gauntlet.playing = false;
+        m.gauntlet_step(Press { ok: true, ..default() }, &mut out);
+        assert_eq!((m.gauntlet.you, m.gauntlet.costume, m.gauntlet.swap), (Some(3), costume, true));
+    }
+
+    /// B794: a doubles Challenge's partner never picked starts on the Random card, which draws a character the match
+    /// allows (not yours); once picked, the next pick starts on it.
+    #[test]
+    fn challenge_partner_starts_fresh() {
+        let mut m = Menu::default();
+        challenge_sample(&mut m, true);
+        assert!(m.players[1].random && !m.players[1].ready);
+        assert!(!m.contest_barred(1, None) && m.contest_barred(0, None));
+        let mut out = Vec::new();
+        m.step(Dev::Keys, Press { ok: true, ..default() });
+        assert!(m.players[0].ready);
+        // the partner's hand too
+        m.step(Dev::Keys, Press { hand: true, ..default() });
+        assert!(m.players[1].swap);
+        ready(&mut m, &mut out);
+        assert!(m.players[1].swap && !m.players[0].swap, "the partner's hand in the match");
+        assert!(out.contains(&Effect::Launch), "{out:?}");
+        assert_eq!(m.players[1].char(), 1, "Cody, the one other owned character");
+        assert!(m.challenge.partner_picked && m.challenge.partner.0 == 1);
+        m.challenge.playing = false;
+        m.contest_challenge(&mut Vec::new());
+        assert!(!m.players[1].random && m.players[1].char() == 1);
+    }
+
+    /// B794: the legend's Costume hint in a Challenge follows the costumes owned: none on a character not owned.
+    #[test]
+    fn challenge_costume_hint_follows_owned() {
+        let mut m = Menu::default();
+        challenge_sample(&mut m, false);
+        assert_eq!(m.contest_costume_hint(0), Some(true));
+        m.players[0].cursor = GRID.iter().position(|g| g.0 == 7).unwrap();
+        assert_eq!(m.contest_costume_hint(0), Some(false));
+        // one costume owned (costume 9 alone): nothing for L1 / R1 to step to
+        let ch = 7;
+        m.challenge.progress.as_mut().unwrap().owned[hst_data::challenge::Item::Costume9(ch as u8).number()] = true;
+        assert_eq!(m.challenge.owned_costumes(ch), [9]);
+        assert_eq!(m.contest_costume_hint(0), Some(false));
+        m.players[0].random = true;
+        assert_eq!(m.contest_costume_hint(0), Some(false));
+        assert_eq!(Menu::default().contest_costume_hint(0), None);
+    }
 
     #[test]
     fn gauntlet_pick_keeps_random_and_bars_mods() {

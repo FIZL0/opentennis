@@ -162,7 +162,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if !me.ready {
                 // a tile alone in its row (nothing open beside it): ↑↓ only
                 v.push((if m.row_open(p) { Act::Move } else { Act::UpDown }, "Character"));
-                if me.random || m.costumes(m.who(p)) > 1 {
+                if m.contest_costume_hint(p).unwrap_or(me.random || m.costumes(m.who(p)) > 1) {
                     v.push((Act::Costume, "Costume"));
                 }
                 v.push((Act::Hand, "Hand"));
@@ -184,7 +184,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if (0..m.players()).any(|q| m.seats[q] == Some(dev)) {
                 v.push((Act::Name, "Name"));
             }
-            if !me.ready && !m.blocked(p) {
+            if !me.ready && !m.blocked(p) && !m.contest_barred(p, m.cell(p)) {
                 v.push((Act::Ok, "Ready"));
             }
             if me.ready {
@@ -602,6 +602,18 @@ mod tests {
         starts.push((m, Dev::Keys));
         let mut m = online(Screen::Code);
         (m.net.naming, m.net.entry) = (true, String::new());
+        starts.push((m, Dev::Keys));
+
+        // B794: a Challenge pick (greyed tiles: no costume owned), singles; a doubles partner on its Random card
+        let mut m = base(Screen::Main);
+        super::super::contest::challenge_sample(&mut m, false);
+        // one costume owned on a character not owned (costume 9 alone)
+        m.challenge.progress.as_mut().unwrap().owned[hst_data::challenge::Item::Costume9(7).number()] = true;
+        starts.push((m, Dev::Keys));
+        let mut m = base(Screen::Main);
+        super::super::contest::challenge_sample(&mut m, true);
+        // (the partner's card is the one the detail panel follows, as after 1P's ✕)
+        (m.players[0].ready, m.focus) = (true, 1);
         starts.push((m, Dev::Keys));
 
         let mut checked = 0;

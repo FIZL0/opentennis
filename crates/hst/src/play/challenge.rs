@@ -82,6 +82,10 @@ pub struct Progress {
     pub tier: u8,
     #[serde(default = "no_careers")]
     pub careers: Vec<Career>,
+    /// F24: each match's best Match Rating (0: none yet; an older save's empty list is padded on use, see
+    /// `main_menu::challenge_cards`).
+    #[serde(default)]
+    pub ratings: Vec<u8>,
 }
 
 /// One character's career stats in Challenge mode.
@@ -135,7 +139,7 @@ impl Default for Progress {
         for i in START_ITEMS {
             owned[i.number()] = true;
         }
-        Progress { rank: 0, states: vec![State::Locked; MATCHES], losses: vec![0; MATCHES], owned, bags: Default::default(), give_up_hint: false, hints_seen: no_hints(), tier: 0, careers: no_careers() }
+        Progress { rank: 0, states: vec![State::Locked; MATCHES], losses: vec![0; MATCHES], owned, bags: Default::default(), give_up_hint: false, hints_seen: no_hints(), tier: 0, careers: no_careers(), ratings: Vec::new() }
     }
 }
 
