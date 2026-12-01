@@ -56,6 +56,10 @@ pub struct Team {
     pub wire: String,
     /// The computer partner's pick once a teammate has left, kept from match to match.
     pub partner: Option<Pick>,
+    /// F27: the lobby was opened to online from a Gauntlet or Challenge page (`open`: its mode, the host's), so its runs
+    /// are the host's own: the host's solo run and progress, a guest's save left alone (`own`, a guest's from the run).
+    pub open: u8,
+    pub own: bool,
 }
 
 /// A team-up run as the room carries it: the Gauntlet's pages, or the Challenge (or Daily challenge) match being lined
@@ -76,6 +80,11 @@ struct Wire {
     over: Option<(Run, Option<[i32; 2]>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     challenge: Option<Match>,
+    /// F27: the host's own run (opened to online from its page), and a Gauntlet run's format (its ladder).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    own: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    doubles: bool,
 }
 
 /// A Challenge match as the host's start built it: every machine plays it under the same rules.
@@ -242,6 +251,10 @@ impl Menu {
         out.push(Effect::Sound(2));
         if mode == TEAM_GAUNTLET {
             let host = self.net.room.as_ref().and_then(|r| r.seats.iter().flatten().find(|s| s.peer == HOST)).map(|s| (s.pick.char, s.pick.costume));
+            if !self.gauntlet.team && self.net.team.own {
+                // F27: the host's own run, played as doubles with the lobby
+                self.open_gauntlet_pages();
+            }
             let g = &mut self.gauntlet;
             if !g.team {
                 (g.team, g.run, g.over, g.page, g.best) = (true, None, None, Page::Setup, gauntlet::saved().team);
@@ -253,7 +266,7 @@ impl Menu {
         } else if mode == TEAM_DAILY {
             self.daily_team_open();
         } else {
-            (self.challenge.team, self.challenge.guest) = (true, false);
+            (self.challenge.team, self.challenge.guest, self.challenge.own) = (true, false, self.net.team.own);
             self.challenge_open(out);
         }
         true
@@ -267,7 +280,7 @@ impl Menu {
         }
         let c = &mut self.challenge;
         if std::mem::take(&mut c.team) {
-            (c.guest, c.setup, c.done, c.playing) = (false, None, None, false);
+            (c.guest, c.own, c.setup, c.done, c.playing) = (false, false, None, None, false);
         }
         let d = &mut self.net.daily;
         if std::mem::take(&mut d.team) {
@@ -306,8 +319,14 @@ impl Menu {
         match self.gauntlet.page {
             Page::Setup if k.back => self.team_to_lobby(out),
             Page::Setup if k.ok && self.sel + 1 == gauntlet::SETUP_ROWS.len() => self.gauntlet_begin(out),
+            // F27: the host's own run stays kept: back to the lobby
+            Page::Ladder if k.back && self.net.team.own => self.team_to_lobby(out),
             Page::Ladder if k.back => self.gauntlet_end(None, out),
-            Page::Ladder if k.ok && self.sel == 0 => self.team_match(out),
+            Page::Ladder if k.ok && self.sel == 0 => {
+                if !self.open_alone(out) {
+                    self.team_match(out);
+                }
+            }
             Page::Over if k.back || k.ok && self.sel == 2 => self.team_to_lobby(out),
             _ => return false,
         }
@@ -340,6 +359,10 @@ impl Menu {
     /// The host's ✕ on a team-up match list: a doubles match open on its save starts for the team (its setup built,
     /// the save written); a singles one is for playing alone.
     pub(in super::super) fn team_challenge_pick(&mut self, out: &mut Vec<Effect>) {
+        // F27: opened to online and nobody joined: the match is played alone, as before
+        if self.open_alone(out) {
+            return;
+        }
         let c = &mut self.challenge;
         let (id, t) = (c.at, c.table.clone());
         if !c.playable(id) {
@@ -350,7 +373,10 @@ impl Menu {
         }
         let Some(p) = c.progress.as_mut() else { return };
         let mut d = Dice::new(dice());
-        c.setup = Some(p.setup(&t, id, |n| d.below(n)));
+        let mut s = p.setup(&t, id, |n| d.below(n));
+        // F27: a singles match on the host's own progress is played as doubles with the buddy
+        super::open::as_doubles(&mut s);
+        c.setup = Some(s);
         out.push(Effect::ChallengeSave);
         self.team_match(out);
     }
@@ -361,12 +387,18 @@ impl Menu {
             TEAM_GAUNTLET => {
                 let r = self.gauntlet.run.as_ref()?;
                 let disc = |p: &(gauntlet::Char, usize)| Pick::disc(p.0.disc().unwrap_or(0), p.1);
-                Some([disc(&r.foe), r.pair.as_ref().map_or(disc(&r.foe), disc)])
+                // F27: a singles run's rung, played as doubles: a second computer player of the same rung
+                Some([disc(&r.foe), r.pair.as_ref().map_or_else(|| disc(&super::open::second_foe(&self.gauntlet_ladder(), r)), disc)])
             }
             TEAM_CHALLENGE | TEAM_DAILY => {
                 let s = self.team_rules()?;
                 let v: Vec<Pick> = s.cpus.iter().map(|c| cpu_pick(c, people)).map(|(ch, co)| Pick::disc(ch, co)).collect();
-                Some([v.first()?.clone(), v.get(1).or(v.first())?.clone()])
+                let (first, mut second) = (v.first()?.clone(), v.get(1).or(v.first())?.clone());
+                // F27: a singles match's computer player twice (`open::as_doubles`): never in one look
+                if second == first {
+                    second.costume = (second.costume + 1) % super::super::COSTUMES;
+                }
+                Some([first, second])
             }
             _ => None,
         }
@@ -452,7 +484,7 @@ impl Menu {
     }
 
     /// The host's run as the room carries it (empty: its pages aren't up).
-    fn team_wire(&self) -> String {
+    pub(super) fn team_wire(&self) -> String {
         if !self.net.hosting || !self.net.team.on {
             return String::new();
         }
@@ -469,8 +501,10 @@ impl Menu {
                 run: g.run.clone(),
                 over: g.over.as_ref().map(|o| (o.run.clone(), o.lost)),
                 challenge: None,
+                own: self.net.team.own,
+                doubles: self.net.team.own && g.doubles,
             },
-            TEAM_CHALLENGE | TEAM_DAILY => Wire { challenge: self.team_rules().map(Match::of), ..Wire::default() },
+            TEAM_CHALLENGE | TEAM_DAILY => Wire { challenge: self.team_rules().map(Match::of), own: self.net.team.own, ..Wire::default() },
             _ => return String::new(),
         };
         serde_json::to_string(&w).unwrap_or_default()
@@ -558,10 +592,13 @@ impl Menu {
             let text = r.run.clone();
             let Ok(w) = serde_json::from_str::<Wire>(&text) else { return };
             self.net.team.wire = text;
+            // F27: the host's own run: its ladder's format; this machine's own bests aren't its
+            self.net.team.own = w.own;
             let g = &mut self.gauntlet;
             if !g.team {
-                (g.team, g.best) = (true, gauntlet::saved().team);
+                (g.team, g.best) = (true, if w.own { None } else { gauntlet::saved().team });
             }
+            g.doubles = w.doubles;
             (g.start, g.games) = (w.start, w.games);
             match w.over {
                 Some((run, lost)) if w.page == 2 => {
@@ -603,6 +640,7 @@ impl Menu {
             let entry = crate::play::challenge::Entry { id: m.id, rank: 0, wins_needed: 0, reward: None, was_cleared: false, cleared_count: 0 };
             return challenge_rules(flags, &m.setup(entry));
         }
+        self.net.team.own |= w.own;
         let c = &mut self.challenge;
         if c.table.is_empty() {
             c.table = super::super::challenge_screen::table();
@@ -614,6 +652,8 @@ impl Menu {
         let s = m.setup(entry);
         let flags = challenge_rules(flags, &s);
         (c.team, c.guest, c.at, c.done) = (true, !self.net.hosting, m.id, None);
+        // F27: the host's own progress: a guest's save is left alone
+        c.own = w.own;
         if c.guest || c.setup.is_none() {
             c.setup = Some(s);
         }

@@ -193,7 +193,7 @@ impl Run {
     }
 
     /// The next computer player: one of its rung's, drawn, another character than yours where the rung has one.
-    fn draw_foe(&mut self, l: &[Rung]) {
+    pub(super) fn draw_foe(&mut self, l: &[Rung]) {
         let Some(rung) = l.get(rung_of(l, self.rank)) else { return };
         let mut d = Dice::new(self.seed ^ (self.wins() as u64 + 1).wrapping_mul(0x2545_F491_4F6C_DD1D));
         let others: Vec<_> = rung.picks.iter().filter(|p| !self.ours(&p.0)).cloned().collect();
@@ -328,9 +328,14 @@ pub(super) fn save(m: &Menu) {
 /// What `save` writes over `old`: the pages' run and best as that format's (F37: singles or doubles, each kept apart),
 /// or a team-up run's best as the team best.
 pub(super) fn kept(m: &Menu, old: Saved) -> Saved {
-    let s = saved_text(m, old);
     let g = &m.gauntlet;
-    match (g.team, g.doubles) {
+    // F27: a run opened to online is its host's own run (a guest's save is left as it was)
+    let own = g.team && m.net.team.own;
+    if own && !m.net.hosting {
+        return old;
+    }
+    let s = saved_text(m, old);
+    match (g.team && !own, g.doubles) {
         (true, _) => s,
         (false, true) => Saved { doubles_run: g.run.clone(), doubles_best: g.best, ..s },
         (false, false) => Saved { run: g.run.clone(), best: g.best, ..s },
@@ -340,7 +345,7 @@ pub(super) fn kept(m: &Menu, old: Saved) -> Saved {
 /// F34: what `save` keeps: a team-up run's best as the team best, the solo run and best as they were (a team run itself
 /// isn't kept: it lives in its lobby).
 pub(super) fn saved_text(m: &Menu, old: Saved) -> Saved {
-    if m.gauntlet.team { Saved { team: m.gauntlet.best, ..old } } else { old }
+    if m.gauntlet.team && !m.net.team.own { Saved { team: m.gauntlet.best, ..old } } else { old }
 }
 
 /// The main menu card's facts: the run under way ("3 wins, next Tier II") and the best run.
@@ -446,7 +451,10 @@ impl Menu {
     /// The ladder this run climbs: the singles one with this machine's mod characters on it (F30), or a team-up run's
     /// doubles one (disc characters only: every machine in the lobby has those).
     pub(super) fn gauntlet_ladder(&self) -> Vec<Rung> {
-        if self.gauntlet.team {
+        if self.gauntlet.team && self.net.team.own {
+            // F27: a run opened to online climbs its own format's ladder, disc characters only (every machine has them)
+            ladder_with(&RANKS.lock().unwrap_or_else(|e| e.into_inner()), &[], self.gauntlet.doubles)
+        } else if self.gauntlet.team {
             team_rungs()
         } else if self.gauntlet.doubles {
             // F37: a local doubles run climbs the doubles ranks, mod characters on it as in singles

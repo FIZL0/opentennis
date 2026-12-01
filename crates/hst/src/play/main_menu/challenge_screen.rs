@@ -123,6 +123,9 @@ pub(super) struct Challenge {
     /// (only a win on a match already open here counts).
     pub team: bool,
     pub guest: bool,
+    /// F27: the team-up lobby was opened to online from these pages: the host's own progress, its singles matches too
+    /// (played as doubles), a guest's save left alone.
+    pub own: bool,
 }
 
 impl Challenge {
@@ -142,7 +145,7 @@ impl Challenge {
 
     /// Whether match `id` can be played now.
     pub(super) fn playable(&self, id: usize) -> bool {
-        self.prog().is_some_and(|p| p.playable(id)) && (!self.team || self.table.get(id).is_some_and(|t| t.doubles))
+        self.prog().is_some_and(|p| p.playable(id)) && (!self.team || self.own || self.table.get(id).is_some_and(|t| t.doubles))
     }
 
     /// The grade limit match `id` is played under now (none once it has been lost).
@@ -309,6 +312,10 @@ impl Menu {
         if k.back {
             return self.challenge_home(out);
         }
+        // F27: △ Open to online: a buddy who joins is your partner
+        if k.card && !self.challenge.team {
+            return self.open_to_online(crate::net::TEAM_CHALLENGE, out);
+        }
         let c = &mut self.challenge;
         if k.left || k.right {
             let top = c.top_class();
@@ -472,7 +479,8 @@ impl Menu {
         let e = s.entry;
         let won = winner == 0;
         // F34: a team-up guest's save takes only a win on a match already open on it
-        let uncounted = c.team && c.guest && !(won && p.playable(e.id));
+        // F27: opened to online, the progress is the host's alone
+        let uncounted = c.team && c.guest && (c.own || !(won && p.playable(e.id)));
         let outcome = if uncounted {
             Outcome::default()
         } else if won {
@@ -493,7 +501,8 @@ impl Menu {
     pub(super) fn challenge_legend(&self) -> Vec<(super::legend::Act, &'static str)> {
         use super::legend::Act as L;
         match self.challenge.page {
-            Page::List => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Back")],
+            Page::List if self.challenge.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
+            Page::List => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Card, super::online::OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Pick if self.sel + 1 < self.challenge.pick_rows() => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Match list")],
             Page::Pick => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Match list")],
             Page::Result => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Match list")],
@@ -571,7 +580,7 @@ fn opponents(t: &Match) -> String {
 
 /// Why a locked match is locked: the class it needs, or the matches to clear first.
 fn locked_why(c: &Challenge, t: &Match) -> String {
-    if c.team && !t.doubles {
+    if c.team && !c.own && !t.doubles {
         return "Play it on your own".into();
     }
     if c.prog().is_some_and(|p| t.rank > p.rank) {
@@ -910,7 +919,7 @@ fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 4]) {
     let mut ly = y + 54.0;
     if !playable {
         d.label(&locked_why(c, t), mid, ly + 30.0, 15.0, w - 30.0, INK);
-        let note = if c.team && !t.doubles { "A singles match: no seat for your teammate." } else { "Its opponents stay hidden until it opens." };
+        let note = if c.team && !c.own && !t.doubles { "A singles match: no seat for your teammate." } else { "Its opponents stay hidden until it opens." };
         d.label(note, mid, ly + 54.0, 12.0, w - 30.0, MUTED);
         return;
     }

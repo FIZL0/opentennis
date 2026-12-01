@@ -23,6 +23,9 @@ mod arrange;
 mod cup;
 mod lobby;
 mod team;
+// F27: Gauntlet's and Challenge's Open to online
+mod open;
+pub(super) use open::OPEN_TO_ONLINE;
 use crate::mods_online::{self as mo, Ask, Wire};
 use crate::net::{Cmd, Event, Listing, Live, Msg, Net, Online, Pick, Relay, Room, SHORT, SYMBOLS, Seat, is_short};
 
@@ -167,6 +170,9 @@ pub enum Fx {
     SaveCfg,
     /// Read `online.txt` (opening the Online screen).
     Load,
+    /// F27: Open to online from a Gauntlet or Challenge page: `online.txt` read, then a team-up lobby of that mode
+    /// hosted.
+    Open(u8),
 }
 
 /// The name's keys on the same grid, and its longest.
@@ -456,7 +462,9 @@ impl Menu {
         let names = [("host".to_string(), cfg.name.clone())].into();
         let picking = ["host".to_string()].into();
         let court_mod = self.court_mod_wire();
-        Room { name: cfg.name, doubles: self.doubles, court, sets: self.sets, games: self.games, umpire, seats, names, picking, private: cfg.private, court_mod, no_marks: self.no_marks, ..Default::default() }
+        // F27: opened to online from Gauntlet or Challenge: hosted already in that team-up mode
+        let team = self.net.team.open;
+        Room { name: cfg.name, doubles: self.doubles, court, sets: self.sets, games: self.games, umpire, seats, names, picking, private: cfg.private, court_mod, no_marks: self.no_marks, team, ..Default::default() }
     }
 
     /// B323: the relay URL screen's keys (the name and the code type in `osk`).
@@ -1701,6 +1709,7 @@ impl Menu {
         self.net.go = None;
         // F34: out of the lobby, out of its team-up
         self.team_pages_off();
+        let opened = self.net.team.open;
         self.net.team = team::Team::default();
         self.net.code.clear();
         self.net.short.clear();
@@ -1710,6 +1719,8 @@ impl Menu {
         (self.net.joinable, self.net.early) = (false, false);
         self.screen = Screen::Online;
         out.push(Effect::Sound(1));
+        // F27: opened to online from Gauntlet or Challenge: back on its page
+        self.open_back(opened, out);
     }
 
     /// Join by Code's code chosen: no singles/doubles (the lobby has it, taken from its room once in, B225), straight
@@ -3398,6 +3409,10 @@ pub(super) fn apply(fx: Fx, menu: &mut Menu, commands: &mut Commands, net: Optio
                 Copied::Sheet => "Tap Copy or Share on the link's card to send it.".into(),
                 Copied::Failed => menu.net.code.clone(),
             };
+        }
+        Fx::Open(mode) => {
+            menu.net.cfg.get_or_insert_with(|| Online::load(iso));
+            menu.open_host(mode, &mut out);
         }
         Fx::Load => {
             menu.net.cfg.get_or_insert_with(|| Online::load(iso));
