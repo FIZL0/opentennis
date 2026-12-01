@@ -17,6 +17,9 @@ pub struct Flags {
     /// the forced level in the second, the opening doubles formation in the third. A slot with none plays its
     /// costume's row and opens in formation 0.
     pub words: [Option<u32>; 4],
+    /// F40: each match slot's CPU override (`--cpu-overrides`, `cpu_override`): its own stats and skill level.
+    #[serde(default)]
+    pub cpus: [super::cpu_override::Override; 4],
 }
 
 impl Flags {
@@ -31,6 +34,7 @@ impl Flags {
                     let list = a.next().unwrap_or_default();
                     f.words = std::array::from_fn(|i| list.split(',').nth(i).and_then(|w| w.trim().parse().ok()));
                 }
+                "--cpu-overrides" => f.cpus = super::cpu_override::parse(a.next().unwrap_or_default()),
                 _ => {}
             }
         }

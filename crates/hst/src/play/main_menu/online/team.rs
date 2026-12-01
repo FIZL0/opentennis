@@ -117,7 +117,7 @@ impl Match {
             handicap: self.handicap,
             fixed_camera: self.fixed_camera,
             markers_off: self.markers_off,
-            cpus: self.cpus.iter().map(|&(character, costume, setup)| Cpu { character, costume, setup }).collect(),
+            cpus: self.cpus.iter().map(|&(character, costume, setup)| Cpu { character, costume, setup, over: Default::default() }).collect(),
         }
     }
 }
