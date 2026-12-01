@@ -413,7 +413,7 @@ impl<'a> Morph<'a> {
                     let i = round - (round * round - corner.min(round).powi(2)).sqrt();
                     (l, r) = (l + i, r - i);
                 }
-                (y >= to.top && y + h <= to.foot && r > l).then(|| Quad { anchor: Anchor::Centre, dst: [l, y, r - l, h], alpha: q.alpha * a, ..*q })
+                (y >= to.top && y + h <= to.foot && r > l).then_some(Quad { anchor: Anchor::Centre, dst: [l, y, r - l, h], alpha: q.alpha * a, ..*q })
             })
             .collect()
     }
