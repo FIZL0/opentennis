@@ -1180,6 +1180,6 @@ mod tests {
         for s in [super::super::clubhouse::continue_tagline(n), continue_words(n), continue_words(1)] {
             assert!(!s.contains("Carol") && !s.contains("Will") && !s.contains("30-15") && !s.contains("6-4"), "{s}");
         }
-        assert!(continue_words(2).contains("2 matches are saved"));
+        assert!(continue_words(2).contains("2 games are saved"));
     }
 }
