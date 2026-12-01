@@ -91,6 +91,7 @@ pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::
         hue: hue(shown[k].1),
         name: [x0 + 12.0, y0 + 6.0],
         size: 22.0f32.min(h0 - 12.0),
+        label: name(shown[k].1),
     })
 }
 

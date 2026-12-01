@@ -38,6 +38,20 @@ const PITCH: f32 = 2.0;
 const STRIPE: f32 = 0.75;
 const STRIPE_ALPHA: f32 = 16.0;
 
+thread_local! {
+    /// B813: the words this frame's title tab reads instead of the page's own (`labelled`).
+    static LABEL: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// B813: runs `f` (a frame's drawing) with the title tab reading `label` if given: a page opened from a Clubhouse tile
+/// wears the tile's name, so the zoom's tab keeps its words from tile to tab.
+pub(super) fn labelled<R>(label: Option<&'static str>, f: impl FnOnce() -> R) -> R {
+    let was = LABEL.replace(label);
+    let out = f();
+    LABEL.set(was);
+    out
+}
+
 /// A box with slanted sides: its fill's top and foot, the fill's left and right at the foot, and how far the sides
 /// lean out per unit up (0: a plain box).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,6 +120,7 @@ impl Draw<'_> {
     pub(super) fn title_bar(&mut self, words: &str, band: [f32; 3]) -> Trap {
         let anchor = self.anchor;
         self.anchor = Anchor::Span;
+        let words = LABEL.get().unwrap_or(words);
         let w = self.width(words, SIZE);
         let tab = Trap::tab(w);
         // the outlines first, each as one shape with the band's edge (dark under white), then the fills over them
