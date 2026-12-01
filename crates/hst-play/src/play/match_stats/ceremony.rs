@@ -1,7 +1,7 @@
 //! The winners' ceremony before the result page (the original's first result state): the shown side's camera clip
 //! (`AZUMA/C_EFF/EFFCT.XB0` `prize/CAM/win_99`, `lost_99` or `hand_99`), every player in its ceremony motion on its
-//! mark (`AZUMA/PRIZE/ANI/WINANI.XB`, `LOSTANI.XB`), confetti for a winner, the "NARROW WIN" etc. banner from
-//! `result_gameset05` and in doubles the team's name plate (`inpane_team`), and the match-end sounds: the shown
+//! mark (`AZUMA/PRIZE/ANI/WINANI.XB`, `LOSTANI.XB`), confetti for a winner, the "NARROW WIN" etc. banner (F39: ours,
+//! [`super::banner_art`], laid out as `result_gameset05`'s rows) and in doubles the team's name plate (`inpane_team`), and the match-end sounds: the shown
 //! character's prize voice (a bit of the sound generator), the gallery's ovation or groan and, for a winner, four
 //! cheers, and the result music (`bgmm_10`, win or lose) coming in once the match-end jingle has ended. It runs for
 //! the camera clip's length, then the result page opens (the music plays on);
@@ -151,7 +151,9 @@ pub(super) fn plan(local: &[bool], chars: &[i32], winner: usize, swapped: bool, 
 /// The banner and, in doubles, the shown team's name plate (640×448).
 pub(super) fn quads(plan: &Plan, doubles: bool) -> Vec<Quad> {
     let q = |tex, src: [i32; 4], dst: [i32; 4], rgb| Quad { tex, src: src.map(|c| c as f32), dst: dst.map(|c| c as f32), rgb, alpha: 128.0 };
-    let mut out = vec![q(Tex::Gameset, [0, plan.row as i32 * 80, 256, 80], [192, 360, 256, 80], WHITE)];
+    // F39: our crisp row, or the disc's with `--original`
+    let row = if super::banner_art::on() { q(Tex::Own(super::banner_art::ROW + plan.row as u8), [0, 0, 256, 80], [192, 360, 256, 80], WHITE) } else { q(Tex::Gameset, [0, plan.row as i32 * 80, 256, 80], [192, 360, 256, 80], WHITE) };
+    let mut out = vec![row];
     if doubles {
         let tint = if plan.shown == 0 { [127.0, 77.0, 77.0] } else { [67.0, 101.0, 127.0] };
         for (i, rgb) in [[15.0; 3], WHITE, tint].into_iter().enumerate() {
@@ -918,7 +920,8 @@ mod tests {
     fn banner_and_plate() {
         let p = plan(&[false; 4], &[0; 4], 1, false, 70.0);
         let q = quads(&p, true);
-        assert_eq!((q[0].src, q[0].dst), ([0.0, 160.0, 256.0, 80.0], [192.0, 360.0, 256.0, 80.0]));
+        // F39: row 2's own crisp picture, where the disc's sheet row was
+        assert_eq!((q[0].tex, q[0].src, q[0].dst), (Tex::Own(super::super::banner_art::ROW + 2), [0.0, 0.0, 256.0, 80.0], [192.0, 360.0, 256.0, 80.0]));
         assert_eq!((q[7].rgb, q[10].src), ([67.0, 101.0, 127.0], [0.0, 32.0, 96.0, 32.0]));
         assert_eq!(quads(&p, false).len(), 1);
     }
