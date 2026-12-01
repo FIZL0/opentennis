@@ -596,7 +596,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         d.text(&ellipsis(d, st, ss, ix + iw - sx), sx, iy + NAME_Y * PY + (ns - ss) * 0.7, ss, s.soft);
     }
     // the pills: the costume (L1 / R1) on the left, the hand (Select) on the right
-    pills(d, m, text, bind, &s, p, at.pills, mine);
+    // B799: off a computer player's card face, the costume and hand of the cursor picking for it (what ✕ sets)
+    let view = m.cursor_view(p);
+    pills(d, view.as_ref().unwrap_or(m), text, bind, &s, p, at.pills, mine);
     let gy = iy + GRADES_Y * PY;
     meters(d, if hidden { None } else { Some(grades_of(text, m.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
 
@@ -608,8 +610,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // B382: the grid: the lines on view, a heading per section, the tiles this player's darker with a rim in the
     // seat's colour (the same character in its other section filled, without the rim)
     let v = m.view(p);
-    let (mine_cell, mine_at) = (m.cell(p), m.place(p, &v.secs));
-    let active_at: Vec<Option<usize>> = (0..n).map(|q| if is_active(m, n, q) { m.place(q, &v.secs) } else { None }).collect();
+    // B799: a computer player's tile is its card's; the cursor of the human picking for it roams apart
+    let (mine_cell, mine_at) = (m.grid_cell(p), m.grid_place(p, &v.secs));
+    let active_at: Vec<Option<usize>> = (0..n).map(|q| if is_active(m, n, q) { m.grid_place(q, &v.secs) } else { None }).collect();
     let (heads, tiles) = c.laid(p, &v);
     // B425: with no mods at all, 1P's first heading on view ends in a ghost chip that opens the mod store (M148: the
     // section rail it ended is gone)
@@ -691,7 +694,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // the footer: where the tile is in its tab and the whole cast (B424), without the tab's name if that won't fit;
     // M128: "Ready!" in a pill at its right end
     // B616: the local confirm screen's handicap stepper, the footer stepped down to fit it
-    if super::handicap::stepper(d, m, bind, p, at.foot, &tabs::foot(m, p), s.soft) {
+    if super::handicap::stepper(d, m, bind, p, at.foot, &tabs::foot(view.as_ref().unwrap_or(m), p), s.soft) {
         return;
     }
     let [fx, fy, mut fw, fh] = at.foot;
@@ -703,7 +706,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     }
     fw = super::handicap::pill(d, m, p, [fx, fy, fw, fh]);
     let fs = 12.0 * PY;
-    let [long, short] = tabs::foot(m, p);
+    let [long, short] = tabs::foot(view.as_ref().unwrap_or(m), p);
     let line = if d.width(&long, fs) <= fw { long } else { short };
     let lw = d.width(&line, fs).min(fw);
     d.label(&line, fx + lw / 2.0, fy + (fh - fs) / 2.0, fs, lw, s.soft);

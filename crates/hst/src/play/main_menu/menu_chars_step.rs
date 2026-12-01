@@ -4,6 +4,11 @@ use super::*;
 impl Menu {
     /// The character select: a device's own card.
     pub(super) fn chars_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        // B799: a human picking for a computer player moves its cursor, not its card, until ✕
+        self.with_com_cursor(dev, k.page, |m| m.chars_press(dev, k, out));
+    }
+
+    fn chars_press(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
         use Effect::*;
         if self.contest_step(dev, k, out) {
             return;

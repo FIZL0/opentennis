@@ -110,6 +110,8 @@ mod menu_impl;
 mod menu_main_step;
 mod menu_assign_step;
 mod menu_chars_step;
+/// B799: the COM cursor of a human picking for a computer player (`com_cursor.rs`).
+mod com_cursor;
 mod menu_confirm_step;
 mod menu_match;
 mod render;
@@ -243,8 +245,8 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
     // the wheel or a drag left it
     if menu.screen == Screen::Chars {
         for p in 0..menu.players() {
-            if resized || menu.followed[p] != Some(menu.cell(p)) {
-                menu.follow(p);
+            if resized || menu.followed[p] != Some(menu.grid_cell(p)) {
+                menu.follow_grid(p);
             }
         }
     }
@@ -865,6 +867,8 @@ struct Menu {
     contest_was: Option<contest::Was>,
     /// F22: the Clubhouse main menu's ball hop and pressed tile.
     club: clubhouse::Club,
+    /// B799: the cursors of humans picking for computer players, apart from their cards (`com_cursor.rs`).
+    com_cursor: com_cursor::ComCursor,
 }
 
 impl Default for Menu {
@@ -944,6 +948,7 @@ impl Default for Menu {
             contest: None,
             contest_was: None,
             club: default(),
+            com_cursor: default(),
         }
     }
 }
