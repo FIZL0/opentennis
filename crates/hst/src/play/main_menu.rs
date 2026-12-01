@@ -3076,7 +3076,7 @@ const INK: [f32; 3] = [15.0; 3];
 /// Gold words: play styles, names, "Ready to go!".
 const GOLD: [f32; 3] = [128.0, 112.0, 30.0];
 /// The Singles and Doubles bars' fills.
-const MODE_FILL: [[f32; 3]; 3] = [[110.0, 55.0, 80.0], [30.0, 92.0, 110.0], [118.0, 92.0, 30.0]];
+const MODE_FILL: [[f32; 3]; 4] = [[110.0, 55.0, 80.0], [30.0, 92.0, 110.0], [118.0, 92.0, 30.0], [50.0, 96.0, 52.0]];
 /// The player cards' fills (1P pink, 2P orange, 3P blue, 4P green), darker than [`COLOURS`]' words.
 const CARD_FILL: [[f32; 3]; 4] = [[104.0, 52.0, 72.0], [104.0, 66.0, 26.0], [22.0, 46.0, 66.0], [38.0, 52.0, 18.0]];
 const STYLE_NAMES: [&str; 4] = ["All-round Player", "Baseline Player", "Net Player", "Big Server"];

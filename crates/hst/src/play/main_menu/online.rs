@@ -183,12 +183,12 @@ fn online_cols(extra: f32) -> (f32, f32, f32) {
 /// a short view (a big Menu Size) the big pills close up to fit over the help line, then stop at 36 apart (the list
 /// scrolls).
 fn row_rects(g: &super::Grid) -> Vec<[f32; 4]> {
-    let (x, ..) = online_cols(g.extra);
     let (top, foot) = card_span(g);
+    // concept r3 (user): one centred column of Play's coloured bars, Name and Relay small under them; no card
     // B695: a short view closes the gaps (to 4) and then scrolls (`online_screen`); the pills keep their height
-    let p = PITCH.min(((foot - top - 76.0) / 4.0).floor()).max(PITCH - 4.0);
-    let mut v: Vec<[f32; 4]> = (0..4).map(|i| [x, top + p * i as f32, 200.0, PITCH - 8.0]).collect();
-    v.extend((0..2).map(|i| [x, top + 4.0 * p + 20.0 + 30.0 * i as f32, 200.0, 26.0]));
+    let p = PITCH.min(((foot - top - 76.0) / 4.0).floor()).max(PITCH - 6.0);
+    let mut v: Vec<[f32; 4]> = (0..4).map(|i| [131.0, top + p * i as f32, 378.0, PITCH - 10.0]).collect();
+    v.extend((0..2).map(|i| [170.0, top + 4.0 * p + 20.0 + 30.0 * i as f32, 300.0, 26.0]));
     v
 }
 
@@ -256,7 +256,7 @@ fn code_fit(g: &super::Grid, top: f32, rows: usize) -> CodeFit {
 }
 
 /// The big pills' pitch (`row_rects`).
-const PITCH: f32 = 46.0;
+const PITCH: f32 = 54.0;
 
 /// B695: the Online card's (and its list's) top and foot on the view `g`: over the help line (`Draw::info`, from 404),
 /// closer in by what a big Menu Size cuts off the screen.
@@ -2353,12 +2353,7 @@ fn online_screen(d: &mut Draw, m: &Menu, hand_x: f32) {
         let r = [r[0], y, r[2], r[3]];
         let [x, y, w, h] = r;
         if i < 4 {
-            d.pill_at(r, [INK, WHITE, if on { ON } else { OFF }], 128.0);
-            let (ty, ts) = (y + 7.0 * h / 38.0, 24.0 * h / 38.0);
-            d.text(ROWS[i], x + 20.0, ty, ts, if on { INK } else { [100.0; 3] });
-            if on {
-                d.text(">", x + w - 28.0, ty, ts, INK);
-            }
+            super::mode_bar(d, i, on, r, ROWS[i]);
         } else {
             if i == 4 {
                 you = Some([x, y]);
@@ -2378,42 +2373,7 @@ fn online_screen(d: &mut Draw, m: &Menu, hand_x: f32) {
         d.outlined(|d| d.text("YOU", x + 6.0, y - 17.0, 13.0, WHITE));
     }
 
-    // the card
-    let (_, x, w) = online_cols(m.grid.extra);
-    if w <= 0.0 {
-        // B695: no room beside the list (`home::columns`)
-        let words = online_words(m, sel);
-        d.info(if m.net.status.is_empty() { &words } else { &m.net.status });
-        return;
-    }
-    // over the help line (`Draw::info`, from 404)
-    let (y, h) = (top, foot - top);
-    d.box3([x, y, w, h], 16.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
     let words = online_words(m, sel);
-    let lines = super::home::lines_in(d, &words, w - 36.0, 17.0).min(4);
-    let (pic_h, lines, facts_shown) = super::home::panel_fit(h, lines, 17.0 * 1.35, true, PIC_H);
-    let pic = [x + 3.0, y + 3.0, w - 6.0, pic_h];
-    d.box3(pic, 13.0, [None, None, Some([92.0, 108.0, 122.0])], 128.0);
-    d.q(Tex::Solid, [0.0; 4], [x, y + 3.0 + pic_h, w, 2.5], INK, 128.0);
-    // the picture's art laid out at its full height, then shrunk into it (`home::picture_in`)
-    super::home::picture_in(d, pic, PIC_H, |d, p| card_art(d, m, sel, &cfg, &relay, [p[0] - 3.0, p[1] - 3.0, p[2] + 6.0]));
-    d.outlined(|d| d.text(ROWS[sel], x + 18.0, y + pic_h - 34.0, 34.0, WHITE));
-    para(d, &words, x + 18.0, y + pic_h + 16.0, w - 36.0, 17.0, lines, INK);
-    let open = match m.net.list.len() {
-        0 if m.net.finding > 0 => "Searching...".to_string(),
-        0 if !m.net.why.is_empty() => "Couldn't check".into(),
-        0 => "None open".into(),
-        n => format!("{n} open"),
-    };
-    let players = m.seats.iter().filter(|s| s.is_some()).count().max(1);
-    let facts = [("Lobbies", open), ("Your players", players.to_string()), ("Relay", relay.clone())];
-    let tw = (w - 36.0 - 20.0) / 3.0;
-    for (i, (k, v)) in facts.iter().enumerate().filter(|_| facts_shown) {
-        let (tx, ty) = (x + 18.0 + (tw + 10.0) * i as f32, y + h - 16.0 - 44.0);
-        d.box3([tx, ty, tw, 44.0], 10.0, [Some(INK), Some(PAPER), Some(PAPER)], 128.0);
-        fit(d, &k.to_uppercase(), tx + 10.0, ty + 6.0, 12.0, tw - 20.0, MUTED);
-        fit(d, v, tx + 10.0, ty + 21.0, 17.0, tw - 20.0, INK);
-    }
     d.info(if m.net.status.is_empty() { &words } else { &m.net.status });
 }
 
