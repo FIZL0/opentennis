@@ -389,7 +389,7 @@ fn backdrop(d: &mut Draw, m: &Menu, view: [f32; 4], t: f32, top: [f32; 3], low: 
         if std::env::var("HST_CLUB_RAW").is_ok() {
             let n = d.out.len();
             super::court_picture(d, m, court, rect);
-            d.out[n..].iter_mut().for_each(|q| q.alpha = 128.0 * fade);
+            d.out[n..].iter_mut().for_each(|q| q.alpha *= fade);
         } else {
             for (j, [dx, dy]) in [[0.0, 0.0], [5.0, 0.0], [-5.0, 0.0], [0.0, 5.0], [0.0, -5.0]].into_iter().enumerate() {
                 let n = d.out.len();
@@ -403,7 +403,7 @@ fn backdrop(d: &mut Draw, m: &Menu, view: [f32; 4], t: f32, top: [f32; 3], low: 
 
 /// B806: how long the backdrop holds a court (s, the fade included) and how long the fade to the next one takes.
 const BACKDROP_HOLD: f32 = 30.0;
-const BACKDROP_FADE: f32 = 4.0;
+const BACKDROP_FADE: f32 = 8.0;
 
 /// B806: the courts the backdrop walks through: the stock ones in the court strip's order from court 3 (the photo
 /// it always showed first), then the court mods loaded.
@@ -666,12 +666,12 @@ mod tests {
         assert_eq!(backdrop_mix(1.0, 11), vec![(0, 1.0)]);
         assert_eq!(backdrop_mix(31.0, 11), vec![(1, 1.0)]);
         assert_eq!(backdrop_mix(11.0 * 30.0 + 1.0, 11), vec![(0, 1.0)]);
-        assert_eq!(backdrop_mix(28.0, 11), vec![(0, 1.0), (1, 1.0)]);
+        assert_eq!(backdrop_mix(26.0, 11), vec![(0, 1.0), (1, 1.0)]);
         assert_eq!(backdrop_mix(500.0, 1), vec![(0, 1.0)]);
         // across the fade: the opacities move a little a frame, and some court is always fully up
-        let mut was = backdrop_mix(25.0, 11);
-        for f in 1..=600 {
-            let now = backdrop_mix(25.0 + f as f32 / 120.0, 11);
+        let mut was = backdrop_mix(21.0, 11);
+        for f in 1..=1200 {
+            let now = backdrop_mix(21.0 + f as f32 / 120.0, 11);
             assert!(now.iter().any(|&(_, a)| a == 1.0), "{now:?}");
             for &(k, a) in &now {
                 let before = was.iter().find(|p| p.0 == k).map_or(0.0, |p| p.1);
@@ -679,9 +679,29 @@ mod tests {
             }
             was = now;
         }
-        let m = main_menu();
+        let mut m = main_menu();
         let courts = backdrop_courts(&m);
         assert_eq!((courts[0], courts.len()), (3, super::super::COURTS));
+        // court mods loaded join the walk after the stock courts
+        let court = |n: u8| crate::mods_court::Court {
+            dir: format!("mods/c{n:02}").into(),
+            id: format!("c{n:02}"),
+            name: format!("Court {n:02}"),
+            source: String::new(),
+            layout: 0,
+            light: None,
+            sky: false,
+            gimmick: false,
+            bgm: None,
+            ambience: Vec::new(),
+            lens_flare: None,
+            people: None,
+            flyover: None,
+            scroll: Vec::new(),
+        };
+        m.court_mods = vec![court(1), court(2)];
+        let courts = backdrop_courts(&m);
+        assert_eq!(courts[super::super::COURTS..], [super::super::COURTS + 1, super::super::COURTS + 2]);
     }
 
     /// B806: the chosen tile breathes: its scale changes over time, by a few percent.
