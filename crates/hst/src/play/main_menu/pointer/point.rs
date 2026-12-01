@@ -152,6 +152,9 @@ impl Menu {
                 };
                 out = self.step(dev, k);
             }
+            // F33: a card's Remove / Kick pill: the online host's △, the local 1P's □
+            Act::Drop(p) if tap && self.screen == Screen::Lobby => out = self.lobby_remove_tap(dev, p).unwrap_or_default(),
+            Act::Drop(p) if tap && self.local_roster() && self.remove_tap(dev, p, &mut out) => {}
             Act::Drop(p) if tap && self.drop_seat(p) => out.push(Effect::Sound(1)),
             Act::Drop(_) => {}
             // F53: a tap on a part of the Clubhouse's who's-playing switch picks it

@@ -40,6 +40,15 @@ impl Menu {
         r.seats.get(i)?.as_ref().filter(|s| s.human() && s.peer != "host").map(|_| i)
     }
 
+    /// F33: a tap on the host's Remove / Kick pill on seat `p`'s card: that card's △.
+    pub(in super::super) fn lobby_remove_tap(&mut self, dev: super::super::Dev, p: usize) -> Option<Vec<Effect>> {
+        if self.screen != Screen::Lobby || !self.net.hosting {
+            return None;
+        }
+        self.sel = self.items().iter().position(|&it| it == Item::Seat(p))?;
+        Some(self.step(dev, Press { card: true, ..Default::default() }))
+    }
+
     /// The prompt to kick seat `i`'s player (the lobby's cursor kept for after).
     pub(super) fn ask_kick(&mut self, i: usize, out: &mut Vec<Effect>) {
         self.net.kick = Some((i, self.sel));

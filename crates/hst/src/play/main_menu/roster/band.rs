@@ -174,6 +174,10 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
                 None => _ = chip(d, chip_name, [sx + 8.0 * PX, gy], gh, WHITE),
             }
             d.text(side, sx + 8.0 * PX + gw, y + (h - ts) / 2.0, ts, WHITE);
+            // F33: the host's / 1P's Remove (Kick) pill takes a tap, as its button
+            if matches!(side, "Remove" | "Kick") {
+                d.hit([sx, sy, sw, sh], super::super::pointer::Act::Drop(p));
+            }
         } else {
             rounded(d, [sx, sy, sw, sh], 10.0, hex(BG), 128.0);
             d.centred(side, sx + sw / 2.0, y + (h - ts) / 2.0, ts, WHITE);

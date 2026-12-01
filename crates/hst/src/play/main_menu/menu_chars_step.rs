@@ -4,6 +4,10 @@ use super::*;
 impl Menu {
     /// The character select: a device's own card.
     pub(super) fn chars_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        // F33: 1P's □ on another player's card removes them
+        if self.remove_step(dev, k, out) {
+            return;
+        }
         // F31b: 1P up on the player cards (before the computer player's cursor stands in: a swap moves cards)
         if self.select_cards_step(dev, k, out) {
             return;

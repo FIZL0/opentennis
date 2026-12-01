@@ -101,11 +101,8 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
         None if m.online() => "Online".into(),
         None => "This machine".into(),
     };
-    // concept: the host's △ on the focused card: a computer's Remove, a guest's Kick
-    let focused = m.screen == super::super::Screen::Lobby && m.net.hosting && m.lobby_focus() == Some(p);
-    let lead = m.lead().map(|d| legend::dev_style(if let Dev::Pad(e) = d { Some(e) } else { None }));
-    let side = if !focused { "" } else if com { "Remove" } else { "Kick" };
-    let glyph = lead.filter(|_| !side.is_empty()).map(|s| (s, 3));
+    // concept: the host's △ on the focused card: a computer's Remove, a guest's Kick; F33: locally 1P's □ Remove
+    let (side, glyph) = super::super::card_remove::hint(m, p, com).unwrap_or(("", None));
     let dev_end = band(d, s, [x, y, w, BAND * PY], !com, p, m.player_name(p).as_deref(), &f.owner, &sub, side, glyph, false, None);
     let (ix, iw) = (x + PAD * PX, w - 2.0 * PAD * PX);
     let mut cy = y + (BAND + PAD) * PY;

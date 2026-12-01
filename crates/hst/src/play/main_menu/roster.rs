@@ -384,6 +384,7 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     // F31b: 1P's cursor up on a player card
     super::card_carry::hover_ring(d, m);
     super::confirm::local_foot(d, m, text, bind);
+    super::card_remove::raise_taps(d);
     names(d, m, &c);
 }
 
@@ -394,6 +395,7 @@ fn online_chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[En
     super::online::band(d, m, l + MARGIN * PX, t + 8.0 * PY, r - l - 2.0 * MARGIN * PX);
     let c = player_columns(d, m, text, bind, pads);
     super::online::lobby_over(d, m);
+    super::card_remove::raise_taps(d);
     names(d, m, &c);
 }
 
@@ -549,6 +551,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         (None, Some(_)) => ("Leave", None),
         _ => ("", None),
     };
+    // F33: 1P on another player's card: □ Remove, in place of their own pill
+    let (side, swap) = super::card_remove::hint(m, p, !human).unwrap_or((side, swap));
     let _ = n;
     // concept: any seat this machine plays names itself, ready or not
     let naming = match m.seats[p] {
