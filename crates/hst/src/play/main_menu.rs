@@ -93,6 +93,7 @@ mod plate_emote;
 mod assign;
 mod assign_drag;
 mod card_carry;
+mod card_remove;
 mod assign_shake;
 mod previews;
 mod roster;
@@ -244,6 +245,7 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
         menu.grid = g;
         assign_drag::demo(&mut menu);
         card_carry::demo(&mut menu);
+        card_remove::demo(&mut menu);
     }
     // B368: each column's grid scrolls to its player's tile when it moves (or the window changes), else stays where
     // the wheel or a drag left it

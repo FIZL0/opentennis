@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F33** Local: 1P removes a player with □, like the online host (user 2026-12-01). On the local character select / Ready to play?, 1P hovering another player's card (human or computer) presses □ (keyboard/mouse/touch: the same ✕ button the online host's cards show) to remove that player: the slot goes back to open (a removed human's controller is freed and can press Start/✕ to join again; a removed computer leaves the slot free). Same rules, look and code as the online host's remove, shared not copied; 1P can't remove itself; legend shows □ Remove on a hovered card. □ is free locally since Singles/Doubles moved to Play's list. Check: main_menu test that 1P □ on 3P's card in doubles empties the slot and frees its device, and that a COM can be removed; --shot of the hover with the remove hint. Release note line. | files: crates/hst/src/play/main_menu/roster.rs, crates/hst/src/play/main_menu/roster/card.rs, crates/hst/src/play/main_menu/menu_impl.rs, crates/hst/src/play/main_menu/assign.rs, crates/hst/src/play/main_menu/legend.rs, crates/hst/src/play/main_menu/pointer/point.rs, crates/hst/src/play/main_menu/online.rs, crates/hst/src/play/main_menu/tests.rs | after: F31 | test: main_menu
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

@@ -72,6 +72,10 @@ impl Menu {
         if let Some(q) = own && self.name_step(q, dev, k, out) {
             return;
         }
+        // F33: 1P's □ on another player's plate removes them
+        if self.remove_step(dev, k, out) {
+            return;
+        }
         // F31: 1P picks up a player card and carries it to another slot
         if self.card_carry_step(dev, k, out) {
             return;

@@ -186,6 +186,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                 None if m.card_carriable(at) => v.push((Act::Ok, "Pick up")),
                 _ => {}
             }
+            // F33: □ takes another player off
+            if m.remove_target(dev).is_some() {
+                v.push((Act::Page, "Remove"));
+            }
             v.push((Act::Back, if m.carry.is_some() { "Cancel" } else { "Back" }));
         }
         Screen::Chars => {
@@ -316,6 +320,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             }
             if m.confirm_swap() {
                 v.push((Act::Page, "Singles / Doubles"));
+            }
+            // F33: □ takes another player off
+            if m.remove_target(dev).is_some() {
+                v.push((Act::Page, "Remove"));
             }
             if m.can_handicap(dev) {
                 v.push((Act::Card, "Handicap"));
