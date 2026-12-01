@@ -172,7 +172,7 @@ fn name(r: Row) -> &'static str {
 fn continue_tagline(n: usize) -> String {
     match n {
         0 | 1 => "Pick up where you left off".into(),
-        n => format!("{n} saved matches to pick up"),
+        n => format!("{n} saved games to pick up"),
     }
 }
 
@@ -180,7 +180,7 @@ fn continue_tagline(n: usize) -> String {
 fn tagline(m: &Menu, text: &Text, r: Row) -> String {
     match r {
         // B805: generic, it never names the saved match
-        Row::Continue => continue_tagline(m.saved.list.len()),
+        Row::Continue => continue_tagline(m.continue_len()),
         Row::Rematch => m.rematch_lines(text).0,
         Row::Local => "Singles, doubles or a cup with friends".into(),
         Row::Gauntlet => "One loss ends the run. How high can you climb?".into(),

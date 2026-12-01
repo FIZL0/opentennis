@@ -103,9 +103,34 @@ pub(super) fn resume_line() -> Option<String> {
     saved().filter(|c| c.champion().is_none()).map(|c| c.resume_line())
 }
 
+/// B803: bumped whenever the saved cup is read, written or cleared, so the Continue screen reads it again.
+static VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The saved cup's version ([`VERSION`]).
+pub(super) fn saved_version() -> u32 {
+    VERSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn changed() {
+    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// B803: the saved cup still under way (its Continue card), if there is one.
+pub(super) fn saved_cup() -> Option<Cup> {
+    saved().filter(|c| c.champion().is_none())
+}
+
+/// B803: the saved cup deleted (the Continue screen's Delete).
+pub(super) fn forget() {
+    save_game::cup::clear();
+    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    changed();
+}
+
 /// Startup: the saved cup read once.
 pub(super) fn load() {
     *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = save_game::cup::read();
+    changed();
 }
 
 /// `Effect::TourSave`: the cup written between matches; a finished one (or none) cleared.
@@ -127,6 +152,7 @@ pub(super) fn save(m: &Menu) {
             *s = None;
         }
     }
+    changed();
 }
 
 /// A typed name kept: the font's characters, no commas (the match's `--names` splits on them), trimmed, at most

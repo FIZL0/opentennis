@@ -50,6 +50,7 @@ pub(crate) mod legend;
 mod child;
 mod confirm;
 /// M195: the main menu's Continue card's saves and the Continue screen.
+mod continue_cup;
 mod continue_screen;
 /// F22: Challenge and Gauntlet pick on the normal character select.
 mod contest;
@@ -1641,11 +1642,10 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         Screen::Main => home::layout(&mut d, m, text, controllers, hand_x),
         Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => options::page_layout(&mut d, m, hand_x),
         Screen::Controls => options::controls_layout(&mut d, m, bind, hand_x),
-        // F8: Local's mode list: Singles, Doubles, Tournament (with the saved cup's next match)
+        // F8: Local's mode list: Singles, Doubles, Tournament (B803: just that; Continue lists a saved cup)
         Screen::Mode if !m.online() => {
             d.frame(2, WALL);
-            let cont = tour::resume_line().map(|l| format!("Tournament: {l}"));
-            for (i, words) in ["Singles", "Doubles", cont.as_deref().unwrap_or("Tournament")].into_iter().enumerate() {
+            for (i, words) in ["Singles", "Doubles", "Tournament"].into_iter().enumerate() {
                 let rect = [131.0, 127.0 + 64.0 * i as f32, 378.0, 47.0];
                 mode_bar(&mut d, i, i == m.sel, rect, words);
                 d.hit(rect, pointer::Act::Row(i, pointer::OK));

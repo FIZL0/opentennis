@@ -64,15 +64,19 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         // M195: the Continue screen's delete confirm, then the screen (✕ only on a save that can be resumed)
         Screen::Main if m.saved.open && m.saved.ask.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
         Screen::Main if m.saved.open => {
-            let c = m.saved.list.get(s.min(m.saved.list.len().saturating_sub(1)));
-            if m.saved.list.len() > 1 {
+            let n = m.continue_len();
+            let s = s.min(n.saturating_sub(1));
+            let c = m.saved.list.get(s);
+            if n > 1 {
                 v.push((Act::Move, "Move"));
             }
             match c {
                 Some(c) if c.refusal.is_none() => v.push((Act::Ok, if c.head.mode == crate::play::save_game::Mode::Online { "Open lobby" } else { "Resume" })),
+                // B803: the saved tournament's card
+                None if m.cup_at(s) => v.push((Act::Ok, "Resume")),
                 _ => {}
             }
-            if c.is_some() {
+            if c.is_some() || m.cup_at(s) {
                 v.push((Act::Card, "Delete"));
             }
             v.push((Act::Back, "Back"));
