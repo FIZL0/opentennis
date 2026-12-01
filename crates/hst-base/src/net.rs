@@ -232,6 +232,11 @@ pub struct Seat {
     pub pick: Pick,
 }
 
+/// Serde's skip for a zero `u8`.
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
 /// The peer name of a seat the computer plays (the open seats when the host starts).
 pub const CPU: &str = "cpu";
 
@@ -311,6 +316,10 @@ pub struct Room {
     /// The host turned the shot markers (the red and yellow landing marks) off for everyone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_marks: bool,
+    /// F32b: the match slot that serves first (`--first-server`), drawn by the host at the start
+    /// (`Room::draw_first_server`) so every machine opens the match with the same server.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub first_server: u8,
     /// B322: the host's short code once it's online (empty until then, or with none), so a guest's lobby shows the
     /// same code and link as the host's and can pass the lobby on. Never the long ticket (B224).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -807,6 +816,13 @@ impl Room {
     /// seat open (otherwise the host's Start, the open seats going to the computer).
     fn all_set(&self) -> bool {
         self.open() == 0 && self.picking.is_empty() && self.all_ready() && self.seats.iter().flatten().any(|s| s.peer != "host" && s.human())
+    }
+
+    /// F32b: the match slot that serves first, Random by `dice` among the players on court when both sides have a
+    /// person (`first_serve::random`), else 1P (the original's). Online has no Offbeat rule to choose one.
+    pub fn draw_first_server(&self, dice: u64) -> u8 {
+        let human: Vec<bool> = self.seats.iter().map(|s| s.as_ref().is_some_and(Seat::human)).collect();
+        crate::first_serve::random(&human, self.doubles, dice).map_or(0, |p| crate::first_serve::slot_of(p, self.doubles))
     }
 
     /// The open seats to the computer: disc characters nobody picked, drawn at random by the match's `seed`.
@@ -2489,6 +2505,8 @@ impl Hosted {
             self.room.seed = (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos()) as u32) | 1;
             self.room.resume_seats();
             self.room.bots();
+            // F32b: the host's own dice for who serves first (the match's seed is the match's)
+            self.room.first_server = self.room.draw_first_server(std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8));
             if self.room.tour || self.room.team != 0 {
                 // F9: back from this match, each machine says so again before the next one
                 self.room.ready.clear();
@@ -4468,6 +4486,24 @@ mod tests {
         assert!(!serde_json::to_string(&Pick::disc(0, 0)).unwrap().contains("handicap"), "none: not on the wire");
     }
 
+    /// F32b: the host's first server: Random over the four by its dice with a person on each team (the computer
+    /// partner too), 1P's with a team all computer players; it rides the room to every guest.
+    #[test]
+    fn the_hosts_first_server_is_random_with_a_person_each_side() {
+        let mut r = room(true);
+        assert!(r.take("host", &[Pick::disc(3, 0)]));
+        r.bots();
+        assert!((0..64u64).all(|d| r.draw_first_server(d << 24) == 0), "the other team all computer: 1P serves");
+        r.seats[2].as_mut().unwrap().peer = "g".into();
+        let drawn: std::collections::BTreeSet<u8> = (0..64u64).map(|d| r.draw_first_server(d << 24)).collect();
+        assert_eq!(drawn, [0, 1, 2, 3].into());
+        r.first_server = 3;
+        let wire: Room = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(wire.first_server, 3);
+        r.first_server = 0;
+        assert!(!serde_json::to_string(&r).unwrap().contains("first_server"), "1P: not on the wire");
+    }
+
     /// Start's open seats go to random disc characters nobody holds, not always the first (Ashley).
     #[test]
     fn start_bots_are_random() {
@@ -5847,10 +5883,14 @@ mod tests {
             bcmd.send(Cmd::Prepared(true)).unwrap();
             next(&hev, |e| matches!(e, Event::Room(r) if r.ready.len() == 2)).await;
             hcmd.send(Cmd::Start).unwrap();
+            let mut first = Vec::new();
             for ev in [&hev, &aev, &bev] {
                 let Event::Start(r, _) = next(ev, |e| matches!(e, Event::Start(..))).await else { unreachable!() };
                 assert_eq!(r.court, 7);
+                first.push(r.first_server);
             }
+            // F32b: the guests open with the host's first server
+            assert!(first.iter().all(|&f| f == first[0]), "{first:?}");
         });
     }
 

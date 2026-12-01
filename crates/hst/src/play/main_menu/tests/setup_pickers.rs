@@ -179,3 +179,47 @@ fn sets_and_games_pickers() {
     tap(&mut m, 0.5);
     assert_eq!((m.sets, m.picking), (1, None));
 }
+
+/// F32b: who serves first. Random (the default) draws from the menu's dice among the players on court when both
+/// sides have a person, and varies by the dice; against a computer side 1P serves (no flag, the original's). Offbeat
+/// Rules' First serve (the box's last pill) picks a player on court in any match and reaches the match as
+/// `--first-server` by match slot; a switch to singles drops a 3P / 4P pick back to Random.
+#[test]
+fn first_server_random_and_the_rule_reach_the_match() {
+    let pad = Dev::Pad(Entity::from_raw_u32(9).unwrap());
+    let flag = |m: &Menu| {
+        let a = m.args(&[]);
+        a.iter().position(|f| f == "--first-server").map_or(0, |i| a[i + 1].parse::<u8>().unwrap())
+    };
+    let mut m = Menu { screen: Screen::Confirm, seats: [Some(Dev::Keys), None, None, None], ..default() };
+    for d in 0..32u64 {
+        m.serve_dice = d << 24;
+        assert_eq!((flag(&m), m.first_server()), (0, (0, false)), "against the computer: 1P serves");
+    }
+    m.seats[1] = Some(pad);
+    let drawn: std::collections::BTreeSet<_> = (0..32u64).map(|d| { m.serve_dice = d << 24; (flag(&m), m.first_server_words()) }).collect();
+    assert_eq!(drawn, [(0, "1P serves".into()), (1, "2P serves".into())].into(), "Random varies by the dice");
+    m.throw_serve_dice();
+    let was = m.serve_dice;
+    m.throw_serve_dice();
+    assert_ne!(m.serve_dice, was, "a fresh throw each time");
+    // the rules box: Select opens it, ↑ wraps to First serve (the last pill), ✕ steps Random → 1P → 2P → Random
+    m.seats[1] = None;
+    m.step(Dev::Keys, press(|p| &mut p.hand));
+    m.step(Dev::Keys, press(|p| &mut p.up));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!((m.first_serve, flag(&m), m.first_server()), (2, 1, (1, true)), "the rule overrides a computer side");
+    assert_eq!(m.rules_label(), Some("Rules (1 on)"));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!(m.first_serve, 0, "past the players on court: Random");
+    // doubles: 3P (the other team's first) is match slot 1
+    m.doubles = true;
+    m.first_serve = 3;
+    assert_eq!(flag(&m), 1);
+    m.first_serve = 2;
+    assert_eq!(flag(&m), 2, "1P's partner");
+    m.doubles = false;
+    m.first_serve = 3;
+    assert_eq!((m.first_serve_choice(), flag(&m)), (0, 0), "3P isn't on court in singles");
+}
