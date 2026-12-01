@@ -124,7 +124,10 @@ impl Menu {
     /// under the pointer it can swap with focused (ringed gold), else its own.
     fn carry_player(&mut self, p: usize, grab: [f32; 2], at: [f32; 2], out: &mut Vec<Effect>) {
         if self.lifts(CONFIRM_ROWS + p).is_none() || self.carry.is_some_and(|c| c != p) {
-            self.drag = None;
+            // a card this drag held goes back to its slot
+            if self.drag.take().is_some_and(|d| d.from == p) && self.carry == Some(p) {
+                (self.carry, self.sel) = (None, CONFIRM_ROWS + p);
+            }
             return;
         }
         if self.drag.is_none_or(|d| d.from != p) {
