@@ -1,0 +1,172 @@
+//! The character select's presses.
+use super::*;
+
+impl Menu {
+    /// The character select: a device's own card.
+    pub(super) fn chars_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        use Effect::*;
+        if self.contest_step(dev, k, out) {
+            return;
+        }
+        // who each seated device picks for before a join: one whose computer player the join takes moves on with
+        // the last pick readied (e.g. Random), as after its own ✕
+        let before: Vec<_> = self.seats.iter().flatten().map(|&d| (d, self.driven(d))).collect();
+        // B361: a third device on a local singles roster makes it doubles (and takes the first opponent's seat)
+        if k.ok && !self.seats.contains(&Some(dev)) && self.join_seat().is_none() && self.can_join() {
+            self.swap_mode(true);
+        }
+        // B238: a device not seated takes the first seat held open for one
+        if k.ok && !self.seats.contains(&Some(dev)) && let Some(p) = self.join_seat() {
+            self.seats[p] = Some(dev);
+            if p == 0 && self.local_roster() {
+                // concept: whoever takes 1P's open seat drives the menus from here
+                self.p1 = Some(dev);
+            }
+            self.unready(p);
+            self.recall(p);
+            for &(d, q) in &before {
+                if self.driven(d) != q {
+                    self.carry_pick(d, &before);
+                }
+            }
+            out.push(Sound(1));
+            return;
+        }
+        // concept: nobody seated (1P left, alone): any device's ○ leaves the screen; so does the keyboard's
+        // Esc when it has no seat (the pads seated may be unplugged)
+        if k.back && self.local_roster() && (self.humans() == 0 || dev == Dev::Keys && !self.seats.contains(&Some(dev))) {
+            self.seats = [None; 4];
+            self.sel = self.main_at(home::Row::Local);
+            self.screen = Screen::Main;
+            out.push(Sound(1));
+            return;
+        }
+        let Some(p) = self.driven(dev) else { return };
+        self.focus = p;
+        // B375: a seated pad's Start is the name picker's, not ✕
+        let k = Press { ok: k.ok && !k.name, ..k };
+        // B371: Start the name picker for the device's own seat; while open it takes the presses
+        // concept: ready too
+        let np = (0..self.players()).find(|&q| self.seats[q] == Some(dev)).unwrap_or(p);
+        if self.name_step(np, dev, k, out) {
+            return;
+        }
+        // B392: online, the host's 1P swaps the lobby's
+        if k.page && self.online_swap(dev, out) {
+            return;
+        }
+        // B522: a guest's moves its player to the other team
+        if k.page && self.online_team_step(dev, out) {
+            return;
+        }
+        // B375: 1P's device (only) swaps Singles ↔ Doubles with □ / Tab (or a tap on the mode pill)
+        if k.page && self.can_swap(dev) {
+            self.swap_mode(true);
+            out.push(Sound(0));
+            return;
+        }
+        // the other humans' □ / Tab: the other team (doubles)
+        if k.page && let Some((p, q)) = self.team_switch(dev) {
+            self.seats.swap(p, q);
+            self.players.swap(p, q);
+            self.scroll.swap(p, q);
+            out.push(Sound(0));
+            return;
+        }
+        let costumes = self.costumes(self.who(p));
+        let costume_to = |back: bool| self.next_free(p, self.who(p), (self.players[p].costume + if back { costumes - 1 } else { 1 }) % costumes, back);
+        let (next_c, prev_c) = (costume_to(false), costume_to(true));
+        if k.hand && !self.players[p].ready {
+            self.players[p].swap = !self.players[p].swap;
+            out.push(Sound(0));
+        }
+        // B369 / B375: △ a favorite (not Random's); B382: the moves and L2 / R2 on the grid
+        if k.card && !self.players[p].ready && !self.players[p].random {
+            self.toggle_favorite(p, out);
+        }
+        if !self.players[p].ready && self.grid_move(p, k) {
+            self.follow(p);
+            out.push(Sound(0));
+        } else if k.down && self.players[p].ready && !self.online() && self.lead() == Some(dev) {
+            // concept: 1P's ↓, once its pick is in, to the court and umpire strip
+            (self.screen, self.sel) = (Screen::Confirm, 1);
+            out.push(Sound(0));
+            return;
+        }
+        // F6: a computer player on Random: L1 / R1 pick its costume (its difficulty), or Costume ? again
+        if !self.players[p].ready && (k.prev || k.next) && self.com_on_random(p) {
+            self.step_random_costume(p, k.prev);
+            out.push(Sound(0));
+        } else if !self.players[p].ready && (k.prev || k.next) && costumes > 1 {
+            // a character with one costume (a mod's): L1 / R1 do nothing, silently, as its pill shows greyed
+            // M1n / B66: past a costume that failed to load or that someone else is ready on
+            if let Some(c) = if k.next { next_c } else { prev_c } {
+                self.players[p].costume = c;
+            }
+            out.push(Sound(0));
+        }
+        // B66: landing on a taken costume moves on to the next free one
+        self.skip_taken();
+        if k.ok && !self.players[p].ready {
+            if (self.players[p].random && !self.roll_random(p)) || self.blocked(p) {
+                out.push(Sound(1));
+            } else {
+                self.players[p].ready = true;
+                self.skip_taken();
+                out.push(Sound(2));
+                self.last = Some(self.cell(p));
+                self.last_tab = self.players[p].tab;
+                if self.online() && self.net.edit == Some(p) {
+                    self.online_bot_ready(p, out);
+                } else if self.online() && (0..self.players()).all(|q| self.seats[q].is_none() || self.players[q].ready) {
+                    self.online_ready(out);
+                } else {
+                    self.chars_done(out);
+                    self.carry_pick(dev, &before);
+                }
+            }
+        } else if k.back {
+            if self.players[p].ready && p == 0 && self.online() && !self.net.first {
+                // concept: 1P back on the lobby while another local player picks (its pick stays)
+                self.screen = Screen::Lobby;
+                out.push(Sound(1));
+            } else if self.players[p].ready {
+                self.unready(p);
+                out.push(Sound(1));
+            } else if self.online() && self.net.edit == Some(p) {
+                // B216: the host leaves its computer player as it was in the lobby
+                self.bot_to_lobby(p, out);
+                out.push(Sound(1));
+            } else if self.seats[p].is_none() {
+                // player 1 driving a computer player (one added or an open seat's COM card): back to the last
+                // one readied, never a pick for the computer (B355); B572: a computer's, else the driver's
+                // own (not another human's, who may still be picking)
+                let own = self.seats.iter().position(|&s| s == Some(dev));
+                if let Some(q) = (0..self.players()).rev().find(|&q| self.bot(q) && self.players[q].ready).or(own) {
+                    self.unready(q);
+                }
+                out.push(Sound(1));
+            } else if self.seats[p] == Some(dev) && self.drop_seat(p) {
+                // B238: a joined device's ○ takes it off its seat
+                out.push(Sound(LEAVE_SOUND));
+            } else if p == 0 && self.online() && self.net.first {
+                if !self.ask_leave(out) {
+                    self.chars_back(out);
+                }
+            } else if p == 0 && self.online() {
+                // concept: online, 1P off its seat (held open for a pad's ✕) and back on the lobby it still
+                // works; ○ there leaves
+                self.seats[0] = Some(Dev::Open);
+                self.screen = Screen::Lobby;
+                out.push(Sound(LEAVE_SOUND));
+            } else if p == 0 {
+                // B331: the local roster is the first screen past the main menu
+                self.seats[1..].fill(None);
+                self.sel = self.main_at(home::Row::Local);
+                self.screen = Screen::Main;
+                out.push(Sound(1));
+            }
+        }
+    }
+
+}

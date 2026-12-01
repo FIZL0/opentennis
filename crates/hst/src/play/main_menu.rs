@@ -106,6 +106,11 @@ mod tour_screen;
 /// F7: Gauntlet mode (`gauntlet.rs`): the rank ladder, its pages and the best run.
 mod gauntlet;
 mod menu_impl;
+mod menu_main_step;
+mod menu_assign_step;
+mod menu_chars_step;
+mod menu_confirm_step;
+mod menu_match;
 mod render;
 mod setup;
 mod step_sys;
