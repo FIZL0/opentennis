@@ -13,7 +13,11 @@ What landed:
 
 ## Not verified / not 1:1
 - Not 1:1 with the original: the original game has no daily challenge or online play. It's a new front-end mode, ours to design (PLAN.md: menus don't have to match).
-- The Daily challenge is solo, singles only. It is not offered in Team up lobbies. The task said it "lives in the online menu next to team-up", and I read that as placement only.
+- The Daily challenge is solo, singles only. It is not offered in Team up lobbies. The task said it "lives in the online menu next to team-up", and I read that as placement only. The team-up version is filed as F43.
 - Not tested on two physical machines. "Two machines get the same day" is shown by the deterministic generation test (a pure function of the date string) plus the live relay round trip; the day is the UTC date, so players in different time zones roll over together at 00:00 UTC.
 - Leaderboard limits (no server): anyone can write the day's records (the keys come from public seeds), so entries can be faked or wiped. Two players posting to the same slot at the same moment means the later write wins and the other entry is lost. A slot holds roughly 9–12 entries, so the board shows at most ~80 a day. On a very quiet day the records can fade from the DHT if nobody reads for hours. Our pkarr relay usually keeps them anyway.
 - A full run against the real CPUs was not played through here. The tier flow (win, loss, quit, restart) is covered by tests driving the menu, not by a played match.
+
+## Review
+- Fixed: a run that was over (or under way when the game closed) but not on the board when the date rolled over was dropped; it is now posted to its own day's board when the page next opens (test in `daily_challenge_run`).
+- Filed F43: the Daily challenge in Team up lobbies (the brief's note about sending overrides to guests).

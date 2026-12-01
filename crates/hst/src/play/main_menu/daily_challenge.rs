@@ -157,13 +157,18 @@ pub struct Daily {
 
 impl Daily {
     /// Today's run (a new one when the saved run is another day's): the saved one brought up to date.
-    fn today(&mut self, today: &str) {
+    /// Returns an earlier day's run not yet on its board (ended, or under way when the game closed: lost), with its
+    /// day, for the caller to post there.
+    fn today(&mut self, today: &str) -> Option<(String, Run)> {
         let s = &mut self.saved;
         if s.id.is_empty() {
             s.id = format!("{:016x}", super::dice());
         }
+        let mut left = None;
         if s.day != today {
-            (s.day, s.run) = (today.to_string(), None);
+            let old = std::mem::replace(&mut s.day, today.to_string());
+            let posted = self.board.lock().unwrap().posted.as_deref() == Some(old.as_str());
+            left = s.run.take().filter(|r| (r.over || r.playing) && !r.posted && !posted).map(|r| (old, Run { playing: false, over: true, ..r }));
         }
         if let Some(r) = s.run.as_mut().filter(|r| r.playing) {
             // a match under way when the game last closed: lost
@@ -177,13 +182,17 @@ impl Daily {
         if let Some(r) = &s.run {
             self.you = r.you;
         }
+        left
     }
 
     /// The run's entry on the board.
     fn entry(&self, name: &str) -> Option<Entry> {
-        let r = self.saved.run.as_ref()?;
+        self.saved.run.as_ref().map(|r| self.entry_of(r, name))
+    }
+
+    fn entry_of(&self, r: &Run, name: &str) -> Entry {
         let rating = (!r.ratings.is_empty()).then(|| (r.ratings.iter().map(|&x| x as u32).sum::<u32>() / r.ratings.len() as u32) as u16);
-        Some(Entry { name: name.chars().take(16).collect(), id: self.saved.id.clone(), character: r.you as u8, tiers: r.cleared, games: r.games, rating })
+        Entry { name: name.chars().take(16).collect(), id: self.saved.id.clone(), character: r.you as u8, tiers: r.cleared, games: r.games, rating }
     }
 }
 
@@ -229,12 +238,28 @@ impl Menu {
         self.net.cfg.as_ref().map_or_else(|| "Player".into(), |c| c.name.clone())
     }
 
+    /// Today's run brought up; an earlier day's run left off its board (offline, or the game closed) put on that
+    /// day's board.
+    fn daily_today(&mut self) {
+        let name = self.daily_name();
+        let d = &mut self.net.daily;
+        if let Some((day, run)) = d.today(&board::today())
+            && !cfg!(test)
+        {
+            let e = d.entry_of(&run, &name);
+            board::spawn(async move {
+                if let Err(e) = board::post(&day, e).await {
+                    warn!("daily board {day}: {e}");
+                }
+            });
+        }
+    }
+
     /// The Online menu's Daily challenge bar: its page, today's run and board.
     pub(super) fn daily_open(&mut self, out: &mut Vec<Effect>) {
-        let today = board::today();
+        self.net.daily.saved = load();
+        self.daily_today();
         let d = &mut self.net.daily;
-        d.saved = load();
-        d.today(&today);
         save(&d.saved);
         (d.open, self.sel) = (true, if d.saved.run.is_some() { PLAY_ROW } else { 0 });
         out.push(Effect::Sound(2));
@@ -275,9 +300,8 @@ impl Menu {
 
     /// The run's next tier launched (the run started on the first).
     fn daily_play(&mut self, out: &mut Vec<Effect>) {
-        let today = board::today();
+        self.daily_today();
         let d = &mut self.net.daily;
-        d.today(&today);
         let you = d.you;
         let run = d.saved.run.get_or_insert_with(|| Run { you, ..Run::default() });
         if run.over || run.cleared as usize >= TIERS {
@@ -346,7 +370,7 @@ impl Menu {
 /// `HST_MENU=online-daily`: the page with today's run two tiers in and a sample board (nothing read or written).
 pub(super) fn sample(m: &mut Menu) {
     let d = &mut m.net.daily;
-    d.today(&board::today());
+    let _ = d.today(&board::today());
     d.saved.run = Some(Run { you: 6, cleared: 2, games: [6, 3], ratings: vec![84, 71], ..Run::default() });
     d.you = 6;
     let names = ["ACE-42", "Sunny Day", "MAYA", "netrusher", "Lobster", "K.O.", "deuce_bigalow", "Pip"];
@@ -576,7 +600,7 @@ mod tests {
     #[test]
     fn daily_challenge_run() {
         let mut m = Menu::default();
-        m.net.daily.today("20261201");
+        let _ = m.net.daily.today("20261201");
         m.net.daily.saved.run = Some(Run { you: 3, playing: true, ..Run::default() });
         m.net.daily.playing = true;
         m.daily_record(Some((true, [3, 1], Some(90))));
@@ -590,12 +614,15 @@ mod tests {
         assert!(m.net.daily.saved.run.as_ref().unwrap().over);
 
         let mut d = Daily::default();
-        d.today("20261201");
+        let _ = d.today("20261201");
         d.saved.run = Some(Run { you: 1, playing: true, ..Run::default() });
-        d.today("20261201");
+        assert_eq!(d.today("20261201"), None);
         assert!(d.saved.run.as_ref().unwrap().over, "a match under way at a restart is lost");
         let id = d.saved.id.clone();
-        d.today("20261202");
+        let left = d.today("20261202");
         assert_eq!((d.saved.run.clone(), d.saved.id.clone()), (None, id), "a new day, the same player");
+        assert_eq!(left.map(|(day, r)| (day, r.over, r.you)), Some(("20261201".into(), true, 1)), "yesterday's run left off its board goes on it");
+        d.saved.run = Some(Run { you: 1, over: true, posted: true, ..Run::default() });
+        assert_eq!(d.today("20261203"), None, "a posted run isn't posted again");
     }
 }
