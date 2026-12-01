@@ -391,6 +391,7 @@ fn draw_bracket(d: &mut Draw, m: &Menu, c: &Cup, area: [f32; 4], next: Option<(u
                             continue;
                         }
                         let look = match sc {
+                            Some(sc) if sc.bye => Look::Plain,
                             Some(sc) if sc.winner == s => Look::Won,
                             Some(_) => Look::Lost,
                             None if next == Some((r, i)) => Look::Now,
@@ -424,7 +425,7 @@ fn vs_bar(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], 
     let meta = next.map(|(at, _)| {
         let court = c.court(at).map_or("Random court".to_string(), |k| m.court_short(text, k));
         let sets = if r.sets == 1 { "1 set".to_string() } else { format!("best of {} sets", r.sets) };
-        format!("{} · {sets} · {court}", c.match_name(at))
+        format!("{} · {sets} of {} games · {court}", c.match_name(at), r.games)
     });
     let roomy = bw >= 480.0;
     let hint = match next {
@@ -462,7 +463,7 @@ fn vs_bar(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], 
     let pill = |d: &mut Draw, words: &str, live: bool| {
         rounded(d, play, play[3] / 2.0, if live { LIT } else { [60.0; 3] }, 128.0);
         d.label(words, play[0] + pw / 2.0, play[1] + (play[3] - 15.0) / 2.0, 15.0, pw - 12.0, INK);
-        if live {
+        if live && !m.tour.table {
             d.hit(play, pointer::Act::Row(0, pointer::OK));
         }
     };

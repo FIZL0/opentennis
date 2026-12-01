@@ -450,10 +450,14 @@ impl Menu {
     }
 
     /// F38: Tab on the bracket shows the standings table over it, and again (or Back) puts it away. `true`: the press
-    /// was the table's (online too, before Back can end the cup).
+    /// was the table's, or came while it was up (online too, before Back can end the cup).
     fn tour_table_step(&mut self, k: Press, out: &mut Vec<Effect>) -> bool {
-        if self.tour.page != Page::Standings || !(k.page || k.back && self.tour.table) {
+        if self.tour.page != Page::Standings {
             return false;
+        }
+        if !(k.page || k.back && self.tour.table) {
+            // with the table up, the bracket's own buttons wait (no Play from under it)
+            return self.tour.table;
         }
         self.tour.table = !self.tour.table;
         out.push(Effect::Sound(if self.tour.table { 0 } else { 1 }));
@@ -1118,6 +1122,8 @@ mod tests {
         m.step(Dev::Keys, press(|p| p.page = true));
         assert!(!m.tour.table);
         m.step(Dev::Keys, press(|p| p.page = true));
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!((m.tour.pick, m.tour.table), (None, true), "no Play from under the table");
         m.step(Dev::Keys, press(|p| p.back = true));
         assert_eq!((m.screen, m.tour.page, m.tour.table), (Screen::Tournament, Page::Standings, false));
         m.step(Dev::Keys, press(|p| p.back = true));
