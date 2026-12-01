@@ -69,3 +69,31 @@ fn legend_start_done() {
     assert!(osk::legend(osk::DONE, Some("Save")).contains(&(L::Go, "Done")));
     assert!(!osk::legend(osk::DONE, None).iter().any(|a| a.0 == L::Go));
 }
+
+/// Join by Code: Start from a letter joins the typed code, as Join (the Done key) does; a short code isn't joined.
+#[test]
+fn start_joins_the_code() {
+    for (sel, k) in [(osk::START, start()), (osk::DONE, pointer::OK)] {
+        let mut m = Menu { screen: Screen::Code, ..Menu::default() };
+        m.net.entry = "AB23".into();
+        m.sel = sel;
+        m.step(Dev::Keys, k);
+        assert_eq!((m.net.paste.as_str(), m.net.go), ("AB23", Some(online::Go::Code)), "{sel}");
+    }
+    let mut m = Menu { screen: Screen::Code, ..Menu::default() };
+    m.net.entry = "AB".into();
+    m.step(Dev::Keys, start());
+    assert_eq!((m.screen, m.net.go), (Screen::Code, None));
+}
+
+/// A click or tap on the Done key (its hit, as `osk::draw` lays it) takes the typed name and closes the keyboard;
+/// hovering it only puts the cursor there.
+#[test]
+fn click_on_done() {
+    let mut m = naming();
+    m.point(Dev::Keys, pointer::Act::Row(osk::DONE, pointer::OK), false);
+    assert_eq!((m.screen, m.sel), (Screen::Code, osk::DONE), "hover");
+    m.point(Dev::Keys, pointer::Act::Row(osk::DONE, pointer::OK), true);
+    assert_eq!(m.screen, Screen::Online, "click");
+    assert_eq!(m.net.cfg.as_ref().unwrap().name, "ANN");
+}

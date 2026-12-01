@@ -22,12 +22,20 @@ keyboard's last wide key, and the legend says so.
   - Start from a letter, and ✕ on Done, both save the online name and close the keyboard.
   - A blank name refuses.
   - Tournament Start and Done both enter the name and open the next one.
+  - Join by Code: Start and Join both join a valid code; a short code isn't joined.
+  - A mouse click / tap on the Done key takes the name (hover only moves the cursor).
   - The legend shows Start Done.
+- `mods_screen/osk_done.rs`: the Mods search's keys close with the text kept on Start and on the Done key.
 
 ## Check
 - `tools/check.sh -p hst main_menu`: 403 passed.
 
-## Not done
+## Notes
+- On a letter key with a blank name the legend still shows Start Done: Start there moves the cursor onto Done (and
+  refuses), which the legend-vs-handled test counts as handled. Only on the Done key itself is the hint hidden.
+- Keyboard N not finishing depends on the typing systems running `.before(step)` (they do, all three).
+
+## Not verified / not 1:1
 - No live run on screen. The menus are ours, not the original's, so there is nothing to compare against.
 - The chat typing box is not on the on-screen keyboard grid (`crate::chat` has its own typed box), so it is unchanged.
 - The character select's name picker (`names.rs`) is a separate grid, and Start already finished the name there.

@@ -34,6 +34,8 @@ pub(super) mod grid;
 mod live;
 mod packs;
 mod transfers;
+#[cfg(test)]
+mod osk_done;
 
 pub(super) use transfers::{button as reload_shown, layout as transfers_layout, play_ask, sample as transfers_sample};
 
