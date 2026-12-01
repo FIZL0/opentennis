@@ -257,7 +257,8 @@ impl Menu {
             }
             Row::Tournament => self.tour_open(out),
             Row::Daily => {
-                self.online_prep(dev, out);
+                // the day's board is fetched online; the seats and Rematch stay as they are
+                out.push(Effect::Online(super::online::Fx::Load));
                 self.club.came = Some(Row::Daily);
                 self.daily_open(out);
                 self.screen = Screen::Online;

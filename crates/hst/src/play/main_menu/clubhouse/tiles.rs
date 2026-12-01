@@ -43,7 +43,7 @@ pub(super) fn tagline(m: &Menu, text: &Text, r: Row) -> String {
         Row::Local => match party {
             Solo => "Singles or doubles against the computer",
             Friends => "Singles or doubles with 2 to 4 pads",
-            Online => "Quick match, or host a lobby",
+            Online => "A quick match against someone online",
         }
         .into(),
         Row::Tournament => match party {
