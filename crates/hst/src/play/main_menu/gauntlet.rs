@@ -79,6 +79,9 @@ pub(super) struct Run {
     /// Games in the one set each match plays.
     pub games: i32,
     pub beaten: Vec<Beat>,
+    /// B794: you play with the other hand (Select on the roster), kept all run.
+    #[serde(default)]
+    pub swap: bool,
 }
 
 impl Run {
@@ -87,7 +90,7 @@ impl Run {
         let mut d = Dice::new(seed);
         let you = you.unwrap_or_else(|| d.below(CHARS));
         let rank = l.get(start).map_or(0, |r| r.rank);
-        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (0, 0), games, beaten: Vec::new() };
+        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (0, 0), games, beaten: Vec::new(), swap: false };
         r.draw_foe(l);
         r
     }
@@ -215,6 +218,9 @@ pub(super) struct Gauntlet {
     /// The Setup page's picks: the starting rung, your character (`None`: Random), the games' index in [`GAMES`].
     pub start: usize,
     pub you: Option<usize>,
+    /// B794: your costume on that character and your hand swap, picked on the roster.
+    pub costume: usize,
+    pub swap: bool,
     pub games: usize,
     pub run: Option<Run>,
     pub best: Option<Best>,
@@ -225,7 +231,7 @@ pub(super) struct Gauntlet {
 
 impl Default for Gauntlet {
     fn default() -> Self {
-        Gauntlet { page: Page::Setup, start: 0, you: None, games: 1, run: None, best: None, over: None, playing: false }
+        Gauntlet { page: Page::Setup, start: 0, you: None, costume: 0, swap: false, games: 1, run: None, best: None, over: None, playing: false }
     }
 }
 
@@ -320,7 +326,13 @@ impl Menu {
     /// A new run from the Setup page's picks: its Ladder up.
     fn gauntlet_begin(&mut self, out: &mut Vec<Effect>) {
         let g = &mut self.gauntlet;
-        g.run = Some(Run::new(&rungs(), g.start, g.you, GAMES[g.games.min(GAMES.len() - 1)], dice()));
+        let mut run = Run::new(&rungs(), g.start, g.you, GAMES[g.games.min(GAMES.len() - 1)], dice());
+        // B794: your costume (a drawn character starts on its first) and hand
+        if g.you.is_some() {
+            run.you.1 = g.costume;
+        }
+        run.swap = g.swap;
+        g.run = Some(run);
         (g.over, g.page) = (None, Page::Ladder);
         self.go(Screen::Gauntlet, out);
         out.push(Effect::GauntletSave);
@@ -331,7 +343,7 @@ impl Menu {
         let g = &mut self.gauntlet;
         let Some(run) = g.run.take() else { return };
         // Try again and New start rank begin from this run's picks (a resumed run's too)
-        (g.start, g.you) = (rung_of(&rungs(), run.start), Some(run.you.0));
+        (g.start, g.you, g.costume, g.swap) = (rung_of(&rungs(), run.start), Some(run.you.0), run.you.1, run.swap);
         g.games = GAMES.iter().position(|&n| n == run.games).unwrap_or(g.games);
         let b = Best::of(&run, lost.is_some());
         let new_best = b.beats(g.best.as_ref());
@@ -353,6 +365,7 @@ impl Menu {
             let cursor = GRID.iter().position(|g| g.0 == ch).unwrap_or(0);
             self.players[p] = Player { cursor, costume, ready: true, ..default() };
         }
+        self.players[0].swap = r.swap;
         self.seats = [Some(self.p1.unwrap_or(Dev::Keys)), None, None, None];
         (self.court, self.sets, self.games) = (COURTS, 0, r.games);
         self.roll = dice();

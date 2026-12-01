@@ -109,6 +109,10 @@ pub(super) struct Challenge {
     /// Your character pick and, in doubles, your partner's.
     pub you: Pick,
     pub partner: Pick,
+    /// B794: each pick's hand swap (Select on the roster: you, the partner), and whether a partner was ever picked
+    /// (else the partner's card starts on the Random card).
+    pub swaps: [bool; 2],
+    pub partner_picked: bool,
     /// The match out on court and what its start recorded.
     pub setup: Option<Setup>,
     pub playing: bool,
@@ -375,7 +379,13 @@ impl Menu {
         let s = p.setup(&t, id, |n| d.below(n));
         let (you, partner) = (clear_of(c.you, &s, &c.costumes(c.you.0)), clear_of(c.partner, &s, &c.costumes(c.partner.0)));
         (c.setup, c.playing, c.done) = (Some(s.clone()), true, None);
+        let swaps = c.swaps;
         self.challenge_launch(&s, you, partner, out);
+        // B794: the hands picked on the roster (the partner's in doubles)
+        self.players[0].swap = swaps[0];
+        if s.doubles {
+            self.players[1].swap = swaps[1];
+        }
         out.push(Effect::ChallengeSave);
     }
 
