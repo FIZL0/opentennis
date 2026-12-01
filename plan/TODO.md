@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **D2** Concept pages from our own renderer: in plan/GUIDE.md (Concept branches section, plus a short note on concept pages) say that every concept (kind K, or shown inline) builds each option as a rough version on concept/<slug> and takes real screenshots with hst --shot and HST_MENU=<screen>: before and after per option, at 4:3 and a wide window size, dark-mode page, no hand-drawn HTML mock-ups of game screens. Check: agent-runner plan "Concept branches" shows the rule. | files: plan/GUIDE.md
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
