@@ -1,0 +1,180 @@
+//! The Clubhouse's tiles: their names, taglines, colours and drawing, and the chosen one for the zoom.
+
+use super::*;
+
+pub(super) fn name(r: Row) -> &'static str {
+    match r {
+        Row::Continue => "Continue",
+        Row::Rematch => "Rematch",
+        Row::Local => "Play",
+        Row::Gauntlet => "Gauntlet",
+        Row::Challenge => "Challenge",
+        Row::Online => "Online",
+        Row::Mods => "Mods",
+        Row::Settings => "Settings",
+        Row::Extras => "Extras",
+        Row::ModUpdates => "Update mods",
+        Row::Update => "Update",
+        Row::Quit if cfg!(target_arch = "wasm32") => "Back to launcher",
+        Row::Quit => "Quit",
+    }
+}
+
+/// B805: the Continue tile's line: how many matches are saved, never which.
+pub(in crate::play::main_menu) fn continue_tagline(n: usize) -> String {
+    match n {
+        0 | 1 => "Pick up where you left off".into(),
+        n => format!("{n} saved games to pick up"),
+    }
+}
+
+/// A tile's line under its name: the saved match, the rematch, the update counts where the row has them.
+pub(super) fn tagline(m: &Menu, text: &Text, r: Row) -> String {
+    match r {
+        // B805: generic, it never names the saved match
+        Row::Continue => continue_tagline(m.continue_len()),
+        Row::Rematch => m.rematch_lines(text).0,
+        Row::Local => "Singles, doubles or a cup with friends".into(),
+        Row::Gauntlet => "One loss ends the run. How high can you climb?".into(),
+        Row::Challenge => "Beat the classes, unlock players and courts".into(),
+        Row::Online => "Find a match over the internet".into(),
+        Row::Mods if super::super::mods_screen::reload_due(m) => {
+            "New mods are in: reload to play them".into()
+        }
+        Row::Mods => "New players, courts and looks".into(),
+        Row::Settings => "Display, sound, controls".into(),
+        Row::Extras => "Support my work on Ko-fi".into(),
+        Row::ModUpdates => match super::super::mods_screen::updating(m) {
+            (n, going) if going == n => {
+                format!("Updating {n} mod{}...", if n == 1 { "" } else { "s" })
+            }
+            (1, _) => "1 mod has an update".into(),
+            (n, _) => format!("{n} mods have updates"),
+        },
+        Row::Update => "A new version is out".into(),
+        Row::Quit => String::new(),
+    }
+}
+
+pub(super) fn hue(r: Row) -> [f32; 3] {
+    match r {
+        Row::Continue | Row::Rematch => [70.0, 100.0, 125.0],
+        Row::Local => [125.0, 70.0, 45.0],
+        Row::Gauntlet => [110.0, 45.0, 60.0],
+        Row::Challenge => [60.0, 100.0, 50.0],
+        Row::Online => [50.0, 80.0, 120.0],
+        Row::Mods => [100.0, 60.0, 115.0],
+        Row::Settings => [80.0, 80.0, 90.0],
+        _ => [110.0, 95.0, 40.0],
+    }
+}
+
+/// F47: the chosen tile as the zoom out of it (and back into it) needs it: its box as drawn chosen, its colour and
+/// where its name sits; `None` off the Clubhouse's home or with Quit chosen.
+pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::slide::Tile> {
+    if !on() || m.screen != Screen::Main || m.saved.open {
+        return None;
+    }
+    let rows = m.main_rows();
+    let sel = m.sel.min(rows.len().checked_sub(1)?);
+    let shown = shown(&rows);
+    let k = shown.iter().position(|&(i, _)| i == sel)?;
+    let lay = lay(m.grid.view, shown.len());
+    let [x0, y0, w0, h0] = *lay.tiles.get(k)?;
+    // grown as the chosen one is (`tiles`)
+    let grow = 8.0;
+    Some(super::super::slide::Tile {
+        rect: [x0 - grow / 2.0, y0 - grow / 2.0, w0 + grow, h0 + grow],
+        hue: hue(shown[k].1),
+        name: [x0 + 12.0, y0 + 6.0],
+        size: 22.0f32.min(h0 - 12.0),
+        origin: [m.grid.view[0], m.grid.view[1]],
+    })
+}
+
+/// The faces the main screen draws (`home::faces` loads them): only the player card's (F25: no mascots).
+pub(in crate::play::main_menu) fn faces(m: &Menu) -> Vec<Who> {
+    if !on() {
+        return Vec::new();
+    }
+    vec![m.card_who().0]
+}
+
+/// The tiles shown (Quit has its own pill): each with its place in `main_rows`.
+pub(super) fn shown(rows: &[Row]) -> Vec<(usize, Row)> {
+    rows.iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, r)| *r != Row::Quit)
+        .collect()
+}
+
+/// The tiles: the chosen one grows a little inside a gold rim of its own rounded shape; a press squashes it. The words
+/// stay put on the tile's resting box whatever it does (F25).
+pub(super) fn tiles(
+    d: &mut Draw,
+    m: &Menu,
+    text: &Text,
+    rows: &[Row],
+    sel: usize,
+    lay: &Lay,
+    t: f32,
+) {
+    let shown = shown(rows);
+    let rects = lay.tiles.as_slice();
+    let press = m.club.press.map(|(_, row, s)| (row, (s / PRESS).min(1.0)));
+    const R: f32 = 14.0;
+    for (&(i, row), &[x0, y0, w0, h0]) in shown.iter().zip(rects) {
+        let on = i == sel;
+        let grow = if on { 8.0 } else { 0.0 };
+        // a press squashes the tile (wider, lower) and lets it spring back
+        let squash = press
+            .filter(|p| p.0 == i)
+            .map_or(0.0, |(_, f)| (f * std::f32::consts::PI).sin());
+        let (sw, sh) = (grow + 10.0 * squash, grow - 12.0 * squash);
+        let [x, y, w, h] = [x0 - sw / 2.0, y0 - sh / 2.0, w0 + sw, h0 + sh];
+        let drawn = d.mark();
+        if on {
+            // the rim: the tile's own corner, grown by the rim's width, so it follows the shape all round
+            let pad = 5.0;
+            d.box3(
+                [x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad],
+                R + pad,
+                [None, None, Some(GOLD)],
+                70.0 + 30.0 * (t * 3.0).sin().abs(),
+            );
+        }
+        d.box3(
+            [x, y, w, h],
+            R,
+            [
+                Some(INK),
+                Some(if on { GOLD } else { WHITE }),
+                Some(hue(row)),
+            ],
+            128.0,
+        );
+        // B806: the chosen tile and its rim breathe about the tile's centre (the words stay put, F25)
+        if on {
+            d.scale_since(drawn, [x + w / 2.0, y + h / 2.0], breath(t));
+            super::super::home::breathing(drawn.0..d.out.len());
+        }
+        // the words on the resting box: same size and place hovered, pressed or not
+        let size = 22.0f32.min(h0 - 12.0);
+        d.outlined(|d| d.text(name(row), x0 + 12.0, y0 + 6.0, size, WHITE));
+        let lines = ((h0 - 12.0 - size) / 12.8).floor().clamp(0.0, 2.0) as usize;
+        if lines > 0 {
+            para(
+                d,
+                &tagline(m, text, row),
+                x0 + 12.0,
+                y0 + h0 - 4.0 - 12.8 * lines as f32,
+                w0 - 24.0,
+                9.5,
+                lines,
+                [122.0; 3],
+            );
+        }
+        d.hit([x, y, w, h], pointer::Act::Row(i, pointer::OK));
+    }
+}
