@@ -3821,6 +3821,10 @@ fn step(
             dirs[i] = repeat.entry((id, i)).or_default().step(h, dt);
         }
         [k.up, k.down, k.left, k.right] = dirs;
+        // B795: online, a controller drives only the window in front (`pad_heard`)
+        if !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
+            k = Press::default();
+        }
         // B752: the on-screen pad is the screen's own: it takes what a tap took
         if k != Press::default() {
             menu.touch_pad_takes_taps(dev);
@@ -4273,7 +4277,24 @@ fn bgm(menu: Res<Menu>, tracks: Option<Res<MenuBgm>>, sound: Option<Res<Sound>>,
     }
 }
 
+/// B795: whether the primary window has the focus (`track_focus`; none yet counts as focused).
+static WINDOW_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// A browser hands its tab the pads only while the tab shows, and its canvas may lack focus until clicked: native only.
+fn track_focus(windows: Query<&Window, With<bevy::window::PrimaryWindow>>) {
+    let focused = cfg!(target_arch = "wasm32") || windows.single().map_or(true, |w| w.focused);
+    WINDOW_FOCUSED.store(focused, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// B795: whether the menus take a press (`pad`: a controller's, not the keyboard's): online, not a controller's while
+/// the window is behind another. Controllers are read in the background, so two windows on one machine both took
+/// one pad's presses: a guest's □ (Swap team) was the host's mode switch too and made a Singles lobby doubles.
+fn pad_heard(pad: bool, online: bool, focused: bool) -> bool {
+    !(pad && online && !focused)
+}
+
 pub fn plugin(app: &mut App) {
+    app.add_systems(Update, track_focus.before(step));
     // P137: the menus draw only while something moves
     app.add_systems(Update, (|| hst_base::calm::want(), home::breath_marks.after(draw)));
     app.add_plugins((controls::plugin, super::widescreen::plugin))
@@ -4324,6 +4345,16 @@ mod tests {
 
     /// B553: back from an online match (`online.rs` `launch`'s way back keeps the menu on its lobby): the menu starts
     /// on that lobby with its seats, picks and connection state, not on the home screen or the sample lobby.
+    /// B795: online, a controller's presses reach only the focused window (two windows on one machine shared one
+    /// pad, so a guest's □ also switched the host's Singles lobby to doubles); the keyboard, and offline menus, as before.
+    #[test]
+    fn online_singles_pad_only_drives_the_focused_window() {
+        assert!(!pad_heard(true, true, false), "a pad drove an online window behind another");
+        assert!(pad_heard(true, true, true));
+        assert!(pad_heard(false, true, false), "the keyboard only reaches the focused window anyway");
+        assert!(pad_heard(true, false, false), "offline menus keep taking a pad in the background");
+    }
+
     #[test]
     fn an_online_match_comes_back_to_its_lobby() {
         use crate::net::{Pick, Room, Seat};

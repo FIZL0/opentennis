@@ -318,7 +318,8 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
         true => frame::page_glyph(m, if lobby { m.lobby_team() } else { (0..4).find(|&p| m.seats[p].is_some_and(|dev| m.online_team(dev).is_some())) }),
         false => frame::page_glyph(m, (0..4).find(|&p| m.seats[p].is_some())).filter(|_| m.can_cycle()),
     };
-    frame::bar(d, g, "", r.doubles, guest, glyph, guest || !lobby, on(Item::Mode));
+    // B795: a singles lobby has no team to swap to: its guests see Singles there, as the host does
+    frame::bar(d, g, "", r.doubles, guest && r.doubles, glyph, guest || !lobby, on(Item::Mode));
     if m.cup_lobby() && !(guest && m.lobby_team().is_some()) {
         tour_pill(d, g, glyph, on(Item::Mode));
     }
