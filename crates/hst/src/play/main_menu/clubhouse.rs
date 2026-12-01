@@ -424,7 +424,7 @@ fn tiles(d: &mut Draw, m: &Menu, text: &Text, rows: &[Row], sel: usize, lay: &La
     // the ball: arcs over from the last chosen tile, then hops along this one's top, its shadow squashing under it
     let ball_at = |[x, y, w, _]: [f32; 4], t: f32| {
         let ph = (t * 1.6).fract();
-        let along = if (t * 0.8) as u32 % 2 == 0 { ph } else { 1.0 - ph };
+        let along = if ((t * 0.8) as u32).is_multiple_of(2) { ph } else { 1.0 - ph };
         [x + 10.0 + (w - fs - 40.0).max(0.0) * along, y - 14.0 - (ph * std::f32::consts::PI).sin() * 26.0, y - 14.0]
     };
     let seen = m.club.seen.swap(sel as u32 + 1, Relaxed);
