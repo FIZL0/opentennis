@@ -4,7 +4,7 @@
 //! file the site's Donate section reads) and opens the Ko-fi page. Laid out in home's columns, so it scales uniformly
 //! at any aspect ratio.
 
-use super::home::{self, FACT_H, LIST_W, MUTED, OFF, ON, PAPER, PIC_H, PILL_H, PITCH, fit_text, para};
+use super::home::{self, FACT_H, MUTED, ON, PAPER, PIC_H, fit_text, para};
 use super::{Draw, Effect, GOLD, INK, Menu, Press, Screen, Tex, WHITE, pointer};
 
 /// The donate link (user 2026-10-15, plan/HUMAN.md; also `.github/FUNDING.yml` and the site's Donate section).
@@ -78,31 +78,15 @@ impl Menu {
 }
 
 /// The Extras screen.
-pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
+pub(super) fn layout(d: &mut Draw, m: &Menu, _hand_x: f32) {
     d.frame(10, super::WALL);
     let (x, px, pw, _) = home::columns(m.grid.extra);
     let (top, foot) = home::span(&m.grid);
-    let sel = m.sel.min(ROWS.len() - 1);
-    let mut hand = [0.0; 2];
-    for (i, name) in ROWS.iter().enumerate() {
-        let on = i == sel;
-        let rect = [x, top + PITCH * i as f32, LIST_W, PILL_H];
-        d.pill_at(rect, [INK, WHITE, if on { ON } else { OFF }], 128.0);
-        fit_text(d, name, x + 20.0, rect[1] + 7.0, 24.0, LIST_W - 56.0, if on { INK } else { [100.0; 3] });
-        if on {
-            d.text(">", x + LIST_W - 28.0, rect[1] + 7.0, 24.0, INK);
-            hand = [rect[0] - 60.0, rect[1] + rect[3] / 2.0 - 16.0];
-        }
-        d.hit(rect, pointer::Act::Row(i, pointer::OK));
-    }
-    d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [hand[0] + hand_x, hand[1], 64.0, 32.0], WHITE, 128.0);
-    if pw > 0.0 {
-        donate(d, [px, top, pw, foot - top]);
-    } else {
-        // B695: no room beside the row (a narrow view at a big Menu Size): the panel under it
-        let (y, w) = (top + PITCH * ROWS.len() as f32 + 6.0, (640.0 + 2.0 * m.grid.extra - 32.0).min(home::PANEL_MIN * 1.6));
-        donate(d, [320.0 - w / 2.0, y, w, foot - y]);
-    }
+    // concept r3 (user): the whole panel is the one Support button (no hand: nothing else to pick); across both columns
+    let w = if pw > 0.0 { (px + pw - x).min(home::PANEL_MIN * 2.4) } else { (640.0 + 2.0 * m.grid.extra - 32.0).min(home::PANEL_MIN * 1.6) };
+    let rect = [320.0 - w / 2.0, top, w, foot - top];
+    donate(d, rect);
+    d.hit(rect, pointer::Act::Row(0, pointer::OK));
 }
 
 /// Donate's panel in `[x, y, w, h]`: the counts as big tiles over a gold picture, the words, three facts.
@@ -120,7 +104,7 @@ fn donate(d: &mut Draw, [x, y, w, h]: [f32; 4]) {
     // concept r3: the picture says what the tiles are; the row and the Ko-fi tile say what to do
     d.outlined(|d| d.text("What it's taken so far", x + 18.0, y + pic_h - 34.0, 26.0, WHITE));
     para(d, words, x + 18.0, y + pic_h + 16.0, w - 36.0, 15.0, lines, INK);
-    let mut facts = vec![("Ko-fi", "ko-fi.com/fizlo".to_string())];
+    let mut facts = vec![("Support my work", "ko-fi.com/fizlo  >".to_string())];
     if let Some(s) = stats {
         facts.extend([("Since", s.since.clone()), ("Counted", s.updated.clone())]);
     }
@@ -132,13 +116,11 @@ fn donate(d: &mut Draw, [x, y, w, h]: [f32; 4]) {
     for (i, (k, v)) in facts.iter().enumerate() {
         let tx = x + 18.0 + (tw + 10.0) * i as f32;
         let ty = y + h - 16.0 - FACT_H;
-        d.box3([tx, ty, tw, FACT_H], 10.0, [Some(INK), Some(PAPER), Some(PAPER)], 128.0);
-        fit_text(d, &k.to_uppercase(), tx + 10.0, ty + 6.0, 12.0, tw - 20.0, MUTED);
+        // the first tile says what pressing the panel does, in the button yellow
+        let fill = if i == 0 { ON } else { PAPER };
+        d.box3([tx, ty, tw, FACT_H], 10.0, [Some(INK), Some(fill), Some(fill)], 128.0);
+        fit_text(d, &k.to_uppercase(), tx + 10.0, ty + 6.0, 12.0, tw - 20.0, if i == 0 { INK } else { MUTED });
         fit_text(d, v, tx + 10.0, ty + 21.0, 17.0, tw - 20.0, INK);
-        if i == 0 {
-            // concept r3: the Ko-fi tile opens the page too, as the row does
-            d.hit([tx, ty, tw, FACT_H], pointer::Act::Row(0, pointer::OK));
-        }
     }
 }
 
