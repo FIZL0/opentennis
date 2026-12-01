@@ -51,9 +51,9 @@ to wait on a fresh-numbered task. Concept tasks: *Concept branches*.
 
 ## Release notes
 
-Anything a player would notice (new feature, fix, change in how something plays or looks) gets one plain-English `- `
-line in `RELEASE_NOTES.md`, committed with the change: what changed for the player, not how. No task IDs, crate names or
-jargon. Internal work (tests, tooling, refactors, research) gets nothing. `tools/release.sh` publishes it. A published
+Written at release time, not per task (user 2026-12-01): `tools/release.sh` builds the "New in" list from the commit
+subjects since the last release and has Claude rewrite them for players. So a commit subject says plainly what changed
+(for a player-visible change: what the player sees, not how), and never names a mod or the mod store. A published
 mod's change bumps its `mod.json` `version` (*Mod versions*).
 
 ## Cheap context

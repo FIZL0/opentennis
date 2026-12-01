@@ -1,5 +1,5 @@
 #!/bin/bash
-# tools/release.sh VERSION [notes.md] [publish] — a full release (v1.0.0, "OpenTennis 1.0.0"): set
+# tools/release.sh VERSION [publish|dry] — a full release (v1.0.0, "OpenTennis 1.0.0"): set
 # crates/hst's version to VERSION (a "Release vVERSION" commit if it changes), build Linux + Windows + the unsigned
 # iOS IPA + the Android APK (tools/build.sh all; the APK via tools/apk.sh, signed with this machine's ~/.android/debug.keystore:
 # keep that file, a phone only takes an update signed with the same key; M154: ARM Linux too), sign SHA256SUMS with the minisign key (~/.config/hst/release.key, asks its password) and upload to GitHub:
@@ -20,9 +20,10 @@
 #   altstore-source.json                                               M140: the iOS app as an AltStore / SideStore / Feather source
 #                                                                      (tools/ios-source.sh), so they update it
 #   web.tar.gz                                                         the website, which pages.yml deploys as built here
-# VERSION with a suffix (1.1.0-rc.1) is a pre-release, never Latest. notes.md is the "New in …" list (Markdown
-# bullets); without it, RELEASE_NOTES.md (kept up to date as changes land; emptied and committed after a release, kept after a pre-release),
-# and if that has no bullets either, the commit subjects since the last v* tag (required for the first release). A draft unless
+# VERSION with a suffix (1.1.0-rc.1) is a pre-release, never Latest. The "New in …" list is written at release time from the
+# commit subjects since the last full release's tag (pre-release tags like v1.11.0-beta.1 are skipped, so a release covers
+# everything since the one before it), simplified by Claude (HST_RELEASE_RAW_NOTES=1 keeps the subjects as written): commit
+# subjects say plainly what changed. `dry` prints that list and stops, before the key, the builds or any commit. A draft unless
 # `publish` is given: check it on GitHub and publish there. Publishing puts the release on opentennis.dev when the repo
 # variable SITE_FROM is `release` (pages.yml). These vX.Y.Z are the only builds published: nothing else is put out
 # between releases (P147).
@@ -31,22 +32,41 @@ cd "$(dirname "$0")/.."
 key=~/.config/hst/release.key
 pub=RWTW5uzveKqmVluF6+6vYS5Uq/H7St1d9WMjyxVxXGpJAbr8+sT6HimM
 repo=FIZL0/opentennis
-notes= publish=--draft version=
+publish=--draft version= dry=
+usage="usage: tools/release.sh VERSION [publish|dry]  (VERSION like 1.0.0)"
 for a; do
     case $a in
         publish) publish=--latest ;;
+        dry) dry=1 ;;
         v[0-9]*|[0-9]*) version=${a#v} ;;
-        *) notes=$a ;;
+        *) echo "$usage" >&2; exit 1 ;;
     esac
 done
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "usage: tools/release.sh VERSION [notes.md] [publish]  (VERSION like 1.0.0)" >&2; exit 1; }
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$usage" >&2; exit 1; }
 tag=v$version
 pre=
 [[ $version == *-* ]] && { pre=--prerelease; [ "$publish" = --draft ] || publish=--latest=false; }
-[ -n "$notes" ] || ! grep -q '^- ' RELEASE_NOTES.md || notes=RELEASE_NOTES.md
-last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
-[ -n "$notes" ] || [ -n "$last" ] || { echo "the first release needs a notes.md (no earlier v* tag to list commits from)" >&2; exit 1; }
-[ -z "$notes" ] || [ -f "$notes" ] || { echo "no such notes file: $notes" >&2; exit 1; }
+# the last full release: the notes run from it (a pre-release's notes, and the real release's after it, cover the same span)
+last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' 2>/dev/null || true)
+[ -n "$last" ] || { echo "no earlier full-release v* tag to list the commits since" >&2; exit 1; }
+# new_notes DIR: the "New in" list as DIR/new.md (DIR/new-raw.md: the commit subjects as written); one line per commit
+# piles up overlap and internal work, so Claude rewrites it for players
+new_notes() {
+    # plan: commits are task-list housekeeping; the lines once added to RELEASE_NOTES.md (removed by T33: tasks wrote one
+    # per player-visible change until then) carry what vaguer subjects of that time don't, so the first release after
+    # v1.10.0 still has them; later ranges never touch that file and add nothing
+    { git log --format='- %s' "$last..HEAD" --no-merges | grep -v '^- plan: '
+      git log -p --format= "$last..HEAD" --no-merges -- RELEASE_NOTES.md | sed -n 's/^+- /- /p'; } > "$1/new-raw.md"
+    cp "$1/new-raw.md" "$1/new.md"
+    [ -z "${HST_RELEASE_RAW_NOTES:-}" ] || return 0
+    claude -p "These are release notes for a game, one '- ' line per change, written from commit subjects. Rewrite them for players: merge lines about the same thing into one, drop duplicates and anything internal (tests, tooling, refactors, research, merge repairs, plan or release housekeeping), keep plain English with no jargon, task IDs, crate names, or names of character mods or the mod store (product names like Steam, Windows or a controller stay). Keep every change a player would notice. Output only the '- ' lines, nothing else." < "$1/new-raw.md" 2>/dev/null | grep '^- ' > "$1/new-claude.md" || true
+    if [ -s "$1/new-claude.md" ]; then cp "$1/new-claude.md" "$1/new.md"; else echo "warning: couldn't simplify the release notes; using them as written" >&2; fi
+}
+if [ -n "$dry" ]; then
+    d=$(mktemp -d); new_notes "$d"
+    echo "New in $version (commits since $last; dry run, nothing built or published):"; cat "$d/new.md"
+    exit 0
+fi
 [ -f "$key" ] || { echo "no signing key at $key (minisign -G -p ~/.config/hst/release.pub -s $key)" >&2; exit 1; }
 command -v minisign >/dev/null || { echo "minisign missing: sudo pacman -S minisign" >&2; exit 1; }
 # the key's password up front, checked on a scratch file, so a typo fails now and not after the builds
@@ -91,14 +111,8 @@ for b in dist/linux/opentennis dist/linux-aarch64/OpenTennis/opentennis dist/win
 done
 out=dist/release
 rm -rf "$out" && mkdir -p "$out"
-# the "New in" list, simplified by Claude: one line per change piles up overlap; HST_RELEASE_RAW_NOTES=1 keeps it as written
 new=$out/new.md
-if [ -n "$notes" ]; then sed '/^<!--/d' "$notes"; else git log --format='- %s' "$last..HEAD" --no-merges; fi > "$out/new-raw.md"
-cp "$out/new-raw.md" "$new"
-if [ -z "${HST_RELEASE_RAW_NOTES:-}" ]; then
-    claude -p "These are release notes for a game, one '- ' line per change. Rewrite them for players: merge lines about the same thing into one, drop duplicates and anything internal (tests, tooling, refactors), keep plain English with no jargon, task IDs, crate names, or names of character mods or the mod store (product names like Steam, Windows or a controller stay). Keep every change a player would notice. Output only the '- ' lines, nothing else." < "$out/new-raw.md" 2>/dev/null | grep '^- ' > "$out/new-claude.md" || true
-    if [ -s "$out/new-claude.md" ]; then cp "$out/new-claude.md" "$new"; else echo "warning: couldn't simplify the release notes; using them as written" >&2; fi
-fi
+new_notes "$out"
 echo "New in $version:"; cat "$new"
 tar -czf "$out/opentennis-linux-x86_64.tar.gz" -C dist/linux .
 tar -czf "$out/opentennis-linux-aarch64.tar.gz" -C dist/linux-aarch64 OpenTennis
@@ -170,9 +184,4 @@ gh release create "$tag" --target "$(git rev-parse HEAD)" --title "OpenTennis $v
     --notes-file "$body" $pre $publish "$out"/opentennis-* "$out"/opentennis.zip "$out"/web.tar.gz "$out"/SHA256SUMS "$out"/SHA256SUMS.sig "$out"/altstore-source.json
 # the shared FIZL0 source (github.com/FIZL0/apps) picks up this release now, not at its next hourly poll
 [ "$publish" = --latest ] && { gh workflow run source -R FIZL0/apps || echo "FIZL0/apps did not rebuild; it will within the hour" >&2; }
-# a pre-release (1.6.3-beta.1) keeps the notes for the real release after it
-if [ "$notes" = RELEASE_NOTES.md ] && [ -z "$pre" ]; then
-    sed -i '/^<!--/!d' RELEASE_NOTES.md
-    git commit -qm "Release notes: emptied after v$version" -- RELEASE_NOTES.md && git push -q origin HEAD
-fi
 echo "$tag: $([ "$publish" = --draft ] && echo "draft, publish it on GitHub" || echo published)"
