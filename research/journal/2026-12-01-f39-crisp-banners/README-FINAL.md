@@ -17,7 +17,7 @@ User, 2026-12-01: picked option A of the K6 concept (Lilita One banners).
   so they are drawn at the screen's own resolution (4.82x at 4K).
 - `--original` keeps the disc's pictures.
 - The old M PLUS stamps of `result_gameset05` were removed from `menu_art.rs` (no longer drawn).
-- Measurements: `research/f39_banner_looks.py` reads PNGs made by `tm2png` from the user's disc and prints word boxes,
+- Measurements: `research/journal/2026-12-01-f39-crisp-banners/scripts/f39_banner_looks.py` reads PNGs made by `tm2png` from the user's disc and prints word boxes,
   outline colour and fill colours per height. Word boxes (disc px, outline outer edge): Game 4–89, Set 97–151,
   Match! 160–252, cap 23–50.
 - Tests: `banner_art::tests` (`words_fill_their_boxes` at 1x and 5x, `letter_height_and_hanging_commas`, colours,

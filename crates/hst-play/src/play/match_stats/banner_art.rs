@@ -2,7 +2,7 @@
 //! end screen's "Game, Set, Match!" ([`super::board`]) and the ceremony's result row ([`super::ceremony`]: Domination,
 //! Annihilation, Victory, Defeat, Narrow Win, Narrow Loss). Each word is fitted to the box its ink fills on the disc's
 //! picture (same width, letter height and gaps between words; a comma hangs below the line), filled top to bottom
-//! with the colours measured off the disc's letters (`research/f39_banner_looks.py`, its `vivid` pick for the rows), a dark outline round it and a
+//! with the colours measured off the disc's letters (`research/journal/2026-12-01-f39-crisp-banners/scripts/f39_banner_looks.py`, its `vivid` pick for the rows), a dark outline round it and a
 //! white one round that. Drawn again whenever the window's pixels per screen unit change, so it stays as sharp as the
 //! screen; `--original` keeps the disc's pictures.
 
