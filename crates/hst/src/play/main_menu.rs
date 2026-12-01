@@ -67,6 +67,7 @@ mod challenge_screen;
 /// F41: the Daily challenge on the Online menu (`daily_challenge.rs`): the day's tiers, the run, the leaderboard.
 mod daily_challenge;
 mod arena;
+mod backdrop;
 mod match_panel;
 mod home;
 mod look;
@@ -1070,6 +1071,8 @@ enum Tex {
     Name(usize),
     /// Our own grade letters (`roster::GradeArt`): 64-px cells F E D C B A S, then S's sparkle star.
     Grades,
+    /// F50: a menu backdrop photo (`backdrop::Backdrops`), in its pixels.
+    Backdrop(backdrop::Backdrop),
 }
 
 /// B133: the select's face icons (B160: the disc grid's too), as `previews.rs` reads them.
@@ -1958,7 +1961,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<names::NameArt>()
         .init_resource::<slide::Slide>()
         .add_systems(Update, ((fit_grid, step.run_if(|| std::env::var_os("HST_STRESS").is_none()), flame::tick, splash::tick, draw, ticker_text).chain(), bgm, cursor::tick))
-        .add_systems(Startup, (splash::load, roster::load_grades))
+        .add_systems(Startup, (splash::load, roster::load_grades, backdrop::load))
         .add_systems(Last, cursor::show);
     // M14: the button legend
     legend::plugin(app);

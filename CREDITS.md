@@ -18,6 +18,7 @@ all of that from your own copy of the disc when it runs. Trademarks are their ow
 | [iroh](https://github.com/n0-computer/iroh) | MIT / Apache-2.0 | peer-to-peer connections for online play |
 | [M PLUS Rounded 1c](https://github.com/coz-m/MPLUS_FONTS) | SIL OFL 1.1 (`crates/hst/assets/fonts/OFL.txt`) | menu font |
 | [Lilita One](https://fonts.google.com/specimen/Lilita+One) | SIL OFL 1.1 (`crates/hst/assets/fonts/LilitaOne-OFL.txt`) | result banners (Game, Set, Match!, Victory, Defeat…) |
+| NASA astronaut photos: [Cloudscape Over the Philippine Sea](https://commons.wikimedia.org/wiki/File:Cloudscape_Over_the_Philippine_Sea.jpg), [Sunset from the ISS](https://commons.wikimedia.org/wiki/File:Sunset_from_the_ISS.JPG) (Expedition 23 crew), [ISS044-E-45215 Milky Way](https://commons.wikimedia.org/wiki/File:ISS044-E-45215_Milky_Way.jpg) | public domain (works of the US government) | menu backdrops behind Challenge, Gauntlet and the tournament bracket, blurred and tinted (`tools/backdrops.py`). Courtesy of NASA; NASA does not endorse this project |
 | [ps2-float](https://github.com/FIZL0/ps2-float), [ps2-oracle](https://github.com/FIZL0/ps2-oracle) | MIT / Apache-2.0 | our own: PS2 float arithmetic, and the interpreter the tests compare against |
 
 Plus the crates in `Cargo.lock`, each under its own licence. The patched copies in `third_party/` keep their

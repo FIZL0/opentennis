@@ -3,21 +3,23 @@
 //! medals up the right edge under a trophy. Nothing is taken from the disc: the original's orbit picture is a small
 //! photo that would look soft at 1080p, so it is redrawn here as shapes that stay sharp at any size.
 
+use super::backdrop::{self, Backdrop};
 use super::frame::rounded;
 use super::{Draw, INK, WHITE};
 
-/// The stage's colours: the sky's top and foot, the planet's sea and its rim glow.
+/// The stage's colours: the sky's top and foot, the planet's sea and its rim glow; F50: the photo laid over it all.
 pub(super) struct Sky {
     pub top: [f32; 3],
     pub low: [f32; 3],
     pub sea: [f32; 3],
     pub glow: [f32; 3],
+    pub photo: Backdrop,
 }
 
 /// Challenge: deep space over a blue planet (the original's look).
-pub(super) const ORBIT: Sky = Sky { top: [4.0, 6.0, 22.0], low: [14.0, 30.0, 70.0], sea: [26.0, 62.0, 112.0], glow: [80.0, 110.0, 128.0] };
+pub(super) const ORBIT: Sky = Sky { top: [4.0, 6.0, 22.0], low: [14.0, 30.0, 70.0], sea: [26.0, 62.0, 112.0], glow: [80.0, 110.0, 128.0], photo: Backdrop::Orbit };
 /// Gauntlet: the same stage at dusk, the planet lit red-gold from behind.
-pub(super) const DUSK: Sky = Sky { top: [10.0, 4.0, 16.0], low: [60.0, 18.0, 30.0], sea: [70.0, 26.0, 34.0], glow: [128.0, 92.0, 40.0] };
+pub(super) const DUSK: Sky = Sky { top: [10.0, 4.0, 16.0], low: [60.0, 18.0, 30.0], sea: [70.0, 26.0, 34.0], glow: [128.0, 92.0, 40.0], photo: Backdrop::Dusk };
 
 /// Draws `f` (the screen's frame, its wall first at `d.out[from]`) with the stage in place of the wall.
 pub(super) fn over_wall(d: &mut Draw, view: [f32; 4], t: f32, sky: &Sky, f: impl FnOnce(&mut Draw)) {
@@ -25,6 +27,7 @@ pub(super) fn over_wall(d: &mut Draw, view: [f32; 4], t: f32, sky: &Sky, f: impl
     f(d);
     let n = d.out.len();
     stage(d, view, t, sky);
+    backdrop::draw(d, sky.photo, view);
     let bg: Vec<_> = d.out.drain(n..).collect();
     d.out.splice(from..from + 1, bg);
 }
