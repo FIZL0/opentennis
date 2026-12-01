@@ -99,7 +99,8 @@ pub(super) fn local_foot(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings) {
     let confirm = m.screen == super::Screen::Confirm;
     let g = m.confirm_geo();
     let on = |row: usize| confirm && m.picking.is_none() && m.sel == row;
-    if confirm && m.picking.is_none() && m.sel >= CONFIRM_ROWS && let Some(&rect) = g.plates.get(m.sel - CONFIRM_ROWS) {
+    // F31: a carried card shows its target with the gold ring instead (this would draw over the lifted card)
+    if confirm && m.picking.is_none() && m.carry.is_none() && m.sel >= CONFIRM_ROWS && let Some(&rect) = g.plates.get(m.sel - CONFIRM_ROWS) {
         frame::focus(d, rect, 14.0 * super::roster::PX, 4.0 * super::roster::PX, 3.0 * super::roster::PX);
     }
     if confirm {

@@ -400,10 +400,16 @@ fn player_columns(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[
     let c = m.columns();
     let pointer_p = m.driven(pointer::device(m, pads));
     let mut sliding = Vec::new();
+    let mut held = Vec::new();
     for p in 0..c.n {
         let start = d.out.len();
         column(d, m, text, bind, pads, &c, p, pointer_p == Some(p));
         hidden_by_name_picker(d, m, &c, p, start);
+        // F31: the card 1P carries lifts off, drawn last
+        if super::card_carry::lifted(m, p) {
+            held = super::card_carry::lift(d, m, p, start);
+            continue;
+        }
         // a player who just changed sides slides over from their old column, over the others
         let [dx, dy] = m.cols[p];
         if dx != 0.0 || dy != 0.0 {
@@ -415,6 +421,7 @@ fn player_columns(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[
         }
     }
     d.out.extend(sliding);
+    super::card_carry::over(d, m, held);
     c
 }
 

@@ -163,3 +163,65 @@ fn four_humans_any_device_any_seat() {
     assert_eq!((m.doubles, m.seats), (false, [Some(p0), Some(Dev::Keys), None, None]));
     assert_eq!(m.args(&[]).iter().skip_while(|x| *x != "--pads").nth(1).unwrap(), "-,k");
 }
+
+/// F31: on the local Ready to play? screen 1P picks up 3P's card in doubles and drops it on 2P's slot: the two swap,
+/// picks and controllers with them; ○ puts a carried card back; 1P's slot never goes to a computer player; ✕ on
+/// the card's own slot picks it again, as before.
+#[test]
+fn p1_carries_a_player_card_to_another_slot() {
+    let [pa, pb] = [5, 6].map(|n| Dev::Pad(Entity::from_raw_u32(n).unwrap()));
+    let key = |f: fn(&mut Press) -> &mut bool| press(f);
+    let mut m = Menu { screen: Screen::Confirm, doubles: true, seats: [Some(pa), None, Some(pb), None], bots: [false, true, false, false], ..default() };
+    for (p, pl) in m.players.iter_mut().enumerate() {
+        (pl.cursor, pl.ready) = (p * 3 + 1, true);
+    }
+    let picks = m.players;
+    m.sel = CONFIRM_ROWS + 2;
+    // another person can't pick it up; 1P can
+    m.step(pb, key(|p| &mut p.ok));
+    assert_eq!(m.carry, None);
+    m.step(pa, key(|p| &mut p.ok));
+    assert_eq!(m.carry, Some(2));
+    // carried over 2P's slot and dropped: they trade places
+    m.step(pa, key(|p| &mut p.left));
+    assert_eq!(m.carry_over(), Some(1));
+    m.step(pa, key(|p| &mut p.ok));
+    assert_eq!(m.carry, None);
+    assert_eq!(m.seats, [Some(pa), Some(pb), None, None]);
+    assert_eq!(m.bots, [false, false, true, false]);
+    assert_eq!([m.players[1], m.players[2]], [picks[2], picks[1]]);
+    assert_eq!((m.screen, m.driven(pb)), (Screen::Confirm, Some(1)));
+    // ○ puts it back where it was
+    m.step(pa, key(|p| &mut p.ok));
+    m.step(pa, key(|p| &mut p.right));
+    m.step(pa, key(|p| &mut p.back));
+    assert_eq!((m.carry, m.sel, m.seats), (None, CONFIRM_ROWS + 1, [Some(pa), Some(pb), None, None]));
+    // the computer player can't go to 1P's slot (no controller left there)
+    assert!(!m.card_swaps(2, 0) && m.card_swaps(2, 3) && m.card_swaps(0, 1));
+    // ✕ ✕ on its own slot: that card picked again
+    m.sel = CONFIRM_ROWS + 3;
+    m.step(pa, key(|p| &mut p.ok));
+    m.step(pa, key(|p| &mut p.ok));
+    assert_eq!((m.carry, m.screen, m.players[3].ready), (None, Screen::Chars, false));
+}
+
+/// F31: the carried card draws lifted over the slot it hovers at any aspect, within the menu's quad pool.
+#[test]
+fn a_carried_card_lifts_over_its_target() {
+    let t = pointer::tests::text_with_mods(0);
+    let bind = controls::Bindings::default();
+    let mut m = Menu { screen: Screen::Confirm, doubles: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, true, false], ..default() };
+    for (p, pl) in m.players.iter_mut().enumerate() {
+        (pl.cursor, pl.ready) = (p * 3 + 1, true);
+    }
+    for a in [21.0 / 9.0, 16.0 / 9.0, 1.6, 4.0 / 3.0, 9.0 / 16.0] {
+        m.grid = Grid::fit(a);
+        (m.carry, m.sel) = (None, CONFIRM_ROWS + 1);
+        let still = drawn(&m, &t, &bind, &[], 0, 0.0).out;
+        m.carry = Some(2);
+        let held = drawn(&m, &t, &bind, &[], 0, 0.0).out;
+        assert!(held.len() > still.len() && held.len() < POOL, "{a}: {} quads", held.len());
+        let legend = legend::acts(&m, Dev::Keys);
+        assert!(legend.iter().any(|(_, w)| w == "Swap") && legend.iter().any(|(_, w)| w == "Cancel"), "{a}: {legend:?}");
+    }
+}
