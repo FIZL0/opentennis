@@ -304,3 +304,99 @@ fn splash_tap_only_in_the_middle() {
     (m.quit, m.p1) = (None, Some(Dev::Keys));
     assert!(!m.splash_open());
 }
+
+/// F31a: on the local doubles Ready to play? screen a finger drags 3P's card (a human's, on a pad) onto 2P's slot (a
+/// computer player's): the two players swap, the pad going with its player; dragged off every slot it goes back, and
+/// a press that never moves is the plain tap. The mouse's drag sends the same carry and landing. Every aspect.
+#[test]
+fn dragging_a_player_card_swaps_two_slots() {
+    use super::super::CONFIRM_ROWS;
+    use bevy::input::touch::{TouchInput, TouchPhase};
+    let pad = Dev::Pad(Entity::from_raw_u32(5).unwrap());
+    let fresh = |a: f32| {
+        let mut m = Menu { screen: Screen::Confirm, doubles: true, seats: [Some(Dev::Keys), None, Some(pad), None], bots: [false, true, false, false], ..default() };
+        for (p, pl) in m.players.iter_mut().enumerate() {
+            (pl.cursor, pl.ready) = (p * 3 + 1, true);
+        }
+        m.grid = super::super::Grid::fit(a);
+        m
+    };
+    for (w, h) in [(1280, 720), (1680, 1050), (1024, 768), (2520, 1080), (720, 1280), (1600, 400)] {
+        let a = w as f32 / h as f32;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+        app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
+        let win = app.world_mut().spawn((Window { resolution: (w, h).into(), ..default() }, PrimaryWindow)).id();
+        let mut m = fresh(a);
+        let picks = m.players;
+        // a slot's card's middle in window px (`to_menu`'s inverse)
+        let (share, vshare) = widescreen::menu_shares(a, widescreen::menu_scale());
+        let px = |m: &Menu, p: usize| {
+            let [x, y, cw, ch] = m.confirm_geo().plates[p];
+            let [mx, my] = [x + cw / 2.0, y + ch / 2.0];
+            Vec2::new((mx * share / 6.4 + 50.0 * (1.0 - share)) / 100.0 * w as f32, (my * vshare / 4.48 + 50.0 * (1.0 - vshare)) / 100.0 * h as f32)
+        };
+        // one touch event, the frame's acts played as the menu's step does (the menu put back into the system)
+        let touch = |app: &mut App, m: &mut Menu, phase, at: Vec2| {
+            let (hs, outside) = hits(m);
+            app.insert_resource(Hits(hs, outside));
+            app.insert_resource(m.clone());
+            app.world_mut().write_message(TouchInput { phase, position: at, window: win, force: None, id: 3 });
+            app.update();
+            let acts = std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0);
+            for &(act, tap) in &acts {
+                m.point(Dev::Keys, act, tap);
+            }
+            acts
+        };
+        let (from, to) = (px(&m, 2), px(&m, 1));
+        touch(&mut app, &mut m, TouchPhase::Started, from);
+        // a few px is still a press; past them the card lifts and follows the finger, 2P's slot ringed
+        let acts = touch(&mut app, &mut m, TouchPhase::Moved, from + Vec2::new(1.0, 0.0));
+        assert!(acts.is_empty() && m.carry.is_none(), "{a}: {acts:?}");
+        let half = from.lerp(to, 0.5);
+        let acts = touch(&mut app, &mut m, TouchPhase::Moved, half);
+        assert!(matches!(acts[..], [(Act::Carry(2, ..), true)]), "{a}: {acts:?}");
+        assert_eq!((m.carry, m.drag.map(|d| d.from)), (Some(2), Some(2)), "{a}");
+        touch(&mut app, &mut m, TouchPhase::Moved, to);
+        assert_eq!(m.carry_over(), Some(1), "{a}");
+        let acts = touch(&mut app, &mut m, TouchPhase::Ended, to);
+        assert!(matches!(acts[..], [(Act::Land(2, _), true)]), "{a}: {acts:?}");
+        assert_eq!((m.carry, m.drag), (None, None), "{a}");
+        assert_eq!(m.seats, [Some(Dev::Keys), Some(pad), None, None], "{a}");
+        assert_eq!(m.bots, [false, false, true, false], "{a}");
+        assert_eq!([m.players[1], m.players[2]], [picks[2], picks[1]], "{a}");
+        assert_eq!((m.sel, m.driven(pad)), (CONFIRM_ROWS + 1, Some(1)), "{a}");
+        // dragged off every slot (to the screen's corner): back where it was
+        let corner = Vec2::new(1.0, 1.0);
+        let one = px(&m, 1);
+        touch(&mut app, &mut m, TouchPhase::Started, one);
+        touch(&mut app, &mut m, TouchPhase::Moved, corner);
+        assert_eq!(m.carry, Some(1), "{a}");
+        touch(&mut app, &mut m, TouchPhase::Ended, corner);
+        assert_eq!((m.carry, m.sel, m.seats), (None, CONFIRM_ROWS + 1, [Some(Dev::Keys), Some(pad), None, None]), "{a}");
+        // a press that never moves is the tap, ✕: the card picked up for the arrows; again, that card picked again
+        let four = px(&m, 3);
+        let acts = touch(&mut app, &mut m, TouchPhase::Started, four);
+        assert_eq!(touch(&mut app, &mut m, TouchPhase::Ended, four), [(acts[0].0, true)], "{a}");
+        assert_eq!((m.carry, m.drag), (Some(3), None), "{a}");
+        touch(&mut app, &mut m, TouchPhase::Started, four);
+        touch(&mut app, &mut m, TouchPhase::Ended, four);
+        assert_eq!((m.carry, m.screen, m.players[3].ready), (None, Screen::Chars, false), "{a}");
+        // the mouse's drag: the same carry and landing; 1P's slot never left without a controller
+        let mut m = fresh(a);
+        let at = |p: usize| {
+            let [x, y, cw, ch] = m.confirm_geo().plates[p];
+            [x + cw / 2.0, y + ch / 2.0]
+        };
+        let (c0, c1, c2) = (at(0), at(1), at(2));
+        assert_eq!((m.lifts(CONFIRM_ROWS + 2), m.lifts(CONFIRM_ROWS + 1)), (Some(2), Some(1)), "{a}");
+        m.point(Dev::Keys, Act::Carry(1, c1, c0), true);
+        assert_eq!(m.player_target(1, c0), None, "{a}: a computer player onto 1P's slot");
+        m.point(Dev::Keys, Act::Land(1, c0), true);
+        assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), None, Some(pad), None], [false, true, false, false]), "{a}");
+        m.point(Dev::Keys, Act::Carry(2, c2, c1), true);
+        m.point(Dev::Keys, Act::Land(2, c1), true);
+        assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(pad), None, None], [false, false, true, false]), "{a}");
+    }
+}
