@@ -1,0 +1,79 @@
+//! F37: a doubles Gauntlet's partner on the character select: a computer player 1P picks after its own pick (as a
+//! doubles Challenge's), or a second human on this machine, whose ✕ takes the seat and ○ (before its pick) leaves it.
+
+use super::*;
+
+impl Menu {
+    /// The select opened for a doubles run: the partner on its last pick (never picked: the Random card), the second
+    /// human seated again if one played the last match, both opponents locked Random cards (drawn at each rung).
+    pub(in crate::play::main_menu) fn gauntlet_partner_seat(&mut self) {
+        let g = &self.gauntlet;
+        let (partner, costume, swap, dev) = (g.partner, g.partner_costume, g.partner_swap, g.partner_dev);
+        match partner {
+            Some(w) => {
+                self.players[1] = Player::default();
+                self.put(1, Some(w));
+                self.players[1].costume = costume.min(self.costumes(w).saturating_sub(1));
+            }
+            None => self.players[1] = Player::fresh(),
+        }
+        self.players[1].swap = swap;
+        self.seats[1] = dev.filter(|&d| self.seats[0] != Some(d));
+        for p in 2..4 {
+            self.players[p] = Player { random: true, ready: true, ..default() };
+        }
+    }
+
+    /// A press on a doubles run's select that seats or unseats the second human (true: taken).
+    pub(in crate::play::main_menu) fn gauntlet_partner_join(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
+        if !self.doubles {
+            return false;
+        }
+        if k.ok && !self.seats.contains(&Some(dev)) && self.seats[1].is_none() {
+            self.seats[1] = Some(dev);
+            self.players[1].ready = false;
+            self.gauntlet.partner_dev = Some(dev);
+            out.push(Effect::Sound(1));
+            return true;
+        }
+        if k.back && self.seats[1] == Some(dev) && !self.players[1].ready {
+            // back to a computer partner, picked by 1P
+            self.seats[1] = None;
+            self.gauntlet.partner_dev = None;
+            out.push(Effect::Sound(1));
+            return true;
+        }
+        false
+    }
+
+    /// 1P's ✕ on its own card in a doubles run: readied as on any select, but the partner's card keeps its own pick
+    /// (the roster would move it onto yours) for 1P to keep or change next.
+    pub(in crate::play::main_menu) fn gauntlet_you_ready(&mut self, out: &mut Vec<Effect>) {
+        // B66: off a costume someone is ready on, as the roster's own ✕ does
+        self.skip_taken();
+        if (self.players[0].random && !self.roll_random(0)) || self.blocked(0) {
+            return out.push(Effect::Sound(1));
+        }
+        self.players[0].ready = true;
+        self.skip_taken();
+        (self.last, self.last_tab) = (Some(self.cell(0)), self.players[0].tab);
+        out.push(Effect::Sound(2));
+        self.chars_done(out);
+    }
+
+    /// Every card ready: the partner's pick kept for the run (Random: drawn at the run's start, another than yours).
+    pub(in crate::play::main_menu) fn gauntlet_partner_picked(&mut self) {
+        let pl = self.players[1];
+        let w = (!pl.random).then(|| self.who(1));
+        let g = &mut self.gauntlet;
+        g.partner = w;
+        // a mod's costume on a disc character (a costume pack) stays out of the Gauntlet
+        g.partner_costume = match w {
+            Some(Who::Mod(_)) => pl.costume,
+            Some(Who::Disc(_)) if pl.costume < COSTUMES => pl.costume,
+            _ => 0,
+        };
+        g.partner_swap = pl.swap;
+        g.partner_dev = self.seats[1];
+    }
+}

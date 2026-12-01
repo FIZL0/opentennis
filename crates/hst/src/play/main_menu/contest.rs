@@ -62,7 +62,9 @@ impl Menu {
     /// Opens the roster for a Gauntlet run: singles, 1P picks (Random allowed), the opponent a Random card (drawn at
     /// each rung).
     pub(super) fn contest_gauntlet(&mut self, out: &mut Vec<Effect>) {
-        self.contest_seat(false);
+        // F37: a doubles run seats your partner beside you
+        let doubles = self.gauntlet.doubles && !self.gauntlet.team;
+        self.contest_seat(doubles);
         match self.gauntlet.you {
             Some(Who::Disc(c)) => self.contest_put(0, (c, self.gauntlet.costume), false),
             // F30: a mod character, on its costume
@@ -75,6 +77,9 @@ impl Menu {
         }
         self.players[0].swap = self.gauntlet.swap;
         self.players[1] = Player { random: true, ready: true, ..default() };
+        if doubles {
+            self.gauntlet_partner_seat();
+        }
         self.contest = Some(Contest::Gauntlet);
         self.go(Screen::Chars, out);
         out.push(Effect::Sound(2));
@@ -98,7 +103,7 @@ impl Menu {
     pub(super) fn contest_locked(&self, p: usize) -> bool {
         match self.contest {
             Some(Contest::Challenge) => p >= if self.doubles { 2 } else { 1 },
-            Some(Contest::Gauntlet) => p >= 1,
+            Some(Contest::Gauntlet) => p >= if self.doubles { 2 } else { 1 },
             None => false,
         }
     }
@@ -121,6 +126,9 @@ impl Menu {
     pub(super) fn contest_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         let Some(kind) = self.contest else { return false };
         // nobody joins, no Singles / Doubles swap, no strip to move down to
+        if kind == Contest::Gauntlet && self.gauntlet_partner_join(dev, k, out) {
+            return true;
+        }
         if !self.seats.contains(&Some(dev)) || k.page {
             return true;
         }
@@ -167,6 +175,10 @@ impl Menu {
             out.push(Effect::Sound(1));
             return true;
         }
+        if kind == Contest::Gauntlet && p == 0 && k.ok && !k.name && !pl.ready && self.doubles {
+            self.gauntlet_you_ready(out);
+            return true;
+        }
         if k.ok && !pl.ready && kind == Contest::Challenge && let Some(Who::Disc(ch)) = cell
             && !self.challenge.owned_costumes(ch).contains(&pl.costume)
         {
@@ -205,6 +217,9 @@ impl Menu {
                 // a mod's costume on a disc character (a costume pack) stays out of the Gauntlet
                 self.gauntlet.costume = you.map_or(0, |y| if matches!(y.0, Who::Mod(_)) || y.1 < COSTUMES { y.1 } else { 0 });
                 self.gauntlet.swap = self.players[0].swap;
+                if self.doubles {
+                    self.gauntlet_partner_picked();
+                }
                 self.contest = None;
                 self.gauntlet_begin_picked(out);
             }
@@ -269,7 +284,8 @@ impl Menu {
     pub(super) fn contest_owner(&self, p: usize) -> Option<(&'static str, &'static str)> {
         let kind = self.contest?;
         Some(match (kind, self.contest_locked(p)) {
-            (Contest::Gauntlet, _) => ("Opponent", "Drawn at each rung"),
+            (Contest::Gauntlet, true) => ("Opponent", "Drawn at each rung"),
+            (Contest::Gauntlet, false) => ("Partner", "Computer partner"),
             (_, true) => ("Opponent", "Set by the match"),
             (_, false) => ("Partner", "Computer partner"),
         })

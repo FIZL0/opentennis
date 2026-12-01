@@ -114,6 +114,9 @@ pub(super) struct Beat {
     pub rank: u8,
     pub foe: Char,
     pub games: [i32; 2],
+    /// F37: a doubles run's second opponent in that match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<Char>,
 }
 
 /// A run under way.
@@ -135,6 +138,12 @@ pub(super) struct Run {
     /// F34: a team-up run's second computer player (the first is `foe`); `None`: a singles run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pair: Option<(Char, usize)>,
+    /// F37: a doubles run's partner on your side (a computer player, or a second human on this machine) and its hand
+    /// swap; `None`: singles (or a team-up run, whose partners are in the lobby).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mate: Option<(Char, usize)>,
+    #[serde(default)]
+    pub mate_swap: bool,
 }
 
 impl Run {
@@ -144,7 +153,7 @@ impl Run {
         let mut d = Dice::new(seed);
         let you = you.unwrap_or_else(|| Char::Disc(d.below(CHARS)));
         let rank = l.get(start).map_or(0, |r| r.rank);
-        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (Char::Disc(0), 0), games, beaten: Vec::new(), swap: false, pair: None };
+        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (Char::Disc(0), 0), games, beaten: Vec::new(), swap: false, pair: None, mate: None, mate_swap: false };
         r.draw_foe(l);
         r
     }
@@ -158,6 +167,27 @@ impl Run {
         r
     }
 
+    /// F37: a doubles run from rung `start` of the doubles ladder `l`: you (`None`: drawn) and your partner (`None`:
+    /// a disc character drawn now, another than yours), each match against a pair of the rung's computer players.
+    pub fn doubles(l: &[Rung], start: usize, you: Option<Char>, mate: Option<Char>, games: i32, seed: u64) -> Run {
+        let mut r = Run::new(l, start, you, games, seed);
+        let mate = mate.unwrap_or_else(|| r.other_char(seed ^ 0x6D61_7465));
+        (r.mate, r.pair) = (Some((mate, 0)), Some((Char::Disc(0), 0)));
+        r.draw_foe(l);
+        r
+    }
+
+    /// F37: a disc character other than yours, drawn by `seed` (a Random partner).
+    pub(super) fn other_char(&self, seed: u64) -> Char {
+        let others: Vec<usize> = (0..CHARS).filter(|&c| Char::Disc(c) != self.you.0).collect();
+        Char::Disc(others[Dice::new(seed).below(others.len())])
+    }
+
+    /// F37: whether `c` is on your side (you, or your partner in doubles).
+    fn ours(&self, c: &Char) -> bool {
+        *c == self.you.0 || self.mate.as_ref().is_some_and(|m| m.0 == *c)
+    }
+
     pub fn wins(&self) -> usize {
         self.beaten.len()
     }
@@ -166,12 +196,12 @@ impl Run {
     fn draw_foe(&mut self, l: &[Rung]) {
         let Some(rung) = l.get(rung_of(l, self.rank)) else { return };
         let mut d = Dice::new(self.seed ^ (self.wins() as u64 + 1).wrapping_mul(0x2545_F491_4F6C_DD1D));
-        let others: Vec<_> = rung.picks.iter().filter(|p| p.0 != self.you.0).cloned().collect();
+        let others: Vec<_> = rung.picks.iter().filter(|p| !self.ours(&p.0)).cloned().collect();
         let from = if others.is_empty() { &rung.picks } else { &others };
         self.foe = from[d.below(from.len())].clone();
         if self.pair.is_some() {
             // F34: the foe's partner, another character of the same rung (yours and the foe's avoided where it can)
-            let apart: Vec<_> = rung.picks.iter().filter(|p| p.0 != self.foe.0 && p.0 != self.you.0).cloned().collect();
+            let apart: Vec<_> = rung.picks.iter().filter(|p| p.0 != self.foe.0 && !self.ours(&p.0)).cloned().collect();
             let apart = if apart.is_empty() { rung.picks.iter().filter(|p| **p != self.foe).cloned().collect() } else { apart };
             self.pair = Some(apart.get(d.below(apart.len().max(1))).cloned().unwrap_or_else(|| self.foe.clone()));
         }
@@ -179,7 +209,8 @@ impl Run {
 
     /// The match won, by `games` (yours first): a rung up (at the top: another of the top's), the next drawn.
     pub fn won(&mut self, l: &[Rung], games: [i32; 2]) {
-        self.beaten.push(Beat { rank: self.rank, foe: self.foe.0.clone(), games });
+        let pair = self.mate.as_ref().and(self.pair.as_ref()).map(|p| p.0.clone());
+        self.beaten.push(Beat { rank: self.rank, foe: self.foe.0.clone(), games, pair });
         let at = rung_of(l, self.rank);
         self.rank = l.get(at + 1).or(l.get(at)).map_or(self.rank, |r| r.rank);
         self.draw_foe(l);
@@ -193,6 +224,35 @@ impl Run {
             you.1 = (you.1 + 1) % COSTUMES;
         }
         [you, self.foe.clone()]
+    }
+
+    /// The Ladder card's big 3D players, in card order: you and the computer player, or (a pair run: F34 team-up, F37
+    /// doubles) the two computer players.
+    pub fn card_picks(&self) -> Vec<(Char, usize)> {
+        match (&self.pair, &self.mate) {
+            (Some(_), Some(_)) => self.doubles_picks()[2..].to_vec(),
+            (Some(p), None) => vec![self.foe.clone(), p.clone()],
+            _ => self.match_picks().to_vec(),
+        }
+    }
+
+    /// F37: a doubles match's four players: you, your partner, then the two computer players; a disc character's
+    /// costume that someone before it already wears moves on to the next free one.
+    pub fn doubles_picks(&self) -> [(Char, usize); 4] {
+        let mate = self.mate.clone().unwrap_or_else(|| self.you.clone());
+        let pair = self.pair.clone().unwrap_or_else(|| self.foe.clone());
+        // the computer players first: theirs is the rung's, yours the one that gives way
+        let mut v = [self.foe.clone(), pair, self.you.clone(), mate];
+        for i in 1..4 {
+            for _ in 0..COSTUMES {
+                if !(matches!(v[i].0, Char::Disc(_)) && v[..i].contains(&v[i])) {
+                    break;
+                }
+                v[i].1 = (v[i].1 + 1) % COSTUMES;
+            }
+        }
+        let [foe, pair, you, mate] = v;
+        [you, mate, foe, pair]
     }
 }
 
@@ -224,6 +284,18 @@ pub(super) struct Saved {
     /// F34: the best team-up run this machine played in (kept apart from the solo run and best).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<Best>,
+    /// F37: the doubles run under way and the best doubles run, kept apart from the singles ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubles_run: Option<Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubles_best: Option<Best>,
+}
+
+impl Saved {
+    /// F37: the kept run and best of singles or (`doubles`) doubles.
+    pub(super) fn of(&self, doubles: bool) -> (Option<Run>, Option<Best>) {
+        if doubles { (self.doubles_run.clone(), self.doubles_best) } else { (self.run.clone(), self.best) }
+    }
 }
 
 /// The kept text, read at start and as last written (the main menu's card reads it every frame).
@@ -241,8 +313,7 @@ fn load() {
 
 /// `Effect::GauntletSave`: the run under way (or none) and the best written.
 pub(super) fn save(m: &Menu) {
-    let s = saved_text(m, saved());
-    let s = if m.gauntlet.team { s } else { Saved { run: m.gauntlet.run.clone(), best: m.gauntlet.best, ..s } };
+    let s = kept(m, saved());
     match serde_json::to_string(&s) {
         Ok(t) => {
             if let Err(e) = save_game::gauntlet::write(&t) {
@@ -254,6 +325,18 @@ pub(super) fn save(m: &Menu) {
     *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
 }
 
+/// What `save` writes over `old`: the pages' run and best as that format's (F37: singles or doubles, each kept apart),
+/// or a team-up run's best as the team best.
+pub(super) fn kept(m: &Menu, old: Saved) -> Saved {
+    let s = saved_text(m, old);
+    let g = &m.gauntlet;
+    match (g.team, g.doubles) {
+        (true, _) => s,
+        (false, true) => Saved { doubles_run: g.run.clone(), doubles_best: g.best, ..s },
+        (false, false) => Saved { run: g.run.clone(), best: g.best, ..s },
+    }
+}
+
 /// F34: what `save` keeps: a team-up run's best as the team best, the solo run and best as they were (a team run itself
 /// isn't kept: it lives in its lobby).
 pub(super) fn saved_text(m: &Menu, old: Saved) -> Saved {
@@ -263,8 +346,13 @@ pub(super) fn saved_text(m: &Menu, old: Saved) -> Saved {
 /// The main menu card's facts: the run under way ("3 wins, next Tier II") and the best run.
 pub(super) fn card() -> (Option<String>, Option<String>) {
     let s = saved();
-    let run = s.run.map(|r| format!("{} win{}, next {}", r.wins(), if r.wins() == 1 { "" } else { "s" }, rank_name(r.rank)));
-    let best = s.best.map(|b| format!("{} win{}", b.wins, if b.wins == 1 { "" } else { "s" }));
+    // F37: no singles run under way but a doubles one: the doubles run and best, said so
+    let (r, b, tag) = match (s.run, s.doubles_run) {
+        (None, Some(r)) => (Some(r), s.doubles_best, " (doubles)"),
+        (r, _) => (r, s.best, ""),
+    };
+    let run = r.map(|r| format!("{} win{}, next {}{tag}", r.wins(), if r.wins() == 1 { "" } else { "s" }, rank_name(r.rank)));
+    let best = b.map(|b| format!("{} win{}{tag}", b.wins, if b.wins == 1 { "" } else { "s" }));
     (run, best)
 }
 
@@ -279,8 +367,20 @@ pub(super) enum Page {
     Over,
 }
 
-/// The Setup page's rows.
+/// The Setup page's rows (a team-up run's: its lobby plays doubles); a local run's has [`FORMAT`] above them.
 pub(super) const SETUP_ROWS: [&str; 3] = ["Start rank", "Games", "Start"];
+
+/// F37: the local Setup page's first row, Singles / Doubles.
+pub(super) const FORMAT: &str = "Format";
+
+/// A Setup row's kind: what it sets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum SetupRow {
+    Format,
+    Start,
+    Games,
+    Go,
+}
 
 /// A finished run, for the Run over page.
 #[derive(Clone, Debug, PartialEq)]
@@ -309,11 +409,36 @@ pub(super) struct Gauntlet {
     pub playing: bool,
     /// F34: the pages show the lobby's team-up run (its best the team best), not the solo one.
     pub team: bool,
+    /// F37: the Setup page's Singles / Doubles (the pages show that format's run and best), and in doubles your
+    /// partner as last picked (`None`: Random), its costume and hand swap, and the second human's device (`None`: a
+    /// computer partner; not kept: the device joins again on the select).
+    pub doubles: bool,
+    pub partner: Option<Who>,
+    pub partner_costume: usize,
+    pub partner_swap: bool,
+    pub partner_dev: Option<Dev>,
 }
 
 impl Default for Gauntlet {
     fn default() -> Self {
-        Gauntlet { page: Page::Setup, start: 0, you: None, costume: 0, swap: false, games: 1, run: None, best: None, over: None, playing: false, team: false }
+        Gauntlet {
+            page: Page::Setup,
+            start: 0,
+            you: None,
+            costume: 0,
+            swap: false,
+            games: 1,
+            run: None,
+            best: None,
+            over: None,
+            playing: false,
+            team: false,
+            doubles: false,
+            partner: None,
+            partner_costume: 0,
+            partner_swap: false,
+            partner_dev: None,
+        }
     }
 }
 
@@ -321,7 +446,26 @@ impl Menu {
     /// The ladder this run climbs: the singles one with this machine's mod characters on it (F30), or a team-up run's
     /// doubles one (disc characters only: every machine in the lobby has those).
     pub(super) fn gauntlet_ladder(&self) -> Vec<Rung> {
-        if self.gauntlet.team { team_rungs() } else { rungs_with(&self.gauntlet_mods()) }
+        if self.gauntlet.team {
+            team_rungs()
+        } else if self.gauntlet.doubles {
+            // F37: a local doubles run climbs the doubles ranks, mod characters on it as in singles
+            ladder_with(&RANKS.lock().unwrap_or_else(|e| e.into_inner()), &self.gauntlet_mods(), true)
+        } else {
+            rungs_with(&self.gauntlet_mods())
+        }
+    }
+
+    /// F37: the Setup page's rows in order (a team-up run's has no Format row: its lobby plays doubles).
+    pub(super) fn gauntlet_setup_rows(&self) -> Vec<(SetupRow, &'static str)> {
+        let rows = [(SetupRow::Start, SETUP_ROWS[0]), (SetupRow::Games, SETUP_ROWS[1]), (SetupRow::Go, SETUP_ROWS[2])];
+        (!self.gauntlet.team).then_some((SetupRow::Format, FORMAT)).into_iter().chain(rows).collect()
+    }
+
+    /// F37: the highlighted Setup row's kind.
+    pub(super) fn gauntlet_setup_row(&self) -> SetupRow {
+        let rows = self.gauntlet_setup_rows();
+        rows.get(self.sel).or(rows.last()).map_or(SetupRow::Go, |r| r.0)
     }
 
     /// F30: the mod characters a Gauntlet computer player can be: this machine's own (no costume packs, which are
@@ -383,22 +527,35 @@ impl Menu {
         let Some(r) = self.gauntlet.run.as_ref() else { return };
         let (you_gone, foe_gone) = (gone(self, &r.you.0), !self.gauntlet_playable(&r.foe));
         let you_worn = !you_gone && !self.gauntlet_playable(&r.you);
+        // F37: a doubles run's partner and second opponent, the same way
+        let mate_gone = r.mate.as_ref().is_some_and(|m| gone(self, &m.0));
+        let mate_worn = !mate_gone && r.mate.as_ref().is_some_and(|m| !self.gauntlet_playable(m));
+        let pair_gone = r.mate.is_some() && r.pair.as_ref().is_some_and(|p| !self.gauntlet_playable(p));
         let Some(r) = self.gauntlet.run.as_mut() else { return };
         if you_gone {
             r.you = (Char::Disc(Dice::new(r.seed).below(CHARS)), 0);
         } else if you_worn {
             r.you.1 = 0;
         }
-        if foe_gone || you_gone && r.foe.0 == r.you.0 {
+        if mate_gone {
+            r.mate = Some((r.other_char(r.seed ^ 0x6D61_7465), 0));
+        } else if mate_worn && let Some(m) = r.mate.as_mut() {
+            m.1 = 0;
+        }
+        let clash = |r: &Run| r.ours(&r.foe.0) || r.mate.is_some() && r.pair.as_ref().is_some_and(|p| r.ours(&p.0));
+        if foe_gone || pair_gone || (you_gone || mate_gone) && clash(r) {
             r.draw_foe(&l);
         }
     }
 }
 
 mod draw;
+mod partner;
 mod step;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_doubles;
 #[cfg(test)]
 mod tests_mods;
 

@@ -41,13 +41,35 @@ pub(in crate::play::main_menu) fn picture(d: &mut Draw, [x, y, w, h]: [f32; 4]) 
     }
 }
 
-/// A row's value in words on the Setup page.
+/// A row's value in words on the Setup page (`i`: 0 the start rank, else the games).
 pub(super) fn value(m: &Menu, l: &[Rung], i: usize) -> String {
     let g = &m.gauntlet;
     match i {
         0 => l.get(g.start.min(l.len().saturating_sub(1))).map_or("-".into(), |r| rank_name(r.rank).to_string()),
         _ => format!("{} (one set)", GAMES[g.games.min(GAMES.len() - 1)]),
     }
+}
+
+/// F37: a Setup row's value in words.
+fn row_value(m: &Menu, l: &[Rung], row: SetupRow) -> String {
+    match row {
+        SetupRow::Format => if m.gauntlet.doubles { "Doubles" } else { "Singles" }.into(),
+        SetupRow::Start => value(m, l, 0),
+        _ => value(m, l, 1),
+    }
+}
+
+/// F37: a match's computer side by name ("Carol", or "Carol & Will" in doubles).
+fn foes_named(m: &Menu, foe: &Char, pair: Option<&Char>) -> String {
+    match pair {
+        Some(p) => format!("{} & {}", m.gauntlet_name(foe), m.gauntlet_name(p)),
+        None => m.gauntlet_name(foe),
+    }
+}
+
+/// F37: a local doubles run's second opponent (a team-up run's `pair` is drawn the same, but its pages name it apart).
+fn local_pair(r: &Run) -> Option<&Char> {
+    r.mate.as_ref().and(r.pair.as_ref()).map(|p| &p.0)
 }
 
 /// A pill with its words, chosen or not; its hit row `i`, and the hand by it when chosen.
@@ -105,19 +127,26 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
     let lw = if wide { (w * 0.5).min(340.0) } else { w.min(400.0) };
     let lx = if wide { x + 50.0 } else { x + (w - lw) / 2.0 };
     d.outlined(|d| d.text("Gauntlet", lx, y, 24.0, WHITE));
-    let words = "Computer players one after another, each win a rank up the ladder. One loss ends the run.";
+    let words = if m.gauntlet.doubles && !m.gauntlet.team {
+        "You and a partner against computer pairs one after another, each win a rank up the ladder. One loss ends the run."
+    } else {
+        "Computer players one after another, each win a rank up the ladder. One loss ends the run."
+    };
     para(d, words, lx, y + 32.0, lw, 13.0, 3, WHITE);
-    for (i, name) in SETUP_ROWS.iter().enumerate() {
+    let rows = m.gauntlet_setup_rows();
+    // F37: four rows (Format on top) closer together than three, so the page keeps its height
+    let pitch = if rows.len() > 3 { 40.0 } else { 44.0 };
+    for (i, &(row, name)) in rows.iter().enumerate() {
         let on = i == m.sel;
-        let ry = y + 84.0 + 44.0 * i as f32;
+        let ry = y + 84.0 + pitch * i as f32;
         let rect = [lx, ry, lw, 36.0];
-        if i == 2 {
+        if row == SetupRow::Go {
             pill(d, [lx, ry + 8.0, lw, 40.0], "Choose your player  >", on, i, hand_x);
             continue;
         }
         d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
         fit_text(d, &name.to_uppercase(), lx + 16.0, ry + 10.0, 13.0, lw * 0.4, if on { INK } else { [100.0; 3] });
-        let v = format!("<  {}  >", value(m, l, i));
+        let v = format!("<  {}  >", row_value(m, l, row));
         let vw = d.width(&v, 15.0).min(lw * 0.56);
         fit_text(d, &v, lx + lw - 16.0 - vw, ry + 9.0, 15.0, lw * 0.56, if on { INK } else { WHITE });
         d.hit(rect, pointer::Act::Row(i, pointer::OK));
@@ -152,7 +181,12 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     }
     let ch = h - 60.0;
     d.box3([cx, y, cw, ch], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
-    let head = if r.pair.is_some() { format!("MATCH {} - YOUR TEAM AGAINST", r.wins() + 1) } else { format!("MATCH {}", r.wins() + 1) };
+    let head = match (&r.mate, &r.pair) {
+        // F37: a local doubles run names your partner
+        (Some(mate), Some(_)) => format!("MATCH {} - YOU & {} AGAINST", r.wins() + 1, m.gauntlet_name(&mate.0).to_uppercase()),
+        (None, Some(_)) => format!("MATCH {} - YOUR TEAM AGAINST", r.wins() + 1),
+        _ => format!("MATCH {}", r.wins() + 1),
+    };
     d.label(&head, cx + cw / 2.0, y + 12.0, 12.0, cw - 30.0, MUTED);
     let [you, foe] = r.match_picks();
     // F25: you and the computer player big in 3D with your grades, the lines kept under them
@@ -176,7 +210,7 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     };
     line(d, &format!("{} so far, started at {}", wins(r.wins()), rank_name(r.start)), INK);
     if let Some(b) = r.beaten.last() {
-        line(d, &format!("Last: beat {} ({}) {}-{}", m.gauntlet_name(&b.foe), rank_name(b.rank), b.games[0], b.games[1]), MUTED);
+        line(d, &format!("Last: beat {} ({}) {}-{}", foes_named(m, &b.foe, b.pair.as_ref()), rank_name(b.rank), b.games[0], b.games[1]), MUTED);
     }
     if l.last().is_some_and(|t| t.rank == r.rank) && r.wins() > 0 && r.beaten.last().is_some_and(|b| b.rank == r.rank) {
         line(d, "Top of the ladder: every win from here stays at the top", MUTED);
@@ -201,9 +235,10 @@ fn over(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32)
     let mid = x + w / 2.0;
     d.label("Run over", mid, by + 12.0, 32.0, bw - 30.0, INK);
     face_frame(d, (Tex::Face(m.gauntlet_face(&r.foe.0)), [0.0, 0.0, 64.0, 64.0]), mid, by + 82.0, 44.0, WHITE);
+    let foes = foes_named(m, &r.foe.0, local_pair(r));
     let ended = match o.lost {
-        Some(g) => format!("Lost to {} ({}) {}-{}", m.gauntlet_name(&r.foe.0), rank_name(r.rank), g[0], g[1]),
-        None => format!("Given up or left against {} ({})", m.gauntlet_name(&r.foe.0), rank_name(r.rank)),
+        Some(g) => format!("Lost to {foes} ({}) {}-{}", rank_name(r.rank), g[0], g[1]),
+        None => format!("Given up or left against {foes} ({})", rank_name(r.rank)),
     };
     d.label(&ended, mid, by + 112.0, 16.0, bw - 30.0, INK);
     d.label(&wins(r.wins()), mid, by + 136.0, 28.0, bw - 30.0, INK);

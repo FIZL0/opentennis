@@ -3,16 +3,7 @@
 
 use super::*;
 
-/// Ranks by row as `tests.rs`'s: each character's costumes 0–3 at rank `ch`, 5–8 at `ch + 1`, 4 and 9 at `ch + 2`.
-fn ranks() -> Vec<u8> {
-    let mut v = vec![0u8; 14 * 6];
-    for ch in 0..14 {
-        v[ch] = ch as u8;
-        v[14 + ch] = ch as u8 + 1;
-        v[42 + ch] = ch as u8 + 2;
-    }
-    v
-}
+use super::tests::ranks;
 
 /// An installed mod character: `id`, its body `donor`, its AI row and its costume count.
 fn mod_char(id: &str, donor: usize, ai_row: usize, costumes: usize) -> crate::mods::Mod {
@@ -146,7 +137,7 @@ fn gauntlet_saved_run_reads_old_and_survives_a_removed_mod() {
     r.foe = mod_pick("hst_m", 4);
     r.won(&l, [4, 2]);
     r.foe = mod_pick("hst_m", 1);
-    let text = serde_json::to_string(&Saved { run: Some(r.clone()), best: None, team: None }).unwrap();
+    let text = serde_json::to_string(&Saved { run: Some(r.clone()), best: None, team: None, ..Default::default() }).unwrap();
     assert!(text.contains("\"hst_m\""), "{text}");
     let back: Saved = serde_json::from_str(&text).unwrap();
     assert_eq!(back.run.as_ref(), Some(&r));
