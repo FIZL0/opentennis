@@ -198,6 +198,8 @@ fn night(d: &mut Draw, [l, t0, r, b]: [f32; 4]) {
         let (x, y, size) = (l + rnd() * w, t0 + rnd() * h * 0.75, 0.6 + rnd() * 1.2);
         rounded(d, [x, y, size, size], size / 2.0, WHITE, 20.0 + 40.0 * rnd());
     }
+    // F50: the Milky Way photo over the drawn sky (which shows if it can't be read), the beams over both
+    super::backdrop::draw(d, super::backdrop::Backdrop::Night, [l, t0, r, b]);
     // the beams: two each side, from a light above the top edge, each a soft band with a brighter core
     let (cx, ay) = (l + w / 2.0, t0 - h * 0.1);
     let len = (w.max(h)) * 2.0;
