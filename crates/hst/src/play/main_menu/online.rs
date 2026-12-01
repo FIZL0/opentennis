@@ -2392,8 +2392,6 @@ fn online_screen(d: &mut Draw, m: &Menu, hand_x: f32) {
     // B441: the name's popup up over it: its row on, the hand the popup's
     let popup = m.screen == Screen::Code;
     let sel = online_back_row(m);
-    // B807: the Team up menu up over it: the hand is the popup's
-    let popup = popup || m.net.team.ask.is_some();
     let rects = row_rects(&m.grid);
     // B695: scrolled on a short view to keep the chosen row on it; B807: with no scroll bar (it showed as a stray blue
     // line through the bars), the hand keeping its row on the page

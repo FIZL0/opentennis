@@ -686,22 +686,33 @@ mod tests {
         assert_eq!((m.net.team.ask, net(&out).len(), m.screen), (None, 0, Screen::Lobby));
     }
 
-    /// B807: ↑↓ in the Team up menu over the Online menu move only the popup: the page behind stays scrolled to its
-    /// Team up bar, and Cancel puts its hand back there.
+    /// B807: ↑↓ in the Team up menu over the Online menu move only the popup: on a view short enough that the page
+    /// scrolls, its rows are drawn where they were before the popup opened, and Cancel puts its hand back on Team up.
     #[test]
     fn team_menu_leaves_the_online_page_still() {
-        let mut m = Menu { screen: Screen::Online, sel: super::super::TEAM_ROW, ..Menu::default() };
+        use super::super::super::{Anchor, Draw, Grid, Text};
+        let text = Text { msg: Vec::new(), glyphs: Default::default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+        // the page's rows as drawn (which rows, and their tap rects), without the popup over it
+        let rows = |m: &Menu| {
+            let mut d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+            super::super::online_screen(&mut d, m, 0.0);
+            d.hits.iter().filter_map(|h| if let Act::Row(i, _) = h.act { Some((i, h.rect)) } else { None }).collect::<Vec<_>>()
+        };
+        let team = super::super::TEAM_ROW;
+        let mut m = Menu { screen: Screen::Online, sel: team, grid: Grid::fit_at(32.0 / 9.0, 2.0), ..Menu::default() };
+        let page = rows(&m);
+        let singles = Menu { sel: 0, ..Menu { screen: Screen::Online, grid: m.grid, ..Menu::default() } };
+        assert_ne!(page, rows(&singles), "the view must be short enough to scroll");
         let mut out = Vec::new();
         m.team_ask(false, &mut out);
-        assert_eq!(super::super::online_back_row(&m), super::super::TEAM_ROW);
         let down = Press { down: true, ..Default::default() };
         let up = Press { up: true, ..Default::default() };
-        for k in [down, down, down, up, down, down, down] {
+        for k in [up, down, down, down, up, down, down, down] {
             m.team_ask_step(k, &mut out);
-            assert_eq!((m.screen, super::super::online_back_row(&m)), (Screen::Online, super::super::TEAM_ROW), "sel {}", m.sel);
+            assert_eq!(rows(&m), page, "popup on row {}", m.sel);
         }
         m.team_ask_step(Press { back: true, ..Default::default() }, &mut out);
-        assert_eq!((m.net.team.ask, m.sel, super::super::online_back_row(&m)), (None, super::super::TEAM_ROW, super::super::TEAM_ROW));
+        assert_eq!((m.net.team.ask, m.sel, rows(&m)), (None, team, page));
     }
 
     /// F42: an ordinary lobby goes into Team up without re-hosting: Doubles → Tournament → the Team up menu, whose

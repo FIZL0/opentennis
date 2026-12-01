@@ -13,11 +13,11 @@
 ## Change
 
 - `online_screen` (crates/hst/src/play/main_menu/online.rs): still scrolls the rows so the chosen one stays on the page, but drops the bar's quads (truncates `Draw::out` back to its length before the `scrolled` call). The page has no scroll bar now.
-- New `online_back_row(m)` picks the row the page scrolls to: Team up while its menu is open, the name/code popup's row while one is up, else the chosen row. The back page's hand is hidden while Team up is open, as it already was for the name/code popup.
+- New `online_back_row(m)` picks the row the page scrolls to: Team up while its menu is open, the name/code popup's row while one is up, else the chosen row. The back page's hand stays on Team up while the popup is open.
 
 ## Test
 
-- `team_menu_leaves_the_online_page_still` (crates/hst/src/play/main_menu/online/team.rs): opens Team up from the Online menu, presses ↓/↑ seven times and Cancel, and checks the back page's row stays on Team up throughout.
+- `team_menu_leaves_the_online_page_still` (crates/hst/src/play/main_menu/online/team.rs): on a view short enough that the Online page scrolls (32:9 at 2× menu size), draws the page before Team up opens and after each of eight ↑/↓ presses in it and Cancel, and checks the same rows are drawn at the same rects every time (it fails without the fix: the page scrolls back to Singles/Doubles).
 
 ## Shots
 
