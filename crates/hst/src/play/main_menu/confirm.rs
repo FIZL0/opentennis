@@ -69,6 +69,10 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &
     // the top bar: the title (Back for the pointer), Singles / Doubles (1P's □ or a tap)
     frame::bar(d, &g, "Ready to play?", m.doubles, false, frame::page_glyph(m, Some(0)).filter(|_| !m.online()), !m.online(), false);
     d.hit(g.title, pointer::press(|k| k.back = true));
+    // F56: who's playing, right of the title, if it fits before the code pill (where there's one) and the mode
+    let [tx, ty, _, th] = g.title;
+    let room = if g.pill[2] > 0.0 { g.pill[0] } else { g.mode[0] };
+    d.title_chip(tx + d.width("Ready to play?", g.y(30.0)), ty + th / 2.0, room, g.y(1.0));
     // online singles names no sides: each client keeps its own player on the near side (B490)
     // M120: online, no court behind the plates
     let stage = if m.online() { frame::sides } else { frame::stage };

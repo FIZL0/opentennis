@@ -26,6 +26,8 @@ mod player_card;
 mod switch;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_settle;
 mod tiles;
 
 use self::backdrop::*;
@@ -66,6 +68,9 @@ pub(super) struct Club {
     pub(in crate::play::main_menu) pending: Option<Row>,
     /// F54: player 2's device in a Friends here co-op (Challenge, Daily): the partner's seat (`co_op`).
     mate: Option<Dev>,
+    /// F56: the mode tile the pages up now were opened from (`club_settle`), so its deeper pages (the select, the
+    /// confirm, the lobby) wear the who's-playing chip too.
+    mode: Option<Row>,
 }
 
 /// F53: the Clubhouse's rows: Continue and Rematch while there's one, the five mode tiles, the update tiles, online's
@@ -290,9 +295,55 @@ impl Menu {
         }
     }
 
+    /// F56: each frame, before any press: home remembers the mode tile it's on (the page it opens and those after it
+    /// wear the chip), and an online page's way home (`Club::came`) is dropped once the menu is somewhere it can't
+    /// lead from: home, or an offline page that isn't online's (a match launched from a lobby and quit from its pause
+    /// menu, a page opened to online from), so a later lobby's Back goes where it was opened from.
+    pub(super) fn club_settle(&mut self) {
+        let home = self.screen == Screen::Main && !self.saved.open;
+        if home {
+            let rows = self.main_rows();
+            self.club.mode = rows.get(self.sel).copied().filter(|r| switch::MODES.contains(r));
+        }
+        let online_page = matches!(
+            self.screen,
+            Screen::Online | Screen::Lobbies | Screen::Lobby | Screen::Code | Screen::Mode | Screen::Assign | Screen::Chars | Screen::Confirm | Screen::Playing
+        );
+        if self.screen == Screen::Main || !(self.online() || online_page) {
+            self.club.came = None;
+        }
+    }
+
+    /// F56: the chip a page's title band shows: who's playing on a page a mode tile opened (`label`, its name on the
+    /// title tab) and on the pages after it (the select, the confirm, a lobby: Online while one is up); none on home,
+    /// Settings, Mods or Extras.
+    pub(super) fn page_chip(&self, label: Option<&'static str>) -> Option<&'static str> {
+        if let Some(c) = chip(self, label) {
+            return Some(c);
+        }
+        let deeper = matches!(
+            self.screen,
+            Screen::Mode
+                | Screen::Assign
+                | Screen::Chars
+                | Screen::Confirm
+                | Screen::Online
+                | Screen::Lobbies
+                | Screen::Lobby
+                | Screen::Tournament
+                | Screen::Gauntlet
+                | Screen::Challenge
+        );
+        if !on() || !deeper || self.club.mode.is_none() {
+            return None;
+        }
+        Some(if self.online() { Party::Online.words() } else { self.club.party.words() })
+    }
+
     /// Each frame (the live menu): a pressed tile's ✕, due once its squash has played.
     pub(super) fn club_due(&mut self, dt: f32) -> Option<(Dev, Press)> {
         self.club.live = true;
+        self.club_settle();
         let (dev, row, t) = self.club.press?;
         if self.screen != Screen::Main {
             self.club.press = None;

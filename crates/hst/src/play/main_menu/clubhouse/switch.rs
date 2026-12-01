@@ -37,7 +37,7 @@ impl Party {
 }
 
 /// The mode tiles' names, whose pages wear the who's-playing chip.
-const MODES: [Row; 5] = [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily];
+pub(super) const MODES: [Row; 5] = [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily];
 
 /// The chip a page opened from the Clubhouse tile `label` shows on its title band: who's playing, for a mode tile.
 pub(in crate::play::main_menu) fn chip(m: &Menu, label: Option<&'static str>) -> Option<&'static str> {

@@ -344,6 +344,8 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         return online_chars(d, m, text, bind, pads);
     }
     if contest.is_some() {
+        // F56: who's playing, right of the title
+        d.title_chip(l + 32.0 + d.width(title, size), t + 31.0 * PY, r - MARGIN * PX, PY);
         // F22: no mode pill (the match sets it), the match's conditions in the strip
         let c = player_columns(d, m, text, bind, pads);
         let g = m.confirm_geo();
@@ -370,6 +372,8 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     let mw = d.width(mode, ms) + 28.0 * PX + gw;
     let mx = r - MARGIN * PX - mw;
     let my = t + 16.0 * PY;
+    // F56: who's playing, right of the title, if it fits before the mode pill
+    d.title_chip(l + 32.0 + d.width(title, size), my + 15.0 * PY, mx, PY);
     rounded(d, [mx, my, mw, 30.0 * PY], 15.0, WHITE, 128.0);
     rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 26.0 * PY], 13.0, hex(fill), 128.0);
     if let Some(style) = glyph {

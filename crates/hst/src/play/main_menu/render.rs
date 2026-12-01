@@ -42,8 +42,8 @@ pub(super) fn draw(
     ticker.1 += time.delta_secs() * 60.0;
     // B813: a page opened from a Clubhouse tile reads the tile's name on its title tab
     let label = slide.label(slide::Page::of(&menu));
-    // F53: a page a Clubhouse mode tile opened says who's playing on its title band
-    let chip = clubhouse::chip(&menu, label);
+    // F53: a page a Clubhouse mode tile opened says who's playing on its title band (F56: the pages after it too)
+    let chip = menu.page_chip(label);
     let d = title_bar::labelled(label, || title_bar::chipped(chip, || drawn(&menu, &art.2, &bind, &pads, controllers, hand_x)));
     *hits = pointer::Hits(d.hits, d.outside);
     let (quads, said) = (d.out, d.said);

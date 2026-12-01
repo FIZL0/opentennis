@@ -176,6 +176,24 @@ impl Draw<'_> {
         tab
     }
 
+    /// F56: the who's-playing chip (`chipped`) on a page whose title is plain words on its top bar (the select, the
+    /// confirm): right of words ending at `x`, centred on `mid`, at scale `k` (the page's units per window unit
+    /// down). Drawn only where it ends before `room` (the top bar's next pill's left), so it never crowds one off a
+    /// narrow view. Whether it was drawn.
+    pub(super) fn title_chip(&mut self, x: f32, mid: f32, room: f32, k: f32) -> bool {
+        let Some(chip) = CHIP.get() else { return false };
+        let (size, h, gap) = (CHIP_SIZE * k, CHIP_H * k, CHIP_GAP * k);
+        let w = self.width(chip, size) + 2.0 * CHIP_PAD * k;
+        let x = x + 2.0 * gap;
+        if x + w + gap > room {
+            return false;
+        }
+        let y = mid - h / 2.0;
+        self.pill_at([x, y, w, h], [DARK, WHITE, WHITE], 128.0);
+        self.label(chip, x + w / 2.0, y + (h - size) / 2.0, size, w - 8.0 * k, DARK);
+        true
+    }
+
     /// The Back arrow some screens show on their title tab, before the words.
     pub(super) fn title_arrow(&mut self) {
         let anchor = self.anchor;

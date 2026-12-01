@@ -1650,6 +1650,10 @@ impl Menu {
         (self.net.joinable, self.net.early) = (false, false);
         self.screen = Screen::Online;
         out.push(Effect::Sound(1));
+        // F56: opened to online from a page: back on that page, never home on an older Clubhouse tile's way back
+        if opened != 0 {
+            self.club.came = None;
+        }
         // F53: opened from the Clubhouse: back there
         if self.home_from_online(out) {
             return;
