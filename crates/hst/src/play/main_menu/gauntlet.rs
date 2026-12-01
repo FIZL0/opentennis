@@ -11,15 +11,43 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
-use super::{CHAR_NAMES, CHARS, COSTUMES, COURTS, Dev, Draw, Effect, GAMES, GOLD, GRID, INK, Menu, Player, Press, RANK_NAMES, Screen, Tex, UMPIRES, WHITE, Who, dice, face_frame, pointer};
+use super::{CHAR_NAMES, CHARS, COSTUMES, COURTS, Dev, Draw, Effect, GAMES, GOLD, INK, Menu, Player, Press, RANK_NAMES, Screen, Tex, UMPIRES, WHITE, Who, dice, face_frame, pointer};
 use crate::play::save_game;
 use crate::play::tournament::Dice;
+
+/// A Gauntlet player's character: a disc character, or (F30) a mod character by its id (kept by id, not by its place
+/// in the menu's mod list, which changes as mods come and go). Saved as the bare number or the id's text, so runs kept
+/// before mod characters could play still read.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Char {
+    Disc(usize),
+    Mod(String),
+}
+
+impl Char {
+    /// The disc character's number (a mod character: none).
+    pub(super) fn disc(&self) -> Option<usize> {
+        match self {
+            Char::Disc(c) => Some(*c),
+            Char::Mod(_) => None,
+        }
+    }
+}
+
+/// F30: a mod character the ladder can draw as a computer player: its id, its AI row and the costumes it can play.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ModFoe {
+    pub id: String,
+    pub ai_row: usize,
+    pub costumes: Vec<usize>,
+}
 
 /// A rung of the ladder: a rank and every (character, costume) a computer player plays it on, in singles.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Rung {
     pub rank: u8,
-    pub picks: Vec<(usize, usize)>,
+    pub picks: Vec<(Char, usize)>,
 }
 
 /// The ladder, lowest rank first: one rung for each rank some disc character plays at in some costume.
@@ -29,14 +57,20 @@ pub(super) fn ladder(ranks: &[u8]) -> Vec<Rung> {
 
 /// F34: the singles ladder, or (`doubles`) the team-up ladder of the computer players' doubles ranks.
 pub(super) fn ladder_of(ranks: &[u8], doubles: bool) -> Vec<Rung> {
+    ladder_with(ranks, &[], doubles)
+}
+
+/// F30: the ladder with the mod characters `mods` on it too, each costume at the rank its AI row gives it (the row the
+/// match plays it on, as a disc character's costume).
+pub(super) fn ladder_with(ranks: &[u8], mods: &[ModFoe], doubles: bool) -> Vec<Rung> {
+    let disc = (0..CHARS).flat_map(|ch| (0..COSTUMES).map(move |co| (Char::Disc(ch), ch, co)));
+    let modded = mods.iter().flat_map(|m| m.costumes.iter().map(|&co| (Char::Mod(m.id.clone()), m.ai_row, co)));
     let mut v: Vec<Rung> = Vec::new();
-    for ch in 0..CHARS {
-        for co in 0..COSTUMES {
-            let rank = super::com_rank(ranks, ch, co, doubles) as u8;
-            match v.iter_mut().find(|r| r.rank == rank) {
-                Some(r) => r.picks.push((ch, co)),
-                None => v.push(Rung { rank, picks: vec![(ch, co)] }),
-            }
+    for (who, row, co) in disc.chain(modded) {
+        let rank = super::com_rank(ranks, row, co, doubles) as u8;
+        match v.iter_mut().find(|r| r.rank == rank) {
+            Some(r) => r.picks.push((who, co)),
+            None => v.push(Rung { rank, picks: vec![(who, co)] }),
         }
     }
     v.sort_by_key(|r| r.rank);
@@ -52,6 +86,11 @@ pub(super) fn set_ranks(r: &[u8]) {
 
 fn rungs() -> Vec<Rung> {
     ladder(&RANKS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// F30: the singles ladder with the mod characters `mods` on it.
+fn rungs_with(mods: &[ModFoe]) -> Vec<Rung> {
+    ladder_with(&RANKS.lock().unwrap_or_else(|e| e.into_inner()), mods, false)
 }
 
 /// F34: the team-up ladder (doubles ranks).
@@ -70,10 +109,10 @@ fn rung_of(l: &[Rung], rank: u8) -> usize {
 }
 
 /// A match won on the way: the rank beaten, the character it was on, the games (yours first).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Beat {
     pub rank: u8,
-    pub foe: usize,
+    pub foe: Char,
     pub games: [i32; 2],
 }
 
@@ -85,8 +124,8 @@ pub(super) struct Run {
     pub start: u8,
     pub rank: u8,
     /// Your character and costume (F26: the latest pick, made again before each match), and the next computer player's.
-    pub you: (usize, usize),
-    pub foe: (usize, usize),
+    pub you: (Char, usize),
+    pub foe: (Char, usize),
     /// Games in the one set each match plays.
     pub games: i32,
     pub beaten: Vec<Beat>,
@@ -95,16 +134,17 @@ pub(super) struct Run {
     pub swap: bool,
     /// F34: a team-up run's second computer player (the first is `foe`); `None`: a singles run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pair: Option<(usize, usize)>,
+    pub pair: Option<(Char, usize)>,
 }
 
 impl Run {
-    /// A run from rung `start`, on character `you` (`None`: drawn now), its first computer player drawn.
-    pub fn new(l: &[Rung], start: usize, you: Option<usize>, games: i32, seed: u64) -> Run {
+    /// A run from rung `start`, on character `you` (`None`: a disc character drawn now), its first computer player
+    /// drawn.
+    pub fn new(l: &[Rung], start: usize, you: Option<Char>, games: i32, seed: u64) -> Run {
         let mut d = Dice::new(seed);
-        let you = you.unwrap_or_else(|| d.below(CHARS));
+        let you = you.unwrap_or_else(|| Char::Disc(d.below(CHARS)));
         let rank = l.get(start).map_or(0, |r| r.rank);
-        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (0, 0), games, beaten: Vec::new(), swap: false, pair: None };
+        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (Char::Disc(0), 0), games, beaten: Vec::new(), swap: false, pair: None };
         r.draw_foe(l);
         r
     }
@@ -112,8 +152,8 @@ impl Run {
     /// F34: a team-up run from rung `start` of the doubles ladder `l`, `you` the host's pick (for the faces): each
     /// match a pair of the rung's computer players, two characters.
     pub fn team(l: &[Rung], start: usize, you: (usize, usize), games: i32, seed: u64) -> Run {
-        let mut r = Run::new(l, start, Some(you.0), games, seed);
-        (r.you, r.pair) = (you, Some((0, 0)));
+        let mut r = Run::new(l, start, Some(Char::Disc(you.0)), games, seed);
+        (r.you, r.pair) = ((Char::Disc(you.0), you.1), Some((Char::Disc(0), 0)));
         r.draw_foe(l);
         r
     }
@@ -126,20 +166,20 @@ impl Run {
     fn draw_foe(&mut self, l: &[Rung]) {
         let Some(rung) = l.get(rung_of(l, self.rank)) else { return };
         let mut d = Dice::new(self.seed ^ (self.wins() as u64 + 1).wrapping_mul(0x2545_F491_4F6C_DD1D));
-        let others: Vec<_> = rung.picks.iter().copied().filter(|p| p.0 != self.you.0).collect();
+        let others: Vec<_> = rung.picks.iter().filter(|p| p.0 != self.you.0).cloned().collect();
         let from = if others.is_empty() { &rung.picks } else { &others };
-        self.foe = from[d.below(from.len())];
+        self.foe = from[d.below(from.len())].clone();
         if self.pair.is_some() {
             // F34: the foe's partner, another character of the same rung (yours and the foe's avoided where it can)
-            let apart: Vec<_> = rung.picks.iter().copied().filter(|p| p.0 != self.foe.0 && p.0 != self.you.0).collect();
-            let apart = if apart.is_empty() { rung.picks.iter().copied().filter(|p| *p != self.foe).collect() } else { apart };
-            self.pair = Some(apart.get(d.below(apart.len().max(1))).copied().unwrap_or(self.foe));
+            let apart: Vec<_> = rung.picks.iter().filter(|p| p.0 != self.foe.0 && p.0 != self.you.0).cloned().collect();
+            let apart = if apart.is_empty() { rung.picks.iter().filter(|p| **p != self.foe).cloned().collect() } else { apart };
+            self.pair = Some(apart.get(d.below(apart.len().max(1))).cloned().unwrap_or_else(|| self.foe.clone()));
         }
     }
 
     /// The match won, by `games` (yours first): a rung up (at the top: another of the top's), the next drawn.
     pub fn won(&mut self, l: &[Rung], games: [i32; 2]) {
-        self.beaten.push(Beat { rank: self.rank, foe: self.foe.0, games });
+        self.beaten.push(Beat { rank: self.rank, foe: self.foe.0.clone(), games });
         let at = rung_of(l, self.rank);
         self.rank = l.get(at + 1).or(l.get(at)).map_or(self.rank, |r| r.rank);
         self.draw_foe(l);
@@ -147,12 +187,12 @@ impl Run {
 
     /// The match's two sides: yours (in another costume if the computer player has yours on your character too), then
     /// the computer player's.
-    pub fn match_picks(&self) -> [(usize, usize); 2] {
-        let mut you = self.you;
-        if you == self.foe {
+    pub fn match_picks(&self) -> [(Char, usize); 2] {
+        let mut you = self.you.clone();
+        if you == self.foe && matches!(you.0, Char::Disc(_)) {
             you.1 = (you.1 + 1) % COSTUMES;
         }
-        [you, self.foe]
+        [you, self.foe.clone()]
     }
 }
 
@@ -254,9 +294,10 @@ pub(super) struct Over {
 #[derive(Clone, Debug)]
 pub(super) struct Gauntlet {
     pub page: Page,
-    /// The Setup page's picks: the starting rung, your character (`None`: Random), the games' index in [`GAMES`].
+    /// The Setup page's picks: the starting rung, your character (`None`: Random; F30: a mod character too), the
+    /// games' index in [`GAMES`].
     pub start: usize,
-    pub you: Option<usize>,
+    pub you: Option<Who>,
     /// B794: your costume on that character and your hand swap, picked on the roster.
     pub costume: usize,
     pub swap: bool,
@@ -276,10 +317,68 @@ impl Default for Gauntlet {
     }
 }
 
-impl Gauntlet {
-    /// The ladder this run climbs: the singles one, or a team-up run's doubles one.
-    pub(super) fn ladder(&self) -> Vec<Rung> {
-        if self.team { team_rungs() } else { rungs() }
+impl Menu {
+    /// The ladder this run climbs: the singles one with this machine's mod characters on it (F30), or a team-up run's
+    /// doubles one (disc characters only: every machine in the lobby has those).
+    pub(super) fn gauntlet_ladder(&self) -> Vec<Rung> {
+        if self.gauntlet.team { team_rungs() } else { rungs_with(&self.gauntlet_mods()) }
+    }
+
+    /// F30: the mod characters a Gauntlet computer player can be: this machine's own (no costume packs, which are
+    /// their disc character's costumes, and no joke characters, as Random leaves them out), each costume that loads.
+    pub(super) fn gauntlet_mods(&self) -> Vec<ModFoe> {
+        (0..self.own_mods())
+            .filter(|&i| self.mods[i].costume_of.is_none() && !self.mods[i].joke())
+            .map(|i| ModFoe { id: self.mods[i].id.clone(), ai_row: self.mods[i].ai_row, costumes: (0..self.mods[i].costumes.len()).filter(|&k| !self.broken.contains(&(i, k))).collect() })
+            .filter(|m| !m.costumes.is_empty())
+            .collect()
+    }
+
+    /// F30: a run's character as the select has it (`None`: a mod character not installed any more).
+    pub(super) fn gauntlet_who(&self, c: &Char) -> Option<Who> {
+        match c {
+            Char::Disc(ch) => (*ch < CHARS).then_some(Who::Disc(*ch)),
+            Char::Mod(id) => (0..self.own_mods()).find(|&i| self.mods[i].id == *id && self.mods[i].costume_of.is_none()).map(Who::Mod),
+        }
+    }
+
+    /// F30: the select's character as a run keeps it (`None`: a mod index out of the list).
+    pub(super) fn gauntlet_char(&self, w: Who) -> Option<Char> {
+        match w {
+            Who::Disc(ch) => Some(Char::Disc(ch)),
+            Who::Mod(i) => self.mods.get(i).map(|m| Char::Mod(m.id.clone())),
+        }
+    }
+
+    /// F30: a run's character's name (a mod character gone: "Removed character").
+    pub(super) fn gauntlet_name(&self, c: &Char) -> String {
+        match self.gauntlet_who(c) {
+            Some(Who::Disc(ch)) => CHAR_NAMES[ch].to_string(),
+            Some(Who::Mod(i)) => self.mods[i].name.clone(),
+            None => "Removed character".to_string(),
+        }
+    }
+
+    /// F30: the face a run's character shows (a mod character gone: the first disc character's, never a crash).
+    pub(super) fn gauntlet_face(&self, c: &Char) -> Who {
+        self.gauntlet_who(c).unwrap_or(Who::Disc(0))
+    }
+
+    /// F30: a kept run whose mod characters are gone carries on: your character (removed) becomes a disc character
+    /// drawn by the run's seed, on its first costume (the next Play opens the select on it to keep or change); the
+    /// next computer player (removed) is drawn again from the ladder as it is now.
+    pub(super) fn gauntlet_heal(&mut self) {
+        let l = self.gauntlet_ladder();
+        let gone = |m: &Menu, c: &Char| m.gauntlet_who(c).is_none();
+        let Some(r) = self.gauntlet.run.as_ref() else { return };
+        let (you_gone, foe_gone) = (gone(self, &r.you.0), gone(self, &r.foe.0));
+        let Some(r) = self.gauntlet.run.as_mut() else { return };
+        if you_gone {
+            r.you = (Char::Disc(Dice::new(r.seed).below(CHARS)), 0);
+        }
+        if foe_gone || you_gone && r.foe.0 == r.you.0 {
+            r.draw_foe(&l);
+        }
     }
 }
 
@@ -287,6 +386,8 @@ mod draw;
 mod step;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_mods;
 
 pub(super) use draw::{layout, picture};
 pub(super) use step::{faces, sample};

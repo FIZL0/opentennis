@@ -247,7 +247,7 @@ impl Menu {
                 (g.team, g.run, g.over, g.page, g.best) = (true, None, None, Page::Setup, gauntlet::saved().team);
             }
             if let Some((ch, co)) = host.filter(|p| p.0 < super::super::CHARS) {
-                (g.you, g.costume) = (Some(ch), co);
+                (g.you, g.costume) = (Some(crate::play::main_menu::Who::Disc(ch)), co);
             }
             self.go(Screen::Gauntlet, out);
         } else if mode == TEAM_DAILY {
@@ -360,7 +360,8 @@ impl Menu {
         match self.team_mode() {
             TEAM_GAUNTLET => {
                 let r = self.gauntlet.run.as_ref()?;
-                Some([Pick::disc(r.foe.0, r.foe.1), r.pair.map_or(Pick::disc(r.foe.0, r.foe.1), |p| Pick::disc(p.0, p.1))])
+                let disc = |p: &(gauntlet::Char, usize)| Pick::disc(p.0.disc().unwrap_or(0), p.1);
+                Some([disc(&r.foe), r.pair.as_ref().map_or(disc(&r.foe), disc)])
             }
             TEAM_CHALLENGE | TEAM_DAILY => {
                 let s = self.team_rules()?;
@@ -644,7 +645,7 @@ mod tests {
     }
 
     fn ladder() -> Vec<gauntlet::Rung> {
-        (0..5u8).map(|r| gauntlet::Rung { rank: r, picks: vec![(r as usize * 2, 0), (r as usize * 2 + 1, 5), (13, r as usize % 4)] }).collect()
+        (0..5u8).map(|r| gauntlet::Rung { rank: r, picks: vec![(gauntlet::Char::Disc(r as usize * 2), 0), (gauntlet::Char::Disc(r as usize * 2 + 1), 5), (gauntlet::Char::Disc(13), r as usize % 4)] }).collect()
     }
 
     /// The mode pill cycles Singles / Doubles / Tournament as before; on a team-up lobby it opens the Team up menu,
@@ -804,12 +805,12 @@ mod tests {
         let mut m = lobby(TEAM_GAUNTLET, true);
         let mut out = Vec::new();
         assert!(m.team_setup(&mut out));
-        assert_eq!((m.screen, m.gauntlet.team, m.gauntlet.you, m.gauntlet.costume), (Screen::Gauntlet, true, Some(3), 1));
+        assert_eq!((m.screen, m.gauntlet.team, m.gauntlet.you, m.gauntlet.costume), (Screen::Gauntlet, true, Some(crate::play::main_menu::Who::Disc(3)), 1));
         let l = ladder();
         m.gauntlet.run = Some(Run::team(&l, 1, (3, 1), 4, 7));
         m.gauntlet.page = Page::Ladder;
         let r = m.gauntlet.run.clone().unwrap();
-        let pair = r.pair.unwrap();
+        let pair = r.pair.clone().unwrap();
         assert!(pair.0 != r.foe.0, "two characters across the net");
         out.clear();
         m.team_match(&mut out);
@@ -817,7 +818,7 @@ mod tests {
         let Some(Cmd::Lineup(true, seats)) = cmds.iter().find(|c| matches!(c, Cmd::Lineup(..))) else { panic!("{cmds:?}") };
         let peers: Vec<&str> = seats.iter().map(|s| s.as_ref().unwrap().peer.as_str()).collect();
         assert_eq!(peers, [HOST, "g", CPU, CPU]);
-        assert_eq!((seats[2].as_ref().unwrap().pick.char, seats[3].as_ref().unwrap().pick.char), (r.foe.0, pair.0));
+        assert_eq!((seats[2].as_ref().unwrap().pick.char, seats[3].as_ref().unwrap().pick.char), (r.foe.0.disc().unwrap(), pair.0.disc().unwrap()));
         assert!(cmds.iter().any(|c| matches!(c, Cmd::TeamRun(w) if !w.is_empty())));
         assert!(!cmds.contains(&Cmd::Start), "not before the lobby has the line-up");
         m.net.room.as_mut().unwrap().ver += 1;

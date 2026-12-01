@@ -64,7 +64,13 @@ impl Menu {
     pub(super) fn contest_gauntlet(&mut self, out: &mut Vec<Effect>) {
         self.contest_seat(false);
         match self.gauntlet.you {
-            Some(c) => self.contest_put(0, (c, self.gauntlet.costume), false),
+            Some(Who::Disc(c)) => self.contest_put(0, (c, self.gauntlet.costume), false),
+            // F30: a mod character, on its costume
+            Some(w @ Who::Mod(_)) => {
+                self.players[0] = Player::default();
+                self.put(0, Some(w));
+                self.players[0].costume = self.gauntlet.costume.min(self.costumes(w).saturating_sub(1));
+            }
             None => self.players[0] = Player { random: true, ..default() },
         }
         self.players[0].swap = self.gauntlet.swap;
@@ -105,7 +111,8 @@ impl Menu {
             // the partner's Random card draws from the characters the match allows
             Some(Contest::Challenge) if cell.is_none() => p == 0,
             Some(Contest::Challenge) => !matches!(cell, Some(Who::Disc(ch)) if self.challenge.allowed(ch)),
-            Some(Contest::Gauntlet) => matches!(cell, Some(Who::Mod(_))),
+            // F30: any of this machine's mod characters (not a team-up's: the lobby's other machines may not have it)
+            Some(Contest::Gauntlet) => matches!(cell, Some(Who::Mod(i)) if self.gauntlet.team || i >= self.own_mods() || self.mods[i].costume_of.is_some()),
             None => false,
         }
     }
@@ -192,10 +199,11 @@ impl Menu {
                 self.challenge_start_picked(out);
             }
             Contest::Gauntlet => {
-                let you = (!self.players[0].random).then(|| pick(0));
+                let you = (!self.players[0].random).then(|| (self.who(0), self.players[0].costume));
+                // F30: a mod character plays as itself
                 self.gauntlet.you = you.map(|y| y.0);
-                // a mod's costume on a disc character stays out of the Gauntlet (mods are)
-                self.gauntlet.costume = you.map_or(0, |y| if y.1 < COSTUMES { y.1 } else { 0 });
+                // a mod's costume on a disc character (a costume pack) stays out of the Gauntlet
+                self.gauntlet.costume = you.map_or(0, |y| if matches!(y.0, Who::Mod(_)) || y.1 < COSTUMES { y.1 } else { 0 });
                 self.gauntlet.swap = self.players[0].swap;
                 self.contest = None;
                 self.gauntlet_begin_picked(out);
@@ -371,7 +379,7 @@ mod tests {
         assert_eq!((m.players[0].costume, m.players[0].swap), (costume, true));
 
         let mut m = Menu::default();
-        m.gauntlet.you = Some(3);
+        m.gauntlet.you = Some(Who::Disc(3));
         m.contest_gauntlet(&mut Vec::new());
         assert_eq!(m.players[0].char(), 3);
         m.step(Dev::Keys, Press { next: true, ..default() });
@@ -381,7 +389,7 @@ mod tests {
         let mut out = Vec::new();
         ready(&mut m, &mut out);
         let run = m.gauntlet.run.clone().expect("a run");
-        assert_eq!((run.you, run.swap), ((3, costume), true));
+        assert_eq!((run.you.clone(), run.swap), ((super::super::gauntlet::Char::Disc(3), costume), true));
         m.sel = 0;
         m.gauntlet_step(Press { ok: true, ..default() }, &mut out);
         // F26: the rung's character select opens on the kept pick
@@ -396,7 +404,7 @@ mod tests {
         (m.screen, m.sel) = (Screen::Gauntlet, 1);
         m.gauntlet.playing = false;
         m.gauntlet_step(Press { ok: true, ..default() }, &mut out);
-        assert_eq!((m.gauntlet.you, m.gauntlet.costume, m.gauntlet.swap), (Some(3), costume, true));
+        assert_eq!((m.gauntlet.you, m.gauntlet.costume, m.gauntlet.swap), (Some(Who::Disc(3)), costume, true));
     }
 
     /// B794: a doubles Challenge's partner never picked starts on the Random card, which draws a character the match

@@ -9,7 +9,7 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     super::super::arena::over_wall(d, m.grid.view, 0.0, &super::super::arena::DUSK, |d| d.frame(12, super::super::WALL));
     let (top, foot) = home::span(&m.grid);
     let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
-    let l = m.gauntlet.ladder();
+    let l = m.gauntlet_ladder();
     // F25: the ladder as medals up the right edge under the trophy, the rung you're on in gold
     if area[2] > 480.0 && !l.is_empty() {
         let g = &m.gauntlet;
@@ -159,12 +159,12 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     let card_h = (ch - 32.0 - 4.0 * 19.0 - 10.0).max(140.0);
     let bw = (cw - 60.0) / 2.0;
     // F34: a team-up run's next match is its two computer players, your team named over them
-    let cards = match r.pair {
-        Some(p) => [(foe.0, format!("COM - {}", rank_name(r.rank))), (p.0, format!("COM - {}", rank_name(r.rank)))],
-        None => [(you.0, "You".to_string()), (foe.0, format!("COM - {}", rank_name(r.rank)))],
+    let cards = match &r.pair {
+        Some(p) => [(&foe.0, format!("COM - {}", rank_name(r.rank))), (&p.0, format!("COM - {}", rank_name(r.rank)))],
+        None => [(&you.0, "You".to_string()), (&foe.0, format!("COM - {}", rank_name(r.rank)))],
     };
     for (k, (who, words)) in cards.into_iter().enumerate() {
-        super::super::clubhouse::big_card(d, k, Who::Disc(who), &words, [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h]);
+        super::super::clubhouse::big_card_named(d, k, m.gauntlet_face(who), &m.gauntlet_name(who), &words, [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h]);
     }
     let vs = if r.pair.is_some() { "&" } else { "vs" };
     d.label(vs, cx + cw / 2.0, y + 30.0 + card_h * 0.3, 20.0, 40.0, INK);
@@ -176,7 +176,7 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     };
     line(d, &format!("{} so far, started at {}", wins(r.wins()), rank_name(r.start)), INK);
     if let Some(b) = r.beaten.last() {
-        line(d, &format!("Last: beat {} ({}) {}-{}", CHAR_NAMES[b.foe], rank_name(b.rank), b.games[0], b.games[1]), MUTED);
+        line(d, &format!("Last: beat {} ({}) {}-{}", m.gauntlet_name(&b.foe), rank_name(b.rank), b.games[0], b.games[1]), MUTED);
     }
     if l.last().is_some_and(|t| t.rank == r.rank) && r.wins() > 0 && r.beaten.last().is_some_and(|b| b.rank == r.rank) {
         line(d, "Top of the ladder: every win from here stays at the top", MUTED);
@@ -200,10 +200,10 @@ fn over(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32)
     d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     let mid = x + w / 2.0;
     d.label("Run over", mid, by + 12.0, 32.0, bw - 30.0, INK);
-    face_frame(d, (Tex::Face(Who::Disc(r.foe.0)), [0.0, 0.0, 64.0, 64.0]), mid, by + 82.0, 44.0, WHITE);
+    face_frame(d, (Tex::Face(m.gauntlet_face(&r.foe.0)), [0.0, 0.0, 64.0, 64.0]), mid, by + 82.0, 44.0, WHITE);
     let ended = match o.lost {
-        Some(g) => format!("Lost to {} ({}) {}-{}", CHAR_NAMES[r.foe.0], rank_name(r.rank), g[0], g[1]),
-        None => format!("Given up or left against {} ({})", CHAR_NAMES[r.foe.0], rank_name(r.rank)),
+        Some(g) => format!("Lost to {} ({}) {}-{}", m.gauntlet_name(&r.foe.0), rank_name(r.rank), g[0], g[1]),
+        None => format!("Given up or left against {} ({})", m.gauntlet_name(&r.foe.0), rank_name(r.rank)),
     };
     d.label(&ended, mid, by + 112.0, 16.0, bw - 30.0, INK);
     d.label(&wins(r.wins()), mid, by + 136.0, 28.0, bw - 30.0, INK);
