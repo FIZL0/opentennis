@@ -40,6 +40,6 @@ User, 2026-12-01: picked option A of the K6 concept (Lilita One banners).
 - (c) The ceremony's 3D "Game, Set, Match!" model (the zoom-in before the end screen, i_gameset_00 model) still uses the
   disc's texture. Not in this task's scope; filed as F51.
 - (d) Texture packs that replace i_gameset_00 or result_gameset05 are no longer shown for these banners. Our drawing
-  wins unless `--original` is set.
+  wins unless `--original` is set; filed as F52.
 - (e) On the end screen the board is shrunk to fit (factor under 1), so the banner is drawn at the screen unit scale
   and minified slightly by the GPU, not drawn at exactly its on-screen size.
