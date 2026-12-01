@@ -10,6 +10,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
+use hst_data::{mtl, texhash, tim2};
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use tiny_skia::{
     Color as SkColor, FillRule, GradientStop, LinearGradient, Paint, Pixmap, Point, SpreadMode,
@@ -273,6 +275,44 @@ pub(super) struct Crisp {
 pub(super) fn on() -> bool {
     !menu_art::OFF.load(Ordering::Relaxed)
 }
+
+/// F52: the disc pictures our banners stand in for, as texture packs key them (key, PCSX2 names): the end screen's
+/// banner (`i_gameset_00`'s texture) and the rows sheet (`result_gameset05`). Unknown until the screen's setup reads
+/// them.
+static PACK_KEYS: Mutex<[Option<(String, Vec<String>)>; 2]> = Mutex::new([None, None]);
+
+/// F52: the end screen's banner as the disc's texture `t` is keyed.
+pub(super) fn know_banner(t: &mtl::Texture) {
+    let g = t.gs();
+    PACK_KEYS.lock().unwrap()[0] = Some((g.key(), g.pcsx2_names(t.width, texhash::TEXA)));
+}
+
+/// F52: the rows sheet as the disc's TIM2 `data` is keyed.
+pub(super) fn know_rows(data: &[u8]) {
+    if let Some(p) = tim2::decode_alpha8(data).ok().and_then(|p| p.into_iter().next()) {
+        PACK_KEYS.lock().unwrap()[1] = Some((p.gs().key(), texhash::tim2_names(&p)));
+    }
+}
+
+/// Whether a texture pack (or `texture-replacements/`) has its own picture of known disc picture `i`.
+fn packed(i: usize) -> bool {
+    crate::textures::replacing() && PACK_KEYS.lock().unwrap()[i].as_ref().is_some_and(|(k, n)| crate::textures::has(k, n))
+}
+
+/// F52: whether the end screen's banner is ours: not `--original`, and no texture pack replaces the disc's (a pack's
+/// picture wins, as over the menus' rebuilt sheets). Asked each frame, so a pack turned on or off shows at once.
+pub(super) fn banner_ours() -> bool {
+    on() && !packed(0)
+}
+
+/// F52: [`banner_ours`] for the ceremony's rows.
+pub(super) fn rows_ours() -> bool {
+    on() && !packed(1)
+}
+
+/// F52: the end screen's banner as the disc has it (or a texture pack's), for when it isn't ours.
+#[derive(Resource)]
+pub(super) struct DiscBanner(pub Handle<Image>);
 
 /// Every banner's image, empty until [`redraw`] draws it.
 pub(super) fn reserve(images: &mut Assets<Image>) -> Crisp {

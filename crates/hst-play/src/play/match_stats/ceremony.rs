@@ -151,8 +151,8 @@ pub(super) fn plan(local: &[bool], chars: &[i32], winner: usize, swapped: bool, 
 /// The banner and, in doubles, the shown team's name plate (640×448).
 pub(super) fn quads(plan: &Plan, doubles: bool) -> Vec<Quad> {
     let q = |tex, src: [i32; 4], dst: [i32; 4], rgb| Quad { tex, src: src.map(|c| c as f32), dst: dst.map(|c| c as f32), rgb, alpha: 128.0 };
-    // F39: our crisp row, or the disc's with `--original`
-    let row = if super::banner_art::on() { q(Tex::Own(super::banner_art::ROW + plan.row as u8), [0, 0, 256, 80], [192, 360, 256, 80], WHITE) } else { q(Tex::Gameset, [0, plan.row as i32 * 80, 256, 80], [192, 360, 256, 80], WHITE) };
+    // F39: our crisp row, or the disc's with `--original`; F52: or a texture pack's
+    let row = if super::banner_art::rows_ours() { q(Tex::Own(super::banner_art::ROW + plan.row as u8), [0, 0, 256, 80], [192, 360, 256, 80], WHITE) } else { q(Tex::Gameset, [0, plan.row as i32 * 80, 256, 80], [192, 360, 256, 80], WHITE) };
     let mut out = vec![row];
     if doubles {
         let tint = if plan.shown == 0 { [127.0, 77.0, 77.0] } else { [67.0, 101.0, 127.0] };

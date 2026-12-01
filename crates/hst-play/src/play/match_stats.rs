@@ -501,7 +501,12 @@ fn setup(
         for name in names {
             // the Japanese disc keeps the info sheet in another folder
             let e = super::release_art::entry(&arc, name).unwrap_or_else(|| panic!("{name} in {xb}"));
-            art.push(super::menu_art::image(&mut images, &arc.read(e).expect("archive bytes"), name));
+            let bytes = arc.read(e).expect("archive bytes");
+            // F52: a texture pack's rows sheet wins over our rows
+            if name.ends_with("/result_gameset05.tm2") {
+                banner_art::know_rows(&bytes);
+            }
+            art.push(super::menu_art::image(&mut images, &bytes, name));
         }
         if xb.contains("PRIZE") {
             // game space (y down) → Bevy, as the call models, in front of the match camera (`banner_space`)
@@ -520,7 +525,11 @@ fn setup(
             // B764: the model's own art, flat, for the end screen's banner
             let get = |n: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(n)).and_then(|e| arc.read(e).ok());
             let mtl = get("i_gameset_00.mtl").and_then(|m| hst_data::mtl::parse(&m, get("i_gameset_00.mti").as_deref()).ok()).expect("i_gameset_00 art");
-            banner_art = Some(images.add(crate::character::texture_image(&mtl.textures[0])));
+            // F52: as texture packs know it, so a pack's banner wins over ours
+            let disc = crate::textures::add_mtl(&mut images, crate::character::texture_image(&mtl.textures[0]), &mtl.textures[0]);
+            banner_art::know_banner(&mtl.textures[0]);
+            commands.insert_resource(banner_art::DiscBanner(disc.clone()));
+            banner_art = Some(disc);
         }
     }
     art.push(super::menu_art::pill_layers(&mut images));
@@ -746,6 +755,7 @@ fn draw(
         ResMut<next::Hits>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
     ),
+    disc_banner: Option<Res<banner_art::DiscBanner>>,
 ) {
     for mut c in &mut fade {
         c.set_if_neq(BackgroundColor(Color::BLACK.with_alpha(screen.leaving.map_or(0.0, |t| (t as f32 / 60.0).min(1.0)))));
@@ -799,6 +809,8 @@ fn draw(
             Tex::Back => art.0[5].clone(),
             Tex::Team => art.0[7].clone(),
             Tex::Pill => art.0[8].clone(),
+            // F52: the disc's (or a texture pack's) banner when it isn't ours
+            Tex::Own(board::BANNER) if !banner_art::banner_ours() && disc_banner.is_some() => disc_banner.as_ref().map(|d| d.0.clone()).unwrap_or_default(),
             Tex::Own(k) => art.0[9 + k as usize].clone(),
             Tex::Face(p) => panel_art.0[panel::FACES + p].clone(),
             Tex::Rank => panel_art.0[6].clone(),
