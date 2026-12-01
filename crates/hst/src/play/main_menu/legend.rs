@@ -16,6 +16,7 @@ pub(crate) use super::super::legend::Last;
 /// probes `step` for them).
 /// F25: what the select's player card shows on its own pills for `dev` (Costume, Hand, Leave), which the footer leaves
 /// out: the same presses still work.
+#[cfg(test)]
 pub(super) fn card_pills(m: &Menu, dev: Dev) -> Vec<Act> {
     // the prompts `acts` answers first take the presses instead
     let asking = m.takeover_asking() || m.add.ask.is_some() || m.mod_asking() || m.switch.is_some() || m.reset_ask.is_some();

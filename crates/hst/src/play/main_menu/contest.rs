@@ -238,6 +238,7 @@ impl Menu {
 
     /// Whether the legend offers Costume (L1 / R1) to seat `p` in this pick (`None`: not a pick, the roster's own
     /// rule): in a Challenge only a character with more than one costume owned.
+    #[cfg(test)]
     pub(super) fn contest_costume_hint(&self, p: usize) -> Option<bool> {
         match self.contest? {
             Contest::Challenge => Some(match self.cell(p) {
