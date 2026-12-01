@@ -95,7 +95,12 @@ impl Switches {
 pub fn switches() -> &'static Switches {
     static S: OnceLock<Switches> = OnceLock::new();
     S.get_or_init(|| {
-        #[cfg(not(target_arch = "wasm32"))]
+        // B793: Android's working dir is the app's files dir (`android_main`), where hst-log.txt is
+        #[cfg(target_os = "android")]
+        if let Ok(text) = std::fs::read_to_string("debug.txt") {
+            return Switches::parse(&text);
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         if let Ok(text) = std::fs::read_to_string(std::env::var_os("HST_DATA").filter(|d| !d.is_empty()).map_or_else(crate::disc::data_dir, Into::into).join("debug.txt")) {
             return Switches::parse(&text);
         }

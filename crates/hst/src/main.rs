@@ -389,6 +389,8 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
     android::init_tls();
     // mods/ and the other paths the desktop build keeps beside the binary land in the same dir
     let _ = std::env::set_current_dir(&dir);
+    // B793: debug.txt's switches (gpu_preprocess, uniform_skins) before the renderer starts
+    mod_debug::start();
     // M166: with several there (other releases beside it), the US disc
     let iso = hst_data::discs::main_first(std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"))).collect());
     let Some(disc) = Some(dir.join("disc.pack")).filter(|p| p.exists()).or(iso) else { android::no_disc(dir) };
