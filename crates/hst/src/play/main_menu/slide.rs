@@ -22,6 +22,13 @@ pub(super) struct Page {
 }
 
 impl Page {
+    /// The page the menu shows (the select's confirm strip is the select itself; Continue's page over the main screen
+    /// a page of its own).
+    pub(super) fn of(menu: &super::Menu) -> Self {
+        let screen = if menu.screen == Screen::Confirm && !menu.online() { Screen::Chars } else { menu.screen };
+        Page { screen, saved: screen == Screen::Main && menu.saved.open }
+    }
+
     /// The Clubhouse's home: the main screen with nothing over it.
     fn home(self) -> bool {
         self.screen == Screen::Main && !self.saved
@@ -160,6 +167,18 @@ impl Slide {
         true
     }
 
+    /// B813: the words `page`'s title tab reads this frame: the name of the tile it opened from (or opens from now, the
+    /// zoom starting this frame), else its own.
+    pub(super) fn label(&self, page: Page) -> Option<&'static str> {
+        if page.home() {
+            return None;
+        }
+        match self.opened {
+            Some((p, t)) if p.same(page) => Some(t.label),
+            _ => self.on.filter(|on| on.home() && *on != page).and(self.tile).map(|t| t.label),
+        }
+    }
+
     /// B809: the menu's view's top left on the centred screen this frame (`Grid::view`'s): where the zoom's title band
     /// and tab start, at the Menu Size the page lays out at.
     pub(super) fn set_view(&mut self, view: [f32; 4]) {
@@ -253,5 +272,26 @@ mod tests {
         assert!(s.step(Screen::Main, main.clone(), 4.0)[0].dst[0] > 100.0);
         // into a match: no slide
         assert_eq!(s.step(Screen::Playing, main.clone(), 1.0), main);
+    }
+
+    /// B813: a page opened from a tile reads the tile's name, from the frame the zoom starts on, and while it's up.
+    #[test]
+    fn a_tiles_page_reads_its_name() {
+        let mut s = Slide::default();
+        let tile = Tile { rect: [20.0, 100.0, 178.0, 68.0], hue: [60.0; 3], name: [32.0, 110.0], size: 22.0, label: "Play" };
+        let home = Page { screen: Screen::Main, saved: false };
+        let mode = Page { screen: Screen::Mode, saved: false };
+        s.flow(home, Some(tile), vec![quad(Anchor::Centre)], 1.0);
+        assert_eq!(s.label(home), None);
+        assert_eq!(s.label(mode), Some("Play"));
+        s.flow(mode, None, vec![quad(Anchor::Centre)], 1.0);
+        assert_eq!(s.label(mode), Some("Play"));
+        // not the next page on from it
+        s.flow(Page { screen: Screen::Chars, saved: false }, None, vec![quad(Anchor::Centre)], 1.0);
+        assert_eq!(s.label(Page { screen: Screen::Chars, saved: false }), None);
+        assert_eq!(s.label(mode), Some("Play"));
+        s.flow(home, Some(tile), vec![quad(Anchor::Centre)], 1.0);
+        s.flow(home, Some(Tile { label: "Online", ..tile }), vec![quad(Anchor::Centre)], 1.0);
+        assert_eq!(s.label(mode), Some("Online"));
     }
 }

@@ -40,7 +40,8 @@ pub(super) fn draw(
     let hand_x = 0.0;
     // the description ticker counts the original's 60 Hz frames from its text's change
     ticker.1 += time.delta_secs() * 60.0;
-    let d = drawn(&menu, &art.2, &bind, &pads, controllers, hand_x);
+    // B813: a page opened from a Clubhouse tile reads the tile's name on its title tab
+    let d = title_bar::labelled(slide.label(slide::Page::of(&menu)), || drawn(&menu, &art.2, &bind, &pads, controllers, hand_x));
     *hits = pointer::Hits(d.hits, d.outside);
     let (quads, said) = (d.out, d.said);
     // the text flies in when a page opens, not on every new selection or status line
@@ -50,10 +51,9 @@ pub(super) fn draw(
     } else {
         ticker.0 = said;
     }
-    // concept: the local strip focused is the select itself, no slide
-    let page = if menu.screen == Screen::Confirm && !menu.online() { Screen::Chars } else { menu.screen };
-    // F47: Continue's page over the main screen moves as a page of its own; out of a Clubhouse tile, the zoom
-    let page = slide::Page { screen: page, saved: page == Screen::Main && menu.saved.open };
+    // concept: the local strip focused is the select itself, no slide; F47: Continue's page over the main screen moves
+    // as a page of its own; out of a Clubhouse tile, the zoom
+    let page = slide::Page::of(&menu);
     slide.set_view(menu.grid.view);
     let quads = slide.flow(page, clubhouse::chosen_tile(&menu), quads, time.delta_secs() * 60.0);
     grow(&mut commands, &parents, quads.len());
@@ -202,7 +202,16 @@ pub(super) fn draw(
         let (top, height) = super::super::widescreen::vplace_in(y, h, vshare, quad.anchor);
         // edges on whole physical pixels: abutting quads (a box's nine slices) computed apart could round to either
         // side of an edge on a half pixel and leave a one-pixel seam showing what's behind
-        let [(left, width), (top, height)] = [(left, width, px.x), (top, height, px.y)].map(|(a, len, p)| snap(a, len, p));
+        // B813: a turned solid quad (a title tab's slanted sides) isn't snapped (its edges don't lie on the pixel grid,
+        // and its layers snapped apart step against each other), and grows a clear pixel all round that its fill's edge
+        // is smoothed into (the UI shader smooths an edge only inside the node)
+        let turned = quad.angle != 0.0 && quad.tex == Tex::Solid && quad.rim == 0.0 && px.x > 0.0 && px.y > 0.0;
+        let [(left, width), (top, height)] = if turned {
+            let (ax, ay) = (100.0 / px.x, 100.0 / px.y);
+            [(left - ax, width + 2.0 * ax), (top - ay, height + 2.0 * ay)]
+        } else {
+            [(left, width, px.x), (top, height, px.y)].map(|(a, len, p)| snap(a, len, p))
+        };
         // B623: a wall, bar or backdrop on the view's edge carries on to the picture's, under the notch and the home
         // indicator (not text or icons, which would stretch)
         let wall = quad.anchor == Anchor::Span && quad.angle == 0.0 && quad.rim == 0.0 && quad.round == [0.0; 4] && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_));
@@ -217,10 +226,15 @@ pub(super) fn draw(
         turn.rotation = Rot2::radians(quad.angle);
         // the corners: units to logical pixels at the quad's placed width
         let k = window.single().map_or(0.0, |win| width / 100.0 * super::super::widescreen::view_size(win).x / quad.dst[2].max(1e-3));
-        let [tl, tr, br, bl] = quad.round.map(|r| Val::Px(r * k));
+        // B813: a turned quad's clear pixel round it (logical pixels), its corners grown by it
+        let aa = if turned { window.single().map_or(0.0, |w| 1.0 / w.scale_factor()) } else { 0.0 };
+        let [tl, tr, br, bl] = quad.round.map(|r| Val::Px(r * k + if r > 0.0 { aa } else { 0.0 }));
         node.border_radius = BorderRadius::new(tl, tr, br, bl);
         // an outline: the node's own border (a true rounded stroke) in the quad's colour, the image clear
-        node.border = UiRect::all(Val::Px(quad.rim * k));
+        node.border = UiRect::all(Val::Px(quad.rim * k + aa));
+        if turned {
+            *rim = BorderColor::all(Color::NONE);
+        }
         if quad.rim > 0.0 {
             *rim = BorderColor::all(img.color);
             img.color = Color::NONE;
