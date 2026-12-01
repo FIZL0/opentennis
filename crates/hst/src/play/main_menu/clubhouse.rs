@@ -515,7 +515,8 @@ fn time_of_day(h: f32) -> ([f32; 3], [f32; 3], f32, &'static str) {
     }
 }
 
-/// The player card: the name, your character turning in 3D, what we keep, and the original's rows we don't yet.
+/// The player card: the name, your character turning in 3D, what we keep, and the original's stats rows (F23: the
+/// name's career stats).
 /// `full`: the original's rows fit too.
 fn card(d: &mut Draw, m: &Menu, [cx, cy, cw, ch]: [f32; 4], full: bool, t: f32, hello: &str) {
     d.box3([cx, cy, cw, ch], 16.0, [Some(INK), Some(WHITE), Some([118.0, 112.0, 100.0])], 128.0);
@@ -552,18 +553,19 @@ fn card(d: &mut Draw, m: &Menu, [cx, cy, cw, ch]: [f32; 4], full: bool, t: f32, 
         d.text(a, fx, y, 10.0, [40.0; 3]);
         super::home::fit_text(d, b, fx, y + 12.0, 15.0, fw, INK);
     }
-    // the original's Data > Stats rows: not counted yet
+    // F23: the original's Data > Stats rows, from the career stats (`player_stats`) of the name shown
     if !full {
         return;
     }
-    const ORIGINAL: [&str; 8] = ["Matches played", "Fastest serve", "Service game wins", "Sweet spot hits", "Net play rate", "Forehand shots", "Missed shots", "Double faults"];
+    let rows = hst_play::play::player_stats::career(who).unwrap_or_default().rows();
     let y0 = cy + 228.0;
     d.q(Tex::Solid, [0.0; 4], [cx + 10.0, y0 - 4.0, cw - 20.0, 1.0], [70.0; 3], 128.0);
-    for (j, s) in ORIGINAL.iter().enumerate() {
+    let col_w = (cw - 24.0) / 2.0;
+    for (j, (s, v)) in rows.iter().enumerate() {
         let (col, line) = (j % 2, j / 2);
-        let (x, y) = (cx + 12.0 + col as f32 * (cw - 24.0) / 2.0, y0 + line as f32 * 20.0);
+        let (x, y) = (cx + 12.0 + col as f32 * col_w, y0 + line as f32 * 20.0);
         d.text(s, x, y, 9.5, [55.0; 3]);
-        d.text("not tracked yet", x, y + 9.0, 8.0, [80.0, 60.0, 60.0]);
+        super::home::fit_text(d, v, x, y + 9.0, 9.0, col_w - 6.0, INK);
     }
 }
 

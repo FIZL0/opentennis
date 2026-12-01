@@ -28,6 +28,8 @@ pub mod next;
 /// F2: the stats board on the pause screen.
 pub mod pause_board;
 mod plate;
+/// F23: player `i`'s character in words, for the career stats.
+pub(super) use plate::character as character_name;
 
 use bevy::prelude::*;
 use hst_data::{iso::Iso, xb::Archive};
@@ -112,6 +114,7 @@ pub(super) fn scored(g: &mut Game, before: &Score, event: Option<Event>, team: u
 }
 
 pub(super) fn match_over(g: &mut Game) {
+    super::player_stats::ended(g, g.post_winner.clamp(0, 1) as usize);
     let mut table = g.match_stats.finish(g.post_winner.clamp(0, 1) as usize);
     table.score = g.score.clone();
     g.match_stats = hst_sim::stats::Stats::new();
@@ -444,6 +447,7 @@ impl Screen {
 
 pub fn plugin(app: &mut App) {
     dissolve::plugin(app);
+    super::player_stats::plugin(app);
     hold::plugin(app);
     app.init_resource::<Screen>()
         .init_resource::<Serving>()

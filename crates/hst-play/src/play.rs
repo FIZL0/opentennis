@@ -85,6 +85,7 @@ pub mod split_view;
 mod camera_hint;
 mod alt_camera;
 pub mod match_stats;
+pub mod player_stats;
 pub mod front_end;
 pub mod word_label;
 pub mod glyph_sheet;
