@@ -172,6 +172,18 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                 }
             }
         }
+        // F31b: 1P up on the select's player cards, carrying one or not
+        Screen::Chars if m.card_hover.is_some() && m.select_cards(dev) => {
+            let at = m.card_hover.unwrap_or(0);
+            v.push((Act::Move, "Move"));
+            match m.carry {
+                Some(from) if from == at => v.push((Act::Ok, "Put down")),
+                Some(from) if m.card_swaps(from, at) => v.push((Act::Ok, "Swap")),
+                None if m.card_carriable(at) => v.push((Act::Ok, "Pick up")),
+                _ => {}
+            }
+            v.push((Act::Back, if m.carry.is_some() { "Cancel" } else { "Back" }));
+        }
         Screen::Chars => {
             let Some(p) = m.driven(dev) else {
                 return if m.can_join() { vec![(Act::Ok, "Join".into())] } else { vec![] };
@@ -197,12 +209,17 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             let me = m.players[p];
             if !me.ready {
                 // a tile alone in its row (nothing open beside it): ↑↓ only
-                v.push((if m.row_open(p) { Act::Move } else { Act::UpDown }, "Character"));
+                // F31b: 1P's ↑ off the grid's top row goes up onto the player cards
+                let label = if m.up_to_cards(dev) { "Character / Players" } else { "Character" };
+                v.push((if m.row_open(p) { Act::Move } else { Act::UpDown }, label));
                 // F25: Costume and Hand are on the card's own pills (`card_pills`), not down here
                 // B382: L2 / R2 jump between the grid's sections (with more than one)
                 if m.sections().len() > 1 {
                     v.push((Act::Kind, "Section"));
                 }
+            } else if m.up_to_cards(dev) {
+                // F31b: 1P's pick in: ↑ to the player cards, ↓ to the court and umpire strip
+                v.push((Act::UpDown, "Players / Court"));
             }
             // B422 / B463 / B475: the device's own preview plays its win / loss (a pad's right stick up / down,
             // `previews::buttons`) and the match's emotes (`plate_emote.rs`), one hint (Random has no figure)

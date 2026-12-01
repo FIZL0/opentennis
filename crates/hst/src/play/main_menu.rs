@@ -879,6 +879,8 @@ struct Menu {
     serve_dice: u64,
     /// F31: the local Ready to play? screen's player card 1P has picked up: the slot it came from (`card_carry.rs`).
     carry: Option<usize>,
+    /// F31b: the character select's player card 1P's cursor is up on (↑ above its grid), carrying or not.
+    card_hover: Option<usize>,
 }
 
 impl Default for Menu {
@@ -962,6 +964,7 @@ impl Default for Menu {
             first_serve: 0,
             serve_dice: 0,
             carry: None,
+            card_hover: None,
         }
     }
 }

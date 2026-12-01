@@ -4,8 +4,16 @@ use super::*;
 impl Menu {
     /// The character select: a device's own card.
     pub(super) fn chars_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        // F31b: 1P up on the player cards (before the computer player's cursor stands in: a swap moves cards)
+        if self.select_cards_step(dev, k, out) {
+            return;
+        }
         // B799: a human picking for a computer player moves its cursor, not its card, until ✕
         self.with_com_cursor(dev, k.page, |m| m.chars_press(dev, k, out));
+        // F31b: off the select (everyone ready, Back), nothing stays up on its cards
+        if self.screen != Screen::Chars {
+            (self.card_hover, self.carry) = (None, None);
+        }
     }
 
     fn chars_press(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
@@ -175,4 +183,65 @@ impl Menu {
         }
     }
 
+    /// F31b: 1P's presses up on the select's player cards (`card_carry.rs`), and ↑ off its grid's top row onto them
+    /// (`true`: taken). ✕ picks the card up, the arrows carry it over the other cards, ✕ drops it there: the two
+    /// players trade slots with their picks, readiness and devices. ○ puts a carried card back, else goes back down
+    /// to the grid, as ↓ does. The other players keep picking: only 1P's device is held up here.
+    fn select_cards_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
+        use Effect::*;
+        let n = self.players();
+        let naming = (0..n).any(|q| self.naming(q));
+        if !self.carries_cards() || naming || self.card_hover.is_some_and(|q| q >= n) || self.carry.is_some_and(|p| p >= n) {
+            (self.card_hover, self.carry) = (None, None);
+        }
+        if self.lead() != Some(dev) {
+            return false;
+        }
+        let ok = k.ok && !k.name;
+        let Some(at) = self.card_hover else {
+            if k.up && self.up_to_cards(dev) {
+                self.card_hover = self.driven(dev);
+                out.push(Sound(0));
+                return true;
+            }
+            return false;
+        };
+        let to = super::online::pill_step(&self.card_rects(), at, k);
+        match self.carry {
+            None if ok && self.card_carriable(at) => {
+                self.carry = Some(at);
+                out.push(Sound(2));
+            }
+            None if ok => out.push(Sound(1)),
+            None if k.back || k.down => {
+                self.card_hover = None;
+                out.push(Sound(if k.back { 1 } else { 0 }));
+            }
+            Some(from) if ok => {
+                // on its own card it's put down; on one it can't trade with (1P's left without a device) it stays up
+                if from != at && self.card_swaps(from, at) {
+                    self.swap_players(from, at);
+                    self.swap_com_cursors(from, at);
+                    self.carry = None;
+                    // 1P's slot has another device now: it drives the menus from its own grid, the old one picks on
+                    if self.lead() != Some(dev) {
+                        self.card_hover = None;
+                    }
+                } else if from == at {
+                    self.carry = None;
+                }
+                out.push(Sound(1));
+            }
+            Some(from) if k.back => {
+                (self.carry, self.card_hover) = (None, Some(from));
+                out.push(Sound(1));
+            }
+            _ if to != at => {
+                self.card_hover = Some(to);
+                out.push(Sound(0));
+            }
+            _ => {}
+        }
+        true
+    }
 }
