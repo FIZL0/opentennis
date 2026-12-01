@@ -97,6 +97,12 @@ it (`git switch concept/<slug>`, the flags) and what's next, then end with `tool
 "concept round N on concept/<slug>: waiting on the user"`. The user unblocks it for another round, or asks for a merge
 into main as a normal task. Mode-off and the replay tests stay exact on the branch too.
 
+**Concept pages show our own renderer** (user 2026-11-30). Every concept, whether it is a kind K task or shown inline
+in a control session, builds each option as a rough version on its own `concept/<slug>` branch and takes real
+screenshots of it with `hst --shot` and `HST_MENU=<screen>` (*Driving the game*). Per option: a before and an after,
+each at 4:3 and at a wide window size. The page uses a dark theme. Never draw a game screen as a hand-made HTML
+mock-up: if an option can't be built rough enough to screenshot, say so on the page instead of faking it.
+
 ## Main checkout in detail
 
 Other sessions and the runners' merges work in the main checkout at the same time. Commit as soon as a change is
