@@ -91,6 +91,7 @@ pub(super) mod pause;
 mod plate_emote;
 mod assign;
 mod assign_drag;
+mod card_carry;
 mod assign_shake;
 mod previews;
 mod roster;
@@ -241,6 +242,7 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
     if resized {
         menu.grid = g;
         assign_drag::demo(&mut menu);
+        card_carry::demo(&mut menu);
     }
     // B368: each column's grid scrolls to its player's tile when it moves (or the window changes), else stays where
     // the wheel or a drag left it
@@ -874,6 +876,8 @@ struct Menu {
     first_serve: u8,
     /// F32b: the dice for a Random first server, thrown as the setup reaches the confirm screen (not the match's RNG).
     serve_dice: u64,
+    /// F31: the local Ready to play? screen's player card 1P has picked up: the slot it came from (`card_carry.rs`).
+    carry: Option<usize>,
 }
 
 impl Default for Menu {
@@ -956,6 +960,7 @@ impl Default for Menu {
             com_cursor: default(),
             first_serve: 0,
             serve_dice: 0,
+            carry: None,
         }
     }
 }
