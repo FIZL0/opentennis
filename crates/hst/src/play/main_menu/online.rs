@@ -26,6 +26,7 @@ mod team;
 // F27: Gauntlet's and Challenge's Open to online
 mod open;
 pub(super) use open::OPEN_TO_ONLINE;
+pub(super) use open::as_doubles;
 use crate::mods_online::{self as mo, Ask, Wire};
 use crate::net::{Cmd, Event, Listing, Live, Msg, Net, Online, Pick, Relay, Room, SHORT, SYMBOLS, Seat, is_short};
 

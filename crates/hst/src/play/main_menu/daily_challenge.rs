@@ -195,6 +195,10 @@ pub struct Daily {
     pub board: Arc<Mutex<Board>>,
     /// F43: the team run's page is up over a Team up lobby (the host's): its matches' results go to the team run.
     pub team: bool,
+    /// F54: the page is a Friends here co-op's: the day's team run, player 2 on this machine beside you.
+    pub duo: bool,
+    /// F54: player 2's character pick before the co-op run starts (`None`: the one after yours).
+    pub mate: Option<usize>,
 }
 
 impl Daily {
@@ -253,7 +257,7 @@ impl Daily {
 
     /// The run the page shows: the team run on a Team up lobby's page, else your own.
     fn shown(&self) -> Option<&Run> {
-        if self.team { self.saved.team.as_ref() } else { self.saved.run.as_ref() }
+        if self.team || self.duo { self.saved.team.as_ref() } else { self.saved.run.as_ref() }
     }
 }
 
@@ -336,6 +340,7 @@ impl Menu {
         self.daily_today();
         let d = &mut self.net.daily;
         save(&d.saved);
+        d.duo = false;
         (d.open, self.sel) = (true, if d.saved.run.is_some() { PLAY_ROW } else { 0 });
         out.push(Effect::Sound(2));
         self.daily_refresh();
@@ -353,7 +358,7 @@ impl Menu {
     /// (or, the run over, read the board again), ○ or Back to the Online menu.
     pub(super) fn daily_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         super::step_rows(k, ROWS, &mut self.sel, out);
-        let started = self.net.daily.saved.run.is_some();
+        let started = self.net.daily.shown().is_some();
         if self.sel == 0 && !started && (k.left || k.right || k.ok) {
             let d = &mut self.net.daily;
             d.you = if k.left { (d.you + CHARS - 1) % CHARS } else { (d.you + 1) % CHARS };
@@ -370,6 +375,9 @@ impl Menu {
             if self.net.daily.saved.run.as_ref().is_some_and(|r| r.over) {
                 self.daily_refresh();
                 return out.push(Effect::Sound(0));
+            }
+            if self.net.daily.duo {
+                return self.daily_duo_play(out);
             }
             self.daily_play(out);
         }
@@ -431,7 +439,7 @@ impl Menu {
             d.open = true;
             (self.screen, self.sel) = (Screen::Online, PLAY_ROW);
         }
-        let Some(run) = (if d.team { d.saved.team.as_mut() } else { d.saved.run.as_mut() }) else { return };
+        let Some(run) = (if d.team || d.duo { d.saved.team.as_mut() } else { d.saved.run.as_mut() }) else { return };
         run.playing = false;
         match r {
             Some((won, games, rating)) => {
@@ -513,6 +521,75 @@ impl Menu {
     }
 }
 
+/// F54: Friends here's Daily challenge: the day's team run on this machine, player 2 on their own pad beside you.
+impl Menu {
+    /// The Clubhouse's Daily tile with Friends here: the page shows the day's team run (`Daily::duo`).
+    pub(super) fn daily_duo_open(&mut self) {
+        if !self.co_op() {
+            return;
+        }
+        let d = &mut self.net.daily;
+        d.duo = true;
+        self.sel = if d.saved.team.is_some() { PLAY_ROW } else { 0 };
+    }
+
+    /// Player 2's character before the run: their pick, else the one after yours.
+    pub(super) fn daily_mate(&self) -> usize {
+        let d = &self.net.daily;
+        d.mate.unwrap_or((d.you + 1) % CHARS)
+    }
+
+    /// A press from another device than player 1's on a co-op Daily page (true: taken): ✕ seats player 2, their ←→
+    /// turn their character before the run starts, their ○ leaves the seat to a computer partner.
+    pub(super) fn daily_duo_press(&mut self, dev: super::Dev, k: Press, out: &mut Vec<Effect>) -> bool {
+        let d = &self.net.daily;
+        if self.screen != Screen::Online || !d.open || !d.duo || d.playing || !self.co_op() {
+            return false;
+        }
+        if self.co_op_mate() != Some(dev) {
+            if k.ok && self.co_op_joins(dev) {
+                self.co_op_set_mate(Some(dev));
+                out.push(Effect::Sound(2));
+                return true;
+            }
+            return false;
+        }
+        let started = self.net.daily.shown().is_some();
+        if k.back {
+            self.co_op_set_mate(None);
+            out.push(Effect::Sound(1));
+        } else if (k.left || k.right) && !started {
+            let to = if k.left { (self.daily_mate() + CHARS - 1) % CHARS } else { (self.daily_mate() + 1) % CHARS };
+            self.net.daily.mate = Some(to);
+            out.push(Effect::Sound(0));
+        }
+        true
+    }
+
+    /// The team run's next tier launched (the run started on the first): you on player 1's device, your partner on
+    /// player 2's (nobody joined: a computer player), against the tier's computer pair.
+    fn daily_duo_play(&mut self, out: &mut Vec<Effect>) {
+        self.daily_today();
+        let (name, mate) = (self.daily_name(), self.daily_mate());
+        let d = &mut self.net.daily;
+        let you = d.you;
+        let run = d.saved.team.get_or_insert_with(|| Run { you, team: Some(team_name(&name, "Player 2")), partner: Some(mate), ..Run::default() });
+        let (you, mate) = (run.you, run.partner.unwrap_or(mate));
+        let next = run.cleared as usize;
+        let Some(s) = team_setup_of(&d.saved.day, next).filter(|_| !run.over && next < TIERS) else { return out.push(Effect::Sound(1)) };
+        run.playing = true;
+        save(&d.saved);
+        (d.playing, d.setup) = (true, Some(s.clone()));
+        // each of you clear of the computer players' looks and of each other's
+        let foes: Vec<(usize, usize)> = s.cpus.iter().map(|c| (c.character as usize, c.costume.map_or(0, usize::from))).collect();
+        let clear = |ch: usize, taken: &[(usize, usize)]| (ch, (0..COSTUMES).find(|&k| !taken.contains(&(ch, k))).unwrap_or(0));
+        let first = clear(you, &foes);
+        let second = clear(mate, &[foes.as_slice(), &[first]].concat());
+        self.challenge_launch(&s, first, second, out);
+        self.seats[1] = self.co_op_mate();
+    }
+}
+
 /// `HST_MENU=online-daily`: the page with today's run two tiers in and a sample board (nothing read or written).
 pub(super) fn sample(m: &mut Menu) {
     let d = &mut m.net.daily;
@@ -567,7 +644,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let lx = if wide { x + (w - lw - 20.0 - (w - lw - 20.0).min(320.0)) / 2.0 } else { x + (w - lw) / 2.0 };
     d.outlined(|d| d.text("Daily challenge", lx, y, 24.0, WHITE));
     d.outlined(|d| fit_text(d, &dashed(&dl.saved.day), lx + lw - 90.0, y + 6.0, 13.0, 90.0, GOLD));
-    let about = match dl.team {
+    // F54: a Friends here page plays the team run as a Team up lobby's does
+    let about = match dl.team || dl.duo {
         true => "Doubles against two computer players a tier, the same for every team today. One loss ends the run. One team run a day.",
         false => "The same for every player today. Every tier is hard; one loss ends the run. One run a day.",
     };
@@ -587,7 +665,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         d.box3([lx, ry, lw, rh], rh / 2.0, [Some(INK), Some(if next { WHITE } else { [70.0; 3] }), Some(fill)], 128.0);
         let ink = if next { INK } else { WHITE };
         let rank = super::gauntlet::rank_name(t.over.rank.unwrap_or(0));
-        let foes = if dl.team { format!("{} & {}", char_name(t.foe.0), char_name(pairs[i].0)) } else { char_name(t.foe.0).to_string() };
+        let foes = if dl.team || dl.duo { format!("{} & {}", char_name(t.foe.0), char_name(pairs[i].0)) } else { char_name(t.foe.0).to_string() };
         let line = format!("{}  {foes}  {}  {}", i + 1, rank, letters(&t.over));
         fit_text(d, &line, lx + 12.0, ry + (rh - 13.0) / 2.0, 13.0, lw - 70.0, ink);
         let tag = if cleared { "WON" } else if lost { "LOST" } else if next && run.is_some() { "NEXT" } else { "" };
@@ -602,7 +680,10 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         Some(r) => format!("Play tier {}", r.cleared + 1),
         None => "Start the run".into(),
     };
+    let mate = m.co_op_mate().is_some();
     let first = match (dl.team, run) {
+        (false, Some(r)) if dl.duo => format!("{} & {}", char_name(r.you), char_name(r.partner.unwrap_or_default())),
+        (false, None) if dl.duo => format!("<  {}  >  &  {}", char_name(you), if mate { char_name(m.daily_mate()) } else { "Computer" }),
         (true, Some(r)) => format!("Team: {}", r.team.as_deref().unwrap_or_default()),
         (true, None) => "Team: the lobby's first two players".into(),
         (false, Some(_)) => format!("Playing as {}", char_name(you)),
@@ -631,6 +712,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         Some(r) if r.over => format!("Run over: {} of {TIERS} tiers, games {}-{}.", r.cleared, r.games[0], r.games[1]),
         Some(r) => format!("{} of {TIERS} tiers cleared, games {}-{}. Leaving a match counts as a loss.", r.cleared, r.games[0], r.games[1]),
         None if dl.team => "Start lines tier 1 up for the lobby: the first two players against the computer.".into(),
+        None if dl.duo && mate => "Pick your players with left and right, each on your own controller, then start.".into(),
+        None if dl.duo => "Player 2: press OK on another controller to be your partner, or a computer player is.".into(),
         None => "Pick your player with left and right, then start: it's yours for the whole run.".into(),
     };
     d.info(&status);
@@ -683,7 +766,7 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
     for (i, e) in list.iter().take(shown).enumerate() {
         row(d, i + 1, e, y + 42.0 + pitch * i as f32);
     }
-    if let Some(at) = list.iter().position(|e| if m.net.daily.team { e.id == team } else { &e.id == me }).filter(|&at| at >= shown) {
+    if let Some(at) = list.iter().position(|e| if m.net.daily.team || m.net.daily.duo { e.id == team } else { &e.id == me }).filter(|&at| at >= shown) {
         row(d, at + 1, &list[at], y + 46.0 + pitch * shown as f32);
     }
 }

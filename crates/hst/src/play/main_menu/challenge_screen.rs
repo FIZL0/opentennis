@@ -223,7 +223,7 @@ impl Challenge {
             None => "None".into(),
         };
         vec![
-            ("FORMAT", format!("{} - {}", if t.doubles { "Doubles" } else { "Singles" }, class_name(t.rank))),
+            ("FORMAT", format!("{} - {}", if t.doubles || m.co_op() { "Doubles" } else { "Singles" }, class_name(t.rank))),
             ("LENGTH", length(t)),
             ("COURT", court),
             ("UMPIRE", umpire),
@@ -395,7 +395,13 @@ impl Menu {
         c.fit_picks(id);
         let Some(p) = c.progress.as_mut() else { return };
         let mut d = Dice::new(dice());
-        let s = p.setup(&t, id, |n| d.below(n));
+        let mut s = p.setup(&t, id, |n| d.below(n));
+        // F54: Friends here: a singles match played as doubles, player 2 your partner
+        let co_op = self.co_op();
+        if co_op {
+            super::online::as_doubles(&mut s);
+        }
+        let c = &mut self.challenge;
         let (you, partner) = (clear_of(c.you, &s, &c.costumes(c.you.0)), clear_of(c.partner, &s, &c.costumes(c.partner.0)));
         (c.setup, c.playing, c.done) = (Some(s.clone()), true, None);
         let swaps = c.swaps;
@@ -404,6 +410,9 @@ impl Menu {
         self.players[0].swap = swaps[0];
         if s.doubles {
             self.players[1].swap = swaps[1];
+        }
+        if co_op {
+            self.seats[1] = self.co_op_mate();
         }
         out.push(Effect::ChallengeSave);
     }
@@ -508,6 +517,19 @@ impl Menu {
             Page::Result => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Match list")],
         }
     }
+}
+
+/// F54: match `t` as a Friends here co-op shows it on the select: a singles match's computer player twice, the second
+/// in its next costume (as the launch's `as_doubles` plays it).
+pub(super) fn co_op_match(mut t: Match) -> Match {
+    if t.doubles {
+        return t;
+    }
+    let Some(&first) = t.opponents.first() else { return t };
+    t.doubles = true;
+    let costume = first.costume.map_or(1, |c| (usize::from(c) + 1) % super::COSTUMES) as u8;
+    t.opponents.push(hst_data::challenge::Opponent { costume: Some(costume), ..first });
+    t
 }
 
 /// A pick moved off a computer player's own character and costume (the next costume owned that clashes with none).

@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 mod backdrop;
 mod bar;
+mod co_op;
 mod layout;
 mod player_card;
 mod switch;
@@ -63,6 +64,8 @@ pub(super) struct Club {
     pub(in crate::play::main_menu) came: Option<Row>,
     /// F53: the online tile waiting behind the newer-version popup (its Play anyway opens it).
     pub(in crate::play::main_menu) pending: Option<Row>,
+    /// F54: player 2's device in a Friends here co-op (Challenge, Daily): the partner's seat (`co_op`).
+    mate: Option<Dev>,
 }
 
 /// F53: the Clubhouse's rows: Continue and Rematch while there's one, the five mode tiles, the update tiles, online's
@@ -261,6 +264,8 @@ impl Menu {
                 out.push(Effect::Online(super::online::Fx::Load));
                 self.club.came = Some(Row::Daily);
                 self.daily_open(out);
+                // F54: Friends here: the day's team run, player 2 beside you
+                self.daily_duo_open();
                 self.screen = Screen::Online;
             }
             _ => {}

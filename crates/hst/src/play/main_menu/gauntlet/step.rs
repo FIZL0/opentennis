@@ -8,10 +8,15 @@ impl Menu {
     /// The main menu's Gauntlet: the kept run's Ladder, else the Setup page.
     pub(in crate::play::main_menu) fn gauntlet_open(&mut self, out: &mut Vec<Effect>) {
         let s = saved();
+        // F54: Friends here: the doubles run, player 2 your partner (they join on the select)
+        let co_op = self.co_op();
+        if co_op && !self.gauntlet.doubles {
+            (self.gauntlet.doubles, self.gauntlet.run, self.gauntlet.best, self.gauntlet.over) = (true, None, None, None);
+        }
         if self.gauntlet.run.is_none() {
             // F37: the last format's kept run, else the other's (a run under way is never hidden behind a Setup page)
             let d = self.gauntlet.doubles;
-            if s.of(d).0.is_none() && s.of(!d).0.is_some() {
+            if !co_op && s.of(d).0.is_none() && s.of(!d).0.is_some() {
                 self.gauntlet.doubles = !d;
                 self.gauntlet.best = None;
             }

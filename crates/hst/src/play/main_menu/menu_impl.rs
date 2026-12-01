@@ -693,6 +693,10 @@ impl Menu {
             self.online_enter(&mut out);
             return out;
         }
+        // F54: player 2's presses on a Friends here Daily page (it seats them; no character select does)
+        if self.p1.is_some_and(|p| p != dev) && self.daily_duo_press(dev, k, &mut out) {
+            return out;
+        }
         // B516: the splash's 1P (and the keyboard) works the menus; another pad only joins the screens that seat players
         // B558: the pages opened over them too, by any seated device
         let joins = matches!(self.screen, Screen::Assign | Screen::Chars | Screen::Confirm | Screen::Lobby) || self.over.is_some();

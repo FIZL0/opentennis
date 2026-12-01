@@ -54,8 +54,12 @@ pub(super) fn tagline(m: &Menu, text: &Text, r: Row) -> String {
         .into(),
         Row::Challenge if party == Online => "Team up in a lobby against the computer's classes".into(),
         Row::Gauntlet if party == Online => "Team up in a lobby on the doubles ladder".into(),
+        // F54: player 2 is your partner against the computer
+        Row::Challenge if party == Friends => "Team up with player 2 against the computer's classes".into(),
+        Row::Gauntlet if party == Friends => "Team up with player 2 on the doubles ladder".into(),
         Row::Daily => match party {
             Online => "Today's tiers as a team in a lobby",
+            Friends => "Today's tiers as a team with player 2",
             _ => "Today's tiers, your run on the day's board",
         }
         .into(),

@@ -34,6 +34,9 @@ impl Menu {
         let c = &self.challenge;
         let Some(t) = c.table.get(c.at).cloned() else { return };
         let (you, partner, swaps, partner_picked) = (c.you, c.partner, c.swaps, c.partner_picked);
+        // F54: Friends here plays every match as doubles, player 2 your partner
+        let co_op = self.co_op();
+        let t = if co_op { super::challenge_screen::co_op_match(t) } else { t };
         self.contest_seat(t.doubles);
         self.contest_put(0, you, false);
         self.players[0].swap = swaps[0];
@@ -53,6 +56,9 @@ impl Menu {
                 self.contest_put(q, (o.character() as usize, o.costume.map_or(0, usize::from)), true);
                 q += 1;
             }
+        }
+        if co_op {
+            self.co_op_reseat();
         }
         self.contest = Some(Contest::Challenge);
         self.go(Screen::Chars, out);
@@ -127,6 +133,10 @@ impl Menu {
         let Some(kind) = self.contest else { return false };
         // nobody joins, no Singles / Doubles swap, no strip to move down to
         if kind == Contest::Gauntlet && self.gauntlet_partner_join(dev, k, out) {
+            return true;
+        }
+        // F54: a Friends here Challenge: player 2's ✕ takes the partner's card, ○ leaves it
+        if kind == Contest::Challenge && self.co_op_seat_step(dev, k, out) {
             return true;
         }
         if !self.seats.contains(&Some(dev)) || k.page {

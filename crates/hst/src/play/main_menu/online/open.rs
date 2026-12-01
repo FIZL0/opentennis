@@ -123,7 +123,7 @@ pub(in crate::play::main_menu) fn second_foe(l: &[Rung], r: &Run) -> (Char, usiz
 
 /// A Challenge singles match played as doubles with the buddy: its computer player twice, the second in its next
 /// costume. A doubles match is left as it is.
-pub(super) fn as_doubles(s: &mut Setup) {
+pub(in crate::play::main_menu) fn as_doubles(s: &mut Setup) {
     if s.doubles {
         return;
     }
