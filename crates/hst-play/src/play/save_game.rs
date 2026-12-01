@@ -200,7 +200,7 @@ fn resume_next(w: &mut World) {
     }
     let Some(save) = NEXT.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     if let Err(e) = resume(w, &save) {
-        warn!("couldn't resume the saved match: {e}");
+        warn!("couldn't resume the saved match (it starts from its first point): {e}");
     }
 }
 
@@ -452,8 +452,6 @@ pub struct Head {
 /// Why a save won't load.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// Saved in another build (its version): the state layout can change between builds.
-    Build(String),
     /// A mod it played with is gone or has another version.
     Mods,
     /// Saved under another release's rules or match rate.
@@ -463,7 +461,6 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Refusal::Build(v) => write!(f, "Saved in v{v}"),
             Refusal::Mods => f.write_str("Mods changed"),
             Refusal::Rules => f.write_str("Rules changed"),
         }
@@ -473,16 +470,12 @@ impl std::fmt::Display for Refusal {
 impl Head {
     /// Whether this build, with the mods installed now, can resume it.
     pub fn check(&self) -> Result<(), Refusal> {
-        self.check_in(crate::handshake::build(), crate::rules_choice::chosen(), crate::match_speed::MatchHz::now().0)
+        self.check_in(crate::rules_choice::chosen(), crate::match_speed::MatchHz::now().0)
     }
 
-    fn check_in(&self, build: &str, rules: u8, hz: u32) -> Result<(), Refusal> {
-        if self.build != build {
-            // the version, or the whole id when only the commit differs
-            let v = self.build.split(' ').next().unwrap_or_default();
-            let ours = build.split(' ').next().unwrap_or_default();
-            return Err(Refusal::Build(if v == ours { self.build.clone() } else { v.to_string() }));
-        }
+    fn check_in(&self, rules: u8, hz: u32) -> Result<(), Refusal> {
+        // B805: another build's save is offered too (its state usually still reads); `resume` falls back to a fresh
+        // match from its setup when it doesn't
         if self.setup.rules != rules || self.setup.hz != hz {
             return Err(Refusal::Rules);
         }
@@ -559,8 +552,14 @@ pub fn capture(w: &mut World, mode: Mode, flags: Vec<String>) -> Option<MatchSav
 }
 
 /// Puts a save's state into the match `w` just set up from its [`Setup`]: the match picks up at the point's start.
+/// B805: a state that doesn't read (another build's, or a damaged file) leaves the match as it was set up: it starts
+/// from its first point instead.
 pub fn resume(w: &mut World, save: &MatchSave) -> Result<(), String> {
-    snapshot::decode(w, &save.state)?;
+    let fresh = snapshot::save(w);
+    if let Err(e) = snapshot::decode(w, &save.state) {
+        snapshot::restore(w, &fresh);
+        return Err(e);
+    }
     at_point_start(w);
     Ok(())
 }
@@ -808,23 +807,23 @@ mod tests {
 
     #[test]
     fn refusals_say_why() {
+        // B805: saved in another build (this one's isn't 1.7.4), it's still offered
         let h = head(vec![6, 1], 0);
-        assert_eq!(h.check_in("1.7.4 abc", 0, 60), Ok(()));
-        assert_eq!(h.check_in("1.7.5 def", 0, 60).unwrap_err().to_string(), "Saved in v1.7.4");
-        assert_eq!(h.check_in("1.7.4 def", 0, 60).unwrap_err().to_string(), "Saved in v1.7.4 abc");
-        assert_eq!(h.check_in("1.7.4 abc", 1, 60), Err(Refusal::Rules));
-        assert_eq!(h.check_in("1.7.4 abc", 0, 50), Err(Refusal::Rules));
+        assert_ne!(h.build, crate::handshake::build());
+        assert_eq!(h.check_in(0, 60), Ok(()));
+        assert_eq!(h.check_in(1, 60), Err(Refusal::Rules));
+        assert_eq!(h.check_in(0, 50), Err(Refusal::Rules));
         // a mod at another version, then gone
         let dir = scratch("mods");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("mod.json"), r#"{"version":"2"}"#).unwrap();
         let mut h = h;
         h.setup.mods = vec![None, Some(ModPin::of(&dir))];
-        assert_eq!(h.check_in("1.7.4 abc", 0, 60), Ok(()));
+        assert_eq!(h.check_in(0, 60), Ok(()));
         std::fs::write(dir.join("mod.json"), r#"{"version":"3"}"#).unwrap();
-        assert_eq!(h.check_in("1.7.4 abc", 0, 60).unwrap_err().to_string(), "Mods changed");
+        assert_eq!(h.check_in(0, 60).unwrap_err().to_string(), "Mods changed");
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(h.check_in("1.7.4 abc", 0, 60), Err(Refusal::Mods));
+        assert_eq!(h.check_in(0, 60), Err(Refusal::Mods));
         // not a save, or one cut short
         assert!(MatchSave::from_bytes(b"hello").is_err());
         let b = MatchSave { head: head(vec![6, 1], 0), state: vec![1, 2] }.to_bytes();
@@ -904,11 +903,14 @@ mod tests {
             on.push(tick(&mut a, p));
         }
 
+        // B805: stamped by an older release, it still resumes
+        let mut save = save;
+        save.head.build = "1.11.0-beta.1 0000000".into();
         let dir = scratch("resume");
         let saves = Saves::new(&dir);
         let path = saves.write(&save).unwrap();
         let back = saves.read(&path).unwrap();
-        assert_eq!(back.head.check_in(crate::handshake::build(), crate::rules_choice::chosen(), 60), Ok(()));
+        assert_eq!(back.head.check_in(crate::rules_choice::chosen(), 60), Ok(()));
         let mut b = app(&back.head.setup);
         resume(b.world_mut(), &back).unwrap();
         assert_eq!(snapshot::state_hash(b.world_mut()), on[0], "the save's state is the point's start");
@@ -917,6 +919,21 @@ mod tests {
             assert_eq!(x, y, "tick {k} after the point's start differs");
         }
         assert!(again.windows(2).any(|w| w[0] != w[1]), "the state never changed");
+        // B805: a state that stops reading part way (the match read, a later part not: another build's layout) leaves
+        // the fresh match as it was set up; one cut short too
+        let mut c = app(&back.head.setup);
+        let fresh = snapshot::state_hash(c.world_mut());
+        let (now, serve): (Vec<u8>, Option<Vec<u8>>) = bincode::deserialize(&back.state).unwrap();
+        let mut parts: Vec<Option<Vec<u8>>> = bincode::deserialize(&now).unwrap();
+        assert!(parts.len() > 4, "the match's parts and the modules'");
+        for p in &mut parts[4..] {
+            *p = Some(vec![0xff; 3]);
+        }
+        let damaged = bincode::serialize(&(bincode::serialize(&parts).unwrap(), serve)).unwrap();
+        for state in [damaged, back.state[..back.state.len() / 2].to_vec()] {
+            assert!(resume(c.world_mut(), &MatchSave { head: back.head.clone(), state }).is_err());
+            assert_eq!(snapshot::state_hash(c.world_mut()), fresh, "a failed resume left the match as it was set up");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
