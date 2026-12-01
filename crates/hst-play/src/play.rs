@@ -100,6 +100,7 @@ mod recover;
 mod npcs;
 pub mod panel;
 pub mod menu_art;
+pub mod pill;
 mod popups;
 mod reaction_voices;
 pub mod emote;

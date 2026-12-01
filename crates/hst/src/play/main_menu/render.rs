@@ -79,7 +79,6 @@ pub(super) fn draw(
                 }
             },
             Tex::Sheet(k) => art.0[2 + k].clone(),
-            Tex::Pill => art.0.last().expect("pill").clone(),
             Tex::Logo => match &logo {
                 Some(l) => l.0.clone(),
                 None => {
@@ -205,7 +204,7 @@ pub(super) fn draw(
         let [(left, width), (top, height)] = [(left, width, px.x), (top, height, px.y)].map(|(a, len, p)| snap(a, len, p));
         // B623: a wall, bar or backdrop on the view's edge carries on to the picture's, under the notch and the home
         // indicator (not text or icons, which would stretch)
-        let wall = quad.anchor == Anchor::Span && quad.angle == 0.0 && quad.rim == 0.0 && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_));
+        let wall = quad.anchor == Anchor::Span && quad.angle == 0.0 && quad.rim == 0.0 && quad.round == [0.0; 4] && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_));
         let [left, top, width, height] = if wall { super::super::widescreen::bleed_out([left, top, width, height], window_size) } else { [left, top, width, height] };
         if bleed.on != wall {
             bleed.on = wall;

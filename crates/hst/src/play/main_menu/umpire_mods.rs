@@ -63,9 +63,7 @@ pub(super) fn face(d: &mut Draw, m: &Menu, v: usize, [x, y]: [f32; 2], size: f32
     let Some((i, pic)) = picture(m, v) else { return false };
     for (inset, rgb) in [(0.0, [36.0, 35.0, 34.0]), (0.7, WHITE)] {
         let r = size / 2.0 - inset;
-        for (src, dst) in super::super::menu_art::pill_quads(0, [x - r, y - r, 2.0 * r, 2.0 * r]) {
-            d.q(Tex::Pill, src, dst, rgb, 128.0);
-        }
+        d.disc([x - r, y - r, 2.0 * r, 2.0 * r], rgb);
     }
     let r = size / 2.0 - 2.2;
     d.q(Tex::Solid, [0.0; 4], [x - r, y - r, 2.0 * r, 2.0 * r], [70.0, 66.0, 86.0], 128.0);

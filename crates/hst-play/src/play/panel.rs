@@ -378,8 +378,9 @@ fn layout(v: &View) -> Vec<Quad> {
             // menus' rebuilt "A Team" / "B Team" (`inpane_team`'s 96×32 cells at ¾ size) in the middle of what shows
             let pill = [if right { banner_x } else { banner_x - 16 }, banner_y, 128, 24].map(|c| c as f32);
             for (i, rgb) in [[15.0; 3], WHITE, tint].into_iter().enumerate() {
-                for (src, [x, y, w, h]) in super::menu_art::pill_quads(i, pill) {
-                    q(Tex::TeamPill, src.map(|c| c as i32), x as i32, y as i32, Some([w as i32, h as i32]), rgb, 128.0);
+                for piece in super::pill::pill_pieces(i, pill) {
+                    let (src, [x, y, w, h]) = whole_units(piece);
+                    q(Tex::TeamPill, src, x, y, Some([w, h]), rgb, 128.0);
                 }
             }
             q(
@@ -791,6 +792,14 @@ pub(super) fn vplace_clear(y: f32, h: f32, aspect: f32, drop: f32) -> (f32, f32)
 
 impl super::snapshot::Wire for Clock {}
 
+/// B798: a pill piece on whole units for the panel's integer quads: its box rounded outwards (so the ends keep
+/// reaching over the middle), its source stretched to match.
+fn whole_units(([su, sv, sw, sh], [x, y, w, h]): ([f32; 4], [f32; 4])) -> ([i32; 4], [i32; 4]) {
+    let (x0, x1) = (x.floor(), (x + w).ceil());
+    let u = |at: f32| (su + (at - x) / w.max(1e-3) * sw).round() as i32;
+    ([u(x0), sv as i32, u(x1) - u(x0), sh as i32], [x0 as i32, y as i32, (x1 - x0) as i32, h as i32])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -901,10 +910,11 @@ mod tests {
         let pill = |y: f32| quads.iter().filter(|q| q.tex == Tex::TeamPill && q.dst[1] == y).map(|q| (q.dst, q.rgb)).collect::<Vec<_>>();
         let left = pill(298.0);
         assert_eq!(left.len(), 9);
-        assert_eq!((left[6].0, left[8].0), ([-16.0, 298.0, 12.0, 24.0], [100.0, 298.0, 12.0, 24.0]));
+        // B798: the ends reach a unit over the middle (whole units), so no seam shows between them
+        assert_eq!((left[6].0, left[8].0), ([-16.0, 298.0, 13.0, 24.0], [99.0, 298.0, 13.0, 24.0]));
         assert_eq!(left[8].1, [127.0, 77.0, 77.0]);
         let right = pill(122.0);
-        assert_eq!((right[6].0, right[8].0), ([528.0, 122.0, 12.0, 24.0], [644.0, 122.0, 12.0, 24.0]));
+        assert_eq!((right[6].0, right[8].0), ([528.0, 122.0, 13.0, 24.0], [643.0, 122.0, 13.0, 24.0]));
         assert_eq!(right[8].1, [67.0, 101.0, 127.0]);
         assert_eq!(
             pieces(Tex::Team),
