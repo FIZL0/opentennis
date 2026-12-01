@@ -1189,8 +1189,8 @@ fn row_pill(d: &mut Draw, r @ [x, y, _, h]: [f32; 4], on: bool, label: &str, roo
 /// ✕, the stepper's left and right halves step it ← and →.
 pub(super) fn stepper_row(d: &mut Draw, r @ [x, y, w, h]: [f32; 4], i: usize, on: bool, label: &str, value: &str) {
     let vh = (h - 10.0 * PY).min(26.0 * PY);
-    // as the Settings rows' (130, 200 for the long values), never past 45% of the row
-    let vw = if value.chars().count() > 12 { 200.0f32 } else { 130.0 }.min(w * 0.45);
+    // as the Settings rows' (130, 200 for the long values), never past 40% of the row
+    let vw = if value.chars().count() > 12 { 200.0f32 } else { 130.0 }.min(w * 0.4);
     let vb = [x + w - vw - 5.0 * PX, y + (h - vh) / 2.0, vw, vh];
     let size = row_pill(d, r, on, label, vb[0] - x - 30.0 * PX, false);
     look::steps(d, vb, false, value, size, false, [true; 2]);
