@@ -162,13 +162,13 @@ pub(super) fn clean(s: &str) -> String {
     s.trim().chars().take(NAME_MAX).collect()
 }
 
-/// A letter typed: capitalised at a word's start.
 /// The offline Mode list's rows: Singles, Doubles, and Tournament in the list menu only (F55: the Clubhouse has a
 /// Tournament tile).
 pub(super) fn mode_rows() -> usize {
     if super::clubhouse::on() { 2 } else { 3 }
 }
 
+/// A letter typed: capitalised at a word's start.
 fn typed(text: &mut String, c: char) {
     if text.chars().count() >= NAME_MAX {
         return;

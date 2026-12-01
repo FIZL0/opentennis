@@ -707,7 +707,8 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
         m.sel = m.saved.list.len();
     }
     if screen == "continue-mode-cup" {
-        (m.screen, m.sel) = (Screen::Mode, 2);
+        // F55: the Clubhouse's Tournament tile (the list menu's Mode row)
+        (m.screen, m.sel) = if super::clubhouse::on() { (Screen::Main, m.main_at(super::home::Row::Tournament)) } else { (Screen::Mode, 2) };
     }
 }
 

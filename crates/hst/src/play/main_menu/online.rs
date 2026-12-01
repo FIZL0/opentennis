@@ -1829,7 +1829,7 @@ impl Menu {
                 if self.screen != Screen::Online {
                     v.status = match l.len() {
                     0 if v.finding > 0 => "None found yet: still looking...".into(),
-                    0 => "No open lobbies found: Refresh to look again, or Host one from Online.".into(),
+                    0 => "No open lobbies found: Refresh to look again, or host one from the Online tiles.".into(),
                         n => format!("{n} open lobb{}.", if n == 1 { "y" } else { "ies" }),
                     };
                 }
@@ -2131,7 +2131,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             match (n, m.net.finding > 0, m.net.fail) {
                 (0, true, _) => busy(d, m.net.spin, 276.0, "Searching for lobbies...", "This network first, then the internet."),
                 (0, false, Some(t)) => failed(d, 276.0, t, "Refresh to try again (the reason is below)."),
-                (0, false, None) => notice(d, 276.0, "No open lobbies found", "Refresh to look again, or Host one from Online."),
+                (0, false, None) => notice(d, 276.0, "No open lobbies found", "Refresh to look again, or host one from the Online tiles."),
                 (_, true, _) => {
                     // up by the title, kept to the window's top right
                     d.anchor = super::Anchor::Sides;
