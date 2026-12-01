@@ -48,7 +48,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [ ] **F24** (follow-up, normal) Challenge Special Class cards: group the 28 Special matches into 14 opponent cards, each with a Singles and a Doubles button and a match rating per format, as in research/journal/2026-11-30-r19-challenge-format-choice/SPEC.md | files: crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs | test: challenge_cards
-- [ ] **F42** (follow-up, normal) Online Team up from any lobby: let a host switch an ordinary Singles/Doubles lobby into Team up (Gauntlet or Challenge) without re-hosting, e.g. a Team up choice on the lobby's mode pill after Tournament or a lobby button, without changing Tournament's own cycle; also Cancel on the Team up menu opened from the online character select should return there, and a machine's second local player should join the team. Check: unit tests in online/team.rs. | files: crates/hst/src/play/main_menu/online/team.rs, crates/hst/src/play/main_menu/online.rs | after: F34
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
