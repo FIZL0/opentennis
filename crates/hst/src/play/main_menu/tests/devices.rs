@@ -198,6 +198,13 @@ fn p1_carries_a_player_card_to_another_slot() {
     assert_eq!((m.carry, m.sel, m.seats), (None, CONFIRM_ROWS + 1, [Some(pa), Some(pb), None, None]));
     // the computer player can't go to 1P's slot (no controller left there)
     assert!(!m.card_swaps(2, 0) && m.card_swaps(2, 3) && m.card_swaps(0, 1));
+    // two humans: 1P carries its own card onto 2P's slot; the pads trade slots and the one now on 1P drives
+    m.sel = CONFIRM_ROWS;
+    m.step(pa, key(|p| &mut p.ok));
+    m.step(pa, key(|p| &mut p.right));
+    m.step(pa, key(|p| &mut p.ok));
+    assert_eq!((m.seats, m.lead(), m.driven(pa)), ([Some(pb), Some(pa), None, None], Some(pb), Some(1)));
+    let pa = pb;
     // ✕ ✕ on its own slot: that card picked again
     m.sel = CONFIRM_ROWS + 3;
     m.step(pa, key(|p| &mut p.ok));
