@@ -1727,7 +1727,7 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                             continue;
                         }
                         tried.push(l.id.clone());
-                        if join(&cx, l.dial(), mine.clone(), &mut cmds).await {
+                        if join_quick(&cx, l.dial(), mine.clone(), &mut cmds, room.doubles).await {
                             joined = true;
                             break 'look;
                         }
@@ -3285,10 +3285,21 @@ fn picks_ok(p: &[Pick]) -> Result<(), String> {
 
 /// Join by code; true once seated (the lobby then runs until it starts or someone leaves).
 async fn join(cx: &Ctx, code: &str, picks: Vec<Pick>, cmds: &mut amp::UnboundedReceiver<Cmd>) -> bool {
+    join_mode(cx, code, picks, cmds, None).await
+}
+
+/// B795: Quickplay's join: a lobby that turns out not `doubles` (its listing lagged a mode switch) is left before
+/// its seat.
+async fn join_quick(cx: &Ctx, code: &str, picks: Vec<Pick>, cmds: &mut amp::UnboundedReceiver<Cmd>, doubles: bool) -> bool {
+    join_mode(cx, code, picks, cmds, Some(doubles)).await
+}
+
+/// `join`, with Quickplay's mode in `quick`.
+async fn join_mode(cx: &Ctx, code: &str, picks: Vec<Pick>, cmds: &mut amp::UnboundedReceiver<Cmd>, quick: Option<bool>) -> bool {
     // M175: the host's rules, never this app's Rules setting (laid again once out of the lobby)
     let _own = crate::rules_choice::Online::join();
     let xp = std::sync::Arc::new(Crossplay::default());
-    let seated = join_in(cx, code, picks, cmds, &Handshake::here(), &xp).await;
+    let seated = join_in(cx, code, picks, cmds, &Handshake::here(), &xp, quick).await;
     // M171: out of the host's lobby: the disc plays as itself again (T24: only if this lobby laid the host's data
     // over it, so leaving one lobby never takes another's off)
     xp.leave();
@@ -3409,11 +3420,11 @@ impl Crossplay {
 /// `join`, with handshake `hand` (M22's and M142's tests play another build and disc).
 #[cfg(test)]
 async fn join_as(cx: &Ctx, code: &str, picks: Vec<Pick>, cmds: &mut amp::UnboundedReceiver<Cmd>, hand: &Handshake) -> bool {
-    join_in(cx, code, picks, cmds, hand, &std::sync::Arc::new(Crossplay::default())).await
+    join_in(cx, code, picks, cmds, hand, &std::sync::Arc::new(Crossplay::default()), None).await
 }
 
 /// `join_as`, with what it has of the host's data in `xp` (T24: `join` takes it off when it leaves).
-async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &mut amp::UnboundedReceiver<Cmd>, hand: &Handshake, xp: &std::sync::Arc<Crossplay>) -> bool {
+async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &mut amp::UnboundedReceiver<Cmd>, hand: &Handshake, xp: &std::sync::Arc<Crossplay>, quick: Option<bool>) -> bool {
     // a home relay first, as when bind waited for it (B224 moved that here; bounded: a dead relay still leaves LAN)
     if let Some(ep) = cx.ep.as_ref().filter(|_| cx.relays) {
         let _ = n0_future::time::timeout(Duration::from_secs(10), ep.online()).await;
@@ -3464,6 +3475,12 @@ async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &mut amp::Unb
                     return seated;
                 }
                 Ok(m) if held.is_some() => behind.push(m),
+                // B795: Quickplay found this lobby as the mode it asked for, but the list lags a host's mode switch: a
+                // lobby that's now the other mode is left before taking its seat, and Quickplay tries the next one
+                Ok(Msg::Room(r)) if !seated && quick.is_some_and(|d| d != r.doubles) => {
+                    conn.close(b"left");
+                    return false;
+                }
                 // B275: a pick this game can't play only ends the link at the start; in the lobby it's a message
                 Ok(Msg::Room(r)) if r.check().is_err() => {
                     cx.say(Event::Status(format!("A pick this game can't play: {}", r.check().unwrap_err())));
@@ -5178,6 +5195,60 @@ mod tests {
                 assert!(!matches!(&e, Event::Status(s) if s.ends_with("left.")), "{e:?}");
                 assert!(!matches!(&e, Event::Room(r) if r.seats[1].is_none()), "{e:?}");
             }
+        });
+    }
+
+    /// B795: Quickplay for singles reaches a lobby whose listing still said singles, but its host has since made it
+    /// doubles: the joiner leaves before taking a seat (Quickplay goes on to the next lobby or hosts). Asking for
+    /// doubles, the same lobby takes it.
+    #[test]
+    fn online_singles_quickplay_leaves_a_lobby_gone_doubles() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let testnet = n0_mainline::Testnet::new(3).await.unwrap();
+            let cx = || async {
+                let (ep, _) = endpoint(&Relay::Off).await.unwrap();
+                let (tx, rx) = mpsc::channel();
+                (Ctx { ep: Some(ep), dht: Dht::builder().bootstrap(&testnet.bootstrap).build().unwrap(), lan: Lan::default(), ev: tx, name: "g".into(), courts: Vec::new(), device: Default::default(), seat: None, relays: false }, rx)
+            };
+            let (hcx, hev) = cx().await;
+            let (_hcmd, mut hrx) = amp::unbounded_channel();
+            let mut r = room(true);
+            r.take("host", &[Pick::disc(3, 0)]);
+            tokio::spawn(async move { host(&hcx, r, &mut hrx).await });
+            let code = loop {
+                if let Ok(Event::Code(c)) = hev.try_recv() {
+                    break c;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            let try_in = |quick: bool| {
+                let code = code.clone();
+                let cx = cx();
+                async move {
+                    let (gcx, gev) = cx.await;
+                    let join = tokio::spawn(async move {
+                        let (_gcmd, mut grx) = amp::unbounded_channel();
+                        let xp = std::sync::Arc::new(Crossplay::default());
+                        join_in(&gcx, &code, vec![Pick::disc(1, 0)], &mut grx, &Handshake::here(), &xp, Some(quick)).await
+                    });
+                    // the lobby shown, or the join over (false: left without a seat)
+                    let t = tokio::time::Instant::now();
+                    loop {
+                        if std::iter::from_fn(|| gev.try_recv().ok()).any(|e| matches!(e, Event::Room(_))) {
+                            join.abort();
+                            break Some(true);
+                        }
+                        if join.is_finished() {
+                            break Some(join.await.unwrap());
+                        }
+                        assert!(t.elapsed() < Duration::from_secs(8), "the join neither showed the lobby nor ended");
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }
+            };
+            assert_eq!(try_in(false).await, Some(false), "singles Quickplay showed or stayed in a doubles lobby");
+            assert_eq!(try_in(true).await, Some(true), "doubles Quickplay didn't take the doubles lobby's seat");
         });
     }
 

@@ -18,3 +18,4 @@
 - Local matches: Singles or Doubles is picked on Play's list; the character select no longer swaps it with the square button, and costume, hand and leave are shown on each player's card instead of the footer.
 - Challenge and Gauntlet: a new look with the planet seen from orbit behind the board, the classes or the ladder as medals up the right edge, and the match's characters big in 3D with their grades.
 - Extras is now one big Support my work button for Ko-fi.
+- Online Singles no longer drops you into a doubles lobby: Quickplay skips a lobby whose host has just switched it to Doubles, a controller only works the game window in front while online (so two windows on one computer no longer both take its buttons), and a guest in a Singles lobby now sees Singles on the mode button instead of Swap team.
