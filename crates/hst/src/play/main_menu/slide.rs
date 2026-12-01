@@ -96,7 +96,7 @@ impl Slide {
                     zoom::recolour(&mut quads, t.hue);
                 } else if let Some((_, t)) = self.opened.filter(|(p, _)| p.same(from) && page.home()) {
                     // back into the tile it came from, where it is now
-                    self.zoom = Some(Zoom { tile: tile.unwrap_or(t), back: true });
+                    self.zoom = Some(Zoom { tile: tile.map_or(t, |now| Tile { hue: t.hue, ..now }), back: true });
                 }
             }
             if page.home() {
