@@ -686,6 +686,24 @@ mod tests {
         assert_eq!((m.net.team.ask, net(&out).len(), m.screen), (None, 0, Screen::Lobby));
     }
 
+    /// B807: ↑↓ in the Team up menu over the Online menu move only the popup: the page behind stays scrolled to its
+    /// Team up bar, and Cancel puts its hand back there.
+    #[test]
+    fn team_menu_leaves_the_online_page_still() {
+        let mut m = Menu { screen: Screen::Online, sel: super::super::TEAM_ROW, ..Menu::default() };
+        let mut out = Vec::new();
+        m.team_ask(false, &mut out);
+        assert_eq!(super::super::online_back_row(&m), super::super::TEAM_ROW);
+        let down = Press { down: true, ..Default::default() };
+        let up = Press { up: true, ..Default::default() };
+        for k in [down, down, down, up, down, down, down] {
+            m.team_ask_step(k, &mut out);
+            assert_eq!((m.screen, super::super::online_back_row(&m)), (Screen::Online, super::super::TEAM_ROW), "sel {}", m.sel);
+        }
+        m.team_ask_step(Press { back: true, ..Default::default() }, &mut out);
+        assert_eq!((m.net.team.ask, m.sel, super::super::online_back_row(&m)), (None, super::super::TEAM_ROW, super::super::TEAM_ROW));
+    }
+
     /// F42: an ordinary lobby goes into Team up without re-hosting: Doubles → Tournament → the Team up menu, whose
     /// Gauntlet, Challenge or (F43) Daily challenge changes the lobby's mode for everyone.
     #[test]
