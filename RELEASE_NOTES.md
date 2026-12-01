@@ -37,3 +37,4 @@
 - Challenge mode: matches marked "Camera - same side" keep the camera at your starting end through every change of ends.
 - Challenge and Training have their own loading-screen hints; in Challenge a doubles match first explains court sizes and teamwork, a third loss in a match brings a "don't give up" hint, and past rank 5 a hint shows how to choose announcers.
 - Challenge mode: each computer opponent plays with the strength and style its match sets, and doubles pairs line up for the first point the way the match sets them.
+- The Play menu's Tournament row now just says "Tournament" (it used to show the saved cup's next match and get cut off). A tournament in progress shows on the Continue screen as its own card after your saved matches, with its next round, next match and how many players are still in; you can resume it or delete it there.

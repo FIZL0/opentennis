@@ -41,7 +41,7 @@ impl Menu {
     /// none, the phone closes them.
     pub(super) fn main_rows(&self) -> Vec<Row> {
         let mut v = Vec::new();
-        if !self.saved.list.is_empty() {
+        if self.continue_len() > 0 {
             v.push(Row::Continue);
         }
         if self.rematch {
@@ -359,8 +359,11 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
                 }
                 if let Some(c) = m.newest_save() {
                     super::frame::dotted(d, &m.save_line(&c.head), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
+                } else if let Some(c) = &m.saved.cup {
+                    // B803: only the saved tournament
+                    super::frame::dotted(d, &format!("Tournament · {}", super::continue_cup::round(c)), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
                 }
-                let more = m.saved.list.len().saturating_sub(1);
+                let more = m.continue_len().saturating_sub(1);
                 if more > 0 {
                     d.text(&format!("+{more} more saved"), x + 14.0, y + 53.0, 10.0, if on { WHITE } else { MUTED });
                 }
@@ -619,15 +622,19 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
     let words = match r {
         Row::Continue => match save {
             Some(h) => {
-                let more = m.saved.list.len() - 1;
+                let more = m.continue_len() - 1;
                 let rest = match more {
                     0 => String::new(),
+                    1 if m.saved.cup.is_some() => " A tournament is saved too: Continue lists both.".into(),
                     1 => " One more match is saved: Continue lists both.".into(),
-                    n => format!(" {n} more matches are saved: Continue lists them all."),
+                    n => format!(" {n} more are saved: Continue lists them all."),
                 };
                 format!("Picks up on {}'s serve at {}. The match you left, as it stood: same players, court and umpire.{rest}", m.save_server(h), h.summary.points_line())
             }
-            None => String::new(),
+            None => match &m.saved.cup {
+                Some(c) => format!("Picks up the tournament where you left it: same names, draw and results. Next up: {}.", c.resume_line()),
+                None => String::new(),
+            },
         },
         Row::Rematch => "Play the last match again: same players, characters, costumes, court, umpire and length. A random court or umpire is drawn again.".to_string(),
         Row::Local => format!("{} Or run a tournament: a knockout cup for 2-16 named players, played match by match.", text.msg(188).trim_end()),
@@ -652,7 +659,10 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
     let facts: Vec<(&str, String)> = match r {
         Row::Continue => match save {
             Some(h) => vec![("Mode", super::continue_screen::mode_words(h)), ("Court", m.court_short(text, m.save_court(h))), ("Saved", super::continue_screen::ago(h.saved, super::continue_screen::now()))],
-            None => vec![],
+            None => match &m.saved.cup {
+                Some(c) => vec![("Mode", "Tournament".into()), ("Next", super::continue_cup::round(c)), ("Still in", super::continue_cup::still_in(c))],
+                None => vec![],
+            },
         },
         Row::Rematch => {
             let humans = m.seats[..m.players()].iter().filter(|s| s.is_some()).count();

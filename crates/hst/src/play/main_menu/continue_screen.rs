@@ -10,6 +10,7 @@ use super::super::menu::saved_board;
 use super::frame::{self, Cell, Geo, Thumb};
 use super::{CHAR_NAMES, COURTS, Dev, Draw, Effect, Menu, Press, Screen, Tex, Text, UMPIRES, WHITE, Who, pointer};
 use crate::play::save_game::{self, Head, MatchSave, Mode, Saves};
+use crate::play::tournament::Cup;
 use bevy::prelude::Entity;
 use std::path::PathBuf;
 
@@ -24,6 +25,10 @@ pub(super) struct Saved {
     pub(super) ask: Option<usize>,
     /// The flags of the save being resumed, from its choice to the match's start (`launch_flags`).
     launch: Option<Vec<String>>,
+    /// B803: the saved tournament (none finished), its card after the matches' (`continue_cup.rs`), and the
+    /// tournament save's version it was read at.
+    pub(super) cup: Option<Cup>,
+    cup_read: Option<u32>,
 }
 
 /// One save: its file, what it says about itself and, when it can't be resumed, why.
@@ -57,13 +62,24 @@ static PENDING: std::sync::Mutex<Option<MatchSave>> = std::sync::Mutex::new(None
 
 impl Menu {
     /// Reads the saves folder once after the menu comes up or a match comes back (`after_result`, every frame).
+    /// B803: the saved tournament too, again whenever it's written or cleared.
     pub(super) fn saved_refresh(&mut self) {
-        if self.saved.loaded || cfg!(test) {
+        if cfg!(test) {
             return;
         }
-        self.saved.loaded = true;
-        self.saved.list = Saves::user().list().into_iter().map(|e| Card::new(e.path, e.head)).collect();
-        let n = self.saved.list.len();
+        let version = super::tour::saved_version();
+        let cup_stale = self.saved.cup_read != Some(version);
+        if self.saved.loaded && !cup_stale {
+            return;
+        }
+        if cup_stale {
+            (self.saved.cup_read, self.saved.cup) = (Some(version), super::tour::saved_cup());
+        }
+        if !self.saved.loaded {
+            self.saved.loaded = true;
+            self.saved.list = Saves::user().list().into_iter().map(|e| Card::new(e.path, e.head)).collect();
+        }
+        let n = self.continue_len();
         if self.saved.open && n < 2 {
             self.saved.open = false;
         }
@@ -79,9 +95,10 @@ impl Menu {
 
     /// The main list's Continue card chosen: one save resumes, several open the screen.
     pub(super) fn continue_chosen(&mut self, dev: Dev, out: &mut Vec<Effect>) {
-        if self.saved.list.len() == 1 && self.saved.list[0].refusal.is_none() {
+        let n = self.continue_len();
+        if n == 1 && (self.cup_at(0) || self.saved.list[0].refusal.is_none()) {
             self.resume(0, dev, out);
-        } else if !self.saved.list.is_empty() {
+        } else if n > 0 {
             // one that can't be resumed opens too: its card says why and it can be deleted
             (self.saved.open, self.saved.ask, self.sel) = (true, None, 0);
             out.push(Effect::Sound(2));
@@ -91,6 +108,9 @@ impl Menu {
     /// Resume save `i`: a local one starts its match from its own setup (the players at today's devices), an online
     /// one goes to Online with Host chosen (it's hosted again from the lobby).
     fn resume(&mut self, i: usize, dev: Dev, out: &mut Vec<Effect>) {
+        if self.cup_at(i) {
+            return self.resume_cup(out);
+        }
         let Some(c) = self.saved.list.get(i) else { return };
         if c.refusal.is_some() {
             out.push(Effect::Sound(1));
@@ -134,7 +154,7 @@ impl Menu {
         if !self.saved.open {
             return false;
         }
-        let n = self.saved.list.len();
+        let n = self.continue_len();
         if let Some(a) = self.saved.ask {
             // the confirm: any direction swaps Delete / Keep (the pointer's buttons press ← or → with ✕)
             let a = if k.left { 0 } else if k.right { 1 } else if k.up || k.down { 1 - a } else { a };
@@ -183,18 +203,22 @@ impl Menu {
     /// Deletes save `i` (its file and card); none left, back to the main list.
     fn delete_save(&mut self, i: usize) {
         self.saved.ask = None;
-        if i >= self.saved.list.len() {
+        if self.cup_at(i) {
+            self.delete_cup();
+        } else if i < self.saved.list.len() {
+            let c = self.saved.list.remove(i);
+            if !cfg!(test) {
+                Saves::user().delete(&c.path);
+            }
+        } else {
             return;
         }
-        let c = self.saved.list.remove(i);
-        if !cfg!(test) {
-            Saves::user().delete(&c.path);
-        }
-        if self.saved.list.is_empty() {
+        let n = self.continue_len();
+        if n == 0 {
             self.saved.open = false;
             self.sel = self.main_at(super::home::Row::Local);
         } else {
-            self.sel = i.min(self.saved.list.len() - 1);
+            self.sel = i.min(n - 1);
         }
     }
 
@@ -349,19 +373,19 @@ pub(super) fn cancelled(m: &mut Menu) {
 const LOCAL: [f32; 3] = [100.0, 116.0, 96.0];
 const ONLINE: [f32; 3] = [92.0, 108.0, 122.0];
 const DEAD: [f32; 3] = [100.0; 3];
-const READY: [f32; 3] = [23.0, 84.0, 48.0];
-const STUCK: [f32; 3] = [46.0, 50.0, 58.0];
+pub(super) const READY: [f32; 3] = [23.0, 84.0, 48.0];
+pub(super) const STUCK: [f32; 3] = [46.0, 50.0, 58.0];
 /// A card's fact boxes' height (design units).
-const FACT_H: f32 = 28.0;
+pub(super) const FACT_H: f32 = 28.0;
 const SERVE: [f32; 3] = frame::GOLD;
 
 /// B750: a card's design width (units, scaled as one to fit), its mode band's height, the most a card
 /// is scaled up and the gap between cards. B805: sized as if the most saves kept ([`save_game::KEEP`]) were all there,
 /// so one save is a card among the list's, not the whole screen.
-const CARD_W: f32 = 240.0;
-const HEAD_H: f32 = 24.0;
+pub(super) const CARD_W: f32 = 240.0;
+pub(super) const HEAD_H: f32 = 24.0;
 const MAX_SCALE: f32 = 1.25;
-const GAP: f32 = 8.0;
+pub(super) const GAP: f32 = 8.0;
 /// The pause board's scale on a card: across the card inside its margins.
 const BOARD_K: f32 = (CARD_W - 12.0) / saved_board::WIDTH;
 /// The seat tags' and character pills' words on the board (disc px).
@@ -428,7 +452,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     // its "<" on it)
     d.wall(super::WALL);
     tab(d);
-    let n = m.saved.list.len();
+    let n = m.continue_len();
     let sel = m.sel.min(n.saturating_sub(1));
     let (l, r) = (-e + 16.0, 640.0 + e - 16.0);
     let sub = format!("{n} saved · newest first · keeps {}", save_game::KEEP);
@@ -447,10 +471,14 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     let ch = card_h(&m.saved.list);
     let (cols, s, [x0, y0]) = grid(n, ch, room);
     let mut hand = [x0 - 60.0, y0];
-    for (i, c) in m.saved.list.iter().enumerate() {
+    for i in 0..n {
         let at = [x0 + (i % cols) as f32 * (CARD_W * s + GAP), y0 + (i / cols) as f32 * (ch * s + GAP)];
         let mark = d.mark();
-        card(d, m, text, c, i == sel, [at[0], at[1], ch]);
+        match (m.saved.list.get(i), m.saved.cup.as_ref()) {
+            (Some(c), _) => card(d, m, text, c, i == sel, [at[0], at[1], ch]),
+            (None, Some(cup)) => super::continue_cup::card(d, cup, i == sel, [at[0], at[1], ch]),
+            (None, None) => {}
+        }
         d.scale_since(mark, at, s);
         // a tap picks it; on the chosen one, resumes it
         let press = if i == sel { pointer::OK } else { Press::default() };
@@ -461,6 +489,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     }
     if let Some(c) = m.saved.list.get(sel) {
         foot_bar(d, m, text, c, sel, bar, start);
+    } else if let Some(cup) = m.saved.cup.as_ref().filter(|_| m.cup_at(sel)) {
+        super::continue_cup::foot_bar(d, m, cup, sel, bar, start);
     }
     if hand[0] + hand_x > -e - 8.0 {
         d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [hand[0] + hand_x, hand[1], 64.0, 32.0], WHITE, 128.0);
@@ -495,13 +525,13 @@ const fn board_sheet(k: usize) -> Tex {
 
 /// `s` left-aligned from `x` in at most `max` across, shrunk as a whole (about its middle line) when it's wider: never
 /// cut or squeezed (B750).
-fn fit(d: &mut Draw, s: &str, x: f32, y: f32, size: f32, max: f32, rgb: [f32; 3]) {
+pub(super) fn fit(d: &mut Draw, s: &str, x: f32, y: f32, size: f32, max: f32, rgb: [f32; 3]) {
     let k = (max / d.width(s, size).max(1.0)).min(1.0);
     d.text(s, x, y + size * (1.0 - k) / 2.0, size * k, rgb);
 }
 
 /// As [`fit`], centred on `cx`.
-fn fit_centred(d: &mut Draw, s: &str, cx: f32, y: f32, size: f32, max: f32, rgb: [f32; 3]) {
+pub(super) fn fit_centred(d: &mut Draw, s: &str, cx: f32, y: f32, size: f32, max: f32, rgb: [f32; 3]) {
     let k = (max / d.width(s, size).max(1.0)).min(1.0);
     d.centred(s, cx, y + size * (1.0 - k) / 2.0, size * k, rgb);
 }
@@ -655,8 +685,13 @@ fn ask_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     d.anchor = super::Anchor::Centre;
     let top = 156.0;
     d.box3([160.0, top, 320.0, 136.0], 16.0, [Some(super::INK), Some(WHITE), Some(PANEL)], 128.0);
-    let who = m.saved.list.get(m.sel).map(|c| m.save_players(&c.head)).unwrap_or_default();
-    d.outlined(|d| d.label("Delete this saved match?", 320.0, top + 12.0, 22.0, 288.0, WHITE));
+    let cup = m.saved.cup.as_ref().filter(|_| m.cup_at(m.sel));
+    let who = match cup {
+        Some(c) => c.resume_line(),
+        None => m.saved.list.get(m.sel).map(|c| m.save_players(&c.head)).unwrap_or_default(),
+    };
+    let ask = if cup.is_some() { "Delete this saved tournament?" } else { "Delete this saved match?" };
+    d.outlined(|d| d.label(ask, 320.0, top + 12.0, 22.0, 288.0, WHITE));
     d.outlined(|d| d.label(&who, 320.0, top + 38.0, 16.0, 288.0, WHITE));
     for (k, word) in ["Delete", "Keep"].into_iter().enumerate() {
         let r = [176.0 + 148.0 * k as f32, top + 84.0, 140.0, 32.0];
@@ -692,13 +727,19 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
         local(vec![2, 5, 8, 10], [2, 4], [1, 3], 0, vec![[6, 2]], 6 * 86400, Mode::Local),
     ];
     // B805: `continue-screen-one` / `-five`: the screen open with one save and with the most kept
+    // B803: `continue-cup` the main list with only a saved tournament, `continue-screen-cup` the screen with two saves
+    // and the tournament chosen, `continue-mode-cup` the mode list with a tournament saved
     let n = match screen {
+        "continue-cup" | "continue-mode-cup" => 0,
+        "continue-screen-cup" => 2,
         "continue-one" | "continue-screen-one" => 1,
         "continue-screen-five" => 5,
         _ => 3,
     };
     m.saved.list = heads.into_iter().take(n).enumerate().map(|(i, h)| Card::new(PathBuf::from(format!("sample-{i}.save")), h)).collect();
     m.saved.loaded = true;
+    // B803: the disc's saved tournament stays out of the shots
+    (m.saved.cup, m.saved.cup_read) = (None, Some(super::tour::saved_version()));
     if screen == "continue" {
         (m.rematch, m.seats[0]) = (true, Some(Dev::Keys));
         m.players[1].cursor = 9;
@@ -706,9 +747,29 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     if screen == "continue-dead" {
         m.saved.list[0].refusal = Some("Mods changed".into());
     }
-    m.saved.open = matches!(screen, "continue-screen" | "continue-screen-one" | "continue-screen-five" | "continue-delete" | "continue-dead");
+    m.saved.open = matches!(screen, "continue-screen" | "continue-screen-one" | "continue-screen-five" | "continue-delete" | "continue-dead" | "continue-screen-cup");
     m.saved.ask = (screen == "continue-delete").then_some(1);
     m.sel = 0;
+    if screen.ends_with("-cup") {
+        m.saved.cup = Some(sample_cup());
+        m.sel = m.saved.list.len();
+    }
+    if screen == "continue-mode-cup" {
+        (m.screen, m.sel) = (Screen::Mode, 2);
+    }
+}
+
+/// B803: the shots' saved tournament: eight names, the first round played, the semifinals next.
+fn sample_cup() -> Cup {
+    use crate::play::tournament::{Entrant, Entry, Score};
+    let names = ["Sam", "Ana", "Bo", "Jo", "Kim", "Lee", "Max", "Wren"];
+    let entry = Entry { entrants: names.map(Entrant::person).to_vec(), size: 8, rules: Default::default() };
+    let mut c = Cup::draw(entry, 11);
+    while c.next().is_some_and(|(r, _)| r == 0) {
+        let at = c.next().unwrap_or_default();
+        c.record(at, Score { winner: 0, won: [1, 0], bye: false, games: [6, 3] });
+    }
+    c
 }
 
 #[cfg(test)]
