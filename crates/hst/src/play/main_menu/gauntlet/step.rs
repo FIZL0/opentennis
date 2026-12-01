@@ -254,7 +254,7 @@ impl Menu {
                 ("START RANK", value(self, &l, 0)),
                 ("SETS", SETS[r.sets.min(SETS.len() - 1)].to_string()),
                 ("GAMES", value(self, &l, 1)),
-                ("HANDICAP", r.handicap_words(g.doubles)),
+                ("HANDICAP", r.handicap_words(self.gauntlet_doubles_run())),
                 ("OFFBEAT RULES", r.rules_list(n)),
             ];
         }

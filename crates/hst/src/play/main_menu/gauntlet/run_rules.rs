@@ -56,9 +56,15 @@ impl RunRules {
 }
 
 impl Menu {
-    /// The players a run's match has on court (singles 2, doubles 4), for First serve.
+    /// The players a run's match has on court (singles 2, doubles 4), for First serve: the run's own format once it's
+    /// on, else the Setup page's.
     pub(in crate::play::main_menu) fn gauntlet_court_players(&self) -> usize {
-        if self.gauntlet.doubles && !self.gauntlet.team { 4 } else { 2 }
+        if self.gauntlet_doubles_run() && !self.gauntlet.team { 4 } else { 2 }
+    }
+
+    /// The run on is doubles (no run: the Setup page's Format).
+    pub(in crate::play::main_menu) fn gauntlet_doubles_run(&self) -> bool {
+        self.gauntlet.run.as_ref().map_or(self.gauntlet.doubles, |r| r.mate.is_some())
     }
 
     /// The Setup page's strip cell `row` one step on (`back`: one back): Sets, Games, a handicap.
