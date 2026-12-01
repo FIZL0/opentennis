@@ -673,6 +673,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     let _ = n;
     // concept: any seat this machine plays names itself, ready or not
     let naming = match m.seats[p] {
+        _ if !m.name_hint() => None,
         Some(Dev::Keys) => Some((None, "N")),
         Some(Dev::Pad(e)) => Some((Some(e), "Start")),
         _ => None,
