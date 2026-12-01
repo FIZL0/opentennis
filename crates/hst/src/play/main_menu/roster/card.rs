@@ -34,11 +34,12 @@ pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize,
 }
 
 /// B573: computer player `p`'s line under its character on a full card: "COM - Lv 3", its rank for the character
-/// (a mod's donor) and costume it has now, in this match's singles/doubles.
+/// (a mod's AI row, the one the match plays it on, as the Gauntlet ladder ranks it) and costume it has now, in this
+/// match's singles/doubles.
 pub(super) fn com_line(m: &Menu, text: &Text, p: usize) -> String {
     let (who, costume) = m.pick(p);
     let ch = match who {
-        Who::Mod(i) => m.mods[i].donor,
+        Who::Mod(i) => m.mods[i].ai_row,
         Who::Disc(c) => c,
     };
     let rank = super::super::com_rank(&text.ranks, ch, costume, m.doubles);

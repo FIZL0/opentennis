@@ -20,6 +20,44 @@ fn a_com_card_shows_its_rank() {
     assert_eq!(com_line(&m, &text, 1), "COM - Lv 3");
 }
 
+/// B812: a mod computer player's rank is its AI row's (the row the match plays it on), not its body donor's.
+#[test]
+fn a_mod_com_card_ranks_by_its_ai_row() {
+    let fake = crate::mods::Mod {
+        dir: "mods/x".into(),
+        id: "x".into(),
+        name: "x".into(),
+        source: String::new(),
+        costumes: vec!["model/c00.glb".into()],
+        donor: 3,
+        hand: 1.0,
+        base: 3,
+        overrides: vec![],
+        ai_row: 7,
+        texture_face: false,
+        no_face: false,
+        voice: "voice/".into(),
+        motions: None,
+        costume_of: None,
+        skeleton: None,
+        emotes: None,
+        voice_takes: None,
+        upscale: true,
+        build: Default::default(),
+    };
+    let mut m = Menu { mods: vec![fake], ..default() };
+    m.put(1, Some(Who::Mod(0)));
+    let (_, k) = m.pick(1);
+    let row = |ch: usize| hst_sim::ai::Choice::new(hst_sim::ai::menu_row(ch as u8, k as u8) as u32, ch as u8, m.doubles).row;
+    let (ai, donor) = (row(7), row(3));
+    assert_ne!(ai, donor);
+    let mut ranks = vec![0u8; ai.max(donor) + 1];
+    ranks[ai] = 2;
+    ranks[donor] = 1;
+    let text = Text { msg: Vec::new(), glyphs: default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks, mods: Vec::new() };
+    assert_eq!(com_line(&m, &text, 1), "COM - Lv 3");
+}
+
 /// B666: four players on one tile: the tag row shrinks to the tile instead of leaving 4P's off; a row that fits
 /// keeps its size.
 #[test]
