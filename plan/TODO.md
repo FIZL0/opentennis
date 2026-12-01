@@ -50,7 +50,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [ ] **F24** (follow-up, normal) Challenge Special Class cards: group the 28 Special matches into 14 opponent cards, each with a Singles and a Doubles button and a match rating per format, as in research/journal/2026-11-30-r19-challenge-format-choice/SPEC.md | files: crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs | test: challenge_cards
-- [ ] **B808** (follow-up, normal) Old list-style main menu (HST_MAIN_STYLE=list): its Continue card and panel still name the saved match (players, score); make them generic like the Clubhouse tile | files: crates/hst/src/play/main_menu/home.rs
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

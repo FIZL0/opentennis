@@ -635,7 +635,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
     let on = |b: bool| if b { "On" } else { "Off" }.to_string();
     let facts: Vec<(&str, String)> = match r {
         Row::Continue => match save {
-            Some(h) => vec![("Mode", super::continue_screen::mode_words(h)), ("Saved", m.saved.list.len().to_string()), ("Newest", super::continue_screen::ago(h.saved, super::continue_screen::now()))],
+            Some(h) => vec![("Mode", super::continue_screen::mode_words(h)), ("Court", m.court_short(text, m.save_court(h))), ("Saved", super::continue_screen::ago(h.saved, super::continue_screen::now()))],
             None => vec![],
         },
         Row::Rematch => {
