@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **D3** Beta release for issue 4: once B793 (Android reads debug.txt) is on main, publish a beta with tools/release.sh, then reply on GitHub issue 4 asking the Adreno 740 player to retry uniform_skins = on, then uniform_skins = on plus gpu_preprocess = off, on the new version and attach hst-log.txt from each (its first lines now show a debug.txt line). | files: RELEASE_NOTES.md | after: B793
 - [ ] **B793** Android ignored debug.txt: android_main never called mod_debug::start, and data_dir fell back to the Linux XDG folder, so gpu_preprocess/uniform_skins never applied (issue 4, Adreno 740 logs show no debug.txt line). Read debug.txt from the app's external files dir and apply it before the renderer starts. Check: mod_debug test still passes; Android log prints the debug.txt line. | files: crates/hst/src/main.rs, crates/hst-base/src/mod_debug.rs
 - [~] **F22** Build the option a person approves on concept K3's page: Main menu with charm (Park or Clubhouse) and Challenge/Gauntlet on the normal character select, singles and doubles; rough build on concept/menu-charm | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/home.rs, crates/hst/src/play/main_menu/roster.rs BLOCKED: waiting for your OK on https://claude.ai/artifact/3JLvDgjihUHU2YG1KAMQPo (asked 2026-11-30 21:41)
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
