@@ -34,3 +34,4 @@
 - The tournament's character select no longer offers to change your name, since tournament names are already set.
 - Continue: saved matches now show as smaller cards that fit several to a screen, matches saved in an older version of the game can be resumed (one that won't load starts again from its first point with the same setup), and the main menu's Continue tile no longer names the saved match.
 - Online menu: the stray blue line through the menu's bars is gone, and moving up and down in the Team up menu no longer scrolls the Online menu behind it.
+- Main menu: the tile you're on gently pulses again, and the court behind the menu slowly fades to a different court every half minute (court mods included).

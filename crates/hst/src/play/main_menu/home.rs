@@ -1033,7 +1033,7 @@ pub(super) fn faces(m: &Menu) -> Vec<Who> {
 /// packed start << 32 | end; taken each frame by [`breath_marks`].
 static BREATH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn breathing(r: std::ops::Range<usize>) {
+pub(super) fn breathing(r: std::ops::Range<usize>) {
     BREATH.store((r.start as u64) << 32 | r.end as u64, std::sync::atomic::Ordering::Relaxed);
 }
 

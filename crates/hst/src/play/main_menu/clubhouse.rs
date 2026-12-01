@@ -382,16 +382,54 @@ fn backdrop(d: &mut Draw, m: &Menu, view: [f32; 4], t: f32, top: [f32; 3], low: 
     let pan = (t * 0.15).sin() * 20.0;
     let rect = [l - 40.0 + pan, v0, r - l + 80.0, v1 - v0];
     let from = d.out.len();
-    if std::env::var("HST_CLUB_RAW").is_ok() {
-        super::court_picture(d, m, 3, rect);
-    } else {
-        for (j, [dx, dy]) in [[0.0, 0.0], [5.0, 0.0], [-5.0, 0.0], [0.0, 5.0], [0.0, -5.0]].into_iter().enumerate() {
+    // B806: the court changes every half minute, the next one fading in over the old before the old fades out
+    let courts = backdrop_courts(m);
+    for (k, fade) in backdrop_mix(t, courts.len()) {
+        let court = courts[k];
+        if std::env::var("HST_CLUB_RAW").is_ok() {
             let n = d.out.len();
-            super::court_picture(d, m, 3, [rect[0] + dx, rect[1] + dy, rect[2], rect[3]]);
-            d.out[n..].iter_mut().for_each(|q| q.alpha = (128.0 - wash) / (j + 1) as f32);
+            super::court_picture(d, m, court, rect);
+            d.out[n..].iter_mut().for_each(|q| q.alpha = 128.0 * fade);
+        } else {
+            for (j, [dx, dy]) in [[0.0, 0.0], [5.0, 0.0], [-5.0, 0.0], [0.0, 5.0], [0.0, -5.0]].into_iter().enumerate() {
+                let n = d.out.len();
+                super::court_picture(d, m, court, [rect[0] + dx, rect[1] + dy, rect[2], rect[3]]);
+                d.out[n..].iter_mut().for_each(|q| q.alpha = (128.0 - wash) / (j + 1) as f32 * fade);
+            }
         }
     }
     clip(d, from, view);
+}
+
+/// B806: how long the backdrop holds a court (s, the fade included) and how long the fade to the next one takes.
+const BACKDROP_HOLD: f32 = 30.0;
+const BACKDROP_FADE: f32 = 4.0;
+
+/// B806: the courts the backdrop walks through: the stock ones in the court strip's order from court 3 (the photo
+/// it always showed first), then the court mods loaded.
+fn backdrop_courts(m: &Menu) -> Vec<usize> {
+    let first = super::STRIP.iter().position(|&c| c == 3).unwrap_or(0);
+    super::STRIP[first..].iter().chain(&super::STRIP[..first]).copied().chain(super::court_mods::values(m)).collect()
+}
+
+/// B806: the backdrop's courts at `t` (s) among `n`, each by its place in the list and how opaque (0-1), the lower
+/// one first: one court for most of its half minute; over the last few seconds the next one fades in over it, then it
+/// fades out under the next, so the picture never cuts and never dims through the sky.
+fn backdrop_mix(t: f32, n: usize) -> Vec<(usize, f32)> {
+    let n = n.max(1);
+    let t = t.max(0.0);
+    let k = (t / BACKDROP_HOLD) as usize % n;
+    let into = t % BACKDROP_HOLD - (BACKDROP_HOLD - BACKDROP_FADE);
+    if into <= 0.0 || n == 1 {
+        return vec![(k, 1.0)];
+    }
+    let f = into / BACKDROP_FADE;
+    vec![(k, (2.0 - 2.0 * f).min(1.0)), ((k + 1) % n, (2.0 * f).min(1.0))]
+}
+
+/// B806: the chosen tile breathes in and out (2.5 %, as the list menu's chosen row and the disc start page's pill).
+fn breath(t: f32) -> f32 {
+    1.0 + 0.025 * (t * 3.0).sin()
 }
 
 /// The tiles: the chosen one grows a little inside a gold rim of its own rounded shape; a press squashes it. The words
@@ -408,12 +446,18 @@ fn tiles(d: &mut Draw, m: &Menu, text: &Text, rows: &[Row], sel: usize, lay: &La
         let squash = press.filter(|p| p.0 == i).map_or(0.0, |(_, f)| (f * std::f32::consts::PI).sin());
         let (sw, sh) = (grow + 10.0 * squash, grow - 12.0 * squash);
         let [x, y, w, h] = [x0 - sw / 2.0, y0 - sh / 2.0, w0 + sw, h0 + sh];
+        let drawn = d.mark();
         if on {
             // the rim: the tile's own corner, grown by the rim's width, so it follows the shape all round
             let pad = 5.0;
             d.box3([x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad], R + pad, [None, None, Some(GOLD)], 70.0 + 30.0 * (t * 3.0).sin().abs());
         }
         d.box3([x, y, w, h], R, [Some(INK), Some(if on { GOLD } else { WHITE }), Some(hue(row))], 128.0);
+        // B806: the chosen tile and its rim breathe about the tile's centre (the words stay put, F25)
+        if on {
+            d.scale_since(drawn, [x + w / 2.0, y + h / 2.0], breath(t));
+            super::home::breathing(drawn.0..d.out.len());
+        }
         // the words on the resting box: same size and place hovered, pressed or not
         let size = 22.0f32.min(h0 - 12.0);
         d.outlined(|d| d.text(name(row), x0 + 12.0, y0 + 6.0, size, WHITE));
@@ -613,5 +657,37 @@ mod tests {
         // 4:3 at Menu Size 1: the full card beside two columns, the tiles at their full height
         let lay = lay(super::super::Grid::fit_at(4.0 / 3.0, 1.0).view, 7);
         assert!(lay.card.is_some_and(|c| c.1) && lay.tiles[0][3] == 60.0);
+    }
+
+    /// B806: the backdrop holds a court, then fades to the next without a cut or a dip through the sky, and walks on
+    /// to a different court each half minute (wrapping round, mods after the stock courts).
+    #[test]
+    fn backdrop_cross_fades() {
+        assert_eq!(backdrop_mix(1.0, 11), vec![(0, 1.0)]);
+        assert_eq!(backdrop_mix(31.0, 11), vec![(1, 1.0)]);
+        assert_eq!(backdrop_mix(11.0 * 30.0 + 1.0, 11), vec![(0, 1.0)]);
+        assert_eq!(backdrop_mix(28.0, 11), vec![(0, 1.0), (1, 1.0)]);
+        assert_eq!(backdrop_mix(500.0, 1), vec![(0, 1.0)]);
+        // across the fade: the opacities move a little a frame, and some court is always fully up
+        let mut was = backdrop_mix(25.0, 11);
+        for f in 1..=600 {
+            let now = backdrop_mix(25.0 + f as f32 / 120.0, 11);
+            assert!(now.iter().any(|&(_, a)| a == 1.0), "{now:?}");
+            for &(k, a) in &now {
+                let before = was.iter().find(|p| p.0 == k).map_or(0.0, |p| p.1);
+                assert!((a - before).abs() < 0.01, "{was:?} -> {now:?}");
+            }
+            was = now;
+        }
+        let m = main_menu();
+        let courts = backdrop_courts(&m);
+        assert_eq!((courts[0], courts.len()), (3, super::super::COURTS));
+    }
+
+    /// B806: the chosen tile breathes: its scale changes over time, by a few percent.
+    #[test]
+    fn chosen_tile_breathes() {
+        let s: Vec<f32> = (0..20).map(|k| breath(k as f32 * 0.1)).collect();
+        assert!(s.iter().any(|&v| v > 1.02) && s.iter().any(|&v| v < 0.98) && s.iter().all(|&v| (0.97..=1.03).contains(&v)));
     }
 }
