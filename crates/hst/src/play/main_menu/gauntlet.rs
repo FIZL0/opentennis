@@ -364,17 +364,30 @@ impl Menu {
         self.gauntlet_who(c).unwrap_or(Who::Disc(0))
     }
 
+    /// F30: whether a run's mod character and costume can still play (installed, the costume there and loading).
+    fn gauntlet_playable(&self, (c, k): &(Char, usize)) -> bool {
+        match self.gauntlet_who(c) {
+            Some(Who::Mod(i)) => *k < self.mods[i].costumes.len() && !self.broken.contains(&(i, *k)),
+            Some(Who::Disc(_)) => true,
+            None => false,
+        }
+    }
+
     /// F30: a kept run whose mod characters are gone carries on: your character (removed) becomes a disc character
-    /// drawn by the run's seed, on its first costume (the next Play opens the select on it to keep or change); the
-    /// next computer player (removed) is drawn again from the ladder as it is now.
+    /// drawn by the run's seed, on its first costume (the next Play opens the select on it to keep or change), and a
+    /// costume of yours gone from a mod still installed its first; the next computer player (removed, or its costume
+    /// gone) is drawn again from the ladder as it is now.
     pub(super) fn gauntlet_heal(&mut self) {
         let l = self.gauntlet_ladder();
         let gone = |m: &Menu, c: &Char| m.gauntlet_who(c).is_none();
         let Some(r) = self.gauntlet.run.as_ref() else { return };
-        let (you_gone, foe_gone) = (gone(self, &r.you.0), gone(self, &r.foe.0));
+        let (you_gone, foe_gone) = (gone(self, &r.you.0), !self.gauntlet_playable(&r.foe));
+        let you_worn = !you_gone && !self.gauntlet_playable(&r.you);
         let Some(r) = self.gauntlet.run.as_mut() else { return };
         if you_gone {
             r.you = (Char::Disc(Dice::new(r.seed).below(CHARS)), 0);
+        } else if you_worn {
+            r.you.1 = 0;
         }
         if foe_gone || you_gone && r.foe.0 == r.you.0 {
             r.draw_foe(&l);

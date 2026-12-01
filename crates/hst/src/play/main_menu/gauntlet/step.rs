@@ -103,7 +103,7 @@ impl Menu {
         let w = self.gauntlet_face(c);
         self.players[p] = Player { ready: true, tab: self.players[p].tab, ..default() };
         self.put(p, Some(w));
-        self.players[p].costume = *costume;
+        self.players[p].costume = (*costume).min(self.costumes(w).saturating_sub(1));
     }
 
     /// F26: this rung's pick readied: the run keeps it (Random: drawn now), the computer player drawn again if it was
@@ -185,6 +185,10 @@ impl Menu {
         self.players = [Player::default(); 4];
         for (p, pick) in picks.iter().enumerate() {
             self.gauntlet_put(p, pick);
+        }
+        // F30: you and the computer player on one mod in one costume: yours its next (a disc character's is in the run)
+        if let ((w @ Who::Mod(_), k), true) = (self.pick(0), self.pick(0) == self.pick(1)) {
+            self.players[0].costume = (k + 1) % self.costumes(w).max(1);
         }
         self.players[0].swap = swap;
         self.seats = [Some(self.p1.unwrap_or(Dev::Keys)), None, None, None];

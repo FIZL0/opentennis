@@ -117,6 +117,12 @@ fn gauntlet_mod_opponent_plays_as_itself() {
     let mut out = Vec::new();
     m.gauntlet_launch(&mut out);
     assert_eq!((m.pick(1), m.players[1].ready), ((Who::Mod(0), 1), true));
+    // on the same mod and costume as you: yours its next
+    m.gauntlet.run.as_mut().unwrap().you = mod_pick("hst_m", 1);
+    m.gauntlet_launch(&mut out);
+    assert_eq!((m.pick(0), m.pick(1)), ((Who::Mod(0), 2), (Who::Mod(0), 1)));
+    m.gauntlet.run.as_mut().unwrap().you = (Char::Disc(0), 4);
+    m.gauntlet_launch(&mut out);
     let a = m.args(&[]);
     assert!(a.windows(3).any(|w| w[0] == "--slot-mod" && w[1] == "1"), "{a:?}");
     // a win against it: its name on the Ladder page, the next drawn from the ladder
@@ -161,4 +167,14 @@ fn gauntlet_saved_run_reads_old_and_survives_a_removed_mod() {
     assert!(out.contains(&Effect::Launch), "{out:?}");
     // a run over on it draws without a mod (faces fall back)
     assert_eq!(faces(&m).len(), 2);
+    // a mod still installed but its costume gone (an update with fewer): you on its first, the opponent drawn again
+    let mut m = menu_with_mods();
+    let mut r = Run::new(&m.gauntlet_ladder(), 3, Some(Char::Mod("hst_m".into())), 4, 5);
+    (r.you.1, r.foe) = (5, mod_pick("hst_m", 4));
+    m.mods[0].costumes.truncate(2);
+    m.gauntlet.run = Some(r);
+    m.gauntlet_open(&mut Vec::new());
+    let r = m.gauntlet.run.clone().unwrap();
+    assert_eq!(r.you, mod_pick("hst_m", 0));
+    assert_ne!(r.foe, mod_pick("hst_m", 4));
 }
