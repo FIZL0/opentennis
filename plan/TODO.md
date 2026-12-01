@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **D3** Beta release for issue 4: once B793 (Android reads debug.txt) is on main, publish a beta with tools/release.sh, then reply on GitHub issue 4 asking the Adreno 740 player to retry uniform_skins = on, then uniform_skins = on plus gpu_preprocess = off, on the new version and attach hst-log.txt from each (its first lines now show a debug.txt line). | files: RELEASE_NOTES.md | after: B793
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
