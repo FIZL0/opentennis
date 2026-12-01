@@ -21,6 +21,9 @@ pub(super) fn card_pills(m: &Menu, dev: Dev) -> Vec<Act> {
     // the prompts `acts` answers first take the presses instead
     let asking = m.takeover_asking() || m.add.ask.is_some() || m.mod_asking() || m.switch.is_some() || m.reset_ask.is_some();
     let Some(p) = m.driven(dev).filter(|_| m.screen == Screen::Chars && !asking) else { return vec![] };
+    // B799: a computer player's pills say the cursor picking for it while that is off its card's face
+    let view = m.cursor_view(p);
+    let m = view.as_ref().unwrap_or(m);
     let me = m.players[p];
     if me.ready || (0..m.players()).any(|q| m.seats[q] == Some(dev) && m.naming(q)) {
         return vec![];
@@ -207,7 +210,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                 v.push((Act::Emote, "Emote"));
             }
             // B369 / B375: △ in or out of the favorites (not Random)
-            if !me.ready && !me.random {
+            if !me.ready && m.grid_cell(p).is_some() {
                 v.push((Act::Card, "Favorite"));
             }
             // B371 / B375: Start names the player on the device's own seat (Stats / Picture is the card's pill)

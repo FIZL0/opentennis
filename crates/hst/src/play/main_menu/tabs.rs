@@ -226,7 +226,7 @@ impl Menu {
     /// Whether player `p`'s ←→ would move: another open tile in its row (a grid one across walks on).
     pub(super) fn row_open(&self, p: usize) -> bool {
         let secs = self.sections();
-        let Some((s, i)) = self.place(p, &secs).and_then(|at| unflat(&secs, at)) else { return false };
+        let Some((s, i)) = self.grid_place(p, &secs).and_then(|at| unflat(&secs, at)) else { return false };
         let cols = self.cols();
         let start = i - i % cols;
         cols == 1 || (start..(start + cols).min(secs[s].cells.len())).any(|j| j != i && !self.full(p, secs[s].cells[j]))
@@ -252,7 +252,7 @@ impl Menu {
     /// the legend dims that half of the hint.
     pub(super) fn section_ends(&self, p: usize) -> [bool; 2] {
         let secs = self.sections();
-        let Some((s, i)) = self.place(p, &secs).and_then(|at| unflat(&secs, at)) else { return [true; 2] };
+        let Some((s, i)) = self.grid_place(p, &secs).and_then(|at| unflat(&secs, at)) else { return [true; 2] };
         [self.jump_to(p, &secs, s, i, true).is_none(), self.jump_to(p, &secs, s, i, false).is_none()]
     }
 

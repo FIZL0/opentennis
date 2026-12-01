@@ -40,6 +40,14 @@ impl Menu {
         if let Some(fx) = self.takeover_point(act, tap) {
             return fx;
         }
+        // B799: hovering a face for a computer player moves the picking human's cursor, not the card; a tap picks
+        if let Act::Cell(..) = act {
+            return self.with_com_cursor(dev, false, |m| m.point_at(dev, act, tap));
+        }
+        self.point_at(dev, act, tap)
+    }
+
+    fn point_at(&mut self, dev: Dev, act: Act, tap: bool) -> Vec<Effect> {
         let mut out = Vec::new();
         match act {
             Act::Press(k) if tap => out = self.step(dev, k),
