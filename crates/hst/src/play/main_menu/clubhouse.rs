@@ -213,6 +213,29 @@ fn hue(r: Row) -> [f32; 3] {
     }
 }
 
+/// F47: the chosen tile as the zoom out of it (and back into it) needs it: its box as drawn chosen, its colour and
+/// where its name sits; `None` off the Clubhouse's home or with Quit chosen.
+pub(super) fn chosen_tile(m: &Menu) -> Option<super::slide::Tile> {
+    if !on() || m.screen != Screen::Main || m.saved.open {
+        return None;
+    }
+    let rows = m.main_rows();
+    let sel = m.sel.min(rows.len().checked_sub(1)?);
+    let shown = shown(&rows);
+    let k = shown.iter().position(|&(i, _)| i == sel)?;
+    let lay = lay(m.grid.view, shown.len());
+    let [x0, y0, w0, h0] = *lay.tiles.get(k)?;
+    // grown as the chosen one is (`tiles`)
+    let grow = 8.0;
+    Some(super::slide::Tile {
+        rect: [x0 - grow / 2.0, y0 - grow / 2.0, w0 + grow, h0 + grow],
+        hue: hue(shown[k].1),
+        name: [x0 + 12.0, y0 + 6.0],
+        size: 22.0f32.min(h0 - 12.0),
+        origin: [m.grid.view[0], m.grid.view[1]],
+    })
+}
+
 /// The faces the main screen draws (`home::faces` loads them): only the player card's (F25: no mascots).
 pub(super) fn faces(m: &Menu) -> Vec<Who> {
     if !on() {
