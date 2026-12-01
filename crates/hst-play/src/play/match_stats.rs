@@ -464,6 +464,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, ceremony::warm.before(ceremony::begin))
         .add_systems(Update, legend.after(step))
         .add_systems(Update, banner_art::redraw.before(draw))
+        .add_systems(Update, banner_art::dress.after(banner_art::redraw))
         .add_systems(Update, ceremony::pose.after(crate::character::animate).after(crate::character::uv_offsets).before(crate::character::texture_faces))
         .add_systems(PostUpdate, ceremony::hide.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         // in Update after the match camera: written in PostUpdate the fov never reached the camera's clip matrix (B246)
@@ -521,6 +522,7 @@ fn setup(
                 }
             }
             commands.entity(root).insert_recursive::<Children>((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            let model_mats = shown.materials.clone();
             commands.insert_resource(Banner(effect, shown));
             // B764: the model's own art, flat, for the end screen's banner
             let get = |n: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(n)).and_then(|e| arc.read(e).ok());
@@ -528,6 +530,12 @@ fn setup(
             // F52: as texture packs know it, so a pack's banner wins over ours
             let disc = crate::textures::add_mtl(&mut images, crate::character::texture_image(&mtl.textures[0]), &mtl.textures[0]);
             banner_art::know_banner(&mtl.textures[0]);
+            // F51: the model's materials, to wear our banner and its glow (`banner_art::dress`)
+            let layers = model_mats.into_iter().zip(&mtl.materials).map(|(h, m)| {
+                let disc = materials.get(&h).and_then(|x| x.base.base_color_texture.clone());
+                (h, disc, m.texture)
+            }).collect();
+            commands.insert_resource(banner_art::Model::new(layers));
             commands.insert_resource(banner_art::DiscBanner(disc.clone()));
             banner_art = Some(disc);
         }
