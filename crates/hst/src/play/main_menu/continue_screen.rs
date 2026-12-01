@@ -496,19 +496,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
 
 /// The gold Continue tab and band, as `Draw::frame` draws a screen's.
 fn tab(d: &mut Draw) {
-    let words = "Continue";
-    let band = [128.0, 105.0, 31.0];
-    d.anchor = super::Anchor::Span;
-    d.q(Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, 14.0], band, 128.0);
-    d.q(Tex::Solid, [0.0; 4], [0.0, 14.0, 640.0, 2.5], WHITE, 128.0);
-    d.q(Tex::Solid, [0.0; 4], [0.0, 16.5, 640.0, 1.5], [15.0; 3], 128.0);
-    let w = d.width(words, 30.0);
-    d.title_tab(w, band);
-    let start = d.out.len();
-    d.text(words, 42.0, 7.0, 30.0, [0.0; 3]);
-    d.out[start..].iter_mut().for_each(|q| q.alpha = 40.0);
-    d.outlined(|d| d.text(words, 40.0, 5.0, 30.0, WHITE));
-    d.hit([-30.0, -30.0, w + 110.0, 70.0], pointer::press(|k| k.back = true));
+    d.title_bar("Continue", [128.0, 105.0, 31.0]);
     d.anchor = super::Anchor::Centre;
 }
 

@@ -306,7 +306,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
     d.anchor = super::Anchor::Sides;
     let head = format!("{pads} pad{}  -  Disc: {}", if pads == 1 { "" } else { "s" }, super::disc_text::serial());
     // B695: shrunk to stay clear of the title tab on a narrow view at a big Menu Size
-    let room = 640.0 + 2.0 * m.grid.extra - 16.0 - (d.width(super::TITLES[0].0, 30.0) + 92.0);
+    let room = 640.0 + 2.0 * m.grid.extra - 16.0 - (super::title_bar::Trap::tab(d.width(super::TITLES[0].0, super::title_bar::SIZE)).sides(18.0).1 + 12.0);
     let size = |d: &Draw, s: &str, size: f32| size * (room / d.width(s, size).max(1.0)).min(1.0);
     let hs = size(d, &head, 16.0);
     let w = d.width(&head, hs);

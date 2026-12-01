@@ -13,6 +13,7 @@
 //! frame (`origin`, the menu's view: a portrait window, a phone's insets, the Menu Size the page lays out at).
 
 use super::super::super::widescreen::Anchor;
+use super::super::title_bar::{self, EDGE, RING, SLANT, Trap};
 use super::super::{Quad, Tex};
 
 /// A home tile a page opens from: what the zoom needs of it. Rects are on the centred 4:3 screen (`Anchor::Centre`).
@@ -26,13 +27,12 @@ pub(in super::super) struct Tile {
     pub size: f32,
 }
 
-/// The tile's corner and the title tab's (`Draw::title_tab`).
+/// The tile's corner.
 const TILE_R: f32 = 14.0;
-const TAB_R: f32 = 16.0;
-/// The title tab's foot and its words' place and size (`Draw::frame`, `look::top`), window units from its top left.
-const TAB_FOOT: f32 = 40.0;
-const TAB_WORDS: [f32; 2] = [40.0, 5.0];
-const TAB_SIZE: f32 = 30.0;
+/// The title tab's foot and its words' place and size (`Draw::title_bar`), window units from its top left.
+const TAB_FOOT: f32 = title_bar::FOOT;
+const TAB_WORDS: [f32; 2] = title_bar::WORDS;
+const TAB_SIZE: f32 = title_bar::SIZE;
 const INK: [f32; 3] = [15.0; 3];
 const WHITE: [f32; 3] = [128.0; 3];
 const GOLD: [f32; 3] = [128.0, 112.0, 30.0];
@@ -150,7 +150,7 @@ impl Zoom {
         if let Some(tab) = tab.filter(|_| !landed) {
             let s = spring((t / open::MORPH).min(1.0), OPEN_SPRING);
             let tab = centred(tab, origin);
-            out.extend(morph(lerp4(tile.rect, tab, s), TILE_R + (TAB_R - TILE_R) * s, lerp3(GOLD, WHITE, s), tile.hue, origin));
+            out.extend(morph(lerp4(tile.rect, tab, s), s, lerp3(GOLD, WHITE, s), tile.hue, origin));
             // the tile's name hands over to the page's title as it lands
             let f = handover(t / open::MORPH);
             out.extend(flown(old, tile, s, origin).into_iter().map(|q| moved(q, 0.0, 1.0 - f)));
@@ -191,7 +191,7 @@ impl Zoom {
         if let Some(tab) = tab.filter(|_| !landed) {
             let s = spring((t / close::MORPH).min(1.0), CLOSE_SPRING);
             let tab = centred(tab, origin);
-            out.extend(morph(lerp4(tab, tile.rect, s), TAB_R + (TILE_R - TAB_R) * s, lerp3(WHITE, GOLD, s), tile.hue, origin));
+            out.extend(morph(lerp4(tab, tile.rect, s), 1.0 - s, lerp3(WHITE, GOLD, s), tile.hue, origin));
             // the page's title hands over to the tile's name as it leaves the tab
             let f = handover(1.0 - t / close::MORPH);
             out.extend(words.into_iter().map(|q| moved(q, 0.0, f)));
@@ -252,7 +252,8 @@ fn split(quads: &[Quad]) -> (Option<[f32; 4]>, Vec<(Part, Quad)>) {
     // along the top: its middle above the tab's foot, and no taller than the tab (words' cells reach past it a little)
     let title = |q: &Quad| q.anchor == Anchor::Span && q.dst[1] + q.dst[3] / 2.0 < TAB_FOOT && q.dst[3] <= 2.0 * TAB_FOOT;
     // the tab's box: what hangs from above the window's top (its slices and its bleed strips past the safe area)
-    let hung: Vec<&Quad> = quads.iter().filter(|q| title(q) && q.dst[1] < 0.0 && q.tex != Tex::Font).collect();
+    // (its middles: B810's turned side quads lean out past them)
+    let hung: Vec<&Quad> = quads.iter().filter(|q| title(q) && q.dst[1] < 0.0 && q.tex != Tex::Font && q.angle == 0.0).collect();
     let tab = (!hung.is_empty()).then(|| {
         let l = hung.iter().map(|q| q.dst[0]).fold(f32::MAX, f32::min);
         let r = hung.iter().map(|q| q.dst[0] + q.dst[2]).fold(f32::MIN, f32::max);
@@ -275,7 +276,7 @@ fn split(quads: &[Quad]) -> (Option<[f32; 4]>, Vec<(Part, Quad)>) {
 
 /// A screen's title band and tab in the tile's colour: its `Span` quads along the top filled the band's colour.
 pub(in super::super) fn recolour(quads: &mut [Quad], hue: [f32; 3]) {
-    let Some(band) = quads.iter().find(|q| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst == [0.0, 0.0, 640.0, 14.0]).map(|q| q.rgb) else { return };
+    let Some(band) = quads.iter().find(|q| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst == [0.0, 0.0, 640.0, title_bar::BAND_FILL]).map(|q| q.rgb) else { return };
     for q in quads.iter_mut().filter(|q| q.anchor == Anchor::Span && q.rgb == band && q.dst[1] < TAB_FOOT && q.dst[3] < 448.0) {
         q.rgb = hue;
     }
@@ -311,10 +312,12 @@ fn flown(quads: &[Quad], tile: &Tile, s: f32, origin: [f32; 2]) -> Vec<Quad> {
         .collect()
 }
 
-/// The tile's box at `rect` with corner `r`: the dark rim, the ring and the fill (`Draw::box3`). B809: while it hangs
-/// past the view's top left corner (`origin`), the title tab's flat strips under its left end too, so it carries on
-/// past the safe area as the tab does.
-fn morph(rect: [f32; 4], r: f32, ring: [f32; 3], fill: [f32; 3], origin: [f32; 2]) -> Vec<Quad> {
+/// The box between the tile and the tab, its outline at `rect`, `s` of the way to the tab's shape: the dark rim, the
+/// ring and the fill, each grown over the next (B810: `title_bar::Trap`). At 0 it is the tile as drawn (`Draw::box3`,
+/// its rounded corners); its sides lean out to the tab's slant and its corners square up as it goes (the lean late,
+/// so the turned side quads' tops stay small while the box's top still shows). B809: while it hangs past the view's
+/// top left corner (`origin`), flat strips under its left end too, so it carries on past the safe area.
+fn morph(rect: [f32; 4], s: f32, ring: [f32; 3], fill: [f32; 3], origin: [f32; 2]) -> Vec<Quad> {
     let [x, y, w, h] = [rect[0] - origin[0], rect[1] - origin[1], rect[2], rect[3]];
     let strips = if x <= 0.0 && y <= 0.0 {
         let sw = STRIP_W.min(w / 2.0);
@@ -324,10 +327,10 @@ fn morph(rect: [f32; 4], r: f32, ring: [f32; 3], fill: [f32; 3], origin: [f32; 2
         Vec::new()
     };
     let flat = strips.into_iter().map(|(rgb, dst)| Quad { tex: Tex::Solid, src: [0.0; 4], dst, rgb, alpha: 128.0, tile: false, anchor: Anchor::Span, angle: 0.0, round: [0.0; 4], rim: 0.0 });
-    let layers = [INK, ring, fill]
-        .into_iter()
-        .zip(crate::play::pill::box_layers(rect, r))
-        .map(|(rgb, band)| Quad { tex: Tex::Solid, src: [0.0; 4], dst: band.rect, rgb, alpha: 128.0, tile: false, anchor: Anchor::Centre, angle: 0.0, round: [band.radius; 4], rim: band.width.unwrap_or(0.0) });
+    let s = s.clamp(0.0, 1.0);
+    let round = crate::play::pill::box_layers(rect, TILE_R)[2].radius * (1.0 - s);
+    let shape = Trap::from_outer(rect, SLANT * s * s * s);
+    let layers = [(EDGE, INK), (RING, ring), (0.0, fill)].into_iter().flat_map(|(g, rgb)| shape.quads(g, round, rgb, Anchor::Centre));
     flat.chain(layers).collect()
 }
 
@@ -541,13 +544,13 @@ mod tests {
     #[test]
     fn morph_bleeds_like_the_tab_at_the_corner() {
         let tab = [-30.0, -30.0, 200.0, 70.0];
-        let strips: Vec<Quad> = morph(centred(tab, AT), TAB_R, WHITE, HUE, AT).into_iter().filter(|q| q.anchor == Anchor::Span).collect();
+        let strips: Vec<Quad> = morph(centred(tab, AT), 1.0, WHITE, HUE, AT).into_iter().filter(|q| q.anchor == Anchor::Span).collect();
         let want = [[-30.0, -30.0, 46.0, 66.7], [-30.0, 36.7, 46.0, 1.6], [-30.0, 38.3, 46.0, 1.7]];
         assert_eq!(strips.len(), 3);
         assert!(strips.iter().zip(want).all(|(q, w)| q.dst.iter().zip(w).all(|(a, b)| (a - b).abs() < 1e-4)), "{strips:?}");
         assert!(strips.iter().all(|q| q.round == [0.0; 4] && q.rim == 0.0 && q.tex == Tex::Solid));
         // the tile on the screen's middle: no strips
-        assert!(morph(tile().rect, TILE_R, GOLD, HUE, AT).iter().all(|q| q.anchor == Anchor::Centre));
+        assert!(morph(tile().rect, 0.0, GOLD, HUE, AT).iter().all(|q| q.anchor == Anchor::Centre));
     }
 
     /// B809: the band and the tab line up with the drawn ones on any window: a portrait one (the view starting above
