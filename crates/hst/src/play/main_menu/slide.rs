@@ -315,5 +315,17 @@ mod tests {
         assert_eq!(s.label(saved), Some("Continue"));
         // and shown first thing
         assert_eq!(Slide::default().label(saved), None);
+        // any page left from home: the frame it opens reads what `flow` then settles on (the zoom's tile, the one
+        // stored, whichever tile Continue is), and a match (no zoom, no title) reads nothing after
+        for (page, to) in [(saved, Some("Play")), (Page { screen: Screen::Mode, saved: false }, Some("Play")), (playing, None)] {
+            let mut s = Slide::default();
+            s.flow(home, Some(Tile { label: "Play", ..tile }), vec![quad(Anchor::Centre)], 1.0);
+            let first = s.label(page);
+            s.flow(page, None, vec![quad(Anchor::Centre)], 1.0);
+            assert_eq!(s.label(page), to, "{page:?}");
+            if to.is_some() {
+                assert_eq!(first, to, "{page:?}");
+            }
+        }
     }
 }
