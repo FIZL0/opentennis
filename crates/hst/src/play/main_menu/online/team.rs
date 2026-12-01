@@ -215,6 +215,12 @@ impl Menu {
             self.net.team.on = false;
             return out.extend([Effect::Sound(2), Effect::Online(Fx::Net(cmd))]);
         }
+        self.team_host(cmd, out);
+    }
+
+    /// A lobby hosted already in the team-up mode `cmd` (Team up's menu; F53: the Clubhouse's Challenge, Gauntlet and
+    /// Daily tiles with Online on the switch).
+    pub(super) fn team_host(&mut self, cmd: Cmd, out: &mut Vec<Effect>) {
         (self.net.go, self.net.fit, self.doubles) = (Some(super::Go::Host), 0, true);
         self.online_enter(out);
         out.push(Effect::Online(Fx::Net(cmd)));

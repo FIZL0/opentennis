@@ -41,7 +41,10 @@ pub(super) fn draw(
     // the description ticker counts the original's 60 Hz frames from its text's change
     ticker.1 += time.delta_secs() * 60.0;
     // B813: a page opened from a Clubhouse tile reads the tile's name on its title tab
-    let d = title_bar::labelled(slide.label(slide::Page::of(&menu)), || drawn(&menu, &art.2, &bind, &pads, controllers, hand_x));
+    let label = slide.label(slide::Page::of(&menu));
+    // F53: a page a Clubhouse mode tile opened says who's playing on its title band
+    let chip = clubhouse::chip(&menu, label);
+    let d = title_bar::labelled(label, || title_bar::chipped(chip, || drawn(&menu, &art.2, &bind, &pads, controllers, hand_x)));
     *hits = pointer::Hits(d.hits, d.outside);
     let (quads, said) = (d.out, d.said);
     // the text flies in when a page opens, not on every new selection or status line

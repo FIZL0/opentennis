@@ -1,4 +1,5 @@
-//! The Clubhouse's top bar: the back tab, top left, and the pads / disc / version header, top right.
+//! The Clubhouse's back tab, top left, and the pads / disc / version header (F53: along the foot, right; the pills
+//! have the top right).
 
 use super::*;
 
@@ -21,7 +22,7 @@ pub(super) fn tab(d: &mut Draw, rect: [f32; 4]) {
     d.hit([x, y, w, h], pointer::press(|k| k.back = true));
 }
 
-/// The header's right: pads and disc, the build's version under it (as the list menu's).
+/// The header, bottom right: pads and disc, the build's version under it (as the list menu's).
 pub(super) fn header(d: &mut Draw, m: &Menu, pads: usize) {
     d.anchor = Anchor::Sides;
     let head = format!(
@@ -33,10 +34,10 @@ pub(super) fn header(d: &mut Draw, m: &Menu, pads: usize) {
     let size = |d: &Draw, s: &str, size: f32| size * (room / d.width(s, size).max(1.0)).min(1.0);
     let hs = size(d, &head, 14.0);
     let w = d.width(&head, hs);
-    d.outlined(|d| d.text(&head, 624.0 - w, 16.0, hs, WHITE));
+    d.outlined(|d| d.text(&head, 624.0 - w, 412.0, hs, WHITE));
     let version = super::super::home::version();
     let vs = size(d, &version, 10.0);
     let w = d.width(&version, vs);
-    d.outlined(|d| d.text(&version, 624.0 - w, 34.0, vs, WHITE));
+    d.outlined(|d| d.text(&version, 624.0 - w, 430.0, vs, WHITE));
     d.anchor = Anchor::Centre;
 }

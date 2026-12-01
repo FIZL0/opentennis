@@ -1,3 +1,9 @@
+//! F53 (concept K10, option 1, approved 2026-12-01): the Clubhouse is the one play menu, offline and online. The
+//! who's-playing switch (`switch.rs`: Just me / Friends here / Online) sits over five mode tiles, Match, Tournament,
+//! Challenge, Gauntlet and Daily, two across and centred (Continue and Rematch first while there's one); Mods,
+//! Settings, Extras and Quit are pills top right; no player card. Online adds Find a lobby and Join by code under the
+//! tiles. What a tile opens follows the switch (`club_open`).
+//!
 //! F22: the Clubhouse main menu (concept K3, round 2, approved 2026-11-30; F25: concept K4 round 3, approved 2026-12-01). A sky that follows
 //! the local hour (morning, day, sunset, night) behind the disc's court photo, softened and slowly panning; the main
 //! rows as big colour tiles in two columns, Online top right, each with its tagline wrapped under its name; the chosen
@@ -16,6 +22,7 @@ mod backdrop;
 mod bar;
 mod layout;
 mod player_card;
+mod switch;
 #[cfg(test)]
 mod tests;
 mod tiles;
@@ -23,8 +30,8 @@ mod tiles;
 use self::backdrop::*;
 use self::bar::*;
 use self::layout::*;
-use self::player_card::card;
 pub(super) use self::player_card::{big_card, big_card_named};
+pub(super) use self::switch::{Party, chip};
 use self::tiles::*;
 pub(super) use self::tiles::{chosen_tile, continue_tagline, faces};
 
@@ -39,7 +46,8 @@ const PRESS: f32 = 0.14;
 const GAP: f32 = 10.0;
 const TILE_W: f32 = 170.0;
 
-/// The Clubhouse's moving parts: a tile's press waiting for its squash, and which saved player the card shows.
+/// The Clubhouse's moving parts: a tile's press waiting for its squash, who's playing, and where an online page opened
+/// from it goes back to.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Club {
     /// The press: who pressed, the row, seconds since.
@@ -48,8 +56,40 @@ pub(super) struct Club {
     firing: bool,
     /// The live menu runs: presses wait for their squash (tests' presses open at once).
     live: bool,
-    /// F25: which saved player the card shows (0 = player 1, the main one; L1 / R1 flip it).
-    card: usize,
+    /// F53: who's playing, as the switch over the tiles has it.
+    party: Party,
+    /// F53: the tile or pill an online page (a lobby, its select, the lobbies found, Join by code, the Daily page)
+    /// was opened from: leaving it comes back home there, not to the old Online menu.
+    pub(in crate::play::main_menu) came: Option<Row>,
+    /// F53: the online tile waiting behind the newer-version popup (its Play anyway opens it).
+    pub(in crate::play::main_menu) pending: Option<Row>,
+}
+
+/// F53: the Clubhouse's rows: Continue and Rematch while there's one, the five mode tiles, the update tiles, online's
+/// pills (with Online on the switch), the switch, then Mods, Settings, Extras and Quit.
+pub(super) fn rows(m: &Menu) -> Vec<Row> {
+    let mut v = Vec::new();
+    if m.continue_len() > 0 {
+        v.push(Row::Continue);
+    }
+    if m.rematch {
+        v.push(Row::Rematch);
+    }
+    v.extend([Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily]);
+    if super::mods_screen::updating(m).0 > 0 {
+        v.push(Row::ModUpdates);
+    }
+    if crate::update::latest().is_some() {
+        v.push(Row::Update);
+    }
+    if m.club.party == Party::Online {
+        v.extend([Row::FindLobby, Row::JoinCode, Row::Online]);
+    }
+    v.extend([Row::Switch, Row::Mods, Row::Settings, Row::Extras]);
+    if cfg!(not(any(target_os = "ios", target_os = "android"))) {
+        v.push(Row::Quit);
+    }
+    v
 }
 
 /// Whether the main screen is the Clubhouse (not `HST_MAIN_STYLE=list`).
@@ -59,9 +99,10 @@ pub(super) fn on() -> bool {
     !*LIST
 }
 
-/// Whether the player card's 3D preview is up (`previews.rs` draws it on the main screen).
-pub(super) fn card_shown(m: &Menu) -> bool {
-    on() && m.screen == Screen::Main && !m.saved.open
+/// Whether the player card's 3D preview is up (`previews.rs` draws it on the main screen): never, F53 took the card
+/// off home.
+pub(super) fn card_shown(_: &Menu) -> bool {
+    false
 }
 
 impl Menu {
@@ -131,8 +172,8 @@ impl Menu {
         }
     }
 
-    /// A main-screen press the tiles take: ←→ to the other column; ✕ squashes the tile first (`club_due` opens it).
-    /// True when handled here.
+    /// A main-screen press the Clubhouse takes: L1 / R1 flip the switch; ↑↓←→ to the nearest tile, pill or the switch
+    /// that way (←→ on the switch move it along); ✕ squashes a tile first (`club_due` opens it). True when handled here.
     pub(super) fn club_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         if !on() {
             return false;
@@ -140,40 +181,98 @@ impl Menu {
         if self.club.press.is_some() {
             return true;
         }
-        // F25: L1 / R1 flip the player card through the saved players; it rests on player 1
-        if (k.prev || k.next) && card_flips(self) {
-            let n = self.names.saved.len().min(4);
-            self.club.card = (self.club.card + if k.next { 1 } else { n - 1 }) % n;
-            out.push(Effect::Sound(0));
+        if k.prev || k.next {
+            self.party_step(if k.next { 1 } else { -1 }, out);
             return true;
         }
         let rows = self.main_rows();
         let sel = self.sel.min(rows.len() - 1);
-        if k.left || k.right {
-            let n = shown(&rows).len();
-            let lines = n.div_ceil(2);
-            if let Some(t) = shown(&rows).iter().position(|&(i, _)| i == sel) {
-                let (col, line) = (t / lines, t % lines);
-                let other = if col == 0 {
-                    lines + line.min(n.saturating_sub(lines + 1))
-                } else {
-                    line
-                };
-                if other != t && other < n {
-                    self.sel = shown(&rows)[other].0;
-                    out.push(Effect::Sound(0));
-                }
+        let on_switch = rows[sel] == Row::Switch;
+        if on_switch && (k.left || k.right) {
+            self.party_step(if k.right { 1 } else { -1 }, out);
+            return true;
+        }
+        if k.up || k.down || k.left || k.right {
+            let lay = lay(self.grid.view, &rows);
+            let rects = lay.rects(&rows);
+            // ↑ from the top tiles: the switch over them (not a pill beside it)
+            let top = lay.tiles.first().map_or(f32::MIN, |t| t[1]);
+            let tiles = shown(&rows);
+            let mid = |r: [f32; 4]| r[0] + r[2] / 2.0;
+            let to = if k.up && tiles.iter().any(|&(i, _)| i == sel) && rects[sel][1] <= top {
+                self.main_at(Row::Switch)
+            } else if k.down && on_switch {
+                // ↓ from the switch: the top tile under the middle of it
+                let x = mid(rects[sel]);
+                tiles
+                    .iter()
+                    .map(|&(i, _)| i)
+                    .filter(|&i| rects[i][1] <= top)
+                    .min_by(|&a, &b| (mid(rects[a]) - x).abs().total_cmp(&(mid(rects[b]) - x).abs()))
+                    .unwrap_or(sel)
+            } else {
+                super::online::pill_step(&rects, sel, k)
+            };
+            if to != sel {
+                self.sel = to;
+                out.push(Effect::Sound(0));
             }
+            return true;
+        }
+        if k.ok && on_switch {
             return true;
         }
         if k.ok && std::mem::take(&mut self.club.firing) {
             return false;
         }
-        if k.ok && self.club.live && rows.get(sel).is_some_and(|&r| r != Row::Quit) {
+        if k.ok && self.club.live && shown(&rows).iter().any(|&(i, _)| i == sel) {
             self.club.press = Some((dev, sel, 0.0));
             return true;
         }
         false
+    }
+
+    /// F53: whether ✕ on row `r` is the Clubhouse's to open (`club_open`): the tiles and pills that are new with it, and
+    /// every mode tile with Online on the switch.
+    pub(super) fn club_opens(&self, r: Row) -> bool {
+        on() && (matches!(r, Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode)
+            || self.club.party == Party::Online && matches!(r, Row::Local | Row::Challenge | Row::Gauntlet))
+    }
+
+    /// F53: ✕ on row `r` as who's playing has it. Just me and Friends here: Tournament its cup, Daily the day's page.
+    /// Online (after the newer-version popup, once): Match a quick match, Tournament a lobby cup, Challenge, Gauntlet
+    /// and Daily a lobby teaming up against the computer in that mode; Find a lobby and Join by code as their names say.
+    pub(super) fn club_open(&mut self, dev: Dev, r: Row, out: &mut Vec<Effect>) {
+        let online = self.club.party == Party::Online || matches!(r, Row::FindLobby | Row::JoinCode);
+        match r {
+            Row::Switch => {}
+            _ if online && !self.stale.1 && crate::update::latest().is_some() => {
+                (self.stale, self.club.pending) = ((Some(0), true), Some(r));
+                out.push(Effect::Sound(2));
+            }
+            _ if online => {
+                self.online_prep(dev, out);
+                self.club.came = Some(r);
+                self.club_online(r, out);
+            }
+            Row::Tournament => self.tour_open(out),
+            Row::Daily => {
+                // the day's board is fetched online; the seats and Rematch stay as they are
+                out.push(Effect::Online(super::online::Fx::Load));
+                self.club.came = Some(Row::Daily);
+                self.daily_open(out);
+                self.screen = Screen::Online;
+            }
+            _ => {}
+        }
+    }
+
+    /// F53: back home from an online page opened there (`Club::came`), the network let go. Whether it was.
+    pub(super) fn home_from_online(&mut self, out: &mut Vec<Effect>) -> bool {
+        let Some(r) = self.club.came.take() else { return false };
+        (self.screen, self.sel) = (Screen::Main, self.main_at(r));
+        out.push(Effect::Online(super::online::Fx::Off));
+        true
     }
 
     /// Each frame (the live menu): a pressed tile's ✕, due once its squash has played.
@@ -201,47 +300,40 @@ impl Menu {
     }
 }
 
-/// F25: whether L1 / R1 flip the player card (more than one saved player to flip through).
-pub(super) fn card_flips(m: &Menu) -> bool {
-    on() && m.names.saved.len() > 1
+/// Whether L1 / R1 do something on the main screen (F53: they flip the who's-playing switch), for the legend.
+pub(super) fn card_flips(_: &Menu) -> bool {
+    on()
 }
 
-/// Whether ←→ move on the main screen now (the chosen row is a tile), for the legend.
+/// Whether ←→ move on the main screen now (along the switch, or to a tile or pill beside the chosen one), for the
+/// legend.
 pub(super) fn moves(m: &Menu) -> bool {
-    on() && m.main_rows().get(m.sel).is_some_and(|&r| r != Row::Quit)
+    if !on() {
+        return false;
+    }
+    let rows = m.main_rows();
+    let sel = m.sel.min(rows.len() - 1);
+    if rows[sel] == Row::Switch {
+        return true;
+    }
+    let rects = lay(m.grid.view, &rows).rects(&rows);
+    [Press { left: true, ..Default::default() }, Press { right: true, ..Default::default() }]
+        .into_iter()
+        .any(|k| super::online::pill_step(&rects, sel, k) != sel)
 }
 /// The main screen as the Clubhouse.
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     let rows = m.main_rows();
     let sel = m.sel.min(rows.len() - 1);
-    let lay = lay(m.grid.view, shown(&rows).len());
+    let lay = lay(m.grid.view, &rows);
     let t = d.clock;
     let hour = hour(t);
     let (top, low, wash) = time_of_day(hour);
     backdrop(d, m, lay.view, t, top, low, wash);
     tiles(d, m, text, &rows, sel, &lay, t);
-    if let Some((rect, full)) = lay.card {
-        card(d, m, rect, full);
-    }
+    switch::draw(d, m, &lay, rows[sel] == Row::Switch, t);
     // the tab, top left (the original's yellow Main Menu); Back for the pointer, as the other screens' title tabs
     tab(d, lay.tab);
+    pills(d, &rows, sel, &lay);
     header(d, m, pads);
-    // Quit along the foot, bottom left
-    if let Some(i) = rows.iter().position(|&r| r == Row::Quit) {
-        let on = i == sel;
-        let label = name(Row::Quit);
-        let [x, y] = lay.quit;
-        let rect = [x, y, d.width(label, 18.0) + 36.0, 30.0];
-        d.pill_at(
-            rect,
-            [
-                INK,
-                if on { GOLD } else { [80.0, 70.0, 90.0] },
-                if on { GOLD } else { [96.0, 84.0, 108.0] },
-            ],
-            if on { 128.0 } else { 110.0 },
-        );
-        d.text(label, x + 18.0, y + 6.0, 18.0, if on { INK } else { WHITE });
-        d.hit(rect, pointer::Act::Row(i, pointer::OK));
-    }
 }

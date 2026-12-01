@@ -92,9 +92,13 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::Update) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, crate::update::button()), (Act::Back, "Later")]),
         Screen::Main => {
             v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, if m.main_rows().get(s) == Some(&super::home::Row::Quit) { if cfg!(target_arch = "wasm32") { "Launcher" } else { "Quit" } } else { "Choose" }), (Act::Back, "Back")]);
-            // F25: L1 / R1 flip the player card through the saved players
+            // F53: ✕ on the who's-playing switch does nothing (←→ and a tap move it)
+            if m.main_rows().get(s) == Some(&super::home::Row::Switch) {
+                v.retain(|e| e.0 != Act::Ok);
+            }
+            // F53: L1 / R1 flip the who's-playing switch
             if super::clubhouse::card_flips(m) {
-                v.push((Act::Costume, "Player"));
+                v.push((Act::Costume, "Who's playing"));
             }
         }
         Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {

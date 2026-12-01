@@ -33,6 +33,15 @@ pub(super) enum Row {
     /// B317: a newer build is out (`update.rs`): Refresh (browser) or Download (desktop).
     Update,
     Quit,
+    /// F53: the Clubhouse's Tournament tile (the list's Local holds it).
+    Tournament,
+    /// F53: the Clubhouse's Daily challenge tile.
+    Daily,
+    /// F53: the who's-playing switch over the Clubhouse's tiles (Just me / Friends here / Online).
+    Switch,
+    /// F53: with Online on the switch, the open lobbies, and Join by code.
+    FindLobby,
+    JoinCode,
 }
 
 impl Menu {
@@ -40,6 +49,10 @@ impl Menu {
     /// only freezes it), so the browser build's Quit is Back to launcher (the site page); the phone apps (M106) have
     /// none, the phone closes them.
     pub(super) fn main_rows(&self) -> Vec<Row> {
+        // F53: the Clubhouse's own rows (the switch, the mode tiles, the pills)
+        if super::clubhouse::on() {
+            return super::clubhouse::rows(self);
+        }
         let mut v = Vec::new();
         if self.continue_len() > 0 {
             v.push(Row::Continue);
@@ -53,13 +66,6 @@ impl Menu {
         }
         if crate::update::latest().is_some() {
             v.push(Row::Update);
-        }
-        // F25: the Clubhouse puts Online at the top of the right column
-        if super::clubhouse::on()
-            && let Some(at) = v.iter().position(|&r| r == Row::Online)
-        {
-            v.remove(at);
-            v.insert((v.len() + 1).div_ceil(2), Row::Online); // the right column's top: tiles fill column by column
         }
         if cfg!(not(any(target_os = "ios", target_os = "android"))) {
             v.push(Row::Quit);
@@ -278,6 +284,8 @@ fn backdrop(r: Row) -> [f32; 3] {
         Row::Update => [118.0, 104.0, 70.0],
         Row::ModUpdates => [114.0, 104.0, 122.0],
         Row::Quit => [100.0; 3],
+        // F53: the Clubhouse's own rows (the list menu shows none of them)
+        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => [100.0; 3],
     }
 }
 
@@ -500,11 +508,15 @@ impl Menu {
             out.push(Effect::Sound(2));
             if a == 0 {
                 crate::update::act();
+            } else if let Some(r) = self.club.pending.take() {
+                // F53: the Clubhouse's online tile it was over
+                self.club_open(dev, r, out);
             } else {
                 self.go_online(dev, out);
             }
         } else if k.back {
             self.stale.0 = None;
+            self.club.pending = None;
             out.push(Effect::Sound(1));
         }
         true
@@ -512,6 +524,14 @@ impl Menu {
 
     /// Main → Online, as `dev`.
     pub(super) fn go_online(&mut self, dev: Dev, out: &mut Vec<Effect>) {
+        self.club.came = None;
+        self.online_prep(dev, out);
+        self.go(Screen::Online, out);
+    }
+
+    /// Online's players set (`go_online`), the network loaded, the screen left as it is (F53: the Clubhouse's online
+    /// tiles go on to their own page).
+    pub(super) fn online_prep(&mut self, dev: Dev, out: &mut Vec<Effect>) {
         self.rematch = false;
         // concept: whoever picks Online is 1P there (the keyboard too, over a pad's 1P)
         (self.seats, self.p1) = ([Some(dev), None, None, None], Some(dev));
@@ -519,7 +539,6 @@ impl Menu {
         // M199: no saved match waits for a lobby (Continue's Open lobby sets it after this)
         self.net.host_save = false;
         out.push(Effect::Online(super::online::Fx::Load));
-        self.go(Screen::Online, out);
     }
 }
 
@@ -564,6 +583,7 @@ fn name(r: Row) -> &'static str {
         Row::ModUpdates => "Update all",
         Row::Quit if cfg!(target_arch = "wasm32") => "Back to launcher",
         Row::Quit => "Quit",
+        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => "",
     }
 }
 
@@ -634,6 +654,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
         Row::Quit if cfg!(target_arch = "wasm32") => "Leave the game for the launcher page: your disc, settings, mods and files. Play there comes back here.".into(),
         Row::Quit => "Close the game.".into(),
         Row::ModUpdates => "The mod store has newer versions of mods you installed. Update all downloads and installs every one; Reload afterwards to play them.".into(),
+        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => String::new(),
     };
     let on = |b: bool| if b { "On" } else { "Off" }.to_string();
     let facts: Vec<(&str, String)> = match r {
@@ -696,7 +717,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
             Some(s) => vec![("Prompts", super::extras::short(s.prompts)), ("Tokens", super::extras::short(s.tokens)), ("Commits", super::extras::short(s.commits))],
             None => vec![("Donate", "ko-fi.com/fizlo".into())],
         },
-        Row::Quit => vec![],
+        Row::Quit | Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => vec![],
     };
     // B695: on a short view the picture gives way, then the facts, then the words' last lines
     let lines = lines_in(d, &words, w - 36.0, 17.0).min(4);
@@ -817,7 +838,7 @@ fn picture(d: &mut Draw, m: &Menu, r: Row, pads: usize, [x, y, w, h]: [f32; 4]) 
             d.outlined(|d| d.centred("Ko-fi", x + w / 2.0, y + 40.0, 48.0, WHITE));
             d.centred("ko-fi.com/fizlo", x + w / 2.0, y + 96.0, 20.0, WHITE);
         }
-        Row::Quit => {}
+        Row::Quit | Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => {}
     }
 }
 
