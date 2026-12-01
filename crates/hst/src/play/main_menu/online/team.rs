@@ -162,6 +162,10 @@ impl Menu {
             _ => Cmd::Doubles(false),
         };
         back(self);
+        if lobby && cmd == Cmd::TeamUp(self.team_mode()) {
+            // the mode it's in already: nothing changes, a run under way kept
+            return out.push(Effect::Sound(1));
+        }
         if lobby {
             // the lobby's pages close on a mode change (a run under way with them)
             self.team_pages_off();
@@ -339,8 +343,12 @@ impl Menu {
         }
         let Some(r) = self.net.room.as_ref() else { return };
         let mut d = Dice::new(dice());
+        // the host's teammate: the guest seated first in the lobby (the earliest to sit), then anyone else in it
+        let seat_of = |p: &str| r.seats.iter().position(|s| s.as_ref().is_some_and(|s| s.peer == p)).unwrap_or(usize::MAX);
+        let mut guests: Vec<&str> = r.names.keys().map(String::as_str).filter(|p| *p != HOST).collect();
+        guests.sort_by_key(|p| seat_of(p));
         let mut people: Vec<Seat> = std::iter::once(HOST)
-            .chain(r.names.keys().map(String::as_str).filter(|p| *p != HOST))
+            .chain(guests)
             .take(2)
             .map(|peer| {
                 let pick = r.seats.iter().flatten().find(|s| s.peer == peer && s.human()).map(|s| s.pick.clone());
