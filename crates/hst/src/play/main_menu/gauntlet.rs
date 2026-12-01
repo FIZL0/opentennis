@@ -346,13 +346,13 @@ pub(super) fn saved_text(m: &Menu, old: Saved) -> Saved {
 /// The main menu card's facts: the run under way ("3 wins, next Tier II") and the best run.
 pub(super) fn card() -> (Option<String>, Option<String>) {
     let s = saved();
-    // F37: no singles run under way: the doubles one, said so
-    let (r, tag) = match (s.run, s.doubles_run) {
-        (Some(r), _) => (Some(r), ""),
-        (None, r) => (r, " (doubles)"),
+    // F37: no singles run under way but a doubles one: the doubles run and best, said so
+    let (r, b, tag) = match (s.run, s.doubles_run) {
+        (None, Some(r)) => (Some(r), s.doubles_best, " (doubles)"),
+        (r, _) => (r, s.best, ""),
     };
     let run = r.map(|r| format!("{} win{}, next {}{tag}", r.wins(), if r.wins() == 1 { "" } else { "s" }, rank_name(r.rank)));
-    let best = s.best.map(|b| format!("{} win{}", b.wins, if b.wins == 1 { "" } else { "s" }));
+    let best = b.map(|b| format!("{} win{}{tag}", b.wins, if b.wins == 1 { "" } else { "s" }));
     (run, best)
 }
 
