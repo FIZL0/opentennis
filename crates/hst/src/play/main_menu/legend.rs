@@ -162,10 +162,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if !me.ready {
                 // a tile alone in its row (nothing open beside it): ↑↓ only
                 v.push((if m.row_open(p) { Act::Move } else { Act::UpDown }, "Character"));
-                if m.contest_costume_hint(p).unwrap_or(me.random || m.costumes(m.who(p)) > 1) {
-                    v.push((Act::Costume, "Costume"));
-                }
-                v.push((Act::Hand, "Hand"));
+                // concept r3 (user): Costume and Hand are on the card's own pills, not down here
                 // B382: L2 / R2 jump between the grid's sections (with more than one)
                 if m.sections().len() > 1 {
                     v.push((Act::Kind, "Section"));
@@ -192,7 +189,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             } else if m.online() && m.net.edit == Some(p) || m.seats[p].is_none() && m.players.iter().take(m.players()).any(|q| q.ready) {
                 v.push((Act::Back, "Back"));
             } else if m.seats[p] == Some(dev) && m.droppable(p) {
-                v.push((Act::Back, "Leave"));
+                // concept r3: Leave is the card's pill
             } else if p == 0 && m.seats[p].is_some() {
                 v.push((Act::Back, "Back"));
             }
