@@ -690,9 +690,9 @@ struct Player {
     swap: bool,
     /// B217: on the Random card (the ? card until ready; readying draws the pick, `Menu::draw`).
     random: bool,
-    /// F6: on the Random card, a computer player's picked costume (`None`: Costume ?, drawn with the character);
-    /// the costume sets its difficulty ([`Menu::random_costume`]).
-    random_costume: Option<usize>,
+    /// B800: on the Random card, a computer player's picked difficulty, a rank (`None`: Random, any rank);
+    /// readying draws a character and costume that play at it ([`Menu::random_rank`]).
+    random_rank: Option<u8>,
     /// B40g1: the handicap, 0 none, 1 or 2 weights (△ on the confirm screen's plate, `handicap.rs`).
     handicap: u8,
     /// B369 / B382: the roster section the cursor is in (`tabs.rs`: a favorite is in two).

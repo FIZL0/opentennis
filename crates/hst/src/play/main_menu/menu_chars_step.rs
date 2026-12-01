@@ -99,9 +99,9 @@ impl Menu {
             out.push(Sound(0));
             return;
         }
-        // F6: a computer player on Random: L1 / R1 pick its costume (its difficulty), or Costume ? again
+        // B800: a computer player on Random: L1 / R1 pick its difficulty (a rank), or Random again
         if !self.players[p].ready && (k.prev || k.next) && self.com_on_random(p) {
-            self.step_random_costume(p, k.prev);
+            self.step_random_rank(p, k.prev);
             out.push(Sound(0));
         } else if !self.players[p].ready && (k.prev || k.next) && costumes > 1 {
             // a character with one costume (a mod's): L1 / R1 do nothing, silently, as its pill shows greyed

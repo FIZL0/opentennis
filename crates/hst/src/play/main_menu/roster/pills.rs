@@ -20,8 +20,9 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
     let one = !pl.random && m.costumes(m.who(p)) == 1;
     let left = m.hand(text, p) < 0.0;
     let costume = [
-        if pl.random { m.costume_shown(p).map_or("Costume ?".to_string(), |c| format!("Costume {}", c + 1)) } else if m.blocked(p) { "Taken".to_string() } else { format!("Costume {}", pl.costume + 1) },
-        if pl.random { m.costume_shown(p).map_or("?".to_string(), |c| (c + 1).to_string()) } else if m.blocked(p) { "Taken".to_string() } else { (pl.costume + 1).to_string() },
+        // B800: a computer player's pill on the Random card picks its difficulty
+        if let Some(r) = m.random_rank_name(p) { r.to_string() } else if pl.random { "Costume ?".to_string() } else if m.blocked(p) { "Taken".to_string() } else { format!("Costume {}", pl.costume + 1) },
+        if let Some(r) = m.random_rank_name(p) { r.to_string() } else if pl.random { "?".to_string() } else if m.blocked(p) { "Taken".to_string() } else { (pl.costume + 1).to_string() },
     ];
     let hand = [
         if pl.random { "Hand ?" } else if left { "Left-handed" } else { "Right-handed" },
@@ -77,7 +78,7 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
     if chips(d, Select, &sel, k) > 0.0 {
         key(d, dev, Select, &sel, [cx, y + (ph - gh) / 2.0], gh);
     }
-    // F6: a computer player's costume pill on Random takes taps too (its costume, Costume ?)
+    // F6 / B800: a computer player's pill on Random takes taps too (its difficulty, Random)
     if mine && !pl.ready && pl.random && m.com_on_random(p) {
         d.hit([cb[0], cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.prev = true));
         d.hit([cb[0] + cb[2] / 2.0, cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.next = true));

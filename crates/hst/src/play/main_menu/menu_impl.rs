@@ -83,42 +83,68 @@ impl Menu {
         let mods = if vanilla { 0 } else { self.own_mods() };
         let whos = (0..CHARS).map(Who::Disc).chain((0..mods).filter(|&i| self.mods[i].costume_of.is_none() && !self.mods[i].joke()).map(Who::Mod));
         let n = |w: Who| if vanilla { COSTUMES } else { self.costumes(w) };
-        // F6: a computer player's picked costume: only the character is drawn, on that costume (its last if it has fewer)
-        let fixed = self.random_costume(p);
-        let costumes = |w: Who| match fixed {
-            Some(k) => vec![k.min(n(w).saturating_sub(1))],
-            None => (0..n(w)).collect(),
-        };
-        let open: Vec<(Who, Vec<usize>)> = whos.map(|w| (w, costumes(w).into_iter().filter(|&c| self.free(p, w, c)).collect::<Vec<_>>())).filter(|(_, c)| !c.is_empty()).collect();
+        // B800: a computer player's picked difficulty: only the (character, costume) pairs that play at that rank
+        let rank = self.random_rank(p);
+        let ranks = rank.map(|_| gauntlet::com_ranks()).unwrap_or_default();
+        let at_rank = |w: Who, c: usize| rank.is_none_or(|r| self.rank_of(&ranks, w, c) == r);
+        let open: Vec<(Who, Vec<usize>)> = whos.map(|w| (w, (0..n(w)).filter(|&c| at_rank(w, c) && self.free(p, w, c)).collect::<Vec<_>>())).filter(|(_, c)| !c.is_empty()).collect();
         let n = open.len() as u64;
         let (w, cs) = open.get((seed % n.max(1)) as usize)?;
         Some((*w, cs[(seed / n % cs.len() as u64) as usize]))
     }
 
-    /// F6: the costume computer player `p` picked on the Random card (`None`: Costume ?, or not a computer on Random).
-    pub(super) fn random_costume(&self, p: usize) -> Option<usize> {
-        let pl = self.players[p];
-        pl.random_costume.filter(|_| self.com_on_random(p))
+    /// B800: the rank a computer player plays character `w` in costume `c` at in this match's singles/doubles, by the
+    /// disc's AI ranks `ranks` (a mod character by its own AI row, as the Gauntlet ladder ranks it).
+    pub(super) fn rank_of(&self, ranks: &[u8], w: Who, c: usize) -> u8 {
+        let row = match w {
+            Who::Mod(i) => self.mods[i].ai_row,
+            Who::Disc(ch) => ch,
+        };
+        com_rank(ranks, row, c, self.doubles) as u8
     }
 
-    /// F6: the costume player `p`'s card and pill name: its own off the Random card, on it a computer player's picked
-    /// one (`None`: "Costume ?").
+    /// B800: the difficulties a computer player on the Random card can pick, lowest first: every rank some character
+    /// open to it (a disc one, or this machine's mod characters by their own data) plays at in some costume.
+    pub(super) fn com_rank_choices(&self, p: usize) -> Vec<u8> {
+        let ranks = gauntlet::com_ranks();
+        let vanilla = self.vanilla_lobby();
+        let mods = if vanilla { 0 } else { self.own_mods() };
+        let whos = (0..CHARS).map(Who::Disc).chain((0..mods).filter(|&i| self.mods[i].costume_of.is_none() && !self.mods[i].joke()).map(Who::Mod));
+        let mut v: Vec<u8> = whos.flat_map(|w| (0..if vanilla { COSTUMES } else { self.costumes(w) }).map(move |c| (w, c))).filter(|&(w, c)| self.free(p, w, c)).map(|(w, c)| self.rank_of(&ranks, w, c)).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// B800: the difficulty computer player `p` picked on the Random card (`None`: Random, or not a computer on
+    /// Random).
+    pub(super) fn random_rank(&self, p: usize) -> Option<u8> {
+        self.players[p].random_rank.filter(|_| self.com_on_random(p))
+    }
+
+    /// B800: what a computer player's pill and rank line say on the Random card: its picked rank's name ("Lv 3"), or
+    /// "Random"; `None` off the Random card or for a person.
+    pub(super) fn random_rank_name(&self, p: usize) -> Option<&'static str> {
+        self.com_on_random(p).then(|| self.random_rank(p).map_or("Random", gauntlet::rank_name))
+    }
+
+    /// The costume player `p`'s card and pill name: its own off the Random card (`None` on it: "Costume ?").
     pub(super) fn costume_shown(&self, p: usize) -> Option<usize> {
-        if self.players[p].random { self.random_costume(p) } else { Some(self.players[p].costume) }
+        (!self.players[p].random).then_some(self.players[p].costume)
     }
 
-    /// F6: player `p` is a computer player on the Random card (its costume pill picks a costume).
+    /// F6: player `p` is a computer player on the Random card (its pill picks a difficulty, B800).
     pub(super) fn com_on_random(&self, p: usize) -> bool {
         self.players[p].random && self.bot(p) && !self.remote(p).is_some_and(|s| s.human())
     }
 
-    /// F6: a computer player's L1 / R1 on the Random card: Costume ?, 1 … the disc's last, round again (`back` the
-    /// other way).
-    pub(super) fn step_random_costume(&mut self, p: usize, back: bool) {
-        let order: Vec<Option<usize>> = std::iter::once(None).chain((0..COSTUMES).map(Some)).collect();
-        let at = order.iter().position(|&c| c == self.random_costume(p)).unwrap_or(0);
+    /// B800: a computer player's L1 / R1 on the Random card: Random, then each rank it can pick lowest first, round
+    /// again (`back` the other way).
+    pub(super) fn step_random_rank(&mut self, p: usize, back: bool) {
+        let order: Vec<Option<u8>> = std::iter::once(None).chain(self.com_rank_choices(p).into_iter().map(Some)).collect();
+        let at = order.iter().position(|&r| r == self.random_rank(p)).unwrap_or(0);
         let n = order.len();
-        self.players[p].random_costume = order[if back { (at + n - 1) % n } else { (at + 1) % n }];
+        self.players[p].random_rank = order[if back { (at + n - 1) % n } else { (at + 1) % n }];
     }
 
     /// B217: player `p` on Random readies: the drawn pick put on their cursor (still on Random, so ○ shows the ? card

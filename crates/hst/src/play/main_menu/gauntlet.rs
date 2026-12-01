@@ -84,6 +84,17 @@ pub(super) fn set_ranks(r: &[u8]) {
     *RANKS.lock().unwrap_or_else(|e| e.into_inner()) = r.to_vec();
 }
 
+/// B800: the disc's AI ranks by row, as the ladder reads them (the Random card's difficulty picker draws by them too).
+pub(super) fn com_ranks() -> Vec<u8> {
+    RANKS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// B800: the Gauntlet tests' rank table, for other menu tests that read the shared ranks (one table for all).
+#[cfg(test)]
+pub(super) fn test_ranks() -> Vec<u8> {
+    tests::ranks()
+}
+
 fn rungs() -> Vec<Rung> {
     ladder(&RANKS.lock().unwrap_or_else(|e| e.into_inner()))
 }

@@ -291,10 +291,12 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         // B264: 2P's computer readied on Random (`coms-random`, `confirm-random`)
         menu.players[1].random = matches!(screen.as_str(), "coms-random" | "confirm-random");
         menu.players[1].ready |= menu.players[1].random;
-        // F6: in `coms-random` 2P's computer readied on Costume 2, and 3P's, still picking, on Random with Costume 3
+        // B800: in `coms-random` 2P's computer readied on the second lowest difficulty, and 3P's, still picking, on
+        // Random with the third
         if screen == "coms-random" {
-            menu.players[1].random_costume = Some(1);
-            (menu.players[2].random, menu.players[2].random_costume) = (true, Some(2));
+            let ranks = menu.com_rank_choices(1);
+            menu.players[1].random_rank = ranks.get(1).copied();
+            (menu.players[2].random, menu.players[2].random_rank) = (true, ranks.get(2).copied());
         }
         // B64: the court / umpire picker open on Nakagawa River Courts / Lily, as the PCSX2 shots (`context/b64`)
         // B212: the Sets / Games pill picked

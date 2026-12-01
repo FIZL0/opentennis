@@ -37,6 +37,10 @@ pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize,
 /// (a mod's AI row, the one the match plays it on, as the Gauntlet ladder ranks it) and costume it has now, in this
 /// match's singles/doubles.
 pub(super) fn com_line(m: &Menu, text: &Text, p: usize) -> String {
+    // B800: on the Random card, the difficulty it picked (its drawn pick plays at it)
+    if let Some(line) = random_com_line(m, text, p) {
+        return line;
+    }
     let (who, costume) = m.pick(p);
     let ch = match who {
         Who::Mod(i) => m.mods[i].ai_row,
@@ -46,13 +50,10 @@ pub(super) fn com_line(m: &Menu, text: &Text, p: usize) -> String {
     format!("COM - {}", super::super::RANK_NAMES.get(rank).copied().unwrap_or("COM").trim_start_matches("Tennis "))
 }
 
-/// F6: computer player `p`'s line on the Random card with a costume picked: "COM - Lv 3" when every disc character
-/// has that rank for the costume (the character is drawn at ready), else none.
-pub(super) fn random_com_line(m: &Menu, text: &Text, p: usize) -> Option<String> {
-    let costume = m.random_costume(p)?;
-    let mut ranks = (0..super::super::CHARS).map(|ch| super::super::com_rank(&text.ranks, ch, costume, m.doubles));
-    let rank = ranks.next()?;
-    ranks.all(|r| r == rank).then(|| format!("COM - {}", super::super::RANK_NAMES.get(rank).copied().unwrap_or("COM").trim_start_matches("Tennis ")))
+/// B800: computer player `p`'s line on the Random card: "COM - Lv 3", the difficulty it picked (the character and
+/// costume are drawn at ready among those that play at it); none on Random (the device line, as before) or for a person.
+pub(super) fn random_com_line(m: &Menu, _text: &Text, p: usize) -> Option<String> {
+    m.random_rank(p).map(|r| format!("COM - {}", super::super::gauntlet::rank_name(r)))
 }
 
 /// An open seat's line on the online select.
@@ -149,7 +150,10 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
     }
     cy += ns + 2.0 * PY;
     let hand = if pl.random { "Hand ?" } else if m.hand(text, p) < 0.0 { "Left" } else { "Right" };
-    let costume = m.costume_shown(p).map_or("Costume ?".to_string(), |c| format!("Costume {}", c + 1));
+    let costume = match m.random_rank_name(p) {
+        Some(r) => r.to_string(),
+        None => m.costume_shown(p).map_or("Costume ?".to_string(), |c| format!("Costume {}", c + 1)),
+    };
     let hs = 14.0 * PY;
     d.text(&ellipsis(d, &format!("{hand} - {costume}"), hs, iw), ix, cy, hs, s.soft);
     cy += hs + ROW_GAP * PY;

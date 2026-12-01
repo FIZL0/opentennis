@@ -272,9 +272,11 @@ fn figure(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, [x, y, w, h]: [f32; 4],
     d.text(&ellipsis(d, &name, ns, w), x, cy, ns, hex(look::INK));
     cy += ns + 2.0 * PY;
     let hand = if !picked { "Hand ?" } else if m.hand(text, p) < 0.0 { "Left" } else { "Right" };
-    let costume = match if picked { Some(pl.costume) } else { m.random_costume(p) } {
-        Some(c) => format!("Costume {}", c + 1),
-        None => "Costume ?".into(),
+    // B800: a computer player on Random: its picked difficulty
+    let costume = match m.random_rank_name(p) {
+        Some(r) if !picked => r.to_string(),
+        _ if picked => format!("Costume {}", pl.costume + 1),
+        _ => "Costume ?".into(),
     };
     let hs = 14.0 * PY;
     d.text(&ellipsis(d, &format!("{hand} - {costume}"), hs, w), x, cy, hs, s.soft);

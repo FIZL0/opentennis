@@ -48,7 +48,7 @@ impl Menu {
             }
             if same && on_card {
                 let me = &mut self.players[p];
-                (me.costume, me.swap, me.random_costume) = (cursor.costume, cursor.swap, cursor.random_costume);
+                (me.costume, me.swap, me.random_rank) = (cursor.costume, cursor.swap, cursor.random_rank);
             }
             self.com_cursor.at[p] = (!same).then_some(cursor);
         }

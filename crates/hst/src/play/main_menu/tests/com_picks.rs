@@ -201,11 +201,14 @@ fn locked_costumes_and_match_order() {
     assert_eq!(go(&mut m, |p| &mut p.up), None, "the Random card");
 }
 
-/// F6: a computer player on Random: L1 / R1 pick a costume (Costume ? first, then 1 …); readied, only the character
-/// is drawn and the costume kept (a one-costume mod its one); with none picked the costume is drawn too.
+/// F6 / B800: a computer player on Random: L1 / R1 pick a difficulty (Random first, then each rank lowest first);
+/// readied, the character and costume are drawn among those that play at that rank (mod characters by their own AI
+/// row); on Random anything is drawn.
 #[test]
-fn a_com_on_random_keeps_its_picked_costume() {
-    let one = |i: usize| crate::mods::Mod { id: format!("m{i}"), costumes: vec!["model/c00.glb".into()], ..fake_mod(i) };
+fn a_com_on_random_keeps_its_picked_rank() {
+    super::super::gauntlet::set_ranks(&super::super::gauntlet::test_ranks());
+    let ranks = super::super::gauntlet::test_ranks();
+    let one = |i: usize| crate::mods::Mod { id: format!("m{i}"), costumes: vec!["model/c00.glb".into()], ai_row: 13, ..fake_mod(i) };
     let fresh = || {
         let mut m = Menu { screen: Screen::Chars, mods: (0..3).map(one).collect(), seats: [Some(Dev::Keys), None, None, None], bots: [false, true, false, false], ..default() };
         m.players[0].cursor = 3;
@@ -215,34 +218,41 @@ fn a_com_on_random_keeps_its_picked_costume() {
         m
     };
     let mut m = fresh();
-    assert_eq!(m.costume_shown(1), None, "Costume ?");
+    let choices = m.com_rank_choices(1);
+    assert!(choices.len() > 3 && choices.windows(2).all(|w| w[0] < w[1]), "lowest first: {choices:?}");
+    assert_eq!((m.random_rank(1), m.random_rank_name(1)), (None, Some("Random")));
     m.step(Dev::Keys, press(|p| &mut p.next));
     m.step(Dev::Keys, press(|p| &mut p.next));
-    assert_eq!(m.costume_shown(1), Some(1), "Costume 2");
+    assert_eq!(m.random_rank(1), Some(choices[1]), "the second lowest");
     m.step(Dev::Keys, press(|p| &mut p.prev));
     m.step(Dev::Keys, press(|p| &mut p.prev));
-    assert_eq!(m.costume_shown(1), None, "back to Costume ?");
+    assert_eq!(m.random_rank(1), None, "back to Random");
     m.step(Dev::Keys, press(|p| &mut p.prev));
-    assert_eq!(m.costume_shown(1), Some(COSTUMES - 1), "round the other way");
-    m.players[1].random_costume = Some(1);
-    let mut chars = std::collections::HashSet::new();
-    for seed in 0..400u64 {
-        let (w, c) = m.draw(1, seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)).unwrap();
-        assert_eq!(c, if matches!(w, Who::Mod(_)) { 0 } else { 1 }, "{w:?}");
-        chars.insert(w);
+    assert_eq!(m.random_rank(1), choices.last().copied(), "round the other way");
+    // each rank: every draw plays at it
+    for &r in &choices {
+        m.players[1].random_rank = Some(r);
+        assert_eq!(m.random_rank_name(1), Some(super::super::gauntlet::rank_name(r)));
+        for seed in 0..200u64 {
+            let (w, c) = m.draw(1, seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)).unwrap();
+            assert_eq!(m.rank_of(&ranks, w, c), r, "{w:?} costume {c}");
+        }
     }
-    assert!(chars.len() > 10, "the character is still drawn: {chars:?}");
+    // the mod characters (AI row 13, one costume) come up at their own rank
+    let top = m.rank_of(&ranks, Who::Mod(0), 0);
+    m.players[1].random_rank = Some(top);
+    assert!((0..400u64).filter_map(|s| m.draw(1, s.wrapping_mul(0x9e37_79b9_7f4a_7c15))).any(|d| matches!(d.0, Who::Mod(_))));
     assert!(m.roll_random(1));
-    assert!(m.players[1].costume <= 1 && m.players[1].random);
-    // none picked: the costumes are drawn as before
+    assert!(m.players[1].random && m.rank_of(&ranks, m.who(1), m.players[1].costume) == top);
+    // Random: any rank
     let m = fresh();
-    let drawn: std::collections::HashSet<usize> = (0..400u64).filter_map(|s| m.draw(1, s.wrapping_mul(0x9e37_79b9_7f4a_7c15))).map(|d| d.1).collect();
+    let drawn: std::collections::HashSet<u8> = (0..400u64).filter_map(|s| m.draw(1, s.wrapping_mul(0x9e37_79b9_7f4a_7c15))).map(|(w, c)| m.rank_of(&ranks, w, c)).collect();
     assert!(drawn.len() > 3, "{drawn:?}");
-    // a human on Random: L1 / R1 don't pick a costume for the draw
+    // a human on Random: L1 / R1 don't pick a difficulty
     let mut m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], ..default() };
     m.players[0].random = true;
     m.step(Dev::Keys, press(|p| &mut p.next));
-    assert_eq!((m.players[0].random_costume, m.random_costume(0)), (None, None));
+    assert_eq!((m.players[0].random_rank, m.random_rank(0), m.random_rank_name(0)), (None, None, None));
 }
 
 /// B269: with 3 computer players added in doubles, 1P picking Random leaves each next COM's cursor on Random, so
@@ -533,7 +543,7 @@ fn moving_over_faces_leaves_the_com_card() {
     assert!(m.players[1].ready);
     assert_eq!(m.cell(1), secs[s].cells[i]);
 
-    // F6: the cursor on the Random card picks its costume (the difficulty) before ✕, the card a character till then
+    // F6: the cursor on the Random card picks its difficulty (B800) before ✕, the card a character till then
     let mut m = Menu::default();
     m.step(Dev::Keys, ok);
     m.step(Dev::Keys, ok);
@@ -546,7 +556,7 @@ fn moving_over_faces_leaves_the_com_card() {
     m.point(Dev::Keys, pointer::Act::Cell(1, random), false);
     m.step(Dev::Keys, press(|p| &mut p.next));
     assert_eq!(m.players[1], card);
-    assert_eq!(m.cursor_view(1).map(|v| v.players[1].random_costume.is_some()), Some(true));
+    assert_eq!(m.cursor_view(1).map(|v| v.players[1].random_rank.is_some()), Some(true));
     m.step(Dev::Keys, ok);
-    assert!(m.players[1].ready && m.players[1].random_costume.is_some());
+    assert!(m.players[1].ready && m.players[1].random_rank.is_some());
 }
