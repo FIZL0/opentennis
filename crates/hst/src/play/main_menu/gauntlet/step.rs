@@ -352,8 +352,7 @@ impl Menu {
     pub(in crate::play::main_menu) fn gauntlet_legend(&self) -> Vec<(super::super::legend::Act, &'static str)> {
         use super::super::legend::Act as L;
         match self.gauntlet.page {
-            Page::Setup if self.gauntlet.team && self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Lobby")],
-            Page::Setup if self.gauntlet.team => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Lobby")],
+            Page::Setup if self.gauntlet.team => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
             Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Ladder if self.gauntlet.team && self.net.team.own => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],

@@ -501,7 +501,7 @@ impl Menu {
     pub(super) fn challenge_legend(&self) -> Vec<(super::legend::Act, &'static str)> {
         use super::legend::Act as L;
         match self.challenge.page {
-            Page::List if self.challenge.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
+            Page::List if self.challenge.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Back")],
             Page::List => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Card, super::online::OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Pick if self.sel + 1 < self.challenge.pick_rows() => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Match list")],
             Page::Pick => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Match list")],

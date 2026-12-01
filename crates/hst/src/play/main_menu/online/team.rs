@@ -395,7 +395,7 @@ impl Menu {
                 let v: Vec<Pick> = s.cpus.iter().map(|c| cpu_pick(c, people)).map(|(ch, co)| Pick::disc(ch, co)).collect();
                 let (first, mut second) = (v.first()?.clone(), v.get(1).or(v.first())?.clone());
                 // F27: a singles match's computer player twice (`open::as_doubles`): never in one look
-                if second == first {
+                if second == first && self.net.team.own {
                     second.costume = (second.costume + 1) % super::super::COSTUMES;
                 }
                 Some([first, second])
@@ -640,7 +640,9 @@ impl Menu {
             let entry = crate::play::challenge::Entry { id: m.id, rank: 0, wins_needed: 0, reward: None, was_cleared: false, cleared_count: 0 };
             return challenge_rules(flags, &m.setup(entry));
         }
-        self.net.team.own |= w.own;
+        if !self.net.hosting {
+            self.net.team.own = w.own;
+        }
         let c = &mut self.challenge;
         if c.table.is_empty() {
             c.table = super::super::challenge_screen::table();
