@@ -60,7 +60,36 @@ impl Menu {
 
     /// The character preview `p` draws: on the main screen the player card's, else player `p`'s pick.
     pub(super) fn preview_pick(&self, p: usize) -> (Who, usize) {
-        if card_shown(self) && p == 0 { (self.card_who().0, 0) } else { self.pick(p) }
+        if card_shown(self) && p == 0 {
+            return (self.card_who().0, 0);
+        }
+        match self.big_picks().get(p) {
+            Some(&w) if matches!(self.screen, Screen::Challenge | Screen::Gauntlet) => w,
+            _ => self.pick(p),
+        }
+    }
+
+    /// Concept r3 (user): the characters Challenge's and Gauntlet's match cards show big in 3D, in preview order:
+    /// Challenge the highlighted match's computer players; Gauntlet you and the next computer player.
+    pub(super) fn big_picks(&self) -> Vec<(Who, usize)> {
+        let disc = |(ch, k): (usize, usize)| (Who::Disc(ch), k % super::COSTUMES);
+        match self.screen {
+            Screen::Challenge => {
+                let c = &self.challenge;
+                match c.table.get(c.at) {
+                    Some(t) if c.playable(c.at) => t.opponents.iter().map(|o| disc((o.character() as usize, o.costume.unwrap_or(0) as usize))).collect(),
+                    _ => Vec::new(),
+                }
+            }
+            Screen::Gauntlet => {
+                let g = &self.gauntlet;
+                match g.page {
+                    super::gauntlet::Page::Ladder => g.run.iter().flat_map(|r| r.match_picks()).map(disc).collect(),
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// A main-screen press the tiles take: ←→ to the other column; ✕ squashes the tile first (`club_due` opens it).
@@ -484,6 +513,26 @@ fn card(d: &mut Draw, m: &Menu, [cx, cy, cw, ch]: [f32; 4], full: bool) {
         d.text(s, x, y, 9.5, [55.0; 3]);
         super::home::fit_text(d, v, x, y + 9.0, 9.0, col_w - 6.0, INK);
     }
+}
+
+/// Concept r3 (user): a match card's character, big in 3D (preview `i`, `previews.rs`), its name, a line under it
+/// (`sub`) and its five grades, in `[x, y, w, h]`.
+pub(super) fn big_card(d: &mut Draw, i: usize, who: Who, sub: &str, [x, y, w, h]: [f32; 4]) {
+    // a wide box: the model on the left, the words and grades beside it; else stacked
+    let wide = w > h * 1.3;
+    let stats_h = if wide { h - 44.0 } else { (h * 0.3).clamp(40.0, 80.0) };
+    let model = if wide { [x, y, h * 0.8, h] } else { [x, y, w, h - stats_h - 40.0] };
+    d.box3(model, 12.0, [Some(INK), Some(WHITE), Some([80.0, 100.0, 120.0])], 128.0);
+    d.q(Tex::Preview(i), super::previews::FIT, [model[0] + 4.0, model[1] + 4.0, model[2] - 8.0, model[3] - 8.0], WHITE, 128.0);
+    let [ix, ny, iw] = if wide { [x + model[2] + 12.0, y, w - model[2] - 12.0] } else { [x, y + model[3] + 4.0, w] };
+    let name = match who {
+        Who::Disc(ch) => super::CHAR_NAMES.get(ch).copied().unwrap_or("?"),
+        Who::Mod(_) => "",
+    };
+    d.label(name, ix + iw / 2.0, ny, 16.0, iw, INK);
+    d.label(sub, ix + iw / 2.0, ny + 18.0, 11.0, iw, super::home::MUTED);
+    let grades = super::grades_of(d.text, who);
+    super::roster::stats(d, Some(grades), [ix, ny + 36.0, iw, stats_h]);
 }
 
 #[cfg(test)]

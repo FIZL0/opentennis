@@ -135,7 +135,7 @@ impl Challenge {
     }
 
     /// Whether match `id` can be played now.
-    fn playable(&self, id: usize) -> bool {
+    pub(super) fn playable(&self, id: usize) -> bool {
         self.prog().is_some_and(|p| p.playable(id))
     }
 
@@ -909,16 +909,22 @@ fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 4]) {
         fit_text(d, &v, vx, ly - 1.0, 13.0, x + w - 14.0 - vx, INK);
         ly += 19.0;
     }
-    // the computer players
-    let size = 40.0f32.min(w / 6.0);
+    // concept r3 (user): the computer players big in 3D with their grades, the room under them kept for the reward
     let n = t.opponents.len().max(1) as f32;
+    let card_h = y + h - 64.0 - ly;
+    let cw = (w - 24.0 - 10.0 * (n - 1.0)) / n;
     for (k, o) in t.opponents.iter().enumerate() {
-        let fx = x + w * (k as f32 + 0.5) / n;
         let ch = o.character() as usize;
-        face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), fx, ly + 6.0 + size / 2.0, size, WHITE);
-        d.label(CHAR_NAMES.get(ch).copied().unwrap_or("?"), fx, ly + 10.0 + size, 13.0, w / n - 10.0, INK);
+        if card_h >= 90.0 {
+            super::clubhouse::big_card(d, k, Who::Disc(ch), "COM", [x + 12.0 + (cw + 10.0) * k as f32, ly, cw, card_h]);
+        } else {
+            // a short panel: the faces
+            let (size, fx) = (40.0f32.min(w / 6.0), x + w * (k as f32 + 0.5) / n);
+            face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), fx, ly + 6.0 + size / 2.0, size, WHITE);
+            d.label(CHAR_NAMES.get(ch).copied().unwrap_or("?"), fx, ly + 10.0 + size, 13.0, w / n - 10.0, INK);
+        }
     }
-    ly += size + 32.0;
+    ly += if card_h >= 90.0 { card_h + 6.0 } else { 40.0f32.min(w / 6.0) + 32.0 };
     let reward = match t.reward {
         Some(i) if p.owns(i) => format!("Reward: {} (yours)", item_words(m, d.text, i)),
         Some(i) => format!("Reward: {}", item_words(m, d.text, i)),
@@ -1251,7 +1257,7 @@ mod tests {
                 let mut d = new_draw();
                 layout(&mut d, &m, 0.0);
                 let [l, t, r, b] = m.grid.view;
-                let faces = d.out[n0..].iter().filter(|q| matches!(q.tex, Tex::Face(_))).count();
+                let faces = d.out[n0..].iter().filter(|q| matches!(q.tex, Tex::Face(_) | Tex::Preview(_))).count();
                 // the pick page draws the player's face too
                 assert!(faces >= if page == Page::Pick { 2 } else { 1 }, "{aspect} {k} {page:?}: no panel");
                 let inside = |[x, y, w, h]: [f32; 4]| x >= l - 0.5 && y >= t - 0.5 && x + w <= r + 0.5 && y + h <= b + 0.5;

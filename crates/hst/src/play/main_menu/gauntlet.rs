@@ -623,19 +623,18 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
             rungs_drawn(d, l, rung_of(l, r.rank), Some(r.start), &r.beaten, [x + 30.0, y + 28.0, lw, h - 28.0]);
         }
     }
-    let ch = (h - 60.0).min(300.0);
+    let ch = h - 60.0;
     d.box3([cx, y, cw, ch], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     d.label(&format!("MATCH {}", r.wins() + 1), cx + cw / 2.0, y + 12.0, 12.0, cw - 30.0, MUTED);
     let [you, foe] = r.match_picks();
-    let size = 52.0f32.min(cw / 5.0);
+    // concept r3 (user): you and the computer player big in 3D with your grades, the lines kept under them
+    let card_h = (ch - 32.0 - 4.0 * 19.0 - 10.0).max(140.0);
+    let bw = (cw - 60.0) / 2.0;
     for (k, (who, words)) in [(you.0, "You".to_string()), (foe.0, format!("COM - {}", rank_name(r.rank)))].into_iter().enumerate() {
-        let fx = cx + cw * (0.25 + 0.5 * k as f32);
-        face_frame(d, (Tex::Face(Who::Disc(who)), [0.0, 0.0, 64.0, 64.0]), fx, y + 40.0 + size / 2.0, size, WHITE);
-        d.label(CHAR_NAMES[who], fx, y + 48.0 + size, 16.0, cw / 2.0 - 16.0, INK);
-        d.label(&words, fx, y + 68.0 + size, 12.0, cw / 2.0 - 16.0, MUTED);
+        super::clubhouse::big_card(d, k, Who::Disc(who), &words, [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h]);
     }
-    d.label("vs", cx + cw / 2.0, y + 30.0 + size / 2.0, 20.0, 40.0, INK);
-    let mut ly = y + 96.0 + size;
+    d.label("vs", cx + cw / 2.0, y + 30.0 + card_h * 0.3, 20.0, 40.0, INK);
+    let mut ly = y + 38.0 + card_h;
     let mut line = |d: &mut Draw, s: &str, rgb: [f32; 3]| {
         d.label(s, cx + cw / 2.0, ly, 13.0, cw - 30.0, rgb);
         ly += 19.0;
