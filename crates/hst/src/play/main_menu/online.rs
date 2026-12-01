@@ -3463,6 +3463,19 @@ mod tests {
     }
 
     #[test]
+    fn online_singles_quickplays_singles() {
+        // concept r3: Online → Singles looks for (or opens) a singles lobby, whatever the last local match was
+        let dev = super::super::Dev::Keys;
+        for (sel, want) in [(0, false), (1, true)] {
+            let mut m = Menu { screen: Screen::Online, sel, doubles: !want, seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+            let fx = m.step(dev, Press { ok: true, ..default() });
+            let room = fx.iter().find_map(|e| if let Effect::Online(Fx::Net(Cmd::Quick(r))) = e { Some(r.clone()) } else { None });
+            assert_eq!(room.map(|r| (r.doubles, r.seats.len())), Some((want, if want { 4 } else { 2 })), "{fx:?}");
+            assert_eq!(m.doubles, want);
+        }
+    }
+
+    #[test]
     fn back_unpicks_then_unseats_then_leaves() {
         // concept: from the lobby ○ undoes 1P's pick, then takes 1P off its seat, then leaves (asked with others in)
         let dev = super::super::Dev::Keys;
