@@ -47,7 +47,9 @@ impl Menu {
             return false;
         }
         if self.seats[p].is_some() {
-            self.drop_seat(p);
+            if !self.drop_seat(p) {
+                return false;
+            }
         } else {
             self.unready(p);
         }
