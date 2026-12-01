@@ -60,21 +60,10 @@ pub(super) fn backdrop(d: &mut Draw) {
 /// it with `title` outlined white (a tap on it is Back). `view` is the page's (unzoomed) view: returns where the top
 /// bar's room starts right of the tab on it.
 pub(super) fn top(d: &mut Draw, view: [f32; 4], title: &str, band: [f32; 3]) -> f32 {
-    d.anchor = Anchor::Span;
-    d.q(Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, 14.0], band, 128.0);
-    d.q(Tex::Solid, [0.0; 4], [0.0, 14.0, 640.0, 2.5], WHITE, 128.0);
-    d.q(Tex::Solid, [0.0; 4], [0.0, 16.5, 640.0, 1.5], [15.0; 3], 128.0);
-    let size = 30.0;
-    let w = d.width(title, size);
-    d.title_tab(w, band);
-    let start = d.out.len();
-    d.text(title, 42.0, 7.0, size, [0.0; 3]);
-    d.out[start..].iter_mut().for_each(|q| q.alpha = 40.0);
-    d.outlined(|d| d.text(title, 40.0, 5.0, size, WHITE));
-    d.hit([-30.0, -30.0, w + 110.0, 70.0], pointer::press(|k| k.back = true));
+    let tab = d.title_bar(title, band);
     d.anchor = Anchor::Centre;
-    // the view's left is the window's (`Grid::fit_at`), where the tab's box starts 30 units out
-    view[0] + w + 80.0 + GAP * PX
+    // the view's left is the window's (`Grid::fit_at`); B810: clear of the tab's slanted right side where the pills sit
+    view[0] + tab.sides(bar_y(view[1]) - view[1]).1 + GAP * PX
 }
 
 /// The top of the top bar's row of pills right of the title tab, on a view whose top is `t`.

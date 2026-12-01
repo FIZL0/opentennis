@@ -100,6 +100,7 @@ mod splash;
 mod takeover;
 mod touch_seat;
 mod update_ask;
+mod title_bar;
 /// F8: Tournament mode's pages (`tour.rs`) and their layout (`tour_screen.rs`).
 mod tour;
 mod tour_screen;
@@ -1334,33 +1335,11 @@ impl Draw<'_> {
     /// The screen's wall (tiled) and title bar.
     fn frame(&mut self, title: usize, wall: usize) {
         self.wall(wall);
-        self.anchor = Anchor::Span;
-        // B141, ours: the screen's colour along the top over a white and a dark rule, and a tab hanging from it with
-        // the title in our font, its soft shadow down and right
+        // B141, ours; B810 in the original's shape: the screen's colour along the top, a tab hanging from it with the
+        // title in our font (`title_bar`)
         let (words, band) = TITLES[title];
-        self.q(Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, 14.0], band, 128.0);
-        self.q(Tex::Solid, [0.0; 4], [0.0, 14.0, 640.0, 2.5], WHITE, 128.0);
-        self.q(Tex::Solid, [0.0; 4], [0.0, 16.5, 640.0, 1.5], [15.0; 3], 128.0);
-        let size = 30.0;
-        let w = self.width(words, size);
-        self.title_tab(w, band);
-        let start = self.out.len();
-        self.text(words, 42.0, 7.0, size, [0.0; 3]);
-        self.out[start..].iter_mut().for_each(|q| q.alpha = 40.0);
-        self.outlined(|d| d.text(words, 40.0, 5.0, size, WHITE));
-        // B221: the title's tab is Back for the pointer
-        self.hit([-30.0, -30.0, w + 110.0, 70.0], pointer::press(|k| k.back = true));
+        self.title_bar(words, band);
         self.anchor = Anchor::Centre;
-    }
-
-    /// The title's tab (`w` its words' width) hanging from the band; its left end carried on past the safe area to the
-    /// window's edge by flat strips (walls: `Bleed`) in its fill and bottom rims, as the band is. Span-anchored.
-    fn title_tab(&mut self, w: f32, band: [f32; 3]) {
-        // the box's bottom rims as drawn: white 1.6 units over dark 1.7, ending at its foot (y 40)
-        self.q(Tex::Solid, [0.0; 4], [-30.0, -30.0, 46.0, 66.7], band, 128.0);
-        self.q(Tex::Solid, [0.0; 4], [-30.0, 36.7, 46.0, 1.6], WHITE, 128.0);
-        self.q(Tex::Solid, [0.0; 4], [-30.0, 38.3, 46.0, 1.7], [15.0; 3], 128.0);
-        self.box3([-30.0, -30.0, w + 110.0, 70.0], 16.0, [Some([15.0; 3]), Some(WHITE), Some(band)], 128.0);
     }
 
     fn width(&self, s: &str, size: f32) -> f32 {
@@ -1704,9 +1683,7 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
     // B221: the screens with no Back row show the title tab's Back (B449: the confirm screen has its own)
     // the main menu's pill draws its own arrow (`clubhouse::layout`)
     if (matches!(m.screen, Screen::Mode | Screen::Assign | Screen::Chars) || m.local_roster()) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
-        d.anchor = Anchor::Span;
-        d.outlined(|d| d.text("<", 10.0, 5.0, 30.0, WHITE));
-        d.anchor = Anchor::Centre;
+        d.title_arrow();
     }
     d
 }
