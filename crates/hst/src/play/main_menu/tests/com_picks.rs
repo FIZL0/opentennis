@@ -504,12 +504,13 @@ fn moving_over_faces_leaves_the_com_card() {
     }
     let face = m.grid_cell(1);
     assert!(face.is_some() && face != m.cell(1));
-    // L1 / R1 off the card's face change nothing
+    // R1 off the card's face: the cursor's costume (shown on the pills), the card's stays
     m.step(Dev::Keys, press(|p| &mut p.next));
     assert_eq!(m.players[1], card);
+    let costume = m.cursor_view(1).map(|v| v.players[1].costume);
     m.step(Dev::Keys, ok);
     assert!(m.players[1].ready);
-    assert_eq!(m.cell(1), face);
+    assert_eq!((m.cell(1), Some(m.players[1].costume)), (face, costume));
 
     // the mouse: hovering faces leaves the card, a click sets it
     let mut m = Menu::default();
@@ -531,4 +532,21 @@ fn moving_over_faces_leaves_the_com_card() {
     m.point(Dev::Keys, pointer::Act::Cell(1, picks[0]), true);
     assert!(m.players[1].ready);
     assert_eq!(m.cell(1), secs[s].cells[i]);
+
+    // F6: the cursor on the Random card picks its costume (the difficulty) before ✕, the card a character till then
+    let mut m = Menu::default();
+    m.step(Dev::Keys, ok);
+    m.step(Dev::Keys, ok);
+    m.step(Dev::Keys, right);
+    m.step(Dev::Keys, ok);
+    let card = m.players[1];
+    assert!(!card.random);
+    let secs = m.sections();
+    let random = (0..secs.iter().map(|s| s.cells.len()).sum()).find(|&k| super::super::tabs::unflat(&secs, k).is_some_and(|(s, i)| secs[s].cells[i].is_none())).unwrap();
+    m.point(Dev::Keys, pointer::Act::Cell(1, random), false);
+    m.step(Dev::Keys, press(|p| &mut p.next));
+    assert_eq!(m.players[1], card);
+    assert_eq!(m.cursor_view(1).map(|v| v.players[1].random_costume.is_some()), Some(true));
+    m.step(Dev::Keys, ok);
+    assert!(m.players[1].ready && m.players[1].random_costume.is_some());
 }

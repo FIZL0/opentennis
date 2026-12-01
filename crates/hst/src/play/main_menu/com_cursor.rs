@@ -42,9 +42,13 @@ impl Menu {
         } else {
             self.players[p] = card;
             let same = self.cell_of(&cursor) == self.cell(p);
+            // the section it's in is only where it's drawn: the card's goes with the cursor back on its face
+            if same {
+                self.players[p].tab = cursor.tab;
+            }
             if same && on_card {
                 let me = &mut self.players[p];
-                (me.costume, me.swap, me.random_costume, me.tab) = (cursor.costume, cursor.swap, cursor.random_costume, cursor.tab);
+                (me.costume, me.swap, me.random_costume) = (cursor.costume, cursor.swap, cursor.random_costume);
             }
             self.com_cursor.at[p] = (!same).then_some(cursor);
         }
@@ -67,9 +71,13 @@ impl Menu {
         (!pl.random).then(|| if pl.modded { Who::Mod(pl.pick) } else { Who::Disc(pl.char()) })
     }
 
-    /// Seat `p` is a computer player whose picking human's cursor is off its card's face.
-    pub(super) fn com_off_card(&self, p: usize) -> bool {
-        self.com_cursor.at[p].is_some()
+    /// The select as seat `p`'s card would be with its COM cursor (while that is off the card's face) in its place:
+    /// for what says the cursor's pick (its costume and hand pills).
+    pub(super) fn cursor_view(&self, p: usize) -> Option<Menu> {
+        let pl = self.com_cursor.at[p]?;
+        let mut m = self.clone();
+        m.players[p] = pl;
+        Some(m)
     }
 
     /// The cell player `p`'s grid cursor is on: a computer player's COM cursor, else its pick's.
