@@ -19,8 +19,6 @@ pub(super) const COUNT: Duration = Duration::from_secs(10);
 pub(super) const DROP: f32 = 0.15;
 /// A new name being typed (not an entrant's line).
 pub(super) const NEW: usize = usize::MAX;
-/// The most saved names listed ready to pick on the Who's playing? page.
-const SAVED_ROWS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum Page {
@@ -192,7 +190,7 @@ impl Menu {
 
     /// The saved names (as on the player card and in Settings) not in the cup yet, listed ready to pick.
     pub(super) fn tour_saved(&self) -> Vec<String> {
-        self.names.unpicked(self.tour.entry.entrants.iter().map(|e| e.name.as_str()), SAVED_ROWS)
+        self.names.unpicked(self.tour.entry.entrants.iter().map(|e| e.name.as_str()))
     }
 
     /// A saved name picked into the cup (onto the first Computer line), kept at the top of the saved names.

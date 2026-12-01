@@ -118,9 +118,9 @@ impl Names {
         self.dirty = true;
     }
 
-    /// The saved names no one in `entered` goes by, the most recent first, at most `most`.
-    pub(super) fn unpicked<'a>(&self, entered: impl Iterator<Item = &'a str> + Clone, most: usize) -> Vec<String> {
-        self.saved.iter().filter(|s| !entered.clone().any(|e| e.eq_ignore_ascii_case(s))).take(most).cloned().collect()
+    /// The saved names no one in `entered` goes by (as saved: a longer name is kept cut short), the most recent first.
+    pub(super) fn unpicked<'a>(&self, entered: impl Iterator<Item = &'a str> + Clone) -> Vec<String> {
+        self.saved.iter().filter(|s| !entered.clone().any(|e| clean(e).eq_ignore_ascii_case(s))).cloned().collect()
     }
 
     /// `HST_MENU=names` / `names-type` (for `--shot`s): `d` on seat `p` named ANNA, a few names saved, `p`'s picker
@@ -746,6 +746,13 @@ mod tests {
         assert_eq!(m.tour.entry.entrants[1].name, "Kim");
         assert_eq!(m.names.saved, ["Kim", "ANNA", "Bo"]);
         assert!(m.names.dirty, "written to names.txt");
+        assert_eq!(m.tour_saved(), ["Bo"]);
+        // a name longer than a saved one is kept cut short, and isn't offered back while its person is in the cup
+        m.sel = m.tour_lines().iter().position(|l| *l == Line::Add).unwrap();
+        ok(&mut m);
+        m.tour.typing.as_mut().unwrap().1.push_str("Grandpa");
+        ok(&mut m);
+        assert_eq!(m.names.saved[0], "Grandp");
         assert_eq!(m.tour_saved(), ["Bo"]);
     }
 
