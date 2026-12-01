@@ -1208,6 +1208,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **K10** Rework offline and online play menus into one, co-op vs computer offline too | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/clubhouse.rs, crates/hst/src/play/main_menu/online.rs, crates/hst/src/play/main_menu/online/team.rs — concept page: https://claude.ai/artifact/3LLqwNKAysU24Cg5RV86jQ
 - [x] **K11** Free human-made art: trophy and other menu art | files: crates/hst/src/play/main_menu/arena.rs, crates/hst/src/play/main_menu/tour_screen.rs — concept page: https://claude.ai/artifact/B2jaMrpy4MRfqKZwMVsJ9k
 - [x] **K12** Zoom-in menu transitions from home tiles, title tab takes the tile colour | files: crates/hst/src/play/main_menu/slide.rs, crates/hst/src/play/main_menu/takeover.rs, crates/hst/src/play/main_menu/frame.rs, crates/hst/src/play/main_menu/clubhouse.rs — concept page: https://claude.ai/artifact/Hf93DuuTJSuH7X3FBnv3Pt
+- [x] **C42** (follow-up, critical) (alone) Split `crates/hst/src/play/main_menu/roster.rs` by area: 3 ready tasks waited for it (F30, B799, F31) while slots were free. Move its areas and its test, if it has one, into files of their own, by what the open tasks change, with no behaviour change. Then narrow the open tasks' files: `plan edit <ID> --files …` on each that names it, to the new files it needs. Check: the gate passes. (filed 2026-12-01) | files: crates/hst/src/play/main_menu/roster.rs
 
 
 ### Shots
