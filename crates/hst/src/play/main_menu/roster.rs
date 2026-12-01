@@ -608,8 +608,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // B382: the grid: the lines on view, a heading per section, the tiles this player's darker with a rim in the
     // seat's colour (the same character in its other section filled, without the rim)
     let v = m.view(p);
-    let (mine_cell, mine_at) = (m.cell(p), m.place(p, &v.secs));
-    let active_at: Vec<Option<usize>> = (0..n).map(|q| if is_active(m, n, q) { m.place(q, &v.secs) } else { None }).collect();
+    // B799: a computer player's tile is its card's; the cursor of the human picking for it roams apart
+    let (mine_cell, mine_at) = (m.grid_cell(p), m.grid_place(p, &v.secs));
+    let active_at: Vec<Option<usize>> = (0..n).map(|q| if is_active(m, n, q) { m.grid_place(q, &v.secs) } else { None }).collect();
     let (heads, tiles) = c.laid(p, &v);
     // B425: with no mods at all, 1P's first heading on view ends in a ghost chip that opens the mod store (M148: the
     // section rail it ended is gone)

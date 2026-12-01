@@ -15,7 +15,8 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
         Some(Dev::Pad(e)) => Some(e),
         _ => None,
     };
-    let keys = !pl.ready && (m.seats[p].is_some() || driver.is_some());
+    // B799: not while the cursor picking for a computer player is off its card's face
+    let keys = !pl.ready && (m.seats[p].is_some() || driver.is_some()) && !m.com_off_card(p);
     // a character with one costume (a mod's): the costume pill greyed, no key caps, no taps
     let one = !pl.random && m.costumes(m.who(p)) == 1;
     let left = m.hand(text, p) < 0.0;

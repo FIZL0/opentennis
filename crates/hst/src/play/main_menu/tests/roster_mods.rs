@@ -64,10 +64,11 @@ fn custom_page_picks_a_mod() {
     // the computer's 2P on a costume 1 too: moved on to costume 2; down to b, then back up: costume 2 again
     assert!(!m.blocked(1));
     assert_eq!(m.players[1].costume, 1);
+    // B799: the cursor moves, the computer's card stays until ✕
     m.step(Dev::Keys, press(|p| &mut p.down));
-    assert_eq!(m.who(1), Who::Mod(1));
+    assert_eq!((m.grid_cell(1), m.who(1)), (Some(Who::Mod(1)), Who::Mod(0)));
     m.step(Dev::Keys, press(|p| &mut p.down)); // the list ends
-    assert_eq!(m.who(1), Who::Mod(1));
+    assert_eq!(m.grid_cell(1), Some(Who::Mod(1)));
     m.step(Dev::Keys, press(|p| &mut p.left));
     m.step(Dev::Keys, press(|p| &mut p.prev));
     assert_eq!(m.players[1].costume, 1, "L1 passes the taken costume 1");

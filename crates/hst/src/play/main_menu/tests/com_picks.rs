@@ -17,19 +17,21 @@ fn an_open_seat_is_a_com_card() {
     assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(1)));
     assert!(!m.players[1].ready);
     assert_eq!((m.players[1].char(), m.players[1].costume), (0, 1));
-    // 1P moves the COM's cursor, then backs out: 1P's own pick is undone, the COM's stays open (B355)
+    // 1P moves the COM's cursor (B799: its card stays), then backs out: 1P's own pick is undone, the COM's stays
+    // open (B355)
     m.step(Dev::Keys, press(|p| &mut p.right));
-    assert_ne!(m.players[1].char(), 0);
+    assert_eq!((m.players[1].char(), m.players[1].costume), (0, 1));
+    assert_ne!(m.grid_cell(1), m.cell(1));
     m.step(Dev::Keys, back);
     assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(0)));
     assert!(!m.players[0].ready && !m.players[1].ready && m.open(1));
-    // 1P readies again; this time 1P picks the COM's character
+    // 1P readies again; this time 1P picks the COM's character: ✕ on the face sets it (B799)
     m.step(Dev::Keys, ok);
     m.step(Dev::Keys, press(|p| &mut p.right));
-    let c = m.players[1].char();
+    let c = m.grid_cell(1);
     m.step(Dev::Keys, ok);
     assert_eq!(m.screen, Screen::Confirm);
-    assert_eq!(m.players[1].char(), c);
+    assert_eq!(m.cell(1), c);
     // doubles, two humans: either one can pick each COM card
     let pad = Dev::Pad(Entity::from_raw_u32(9).unwrap());
     let mut m = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), Some(pad), None, None], ..default() };
@@ -481,4 +483,52 @@ fn local_join_on_the_strip_and_1p_leaves() {
     assert_eq!(m.screen, Screen::Chars, "seat emptied");
     m.step(Dev::Keys, back);
     assert_eq!(m.screen, Screen::Main);
+}
+
+/// B799: once 1P is Ready, its cursor roams the computer's grid without setting the computer: several faces over,
+/// the COM card is as it was; ✕ on a face sets it (and readies it). With the mouse, hovering faces doesn't set it,
+/// a click does.
+#[test]
+fn moving_over_faces_leaves_the_com_card() {
+    let (ok, right, down) = (press(|p| &mut p.ok), press(|p| &mut p.right), press(|p| &mut p.down));
+    let mut m = Menu::default();
+    m.step(Dev::Keys, ok);
+    m.step(Dev::Keys, ok); // Singles on Local's mode list
+    m.step(Dev::Keys, right);
+    m.step(Dev::Keys, ok);
+    assert!(m.players[0].ready && m.driven(Dev::Keys) == Some(1));
+    let card = m.players[1];
+    for k in [right, right, down, right] {
+        m.step(Dev::Keys, k);
+        assert_eq!(m.players[1], card, "the COM card stays while the cursor moves");
+    }
+    let face = m.grid_cell(1);
+    assert!(face.is_some() && face != m.cell(1));
+    // L1 / R1 off the card's face change nothing
+    m.step(Dev::Keys, press(|p| &mut p.next));
+    assert_eq!(m.players[1], card);
+    m.step(Dev::Keys, ok);
+    assert!(m.players[1].ready);
+    assert_eq!(m.cell(1), face);
+
+    // the mouse: hovering faces leaves the card, a click sets it
+    let mut m = Menu::default();
+    m.step(Dev::Keys, ok);
+    m.step(Dev::Keys, ok);
+    m.step(Dev::Keys, right);
+    m.step(Dev::Keys, ok);
+    let card = m.players[1];
+    let secs = m.sections();
+    let picks: Vec<usize> = (0..secs.iter().map(|s| s.cells.len()).sum()).filter(|&k| {
+        let (s, i) = super::super::tabs::unflat(&secs, k).unwrap();
+        secs[s].cells[i].is_some_and(|c| Some(c) != m.cell(0) && Some(c) != m.cell(1))
+    }).take(3).collect();
+    for &k in &picks {
+        m.point(Dev::Keys, pointer::Act::Cell(1, k), false);
+        assert_eq!(m.players[1], card, "hovering doesn't set the COM");
+    }
+    let (s, i) = super::super::tabs::unflat(&secs, picks[0]).unwrap();
+    m.point(Dev::Keys, pointer::Act::Cell(1, picks[0]), true);
+    assert!(m.players[1].ready);
+    assert_eq!(m.cell(1), secs[s].cells[i]);
 }
