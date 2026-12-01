@@ -1184,6 +1184,21 @@ fn row_pill(d: &mut Draw, r @ [x, y, _, h]: [f32; 4], on: bool, label: &str, roo
     size
 }
 
+/// B801b: a Settings page's row on another screen (the Tournament setup's rules): its label pill (yellow on the
+/// cursor) and the ‹ value › stepper at its right, as a Settings row looks. The pointer: the row picks it and presses
+/// ✕, the stepper's left and right halves step it ← and →.
+pub(super) fn stepper_row(d: &mut Draw, r @ [x, y, w, h]: [f32; 4], i: usize, on: bool, label: &str, value: &str) {
+    let vh = (h - 10.0 * PY).min(26.0 * PY);
+    // as the Settings rows' (130, 200 for the long values), never past 40% of the row
+    let vw = if value.chars().count() > 12 { 200.0f32 } else { 130.0 }.min(w * 0.4);
+    let vb = [x + w - vw - 5.0 * PX, y + (h - vh) / 2.0, vw, vh];
+    let size = row_pill(d, r, on, label, vb[0] - x - 30.0 * PX, false);
+    look::steps(d, vb, false, value, size, false, [true; 2]);
+    d.hit(r, pointer::Act::Row(i, pointer::OK));
+    d.hit([vb[0], y, vw / 2.0, h], pointer::Act::Row(i, Press { left: true, ..default() }));
+    d.hit([vb[0] + vw / 2.0, y, vw / 2.0, h], pointer::Act::Row(i, Press { right: true, ..default() }));
+}
+
 /// A page's name as its header says it (B411: Advanced's under Graphics).
 fn page_name(s: Screen) -> &'static str {
     if s == Screen::Advanced { "Graphics > Advanced" } else { TABS[tab(s)].0 }
