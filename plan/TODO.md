@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **D1** Release notes: add player lines for the Challenge fixed camera, Challenge and Training loading hints, and computer players in Challenge using their own AI setting and doubles starting formation. Check: RELEASE_NOTES.md has the three lines. | files: RELEASE_NOTES.md
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
