@@ -17,6 +17,16 @@ pub(super) enum Contest {
     Gauntlet,
 }
 
+/// The local setup a pick replaces (the Rematch tile reads it), kept to put back when the pick is left.
+#[derive(Clone, Debug)]
+pub(super) struct Was {
+    doubles: bool,
+    seats: [Option<Dev>; 4],
+    bots: [bool; 4],
+    players: [Player; 4],
+    rematch: bool,
+}
+
 impl Menu {
     /// Opens the roster for the highlighted Challenge match: 1P on your last pick, the partner (doubles) on theirs,
     /// the opponents locked on the match's characters.
@@ -57,6 +67,7 @@ impl Menu {
     }
 
     fn contest_seat(&mut self, doubles: bool) {
+        self.contest_was = Some(Was { doubles: self.doubles, seats: self.seats, bots: self.bots, players: self.players, rematch: self.rematch });
         self.doubles = doubles;
         self.players = [Player::default(); 4];
         self.seats = [Some(self.p1.unwrap_or(Dev::Keys)), None, None, None];
@@ -143,6 +154,7 @@ impl Menu {
         if !(0..self.players()).all(|q| self.players[q].ready) {
             return true;
         }
+        self.contest_was = None;
         let pick = |p: usize| (self.players[p].char(), self.players[p].costume);
         match kind {
             Contest::Challenge => {
@@ -163,6 +175,9 @@ impl Menu {
     }
 
     fn contest_leave(&mut self, out: &mut Vec<Effect>) {
+        if let Some(w) = self.contest_was.take() {
+            (self.doubles, self.seats, self.bots, self.players, self.rematch) = (w.doubles, w.seats, w.bots, w.players, w.rematch);
+        }
         match self.contest.take() {
             Some(Contest::Challenge) => {
                 self.screen = Screen::Challenge;
@@ -272,6 +287,8 @@ mod tests {
         let mut out = Vec::new();
         assert!(m.contest_step(Dev::Keys, Press { back: true, ..default() }, &mut out));
         assert_eq!((m.screen, m.contest), (Screen::Gauntlet, None));
+        // the local setup it replaced is back (the Rematch tile reads it)
+        assert_eq!((m.players[1].ready, m.bots, m.seats), (Menu::default().players[1].ready, Menu::default().bots, Menu::default().seats));
     }
 
     #[test]

@@ -843,6 +843,8 @@ struct Menu {
     challenge: challenge_screen::Challenge,
     /// F22: the roster open as a Challenge / Gauntlet pick.
     contest: Option<contest::Contest>,
+    /// F22: the setup a Challenge / Gauntlet pick replaced, put back when it is left.
+    contest_was: Option<contest::Was>,
     /// F22: the Clubhouse main menu's ball hop and pressed tile.
     club: clubhouse::Club,
 }
@@ -922,6 +924,7 @@ impl Default for Menu {
             gauntlet: default(),
             challenge: default(),
             contest: None,
+            contest_was: None,
             club: default(),
         }
     }

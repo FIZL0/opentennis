@@ -31,7 +31,7 @@ const TILE_W: f32 = 170.0;
 pub(super) struct Club {
     /// The chosen row last drawn (+1; 0 none yet).
     seen: AtomicU32,
-    /// The row the ball arcs from and the clock when it left (bits of f32 in the low half).
+    /// The row the ball arcs from (+1; 0 none) and the clock when it left (bits of f32 in the low half).
     hop: AtomicU64,
     /// The press: who pressed, the row, seconds since.
     press: Option<(Dev, usize, f32)>,
@@ -429,10 +429,10 @@ fn tiles(d: &mut Draw, m: &Menu, text: &Text, rows: &[Row], sel: usize, lay: &La
     };
     let seen = m.club.seen.swap(sel as u32 + 1, Relaxed);
     if seen != 0 && seen != sel as u32 + 1 {
-        m.club.hop.store(((seen as u64 - 1) << 32) | u64::from(t.to_bits()), Relaxed);
+        m.club.hop.store(((seen as u64) << 32) | u64::from(t.to_bits()), Relaxed);
     }
     let hop = m.club.hop.load(Relaxed);
-    let (from, left_at) = ((hop >> 32) as usize, f32::from_bits(hop as u32));
+    let (from, left_at) = (((hop >> 32) as usize).wrapping_sub(1), f32::from_bits(hop as u32));
     let here = [x, y, w, 0.0];
     let [bx, by, ground] = match shown.iter().position(|&(i, _)| i == from).map(|k| rects[k]) {
         Some(r) if hop != 0 && t - left_at < ARC => {
@@ -476,7 +476,8 @@ fn ticker(d: &mut Draw, [l, v0, r, v1]: [f32; 4], y: f32, t: f32) {
 /// The hour the sky follows: `HST_CLUB_HOUR` (for shots), else the local clock's (read again every half minute).
 fn hour(clock: f32) -> f32 {
     static AT: AtomicU64 = AtomicU64::new(u64::MAX);
-    if let Some(h) = std::env::var("HST_CLUB_HOUR").ok().and_then(|h| h.parse().ok()) {
+    static FIXED: std::sync::LazyLock<Option<f32>> = std::sync::LazyLock::new(|| std::env::var("HST_CLUB_HOUR").ok().and_then(|h| h.parse().ok()));
+    if let Some(h) = *FIXED {
         return h;
     }
     let was = AT.load(Relaxed);
