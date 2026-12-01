@@ -59,6 +59,7 @@ impl Menu {
         let touch = !super::touch_page() || self.pad_replaces_touch();
         (screens || online)
             && touch
+            && self.takeover_reaches(super::WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed))
             && self.on_keys(self.p1)
             && (self.seats[0].is_none() || self.on_keys(self.seats[0]))
             && !self.paused
@@ -69,6 +70,12 @@ impl Menu {
             && self.stale.0.is_none()
             && self.listing.is_none()
             && self.add.ask.is_none()
+    }
+
+    /// B796: whether a controller's answer would reach this window: online, not while another window is in front
+    /// (B795 drops a pad's presses there), so the prompt doesn't ask (and one up closes) until it's focused again.
+    fn takeover_reaches(&self, focused: bool) -> bool {
+        super::pad_heard(true, self.online(), focused)
     }
 
     /// Pad `pad` (named `name`) pressed a button: the prompt opens if it may ask. Returns whether it did.
@@ -432,6 +439,16 @@ mod tests {
             assert!(may(m.clone()), "{screen:?}");
             assert!(!may(Menu { doubles: true, seats: [Some(Dev::Keys), Some(Dev::Open), None, None], ..m }), "{screen:?}");
         }
+    }
+
+    /// B796: online, a window behind another doesn't ask (a pad's Yes wouldn't reach it); offline it still does.
+    #[test]
+    fn online_asks_only_in_the_focused_window() {
+        let mut m = Menu { screen: Screen::Online, ..keys_menu() };
+        assert!(m.takeover_reaches(false), "offline menus hear pads in the background as before");
+        m.net.go = Some(super::super::online::Go::Code);
+        assert!(m.takeover_reaches(true));
+        assert!(!m.takeover_reaches(false));
     }
 
     #[test]

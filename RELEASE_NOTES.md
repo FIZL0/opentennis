@@ -21,3 +21,4 @@
 - Gauntlet mode: you're no longer stuck with one character for the whole run. Before each match, Play opens the character select on your last pick, so you can keep it or switch; the run remembers your latest choice, and the computer opponent is never on your character.
 - Online Singles no longer drops you into a doubles lobby: Quickplay skips a lobby whose host has just switched it to Doubles, a controller only works the game window in front while online (so two windows on one computer no longer both take its buttons), and a guest in a Singles lobby now sees Singles on the mode button instead of Swap team.
 - Online lobby: a controller's emotes now play only in the game window in front, so a second window on the same computer no longer emotes too.
+- Online, the "Controller detected, use it for 1P?" prompt no longer pops up in a game window that is not in front, where the controller could not answer it.
