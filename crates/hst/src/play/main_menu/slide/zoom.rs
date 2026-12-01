@@ -467,9 +467,32 @@ fn wiped(q: Quad, origin: [f32; 2], window: f32, s: f32) -> Vec<Quad> {
     let right = x + (window - x) * s.max(0.0);
     let mut out = vec![Quad { dst: [x, y, right.min(SPAN_RIGHT) - x, h], ..q }];
     if right > SPAN_RIGHT {
-        out.push(Quad { anchor: Anchor::Centre, dst: [origin[0] + SPAN_RIGHT, origin[1] + y, right - SPAN_RIGHT, h], ..q });
+        let tail = Quad { anchor: Anchor::Centre, dst: [origin[0] + SPAN_RIGHT, origin[1] + y, right - SPAN_RIGHT, h], ..q };
+        out.push(bled(tail, origin, window));
     }
     out
+}
+
+/// B813a: a wiped band's part on the centred screen carried on past the view's top and right edges as a `Span` wall is
+/// when drawn (`widescreen::bleed_out`: an edge within half a percent of the view's moves out to the window's), so the
+/// band's top stripes don't step up on the frame the wipe lands and the band is drawn as a wall again.
+fn bled(mut q: Quad, origin: [f32; 2], window: f32) -> Quad {
+    const ON: f32 = 0.5;
+    if q.round != [0.0; 4] || q.angle != 0.0 || q.rim != 0.0 {
+        return q;
+    }
+    // the view's height over the 448-unit screen's, and its width in units (`origin` is its top left)
+    let vshare = 224.0 / (224.0 - origin[1]);
+    let [x, y, w, h] = q.dst;
+    if (y - origin[1]) / 4.48 * vshare <= ON {
+        let top = origin[1] - 448.0;
+        q.dst[1] = top;
+        q.dst[3] = y + h - top;
+    }
+    if (x + w - origin[0]) / window * 100.0 >= 100.0 - ON {
+        q.dst[2] += 640.0;
+    }
+    q
 }
 
 /// A tab's box in window units on the centred screen.
@@ -799,6 +822,100 @@ mod tests {
             assert!((spring(1.0 - 1e-4, sp) - 1.0).abs() < 1e-4);
             let last = spring(1.0, sp) - spring(1.0 - 1.0 / 26.0, sp);
             assert!(last.abs() < 0.01, "{last}");
+        }
+    }
+
+    /// B813a: a frame's quads placed as `render.rs` places them on a `size` window (percent of it, no safe area), each
+    /// part as the box round its quads: the title tab's flat quads, its stripes, and the band's quads and its stripes
+    /// over the window's right tenth (past the 4:3 screen, where the wipe's last part is on the centred screen).
+    fn placed(frame: &[Quad], size: bevy::math::Vec2, share: (f32, f32), origin: [f32; 2]) -> [[f32; 4]; 4] {
+        use crate::play::widescreen::{bleed_out, place, vplace_in};
+        let mut boxes = [[f32::MAX, f32::MAX, f32::MIN, f32::MIN]; 4];
+        for q in frame.iter().filter(|q| q.tex == Tex::Solid && q.angle == 0.0) {
+            // on the centred screen, to tell the parts apart whatever the anchor; along the top (a part carried on up
+            // past the view's top too)
+            let c = if q.anchor == Anchor::Span { centred(q.dst, origin) } else { q.dst };
+            if c[1] + c[3] > origin[1] + TAB_FOOT + 1.0 {
+                continue;
+            }
+            let band = c[2] > 300.0 || c[0] > origin[0] + 400.0;
+            let (l, w) = place(q.dst[0], q.dst[2], share.0, q.anchor);
+            let (t, h) = vplace_in(q.dst[1], q.dst[3], share.1, q.anchor);
+            let wall = q.anchor == Anchor::Span && q.round == [0.0; 4];
+            let [l, t, w, h] = if wall { bleed_out([l, t, w, h], size) } else { [l, t, w, h] };
+            // what shows in the window
+            let (t, h) = (t.max(0.0), (t + h).min(100.0) - t.max(0.0));
+            let (l, w) = if band { (l.max(90.0), (l + w).min(100.0) - l.max(90.0)) } else { (l, w) };
+            if band && w <= 0.0 {
+                continue;
+            }
+            let i = usize::from(q.alpha < 128.0) + if band { 2 } else { 0 };
+            let b = &mut boxes[i];
+            *b = [b[0].min(l), b[1].min(t), b[2].max(l + w), b[3].max(t + h)];
+        }
+        boxes
+    }
+
+    /// B813a: on a very wide window (2560×800, the morph's layers on the centred screen, the landed tab's and band's
+    /// `Span`, walls bleeding to the window's edges) the tab, its stripes and the band don't jump on the frame it lands
+    /// (a 60 Hz frame at HST_SLIDE_SLOW=10), on the way in and back out, at any Menu Size.
+    #[test]
+    fn lands_without_a_jump_on_a_wide_window() {
+        let page = titled_page(HUE);
+        for (w, h) in [(2560.0, 800.0), (1600.0, 600.0)] {
+            let size = bevy::math::Vec2::new(w, h);
+            let aspect = w / h;
+            for k in [1.0, 1.6] {
+                let view = super::super::super::Grid::fit_at(aspect, k).view;
+                let origin = [view[0], view[1]];
+                let share = crate::play::widescreen::menu_shares(aspect, k);
+                let open = Zoom::new(tile(), false);
+                let a = placed(&open.frame(open::MORPH - 0.1, &home(), page.clone(), origin), size, share, origin);
+                let b = placed(&open.frame(open::MORPH, &home(), page.clone(), origin), size, share, origin);
+                let back = Zoom::new(tile(), true);
+                let c = placed(&back.frame(0.0, &page, home(), origin), size, share, origin);
+                let d = placed(&back.frame(0.1, &page, home(), origin), size, share, origin);
+                for (what, x, y) in [("in", a, b), ("out", c, d)] {
+                    for (part, (x, y)) in ["tab", "tab stripes", "band", "band stripes"].iter().zip(x.iter().zip(y)) {
+                        // half a pixel on the 2560-wide window (the spring's last creep; a bleed would be whole percent)
+                        assert!(dist(*x, y) < 0.02, "{w}x{h} {k} {what} {part}: {x:?} {y:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// B813a: a page whose own title bar is in another colour than the tile's wears the tile's from the first frame of
+    /// the zoom through landing and after: the tab's fill and the band never show the page's own colour, so nothing
+    /// changes colour as it lands; and back into the tile the same.
+    #[test]
+    fn no_colour_jump_when_the_page_hue_differs() {
+        use super::super::{Page, Slide};
+        const OWN: [f32; 3] = [120.0, 30.0, 30.0];
+        let page = titled_page(OWN);
+        let home_page = Page { screen: super::super::super::Screen::Main, saved: false };
+        let mode = Page { screen: super::super::super::Screen::Mode, saved: false };
+        // the tab's fill and the band's: opaque fills along the top, but rims (the ring gold to white as it morphs) and
+        // the home's backdrop and panels
+        let ring = |c: [f32; 3]| c[0] == GOLD[0] && c[1] >= GOLD[1] && c[2] >= GOLD[2];
+        let fills = |frame: &[Quad]| -> Vec<[f32; 3]> {
+            frame.iter().filter(|q| q.tex == Tex::Solid && q.alpha >= 128.0 && q.rgb != INK && !ring(q.rgb) && q.dst[3] < 448.0 && q.dst[1] + q.dst[3] / 2.0 < TAB_FOOT).map(|q| q.rgb).collect()
+        };
+        let mut s = Slide::default();
+        s.set_view([AT[0], AT[1], 640.0 - 2.0 * AT[0], 448.0]);
+        s.flow(home_page, Some(tile()), home(), 1.0);
+        let mut seen = 0;
+        for _ in 0..(open::MORPH * 10.0) as usize + 20 {
+            let out = s.flow(mode, None, page.clone(), 0.1);
+            let f = fills(&out);
+            assert!(f.iter().all(|c| *c == HUE), "{f:?}");
+            seen += f.len();
+        }
+        assert!(seen > 0);
+        assert_eq!(s.label(mode), Some("Play"));
+        for _ in 0..(close::MORPH * 10.0) as usize + 20 {
+            let out = s.flow(home_page, Some(tile()), home(), 0.1);
+            assert!(fills(&out).iter().all(|c| *c == HUE));
         }
     }
 }

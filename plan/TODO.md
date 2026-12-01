@@ -29,7 +29,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [ ] **F24** (follow-up, normal) Challenge Special Class cards: group the 28 Special matches into 14 opponent cards, each with a Singles and a Doubles button and a match rating per format, as in research/journal/2026-11-30-r19-challenge-format-choice/SPEC.md | files: crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs | test: challenge_cards
-- [ ] **B813a** (follow-up, normal) Follow-up checks from B813's spec review. (1) Wide windows: the morph's layers are Centre-anchored, but the landed tab's corner strips are Span. Check that the tab's band and strips don't jump at the edge on the last frame with HST_SIZE '2560 800' and HST_SLIDE_SLOW=10, and bring back bleed strips in the morph if they do. (2) Slide::label's fallback (on home → tile label) may label pages left from home without a zoom (Continue's saved page). Check that Continue's page title reads its own name. (3) A test where the page's tab hue differs from the tile's, to prove there is no colour jump on landing. | files: crates/hst/src/play/main_menu/slide/zoom.rs, crates/hst/src/play/main_menu/slide.rs | test: slide
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

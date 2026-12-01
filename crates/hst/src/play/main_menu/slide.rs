@@ -294,4 +294,38 @@ mod tests {
         s.flow(home, Some(Tile { label: "Online", ..tile }), vec![quad(Anchor::Centre)], 1.0);
         assert_eq!(s.label(mode), Some("Online"));
     }
+
+    /// B813a: Continue's saved games, a page over the home screen, open only from the Continue tile, so its tab reads
+    /// "Continue" (the tile's name, its own), back from a match too; shown first thing, with no tile, its own words.
+    #[test]
+    fn continues_page_reads_its_own_name() {
+        let tile = Tile { rect: [20.0, 100.0, 178.0, 68.0], hue: [60.0; 3], name: [32.0, 110.0], size: 22.0, label: "Continue" };
+        let home = Page { screen: Screen::Main, saved: false };
+        let saved = Page { screen: Screen::Main, saved: true };
+        let mut s = Slide::default();
+        s.flow(home, Some(tile), vec![quad(Anchor::Centre)], 1.0);
+        // the frame it opens (drawn before `flow` sees it) and after
+        assert_eq!(s.label(saved), Some("Continue"));
+        s.flow(saved, None, vec![quad(Anchor::Centre)], 1.0);
+        assert_eq!(s.label(saved), Some("Continue"));
+        // into a match from it and back to it: still the Continue tile's page (its colour, its name)
+        let playing = Page { screen: Screen::Playing, saved: false };
+        s.flow(playing, None, Vec::new(), 1.0);
+        s.flow(saved, None, vec![quad(Anchor::Centre)], 1.0);
+        assert_eq!(s.label(saved), Some("Continue"));
+        // and shown first thing
+        assert_eq!(Slide::default().label(saved), None);
+        // any page left from home: the frame it opens reads what `flow` then settles on (the zoom's tile, the one
+        // stored, whichever tile Continue is), and a match (no zoom, no title) reads nothing after
+        for (page, to) in [(saved, Some("Play")), (Page { screen: Screen::Mode, saved: false }, Some("Play")), (playing, None)] {
+            let mut s = Slide::default();
+            s.flow(home, Some(Tile { label: "Play", ..tile }), vec![quad(Anchor::Centre)], 1.0);
+            let first = s.label(page);
+            s.flow(page, None, vec![quad(Anchor::Centre)], 1.0);
+            assert_eq!(s.label(page), to, "{page:?}");
+            if to.is_some() {
+                assert_eq!(first, to, "{page:?}");
+            }
+        }
+    }
 }
