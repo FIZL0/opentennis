@@ -1,0 +1,138 @@
+//! F27: Open to online (user 2026-12-01). △ on Gauntlet's Setup or Ladder page, or on Challenge's match list, hosts a
+//! team-up lobby of that mode (the room code and invite as any Online lobby has), so a buddy who joins plays on your
+//! side against the computer. The run stays the host's own: Gauntlet's run under way and its best, Challenge's
+//! progress; a guest's save is left alone. With a buddy in, a Gauntlet rung (a singles run's too) and a Challenge
+//! singles match are played as doubles: the rung's second computer player is another of that rung, a singles match's
+//! computer player plays twice. Nobody joined when the host plays: the lobby is left and the match is played alone,
+//! as before. Leaving the lobby goes back to the page it was opened from.
+
+use super::super::gauntlet::{Char, Page, Run, Rung};
+use super::super::{COSTUMES, Dev, Effect, Menu, Press, Screen};
+use super::team::Team;
+use super::{Fx, Go};
+use crate::net::{Cmd, Pick, TEAM_CHALLENGE, TEAM_GAUNTLET};
+use crate::play::challenge::{Cpu, Setup};
+use crate::play::tournament::Dice;
+
+/// The legend's word for △ on the pages that open to online.
+pub(in crate::play::main_menu) const OPEN_TO_ONLINE: &str = "Open to online";
+
+impl Menu {
+    /// △ on a Gauntlet or Challenge page: the lobby opens once `online.txt` is read (`Fx::Open`, `open_host`).
+    pub(in crate::play::main_menu) fn open_to_online(&mut self, mode: u8, out: &mut Vec<Effect>) {
+        out.extend([Effect::Sound(2), Effect::Online(Fx::Open(mode))]);
+    }
+
+    /// `Fx::Open`: a team-up lobby of `mode` hosted as the Online menu's Team up hosts one, its runs the host's own:
+    /// the online select, then the lobby with its code and invite. The lobby's Start opens the page again for the team.
+    pub(super) fn open_host(&mut self, mode: u8, out: &mut Vec<Effect>) {
+        self.rematch = false;
+        self.seats = [Some(self.p1.unwrap_or(Dev::Keys)), None, None, None];
+        self.net.status.clear();
+        self.net.host_save = false;
+        self.net.team = Team { open: mode, own: true, ..Team::default() };
+        (self.net.go, self.net.fit, self.doubles) = (Some(Go::Host), 0, true);
+        self.online_enter(out);
+    }
+
+    /// Out of a lobby opened to online (`back_to_online`): back on the page it was opened from.
+    pub(super) fn open_back(&mut self, mode: u8, out: &mut Vec<Effect>) {
+        match mode {
+            TEAM_GAUNTLET => self.gauntlet_open(out),
+            TEAM_CHALLENGE => self.challenge_open(out),
+            _ => return,
+        }
+        out.push(Effect::Online(Fx::Off));
+    }
+
+    /// The host's Start on a Gauntlet lobby opened to online: its own run's pages for the team (the kept run of the
+    /// format it was on, and its best). A computer player who's a mod character is drawn again from the rung's disc
+    /// characters (every machine has those); a doubles run's partner plays for a buddy who leaves.
+    pub(super) fn open_gauntlet_pages(&mut self) {
+        let s = super::super::gauntlet::saved();
+        let g = &mut self.gauntlet;
+        (g.team, g.over) = (true, None);
+        if g.run.is_none() {
+            g.run = s.of(g.doubles).0;
+        }
+        g.best = g.best.or(s.of(g.doubles).1);
+        let l = self.gauntlet_ladder();
+        let g = &mut self.gauntlet;
+        if let Some(r) = g.run.as_mut()
+            && (r.foe.0.disc().is_none() || r.pair.as_ref().is_some_and(|p| p.0.disc().is_none()))
+        {
+            r.draw_foe(&l);
+        }
+        g.page = if g.run.is_some() { Page::Ladder } else { Page::Setup };
+        let mate = g.run.as_ref().and_then(|r| r.mate.as_ref()).and_then(|(c, k)| Some(Pick::disc(c.disc()?, *k)));
+        self.net.team.partner = mate;
+    }
+
+    /// The host's Play on a lobby opened to online that nobody joined: the lobby left, back on the page as it was, and
+    /// the match played alone as before (true: done here).
+    pub(super) fn open_alone(&mut self, out: &mut Vec<Effect>) -> bool {
+        if !(self.net.team.own && self.net.hosting) {
+            return false;
+        }
+        let Some(r) = self.net.room.as_ref() else { return false };
+        if r.names.keys().any(|p| p != "host") || r.seats.iter().flatten().any(|s| s.peer != "host" && s.human()) {
+            return false;
+        }
+        let mode = r.team;
+        let (sel, class, at) = (self.sel, self.challenge.class, self.challenge.at);
+        let page = self.challenge.page;
+        let g = &self.gauntlet;
+        let (run, best, doubles, g_page) = (g.run.clone(), g.best, g.doubles, g.page);
+        self.net.team.open = mode;
+        out.push(Effect::Online(Fx::Net(Cmd::Leave)));
+        let mut back = Vec::new();
+        self.back_to_online(&mut back);
+        out.extend(back.into_iter().filter(|e| !matches!(e, Effect::Sound(_))));
+        let ok = Press { ok: true, ..Press::default() };
+        match mode {
+            TEAM_GAUNTLET => {
+                // the run as the pages had it (the kept one is the same, saved as it went)
+                let g = &mut self.gauntlet;
+                (g.run, g.best, g.doubles, g.page) = (run, best, doubles, g_page);
+                self.sel = sel;
+                self.gauntlet_step(ok, out);
+            }
+            TEAM_CHALLENGE => {
+                let c = &mut self.challenge;
+                (c.class, c.at, c.page) = (class, at, page);
+                self.sel = sel;
+                self.challenge_step(ok, out);
+            }
+            _ => self.screen = Screen::Main,
+        }
+        true
+    }
+}
+
+/// A singles run's rung played as doubles: the second computer player, another character of the run's rung (yours and
+/// the first one's avoided where it can), drawn from the run's seed so it's the same each time it's asked for.
+pub(in crate::play::main_menu) fn second_foe(l: &[Rung], r: &Run) -> (Char, usize) {
+    let fallback = (r.foe.0.clone(), (r.foe.1 + 1) % COSTUMES);
+    let Some(rung) = l.iter().find(|x| x.rank == r.rank) else { return fallback };
+    let disc: Vec<&(Char, usize)> = rung.picks.iter().filter(|p| p.0.disc().is_some()).collect();
+    let apart: Vec<&(Char, usize)> = disc.iter().copied().filter(|p| p.0 != r.foe.0 && p.0 != r.you.0).collect();
+    let from = if apart.is_empty() { disc.into_iter().filter(|p| **p != r.foe).collect() } else { apart };
+    let mut d = Dice::new(r.seed ^ (r.wins() as u64 + 7).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    from.get(d.below(from.len().max(1))).map_or(fallback, |p| (*p).clone())
+}
+
+/// A Challenge singles match played as doubles with the buddy: its computer player twice, the second in its next
+/// costume. A doubles match is left as it is.
+pub(super) fn as_doubles(s: &mut Setup) {
+    if s.doubles {
+        return;
+    }
+    let Some(&first) = s.cpus.first() else { return };
+    s.doubles = true;
+    let costume = first.costume.map_or(1, |c| (usize::from(c) + 1) % COSTUMES) as u8;
+    s.cpus.push(Cpu { costume: Some(costume), ..first });
+}
+
+#[cfg(test)]
+#[path = "open_tests.rs"]
+mod tests;

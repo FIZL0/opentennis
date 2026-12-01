@@ -2,6 +2,7 @@
 
 use super::*;
 use super::draw::{best_line, value};
+use super::super::online::OPEN_TO_ONLINE;
 
 impl Menu {
     /// The main menu's Gauntlet: the kept run's Ladder, else the Setup page.
@@ -32,6 +33,10 @@ impl Menu {
         // F34: a team-up run's pages answer to the lobby (only the host moves them)
         if self.gauntlet.team && self.team_gauntlet_step(k, out) {
             return;
+        }
+        // F27: △ on Setup or the Ladder: Open to online, a buddy joining as your partner
+        if k.card && !self.gauntlet.team && self.gauntlet.page != Page::Over {
+            return self.open_to_online(crate::net::TEAM_GAUNTLET, out);
         }
         match self.gauntlet.page {
             Page::Setup => self.gauntlet_setup_step(k, out),
@@ -196,8 +201,10 @@ impl Menu {
         let games = GAMES[g.games.min(GAMES.len() - 1)];
         // F34: a team-up run's rungs are computer pairs (disc characters)
         let mate = g.partner.and_then(|w| self.gauntlet_char(w));
+        // F27: a run opened to online is the host's own: of its format, as alone
+        let own = self.net.team.own;
         let g = &mut self.gauntlet;
-        let mut run = if g.team {
+        let mut run = if g.team && !own {
             Run::team(&l, g.start, (you.as_ref().and_then(Char::disc).unwrap_or(0), g.costume), games, dice())
         } else if g.doubles {
             // F37: you and your partner against the rung's computer pairs
@@ -345,11 +352,13 @@ impl Menu {
     pub(in crate::play::main_menu) fn gauntlet_legend(&self) -> Vec<(super::super::legend::Act, &'static str)> {
         use super::super::legend::Act as L;
         match self.gauntlet.page {
-            Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Back")],
-            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
+            Page::Setup if self.gauntlet.team => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
+            Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
+            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
+            Page::Ladder if self.gauntlet.team && self.net.team.own => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
             Page::Ladder if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Give up")],
             Page::Over if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
-            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Page, "Singles / Doubles"), (L::Back, "Save & quit")],
+            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Save & quit")],
             Page::Over => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
     }
