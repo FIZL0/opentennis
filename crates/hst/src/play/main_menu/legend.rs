@@ -104,7 +104,18 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {
             let open = options::page(m.screen).get(s).is_some_and(|o| !options::locked(*o));
             let listed = open && options::page(m.screen).get(s).is_some_and(|o| options::listed(*o));
-            if m.listing.is_some() && listed {
+            let online = options::page(m.screen).get(s).copied().filter(|o| matches!(o, options::Opt::Name | options::Opt::Relay));
+            if let Some(o) = online.filter(|_| m.listing.is_none()) {
+                // F55: Name opens the keys, Relay its list (◀ ▶ step it); neither while online
+                v.push((Act::UpDown, "Option"));
+                if !m.online_rows_locked() {
+                    if o == options::Opt::Relay {
+                        v.push((Act::LeftRight, "Change"));
+                    }
+                    v.push((Act::Ok, if o == options::Opt::Name { "Change" } else { "Open list" }));
+                }
+                v.extend([(Act::Costume, "Page"), (Act::Back, "Back")]);
+            } else if m.listing.is_some() && listed {
                 // B498: a dropdown open: ↑ ↓ move, ✕ picks, ○ closes it unchanged
                 v.extend([(Act::UpDown, "Move"), (Act::Ok, "Select"), (Act::Back, "Close")]);
             } else if m.editing.is_some() && open && m.listing.is_none() && options::page(m.screen).get(s) != Some(&options::Opt::Advanced) {
@@ -329,10 +340,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             }
             v.push((Act::Back, "Back"));
         }
-        Screen::Online => {
-            moves(&mut v, m.pill_axes());
-            v.extend([(Act::Ok, "Choose"), (Act::Back, "Back")]);
-        }
+        // F55: no Online menu (○ goes home)
+        Screen::Online => v.push((Act::Back, "Back")),
         Screen::Lobbies => {
             let n = m.net.list.len();
             // B496: □ Join by Code from anywhere on the list
@@ -615,7 +624,8 @@ mod tests {
         // B326: a Settings row picked, on every row of every page (B411: Advanced, which opens its page, never is)
         for s in [Screen::Display, Screen::Graphics, Screen::Advanced, Screen::Sound, Screen::ModSettings] {
             // (M165: nor Add Voices, which opens the file picker)
-            for sel in (0..options::page(s).len()).filter(|&i| !matches!(options::page(s)[i], options::Opt::Advanced | options::Opt::AddVoices)) {
+            // (F55: nor Name and Relay, which open the keys or their list)
+            for sel in (0..options::page(s).len()).filter(|&i| !matches!(options::page(s)[i], options::Opt::Advanced | options::Opt::AddVoices | options::Opt::Name | options::Opt::Relay)) {
                 let mut m = base(s);
                 (m.sel, m.editing) = (sel, Some(m.settings));
                 starts.push((m.clone(), Dev::Keys));
@@ -626,6 +636,11 @@ mod tests {
                 }
             }
         }
+        // F55: Relay's list open
+        let mut m = base(Screen::ModSettings);
+        m.sel = options::page(Screen::ModSettings).iter().position(|o| *o == options::Opt::Relay).unwrap();
+        (m.editing, m.listing) = (Some(m.settings), Some(1));
+        starts.push((m, Dev::Keys));
         let mut m = base(Screen::Controls);
         m.rebinding = Some(0);
         starts.push((m, Dev::Keys));

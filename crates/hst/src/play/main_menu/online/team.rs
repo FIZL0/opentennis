@@ -34,16 +34,15 @@ use crate::play::tournament::Dice;
 /// The lobby's name for the host's machine.
 const HOST: &str = "host";
 
-/// The Team up menu's rows from the Online menu, and from a lobby (whose Singles leaves team-up, the party kept).
-const MENU_ROWS: [&str; 4] = ["Gauntlet", "Challenge", "Daily challenge", "Cancel"];
+/// The Team up menu's rows over a lobby (Singles leaves team-up, the party kept).
 const LOBBY_ROWS: [&str; 5] = ["Gauntlet", "Challenge", "Daily challenge", "Singles", "Cancel"];
 const SINGLES_ROW: usize = 3;
 
 /// Team up's state on this machine (`View::team`).
 #[derive(Clone, Debug, Default)]
 pub struct Team {
-    /// The Team up menu is up: opened over the lobby (true) or the Online menu.
-    pub ask: Option<bool>,
+    /// The Team up menu is up over the lobby (F55: the Online menu's went with it).
+    pub ask: bool,
     /// F42: the screen (and its row) the lobby's Team up menu was opened from, where closing it goes back: the online
     /// character select's Tab opens it over the lobby.
     pub from: Option<(Screen, usize)>,
@@ -146,16 +145,10 @@ impl Menu {
         self.net.room.as_ref().map_or(0, |r| r.team)
     }
 
-    /// The Online menu's Team up bar, or the host's mode pill on a team-up lobby: the Team up menu.
-    pub(super) fn team_ask(&mut self, lobby: bool, out: &mut Vec<Effect>) {
-        self.net.team.from = None;
-        if lobby && self.screen != Screen::Lobby {
-            self.net.team.from = Some((self.screen, self.sel));
-        }
-        (self.net.team.ask, self.sel) = (Some(lobby), 0);
-        if lobby {
-            self.screen = Screen::Lobby;
-        }
+    /// The host's mode pill on a team-up lobby: the Team up menu over the lobby.
+    pub(super) fn team_ask(&mut self, out: &mut Vec<Effect>) {
+        self.net.team.from = (self.screen != Screen::Lobby).then_some((self.screen, self.sel));
+        (self.net.team.ask, self.sel, self.screen) = (true, 0, Screen::Lobby);
         out.push(Effect::Sound(2));
     }
 
@@ -166,7 +159,7 @@ impl Menu {
         let Some(r) = self.net.room.as_ref() else { return };
         if r.team != 0 || r.tour {
             let tour = r.tour;
-            self.team_ask(true, out);
+            self.team_ask(out);
             if tour {
                 self.sel = SINGLES_ROW;
             }
@@ -176,20 +169,22 @@ impl Menu {
         out.extend([Effect::Sound(sound), Effect::Online(Fx::Net(c))]);
     }
 
-    /// A press on the Team up menu: ↑↓ a row, ✕ chooses, ○ cancels. From the Online menu a mode hosts a lobby already
-    /// in it; from a lobby the lobby changes mode for everyone (Singles: out of team-up), its people kept.
+    /// A press on the Team up menu: ↑↓ a row, ✕ chooses, ○ cancels. The lobby changes mode for everyone (Singles: out
+    /// of team-up), its people kept.
     pub(super) fn team_ask_step(&mut self, k: Press, out: &mut Vec<Effect>) {
-        let Some(lobby) = self.net.team.ask else { return };
-        let rows = if lobby { LOBBY_ROWS.len() } else { MENU_ROWS.len() };
+        if !self.net.team.ask {
+            return;
+        }
+        let rows = LOBBY_ROWS.len();
         step_rows(k, rows, &mut self.sel, out);
         if !k.ok && !k.back {
             return;
         }
-        self.net.team.ask = None;
-        // back where it was opened: the Online menu's Team up bar, the lobby, or (F42) the online character select
+        self.net.team.ask = false;
+        // back where it was opened: the lobby, or (F42) the online character select
         let back = |m: &mut Self| match m.net.team.from.take() {
             Some((screen, sel)) => (m.screen, m.sel) = (screen, sel),
-            None => m.sel = if lobby { 0 } else { super::TEAM_ROW },
+            None => m.sel = 0,
         };
         if k.back || self.sel + 1 == rows {
             back(self);
@@ -205,33 +200,30 @@ impl Menu {
             _ => Cmd::Doubles(false),
         };
         back(self);
-        if lobby && cmd == Cmd::TeamUp(self.team_mode()) {
+        if cmd == Cmd::TeamUp(self.team_mode()) {
             // the mode it's in already: nothing changes, a run under way kept
             return out.push(Effect::Sound(1));
         }
-        if lobby {
-            // the lobby's pages close on a mode change (a run under way with them)
-            self.team_pages_off();
-            self.net.team.on = false;
-            return out.extend([Effect::Sound(2), Effect::Online(Fx::Net(cmd))]);
-        }
-        self.team_host(cmd, out);
+        // the lobby's pages close on a mode change (a run under way with them)
+        self.team_pages_off();
+        self.net.team.on = false;
+        out.extend([Effect::Sound(2), Effect::Online(Fx::Net(cmd))]);
     }
 
-    /// A lobby hosted already in the team-up mode `cmd` (Team up's menu; F53: the Clubhouse's Challenge, Gauntlet and
-    /// Daily tiles with Online on the switch).
+    /// A lobby hosted already in the team-up mode `cmd` (F53: the Clubhouse's Challenge, Gauntlet and Daily tiles with
+    /// Online on the switch).
     pub(super) fn team_host(&mut self, cmd: Cmd, out: &mut Vec<Effect>) {
         (self.net.go, self.net.fit, self.doubles) = (Some(super::Go::Host), 0, true);
         self.online_enter(out);
         out.push(Effect::Online(Fx::Net(cmd)));
     }
 
-    /// The Team up menu drawn over the Online menu or the lobby (true: it's up).
+    /// The Team up menu drawn over the lobby (true: it's up).
     pub(super) fn draw_team_ask(d: &mut Draw, m: &Menu) -> bool {
-        let Some(lobby) = m.net.team.ask else { return false };
-        let rows: &[&str] = if lobby { &LOBBY_ROWS } else { &MENU_ROWS };
-        let help = if lobby { "Everyone stays in the lobby." } else { "Play doubles with friends against the computer." };
-        super::rows_popup(d, "Team up", rows, help, m.sel, Some(Act::Press(Press { back: true, ..Default::default() })));
+        if !m.net.team.ask {
+            return false;
+        }
+        super::rows_popup(d, "Team up", &LOBBY_ROWS, "Everyone stays in the lobby.", m.sel, Some(Act::Press(Press { back: true, ..Default::default() })));
         true
     }
 
@@ -707,20 +699,20 @@ mod tests {
         m.net.room.as_mut().unwrap().tour = true;
         out.clear();
         m.mode_next(2, &mut out);
-        assert_eq!((m.net.team.ask, m.sel, net(&out).len()), (Some(true), SINGLES_ROW, 0), "Tournament: the Team up menu, on Singles");
+        assert_eq!((m.net.team.ask, m.sel, net(&out).len()), (true, SINGLES_ROW, 0), "Tournament: the Team up menu, on Singles");
         m.team_ask_step(Press { ok: true, ..Default::default() }, &mut out);
-        assert_eq!((m.net.team.ask, net(&out)), (None, vec![Cmd::Tour(false)]), "✕: back to Singles as before");
+        assert_eq!((m.net.team.ask, net(&out)), (false, vec![Cmd::Tour(false)]), "✕: back to Singles as before");
         m.net.room.as_mut().unwrap().tour = false;
         m.net.room.as_mut().unwrap().team = TEAM_GAUNTLET;
         out.clear();
         m.mode_next(2, &mut out);
-        assert_eq!((m.net.team.ask, net(&out).len()), (Some(true), 0));
+        assert_eq!((m.net.team.ask, net(&out).len()), (true, 0));
         let down = Press { down: true, ..Default::default() };
         let ok = Press { ok: true, ..Default::default() };
         m.team_ask_step(down, &mut out);
         out.clear();
         m.team_ask_step(ok, &mut out);
-        assert_eq!((m.net.team.ask, net(&out)), (None, vec![Cmd::TeamUp(TEAM_CHALLENGE)]));
+        assert_eq!((m.net.team.ask, net(&out)), (false, vec![Cmd::TeamUp(TEAM_CHALLENGE)]));
         let mut m = lobby(TEAM_GAUNTLET, true);
         m.mode_next(2, &mut out);
         for _ in 0..3 {
@@ -732,36 +724,7 @@ mod tests {
         m.mode_next(2, &mut out);
         out.clear();
         m.team_ask_step(Press { back: true, ..Default::default() }, &mut out);
-        assert_eq!((m.net.team.ask, net(&out).len(), m.screen), (None, 0, Screen::Lobby));
-    }
-
-    /// B807: ↑↓ in the Team up menu over the Online menu move only the popup: on a view short enough that the page
-    /// scrolls, its rows are drawn where they were before the popup opened, and Cancel puts its hand back on Team up.
-    #[test]
-    fn team_menu_leaves_the_online_page_still() {
-        use super::super::super::{Anchor, Draw, Grid, Text};
-        let text = Text { msg: Vec::new(), glyphs: Default::default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
-        // the page's rows as drawn (which rows, and their tap rects), without the popup over it
-        let rows = |m: &Menu| {
-            let mut d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
-            super::super::online_screen(&mut d, m, 0.0);
-            d.hits.iter().filter_map(|h| if let Act::Row(i, _) = h.act { Some((i, h.rect)) } else { None }).collect::<Vec<_>>()
-        };
-        let team = super::super::TEAM_ROW;
-        let mut m = Menu { screen: Screen::Online, sel: team, grid: Grid::fit_at(32.0 / 9.0, 2.0), ..Menu::default() };
-        let page = rows(&m);
-        let singles = Menu { sel: 0, ..Menu { screen: Screen::Online, grid: m.grid, ..Menu::default() } };
-        assert_ne!(page, rows(&singles), "the view must be short enough to scroll");
-        let mut out = Vec::new();
-        m.team_ask(false, &mut out);
-        let down = Press { down: true, ..Default::default() };
-        let up = Press { up: true, ..Default::default() };
-        for k in [up, down, down, down, up, down, down, down] {
-            m.team_ask_step(k, &mut out);
-            assert_eq!(rows(&m), page, "popup on row {}", m.sel);
-        }
-        m.team_ask_step(Press { back: true, ..Default::default() }, &mut out);
-        assert_eq!((m.net.team.ask, m.sel, rows(&m)), (None, team, page));
+        assert_eq!((m.net.team.ask, net(&out).len(), m.screen), (false, 0, Screen::Lobby));
     }
 
     /// F42: an ordinary lobby goes into Team up without re-hosting: Doubles → Tournament → the Team up menu, whose
@@ -780,7 +743,7 @@ mod tests {
             }
             out.clear();
             m.team_ask_step(ok, &mut out);
-            assert_eq!((m.net.team.ask, m.screen, net(&out)), (None, Screen::Lobby, vec![Cmd::TeamUp(mode)]));
+            assert_eq!((m.net.team.ask, m.screen, net(&out)), (false, Screen::Lobby, vec![Cmd::TeamUp(mode)]));
         }
     }
 
@@ -795,9 +758,9 @@ mod tests {
         (m.screen, m.sel) = (Screen::Chars, 5);
         let mut out = Vec::new();
         m.mode_next(0, &mut out);
-        assert_eq!((m.net.team.ask, m.screen), (Some(true), Screen::Lobby), "drawn over the lobby");
+        assert_eq!((m.net.team.ask, m.screen), (true, Screen::Lobby), "drawn over the lobby");
         m.team_ask_step(back, &mut out);
-        assert_eq!((m.net.team.ask, m.screen, m.sel), (None, Screen::Chars, 5), "○: the select again");
+        assert_eq!((m.net.team.ask, m.screen, m.sel), (false, Screen::Chars, 5), "○: the select again");
         m.mode_next(0, &mut out);
         for _ in 0..4 {
             m.team_ask_step(down, &mut out);

@@ -113,7 +113,8 @@ fn menu_size_fits_the_view() {
 #[test]
 fn every_menu_grows_with_menu_size() {
     let t = pointer::tests::text_with_mods(3);
-    let screens = [Screen::Press, Screen::Main, Screen::Online, Screen::Lobbies, Screen::Code, Screen::Extras];
+    // F55: no Online screen of its own (only a frame while it goes home)
+    let screens = [Screen::Press, Screen::Main, Screen::Lobbies, Screen::Code, Screen::Extras];
     // the relay URL's keyboard (a row more) too
     for (screen, url) in screens.into_iter().map(|s| (s, false)).chain([(Screen::Code, true)]) {
         for aspect in [16.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0, 19.5 / 9.0, 9.0 / 19.5] {

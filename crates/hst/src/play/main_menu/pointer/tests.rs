@@ -159,7 +159,8 @@ fn stale_popup() {
     m.stale.0 = Some(0);
     m.step(keys, Press { down: true, ..default() });
     m.step(keys, OK);
-    assert_eq!((m.stale.0, m.screen), (None, Screen::Online));
+    // F55: going online opens Find a Lobby
+    assert_eq!((m.stale.0, m.screen), (None, Screen::Lobbies));
 }
 
 /// The system itself: a window, a finger down and up on a row, a drag, a click off everything.

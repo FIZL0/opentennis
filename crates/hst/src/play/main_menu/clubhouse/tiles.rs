@@ -14,8 +14,7 @@ pub(super) fn name(r: Row) -> &'static str {
         Row::Switch => "Who's playing",
         Row::Gauntlet => "Gauntlet",
         Row::Challenge => "Challenge",
-        // F53: with Online on the switch, the old Online menu's Name and Relay, till Settings has them
-        Row::Online => "Name & Relay",
+        Row::Online => "Online",
         Row::Mods => "Mods",
         Row::Settings => "Settings",
         Row::Extras => "Extras",

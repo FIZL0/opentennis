@@ -23,6 +23,9 @@ mod arrange;
 mod cup;
 mod lobby;
 mod team;
+// F55: Settings › Online & Mods' Name and Relay
+mod settings;
+pub(super) use settings::{RELAY_CHOICES, relay_hint};
 // F27: Gauntlet's and Challenge's Open to online
 mod open;
 pub(super) use open::OPEN_TO_ONLINE;
@@ -88,9 +91,7 @@ pub struct View {
     pub prepared: bool,
     /// The code screen types this player's name, not a code.
     pub naming: bool,
-    /// B323: the Relay row on its last choice, Custom... (OK types a relay URL); the code screen types that URL
-    /// (`naming` too: Save, not Join).
-    pub custom: bool,
+    /// B323: the code screen types a relay URL (`naming` too: Save, not Join; F55: Settings' Relay › Own relay...).
     pub url: bool,
     /// Find: the chosen lobby's open seats, the most players this machine may bring (0: no lobby chosen).
     pub fit: usize,
@@ -169,8 +170,10 @@ pub enum Fx {
     Clip(Option<String>, bool),
     Copy,
     SaveCfg,
-    /// Read `online.txt` (opening the Online screen).
+    /// Read `online.txt` and look for lobbies (opening an online page).
     Load,
+    /// F55: read `online.txt` only (Settings › Online & Mods shows its name and relay).
+    Cfg,
     /// F27: Open to online from a Gauntlet or Challenge page: `online.txt` read, then a team-up lobby of that mode
     /// hosted.
     Open(u8),
@@ -181,32 +184,6 @@ const NAME_MAX: usize = 16;
 /// B323: a relay URL's keys (the rest typed or pasted), and its longest.
 const URL_KEYS: &[u8; 40] = b"abcdefghijklmnopqrstuvwxyz0123456789.-:/";
 const URL_MAX: usize = 120;
-/// F25: the modes as Play's (Singles, Doubles, Tournament), then Find a lobby (its list has Join by Code).
-const ROWS: [&str; 9] = ["Singles", "Doubles", "Tournament", "Team up", "Daily challenge", "Find a lobby", "Name", "Relay", "Back"];
-/// F34: `ROWS`' places after the modes: Team up (its menu: Gauntlet or Challenge), F41's Daily challenge, Find a lobby,
-/// Name, Relay, Back.
-const TEAM_ROW: usize = 3;
-pub(super) const DAILY_ROW: usize = 4;
-const FIND_ROW: usize = 5;
-const NAME_ROW: usize = 6;
-const RELAY_ROW: usize = 7;
-const BACK_ROW: usize = 8;
-/// Where `ROWS` are drawn (Back has none: the title tab and ○ are Back), before `online_screen` scrolls them. B695: on
-/// a short view (a big Menu Size) the big pills close up to fit over the help line, then stop at 36 apart (the list
-/// scrolls).
-fn row_rects(g: &super::Grid) -> Vec<[f32; 4]> {
-    let (top, foot) = card_span(g);
-    // F25: one centred column of Play's coloured bars, Name and Relay small under them; no card
-    // B695: a short view closes the gaps (to 4) and then scrolls (`online_screen`); the pills keep their height
-    let p = PITCH.min(((foot - top - 76.0) / NAME_ROW as f32).floor()).max(PITCH - 6.0);
-    // a narrow view (a big Menu Size) narrows the bars so the hand still fits left of them
-    let bw = 378.0f32.min(g.view[2] - g.view[0] - 2.0 * 66.0);
-    let sw = 300.0f32.min(bw - 40.0);
-    let mut v: Vec<[f32; 4]> = (0..NAME_ROW).map(|i| [320.0 - bw / 2.0, top + p * i as f32, bw, PITCH - 10.0]).collect();
-    v.extend((0..2).map(|i| [320.0 - sw / 2.0, top + NAME_ROW as f32 * p + 20.0 + 30.0 * i as f32, sw, 26.0]));
-    v
-}
-
 /// B695: the lobby list's place on the view: its left and width (480, narrower on a narrow view), the first row's
 /// top, how many rows show (6 while the screen fits the view), the note's top and whether the court column fits.
 struct LobbiesGeo {
@@ -268,16 +245,6 @@ fn code_fit(g: &super::Grid, top: f32, rows: usize) -> CodeFit {
     let high = lead + pitch * rows + gap + kh;
     let s = (room / high).min((640.0 + 2.0 * g.extra - 16.0) / (8.0 * across)).min(1.0);
     CodeFit { dy: from - 72.0, top: from + lead, pitch, gap, kh, left: 320.0 - 4.0 * across, across, s }
-}
-
-/// The big pills' pitch (`row_rects`).
-const PITCH: f32 = 54.0;
-
-/// B695: the Online card's (and its list's) top and foot on the view `g`: over the help line (`Draw::info`, from 404),
-/// closer in by what a big Menu Size cuts off the screen.
-fn card_span(g: &super::Grid) -> (f32, f32) {
-    let (top, foot) = super::home::span(g);
-    (top, foot - 30.0)
 }
 
 /// The lobby's buttons: the host's, a seated guest's (Ready shows "Not Ready" once ready), and with no lobby. B214:
@@ -703,9 +670,9 @@ impl Menu {
     }
 
     /// M14: the chosen lobby item is a computer player's seat (←→ and L1 / R1 change its pick).
-    /// M14: on Online or the lobby, whether ↑↓ and ←→ reach another pill from the chosen one.
+    /// M14: in the lobby, whether ↑↓ and ←→ reach another pill from the chosen one.
     pub(super) fn pill_axes(&self) -> (bool, bool) {
-        let rects = if self.screen == Screen::Lobby { self.lobby_rects() } else { row_rects(&self.grid) };
+        let rects = self.lobby_rects();
         let to = |f: fn(&mut Press) -> &mut bool| {
             let mut k = Press::default();
             *f(&mut k) = true;
@@ -1227,12 +1194,13 @@ impl Menu {
             self.net.first = false;
         }
         match self.screen {
-            // F34: the Team up menu over the Online menu or the lobby
             Screen::Online if self.net.daily.open => self.daily_step(k, out),
-            Screen::Online | Screen::Lobby if self.net.team.ask.is_some() => self.team_ask_step(k, out),
-            Screen::Online => self.online_menu_step(k, out),
+            // F55: no Online menu any more (its rows went to the Clubhouse and Settings): ○ home
+            Screen::Online if k.back => self.online_home(out),
+            // F34: the Team up menu over the lobby
+            Screen::Lobby if self.net.team.ask => self.team_ask_step(k, out),
             Screen::Lobbies => self.lobbies_step(k, out),
-            // B441: the name and the code type in the Mods page's keyboard popup (`osk`) over the Online menu
+            // B441: the name and the code type in the Mods page's keyboard popup (`osk`) (F55: the name over Settings)
             Screen::Code if !self.net.url => self.online_name_step(k, out),
             Screen::Code => self.code_step(k, out),
             Screen::Lobby if let Some(h) = self.net.ask.filter(|_| !k.back) => {
@@ -1262,68 +1230,6 @@ impl Menu {
             Screen::Lobby if self.net.daily.team => self.daily_team_step(k, out),
             Screen::Lobby => self.lobby_step(k, out),
             _ => {}
-        }
-    }
-
-    /// The Online menu (F25): Singles, Doubles, Tournament, Find a lobby, Name, Relay, Back.
-    fn online_menu_step(&mut self, k: Press, out: &mut Vec<Effect>) {
-        use Effect::Sound;
-        let to = pill_step(&row_rects(&self.grid), self.sel.min(RELAY_ROW), k);
-        if to != self.sel {
-            self.sel = to;
-            out.push(Sound(0));
-        }
-        // B323: off the Relay row, Custom... is the relay it's on again
-        self.net.custom &= self.sel == RELAY_ROW && !k.back;
-        let cfg = self.net.cfg.get_or_insert_with(Online::default);
-        if self.sel == RELAY_ROW && k.ok && self.net.custom {
-            // B323: type a relay URL (the last one to start from)
-            (self.net.naming, self.net.url) = (true, true);
-            self.net.entry = if cfg.relay_url.is_empty() { "https://".into() } else { cfg.relay_url.clone() };
-            self.net.status.clear();
-            self.go(Screen::Code, out);
-        } else if self.sel == RELAY_ROW && k.ok && matches!(cfg.relay, Relay::Own(_)) || self.sel == RELAY_ROW && k.ok && cfg.relay == Relay::Off && cfg.relay_url.is_empty() {
-            // B323: the cycle's last choice, for advanced players: their own relay's URL
-            self.net.custom = true;
-            out.push(Sound(0));
-        } else if self.sel == RELAY_ROW && k.ok {
-            cfg.next_relay();
-            (self.net.list, self.net.finding) = (vec![], 0);
-            out.extend([Sound(0), Effect::Online(Fx::SaveCfg), Effect::Online(Fx::Off)]);
-        } else if k.ok && self.sel == NAME_ROW {
-            // Name (F25: Join by Code is on Find a lobby's list)
-            self.net.naming = true;
-            self.net.entry = cfg.name.to_ascii_uppercase().chars().take(NAME_MAX).collect();
-            self.net.status.clear();
-            self.go(Screen::Code, out);
-        } else if k.ok && self.sel == TEAM_ROW {
-            // F34: Team up's menu (Gauntlet or Challenge), its lobby opened on the mode chosen
-            self.team_ask(false, out);
-        } else if k.ok && self.sel == DAILY_ROW {
-            // F41: the Daily challenge's page
-            self.daily_open(out);
-        } else if k.ok && self.sel == FIND_ROW {
-            // B195: every open lobby first, singles and doubles; the players after choosing one
-            self.net.go = Some(Go::Find);
-            self.net.list.clear();
-            self.net.fit = 0;
-            self.go(Screen::Lobbies, out);
-            (self.net.finding, self.net.fail) = (crate::net::FINDS, None);
-            out.push(Effect::Online(Fx::Net(Cmd::Find)));
-        } else if k.ok && self.sel < TEAM_ROW {
-            // B392: no controllers screen, 1P alone. F25: Play's modes: Singles / Doubles quickplay a lobby of that kind
-            // (or open one); Tournament opens a lobby already on Tournament (a doubles room, as the lobby's pill makes it)
-            let cup = self.sel == 2;
-            (self.net.go, self.net.fit, self.doubles) = (Some(if cup { Go::Host } else { Go::Quick }), 0, self.sel != 0);
-            self.online_enter(out);
-            if cup {
-                out.push(Effect::Online(Fx::Net(Cmd::Tour(true))));
-            }
-        } else if (k.ok && self.sel == BACK_ROW) || k.back {
-            self.net.go = None;
-            self.sel = self.main_at(super::home::Row::Online);
-            self.screen = Screen::Main;
-            out.extend([Sound(1), Effect::Online(Fx::Off)]);
         }
     }
 
@@ -1419,8 +1325,7 @@ impl Menu {
                 Some(2) if self.net.url => match crate::net::relay_url(&self.net.entry) {
                     Ok(url) => {
                         self.net.cfg.get_or_insert_with(Online::default).set_own(url);
-                        (self.net.list, self.net.finding, self.net.custom) = (vec![], 0, false);
-                        out.extend([Sound(2), Effect::Online(Fx::SaveCfg), Effect::Online(Fx::Off)]);
+                        self.relay_changed(2, out);
                         self.code_back(out);
                     }
                     Err(e) => {
@@ -1681,22 +1586,15 @@ impl Menu {
         }
     }
 
+    /// Out of the keys: the name's and the relay URL's back on their Settings row (F55; an unsaved URL leaves the relay
+    /// as it was), Join by code's home.
     fn code_back(&mut self, out: &mut Vec<Effect>) {
-        // F53: Join by code opened from the Clubhouse goes back there
-        if !self.net.url && !self.net.naming && self.home_from_online(out) {
-            self.net.status.clear();
-            return out.push(Effect::Sound(1));
+        if self.net.url || self.net.naming {
+            return self.keys_to_settings(out);
         }
-        (self.screen, self.sel) = (Screen::Online, if self.net.url { RELAY_ROW } else if self.net.naming { NAME_ROW } else { FIND_ROW });
-        // B323: leaving the relay URL unsaved goes on round the cycle, to n0
-        if std::mem::take(&mut self.net.url) && std::mem::take(&mut self.net.custom) {
-            self.net.cfg.get_or_insert_with(Online::default).relay = Relay::N0;
-            (self.net.list, self.net.finding) = (vec![], 0);
-            out.extend([Effect::Online(Fx::SaveCfg), Effect::Online(Fx::Off)]);
-        }
-        self.net.naming = false;
         self.net.status.clear();
         out.push(Effect::Sound(1));
+        self.online_home(out);
     }
 
     /// A symbol typed into Join by Code (any case; others ignored); the code full: the cursor to Join. Naming: any
@@ -1736,15 +1634,9 @@ impl Menu {
         self.back_to_online(out);
     }
 
+    /// Out of the lobby (or the select opening it): back to the Clubhouse tile that opened it, or the Gauntlet or
+    /// Challenge page it was opened to online from (F55: else home).
     pub(super) fn back_to_online(&mut self, out: &mut Vec<Effect>) {
-        // F25: back on the row it came from: Singles / Doubles (quickplay), Tournament (host), Find a lobby (or its code)
-        self.sel = match self.net.go {
-            Some(Go::Quick) => usize::from(self.doubles),
-            Some(Go::Host) if self.net.room.as_ref().is_some_and(|r| r.team != 0) => TEAM_ROW,
-            Some(Go::Host) => 2,
-            Some(Go::Find | Go::Code) => FIND_ROW,
-            None => 0,
-        };
         self.net.go = None;
         // F34: out of the lobby, out of its team-up
         self.team_pages_off();
@@ -1764,6 +1656,9 @@ impl Menu {
         }
         // F27: opened to online from Gauntlet or Challenge: back on its page
         self.open_back(opened, out);
+        if self.screen == Screen::Online {
+            self.online_home(out);
+        }
     }
 
     /// Join by Code's code chosen: no singles/doubles (the lobby has it, taken from its room once in, B225), straight
@@ -1940,8 +1835,8 @@ impl Menu {
                 }
                 v.list = l;
             }
-            // B393: one still on its way from a lobby left for the Online menu (none is open from there)
-            Event::Room(_) if self.screen == Screen::Online => {}
+            // B393: one still on its way from a lobby left (F55: for the Clubhouse; none is open from there)
+            Event::Room(_) if matches!(self.screen, Screen::Online | Screen::Main) => {}
             Event::Room(r) => {
                 // the lobby's singles or doubles is everyone's (a code join didn't choose)
                 self.doubles = r.doubles;
@@ -2134,14 +2029,6 @@ fn looks_id(room: &Room, h: u64) -> Option<&str> {
     room.mods().find(|(_, w)| w.looks == h).map(|(_, w)| w.id.as_str()).or_else(|| room.court_mod.as_ref().filter(|c| c.looks == h).map(|c| c.id.as_str()))
 }
 
-fn relay_name(cfg: &Online) -> String {
-    match &cfg.relay {
-        Relay::N0 => "n0 (public)".into(),
-        Relay::Own(url) => url.trim_start_matches("https://").trim_start_matches("http://").chars().take(18).collect(),
-        Relay::Off => "Off (LAN)".into(),
-    }
-}
-
 /// The name `peer`'s player gave (its ID's start if none).
 /// B371: the name on lobby seat `i`: its player's own (this machine's, or the one its machine sent with its pick),
 /// else its machine's.
@@ -2180,13 +2067,10 @@ fn other_build(l: &Listing) -> String {
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let text = d.text;
     match m.screen {
-        // F41: the Daily challenge's page over the Online menu
+        // F41: the Daily challenge's page
         Screen::Online if m.net.daily.open => super::daily_challenge::layout(d, m, hand_x),
-        Screen::Online => {
-            online_screen(d, m, hand_x);
-            // F34: the Team up menu over it
-            Menu::draw_team_ask(d, m);
-        }
+        // F55: no Online menu any more (○ goes home)
+        Screen::Online => d.frame(8, super::WALL),
         Screen::Lobbies => {
             d.frame(8, super::WALL);
             // B195: every open lobby, singles and doubles together, a row each: host, kind, court, open seats
@@ -2283,14 +2167,13 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             d.info(&info);
         }
         Screen::Code if m.net.naming && !m.net.url => {
-            // B441: the Mods page's keyboard popup over the Online menu
-            online_screen(d, m, hand_x);
+            // B441: the Mods page's keyboard popup (F55: over Settings › Online & Mods, `drawn`)
             let full = m.net.entry.chars().count() >= NAME_MAX;
             osk::draw(d, &m.net.entry, m.sel, hand_x, osk::Look { title: Some("Your name (the other players see it)"), space: "Space", done: "Save", full });
         }
         Screen::Code if !m.net.url => {
-            // the code types in the name's popup too; a failed join or paste says why over the field
-            online_screen(d, m, hand_x);
+            // the code types in the name's popup too (over the home screen, `drawn`); a failed join or paste says why
+            // over the field
             let title = if m.net.status.is_empty() { "The host's 4-character code (or Paste their link)" } else { &m.net.status };
             osk::draw(d, &m.net.entry, m.sel, hand_x, osk::Look { title: Some(title), space: "Paste", done: "Join", full: is_short(&m.net.entry) });
         }
@@ -2330,8 +2213,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             d.scale_since(mark, [320.0, 72.0 + dy], s);
             let info = match () {
                 _ if !m.net.status.is_empty() => m.net.status.clone(),
-                _ if !grid => "Tap to type your own relay's URL (https://...). Return saves it; Back switches to n0's public relays.".into(),
-                _ => "Type or Paste your own iroh-relay's URL (https://...). Save uses it; Back switches to n0's public relays.".into(),
+                _ if !grid => "Tap to type your own relay's URL (https://...). Return saves it; Back leaves the relay as it was.".into(),
+                _ => "Type or Paste your own iroh-relay's URL (https://...). Save uses it; Back leaves the relay as it was.".into(),
             };
             d.info(&info);
         }
@@ -2426,98 +2309,6 @@ pub(super) fn lobby_over(d: &mut Draw, m: &Menu) {
 pub(super) fn lobby_behind(d: &mut Draw, m: &Menu) {
     super::look::backdrop(d);
     lobby::over(d, m);
-}
-
-/// B236: dots in a ring, the bright one going round (once a second) with a fading tail, centred on (cx, cy).
-/// The Online screen (F25): one centred column of Play's coloured bars (Singles, Doubles, Tournament, Find a lobby),
-/// Name and Relay small under them, the chosen row's words on the help line.
-fn online_screen(d: &mut Draw, m: &Menu, hand_x: f32) {
-    use super::INK;
-    const ON: [f32; 3] = [128.0, 108.0, 38.0];
-    const SMALL: [f32; 3] = [84.0, 96.0, 110.0];
-    let fit = super::home::fit_text;
-    d.frame(8, super::WALL);
-    d.anchor = super::Anchor::Span;
-    d.outlined(|d| d.text("<", 10.0, 5.0, 30.0, WHITE));
-    d.anchor = super::Anchor::Centre;
-    let cfg = m.net.cfg.clone().unwrap_or_default();
-    // B323: the cycle's last choice, until OK types its URL
-    let relay = if m.net.custom { "Custom...".into() } else { relay_name(&cfg) };
-    // B441: the name's popup up over it: its row on, the hand the popup's
-    let popup = m.screen == Screen::Code;
-    let sel = online_back_row(m);
-    let rects = row_rects(&m.grid);
-    // B695: scrolled on a short view to keep the chosen row on it; B807: with no scroll bar (it showed as a stray blue
-    // line through the bars), the hand keeping its row on the page
-    let (top, foot) = card_span(&m.grid);
-    let hs: Vec<f32> = (0..rects.len()).map(|i| rects.get(i + 1).map_or(rects[i][3] + 4.0, |n| n[1] - rects[i][1])).collect();
-    let quads = d.out.len();
-    let at = super::home::scrolled(d, &hs, sel, top, foot - top + 4.0, rects[0][0] + 205.0);
-    d.out.truncate(quads);
-    let mut you = None;
-    for (i, &r) in rects.iter().enumerate() {
-        let on = i == sel;
-        let Some(y) = at[i] else { continue };
-        let r = [r[0], y, r[2], r[3]];
-        let [x, y, w, h] = r;
-        if i < NAME_ROW {
-            // F34: Team up in its own colour, Find a lobby keeping its green
-            match i {
-                DAILY_ROW => super::daily_challenge::bar(d, on, r, ROWS[i]),
-                _ => super::mode_bar(d, [0, 1, 2, 4, 0, 3][i], on, r, ROWS[i]),
-            }
-        } else {
-            if i == NAME_ROW {
-                you = Some([x, y]);
-            }
-            d.pill_at(r, [INK, WHITE, if on { ON } else { SMALL }], 128.0);
-            let value = if i == NAME_ROW { cfg.name.clone() } else { relay.clone() };
-            d.text(ROWS[i], x + 12.0, y + 5.0, 15.0, INK);
-            let vw = d.width(&value, 15.0).min(w - 80.0);
-            fit(d, &value, x + w - 12.0 - vw, y + 5.0, 15.0, w - 80.0, INK);
-        }
-        d.hit(r, Act::Row(i, OK));
-        if on && !popup {
-            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [x - 60.0 + hand_x, y + h / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
-        }
-    }
-    if let Some([x, y]) = you {
-        d.outlined(|d| d.text("YOU", x + 6.0, y - 17.0, 13.0, WHITE));
-    }
-
-    let words = online_words(m, sel);
-    d.info(if m.net.status.is_empty() { &words } else { &m.net.status });
-}
-
-/// The Online menu's row the page scrolls to and the help line is for: the name's or code's popup's row while one is up,
-/// Team up while its menu is (B807: the popup's ↑↓ move only the popup), else the chosen row.
-pub(super) fn online_back_row(m: &Menu) -> usize {
-    if m.net.team.ask.is_some() {
-        TEAM_ROW
-    } else if m.screen != Screen::Code {
-        m.sel.min(RELAY_ROW)
-    } else if m.net.naming {
-        NAME_ROW
-    } else {
-        FIND_ROW
-    }
-}
-
-/// The Online screen's help line for row `sel`.
-fn online_words(m: &Menu, sel: usize) -> String {
-    let cfg = m.net.cfg.clone().unwrap_or_default();
-    match sel {
-        0 => "Singles over the internet or this network: join the fullest open singles lobby with room, or open one and wait.".to_string(),
-        1 => "Doubles, 1-4 players: join the fullest open doubles lobby with room for your players, or open one.".into(),
-        2 => "Open a lobby for a knockout cup: friends join by code or the list, you draw it and play it out match by match.".into(),
-        TEAM_ROW => "Team up with friends in a doubles lobby: play Gauntlet or Challenge together against the computer.".into(),
-        DAILY_ROW => "One hard challenge a day, the same for every player: climb its tiers against the computer and post how far you got.".into(),
-        FIND_ROW => "Every open lobby, on this network first (no internet needed), then over the internet; or join one by its code.".into(),
-        NAME_ROW => format!("Your name on your lobby seats (now {}).", cfg.name),
-        _ if m.net.custom => "Advanced, for self-hosted relays: OK types your own iroh-relay's URL (kept in online.txt). Every player needs the same one.".into(),
-        _ if cfg!(target_arch = "wasm32") => "Relay: n0's public relays or your own (Custom...) for the internet; Off for this network only (no internet needed): codes go by copied link both ways.".into(),
-        _ => "The relay carries the match when players can't connect directly: n0's public relays, none, or your own (Custom...).".into(),
-    }
 }
 
 /// B519 (M120): whether friends can reach this lobby yet.
@@ -3061,10 +2852,7 @@ pub(super) fn sample(m: &mut Menu) {
     }
     // B323: the relay URL being typed
     if menu == "relay-url" {
-        (m.net.url, m.net.custom, m.net.entry) = (true, true, "https://relay.example.org".into());
-    }
-    if menu == "online-custom" {
-        (m.net.custom, m.sel) = (true, RELAY_ROW);
+        (m.net.url, m.net.entry) = (true, "https://relay.example.org".into());
     }
     // B201: ACE-42 on Kaoru's second costume, live; as 2P (Sunny Day) on the shared select, the host ready beside them
     let r = m.net.room.as_mut().unwrap();
@@ -3169,13 +2957,6 @@ pub(super) fn sample(m: &mut Menu) {
     // B236: the loading, empty and failed states
     match menu.as_str() {
         "lobbies-searching" | "lobbies-none" | "lobbies-failed" => m.net.list.clear(),
-        "online" | "online-custom" => m.net.room = None,
-        // B467: the Online card when the lobby list couldn't be read (the pkarr relay refusing this network)
-        "online-unread" => {
-            (m.net.room, m.net.finding) = (None, 1);
-            m.net.list.clear();
-            m.heard(Event::Failed("Couldn't read the lobby list: the code server (relay.pkarr.org) is refusing this network for now (too many requests, maybe from other devices on the same Wi-Fi): wait a minute and try again.".into()));
-        }
         "lobby-hosting" | "lobby-joining" | "lobby-failed" => (m.net.room, m.net.short, m.net.go, m.net.pick_next) = (None, String::new(), Some(Go::Code), true),
         _ => {}
     }
@@ -3212,6 +2993,8 @@ pub(super) fn sample(m: &mut Menu) {
             m.net.status = "Joining 1ea1b5db...".into();
             m.seats[0] = Some(super::Dev::Keys);
         }
+        // F55: Settings' name and relay URL keys, no lobby up (they'd be locked)
+        "name" | "relay-url" => m.net.room = None,
         _ => {}
     }
 }
@@ -3457,6 +3240,9 @@ pub(super) fn apply(fx: Fx, menu: &mut Menu, commands: &mut Commands, net: Optio
             menu.net.cfg.get_or_insert_with(|| Online::load(iso));
             menu.open_host(mode, &mut out);
         }
+        Fx::Cfg => {
+            menu.net.cfg.get_or_insert_with(|| Online::load(iso));
+        }
         Fx::Load => {
             menu.net.cfg.get_or_insert_with(|| Online::load(iso));
             // the Online screen's card lists the open lobbies: look for them at once
@@ -3505,21 +3291,27 @@ mod tests {
 
     #[test]
     fn back_on_the_select_goes_where_it_came_from() {
-        // B393: the select joining or opening the lobby opened: Back leaves the lobby for the Online menu
+        // B393: the select joining or opening the lobby opened: Back leaves the lobby (F55: for the tile that opened it)
         let dev = super::super::Dev::Keys;
         let (ok, back) = (Press { ok: true, ..default() }, Press { back: true, ..default() });
-        let mut m = Menu { screen: Screen::Online, sel: 2, seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        let mut m = Menu { seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
         let room = |fx: Vec<Effect>| fx.into_iter().find_map(|e| if let Effect::Online(Fx::Net(Cmd::Host(r))) = e { Some(r) } else { None }).unwrap();
-        let r = room(m.step(dev, ok));
+        let open = |m: &mut Menu| {
+            let mut fx = Vec::new();
+            m.club.came = Some(super::super::home::Row::Tournament);
+            m.club_online(super::super::home::Row::Tournament, &mut fx);
+            room(fx)
+        };
+        let r = open(&mut m);
         m.heard(Event::Room(r.clone()));
         assert_eq!(m.screen, Screen::Chars);
         let fx = m.step(dev, back);
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Leave))), "{fx:?}");
-        assert_eq!((m.screen, m.sel, m.net.room.is_some(), m.net.hosting), (Screen::Online, 2, false, false));
+        assert_eq!((m.screen, m.sel, m.net.room.is_some(), m.net.hosting), (Screen::Main, m.main_at(super::super::home::Row::Tournament), false, false));
         m.heard(Event::Room(r));
-        assert_eq!((m.screen, m.net.room.is_some()), (Screen::Online, false), "a late line-up from the lobby left");
-        // OK opens it again; seen once, the lobby is where the select goes back to
-        let r = room(m.step(dev, ok));
+        assert_eq!((m.screen, m.net.room.is_some()), (Screen::Main, false), "a late line-up from the lobby left");
+        // opened again; seen once, the lobby is where the select goes back to
+        let r = open(&mut m);
         m.heard(Event::Room(r));
         assert_eq!(m.screen, Screen::Chars);
         m.step(dev, ok);
@@ -3534,12 +3326,14 @@ mod tests {
 
     #[test]
     fn online_singles_quickplays_singles() {
-        // F25: Online → Singles looks for (or opens) a singles lobby, whatever the last local match was
+        // F25: online Match looks for (or opens) a singles lobby, whatever the last local match was (F55: the Clubhouse
+        // tile, its Tournament a doubles lobby)
         let dev = super::super::Dev::Keys;
-        for (sel, want) in [(0, false), (1, true)] {
-            let mut m = Menu { screen: Screen::Online, sel, doubles: !want, seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-            let fx = m.step(dev, Press { ok: true, ..default() });
-            let room = fx.iter().find_map(|e| if let Effect::Online(Fx::Net(Cmd::Quick(r))) = e { Some(r.clone()) } else { None });
+        for (row, want) in [(super::super::home::Row::Local, false), (super::super::home::Row::Tournament, true)] {
+            let mut m = Menu { doubles: !want, seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+            let mut fx = Vec::new();
+            m.club_online(row, &mut fx);
+            let room = fx.iter().find_map(|e| if let Effect::Online(Fx::Net(Cmd::Quick(r) | Cmd::Host(r))) = e { Some(r.clone()) } else { None });
             assert_eq!(room.map(|r| (r.doubles, r.seats.len())), Some((want, if want { 4 } else { 2 })), "{fx:?}");
             assert_eq!(m.doubles, want);
         }
@@ -3550,8 +3344,10 @@ mod tests {
         // concept: from the lobby ○ undoes 1P's pick, then takes 1P off its seat, then leaves (asked with others in)
         let dev = super::super::Dev::Keys;
         let (ok, back, up) = (Press { ok: true, ..default() }, Press { back: true, ..default() }, Press { up: true, ..default() });
-        let mut m = Menu { screen: Screen::Online, sel: 2, seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-        let Some(Effect::Online(Fx::Net(Cmd::Host(mut r)))) = m.step(dev, ok).into_iter().find(|e| matches!(e, Effect::Online(_))) else { panic!() };
+        let mut m = Menu { seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        let mut fx = Vec::new();
+        m.club_online(super::super::home::Row::Tournament, &mut fx);
+        let Some(Effect::Online(Fx::Net(Cmd::Host(mut r)))) = fx.into_iter().find(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Host(_))))) else { panic!() };
         m.heard(Event::Room(r.clone()));
         m.step(dev, ok);
         assert_eq!((m.screen, m.players[0].ready), (Screen::Lobby, true));
@@ -3568,27 +3364,23 @@ mod tests {
         m.step(dev, back);
         m.step(dev, up);
         assert!(m.step(dev, ok).contains(&Effect::Online(Fx::Net(Cmd::Leave))));
-        assert_eq!(m.screen, Screen::Online);
+        assert_eq!(m.screen, Screen::Main);
     }
 
     #[test]
     fn online_flow_host_and_code() {
         let mut m = Menu { net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-        // F53: the Clubhouse's Online list is its Name & Relay pill, with Online on its switch
+        // F53: Online on the Clubhouse's switch, its tiles open lobbies
         m.party_tap(2, &mut Vec::new());
-        m.sel = m.main_at(super::super::home::Row::Online);
+        m.sel = m.main_at(super::super::home::Row::Tournament);
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };
-        // B195 / B392: Online → Host → the lobby (no character yet, 1P alone) → its select → lobby. F25: Tournament is
-        // Online's Host, its lobby opened on Tournament
-        m.step(dev, ok);
-        assert_eq!((m.screen, m.sel), (Screen::Online, 0), "Singles first");
-        m.step(dev, Press { down: true, ..default() });
-        m.step(dev, Press { down: true, ..default() });
+        // B195 / B392: Host → the lobby (no character yet, 1P alone) → its select → lobby. F25: Tournament hosts, its
+        // lobby opened on Tournament
         let fx = m.step(dev, ok);
         assert_eq!((m.screen, m.net.go), (Screen::Chars, Some(Go::Host)), "M120: straight to the lobby's select");
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "{fx:?}");
-        let Some(Effect::Online(Fx::Net(Cmd::Host(r)))) = fx.into_iter().find(|e| matches!(e, Effect::Online(_))) else { panic!() };
+        let Some(Effect::Online(Fx::Net(Cmd::Host(r)))) = fx.into_iter().find(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Host(_))))) else { panic!() };
         assert_eq!((r.doubles, r.open(), r.picking.contains("host")), (true, 3, true));
         // the host's □ cycled it back round to Singles (B792)
         let r = Room { doubles: false, seats: r.seats[..2].to_vec(), ..r };
@@ -3624,7 +3416,7 @@ mod tests {
         assert!(three.step(dev, page).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "three seated: on to Tournament");
         three.net.room.as_mut().unwrap().tour = true;
         // F42: Tournament's next is the Team up menu, on its Singles row: ✕ goes back to Singles
-        assert!(three.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(Fx::Net(_)))) && three.net.team.ask.is_some(), "Tournament: the Team up menu");
+        assert!(three.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(Fx::Net(_)))) && three.net.team.ask, "Tournament: the Team up menu");
         assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(false)))), "Tournament: back to Singles");
         // B305: the court and umpire start on Random as offline; the host throws the dice once and every peer gets the
         // same resolved pair, in the lobby and again at Start
@@ -3710,11 +3502,11 @@ mod tests {
 
     #[test]
     fn join_by_typing_a_short_code() {
-        let mut m = Menu { screen: Screen::Online, sel: FIND_ROW, seats: [Some(super::super::Dev::Keys), None, None, None], ..default() };
+        let mut m = Menu { seats: [Some(super::super::Dev::Keys), None, None, None], ..default() };
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };
         // F25: Join by Code is on Find a lobby's list (its row after Refresh, or □)
-        m.step(dev, ok);
+        m.club_online(super::super::home::Row::FindLobby, &mut Vec::new());
         assert_eq!(m.screen, Screen::Lobbies);
         m.step(dev, Press { page: true, ..default() });
         assert_eq!(m.screen, Screen::Code);
@@ -3746,7 +3538,8 @@ mod tests {
         m.step(dev, Press { page: true, ..default() });
         assert_eq!((m.screen, m.net.entry.as_str()), (Screen::Code, "A"));
         m.step(dev, Press { back: true, ..default() });
-        assert_eq!((m.screen, m.sel), (Screen::Online, FIND_ROW));
+        // F55: no Online menu: home
+        assert_eq!((m.screen, m.sel), (Screen::Main, m.main_at(super::super::home::Row::Local)));
         // the popup's Paste key reads the clipboard
         let mut m = Menu { screen: Screen::Code, sel: osk::SPACE, ..default() };
         assert!(m.step(dev, ok).contains(&Effect::Online(Fx::Paste)));
@@ -3938,15 +3731,15 @@ mod tests {
         assert_eq!(net(&m.step(dev, Press { back: true, ..default() })), None);
         m.step(dev, Press { up: true, ..default() });
         assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Leave));
-        assert_eq!((m.screen, m.net.room.is_none()), (Screen::Online, true));
+        assert_eq!((m.screen, m.net.room.is_none()), (Screen::Main, true));
         // taken out: only Leave is left
         let mut m = Menu { screen: Screen::Lobby, ..default() };
         sample(&mut m);
         m.net.hosting = false;
         m.heard(Event::Failed("the host took you out of the lobby".into()));
         assert_eq!(m.items(), vec![Item::Button("Leave")]);
-        // Name: typed, saved to online.txt's name
-        let mut m = Menu { screen: Screen::Online, sel: NAME_ROW, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        // Name (F55: Settings › Online & Mods' first row): typed, saved to online.txt's name
+        let mut m = Menu { screen: Screen::ModSettings, sel: 0, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
         m.step(dev, ok);
         assert_eq!((m.screen, m.net.naming, m.net.entry.as_str()), (Screen::Code, true, "PLAYER"));
         m.net.entry.clear();
@@ -3958,7 +3751,7 @@ mod tests {
         m.step(dev, ok);
         assert_eq!(m.net.entry, "Sunny DayA ");
         let back = m.step(dev, Press { back: true, ..default() });
-        assert_eq!((m.screen, m.sel, m.net.naming, m.net.cfg.as_ref().unwrap().name.as_str(), back), (Screen::Online, NAME_ROW, false, "Player", vec![Effect::Sound(1)]));
+        assert_eq!((m.screen, m.sel, m.net.naming, m.net.cfg.as_ref().unwrap().name.as_str(), back), (Screen::ModSettings, 0, false, "Player", vec![Effect::Sound(1)]));
         m.step(dev, ok);
         m.net.entry = "Sunny Day".into();
         // a blank name isn't saved; Save keeps one that isn't
@@ -3968,29 +3761,21 @@ mod tests {
         m.net.entry = keep;
         let fx = m.step(dev, ok);
         assert!(fx.contains(&Effect::Online(Fx::SaveCfg)), "{fx:?}");
-        assert_eq!((m.screen, m.sel, m.net.cfg.unwrap().name.as_str()), (Screen::Online, NAME_ROW, "Sunny Day"));
+        assert_eq!((m.screen, m.sel, m.net.cfg.unwrap().name.as_str()), (Screen::ModSettings, 0, "Sunny Day"));
     }
 
-    /// B323: Relay cycles n0, Off, then Custom... (no URL yet); OK there types one, Save keeps a URL that parses (the
-    /// network restarts on it: Host and Join start from this `cfg`) and Own then sits before Custom... in the cycle;
-    /// Back from typing goes on to n0.
+    /// B323: the relay URL's keys (F55: Settings › Online & Mods › Relay › Own relay...): a bad URL isn't saved, a
+    /// pasted one is trimmed and lands on Save, Save keeps it (the network restarts on it: Host and Join start from
+    /// this `cfg`) and its row shows its host; the name's entry is untouched by it.
     #[test]
     fn relay_custom_url() {
         let (dev, ok) = (super::super::Dev::Keys, Press { ok: true, ..default() });
-        let mut m = Menu { screen: Screen::Online, sel: RELAY_ROW, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        let mut m = Menu { screen: Screen::ModSettings, sel: 1, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
         let relay = |m: &Menu| m.net.cfg.as_ref().unwrap().relay.clone();
-        assert!(m.step(dev, ok).contains(&Effect::Online(Fx::Off)));
-        assert_eq!(relay(&m), Relay::Off);
-        let fx = m.step(dev, ok);
-        assert!(m.net.custom && relay(&m) == Relay::Off && !fx.contains(&Effect::Online(Fx::Off)), "Custom... changes nothing yet");
-        // moving off the row: the relay it's on again
-        m.step(dev, Press { up: true, ..default() });
-        assert!(!m.net.custom);
-        m.sel = RELAY_ROW;
         m.step(dev, ok);
+        m.step(dev, Press { up: true, ..default() });
         m.step(dev, ok);
         assert_eq!((m.screen, m.net.url, m.net.entry.as_str(), m.keys().len()), (Screen::Code, true, "https://", URL_KEYS.len()));
-        // a bad one isn't saved
         m.net.entry = "relay.example.org".into();
         m.sel = URL_KEYS.len() + 2;
         assert!(!m.step(dev, ok).contains(&Effect::Online(Fx::SaveCfg)) && m.screen == Screen::Code && !m.net.status.is_empty());
@@ -4000,23 +3785,10 @@ mod tests {
         let fx = m.step(dev, ok);
         assert!(fx.contains(&Effect::Online(Fx::SaveCfg)) && fx.contains(&Effect::Online(Fx::Off)), "{fx:?}");
         let url = "https://relay.example.org:8443/";
-        assert_eq!((m.screen, m.sel, m.net.url, m.net.custom, relay(&m)), (Screen::Online, RELAY_ROW, false, false, Relay::Own(url.into())));
+        assert_eq!((m.screen, m.sel, m.net.url, relay(&m)), (Screen::ModSettings, 1, false, Relay::Own(url.into())));
         let cfg = m.net.cfg.clone().unwrap();
-        assert_eq!((Online::parse(&cfg.text()), relay_name(&cfg).as_str()), (cfg.clone(), "relay.example.org:"));
-        // own, Custom...: typing again starts from the saved URL; Back goes on to n0, then Off, own again
-        m.step(dev, ok);
-        assert!(m.net.custom);
-        m.step(dev, ok);
-        assert_eq!(m.net.entry, url);
-        let fx = m.step(dev, Press { back: true, ..default() });
-        assert!(fx.contains(&Effect::Online(Fx::SaveCfg)) && fx.contains(&Effect::Online(Fx::Off)), "{fx:?}");
-        assert_eq!((m.screen, m.sel, m.net.custom, relay(&m), m.net.cfg.as_ref().unwrap().relay_url.as_str()), (Screen::Online, RELAY_ROW, false, Relay::N0, url));
-        for want in [Relay::Off, Relay::Own(url.into())] {
-            m.step(dev, ok);
-            assert_eq!(relay(&m), want);
-        }
-        // the name's entry is untouched by it
-        let mut m = Menu { screen: Screen::Online, sel: NAME_ROW, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        assert_eq!((Online::parse(&cfg.text()), settings::relay_name(&cfg).as_str()), (cfg.clone(), "relay.example.org:"));
+        m.sel = 0;
         m.step(dev, ok);
         assert_eq!((m.net.url, m.net.naming), (false, true));
     }
@@ -4671,7 +4443,7 @@ mod tests {
         m.net.room.as_mut().unwrap().tour = true;
         m.sel = m.items().iter().position(|it| *it == Item::Mode).unwrap();
         // F42: by way of the Team up menu, on its Singles row
-        assert_eq!((net(&m.step(dev, ok)), m.net.team.ask), (None, Some(true)));
+        assert_eq!((net(&m.step(dev, ok)), m.net.team.ask), (None, true));
         assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(false)));
     }
 
@@ -4704,24 +4476,12 @@ mod tests {
         assert!(p.random && m.players[3].random);
     }
 
-    /// B214: ←→↑↓ walk the Online screen's grid and the host's lobby grid (seats, then the buttons three to a row).
+    /// B214: ←→↑↓ walk the host's lobby grid (seats, then the buttons three to a row; F55: the Online menu's column
+    /// went with it).
     #[test]
     fn cursor_walks_the_grids() {
         let dev = super::super::Dev::Keys;
         let [l, r, u, d] = [0, 1, 2, 3].map(|i| Press { left: i == 0, right: i == 1, up: i == 2, down: i == 3, ..default() });
-        let walk = |m: &mut Menu, steps: &[(Press, usize)]| {
-            for (n, (k, to)) in steps.iter().enumerate() {
-                m.step(dev, *k);
-                assert_eq!(m.sel, *to, "step {n} on {:?}", m.screen);
-            }
-        };
-        // Quickplay, Host, Team up, Daily challenge, Find, then Name and Relay: one column
-        let mut m = Menu { screen: Screen::Online, sel: 0, net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-        walk(&mut m, &[(l, 0), (d, 1), (r, 1), (d, 2), (d, 3), (d, 4), (d, 5), (d, 6), (d, 7), (d, 7), (u, 6), (u, 5), (u, 4), (u, 3), (u, 2), (u, 1), (u, 0), (u, 0)]);
-        let relay = m.net.cfg.clone();
-        m.sel = RELAY_ROW;
-        m.step(dev, r);
-        assert_eq!((m.sel, &m.net.cfg), (RELAY_ROW, &relay), "←→ don't change Relay");
         // B449, the host's lobby: the plates left to right; ↓ the strip
         // along, ↓ the bottom row; ↑ the bar
         let walk = |m: &mut Menu, steps: &[(Press, Item)]| {
@@ -4773,8 +4533,9 @@ mod tests {
         // B236: Find spins until both lists are in (or it fails); a join spins until seated or refused
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };
-        let mut m = Menu { screen: Screen::Online, sel: FIND_ROW, seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-        m.step(dev, ok);
+        let mut m = Menu { seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        let _ = ok;
+        m.club_online(super::super::home::Row::FindLobby, &mut Vec::new());
         // B267: one list per lookup (LAN, DHT board, slots), each as it answers
         assert_eq!(m.net.finding, crate::net::FINDS);
         for left in (0..crate::net::FINDS).rev() {
@@ -4839,8 +4600,9 @@ mod tests {
     fn find_first_then_pick_in_the_lobby() {
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };
-        let mut m = Menu { screen: Screen::Online, sel: FIND_ROW, seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-        let fx = m.step(dev, ok);
+        let mut m = Menu { seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        let mut fx = Vec::new();
+        m.club_online(super::super::home::Row::FindLobby, &mut fx);
         assert_eq!(m.screen, Screen::Lobbies);
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Find))), "{fx:?}");
         // a singles and a doubles lobby side by side
@@ -4915,8 +4677,7 @@ mod tests {
         assert_eq!((m.screen, m.net.fail), (Screen::Lobby, Some("Couldn't join the lobby")));
         // Quickplay: one stale lobby unreachable, then this machine hosts
         m.back_to_online(&mut Vec::new());
-        m.sel = 0;
-        m.step(dev, ok);
+        m.club_online(super::super::home::Row::Local, &mut Vec::new());
         assert_eq!((m.net.go, m.screen), (Some(Go::Quick), Screen::Chars));
         assert_eq!(super::super::roster::open_line(&m), "Finding a lobby...");
         m.heard(Event::Failed("Couldn't find the host's address".into()));
@@ -4927,7 +4688,7 @@ mod tests {
     }
 
     /// B496: Find's list comes from discovery (late, stale or different per player): Join by Code is a row under
-    /// Refresh and □ from anywhere on the list, and its Back lands on Online's Join by Code.
+    /// Refresh and □ from anywhere on the list, and its Back goes home (F55: no Online menu).
     #[test]
     fn find_offers_join_by_code() {
         let dev = super::super::Dev::Keys;
@@ -4938,12 +4699,12 @@ mod tests {
             m.step(dev, p);
             assert_eq!((m.screen, m.net.naming, m.net.url, m.net.go, m.net.entry.as_str()), (Screen::Code, false, false, None, ""));
             m.step(dev, Press { back: true, ..default() });
-            assert_eq!((m.screen, m.sel), (Screen::Online, FIND_ROW));
+            assert_eq!((m.screen, m.sel), (Screen::Main, m.main_at(super::super::home::Row::Local)));
         }
         // Back is the last row, after Join by Code
         let mut m = Menu { screen: Screen::Lobbies, sel: 3, net: View { cfg: Some(Online::default()), list: vec![l], go: Some(Go::Find), ..default() }, ..default() };
         m.step(dev, Press { ok: true, ..default() });
-        assert_eq!(m.screen, Screen::Online);
+        assert_eq!(m.screen, Screen::Main);
     }
 
     /// B159: Enter on the keyboard finishes the entry, it doesn't type the hovered key.
@@ -4963,7 +4724,7 @@ mod tests {
         }
         let mut m = app.world_mut().remove_resource::<Menu>().unwrap();
         m.step(super::super::Dev::Keys, Press { ok: true, ..default() });
-        assert_eq!((m.screen, m.net.cfg.unwrap().name.as_str()), (Screen::Online, "SUNNY"), "saved without the hovered A");
+        assert_eq!((m.screen, m.net.cfg.unwrap().name.as_str()), (Screen::ModSettings, "SUNNY"), "saved without the hovered A");
     }
 
     /// B207: Start on a pad finishes the entry from any hovered key, as Enter.
@@ -4983,7 +4744,7 @@ mod tests {
         assert_eq!(m.sel, osk::DONE, "on Save");
         // the same Start is the pad's OK
         m.step(super::super::Dev::Keys, Press { ok: true, ..default() });
-        assert_eq!((m.screen, m.net.cfg.unwrap().name.as_str()), (Screen::Online, "SUNNY"), "saved without the hovered F");
+        assert_eq!((m.screen, m.net.cfg.unwrap().name.as_str()), (Screen::ModSettings, "SUNNY"), "saved without the hovered F");
     }
 
     /// B526: a browser's LAN host has Paste (a guest's link back) where Public is; a guest waiting on the host, Copy Link.

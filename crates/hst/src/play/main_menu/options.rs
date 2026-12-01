@@ -83,6 +83,10 @@ pub(super) enum Opt {
     UpdateCheck,
     /// B411: Graphics' last row, ✕ opens the Advanced sub-page (`Screen::Advanced`).
     Advanced,
+    /// F55: this player's online name, `online.txt`'s, not `Settings`' (`online::settings`); ✕ types it.
+    Name,
+    /// F55: the relay online play falls back on (`online.txt`'s): n0's, none, or the player's own (✕ lists them).
+    Relay,
 }
 use Opt::*;
 
@@ -119,7 +123,8 @@ const GRAPHICS: &[Opt] = &[Preset, Scale, Shadows, Msaa, Fps, Vsync, Original, S
 /// B411: Graphics → Advanced, the speed-up switches for a slow device.
 const ADVANCED: &[Opt] = &[Mesh, FewerShadows, Cull, CourtLife];
 const SOUND: &[Opt] = &[Volume(0), Volume(1), Volume(2), Volume(3), Volume(4), MenuMusic, MatchMusic, EmoteVoices, VoiceLanguage];
-const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Downloads, AtOnce, OnlineMods, KeepDownloads, Chat, NetDelay] } else { &[Downloads, AtOnce, OnlineMods, KeepDownloads, Chat, NetDelay, UpdateCheck] };
+/// F55: Name and Relay first (concept K10: they left the old Online menu for here).
+const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, Chat, NetDelay] } else { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, Chat, NetDelay, UpdateCheck] };
 /// M167: Gameplay's rows: how a match plays (offline Rules, match rumble go before Vibration), then the on-screen
 /// pad's Vibration (B118, was the Mobile tab's), last since only a touch screen shows it (`gameplay`).
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
@@ -195,6 +200,8 @@ fn label(o: Opt) -> &'static str {
         KeepDownloads => "Keep Online Downloads",
         Chat => "Chat",
         NetDelay => "Netplay Delay",
+        Name => "Name",
+        Relay => "Relay",
         Renderer => "Renderer",
         Rendering => "Rendering",
         Vibration => "Vibration",
@@ -264,6 +271,12 @@ fn about(o: Opt) -> &'static str {
         UpdateCheck => "Look for a newer version while the game runs. Ask: the main menu asks Update? the first time it finds one. Always: it installs by itself where it can (a phone's installer still asks you to confirm). Never: no looking.",
         FewerShadows => "At Low shadows, only the players, the umpire and what shades the court cast: fewer draws. Off: Low casts as many as High.",
         Advanced => "Switches that trade a little detail for speed on a slow device: the characters' mesh detail, fewer shadows, skipping what's off-screen.",
+        Name => "Your name on your seats in an online lobby; a lobby you host is listed under it.",
+        Relay => if cfg!(target_arch = "wasm32") {
+            "The relay carries an online match when players can't connect directly: n0's public relays or your own for the internet; Off for this network only (no internet needed): codes go by copied link both ways. Every player in a lobby needs the same one."
+        } else {
+            "The relay carries an online match when players can't connect directly: n0's public relays, none (this network only), or your own iroh-relay (type its URL, kept in online.txt). Every player in a lobby needs the same one."
+        },
     }
 }
 
@@ -430,7 +443,8 @@ fn choices(o: Opt) -> Vec<String> {
         Rules => crate::rules_choice::available().into_iter().map(|r| crate::rules_choice::name(r).to_string()).collect(),
         MatchSpeed => crate::match_speed::available().into_iter().map(|hz| crate::match_speed::name(hz).to_string()).collect(),
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
-        Advanced | AddVoices => Vec::new(),
+        Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
+        Advanced | AddVoices | Name => Vec::new(),
         _ => words(&["Off", "On"]),
     }
 }
@@ -457,6 +471,7 @@ fn hint(o: Opt, c: &str) -> &'static str {
         (Preset, "Custom") => "your own mix",
         (NetDelay, "1 tick") => "quickest controls, most warping",
         (NetDelay, "4 ticks") => "fewest warps, latest controls",
+        (Relay, c) => super::online::relay_hint(c),
         // P137: a phone's frame limits above 60
         (Fps, c) if crate::graphics::battery_note(FPS.into_iter().find(|&f| fps_name(f) == c).unwrap_or(60)).is_some() => "smoother, ~2x battery, warmer",
         _ => "",
@@ -593,7 +608,8 @@ impl Settings {
             FewerShadows => g.fewer_shadows = !g.fewer_shadows,
             Mesh => g.mesh = cycle(&MESHES, g.mesh, d),
             // M180: changes only through its confirm popup (`Menu::switch_step`): the game restarts on the disc
-            Advanced | AddVoices | BaseDisc => {}
+            // F55: Name and Relay are `online.txt`'s (`Menu::online_row_step`)
+            Advanced | AddVoices | BaseDisc | Name | Relay => {}
         }
     }
 
@@ -674,6 +690,8 @@ impl Settings {
             UpdateCheck => ASK_VALUES.iter().find(|(a, _)| *a == self.updates()).unwrap().1.into(),
             FewerShadows => on_off(g.fewer_shadows),
             Advanced => ">".into(),
+            // F55: `online.txt`'s, shown by `Menu::row_value`
+            Name | Relay => String::new(),
             AddVoices => add_voices_value(),
         }
     }
@@ -690,6 +708,12 @@ impl Menu {
         // B411: Advanced is never picked (it opens its page); M165: nor Add Voices (it opens the file picker)
         if matches!(o, Some(Advanced | AddVoices | BaseDisc)) {
             self.editing = None;
+        }
+        // F55: Name and Relay are `online.txt`'s, not `Settings`' (`online::settings`)
+        if let Some(o @ (Name | Relay)) = o
+            && self.online_row_step(o, k, out)
+        {
+            return;
         }
         if let Some(j) = self.listing {
             self.step_list(o, j, k, out);
@@ -907,6 +931,10 @@ impl Menu {
         self.screen = page;
         self.sel = 0;
         self.rows_top = 0;
+        // F55: Online & Mods' Name and Relay rows show `online.txt`
+        if page == Screen::ModSettings {
+            out.push(Effect::Online(super::online::Fx::Cfg));
+        }
         // B291: Controls opens on the column of the device last used (a phone has no keyboard)
         self.keys_tab = !super::legend::mobile() && super::legend::last_style() == super::legend::Style::Keys;
         out.push(Effect::Sound(0));
@@ -1238,7 +1266,7 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         if m.editing.is_none() {
             d.hit(r, pointer::Act::Row(i, pointer::OK));
         }
-        let mut value = m.settings.value(o);
+        let mut value = m.row_value(o);
         // M157: Auto beside the preset it's on for this device ("Auto (Phone)"; just Auto once tuned off every preset)
         if o == Preset && value == AUTO && m.settings.graphics.preset() != "Custom" {
             value = format!("{AUTO} ({})", m.settings.graphics.preset());
@@ -1260,7 +1288,7 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             value = format!("{value} ({running})");
         }
         let editing = on && m.editing.is_some() && !locked(o);
-        if matches!(o, Advanced | Rendering | AddVoices) || o == BaseDisc && !listed(o) {
+        if matches!(o, Advanced | Rendering | AddVoices | Name) || o == BaseDisc && !listed(o) {
             // (a way in, not a value: no arrows; B707: Rendering's ✕ asks, ◀ ▶ do nothing)
             look::steps(d, vb, false, &value, size, false, [false; 2]);
         } else if listed(o) {
@@ -1320,14 +1348,16 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             _ => None,
         };
         let note = failed.as_deref().unwrap_or(note);
-        let now = m.settings.value(o);
+        // F55: why Name and Relay won't change here (Settings opened over a lobby or a select)
+        let note = m.online_row_note(o).unwrap_or(note);
+        let now = m.row_choice(o);
         side_panel(d, side, strip(list, opts.len()), label(o), about(o), "Choices", &choices(o), Some(&now), note);
     }
     // B326: only the picked row takes < >: its value pill filled (an arrow's gone at a slider's end), its value's
     // halves step it, the rest of the row keeps it, a tap off puts it back (as ○)
     if let (Some((o, r)), Some(j)) = (open, m.listing) {
         let bottom = (list[1] + list[3]).max(side[1] + side[3]);
-        drop_list(d, o, r, j, &m.settings.value(o), [list[1], bottom]);
+        drop_list(d, o, r, j, &m.row_choice(o), [list[1], bottom]);
     } else if let Some((i, o, r @ [_, y, _, h], vb, value, size)) = edit {
         d.popup(Some(pointer::press(|k| k.back = true)));
         let [vx, vy, vw, vh] = vb;
@@ -1979,8 +2009,9 @@ mod tests {
                 assert_eq!((m.screen, m.sel), (s, i));
                 continue;
             }
-            // (B707: Rendering asks first: `rendering_asks_first`; M165: Add Voices opens the picker: `add_voices_row`)
-            if matches!(o, Rendering | AddVoices) {
+            // (B707: Rendering asks first: `rendering_asks_first`; M165: Add Voices opens the picker: `add_voices_row`;
+            // F55: Name and Relay are online.txt's: `online::settings`' tests)
+            if matches!(o, Rendering | AddVoices | Name | Relay) {
                 continue;
             }
             // (added3: Voice Language with only the disc's voices has nothing to change to: `voice_language_row`)
@@ -2237,11 +2268,12 @@ mod tests {
     }
 
     /// B316: every row's choices are its own values — stepping one round through any row (the web build's Renderer
-    /// too, which no native page shows) lands on each of its choices once and on nothing else.
+    /// too, which no native page shows) lands on each of its choices once and on nothing else. F55: Name and Relay are
+    /// online.txt's, not settings (`online::settings`).
     #[test]
     fn choices_are_each_rows_own_values() {
         let all = [DISPLAY, &[Display, Renderer], GRAPHICS, ADVANCED, SOUND, MODS, GAMEPLAY].concat();
-        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices)) {
+        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | Name | Relay)) {
             let mut s = Settings::default();
             let want = choices(o);
             let seen: Vec<_> = (0..want.len()).map(|_| (s.value(o), s.step(o, 1)).0).collect();

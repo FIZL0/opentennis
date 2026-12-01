@@ -71,7 +71,7 @@ pub(super) fn pill_w(r: Row) -> f32 {
 
 /// Whether row `r` is one of the pills (not a tile, not the switch).
 pub(super) fn is_pill(r: Row) -> bool {
-    matches!(r, Row::Mods | Row::Settings | Row::Extras | Row::Quit | Row::FindLobby | Row::JoinCode | Row::Online)
+    matches!(r, Row::Mods | Row::Settings | Row::Extras | Row::Quit | Row::FindLobby | Row::JoinCode)
 }
 
 /// Lays `pills` (row, width) along a line from `x` to `right` at `y`: from the right edge, squeezed alike when they
@@ -126,7 +126,7 @@ pub(super) fn lay(view: [f32; 4], rows: &[Row]) -> Lay {
     let online: Vec<(usize, f32)> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| matches!(r, Row::FindLobby | Row::JoinCode | Row::Online))
+        .filter(|(_, r)| matches!(r, Row::FindLobby | Row::JoinCode))
         .map(|(i, &r)| (i, pill_w(r)))
         .collect();
     let under = if online.is_empty() { 0.0 } else { PILL_H + GAP };

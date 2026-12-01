@@ -108,7 +108,7 @@ fn the_layout_fits_every_view() {
     };
     let five = [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily];
     let tail = [Row::Switch, Row::Mods, Row::Settings, Row::Extras, Row::Quit];
-    let online = [Row::FindLobby, Row::JoinCode, Row::Online];
+    let online = [Row::FindLobby, Row::JoinCode];
     let sets: Vec<Vec<Row>> = vec![
         [&five[..], &tail[..]].concat(),
         [&[Row::Continue, Row::Rematch][..], &five[..], &[Row::Update][..], &online[..], &tail[..]].concat(),

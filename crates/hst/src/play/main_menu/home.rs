@@ -522,11 +522,12 @@ impl Menu {
         true
     }
 
-    /// Main → Online, as `dev`.
+    /// The list menu's Online, as `dev` (F55: no Online menu any more): the open lobbies (Join by code on their list),
+    /// back on Online.
     pub(super) fn go_online(&mut self, dev: Dev, out: &mut Vec<Effect>) {
-        self.club.came = None;
         self.online_prep(dev, out);
-        self.go(Screen::Online, out);
+        self.club.came = Some(Row::Online);
+        self.club_online(Row::FindLobby, out);
     }
 
     /// Online's players set (`go_online`), the network loaded, the screen left as it is (F53: the Clubhouse's online

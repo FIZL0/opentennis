@@ -126,9 +126,12 @@ impl Menu {
             }
             let doubles = !c.head.setup.singles;
             self.saved.open = false;
-            self.go_online(dev, out);
+            // F55: no Online menu to pick Host on: its lobby hosted at once
+            self.online_prep(dev, out);
+            self.club.came = None;
             self.net.host_save = true;
-            (self.doubles, self.sel) = (doubles, 1);
+            (self.net.go, self.net.fit, self.doubles) = (Some(super::online::Go::Host), 0, doubles);
+            self.online_enter(out);
             return;
         }
         match Saves::user().read(&c.path) {
@@ -808,16 +811,12 @@ pub(super) mod tests {
         m.continue_chosen(Dev::Keys, &mut fx);
         m.sel = 2;
         m.continue_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut fx);
-        assert_eq!((m.screen, m.sel, m.saved.open), (Screen::Online, 1, false));
+        // F55: hosted at once, the save's picks
+        assert_eq!((m.screen, m.saved.open, m.doubles), (Screen::Lobby, false, false));
         let offer = crate::play::netplay::saved_offer().expect("offered");
         *crate::play::netplay::SAVED.lock().unwrap() = None;
         assert_eq!((offer.score.as_str(), offer.on, offer.saved.ids.get("g1").map(String::as_str)), ("4-2", true, Some("id-g")));
-        // Host: straight to the lobby, the save's picks
         assert!(m.net.host_save);
-        m.net.go = Some(super::super::online::Go::Host);
-        fx.clear();
-        m.online_open(&mut fx);
-        assert_eq!(m.screen, Screen::Lobby);
         assert!(fx.iter().any(|e| matches!(e, Effect::Online(super::super::online::Fx::Net(crate::net::Cmd::Host(_))))));
         let _ = std::fs::remove_dir_all(&dir);
         // one save: straight in (here unreadable, so it stays)

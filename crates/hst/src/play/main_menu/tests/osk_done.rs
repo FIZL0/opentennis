@@ -26,14 +26,14 @@ fn naming() -> Menu {
 fn start_and_done_key_accept() {
     let mut m = naming();
     let did = m.step(Dev::Keys, start());
-    assert_eq!(m.screen, Screen::Online, "Start closes the keyboard");
+    assert_eq!(m.screen, Screen::ModSettings, "Start closes the keyboard");
     assert_eq!(m.net.cfg.as_ref().unwrap().name, "ANN", "Start keeps the text as typed");
     assert!(did.contains(&Effect::Sound(2)));
 
     let mut m = naming();
     m.sel = osk::DONE;
     m.step(Dev::Keys, pointer::OK);
-    assert_eq!(m.screen, Screen::Online, "the Done key closes the keyboard");
+    assert_eq!(m.screen, Screen::ModSettings, "the Done key closes the keyboard");
     assert_eq!(m.net.cfg.as_ref().unwrap().name, "ANN");
 
     // a blank name: Start does nothing but the refusal sound, the keyboard stays
@@ -94,6 +94,6 @@ fn click_on_done() {
     m.point(Dev::Keys, pointer::Act::Row(osk::DONE, pointer::OK), false);
     assert_eq!((m.screen, m.sel), (Screen::Code, osk::DONE), "hover");
     m.point(Dev::Keys, pointer::Act::Row(osk::DONE, pointer::OK), true);
-    assert_eq!(m.screen, Screen::Online, "click");
+    assert_eq!(m.screen, Screen::ModSettings, "click");
     assert_eq!(m.net.cfg.as_ref().unwrap().name, "ANN");
 }
