@@ -6,10 +6,16 @@ pub(super) fn name(r: Row) -> &'static str {
     match r {
         Row::Continue => "Continue",
         Row::Rematch => "Rematch",
-        Row::Local => "Play",
+        Row::Local => "Match",
+        Row::Tournament => "Tournament",
+        Row::Daily => "Daily",
+        Row::FindLobby => "Find a lobby",
+        Row::JoinCode => "Join by code",
+        Row::Switch => "Who's playing",
         Row::Gauntlet => "Gauntlet",
         Row::Challenge => "Challenge",
-        Row::Online => "Online",
+        // F53: with Online on the switch, the old Online menu's Name and Relay, till Settings has them
+        Row::Online => "Name & Relay",
         Row::Mods => "Mods",
         Row::Settings => "Settings",
         Row::Extras => "Extras",
@@ -28,13 +34,34 @@ pub(in crate::play::main_menu) fn continue_tagline(n: usize) -> String {
     }
 }
 
-/// A tile's line under its name: the saved match, the rematch, the update counts where the row has them.
+/// A tile's line under its name: the saved match, the rematch, the update counts where the row has them; F53: a mode
+/// tile's, what it does with who's playing (`Party`).
 pub(super) fn tagline(m: &Menu, text: &Text, r: Row) -> String {
+    use Party::*;
+    let party = m.club.party;
     match r {
+        Row::Local => match party {
+            Solo => "Singles or doubles against the computer",
+            Friends => "Singles or doubles with 2 to 4 pads",
+            Online => "Quick match, or host a lobby",
+        }
+        .into(),
+        Row::Tournament => match party {
+            Solo => "A cup with computer entrants",
+            Friends => "A cup with friends, pass the pad",
+            Online => "A cup in a lobby over the internet",
+        }
+        .into(),
+        Row::Challenge if party == Online => "Team up in a lobby against the computer's classes".into(),
+        Row::Gauntlet if party == Online => "Team up in a lobby on the doubles ladder".into(),
+        Row::Daily => match party {
+            Online => "Today's tiers as a team in a lobby",
+            _ => "Today's tiers, your run on the day's board",
+        }
+        .into(),
         // B805: generic, it never names the saved match
         Row::Continue => continue_tagline(m.continue_len()),
         Row::Rematch => m.rematch_lines(text).0,
-        Row::Local => "Singles, doubles or a cup with friends".into(),
         Row::Gauntlet => "One loss ends the run. How high can you climb?".into(),
         Row::Challenge => "Beat the classes, unlock players and courts".into(),
         Row::Online => "Find a match over the internet".into(),
@@ -52,7 +79,7 @@ pub(super) fn tagline(m: &Menu, text: &Text, r: Row) -> String {
             (n, _) => format!("{n} mods have updates"),
         },
         Row::Update => "A new version is out".into(),
-        Row::Quit => String::new(),
+        Row::Quit | Row::Switch | Row::FindLobby | Row::JoinCode => String::new(),
     }
 }
 
@@ -62,6 +89,8 @@ pub(super) fn hue(r: Row) -> [f32; 3] {
         Row::Local => [125.0, 70.0, 45.0],
         Row::Gauntlet => [110.0, 45.0, 60.0],
         Row::Challenge => [60.0, 100.0, 50.0],
+        Row::Tournament => [112.0, 88.0, 30.0],
+        Row::Daily => [40.0, 96.0, 104.0],
         Row::Online => [50.0, 80.0, 120.0],
         Row::Mods => [100.0, 60.0, 115.0],
         Row::Settings => [80.0, 80.0, 90.0],
@@ -79,7 +108,7 @@ pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::
     let sel = m.sel.min(rows.len().checked_sub(1)?);
     let shown = shown(&rows);
     let k = shown.iter().position(|&(i, _)| i == sel)?;
-    let lay = lay(m.grid.view, shown.len());
+    let lay = lay(m.grid.view, &rows);
     let [x0, y0, w0, h0] = *lay.tiles.get(k)?;
     // grown as the chosen one is (`tiles`), and B809: breathing about its centre as drawn this frame
     let grow = 8.0;
@@ -95,21 +124,36 @@ pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::
     })
 }
 
-/// The faces the main screen draws (`home::faces` loads them): only the player card's (F25: no mascots).
-pub(in crate::play::main_menu) fn faces(m: &Menu) -> Vec<Who> {
-    if !on() {
-        return Vec::new();
-    }
-    vec![m.card_who().0]
+/// The faces the main screen draws (`home::faces` loads them): none (F53: no player card on home; F25: no mascots).
+pub(in crate::play::main_menu) fn faces(_: &Menu) -> Vec<Who> {
+    Vec::new()
 }
 
-/// The tiles shown (Quit has its own pill): each with its place in `main_rows`.
+/// The tiles shown (not the switch or the pills): each with its place in `main_rows`.
 pub(super) fn shown(rows: &[Row]) -> Vec<(usize, Row)> {
     rows.iter()
         .copied()
         .enumerate()
-        .filter(|(_, r)| *r != Row::Quit)
+        .filter(|&(_, r)| r != Row::Switch && !is_pill(r))
         .collect()
+}
+
+/// F53: the pills: Mods, Settings, Extras and Quit top right, online's under the tiles; the chosen one in gold.
+pub(super) fn pills(d: &mut Draw, rows: &[Row], sel: usize, lay: &Lay) {
+    for &(i, rect @ [x, y, w, h]) in &lay.pills {
+        let on = i == sel;
+        d.pill_at(
+            rect,
+            [
+                INK,
+                if on { GOLD } else { [80.0, 70.0, 90.0] },
+                if on { GOLD } else { [96.0, 84.0, 108.0] },
+            ],
+            if on { 128.0 } else { 110.0 },
+        );
+        d.label(name(rows[i]), x + w / 2.0, y + (h - 18.0) / 2.0, 18.0, w - 20.0, if on { INK } else { WHITE });
+        d.hit(rect, pointer::Act::Row(i, pointer::OK));
+    }
 }
 
 /// The tiles: the chosen one grows a little inside a gold rim of its own rounded shape; a press squashes it. The words
@@ -164,6 +208,8 @@ pub(super) fn tiles(
         }
         // the words on the resting box: same size and place hovered, pressed or not
         let size = 22.0f32.min(h0 - 12.0);
+        // F53: a narrow tile (three across on a short view) fits its name
+        let size = size * ((w0 - 24.0) / d.width(name(row), size).max(1.0)).min(1.0);
         d.outlined(|d| d.text(name(row), x0 + 12.0, y0 + 6.0, size, WHITE));
         let lines = ((h0 - 12.0 - size) / 12.8).floor().clamp(0.0, 2.0) as usize;
         if lines > 0 {

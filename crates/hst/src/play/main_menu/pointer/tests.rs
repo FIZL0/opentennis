@@ -86,10 +86,11 @@ fn taps_from_main_menu_to_match() {
 fn hover_then_click_and_arrows() {
     let mut m = Menu::default();
     // the Settings tile (F22: the Clubhouse's; B297: the list's pill)
-    let (x, y) = row_centre(&m, m.main_at(super::super::home::Row::Settings));
+    let settings = m.main_at(super::super::home::Row::Settings);
+    let (x, y) = row_centre(&m, settings);
     let a = act_at(&m, x, y).unwrap();
     assert_eq!(m.point(Dev::Keys, a, false), [Effect::Sound(0)]);
-    assert_eq!((m.screen, m.sel), (Screen::Main, 5));
+    assert_eq!((m.screen, m.sel), (Screen::Main, settings));
     m.point(Dev::Keys, a, true);
     assert_eq!(m.screen, Screen::Display);
     // B294: the Graphics tab, then its VSync value's arrows (an On/Off row: more choices are a dropdown)

@@ -10,7 +10,7 @@ impl Menu {
             return;
         }
         let main = self.main_rows();
-        // F22: the Clubhouse's tiles: ←→ to the other column; a pressed tile squashes before it opens
+        // F22: the Clubhouse's tiles: a pressed tile squashes before it opens; F53: L1 / R1 flip who's playing
         if self.club_step(dev, k, out) {
             return;
         }
@@ -33,6 +33,15 @@ impl Menu {
             match main.get(self.sel).copied().unwrap_or(Row::Local) {
                 // M141: new mods waiting and the Reload popup put off: asks first
                 Row::Local | Row::Online if mods_screen::play_ask(self, dev) => out.push(Sound(2)),
+                // F53: the Clubhouse's other ways into a match ask too
+                Row::Tournament | Row::Daily | Row::FindLobby | Row::JoinCode if mods_screen::play_ask(self, dev) => {
+                    out.push(Sound(2))
+                }
+                Row::Challenge | Row::Gauntlet if self.party() == clubhouse::Party::Online && mods_screen::play_ask(self, dev) => {
+                    out.push(Sound(2))
+                }
+                // F53: the switch, the new tiles and pills, and every mode tile online
+                r if self.club_opens(r) => self.club_open(dev, r, out),
                 Row::Continue => self.continue_chosen(dev, out),
                 Row::Rematch => {
                     // the same setup; a random court or umpire is drawn again, as Start does
@@ -59,6 +68,8 @@ impl Menu {
                 Row::Quit => crate::web::launcher(),
                 #[cfg(not(target_arch = "wasm32"))]
                 Row::Quit => out.push(Quit),
+                // the list menu has none of these (the Clubhouse's own, `club_opens`)
+                Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => {}
             }
         }
     }

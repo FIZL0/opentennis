@@ -1326,6 +1326,39 @@ impl Menu {
         }
     }
 
+    /// F53: the Clubhouse's online tile or pill `r`, its players set (`Menu::online_prep`): Match a quick singles
+    /// match, Tournament a lobby already on Tournament, Challenge / Gauntlet / Daily a lobby teaming up in that mode,
+    /// Find a lobby the open lobbies, Join by code its entry.
+    pub(super) fn club_online(&mut self, r: super::home::Row, out: &mut Vec<Effect>) {
+        use super::home::Row;
+        match r {
+            Row::Local | Row::Tournament => {
+                let cup = r == Row::Tournament;
+                (self.net.go, self.net.fit, self.doubles) = (Some(if cup { Go::Host } else { Go::Quick }), 0, cup);
+                self.online_enter(out);
+                if cup {
+                    out.push(Effect::Online(Fx::Net(Cmd::Tour(true))));
+                }
+            }
+            Row::Challenge => self.team_host(Cmd::TeamUp(crate::net::TEAM_CHALLENGE), out),
+            Row::Gauntlet => self.team_host(Cmd::TeamUp(crate::net::TEAM_GAUNTLET), out),
+            Row::Daily => self.team_host(Cmd::TeamUp(crate::net::daily::TEAM_DAILY), out),
+            Row::FindLobby => {
+                (self.net.go, self.net.fit) = (Some(Go::Find), 0);
+                self.net.list.clear();
+                self.go(Screen::Lobbies, out);
+                (self.net.finding, self.net.fail) = (crate::net::FINDS, None);
+                out.push(Effect::Online(Fx::Net(Cmd::Find)));
+            }
+            Row::JoinCode => {
+                self.net.go = None;
+                (self.net.naming, self.net.entry) = (false, String::new());
+                self.go(Screen::Code, out);
+            }
+            _ => {}
+        }
+    }
+
     /// The list of open lobbies found.
     fn lobbies_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         use Effect::Sound;
@@ -1648,6 +1681,11 @@ impl Menu {
     }
 
     fn code_back(&mut self, out: &mut Vec<Effect>) {
+        // F53: Join by code opened from the Clubhouse goes back there
+        if !self.net.url && !self.net.naming && self.home_from_online(out) {
+            self.net.status.clear();
+            return out.push(Effect::Sound(1));
+        }
         (self.screen, self.sel) = (Screen::Online, if self.net.url { RELAY_ROW } else if self.net.naming { NAME_ROW } else { FIND_ROW });
         // B323: leaving the relay URL unsaved goes on round the cycle, to n0
         if std::mem::take(&mut self.net.url) && std::mem::take(&mut self.net.custom) {
@@ -1719,6 +1757,10 @@ impl Menu {
         (self.net.joinable, self.net.early) = (false, false);
         self.screen = Screen::Online;
         out.push(Effect::Sound(1));
+        // F53: opened from the Clubhouse: back there
+        if self.home_from_online(out) {
+            return;
+        }
         // F27: opened to online from Gauntlet or Challenge: back on its page
         self.open_back(opened, out);
     }
@@ -3531,6 +3573,8 @@ mod tests {
     #[test]
     fn online_flow_host_and_code() {
         let mut m = Menu { net: View { cfg: Some(Online::default()), ..default() }, ..default() };
+        // F53: the Clubhouse's Online list is its Name & Relay pill, with Online on its switch
+        m.party_tap(2, &mut Vec::new());
         m.sel = m.main_at(super::super::home::Row::Online);
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };

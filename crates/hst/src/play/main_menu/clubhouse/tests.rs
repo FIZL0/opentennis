@@ -9,33 +9,70 @@ fn main_menu() -> Menu {
     m
 }
 
+fn press(k: Press) -> Press {
+    k
+}
+
+/// F53: ←→ along a row of tiles (laid row by row), ↑ from the top tiles to the switch, ↓ from it back to them; L1 / R1
+/// flip the switch from any tile.
 #[test]
-fn left_right_cross_the_columns() {
+fn arrows_walk_the_tiles_and_reach_the_switch() {
     let mut m = main_menu();
-    let rows = m.main_rows();
-    let n = shown(&rows).len();
-    let lines = n.div_ceil(2);
     let mut out = Vec::new();
-    let start = m.sel;
-    assert!(m.club_step(
-        Dev::Keys,
-        Press {
-            right: true,
-            ..Default::default()
-        },
-        &mut out
-    ));
-    let t = shown(&rows).iter().position(|&(i, _)| i == start).unwrap();
-    assert_eq!(m.sel, shown(&rows)[t % lines + lines].0);
-    assert!(m.club_step(
-        Dev::Keys,
-        Press {
-            left: true,
-            ..Default::default()
-        },
-        &mut out
-    ));
-    assert_eq!(m.sel, start);
+    let rows = m.main_rows();
+    assert_eq!(&rows[..5], &[Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily]);
+    assert!(m.club_step(Dev::Keys, press(Press { right: true, ..Default::default() }), &mut out));
+    assert_eq!(rows[m.sel], Row::Tournament);
+    assert!(m.club_step(Dev::Keys, press(Press { up: true, ..Default::default() }), &mut out));
+    assert_eq!(rows[m.sel], Row::Switch);
+    assert!(m.club_step(Dev::Keys, press(Press { right: true, ..Default::default() }), &mut out));
+    assert_eq!((m.party(), rows[m.sel]), (Party::Friends, Row::Switch), "←→ on the switch move it");
+    m.sel = m.main_at(Row::Switch);
+    assert!(m.club_step(Dev::Keys, press(Press { down: true, ..Default::default() }), &mut out));
+    assert!(matches!(m.main_rows()[m.sel], Row::Local | Row::Tournament));
+    m.sel = m.main_at(Row::Gauntlet);
+    assert!(m.club_step(Dev::Keys, press(Press { next: true, ..Default::default() }), &mut out));
+    assert_eq!((m.party(), m.main_rows()[m.sel]), (Party::Online, Row::Gauntlet));
+}
+
+/// F53: with Online on the switch a mode tile opens its lobby (Challenge: one teaming up in Challenge), and leaving
+/// that lobby's select comes home on the tile, not to the old Online menu.
+#[test]
+fn online_tiles_open_lobbies_and_come_home() {
+    use super::super::online::Fx;
+    use crate::net::Cmd;
+    let mut m = main_menu();
+    m.club.party = Party::Online;
+    m.sel = m.main_at(Row::Challenge);
+    let mut out = Vec::new();
+    m.main_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
+    assert!(out.contains(&Effect::Online(Fx::Net(Cmd::TeamUp(crate::net::TEAM_CHALLENGE)))), "{out:?}");
+    assert_eq!(m.club.came, Some(Row::Challenge));
+    assert_ne!(m.screen, Screen::Main);
+    let mut out = Vec::new();
+    m.chars_back(&mut out);
+    assert_eq!((m.screen, m.main_rows()[m.sel], m.club.came), (Screen::Main, Row::Challenge, None));
+    assert!(out.contains(&Effect::Online(Fx::Off)));
+    // Match: a quick singles match
+    m.sel = m.main_at(Row::Local);
+    let mut out = Vec::new();
+    m.main_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
+    assert_eq!((m.club.came, m.doubles), (Some(Row::Local), false), "{out:?}");
+}
+
+/// F53: Just me, Tournament opens its cup and Daily the day's page; ○ there comes home on the tile.
+#[test]
+fn solo_tournament_and_daily() {
+    let mut m = main_menu();
+    m.sel = m.main_at(Row::Daily);
+    let mut out = Vec::new();
+    m.main_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
+    assert!(m.net.daily.open && m.screen == Screen::Online, "{out:?}");
+    m.step(Dev::Keys, Press { back: true, ..Default::default() });
+    assert_eq!((m.screen, m.main_rows()[m.sel]), (Screen::Main, Row::Daily));
+    m.sel = m.main_at(Row::Tournament);
+    m.main_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
+    assert_ne!(m.screen, Screen::Main);
 }
 
 #[test]
@@ -62,44 +99,50 @@ fn a_live_press_waits_for_its_squash() {
     assert_eq!(m.screen, Screen::Mode, "{fx:?}");
 }
 
-/// On every view (wide, 4:3, a phone held up, Menu Size up to 1.5) the tiles, the card and Quit stay
-/// in it and clear of each other.
+/// On every view (wide, 4:3, a phone held up, Menu Size up to 1.5), with or without Continue, Rematch and online's
+/// pills, the tab, the pills, the switch and the tiles stay in it and clear of each other, the tiles under the switch.
 #[test]
 fn the_layout_fits_every_view() {
     let meets = |[ax, ay, aw, ah]: [f32; 4], [bx, by, bw, bh]: [f32; 4]| {
         ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
     };
+    let five = [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily];
+    let tail = [Row::Switch, Row::Mods, Row::Settings, Row::Extras, Row::Quit];
+    let online = [Row::FindLobby, Row::JoinCode, Row::Online];
+    let sets: Vec<Vec<Row>> = vec![
+        [&five[..], &tail[..]].concat(),
+        [&[Row::Continue, Row::Rematch][..], &five[..], &[Row::Update][..], &online[..], &tail[..]].concat(),
+        [&[Row::Continue][..], &five[..], &online[..], &tail[..]].concat(),
+    ];
     for aspect in [16.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0, 19.5 / 9.0, 9.0 / 19.5] {
         for k in [1.0, 1.25, 1.5] {
             let view = super::super::Grid::fit_at(aspect, k).view;
-            for n in 1..=9 {
-                let lay = lay(view, n);
+            for rows in &sets {
+                let lay = lay(view, rows);
                 let [l, t, r, b] = lay.view;
-                let inside = |[x, y, w, h]: [f32; 4]| x >= l && y >= t && x + w <= r && y + h <= b;
-                let quit = [lay.quit[0], lay.quit[1], 120.0, 30.0];
-                let mut parts = vec![quit];
-                parts.extend(lay.card.map(|c| c.0));
-                assert!(
-                    parts.iter().all(|&p| inside(p)) && inside(lay.tab),
-                    "{aspect} {k} {n}"
-                );
-                for &tile in &lay.tiles {
-                    assert!(
-                        inside(tile) && tile[1] >= t + 58.0,
-                        "{aspect} {k} {n}: {tile:?} in {:?}",
-                        lay.view
-                    );
-                    assert!(
-                        parts.iter().all(|&p| !meets(tile, p)),
-                        "{aspect} {k} {n}: {tile:?} hits {parts:?}"
-                    );
+                let inside = |[x, y, w, h]: [f32; 4]| x >= l - 0.01 && y >= t && x + w <= r + 0.01 && y + h <= b;
+                let mut parts: Vec<[f32; 4]> = lay.pills.iter().map(|p| p.1).collect();
+                parts.push(lay.switch_box());
+                parts.push(lay.tab);
+                parts.extend(lay.keys.into_iter().flatten());
+                parts.extend(lay.tiles.iter().copied());
+                let n = rows.len();
+                assert_eq!(lay.tiles.len() + lay.pills.len() + 1, n, "{aspect} {k}: every row placed");
+                for (i, &a) in parts.iter().enumerate() {
+                    assert!(inside(a), "{aspect} {k} {n}: {a:?} out of {:?}", lay.view);
+                    for &b in &parts[i + 1..] {
+                        assert!(!meets(a, b), "{aspect} {k} {n}: {a:?} hits {b:?}");
+                    }
                 }
+                let below = lay.switch_box()[1] + SWITCH_H;
+                assert!(lay.tiles.iter().all(|t| t[1] >= below), "{aspect} {k} {n}");
             }
         }
     }
-    // 4:3 at Menu Size 1: the full card beside two columns, the tiles at their full height
-    let lay = lay(super::super::Grid::fit_at(4.0 / 3.0, 1.0).view, 7);
-    assert!(lay.card.is_some_and(|c| c.1) && lay.tiles[0][3] == 60.0);
+    // 4:3 at Menu Size 1: two columns at full size, the switch keyed, Daily spanning both
+    let lay = lay(super::super::Grid::fit_at(4.0 / 3.0, 1.0).view, &sets[0]);
+    assert!(lay.keys.is_some() && lay.tiles[0][3] == 60.0 && lay.tiles[4][2] == 2.0 * TILE_W + GAP);
+    assert_eq!(lay.tiles[1][1], lay.tiles[0][1], "row by row");
 }
 
 /// B806: the backdrop holds a court, then fades to the next without a cut or a dip through the sky, and walks on

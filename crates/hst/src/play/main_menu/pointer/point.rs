@@ -154,6 +154,12 @@ impl Menu {
             }
             Act::Drop(p) if tap && self.drop_seat(p) => out.push(Effect::Sound(1)),
             Act::Drop(_) => {}
+            // F53: a tap on a part of the Clubhouse's who's-playing switch picks it
+            Act::Tab(i) if self.screen == Screen::Main => {
+                if tap {
+                    self.party_tap(i, &mut out);
+                }
+            }
             Act::Tab(i) if self.screen == Screen::Mods => {
                 if tap {
                     self.mods_tab(i, &mut out);

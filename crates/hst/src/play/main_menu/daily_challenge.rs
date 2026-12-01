@@ -362,6 +362,8 @@ impl Menu {
         if k.back || k.ok && self.sel == BACK_ROW {
             self.net.daily.open = false;
             self.sel = super::online::DAILY_ROW;
+            // F53: opened from the Clubhouse's Daily tile: back there
+            self.home_from_online(out);
             return out.push(Effect::Sound(1));
         }
         if k.ok && self.sel == PLAY_ROW {

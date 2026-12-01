@@ -757,9 +757,11 @@ mod tests {
         seats_back(&mut front);
         assert_eq!((front.seats, front.p1, front.lead()), ([Some(Dev::Pad(a)), Some(Dev::Keys), None, None], Some(Dev::Pad(a)), Some(Dev::Pad(a))));
         let local = front.main_at(super::super::home::Row::Local);
-        front.sel = local + 1;
+        // F53: the Clubhouse's tile under Local
+        let under = front.main_at(super::super::home::Row::Challenge);
+        front.sel = under;
         front.step(Dev::Pad(b), Press { up: true, ..default() });
-        assert_eq!(front.sel, local + 1, "pad b isn't 1P");
+        assert_eq!(front.sel, under, "pad b isn't 1P");
         front.step(Dev::Pad(a), Press { up: true, ..default() });
         assert_eq!(front.sel, local, "pad a, now 1P, drives the main screen");
         // taken: the next match back with no reassignment leaves the seats alone

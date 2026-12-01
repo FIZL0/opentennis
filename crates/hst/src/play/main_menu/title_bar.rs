@@ -41,7 +41,25 @@ const STRIPE_ALPHA: f32 = 16.0;
 thread_local! {
     /// B813: the words this frame's title tab reads instead of the page's own (`labelled`).
     static LABEL: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    /// F53: the who's-playing chip this frame's title bar shows right of its tab (`chipped`).
+    static CHIP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
 }
+
+/// F53: runs `f` (a frame's drawing) with the title bar showing `chip` (Just me / Friends here / Online) in a white
+/// pill right of its tab: a page opened from a Clubhouse mode tile says who's playing.
+pub(super) fn chipped<R>(chip: Option<&'static str>, f: impl FnOnce() -> R) -> R {
+    let was = CHIP.replace(chip);
+    let out = f();
+    CHIP.set(was);
+    out
+}
+
+/// The chip's words' size, its height and top, and the room either side of its words and before it.
+const CHIP_SIZE: f32 = 14.0;
+const CHIP_H: f32 = 19.0;
+const CHIP_Y: f32 = 19.0;
+const CHIP_PAD: f32 = 10.0;
+const CHIP_GAP: f32 = 6.0;
 
 /// B813: runs `f` (a frame's drawing) with the title tab reading `label` if given: a page opened from a Clubhouse tile
 /// wears the tile's name, so the zoom's tab keeps its words from tile to tab.
@@ -144,6 +162,16 @@ impl Draw<'_> {
         // B221: the tab is Back for the pointer
         let (_, right) = tab.sides(BAND_FILL);
         self.hit([-30.0, -30.0, right + 30.0, FOOT + 30.0], pointer::press(|k| k.back = true));
+        // F53: who's playing, right of the tab under the band; what sits right of the tab (`look::top`'s pills) moves
+        // along past it
+        let mut tab = tab;
+        if let Some(chip) = CHIP.get() {
+            let w = self.width(chip, CHIP_SIZE) + 2.0 * CHIP_PAD;
+            let x = tab.sides(CHIP_Y + CHIP_H / 2.0).1 + CHIP_GAP;
+            self.pill_at([x, CHIP_Y, w, CHIP_H], [DARK, WHITE, WHITE], 128.0);
+            self.label(chip, x + w / 2.0, CHIP_Y + (CHIP_H - CHIP_SIZE) / 2.0, CHIP_SIZE, w - 8.0, DARK);
+            tab.right += w + CHIP_GAP;
+        }
         self.anchor = anchor;
         tab
     }
