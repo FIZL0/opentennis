@@ -780,8 +780,11 @@ fn sync(
         Some(_) if super::clubhouse::card_shown(&menu) => layout(&menu, &art.2, &bind, &[], 0.0).0,
         // F25: Challenge's and Gauntlet's match cards
         Some(_) if matches!(menu.screen, Screen::Challenge | Screen::Gauntlet) => layout(&menu, &art.2, &bind, &[], 0.0).0,
+        // F47: out of a Clubhouse tile, the home's player card rides the home screen out (already moved)
+        None => slide.leaving(),
         _ => Vec::new(),
     };
+    let leaving = slide.incoming().is_none() && !quads.is_empty();
     let dx = slide.incoming().map_or(0.0, |s| s.0);
     quads.iter_mut().for_each(|q| q.dst[0] += dx);
     let mut root = None;
@@ -798,7 +801,8 @@ fn sync(
     let (shown, since) = &mut *cards;
     for (p, slot) in shown.iter_mut().enumerate() {
         let want = quads.iter().enumerate().find(|(_, q)| q.tex == Tex::Preview(p));
-        let key = want.map(|_| menu.preview_pick(p));
+        // F47: the leaving home's card still shows the player card's character
+        let key = want.map(|_| if leaving && p == 0 { (menu.card_who().0, 0) } else { menu.preview_pick(p) });
         if since[p].map(|s| s.0) != key {
             since[p] = key.map(|k| (k, now));
             pending.0[p] = None;
