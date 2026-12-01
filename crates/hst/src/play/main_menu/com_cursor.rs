@@ -56,6 +56,11 @@ impl Menu {
         r
     }
 
+    /// F31b: seats `p` and `q` trade players on the select: the cursors picking for them go with them.
+    pub(super) fn swap_com_cursors(&mut self, p: usize, q: usize) {
+        self.com_cursor.at.swap(p, q);
+    }
+
     /// The cursors of computer players nobody picks for any more (or readied, or taken by a device) go.
     fn drop_com_cursors(&mut self) {
         let held = self.held_coms();

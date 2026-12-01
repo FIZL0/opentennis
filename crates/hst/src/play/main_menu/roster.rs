@@ -381,6 +381,8 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         d.hit([mx, my, mw, 30.0 * PY], pointer::press(|k| k.page = true));
     }
     let c = player_columns(d, m, text, bind, pads);
+    // F31b: 1P's cursor up on a player card
+    super::card_carry::hover_ring(d, m);
     super::confirm::local_foot(d, m, text, bind);
     names(d, m, &c);
 }

@@ -3,15 +3,16 @@
 //! (the one it would swap with rings gold), ✕ drops it there: the two players trade slots, picks, handicaps and
 //! controllers with them (humans and computer players, either team). ○ puts it back; ✕ on its own slot picks that
 //! card again, as before. The look and the "1P's slot never left without a controller" rule are the controllers
-//! screen's (`assign_drag.rs`).
+//! screen's (`assign_drag.rs`). F31b: the same on the local character select while players still pick: 1P's ↑ above
+//! its grid goes up onto the player cards (`Menu::card_hover`, `menu_chars_step.rs`).
 
 use super::{CONFIRM_ROWS, Dev, Draw, Effect, Menu, Press, Quad, Screen};
 
 impl Menu {
-    /// Whether the player cards can be carried here: the local Ready to play? screen of a free match (a cup's or a
-    /// Challenge's slots are fixed).
+    /// Whether the player cards can be carried here: the local Ready to play? screen or character select (F31b) of
+    /// a free match (a cup's or a Challenge's slots are fixed).
     pub(super) fn carries_cards(&self) -> bool {
-        self.screen == Screen::Confirm && !self.online() && self.tour.pick.is_none() && self.contest.is_none() && self.picking.is_none()
+        matches!(self.screen, Screen::Confirm | Screen::Chars) && !self.online() && self.tour.pick.is_none() && self.contest.is_none() && self.picking.is_none()
     }
 
     /// Whether trading seats `p` and `q` would leave 1P's seat without a controller (the controllers screen's rule).
@@ -33,9 +34,33 @@ impl Menu {
         (0..self.players()).any(|q| self.card_swaps(p, q))
     }
 
-    /// The slot the carried card hovers over (the focused plate).
+    /// The slot the carried card hovers over (the focused plate; on the select the card 1P's cursor is on).
     pub(super) fn carry_over(&self) -> Option<usize> {
-        self.carry.and(self.sel.checked_sub(CONFIRM_ROWS).filter(|&q| q < self.players()))
+        let over = if self.screen == Screen::Chars { self.card_hover } else { self.sel.checked_sub(CONFIRM_ROWS) };
+        self.carry.and(over.filter(|&q| q < self.players()))
+    }
+
+    /// F31b: whether `dev` works the select's player cards: 1P's device on the local select, no name picker open.
+    pub(super) fn select_cards(&self, dev: Dev) -> bool {
+        self.screen == Screen::Chars && self.carries_cards() && self.lead() == Some(dev) && !(0..self.players()).any(|q| self.naming(q))
+    }
+
+    /// F31b: whether 1P's ↑ goes up onto the player cards: the cursor it moves on its grid's top row (or its pick in,
+    /// where ↑ did nothing), and some card there could move.
+    pub(super) fn up_to_cards(&self, dev: Dev) -> bool {
+        let Some(p) = self.driven(dev).filter(|_| self.select_cards(dev) && self.card_hover.is_none()) else { return false };
+        if !(0..self.players()).any(|q| self.card_carriable(q)) {
+            return false;
+        }
+        let secs = self.sections();
+        let cols = self.columns().cols.max(1);
+        self.players[p].ready || self.grid_place(p, &secs).and_then(|at| super::tabs::unflat(&secs, at)).is_some_and(|(s, i)| s == 0 && i < cols)
+    }
+
+    /// F31b: the select's player cards, where the arrows go between them.
+    pub(super) fn card_rects(&self) -> Vec<[f32; 4]> {
+        let c = self.columns();
+        (0..self.players()).map(|q| c.parts(q).card).collect()
     }
 
     /// Slots `p` and `q` trade players: their controllers, computer players, picks (handicaps with them) and grid
@@ -115,6 +140,13 @@ pub(super) fn lift(d: &mut Draw, m: &Menu, p: usize, start: usize) -> Vec<Quad> 
     super::assign_drag::lift_by(d, p, a, quads, [(b[0] - a[0]) * 0.75, (b[1] - a[1]) * 0.75 - up])
 }
 
+/// F31b: the select's player card 1P's cursor is up on (none carried) rings white, as a focused plate does.
+pub(super) fn hover_ring(d: &mut Draw, m: &Menu) {
+    let Some(q) = m.card_hover.filter(|&q| m.carry.is_none() && m.screen == Screen::Chars && m.carries_cards() && q < m.players()) else { return };
+    use super::roster::PX;
+    super::frame::focus(d, m.columns().parts(q).card, 14.0 * PX, 4.0 * PX, 3.0 * PX);
+}
+
 /// The slot the carried card would swap with rings gold, then the card itself over everything.
 pub(super) fn over(d: &mut Draw, m: &Menu, lifted: Vec<Quad>) {
     if let (Some(p), Some(q)) = (m.carry, m.carry_over())
@@ -128,6 +160,7 @@ pub(super) fn over(d: &mut Draw, m: &Menu, lifted: Vec<Quad>) {
 /// `HST_MENU=confirm-carry` (for `--shot`s): the local doubles Ready to play? screen, everyone ready, 1P (the
 /// keyboard) carrying 3P's computer player over 2P's slot.
 pub(super) fn demo(m: &mut Menu) {
+    select_demo(m);
     if std::env::var("HST_MENU").as_deref() != Ok("confirm-carry") {
         return;
     }
@@ -139,4 +172,20 @@ pub(super) fn demo(m: &mut Menu) {
         (pl.cursor, pl.ready) = (p * 3 + 1, true);
     }
     (m.carry, m.sel) = (Some(2), CONFIRM_ROWS + 1);
+}
+
+/// F31b: `HST_MENU=select-carry` (for `--shot`s): the local doubles character select, 1P (the keyboard) still picking,
+/// carrying 4P's computer player (ready) over 2P's slot.
+fn select_demo(m: &mut Menu) {
+    if std::env::var("HST_MENU").as_deref() != Ok("select-carry") {
+        return;
+    }
+    m.screen = Screen::Chars;
+    m.doubles = true;
+    m.seats = [Some(Dev::Keys), None, None, None];
+    m.bots = [false, true, true, true];
+    for (p, pl) in m.players.iter_mut().enumerate() {
+        (pl.cursor, pl.random, pl.ready) = (p * 3 + 1, false, p == 3);
+    }
+    (m.carry, m.card_hover) = (Some(3), Some(1));
 }
