@@ -94,8 +94,8 @@ impl Challenge {
 }
 
 impl Menu {
-    /// ✕ on the list's highlighted row: a Special Class card opens its choice page on the Singles button (a locked
-    /// card refuses). `false`: not a card.
+    /// ✕ on the list's highlighted row: a Special Class card opens its choice page on the Singles button (on Doubles
+    /// where only it can be played; a locked card refuses). `false`: not a card.
     pub(super) fn challenge_card_open(&mut self, out: &mut Vec<Effect>) -> bool {
         let c = &mut self.challenge;
         let Some((_, card)) = c.card_of(c.at).filter(|_| c.class == SPECIAL) else { return false };
@@ -103,7 +103,9 @@ impl Menu {
             out.push(Effect::Sound(1));
             return true;
         }
-        (c.page, c.at, self.sel) = (Page::Choice, card.singles, 0);
+        // a team-up lobby that plays only doubles here starts on the Doubles button
+        let doubles_only = !c.playable(card.singles) && c.playable(card.doubles);
+        (c.page, c.at, self.sel) = (Page::Choice, if doubles_only { card.doubles } else { card.singles }, usize::from(doubles_only));
         out.push(Effect::Sound(2));
         true
     }
