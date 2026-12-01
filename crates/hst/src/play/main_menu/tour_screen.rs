@@ -4,6 +4,7 @@
 
 use web_time::Instant;
 
+use super::frame::{dashed, rounded};
 use super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
 use super::tour::{DROP, Line, Page, Pill};
 use super::{Draw, GOLD, INK, Menu, Tex, Text, WHITE, Who, face_frame, osk, pointer};
@@ -11,11 +12,13 @@ use crate::play::tournament::{Cup, CpuMatches, Side};
 
 /// A faded (knocked out) name's ink.
 const FADED: [f32; 3] = [80.0, 76.0, 86.0];
-/// The next match's glow.
-const GLOW: [f32; 3] = [128.0, 116.0, 50.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
-    d.frame(11, super::WALL);
+    if m.tour.page == Page::Standings {
+        night_frame(d, m.grid.view);
+    } else {
+        d.frame(11, super::WALL);
+    }
     let (top, foot) = home::span(&m.grid);
     let area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     match m.tour.page {
@@ -134,104 +137,386 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
     }
 }
 
-/// The Standings: the bracket (finished matches with what each side won, the losers faded, the next match glowing),
-/// the table (wins, losses, games), the last result and the next match.
-fn standings(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4]) {
-    let Some(c) = m.tour.cup.as_ref() else { return };
-    let next = m.tour_next();
-    let title = next.map_or("Final".to_string(), |(at, _)| c.round_name(at.0));
-    d.outlined(|d| d.text(&title, x + 40.0, y, 24.0, WHITE));
-    if let Some((at, _)) = next {
-        let (n, all) = c.number(at);
-        let s = format!("Match {n} of {all}");
-        let sw = d.width(&s, 15.0);
-        d.outlined(|d| d.text(&s, x + w - sw, y + 6.0, 15.0, WHITE));
-    }
-    let y = y + 34.0;
-    let h = h - 34.0;
-    let wide = w >= 560.0;
-    let (bracket, panel) = if wide {
-        let pw = (w * 0.36).clamp(220.0, 300.0);
-        ([x, y, w - pw - 16.0, h], [x + w - pw, y, pw, h])
-    } else {
-        let bh = (h * 0.5).max(150.0);
-        ([x, y, w, bh], [x, y + bh + 10.0, w, h - bh - 10.0])
-    };
-    draw_bracket(d, m, c, text, bracket, next.map(|n| n.0));
-    side_panel(d, m, c, text, panel, next);
+// ---- F38 (concept K8, option A "Centre court at night"): the bracket page ----
+
+/// The night stadium's sky, top to foot.
+const SKY: [[f32; 3]; 3] = [[10.0, 13.0, 30.0], [21.5, 14.5, 42.5], [37.5, 17.5, 43.5]];
+/// A bracket line still to be played along, and one a winner went along.
+const LINE: [f32; 3] = [56.0, 54.0, 74.0];
+const LIT: [f32; 3] = [128.0, 108.0, 37.0];
+/// A winner's name plate.
+const WON: [f32; 3] = [128.0, 116.0, 64.0];
+/// The VS bar's fill and its small print.
+const BAR: [f32; 3] = [6.0, 7.5, 19.0];
+const META: [f32; 3] = [102.0, 105.0, 119.0];
+
+/// Seconds since the menu first drew a bracket (the next match's pulse).
+fn seconds() -> f32 {
+    static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(Instant::now).elapsed().as_secs_f32()
 }
 
-fn draw_bracket(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], next: Option<(usize, usize)>) {
-    let rounds = c.rounds();
-    let gap = 14.0;
-    let cw = (w - gap * (rounds as f32 - 1.0)) / rounds as f32;
-    let size = c.lines.len();
-    let reveal = m.tour.revealed.map_or(f32::MAX, |t| Instant::now().duration_since(t).as_secs_f32());
-    // the final's court over its column
-    let fy = y;
-    let court = c.court((rounds - 1, 0)).map_or("Random court".to_string(), |k| m.court_short(text, k));
-    fit_text(d, &format!("Final · {court}"), x + (cw + gap) * (rounds as f32 - 1.0), fy, 10.0, cw, WHITE);
-    let (y, h) = (y + 16.0, h - 16.0);
-    for r in 0..rounds {
-        let n = size >> (r + 1);
-        let slot = h / n as f32;
-        let bh = (slot - 4.0).min(34.0);
-        let bx = x + (cw + gap) * r as f32;
-        let ts = (bh / 2.0 - 3.0).min(11.0);
-        for i in 0..n {
-            let cy = y + slot * (i as f32 + 0.5);
-            let rect = [bx, cy - bh / 2.0, cw, bh];
-            let glow = next == Some((r, i));
-            d.box3(rect, 5.0, [Some(INK), Some(if glow { GOLD } else { [60.0; 3] }), Some(if glow { GLOW } else { PAPER })], 128.0);
-            let sc = c.results[r][i];
-            for s in 0..2 {
-                let ty = rect[1] + 2.0 + (bh / 2.0) * s as f32;
-                let (words, rgb) = match c.side(r, i, s) {
-                    Side::In(e) => {
-                        let lost = sc.is_some_and(|sc| sc.winner != s);
-                        let shown = r > 0 || reveal >= DROP * (2 * i + s) as f32;
-                        (if shown { c.name(e).to_string() } else { String::new() }, if lost { FADED } else { INK })
-                    }
-                    Side::Bye => ("Bye".into(), FADED),
-                    Side::Open => {
-                        let (k, _) = c.number((r - 1, 2 * i + s));
-                        (format!("Winner of match {k}"), FADED)
-                    }
-                };
-                fit_text(d, &words, rect[0] + 5.0, ty, ts, cw - 26.0, rgb);
-                if let Some(sc) = sc.filter(|sc| !sc.bye) {
-                    let v = sc.won[s].to_string();
-                    let vw = d.width(&v, ts);
-                    d.text(&v, rect[0] + cw - 6.0 - vw, ty, ts, if sc.winner == s { INK } else { FADED });
-                }
-            }
-            if r + 1 < rounds {
-                // the line on to the next round's match
-                let nx = bx + cw;
-                d.q(Tex::Solid, [0.0; 4], [nx, cy - 0.75, gap / 2.0, 1.5], WHITE, 100.0);
-                if i % 2 == 0 {
-                    d.q(Tex::Solid, [0.0; 4], [nx + gap / 2.0 - 0.75, cy, 1.5, slot], WHITE, 100.0);
-                    d.q(Tex::Solid, [0.0; 4], [nx + gap / 2.0, cy + slot / 2.0 - 0.75, gap / 2.0, 1.5], WHITE, 100.0);
-                }
-            } else {
-                trophy(d, bx + cw / 2.0, cy + bh / 2.0 + 8.0, c.champion().is_some());
+/// The screen's frame with the night stadium in place of its wall.
+fn night_frame(d: &mut Draw, view: [f32; 4]) {
+    let from = d.out.len();
+    d.frame(11, super::WALL);
+    let n = d.out.len();
+    night(d, view);
+    let sky: Vec<_> = d.out.drain(n..).collect();
+    d.out.splice(from..from + 1, sky);
+}
+
+/// The sky: deep blue to plum, a field of stars, floodlight beams fanning down from above the middle.
+fn night(d: &mut Draw, [l, t0, r, b]: [f32; 4]) {
+    let (w, h) = (r - l, b - t0);
+    let bands = 48;
+    let step = h / bands as f32;
+    for k in 0..bands {
+        let f = k as f32 / (bands - 1) as f32;
+        let (a, z, g) = if f < 0.55 { (SKY[0], SKY[1], f / 0.55) } else { (SKY[1], SKY[2], (f - 0.55) / 0.45) };
+        let c = [0, 1, 2].map(|i| a[i] + (z[i] - a[i]) * g);
+        d.q(Tex::Solid, [0.0; 4], [l, t0 + step * k as f32, w, step + 1.0], c, 128.0);
+    }
+    let mut s = 0x2545_f491u32;
+    let mut rnd = || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        (s % 10_000) as f32 / 10_000.0
+    };
+    for _ in 0..90 {
+        let (x, y, size) = (l + rnd() * w, t0 + rnd() * h * 0.75, 0.6 + rnd() * 1.2);
+        rounded(d, [x, y, size, size], size / 2.0, WHITE, 20.0 + 40.0 * rnd());
+    }
+    // the beams: two each side, from a light above the top edge, each a soft band with a brighter core
+    let (cx, ay) = (l + w / 2.0, t0 - h * 0.1);
+    let len = (w.max(h)) * 2.0;
+    for (deg, spread) in [(31.0f32, 3.5f32), (63.0, 3.0)] {
+        let (a, half) = (deg.to_radians(), (spread / 2.0).to_radians());
+        let width = 2.0 * half.tan() * len / 2.0;
+        for side in [-1.0, 1.0] {
+            let (mx, my) = (cx + side * a.sin() * len / 2.0, ay + a.cos() * len / 2.0);
+            for (k, alpha) in [(1.0, 3.0), (0.4, 4.0)] {
+                let bw = width * k;
+                d.q(Tex::Solid, [0.0; 4], [mx - bw / 2.0, my - len / 2.0, bw, len], WHITE, alpha);
+                d.out.last_mut().unwrap().angle = -side * a;
             }
         }
     }
 }
 
-/// A small cup under the final.
-fn trophy(d: &mut Draw, cx: f32, y: f32, won: bool) {
-    let rgb = if won { GOLD } else { [96.0, 84.0, 40.0] };
-    d.box3([cx - 11.0, y, 22.0, 14.0], 6.0, [Some(INK), None, Some(rgb)], 128.0);
-    d.q(Tex::Solid, [0.0; 4], [cx - 2.0, y + 14.0, 4.0, 5.0], rgb, 128.0);
-    d.box3([cx - 8.0, y + 19.0, 16.0, 5.0], 2.0, [Some(INK), None, Some(rgb)], 128.0);
+/// The bracket page: the round up next over the bracket closing in from both sides on the cup, the VS bar with Play
+/// at the foot (the next match: faces, names, round, length, court), the standings table over it all on Tab.
+fn standings(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4]) {
+    let Some(c) = m.tour.cup.as_ref() else { return };
+    let next = m.tour_next();
+    let title = next.map_or("Final".to_string(), |(at, _)| c.round_name(at.0));
+    d.outlined(|d| d.label(&title, x + w / 2.0, y, 22.0, w * 0.5, WHITE));
+    let bar_h = 36.0;
+    let bracket = [x, y + 32.0, w, h - 32.0 - bar_h - 26.0];
+    draw_bracket(d, m, c, bracket, next.map(|n| n.0));
+    vs_bar(d, m, c, text, [x, y + h - bar_h, w, bar_h], next);
+    if m.tour.table {
+        table(d, m, c, [x, y + 32.0, w, h - 32.0 - bar_h - 8.0], next.map(|n| n.0));
+    }
 }
 
-fn side_panel(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], next: Option<((usize, usize), [usize; 2])>) {
-    d.box3([x, y, w, h], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
-    let (ix, iw) = (x + 14.0, w - 28.0);
+/// Where each match's plate goes (by round, then match), and the cup (its centre x, top and height).
+struct Places {
+    plates: Vec<Vec<[f32; 4]>>,
+    cup: [f32; 3],
+}
+
+/// One name's height on a plate in `places`.
+fn row_h(p: &Places) -> f32 {
+    p.plates.last().and_then(|r| r.first()).map_or(16.0, |r| (r[3] - 3.0) / 2.0)
+}
+
+/// The bracket laid out on `[x, y, w, h]` (always wider than tall: the menu's page area): the draw's top half closing
+/// in from the left, its bottom half from the right, every round a column nearer the middle, the final in the middle
+/// under the cup. The outer round's plates shrink to fit a big draw.
+fn places(c: &Cup, [x, y, w, h]: [f32; 4]) -> Places {
+    let rounds = c.rounds();
+    let size = c.lines.len();
+    let sides = rounds.saturating_sub(1).max(1) as f32;
+    let fw = (w * if rounds > 3 { 0.2 } else { 0.24 }).clamp(110.0, 200.0);
+    let colw = (w - fw) / 2.0 / sides;
+    let pw = (colw - if colw < 110.0 { 10.0 } else { 16.0 }).min(160.0);
+    let outer = (size / 4).max(1) as f32;
+    let rh = ((h / outer - 10.0) / 2.0).clamp(8.0, 19.0);
+    let ph = 2.0 * rh + 3.0;
+    let mut plates = Vec::with_capacity(rounds);
+    for r in 0..rounds - 1 {
+        let n = size >> (r + 1);
+        let half = n / 2;
+        let slot = h / half as f32;
+        plates.push(
+            (0..n)
+                .map(|i| {
+                    let cy = y + slot * ((i % half) as f32 + 0.5);
+                    let col = if i < half { x + colw * r as f32 } else { x + w - colw * (r + 1) as f32 };
+                    [col + (colw - pw) / 2.0, cy - ph / 2.0, pw, ph]
+                })
+                .collect(),
+        );
+    }
+    let fpw = (fw - 12.0).min(170.0);
+    let cy = y + h / 2.0 + rh;
+    let final_rect = [x + (w - fpw) / 2.0, cy - ph / 2.0, fpw, ph];
+    let s = (cy - ph / 2.0 - y - 10.0).min(fw * 0.7).min(90.0).max(0.0);
+    let cup = [x + w / 2.0, cy - ph / 2.0 - 8.0 - s, s];
+    plates.push(vec![final_rect]);
+    Places { plates, cup }
+}
+
+/// A bracket line from a match's plate on to the plate of the match its winner plays next: out of its inner edge,
+/// along to halfway, across to the next plate's height, and into its outer edge.
+fn link(d: &mut Draw, from: [f32; 4], to: [f32; 4], rgb: [f32; 3], t: f32) {
+    let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    let (a, b) = (mid(from), mid(to));
+    let mut seg = |p: [f32; 2], q: [f32; 2]| {
+        let (x0, y0) = (p[0].min(q[0]) - t / 2.0, p[1].min(q[1]) - t / 2.0);
+        d.q(Tex::Solid, [0.0; 4], [x0, y0, (p[0] - q[0]).abs() + t, (p[1] - q[1]).abs() + t], rgb, 128.0);
+    };
+    let (x0, x1) = if b[0] > a[0] { (from[0] + from[2], to[0]) } else { (from[0], to[0] + to[2]) };
+    let xm = (x0 + x1) / 2.0;
+    seg([x0, a[1]], [xm, a[1]]);
+    seg([xm, a[1]], [xm, b[1]]);
+    seg([xm, b[1]], [x1, b[1]]);
+}
+
+/// `s` from `x` at `size`, squeezed across (not cut) to fit `max` wide.
+fn squeezed(d: &mut Draw, s: &str, x: f32, y: f32, size: f32, max: f32, rgb: [f32; 3]) {
+    let w = d.width(s, size).min(max.max(1.0));
+    d.label(s, x + w / 2.0, y, size, max.max(1.0), rgb);
+}
+
+/// How a name's line on a plate looks.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Plain,
+    /// The next match's (pulsing gold).
+    Now,
+    Won,
+    Lost,
+    /// Not decided yet (who it might be), or a bye.
+    Open,
+}
+
+/// The face beside a name: the character it played on last, else the select's "?" (not picked yet).
+fn face_of(c: &Cup, e: usize) -> (Tex, [f32; 4]) {
+    match c.played.get(e).copied().flatten() {
+        Some((ch, _)) => (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]),
+        None => (super::C02, super::RANDOM_TILE),
+    }
+}
+
+/// One name's line: a rounded plate, the face, the name and what it won.
+fn name_line(d: &mut Draw, rect: [f32; 4], face: Option<(Tex, [f32; 4])>, words: &str, score: Option<(String, bool)>, look: Look) {
+    let [x, y, w, h] = rect;
+    let r = h / 2.0;
+    match look {
+        Look::Now => {
+            let p = 0.5 + 0.5 * (seconds() * 4.0).sin();
+            rounded(d, [x - 3.0, y - 3.0, w + 6.0, h + 6.0], r + 3.0, LIT, 30.0 + 60.0 * p);
+            rounded(d, [x - 1.5, y - 1.5, w + 3.0, h + 3.0], r + 1.5, LIT, 128.0);
+            rounded(d, rect, r, PAPER, 128.0);
+        }
+        Look::Plain => rounded(d, rect, r, PAPER, 122.0),
+        Look::Won => rounded(d, rect, r, WON, 128.0),
+        Look::Lost => rounded(d, rect, r, PAPER, 64.0),
+        Look::Open => {
+            rounded(d, rect, r, WHITE, 20.0);
+            dashed(d, rect, r, 1.0, 4.0, [96.0, 94.0, 110.0]);
+        }
+    }
+    let mut tx = x + r * 0.7;
+    if let Some(f) = face {
+        face_frame(d, f, x + r + 0.5, y + r, h - 2.0, if look == Look::Lost { [80.0; 3] } else { WHITE });
+        tx = x + h + 3.0;
+    }
+    let ts = h * if look == Look::Open { 0.55 } else { 0.62 };
+    let ink = match look {
+        Look::Lost => FADED,
+        Look::Open => WHITE,
+        _ => INK,
+    };
+    let mut room = x + w - r * 0.6 - tx;
+    if let Some((s, won)) = score {
+        let sw = d.width(&s, ts);
+        d.text(&s, x + w - r * 0.7 - sw, y + (h - ts) / 2.0, ts, if won { INK } else { FADED });
+        room -= sw + 4.0;
+    }
+    squeezed(d, words, tx, y + (h - ts) / 2.0, ts, room, ink);
+}
+
+/// The bracket: every match's plate (faces, names and what each won, the winners gold, the losers faded, the next
+/// match pulsing), the lines between them (gold where a winner went on), the cup glowing over the final.
+fn draw_bracket(d: &mut Draw, m: &Menu, c: &Cup, area: [f32; 4], next: Option<(usize, usize)>) {
+    let p = places(c, area);
+    let rounds = c.rounds();
+    let rh = row_h(&p);
+    let reveal = m.tour.revealed.map_or(f32::MAX, |t| Instant::now().duration_since(t).as_secs_f32());
+    let won = |r: usize, i: usize| c.results[r][i].is_some_and(|s| !s.bye);
+    // the lines: the plain ones first, the gold over them
+    for gold in [false, true] {
+        for r in 0..rounds - 1 {
+            for (i, &from) in p.plates[r].iter().enumerate() {
+                if won(r, i) == gold {
+                    let (rgb, t) = if gold { (LIT, 2.0) } else { (LINE, 1.2) };
+                    link(d, from, p.plates[r + 1][i / 2], rgb, t);
+                }
+            }
+        }
+    }
+    // the cup over the final, in its glow
+    let [cx, cy, s] = p.cup;
+    if s > 8.0 {
+        let lit = c.champion().is_some();
+        for (k, g) in [1.0, 0.7, 0.45].into_iter().enumerate() {
+            let rad = s * g;
+            rounded(d, [cx - rad, cy + s * 0.4 - rad, rad * 2.0, rad * 2.0], rad, LIT, if lit { 10.0 } else { 5.0 } + 4.0 * k as f32);
+        }
+        super::arena::trophy(d, cx, cy, s);
+    }
+    for r in 0..rounds {
+        for (i, &rect) in p.plates[r].iter().enumerate() {
+            let sc = c.results[r][i];
+            for s in 0..2 {
+                let line = [rect[0], rect[1] + (rh + 3.0) * s as f32, rect[2], rh];
+                match c.side(r, i, s) {
+                    Side::In(e) => {
+                        if r == 0 && reveal < DROP * (2 * i + s) as f32 {
+                            name_line(d, line, None, "", None, Look::Plain);
+                            continue;
+                        }
+                        let look = match sc {
+                            Some(sc) if sc.winner == s => Look::Won,
+                            Some(_) => Look::Lost,
+                            None if next == Some((r, i)) => Look::Now,
+                            None => Look::Plain,
+                        };
+                        let score = sc.filter(|sc| !sc.bye).map(|sc| (sc.won[s].to_string(), sc.winner == s));
+                        name_line(d, line, Some(face_of(c, e)), &c.name(e), score, look);
+                    }
+                    Side::Bye => name_line(d, line, None, "Bye", None, Look::Open),
+                    Side::Open => {
+                        let at = (r - 1, 2 * i + s);
+                        let words = match c.sides(at.0, at.1) {
+                            [Side::In(a), Side::In(b)] => format!("{} or {}", c.name(a), c.name(b)),
+                            _ => format!("Winner of {}", c.match_name(at).to_lowercase()),
+                        };
+                        name_line(d, line, None, &words, None, Look::Open);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The VS bar: the next match's two faces and names, its round, length and court, and Play (the cup won: the
+/// champion and on to their page); the count or who should grab a controller over it.
+fn vs_bar(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], next: Option<((usize, usize), [usize; 2])>) {
+    let bw = w.min(620.0);
+    let bx = x + (w - bw) / 2.0;
+    let fs = h - 10.0;
+    let r = &c.entry.rules;
+    let meta = next.map(|(at, _)| {
+        let court = c.court(at).map_or("Random court".to_string(), |k| m.court_short(text, k));
+        let sets = if r.sets == 1 { "1 set".to_string() } else { format!("best of {} sets", r.sets) };
+        format!("{} · {sets} · {court}", c.match_name(at))
+    });
+    let roomy = bw >= 480.0;
+    let hint = match next {
+        Some((_, [a, b])) => {
+            let people: Vec<String> = [a, b].iter().filter(|&&e| c.entry.entrants[e].human()).map(|&e| c.name(e)).collect();
+            if let Some(h) = m.cup_hint() {
+                h
+            } else if m.tour.skipping.is_some() {
+                "Playing it out...".to_string()
+            } else {
+                let start = match m.tour.start_at {
+                    Some(t) => format!("Starts in {}", t.saturating_duration_since(Instant::now()).as_secs() + 1),
+                    None => "Play when ready".into(),
+                };
+                match people.len() {
+                    0 if r.cpu == CpuMatches::Skip => format!("{start}: two computer players, played out unseen"),
+                    0 => format!("{start}: two computer players"),
+                    1 => format!("{start}. {}: grab a controller", people[0]),
+                    _ => format!("{start}. Grab a controller each"),
+                }
+            }
+        }
+        None => m.cup_hint().unwrap_or_default(),
+    };
+    let hint = match (&meta, roomy) {
+        (Some(meta), false) => format!("{meta} · {hint}"),
+        _ => hint,
+    };
+    d.outlined(|d| d.label(&hint, x + w / 2.0, y - 20.0, 12.0, w, WHITE));
+    rounded(d, [bx, y, bw, h], h / 2.0, LIT, 128.0);
+    rounded(d, [bx + 2.0, y + 2.0, bw - 4.0, h - 4.0], h / 2.0 - 2.0, BAR, 124.0);
+    let pw = 86.0;
+    let play = [bx + bw - pw - 5.0, y + 5.0, pw, h - 10.0];
+    let ty = y + (h - 15.0) / 2.0;
+    let pill = |d: &mut Draw, words: &str, live: bool| {
+        rounded(d, play, play[3] / 2.0, if live { LIT } else { [60.0; 3] }, 128.0);
+        d.label(words, play[0] + pw / 2.0, play[1] + (play[3] - 15.0) / 2.0, 15.0, pw - 12.0, INK);
+        if live {
+            d.hit(play, pointer::Act::Row(0, pointer::OK));
+        }
+    };
+    match next {
+        Some((_, [a, b])) => {
+            let mw = match &meta {
+                Some(t) if roomy => d.width(t, 11.0).min(bw * 0.34),
+                _ => 0.0,
+            };
+            let vsw = 40.0;
+            let nw = ((play[0] - 8.0 - mw - (bx + 8.0) - 2.0 * fs - vsw - 16.0) / 2.0).max(10.0);
+            let fa = bx + 8.0 + fs / 2.0;
+            face_frame(d, face_of(c, a), fa, y + h / 2.0, fs, WHITE);
+            let na = fa + fs / 2.0 + 4.0 + nw / 2.0;
+            d.label(&c.name(a), na, ty - 1.0, 17.0, nw, WHITE);
+            let vx = na + nw / 2.0 + vsw / 2.0;
+            d.label("VS", vx, ty - 2.0, 20.0, vsw, LIT);
+            let nb = vx + vsw / 2.0 + nw / 2.0;
+            d.label(&c.name(b), nb, ty - 1.0, 17.0, nw, WHITE);
+            face_frame(d, face_of(c, b), nb + nw / 2.0 + 4.0 + fs / 2.0, y + h / 2.0, fs, WHITE);
+            if let Some(meta) = meta.filter(|_| roomy) {
+                squeezed(d, &meta, play[0] - 8.0 - mw, y + (h - 11.0) / 2.0, 11.0, mw, META);
+            }
+            if m.tour.skipping.is_some() {
+                pill(d, "Playing...", false);
+            } else {
+                pill(d, "Play >", true);
+            }
+        }
+        None => {
+            let Some(e) = c.champion() else { return };
+            face_frame(d, face_of(c, e), bx + 8.0 + fs / 2.0, y + h / 2.0, fs, WHITE);
+            let left = bx + 16.0 + fs;
+            d.label(&format!("{} wins the cup!", c.name(e)), (left + play[0]) / 2.0, ty - 1.0, 17.0, play[0] - left - 8.0, LIT);
+            pill(d, "Champion >", true);
+        }
+    }
+}
+
+/// The standings table over the bracket (Tab): the last result, the match count, the rules, then everyone (the ones
+/// still in first, then by wins and games) with their wins, losses and games.
+fn table(d: &mut Draw, m: &Menu, c: &Cup, [x, y, w, h]: [f32; 4], next: Option<(usize, usize)>) {
+    let pw = w.min(440.0);
+    let px = x + (w - pw) / 2.0;
+    d.box3([px, y, pw, h], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 124.0);
+    let (ix, iw) = (px + 16.0, pw - 32.0);
     let mut cy = y + 12.0;
+    d.label("Standings", px + pw / 2.0, cy, 20.0, iw, INK);
+    cy += 26.0;
+    if let Some(at) = next {
+        let (n, all) = c.number(at);
+        d.label(&format!("MATCH {n} OF {all} NEXT"), px + pw / 2.0, cy, 10.0, iw, MUTED);
+        cy += 16.0;
+    }
     if let Some(at) = c.last
         && let Some(sc) = c.results[at.0][at.1]
         && let (Side::In(a), Side::In(b)) = (c.side(at.0, at.1, sc.winner), c.side(at.0, at.1, 1 - sc.winner))
@@ -240,58 +525,16 @@ fn side_panel(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 
         fit_text(d, &format!("{} beat {} {}-{}", c.name(a), c.name(b), sc.won[sc.winner], sc.won[1 - sc.winner]), ix, cy + 13.0, 14.0, iw, INK);
         cy += 36.0;
     }
-    if let Some((at, [a, b])) = next {
-        fit_text(d, &format!("NEXT MATCH · {}", c.match_name(at).to_uppercase()), ix, cy, 10.0, iw, MUTED);
-        let court = c.court(at).map_or("Random court".to_string(), |k| m.court_short(text, k));
-        fit_text(d, &court, ix, cy + 12.0, 11.0, iw, MUTED);
-        let fs = 34.0;
-        // F10: each side's character from their last match (picked again on the select before this one)
-        for (e, fx) in [(a, ix + fs / 2.0), (b, ix + iw - fs / 2.0)] {
-            if let Some((ch, _)) = c.played.get(e).copied().flatten() {
-                face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), fx, cy + 28.0 + fs / 2.0, fs, WHITE);
-            }
-        }
-        let vs = format!("{}  VS  {}", c.name(a), c.name(b));
-        d.label(&vs, x + w / 2.0, cy + 38.0, 14.0, iw - 2.0 * fs - 8.0, INK);
-        cy += 28.0 + fs + 6.0;
-        let r = &c.entry.rules;
-        let people: Vec<String> = [a, b].iter().filter(|&&e| c.entry.entrants[e].human()).map(|&e| c.name(e)).collect();
-        let hint = if let Some(h) = m.cup_hint() {
-            h
-        } else if m.tour.skipping.is_some() {
-            "Playing it out...".to_string()
-        } else {
-            let start = match m.tour.start_at {
-                Some(t) => format!("Starts in {}", t.saturating_duration_since(Instant::now()).as_secs() + 1),
-                None => "Play when ready".into(),
-            };
-            match people.len() {
-                0 if r.cpu == CpuMatches::Skip => format!("{start}: two computer players, played out unseen"),
-                0 => format!("{start}: two computer players"),
-                1 => format!("{start}. {}: grab a controller", people[0]),
-                _ => format!("{start}. Grab a controller each"),
-            }
-        };
-        fit_text(d, &hint, ix, cy, 11.0, iw, INK);
-        cy += 16.0;
-        let sets = if r.sets == 1 { "1 set".to_string() } else { format!("best of {} sets", r.sets) };
-        let saved = if m.tour.online { "" } else { " · saved" };
-        fit_text(d, &format!("{sets} · {} games · still in {} of {}{saved}", r.games, c.still_in(), c.entry.size), ix, cy, 10.0, iw, MUTED);
-        cy += 16.0;
-        if m.tour.skipping.is_none() {
-            let rect = [ix, cy, iw, 28.0];
-            d.pill_at(rect, [INK, WHITE, ON], 128.0);
-            d.label(&format!("Play >  {} vs {}", c.name(a), c.name(b)), x + w / 2.0, cy + 6.0, 14.0, iw - 16.0, INK);
-            d.hit(rect, pointer::Act::Row(0, pointer::OK));
-        }
-        cy += 36.0;
-    }
-    // the table: everyone, the ones still in first, then by wins and games
+    let r = &c.entry.rules;
+    let sets = if r.sets == 1 { "1 set".to_string() } else { format!("best of {} sets", r.sets) };
+    let saved = if m.tour.online { "" } else { " · saved" };
+    fit_text(d, &format!("{sets} · {} games · still in {} of {}{saved}", r.games, c.still_in(), c.entry.size), ix, cy, 10.0, iw, MUTED);
+    cy += 18.0;
     let mut t = c.table();
     t.retain(|row| row.entrant < c.entry.entrants.len());
     t.sort_by_key(|row| (row.out, -row.won, row.lost, -(row.games[0] - row.games[1])));
     let room = y + h - 10.0 - cy;
-    let rh = (room / (t.len() + 1) as f32).min(16.0);
+    let rh = (room / (t.len() + 1) as f32).min(18.0);
     if rh < 8.0 {
         return;
     }
@@ -307,7 +550,9 @@ fn side_panel(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 
     for (k, row) in t.iter().enumerate() {
         let ry = cy + rh * (k + 1) as f32;
         let rgb = if row.out { FADED } else { INK };
-        fit_text(d, &c.name(row.entrant), ix, ry, ts, iw - 100.0, rgb);
+        let fx = ix + ts / 2.0;
+        face_frame(d, face_of(c, row.entrant), fx, ry + ts / 2.0, ts + 2.0, if row.out { [80.0; 3] } else { WHITE });
+        fit_text(d, &c.name(row.entrant), ix + ts + 6.0, ry, ts, iw - 106.0 - ts, rgb);
         for (s, at) in [(row.won.to_string(), 78.0), (row.lost.to_string(), 56.0), (format!("{}-{}", row.games[0], row.games[1]), 0.0)] {
             let sw = d.width(&s, ts);
             d.text(&s, col(at) - sw, ry, ts, rgb);
