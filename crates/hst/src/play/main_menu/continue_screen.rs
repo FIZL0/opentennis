@@ -356,10 +356,11 @@ const FACT_H: f32 = 28.0;
 const SERVE: [f32; 3] = frame::GOLD;
 
 /// B750: a card's design width (units, scaled as one to fit), its mode band's height, the most a card
-/// is scaled up and the gap between cards.
+/// is scaled up and the gap between cards. B805: sized as if the most saves kept ([`save_game::KEEP`]) were all there,
+/// so one save is a card among the list's, not the whole screen.
 const CARD_W: f32 = 240.0;
 const HEAD_H: f32 = 24.0;
-const MAX_SCALE: f32 = 3.0;
+const MAX_SCALE: f32 = 1.25;
 const GAP: f32 = 8.0;
 /// The pause board's scale on a card: across the card inside its margins.
 const BOARD_K: f32 = (CARD_W - 12.0) / saved_board::WIDTH;
@@ -398,17 +399,20 @@ fn card_h(cards: &[Card]) -> f32 {
     3.0 + HEAD_H + 2.0 + board + 6.0 + FACT_H + 6.0
 }
 
-/// The cards' grid in the room `[x, y, w, h]` for `n` cards `card_h` high: how many across (B750: as many as shows
-/// them biggest), the scale and the first card's corner.
+/// The cards' grid in the room `[x, y, w, h]` for `n` cards `card_h` high: how many across, the scale and the first
+/// card's corner. B805: laid out for room for [`save_game::KEEP`] cards (as many across as shows that many biggest),
+/// so the size doesn't change with the count; the cards there sit in reading order, centred in the room.
 pub(super) fn grid(n: usize, card_h: f32, [x, y, w, h]: [f32; 4]) -> (usize, f32, [f32; 2]) {
-    let n = n.max(1);
+    let slots = n.max(save_game::KEEP);
     let fit = |cols: usize| {
-        let rows = n.div_ceil(cols);
+        let rows = slots.div_ceil(cols);
         ((w - GAP * (cols - 1) as f32) / cols as f32 / CARD_W).min((h - GAP * (rows - 1) as f32) / rows as f32 / card_h)
     };
-    let cols = (2..=n).fold(1, |best, c| if fit(c) > fit(best) + 0.001 { c } else { best });
-    let rows = n.div_ceil(cols);
+    let cols = (2..=slots).fold(1, |best, c| if fit(c) > fit(best) + 0.001 { c } else { best });
     let s = fit(cols).min(MAX_SCALE);
+    // the cards there: as many across as fit, no more than there are
+    let cols = cols.min(n.max(1));
+    let rows = n.max(1).div_ceil(cols);
     let (cw, ch) = (CARD_W * s, card_h * s);
     let used = [cols as f32 * cw + (cols - 1) as f32 * GAP, rows as f32 * ch + (rows - 1) as f32 * GAP];
     (cols, s, [x + (w - used[0]) / 2.0, y + (h - used[1]) / 2.0])
@@ -684,8 +688,15 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
         local(vec![6, 11], [4, 2], [2, 1], 0, vec![[6, 4]], 300, Mode::Local),
         local(vec![0, 9, 4, 2], [3, 3], [3, 3], 1, vec![], 3 * 3600, Mode::Online),
         local(vec![7, 12], [5, 6], [0, 2], 1, vec![[3, 6], [7, 5]], 2 * 86400, Mode::Local),
+        local(vec![1, 3], [1, 0], [0, 0], 0, vec![], 3 * 86400, Mode::Local),
+        local(vec![2, 5, 8, 10], [2, 4], [1, 3], 0, vec![[6, 2]], 6 * 86400, Mode::Local),
     ];
-    let n = if screen == "continue-one" { 1 } else { 3 };
+    // B805: `continue-screen-one` / `-five`: the screen open with one save and with the most kept
+    let n = match screen {
+        "continue-one" | "continue-screen-one" => 1,
+        "continue-screen-five" => 5,
+        _ => 3,
+    };
     m.saved.list = heads.into_iter().take(n).enumerate().map(|(i, h)| Card::new(PathBuf::from(format!("sample-{i}.save")), h)).collect();
     m.saved.loaded = true;
     if screen == "continue" {
@@ -695,7 +706,7 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     if screen == "continue-dead" {
         m.saved.list[0].refusal = Some("Mods changed".into());
     }
-    m.saved.open = matches!(screen, "continue-screen" | "continue-delete" | "continue-dead");
+    m.saved.open = matches!(screen, "continue-screen" | "continue-screen-one" | "continue-screen-five" | "continue-delete" | "continue-dead");
     m.saved.ask = (screen == "continue-delete").then_some(1);
     m.sel = 0;
 }
@@ -825,6 +836,8 @@ pub(super) mod tests {
                 assert!(s <= MAX_SCALE);
                 assert!(x >= room[0] - 0.01 && x + w <= room[0] + room[2] + 0.01 && y >= room[1] - 0.01 && y + h <= room[1] + room[3] + 0.01, "{a} {n}");
                 assert!(s > 0.4, "{a} {n}: {s}");
+                // B805: one save's card is as big as one of five's
+                assert_eq!(s, grid(save_game::KEEP, ch, room).1, "{a} {n}");
             }
         }
     }

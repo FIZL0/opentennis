@@ -168,10 +168,19 @@ fn name(r: Row) -> &'static str {
     }
 }
 
+/// B805: the Continue tile's line: how many matches are saved, never which.
+fn continue_tagline(n: usize) -> String {
+    match n {
+        0 | 1 => "Pick up where you left off".into(),
+        n => format!("{n} saved matches to pick up"),
+    }
+}
+
 /// A tile's line under its name: the saved match, the rematch, the update counts where the row has them.
 fn tagline(m: &Menu, text: &Text, r: Row) -> String {
     match r {
-        Row::Continue => m.newest_save().map_or("Pick the saved match up where you left it".into(), |c| m.save_line(&c.head)),
+        // B805: generic, it never names the saved match
+        Row::Continue => continue_tagline(m.saved.list.len()),
         Row::Rematch => m.rematch_lines(text).0,
         Row::Local => "Singles, doubles or a cup with friends".into(),
         Row::Gauntlet => "One loss ends the run. How high can you climb?".into(),
