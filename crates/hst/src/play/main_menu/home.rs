@@ -361,7 +361,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
                     super::frame::dotted(d, &m.save_line(&c.head), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
                 } else if let Some(c) = &m.saved.cup {
                     // B803: only the saved tournament
-                    super::frame::dotted(d, &format!("Tournament · {}", c.resume_line()), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
+                    super::frame::dotted(d, &format!("Tournament · {}", super::continue_cup::round(c)), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
                 }
                 let more = m.continue_len().saturating_sub(1);
                 if more > 0 {

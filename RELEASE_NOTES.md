@@ -34,3 +34,4 @@
 - The tournament's character select no longer offers to change your name, since tournament names are already set.
 - Continue: saved matches now show as smaller cards that fit several to a screen, matches saved in an older version of the game can be resumed (one that won't load starts again from its first point with the same setup), and the main menu's Continue tile no longer names the saved match.
 - Online menu: the stray blue line through the menu's bars is gone, and moving up and down in the Team up menu no longer scrolls the Online menu behind it.
+- The Play menu's Tournament row now just says "Tournament" (it used to show the saved cup's next match and get cut off). A tournament in progress shows on the Continue screen as its own card after your saved matches, with its next round, next match and how many players are still in; you can resume it or delete it there.
