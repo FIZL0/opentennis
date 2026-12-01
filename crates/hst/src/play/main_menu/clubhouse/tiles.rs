@@ -81,14 +81,16 @@ pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::
     let k = shown.iter().position(|&(i, _)| i == sel)?;
     let lay = lay(m.grid.view, shown.len());
     let [x0, y0, w0, h0] = *lay.tiles.get(k)?;
-    // grown as the chosen one is (`tiles`)
+    // grown as the chosen one is (`tiles`), and B809: breathing about its centre as drawn this frame
     let grow = 8.0;
+    let b = breath(m.add.clock());
+    let (w, h) = ((w0 + grow) * b, (h0 + grow) * b);
+    let (cx, cy) = (x0 + w0 / 2.0, y0 + h0 / 2.0);
     Some(super::super::slide::Tile {
-        rect: [x0 - grow / 2.0, y0 - grow / 2.0, w0 + grow, h0 + grow],
+        rect: [cx - w / 2.0, cy - h / 2.0, w, h],
         hue: hue(shown[k].1),
         name: [x0 + 12.0, y0 + 6.0],
         size: 22.0f32.min(h0 - 12.0),
-        origin: [m.grid.view[0], m.grid.view[1]],
     })
 }
 
