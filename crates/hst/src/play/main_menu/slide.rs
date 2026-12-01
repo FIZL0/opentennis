@@ -56,11 +56,15 @@ pub(super) struct Slide {
     opened: Option<(Page, Tile)>,
     /// F47: the zoom's last frame up to its last 3D card (`Tex::Preview`): where the cards were drawn, in draw order.
     cards: Vec<Quad>,
+    /// B809: the page left at the last change (going back to it mid-zoom turns the zoom round), and the menu's view's
+    /// top left on the centred screen this frame (`set_view`).
+    left: Option<Page>,
+    origin: [f32; 2],
 }
 
 impl Default for Slide {
     fn default() -> Self {
-        Slide { on: None, last: Vec::new(), old: Vec::new(), t: 2.0 * HALF, dir: 1.0, zoom: None, tile: None, opened: None, cards: Vec::new() }
+        Slide { on: None, last: Vec::new(), old: Vec::new(), t: 2.0 * HALF, dir: 1.0, zoom: None, tile: None, opened: None, cards: Vec::new(), left: None, origin: [0.0; 2] }
     }
 }
 
@@ -77,7 +81,9 @@ impl Slide {
         if let Some((_, t)) = self.opened.filter(|(p, _)| p.same(page)) {
             zoom::recolour(&mut quads, t.hue);
         }
-        if let Some(from) = self.on.filter(|&s| s != page) {
+        let turned = self.turn(page, &mut quads);
+        if let Some(from) = self.on.filter(|&s| s != page && !turned) {
+            self.left = Some(from);
             let screen = page.screen;
             let from_screen = from.screen;
             // no slide into a match (the window hides) or out of one (back to the menus)
@@ -91,12 +97,12 @@ impl Slide {
             if !still {
                 if let Some(t) = self.tile.filter(|_| from.home()) {
                     // out of the chosen tile
-                    self.zoom = Some(Zoom { tile: t, back: false });
+                    self.zoom = Some(Zoom::new(t, false));
                     self.opened = Some((page, t));
                     zoom::recolour(&mut quads, t.hue);
                 } else if let Some((_, t)) = self.opened.filter(|(p, _)| p.same(from) && page.home()) {
                     // back into the tile it came from, where it is now
-                    self.zoom = Some(Zoom { tile: tile.map_or(t, |now| Tile { hue: t.hue, ..now }), back: true });
+                    self.zoom = Some(Zoom::new(tile.map_or(t, |now| Tile { hue: t.hue, ..now }), true));
                 }
             }
             if page.home() {
@@ -107,17 +113,23 @@ impl Slide {
         }
         if page.home() {
             self.tile = tile;
+            // B809: a zoom ending on the home lands on its tile as it breathes now
+            if let (Some(z), Some(now)) = (self.zoom.as_mut().filter(|z| z.homeward()), tile) {
+                z.tile.rect = now.rect;
+            }
         }
         self.on = Some(page);
         self.last = quads.clone();
         if let Some(z) = &self.zoom {
             if self.t < z.len() {
-                let out = z.frame(self.t, &self.old, quads);
+                let out = z.frame(self.t, &self.old, quads, self.origin);
                 let n = out.iter().rposition(|q| matches!(q.tex, super::Tex::Preview(_))).map_or(0, |i| i + 1);
                 self.cards = out[..n].to_vec();
                 return out;
             }
             self.zoom = None;
+            // B809: a turned zoom can end early: no plain slide's tail after it
+            self.t = self.t.max(2.0 * HALF);
         }
         match self.incoming() {
             Some((dx, a)) => shift(quads, dx, a),
@@ -126,6 +138,32 @@ impl Slide {
                 shift(self.old.clone(), -self.dir * TRAVEL * e, 1.0 - e)
             }
         }
+    }
+
+    /// B809: going back to the page the zoom under way left (Back mid-zoom, or the tile again while it zooms back
+    /// in): the zoom turns round from the frame on screen instead of starting over; `quads` the page coming, in the
+    /// tile's colour if it's the tile's page. Whether it turned.
+    fn turn(&mut self, page: Page, quads: &mut [Quad]) -> bool {
+        let Some(from) = self.on.filter(|&s| s != page && self.left == Some(page)) else { return false };
+        let Some(z) = self.zoom.as_ref().filter(|z| self.t < z.len()) else { return false };
+        let z = z.turn(self.t);
+        if page.home() {
+            self.opened = None;
+        } else {
+            self.opened = Some((page, z.tile));
+            zoom::recolour(quads, z.tile.hue);
+        }
+        self.zoom = Some(z);
+        self.t = 0.0;
+        self.old = std::mem::take(&mut self.last);
+        self.left = Some(from);
+        true
+    }
+
+    /// B809: the menu's view's top left on the centred screen this frame (`Grid::view`'s): where the zoom's title band
+    /// and tab start, at the Menu Size the page lays out at.
+    pub(super) fn set_view(&mut self, view: [f32; 4]) {
+        self.origin = [view[0], view[1]];
     }
 
     /// F47: while a zoom out of a tile still shows the leaving home screen's 3D card, the frame up to it (the card

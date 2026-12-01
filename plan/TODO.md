@@ -41,7 +41,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [ ] **F24** (follow-up, normal) Challenge Special Class cards: group the 28 Special matches into 14 opponent cards, each with a Singles and a Doubles button and a match rating per format, as in research/journal/2026-11-30-r19-challenge-format-choice/SPEC.md | files: crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs | test: challenge_cards
-- [ ] **B809** (follow-up, normal) Tile zoom polish: Back mid-zoom reverses from the frame on screen instead of snapping; morph starts from the tile's breathing scale; check the band wipe/morph target with safe-area insets and a portrait window | files: crates/hst/src/play/main_menu/slide.rs, crates/hst/src/play/main_menu/slide/zoom.rs, crates/hst/src/play/main_menu/clubhouse/tiles.rs | after: F47
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

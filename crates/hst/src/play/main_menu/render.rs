@@ -54,6 +54,7 @@ pub(super) fn draw(
     let page = if menu.screen == Screen::Confirm && !menu.online() { Screen::Chars } else { menu.screen };
     // F47: Continue's page over the main screen moves as a page of its own; out of a Clubhouse tile, the zoom
     let page = slide::Page { screen: page, saved: page == Screen::Main && menu.saved.open };
+    slide.set_view(menu.grid.view);
     let quads = slide.flow(page, clubhouse::chosen_tile(&menu), quads, time.delta_secs() * 60.0);
     grow(&mut commands, &parents, quads.len());
     let scale = window.single().map_or(1.0, super::super::widescreen::unit_px) * super::super::widescreen::menu_scale();
