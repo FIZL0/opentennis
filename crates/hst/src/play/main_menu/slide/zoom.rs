@@ -221,7 +221,19 @@ impl Zoom {
     /// Whether the leaving home screen is still mostly there (its 3D card rides it at full opacity until the screen
     /// has half faded).
     pub(in super::super) fn leaving(&self, t: f32) -> bool {
-        !self.back && !self.turned && ease_in(self.clock(t) / open::OUT) < 0.5
+        let c = self.clock(t);
+        match (self.back, self.turned) {
+            (false, false) => ease_in(c / open::OUT) < 0.5,
+            // B809: a zoom back in turned round to go out again: the home leaves the way it came
+            (true, true) => ease_out((c - close::IN.0) / close::IN.1) >= 0.5,
+            _ => false,
+        }
+    }
+
+    /// B809: whether it ends on the home screen (back into the tile, or out of it turned round): its tile then follows
+    /// the live one, breathing.
+    pub(in super::super) fn homeward(&self) -> bool {
+        self.back != self.turned
     }
 }
 
@@ -513,7 +525,7 @@ mod tests {
         // the home's 3D card waits until the home is half back, then rides it
         assert_eq!(back.incoming(0.0), None);
         assert_eq!(back.incoming(t), Some(0.0));
-        assert!(!back.leaving(t));
+        assert!(!back.leaving(t) && back.homeward() && !back.turn(1.0).homeward());
         // and turned again, forward from there
         let again = back.turn(2.0);
         assert_eq!(again.len(), z.len() - (t - 2.0));

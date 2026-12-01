@@ -113,6 +113,10 @@ impl Slide {
         }
         if page.home() {
             self.tile = tile;
+            // B809: a zoom ending on the home lands on its tile as it breathes now
+            if let (Some(z), Some(now)) = (self.zoom.as_mut().filter(|z| z.homeward()), tile) {
+                z.tile.rect = now.rect;
+            }
         }
         self.on = Some(page);
         self.last = quads.clone();
