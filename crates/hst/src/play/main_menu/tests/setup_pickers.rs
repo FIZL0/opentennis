@@ -222,4 +222,15 @@ fn first_server_random_and_the_rule_reach_the_match() {
     m.doubles = false;
     m.first_serve = 3;
     assert_eq!((m.first_serve_choice(), flag(&m)), (0, 0), "3P isn't on court in singles");
+    // Start, then Rematch: the same server again (Random isn't drawn again)
+    let mut m = Menu { screen: Screen::Confirm, seats: [Some(Dev::Keys), Some(pad), None, None], court: 3, umpire: 2, ..default() };
+    m.players.iter_mut().for_each(|p| p.ready = true);
+    m.serve_dice = 1 << 24;
+    assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2), Effect::Launch]);
+    let first = m.args(&[]);
+    assert_eq!(flag(&m), 1);
+    (m.screen, m.sel) = (Screen::Main, 0);
+    assert_eq!(m.main_rows()[0], home::Row::Rematch);
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!(m.args(&[]), first);
 }
