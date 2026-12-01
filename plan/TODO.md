@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [~] **F22** Build the option a person approves on concept K3's page: Main menu with charm (Park or Clubhouse) and Challenge/Gauntlet on the normal character select, singles and doubles; rough build on concept/menu-charm | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/home.rs, crates/hst/src/play/main_menu/roster.rs BLOCKED: waiting for your OK on https://claude.ai/artifact/3JLvDgjihUHU2YG1KAMQPo (asked 2026-11-30 21:41)
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
