@@ -93,7 +93,8 @@ fn offbeat_first_server_next_set_after_a_tiebreak() {
 }
 
 #[test]
-fn offbeat_first_server_out_of_range_wraps() {
-    assert_eq!(Score::first_server(3, 2), Score::first_server(1, 2));
-    assert_eq!(Score::first_server(-1, 4), Score::first_server(3, 4));
+fn offbeat_first_server_not_on_court_is_1p() {
+    assert_eq!(Score::first_server(2, 2), Score::new(), "no 3P in singles");
+    assert_eq!(Score::first_server(3, 2), Score::new(), "no 4P in singles");
+    assert_eq!(Score::first_server(-1, 4), Score::new());
 }

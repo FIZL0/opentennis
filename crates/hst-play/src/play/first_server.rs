@@ -8,7 +8,7 @@ use hst_sim::score::Score;
 use super::Game;
 
 /// The match slot that serves first.
-#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FirstServer(pub u8);
 
 impl FirstServer {

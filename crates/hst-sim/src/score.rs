@@ -82,11 +82,11 @@ impl Score {
         Score { receiver: 1, ..Score::default() }
     }
 
-    /// A fresh match with `server` serving first (0-3, taken modulo the `players` on court; in doubles it also
-    /// picks the serving team). The rotation goes on from that player in the usual order, so player 0 is
-    /// `Score::new()`, the original's start.
+    /// A fresh match with `server` serving first (0-3; in doubles it also picks the serving team; a player not on
+    /// court, 3P or 4P in singles, gives player 0). The rotation goes on from that player in the usual order, so
+    /// player 0 is `Score::new()`, the original's start.
     pub fn first_server(server: i32, players: i32) -> Self {
-        let server = server.rem_euclid(players.max(1));
+        let server = if (0..players).contains(&server) { server } else { 0 };
         Score { rotation: server, server, receiver: receiver_of(server, DEUCE_COURT, players), ..Score::default() }
     }
 
