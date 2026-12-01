@@ -26,7 +26,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **F24** (follow-up, normal) Challenge Special Class cards: group the 28 Special matches into 14 opponent cards, each with a Singles and a Doubles button and a match rating per format, as in research/journal/2026-11-30-r19-challenge-format-choice/SPEC.md | files: crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs | test: challenge_cards
+- [ ] **F24** (follow-up, normal) Challenge Special Class cards: group the 28 Special matches into 14 opponent cards, each with a Singles and a Doubles button and a match rating per format, as in research/journal/2026-11-30-r19-challenge-format-choice/SPEC.md (split into F24b; grouping and rating storage landed) | files: crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs | test: challenge_cards
 - [ ] **F24b** (follow-up, normal) Challenge Special Class card list and Singles/Doubles choice page: show the 14 opponent cards from challenge_cards::cards(), each with a Singles and a Doubles button showing that format's best Match Rating (Progress::best_rating), as in research/journal/2026-11-30-r19-challenge-format-choice/SPEC.md. The grouping and rating storage already landed in F24 (journal research/journal/2026-11-30-f24-challenge-cards/). Check: test challenge_cards plus a --shot of the Special Class page at 16:9 and 4:3 | files: crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs | test: challenge_cards
 ### Stretch
 
