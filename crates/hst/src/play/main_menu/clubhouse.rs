@@ -1,50 +1,41 @@
-//! F22: the Clubhouse main menu (concept K3, round 2, approved 2026-11-30). A sky that follows the local hour
-//! (morning, day, sunset, night) behind the disc's court photo, softened and slowly panning; the main rows as big colour
-//! tiles in two columns, each with a mascot peeking over its top and its tagline wrapped under its name; the chosen tile
-//! rimmed in gold, its mascot up and rocking with a greeting in a bubble, a ball hopping along its top (arcing across
-//! when the choice moves). A press squashes the tile before it opens. On the right the player card: the saved names in
-//! turn, your favorite character (else the last one played) live in 3D, the Challenge and Gauntlet numbers, and the
-//! original's Data > Stats rows we don't count yet. A tip ticker along the foot, Quit under it.
+//! F22: the Clubhouse main menu (concept K3, round 2, approved 2026-11-30; concept r3 2026-12-01). A sky that follows
+//! the local hour (morning, day, sunset, night) behind the disc's court photo, softened and slowly panning; the main
+//! rows as big colour tiles in two columns, Online top right, each with its tagline wrapped under its name; the chosen
+//! tile grows inside a gold rim of its own rounded shape, its words staying put. A press squashes the tile before it
+//! opens. On the right the player card: player 1 (the first saved name; L1 / R1 flip to the others), your favorite
+//! character (else the last one played) live in 3D, the Challenge and Gauntlet numbers, and the career stats rows.
+//! Quit along the foot.
 //!
 //! The rows and what ✕ does are `home.rs`'s (`main_rows`, `main_step`); up / down walk them as before, left / right
 //! jump to the other column. `HST_MAIN_STYLE=list` brings the old list back; `HST_CLUB_HOUR=18` picks the sky's hour
 //! (for shots), `HST_CLUB_RAW=1` shows the court photo untreated.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use super::home::{Row, para};
-use super::{Anchor, Dev, Draw, Effect, GRID, Menu, Press, Screen, Tex, Text, WHITE, Who, pointer};
+use super::{Anchor, Dev, Draw, Effect, Menu, Press, Screen, Tex, Text, WHITE, Who, pointer};
 
 const INK: [f32; 3] = [15.0; 3];
 const GOLD: [f32; 3] = [128.0, 112.0, 30.0];
 /// How long a pressed tile squashes before its row opens (s).
 const PRESS: f32 = 0.14;
 /// How long the ball takes to arc from the last chosen tile to the new one (s).
-const ARC: f32 = 0.4;
 /// The gap between tiles, a tile's width.
 const GAP: f32 = 10.0;
 const TILE_W: f32 = 170.0;
 
 /// The Clubhouse's moving parts: the ball's last tile and when the choice moved (set while drawing), and a tile's
 /// press waiting for its squash.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct Club {
-    /// The chosen row last drawn (+1; 0 none yet).
-    seen: AtomicU32,
-    /// The row the ball arcs from (+1; 0 none) and the clock when it left (bits of f32 in the low half).
-    hop: AtomicU64,
     /// The press: who pressed, the row, seconds since.
     press: Option<(Dev, usize, f32)>,
     /// The press's ✕ going through to `main_step` now.
     firing: bool,
     /// The live menu runs: presses wait for their squash (tests' presses open at once).
     live: bool,
-}
-
-impl Clone for Club {
-    fn clone(&self) -> Self {
-        Club { seen: AtomicU32::new(self.seen.load(Relaxed)), hop: AtomicU64::new(self.hop.load(Relaxed)), press: self.press, firing: self.firing, live: self.live }
-    }
+    /// Concept r3: which saved player the card shows (0 = player 1, the main one; L1 / R1 flip it).
+    card: usize,
 }
 
 /// Whether the main screen is the Clubhouse (not `HST_MAIN_STYLE=list`).
@@ -79,6 +70,13 @@ impl Menu {
             return false;
         }
         if self.club.press.is_some() {
+            return true;
+        }
+        // concept r3: L1 / R1 flip the player card through the saved players; it rests on player 1
+        if k.prev || k.next {
+            let n = self.names.saved.len().clamp(1, 4);
+            self.club.card = (self.club.card + if k.next { 1 } else { n - 1 }) % n;
+            out.push(Effect::Sound(0));
             return true;
         }
         let rows = self.main_rows();
@@ -155,7 +153,7 @@ fn tagline(m: &Menu, text: &Text, r: Row) -> String {
         Row::Mods if super::mods_screen::reload_due(m) => "New mods are in: reload to play them".into(),
         Row::Mods => "New players, courts and looks".into(),
         Row::Settings => "Display, sound, controls".into(),
-        Row::Extras => "Credits and support".into(),
+        Row::Extras => "Support my work on Ko-fi".into(),
         Row::ModUpdates => match super::mods_screen::updating(m) {
             (n, going) if going == n => format!("Updating {n} mod{}...", if n == 1 { "" } else { "s" }),
             (1, _) => "1 mod has an update".into(),
@@ -179,39 +177,13 @@ fn hue(r: Row) -> [f32; 3] {
     }
 }
 
-/// A row's mascot: a stock character each (their face icon), the same whichever rows are up.
-fn mascot(r: Row) -> Who {
-    Who::Disc(GRID[(r as usize * 5 + 1) % GRID.len()].0)
-}
-
-/// The faces the main screen draws (`home::faces` loads them).
+/// The faces the main screen draws (`home::faces` loads them): only the player card's (concept r3: no mascots).
 pub(super) fn faces(m: &Menu) -> Vec<Who> {
     if !on() {
         return Vec::new();
     }
-    let mut v: Vec<Who> = m.main_rows().into_iter().map(mascot).collect();
-    v.push(m.card_who().0);
-    v
+    vec![m.card_who().0]
 }
-
-/// What the chosen tile's mascot says.
-fn greeting(r: Row) -> &'static str {
-    match r {
-        Row::Local => "Let's play!",
-        Row::Challenge => "Think you can beat me?",
-        Row::Gauntlet => "How far can you go?",
-        Row::Online => "Someone's waiting!",
-        Row::Mods => "New faces in town!",
-        Row::Settings => "Tweak away!",
-        Row::Continue => "Where were we?",
-        Row::Rematch => "Again? You're on!",
-        _ => "Hi there!",
-    }
-}
-
-const TIPS: &str = "Lobs show a yellow marker where they land   -   Challenge losses make the next try easier   -   \
-Doubles: your partner covers the other half   -   Press Select on the character select to swap hands   -   \
-Mark a favorite on the character select and it leads your player card   -   ";
 
 /// The tiles shown (Quit has its own pill): each with its place in `main_rows`.
 fn shown(rows: &[Row]) -> Vec<(usize, Row)> {
@@ -256,14 +228,14 @@ fn lay(view: [f32; 4], n: usize) -> Lay {
     let cols = if w >= 2.0 * TILE_W + GAP { 2 } else { 1 };
     let lines = n.div_ceil(cols);
     let fit = |top: f32, foot: f32| (foot - top - GAP * (lines - 1) as f32) / lines as f32;
-    let roomy = [(96.0, true), (60.0, true)].into_iter().find_map(|(head, ticker)| {
-        let th = fit(t0 + head, ticker_y - 8.0).min(60.0);
+    let roomy = [(76.0, false), (60.0, false)].into_iter().find_map(|(head, ticker)| {
+        let th = fit(t0 + head, quit_y - 8.0).min(60.0);
         (th >= 50.0).then_some((t0 + head, th, ticker))
     });
     // no ticker: tiles no taller than the roomy ones were, so the taglines only ever go as the view shrinks
     let (top, th, ticker) = roomy.unwrap_or_else(|| (t0 + 60.0, fit(t0 + 60.0, quit_y - 8.0).clamp(24.0, 50.0), false));
     let foot = if ticker { ticker_y - 8.0 } else { quit_y - 8.0 };
-    let block = cols as f32 * TILE_W + GAP * (cols - 1) as f32;
+        let block = cols as f32 * TILE_W + GAP * (cols - 1) as f32;
     let (x0, card) = if w >= block + 12.0 + CARD_W {
         let spare = w - block - 12.0 - CARD_W;
         let h = (foot + 6.0 - (t0 + 58.0)).min(CARD_FULL);
@@ -311,14 +283,11 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     let lay = lay(m.grid.view, shown(&rows).len());
     let t = d.clock;
     let hour = hour(t);
-    let (top, low, wash, hello) = time_of_day(hour);
+    let (top, low, wash) = time_of_day(hour);
     backdrop(d, m, lay.view, t, top, low, wash);
     tiles(d, m, text, &rows, sel, &lay, t);
     if let Some((rect, full)) = lay.card {
-        card(d, m, rect, full, t, hello);
-    }
-    if let Some(y) = lay.ticker {
-        ticker(d, lay.view, y, t);
+        card(d, m, rect, full);
     }
     // the tab, top left (the original's yellow Main Menu); Back for the pointer, as the other screens' title tabs
     d.anchor = Anchor::Centre;
@@ -384,93 +353,35 @@ fn backdrop(d: &mut Draw, m: &Menu, view: [f32; 4], t: f32, top: [f32; 3], low: 
     clip(d, from, view);
 }
 
-/// The tiles, the chosen one's ball and its mascot's greeting.
+/// The tiles: the chosen one grows a little inside a gold rim of its own rounded shape; a press squashes it. The words
+/// stay put on the tile's resting box whatever it does (concept r3).
 fn tiles(d: &mut Draw, m: &Menu, text: &Text, rows: &[Row], sel: usize, lay: &Lay, t: f32) {
     let shown = shown(rows);
     let rects = lay.tiles.as_slice();
-    let [l0, t0, r0, _] = lay.view;
     let press = m.club.press.map(|(_, row, s)| (row, (s / PRESS).min(1.0)));
-    let mut chosen = None;
-    for (&(i, row), &[x, y, w, h]) in shown.iter().zip(rects) {
+    const R: f32 = 14.0;
+    for (&(i, row), &[x0, y0, w0, h0]) in shown.iter().zip(rects) {
         let on = i == sel;
         let grow = if on { 8.0 } else { 0.0 };
         // a press squashes the tile (wider, lower) and lets it spring back
         let squash = press.filter(|p| p.0 == i).map_or(0.0, |(_, f)| (f * std::f32::consts::PI).sin());
         let (sw, sh) = (grow + 10.0 * squash, grow - 12.0 * squash);
-        let [x, y, w, h] = [x - sw / 2.0, y - sh / 2.0, w + sw, h + sh];
+        let [x, y, w, h] = [x0 - sw / 2.0, y0 - sh / 2.0, w0 + sw, h0 + sh];
         if on {
-            d.pill_at([x - 6.0, y - 6.0, w + 12.0, h + 12.0], [GOLD, GOLD, GOLD], 70.0 + 30.0 * (t * 3.0).sin().abs());
+            // the rim: the tile's own corner, grown by the rim's width, so it follows the shape all round
+            let pad = 5.0;
+            d.box3([x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad], R + pad, [None, None, Some(GOLD)], 70.0 + 30.0 * (t * 3.0).sin().abs());
         }
-        d.box3([x, y, w, h], 14.0, [Some(INK), Some(if on { GOLD } else { WHITE }), Some(hue(row))], 128.0);
-        let size = (if on { 24.0f32 } else { 21.0 }).min(h - 12.0);
-        d.outlined(|d| d.text(name(row), x + 12.0, y + 6.0, size, WHITE));
-        // the line wraps to two under the name (one or none on a lower tile), clear of the mascot
-        let lines = ((h - 12.0 - size) / 12.8).floor().clamp(0.0, 2.0) as usize;
+        d.box3([x, y, w, h], R, [Some(INK), Some(if on { GOLD } else { WHITE }), Some(hue(row))], 128.0);
+        // the words on the resting box: same size and place hovered, pressed or not
+        let size = 22.0f32.min(h0 - 12.0);
+        d.outlined(|d| d.text(name(row), x0 + 12.0, y0 + 6.0, size, WHITE));
+        let lines = ((h0 - 12.0 - size) / 12.8).floor().clamp(0.0, 2.0) as usize;
         if lines > 0 {
-            para(d, &tagline(m, text, row), x + 12.0, y + h - 4.0 - 12.8 * lines as f32, w - 24.0, 9.5, lines, [122.0; 3]);
-        }
-        // the mode's mascot peeking over the tile's top right; the chosen one pops up and rocks
-        let (fs, lift, rock) = if on { (54.0, 10.0 + (t * 5.0).sin().abs() * 6.0, (t * 7.0).sin() * 0.18) } else { (32.0, 0.0, 0.0) };
-        d.q(Tex::Icon(mascot(row)), [0.0, 0.0, 64.0, 64.0], [x + w - fs - 4.0, y - fs * 0.5 - lift, fs, fs], WHITE, 128.0);
-        if let Some(q) = d.out.last_mut() {
-            q.angle = rock;
+            para(d, &tagline(m, text, row), x0 + 12.0, y0 + h0 - 4.0 - 12.8 * lines as f32, w0 - 24.0, 9.5, lines, [122.0; 3]);
         }
         d.hit([x, y, w, h], pointer::Act::Row(i, pointer::OK));
-        if on {
-            chosen = Some(([x, y, w, h], row, fs, lift, x + w / 2.0 < (l0 + r0) / 2.0));
-        }
     }
-    let Some(([x, y, w, _], row, fs, lift, left)) = chosen else { return };
-    // the ball: arcs over from the last chosen tile, then hops along this one's top, its shadow squashing under it
-    let ball_at = |[x, y, w, _]: [f32; 4], t: f32| {
-        let ph = (t * 1.6).fract();
-        let along = if ((t * 0.8) as u32).is_multiple_of(2) { ph } else { 1.0 - ph };
-        [x + 10.0 + (w - fs - 40.0).max(0.0) * along, y - 14.0 - (ph * std::f32::consts::PI).sin() * 26.0, y - 14.0]
-    };
-    let seen = m.club.seen.swap(sel as u32 + 1, Relaxed);
-    if seen != 0 && seen != sel as u32 + 1 {
-        m.club.hop.store(((seen as u64) << 32) | u64::from(t.to_bits()), Relaxed);
-    }
-    let hop = m.club.hop.load(Relaxed);
-    let (from, left_at) = (((hop >> 32) as usize).wrapping_sub(1), f32::from_bits(hop as u32));
-    let here = [x, y, w, 0.0];
-    let [bx, by, ground] = match shown.iter().position(|&(i, _)| i == from).map(|k| rects[k]) {
-        Some(r) if hop != 0 && t - left_at < ARC => {
-            let f = (t - left_at) / ARC;
-            let ([ax, ay, _], [zx, zy, zg]) = (ball_at(r, left_at), ball_at(here, t));
-            let height = 60.0 + 0.25 * ((zx - ax).abs() + (zy - ay).abs());
-            [ax + (zx - ax) * f, ay + (zy - ay) * f - (f * std::f32::consts::PI).sin() * height, zg]
-        }
-        _ => ball_at(here, t),
-    };
-    let by = by.max(t0 + 14.0);
-    let ball = [96.0, 120.0, 30.0];
-    let air = ((ground - by) / 26.0).clamp(0.0, 1.0);
-    d.q(Tex::Solid, [0.0; 4], [bx + 2.0 + 3.0 * air, ground + 11.0, 14.0 - 6.0 * air, 3.0], INK, 60.0);
-    d.pill_at([bx, by - 12.0, 22.0, 22.0], [INK, ball, ball], 128.0);
-    // the mascot's greeting in a bubble beside it, towards the middle
-    let g = greeting(row);
-    let gw = d.width(g, 13.0) + 20.0;
-    let gx = (if left { x + w + 2.0 } else { x + w - fs - 8.0 - gw }).clamp(l0 + 2.0, (r0 - 2.0 - gw).max(l0 + 2.0));
-    let gy = (y - fs * 0.5 - lift + 2.0).max(t0 + 2.0);
-    d.box3([gx, gy, gw, 24.0], 10.0, [Some(INK), Some(INK), Some(WHITE)], 128.0);
-    d.text(g, gx + 10.0, gy + 5.0, 13.0, INK);
-}
-
-/// The tips along the foot, crawling right to left across the view.
-fn ticker(d: &mut Draw, [l, v0, r, v1]: [f32; 4], y: f32, t: f32) {
-    d.anchor = Anchor::Centre;
-    d.q(Tex::Solid, [0.0; 4], [l, y, r - l, 24.0], [20.0, 25.0, 45.0], 120.0);
-    d.q(Tex::Solid, [0.0; 4], [l, y, r - l, 2.0], GOLD, 128.0);
-    let w = d.width(TIPS, 14.0);
-    let x0 = l - (t * 40.0) % w;
-    let from = d.out.len();
-    let mut k = 0.0;
-    while x0 + w * k < r {
-        d.text(TIPS, x0 + w * k, y + 5.0, 14.0, WHITE);
-        k += 1.0;
-    }
-    clip(d, from, [l, v0, r, v1]);
 }
 
 /// The hour the sky follows: `HST_CLUB_HOUR` (for shots), else the local clock's (read again every half minute).
@@ -504,29 +415,34 @@ fn local_hour() -> f32 {
     now.get_hours() as f32 + now.get_minutes() as f32 / 60.0
 }
 
-/// Sky top, sky low and the photo's wash for the hour, and the card's hello: morning blue, midday bright, sunset
-/// orange, night navy.
-fn time_of_day(h: f32) -> ([f32; 3], [f32; 3], f32, &'static str) {
+/// Sky top, sky low and the photo's wash for the hour: morning blue, midday bright, sunset orange, night navy.
+fn time_of_day(h: f32) -> ([f32; 3], [f32; 3], f32) {
     match h as u32 {
-        5..=10 => ([60.0, 95.0, 128.0], [120.0, 115.0, 90.0], 60.0, "Good morning!"),
-        11..=16 => ([50.0, 90.0, 128.0], [110.0, 125.0, 128.0], 40.0, "Lovely day for it!"),
-        17..=19 => ([125.0, 75.0, 30.0], [60.0, 30.0, 70.0], 75.0, "One more before dark?"),
-        _ => ([10.0, 15.0, 40.0], [40.0, 30.0, 70.0], 90.0, "Night match under the lights!"),
+        5..=10 => ([60.0, 95.0, 128.0], [120.0, 115.0, 90.0], 60.0),
+        11..=16 => ([50.0, 90.0, 128.0], [110.0, 125.0, 128.0], 40.0),
+        17..=19 => ([125.0, 75.0, 30.0], [60.0, 30.0, 70.0], 75.0),
+        _ => ([10.0, 15.0, 40.0], [40.0, 30.0, 70.0], 90.0),
     }
 }
 
 /// The player card: the name, your character turning in 3D, what we keep, and the original's stats rows (F23: the
 /// name's career stats).
 /// `full`: the original's rows fit too.
-fn card(d: &mut Draw, m: &Menu, [cx, cy, cw, ch]: [f32; 4], full: bool, t: f32, hello: &str) {
+fn card(d: &mut Draw, m: &Menu, [cx, cy, cw, ch]: [f32; 4], full: bool) {
     d.box3([cx, cy, cw, ch], 16.0, [Some(INK), Some(WHITE), Some([118.0, 112.0, 100.0])], 128.0);
-    // the names saved (names.txt) take turns on the card, every 5 s
+    // concept r3: player 1 (the first saved name) unless L1 / R1 flipped to another saved player
     let names: Vec<&str> = m.names.saved.iter().map(String::as_str).take(4).collect();
-    let k = if names.is_empty() { 0 } else { (t / 5.0) as usize % names.len() };
+    let k = if names.is_empty() { 0 } else { m.club.card % names.len() };
     let who = names.get(k).copied().unwrap_or("Player 1");
     d.box3([cx + 8.0, cy + 8.0, cw - 16.0, 34.0], 10.0, [Some(INK), None, Some([40.0, 60.0, 100.0])], 128.0);
-    d.label(who, cx + cw / 2.0, cy + 14.0, 22.0, cw - 60.0, WHITE);
+    d.label(who, cx + cw / 2.0, cy + 14.0, 22.0, cw - 90.0, WHITE);
     if names.len() > 1 {
+        // the bumpers' hint either side of the name
+        for (label, bx, flip) in [("L1", cx + 14.0, false), ("R1", cx + cw - 40.0, true)] {
+            d.box3([bx, cy + 15.0, 26.0, 20.0], 8.0, [Some(INK), None, Some([90.0; 3])], 128.0);
+            d.label(label, bx + 13.0, cy + 17.0, 12.0, 24.0, WHITE);
+            d.hit([bx, cy + 15.0, 26.0, 20.0], pointer::press(move |k| if flip { k.next = true } else { k.prev = true }));
+        }
         let dots = names.len() as f32;
         for j in 0..names.len() {
             let on = j == k;
@@ -539,7 +455,6 @@ fn card(d: &mut Draw, m: &Menu, [cx, cy, cw, ch]: [f32; 4], full: bool, t: f32, 
     d.q(Tex::Preview(0), super::previews::FIT, [model[0] + 4.0, model[1] + 4.0, model[2] - 8.0, model[3] - 8.0], WHITE, 128.0);
     let (_, fav) = m.card_who();
     d.text(if fav { "Your favorite" } else { "Last played" }, cx + 20.0, cy + 64.0, 9.0, WHITE);
-    d.text(hello, cx + 10.0, cy + 212.0, 11.0, [30.0; 3]);
     // what we keep: the Challenge class / cleared / tier, the Gauntlet best
     let mut kept: Vec<(String, String)> = super::challenge_screen::card().into_iter().map(|(a, b)| (a.to_string(), b)).collect();
     let (run, best) = super::gauntlet::card();
@@ -637,6 +552,6 @@ mod tests {
         }
         // 4:3 at Menu Size 1: the full card beside two columns, the ticker on
         let lay = lay(super::super::Grid::fit_at(4.0 / 3.0, 1.0).view, 7);
-        assert!(lay.card.is_some_and(|c| c.1) && lay.ticker.is_some() && lay.tiles[0][3] == 60.0);
+        assert!(lay.card.is_some_and(|c| c.1) && lay.ticker.is_none() && lay.tiles[0][3] == 60.0);
     }
 }

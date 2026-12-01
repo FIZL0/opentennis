@@ -63,6 +63,7 @@ mod challenge_cards;
 mod challenge_match;
 /// F13: Challenge mode's screens (`challenge_screen.rs`): the match list by class, the conditions, the pick, the result.
 mod challenge_screen;
+mod arena;
 mod match_panel;
 mod home;
 mod look;
@@ -1523,7 +1524,9 @@ impl Menu {
     /// B375: whether `dev` may swap Singles ↔ Doubles by hand: 1P's device on a local roster (B361 took it from
     /// everyone; the other players still only change it by joining and leaving).
     fn can_swap(&self, dev: Dev) -> bool {
-        self.local_roster() && self.seats[0] == Some(dev) && self.contest.is_none()
+        // concept r3: no □ swap; the format is picked on Play's mode list (Singles / Doubles / Tournament)
+        let _ = dev;
+        false
     }
 
     /// Local doubles: a seated human other than 1P switches team with □ / Tab, onto the other team's first computer
@@ -1539,7 +1542,8 @@ impl Menu {
     /// B449: 1P may swap Singles ↔ Doubles on the confirm screen: a local match, and singles only while at most two
     /// people play.
     fn confirm_swap(&self) -> bool {
-        !self.online() && (!self.doubles || self.humans() <= 2)
+        // concept r3: no □ swap here either (Play's mode list picks the format)
+        false
     }
 
     /// B331: the local roster (not online): devices join it with ✕; B361: its mode follows them

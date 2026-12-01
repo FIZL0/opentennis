@@ -479,10 +479,18 @@ const GLOW: [f32; 3] = [128.0, 116.0, 50.0];
 const DONE: [f32; 3] = [70.0, 100.0, 70.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    d.frame(12, super::WALL);
+    super::arena::over_wall(d, m.grid.view, 0.0, &super::arena::DUSK, |d| d.frame(12, super::WALL));
     let (top, foot) = home::span(&m.grid);
-    let area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     let l = rungs();
+    // concept r3: the ladder as medals up the right edge under the trophy, the rung you're on in gold
+    if area[2] > 480.0 && !l.is_empty() {
+        let g = &m.gauntlet;
+        let at = g.run.as_ref().and_then(|r| l.iter().position(|x| x.rank == r.rank)).unwrap_or(g.start).min(l.len() - 1);
+        let labels: Vec<String> = (1..=l.len()).map(|k| k.to_string()).collect();
+        super::arena::medals(d, [area[0] + area[2] - 52.0, area[1] + 4.0, 52.0, area[3] - 8.0], "LADDER", &labels, at, at);
+        area[2] -= 66.0;
+    }
     match m.gauntlet.page {
         Page::Setup => setup(d, m, &l, area, hand_x),
         Page::Ladder => ladder_page(d, m, &l, area, hand_x),

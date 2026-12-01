@@ -649,9 +649,16 @@ const DONE_FILL: [f32; 3] = [70.0, 100.0, 70.0];
 const LOCKED: [f32; 3] = [36.0, 36.0, 42.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    d.frame(13, super::WALL);
+    super::arena::over_wall(d, m.grid.view, 0.0, &super::arena::ORBIT, |d| d.frame(13, super::WALL));
     let (top, foot) = home::span(&m.grid);
-    let area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    // concept r3: the classes as medals up the right edge under the trophy, as the original stacks them
+    if area[2] > 480.0 && !m.challenge.table.is_empty() {
+        let c = &m.challenge;
+        let labels: Vec<String> = (0..=LAST_CLASS).map(|k| if k == LAST_CLASS { "SP".into() } else { (k + 1).to_string() }).collect();
+        super::arena::medals(d, [area[0] + area[2] - 52.0, area[1] + 4.0, 52.0, area[3] - 8.0], "CLASSES", &labels, c.top_class() as usize, c.class as usize);
+        area[2] -= 66.0;
+    }
     if m.challenge.table.is_empty() {
         let [x, y, w, _] = area;
         d.outlined(|d| d.label("The match table couldn't be read from the disc.", x + w / 2.0, y + 60.0, 16.0, w - 40.0, WHITE));

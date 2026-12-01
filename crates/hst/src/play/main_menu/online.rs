@@ -169,7 +169,8 @@ const NAME_MAX: usize = 16;
 /// B323: a relay URL's keys (the rest typed or pasted), and its longest.
 const URL_KEYS: &[u8; 40] = b"abcdefghijklmnopqrstuvwxyz0123456789.-:/";
 const URL_MAX: usize = 120;
-const ROWS: [&str; 7] = ["Quickplay", "Host", "Find", "Join by Code", "Name", "Relay", "Back"];
+/// Concept r3: the modes as Play's (Singles, Doubles, Tournament), then Find a lobby (its list has Join by Code).
+const ROWS: [&str; 7] = ["Singles", "Doubles", "Tournament", "Find a lobby", "Name", "Relay", "Back"];
 /// The Online screen as the home screen (`home::columns`): Quickplay, Host, Find and Join by Code as its list's
 /// pills, Name and Relay small under them; the preview card right of them (no store column: the card centred).
 fn online_cols(extra: f32) -> (f32, f32, f32) {
@@ -1263,12 +1264,12 @@ impl Menu {
             cfg.next_relay();
             (self.net.list, self.net.finding) = (vec![], 0);
             out.extend([Sound(0), Effect::Online(Fx::SaveCfg), Effect::Online(Fx::Off)]);
-        } else if k.ok && (self.sel == 3 || self.sel == 4) {
+        } else if k.ok && self.sel == 4 {
             self.net.naming = self.sel == 4;
             self.net.entry = if self.net.naming { cfg.name.to_ascii_uppercase().chars().take(NAME_MAX).collect() } else { String::new() };
             self.net.status.clear();
             self.go(Screen::Code, out);
-        } else if k.ok && self.sel == 2 {
+        } else if k.ok && self.sel == 3 {
             // B195: every open lobby first, singles and doubles; the players after choosing one
             self.net.go = Some(Go::Find);
             self.net.list.clear();
@@ -1278,7 +1279,8 @@ impl Menu {
             out.push(Effect::Online(Fx::Net(Cmd::Find)));
         } else if k.ok && self.sel < 3 {
             // B392: no singles/doubles or controllers screens: singles, 1P alone (the host swaps it on the roster)
-            (self.net.go, self.net.fit, self.doubles) = (Some([Go::Quick, Go::Host, Go::Find][self.sel]), 0, false);
+            // concept r3: Singles / Doubles find a lobby of that kind (or open one); Tournament opens a lobby for a cup
+            (self.net.go, self.net.fit, self.doubles) = (Some([Go::Quick, Go::Quick, Go::Host][self.sel]), 0, self.sel == 1);
             self.online_enter(out);
         } else if (k.ok && self.sel == 6) || k.back {
             self.net.go = None;
@@ -2422,10 +2424,10 @@ const PIC_H: f32 = 160.0;
 fn online_words(m: &Menu, sel: usize) -> String {
     let cfg = m.net.cfg.clone().unwrap_or_default();
     match sel {
-        1 => "Open a lobby for players over the internet or on this network; start when you like: open seats are played by the computer.".to_string(),
-        2 => "List the open lobbies: on this network first (no internet needed), then over the internet.".into(),
-        0 => "Join the fullest open lobby that has room for your players, or host one and wait.".into(),
-        3 => "Type the host's 4-character code, or paste their link or code.".into(),
+        0 => "Singles over the internet or this network: join the fullest open singles lobby with room, or open one and wait.".to_string(),
+        1 => "Doubles, 1-4 players: join the fullest open doubles lobby with room for your players, or open one.".into(),
+        2 => "Open a lobby for a knockout cup: friends join by code or the list, you draw it and play it out match by match.".into(),
+        3 => "Every open lobby, on this network first (no internet needed), then over the internet; or join one by its code.".into(),
         4 => format!("Your name on your lobby seats (now {}).", cfg.name),
         _ if m.net.custom => "Advanced, for self-hosted relays: OK types your own iroh-relay's URL (kept in online.txt). Every player needs the same one.".into(),
         _ if cfg!(target_arch = "wasm32") => "Relay: n0's public relays or your own (Custom...) for the internet; Off for this network only (no internet needed): codes go by copied link both ways.".into(),

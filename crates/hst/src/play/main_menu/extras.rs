@@ -11,7 +11,7 @@ use super::{Draw, Effect, GOLD, INK, Menu, Press, Screen, Tex, WHITE, pointer};
 pub(super) const KOFI: &str = "https://ko-fi.com/fizlo";
 
 /// Extras' rows, top to bottom.
-pub(super) const ROWS: [&str; 1] = ["Donate"];
+pub(super) const ROWS: [&str; 1] = ["Support my work"];
 
 /// The counts in `web/stats.json`, built in (release.sh commits them before it builds).
 #[derive(Debug, PartialEq)]
@@ -117,7 +117,8 @@ fn donate(d: &mut Draw, [x, y, w, h]: [f32; 4]) {
     d.box3(pic, 13.0, [None, None, Some([118.0, 104.0, 70.0])], 128.0);
     d.q(Tex::Solid, [0.0; 4], [x, y + 3.0 + pic_h, w, 2.5], INK, 128.0);
     home::picture_in(d, pic, PIC_H, |d, pic| tiles(d, stats, pic));
-    d.outlined(|d| d.text("Donate", x + 18.0, y + pic_h - 34.0, 34.0, WHITE));
+    // concept r3: the picture says what the tiles are; the row and the Ko-fi tile say what to do
+    d.outlined(|d| d.text("What it's taken so far", x + 18.0, y + pic_h - 34.0, 26.0, WHITE));
     para(d, words, x + 18.0, y + pic_h + 16.0, w - 36.0, 15.0, lines, INK);
     let mut facts = vec![("Ko-fi", "ko-fi.com/fizlo".to_string())];
     if let Some(s) = stats {
@@ -134,6 +135,10 @@ fn donate(d: &mut Draw, [x, y, w, h]: [f32; 4]) {
         d.box3([tx, ty, tw, FACT_H], 10.0, [Some(INK), Some(PAPER), Some(PAPER)], 128.0);
         fit_text(d, &k.to_uppercase(), tx + 10.0, ty + 6.0, 12.0, tw - 20.0, MUTED);
         fit_text(d, v, tx + 10.0, ty + 21.0, 17.0, tw - 20.0, INK);
+        if i == 0 {
+            // concept r3: the Ko-fi tile opens the page too, as the row does
+            d.hit([tx, ty, tw, FACT_H], pointer::Act::Row(0, pointer::OK));
+        }
     }
 }
 
