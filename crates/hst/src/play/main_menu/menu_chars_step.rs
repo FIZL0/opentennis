@@ -10,6 +10,10 @@ impl Menu {
         }
         // B799: a human picking for a computer player moves its cursor, not its card, until ✕
         self.with_com_cursor(dev, k.page, |m| m.chars_press(dev, k, out));
+        // F31b: off the select (everyone ready, Back), nothing stays up on its cards
+        if self.screen != Screen::Chars {
+            (self.card_hover, self.carry) = (None, None);
+        }
     }
 
     fn chars_press(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
@@ -219,6 +223,10 @@ impl Menu {
                     self.swap_players(from, at);
                     self.swap_com_cursors(from, at);
                     self.carry = None;
+                    // 1P's slot has another device now: it drives the menus from its own grid, the old one picks on
+                    if self.lead() != Some(dev) {
+                        self.card_hover = None;
+                    }
                 } else if from == at {
                     self.carry = None;
                 }

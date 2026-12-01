@@ -102,3 +102,30 @@ fn a_carried_card_on_the_select_draws_and_is_explained() {
         assert!(legend::acts(&m, pb).iter().any(|(_, w)| w.starts_with("Character")));
     }
 }
+
+/// 1P carries its own card onto 2P's (both people): the pads trade slots, 2P's pad now drives the menus from its own
+/// grid (nothing left up on the cards for it) and 1P's old pad picks on; once everyone is ready and the screen moves on,
+/// no card stays held.
+#[test]
+fn p1_hands_over_and_nothing_stays_held() {
+    let [pa, pb, pc] = [5, 6, 7].map(|n| Dev::Pad(Entity::from_raw_u32(n).unwrap()));
+    let key = |f: fn(&mut Press) -> &mut bool| press(f);
+    let mut m = select(pa, pb, pc, 16.0 / 9.0);
+    up_to_cards(&mut m, pa);
+    m.step(pa, key(|p| &mut p.ok));
+    m.step(pa, key(|p| &mut p.right));
+    m.step(pa, key(|p| &mut p.ok));
+    assert_eq!((m.seats[0], m.seats[1], m.lead()), (Some(pb), Some(pa), Some(pb)));
+    assert_eq!((m.carry, m.card_hover), (None, None));
+    let before = m.players[0];
+    m.step(pb, key(|p| &mut p.down));
+    assert_ne!(m.players[0], before);
+    // held while the last one readies and the screen moves on to Ready to play?
+    for q in [0, 2, 3] {
+        m.players[q].ready = true;
+    }
+    (m.card_hover, m.carry) = (Some(2), Some(2));
+    m.step(pa, key(|p| &mut p.ok));
+    assert_ne!(m.screen, Screen::Chars);
+    assert_eq!((m.carry, m.card_hover), (None, None));
+}
