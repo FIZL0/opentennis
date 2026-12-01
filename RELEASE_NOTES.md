@@ -34,3 +34,6 @@
 - The tournament's character select no longer offers to change your name, since tournament names are already set.
 - Continue: saved matches now show as smaller cards that fit several to a screen, matches saved in an older version of the game can be resumed (one that won't load starts again from its first point with the same setup), and the main menu's Continue tile no longer names the saved match.
 - Online menu: the stray blue line through the menu's bars is gone, and moving up and down in the Team up menu no longer scrolls the Online menu behind it.
+- Challenge mode: matches marked "Camera - same side" keep the camera at your starting end through every change of ends.
+- Challenge and Training have their own loading-screen hints; in Challenge a doubles match first explains court sizes and teamwork, a third loss in a match brings a "don't give up" hint, and past rank 5 a hint shows how to choose announcers.
+- Challenge mode: each computer opponent plays with the strength and style its match sets, and doubles pairs line up for the first point the way the match sets them.
