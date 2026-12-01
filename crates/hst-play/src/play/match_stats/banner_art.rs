@@ -10,13 +10,16 @@ use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
+use hst_data::{mtl, texhash, tim2};
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use tiny_skia::{
-    Color as SkColor, FillRule, GradientStop, LinearGradient, Paint, Pixmap, Point, SpreadMode,
-    Transform,
+    Color as SkColor, FillRule, GradientStop, LinearGradient, Paint, Pixmap, Point,
+    PremultipliedColorU8, SpreadMode, Transform,
 };
 
 use super::super::menu_art;
+use crate::effects::OnTop;
 
 /// The banners' font (SIL OFL 1.1, `crates/hst/assets/fonts/LilitaOne-OFL.txt`).
 static LILITA: &[u8] = include_bytes!("../../../../hst/assets/fonts/LilitaOne-Regular.ttf");
@@ -262,10 +265,12 @@ fn image(p: Pixmap) -> Image {
 /// The first row's `Tex::Own` index: the rows follow the end screen's banner ([`super::board::BANNER`]).
 pub(super) const ROW: u8 = super::board::BANNER + 1;
 
-/// The banners' images (the end screen's, then the six rows) and the scale they were last drawn at (0: not yet).
+/// The banners' images (the end screen's, then the six rows), the 3D banner's glow (F51) and the scale they were last
+/// drawn at (0: not yet).
 #[derive(Resource)]
 pub(super) struct Crisp {
     pub images: Vec<Handle<Image>>,
+    glow: Handle<Image>,
     scale: f32,
 }
 
@@ -274,11 +279,66 @@ pub(super) fn on() -> bool {
     !menu_art::OFF.load(Ordering::Relaxed)
 }
 
+/// F52: the disc pictures our banners stand in for, as texture packs key them (key, PCSX2 names): the end screen's
+/// banner (`i_gameset_00`'s texture) and the rows sheet (`result_gameset05`). Unknown until the screen's setup reads
+/// them.
+/// F51: the third, the 3D banner's white glow layer (`i_gameset_00`'s second texture).
+static PACK_KEYS: Mutex<[Option<(String, Vec<String>)>; 3]> = Mutex::new([None, None, None]);
+
+/// F52: the end screen's banner as the disc's texture `t` is keyed.
+pub(super) fn know_banner(t: &mtl::Texture) {
+    know(0, t);
+}
+
+/// F51: the 3D banner's glow layer as the disc's texture `t` is keyed.
+pub(super) fn know_glow(t: &mtl::Texture) {
+    know(2, t);
+}
+
+/// Known disc picture `i` is the disc's texture `t`.
+fn know(i: usize, t: &mtl::Texture) {
+    // (`textures::add_mtl` keys none without levels)
+    if t.levels.is_empty() {
+        return;
+    }
+    let g = t.gs();
+    PACK_KEYS.lock().unwrap()[i] = Some((g.key(), g.pcsx2_names(t.width, texhash::TEXA)));
+}
+
+/// F52: the rows sheet as the disc's TIM2 `data` is keyed.
+pub(super) fn know_rows(data: &[u8]) {
+    if let Some(p) = tim2::decode_alpha8(data).ok().and_then(|p| p.into_iter().next()) {
+        PACK_KEYS.lock().unwrap()[1] = Some((p.gs().key(), texhash::tim2_names(&p)));
+    }
+}
+
+/// Whether a texture pack (or `texture-replacements/`) has its own picture of known disc picture `i`.
+fn packed(i: usize) -> bool {
+    crate::textures::replacing() && PACK_KEYS.lock().unwrap()[i].as_ref().is_some_and(|(k, n)| crate::textures::has(k, n))
+}
+
+/// F52: whether the end screen's banner is ours: not `--original`, and no texture pack replaces the disc's (a pack's
+/// picture wins, as over the menus' rebuilt sheets). Asked each frame, so a pack installed or reordered shows without
+/// a restart.
+pub(super) fn banner_ours() -> bool {
+    on() && !packed(0)
+}
+
+/// F52: [`banner_ours`] for the ceremony's rows.
+pub(super) fn rows_ours() -> bool {
+    on() && !packed(1)
+}
+
+/// F52: the end screen's banner as the disc has it (or a texture pack's), for when it isn't ours.
+#[derive(Resource)]
+pub(super) struct DiscBanner(pub Handle<Image>);
+
 /// Every banner's image, empty until [`redraw`] draws it.
 pub(super) fn reserve(images: &mut Assets<Image>) -> Crisp {
     let blank = || image(Pixmap::new(1, 1).expect("pixmap"));
     Crisp {
         images: (0..1 + ROWS.len()).map(|_| images.add(blank())).collect(),
+        glow: images.add(blank()),
         scale: 0.0,
     }
 }
@@ -311,15 +371,72 @@ pub(super) fn redraw(
         .iter()
         .zip(std::iter::once(&GAME_SET_MATCH).chain(&ROWS))
     {
-        let img = image(draw(d, want));
-        crate::textures::ours(
-            h.id(),
-            Vec2::new(
-                img.width() as f32 / d.size[0],
-                img.height() as f32 / d.size[1],
-            ),
-        );
-        images.insert(h.id(), img).ok();
+        let p = draw(d, want);
+        if std::ptr::eq(d, &GAME_SET_MATCH) {
+            put(&mut images, &crisp.glow, glow(p.clone()), d);
+        }
+        put(&mut images, h, p, d);
+    }
+}
+
+/// Banner `d` drawn as `p` into `h`.
+fn put(images: &mut Assets<Image>, h: &Handle<Image>, p: Pixmap, d: &Design) {
+    let img = image(p);
+    crate::textures::ours(
+        h.id(),
+        Vec2::new(
+            img.width() as f32 / d.size[0],
+            img.height() as f32 / d.size[1],
+        ),
+    );
+    images.insert(h.id(), img).ok();
+}
+
+/// F51: the 3D banner's glow layer: the banner's shape in white, as the disc's second texture is (its letters' and
+/// rings' coverage, no colours).
+fn glow(mut p: Pixmap) -> Pixmap {
+    for px in p.pixels_mut() {
+        let a = px.alpha();
+        *px = PremultipliedColorU8::from_rgba(a, a, a, a).expect("white is premultiplied");
+    }
+    p
+}
+
+/// F51: the ceremony's 3D Game, Set, Match! banner (`i_gameset_00`): per material, the disc's texture it draws (or a
+/// texture pack's) and which of the model's two pictures that is (0 the banner, 1 its white glow layer), and what it
+/// was last dressed as (ours or not, at what scale).
+#[derive(Resource)]
+pub(super) struct Model {
+    layers: Vec<(Handle<OnTop>, Option<Handle<Image>>, Option<usize>)>,
+    dressed: Option<(bool, f32)>,
+}
+
+impl Model {
+    pub(super) fn new(layers: Vec<(Handle<OnTop>, Option<Handle<Image>>, Option<usize>)>) -> Self {
+        Model { layers, dressed: None }
+    }
+}
+
+/// F51: the 3D banner wears our banner and its glow while the end screen's banner is ours ([`banner_ours`]), else
+/// the disc's (or a texture pack's) pictures; its layers and their alpha animation stay the model's. Touched again
+/// after each redraw, so the materials see the new size.
+pub(super) fn dress(model: Option<ResMut<Model>>, crisp: Option<Res<Crisp>>, mut materials: ResMut<Assets<OnTop>>) {
+    let (Some(mut model), Some(crisp)) = (model, crisp) else {
+        return;
+    };
+    // a pack for either of the model's pictures: the model wears the pack's (and the disc's) throughout
+    let want = (banner_ours() && !packed(2), crisp.scale);
+    if want.1 == 0.0 || model.dressed == Some(want) {
+        return;
+    }
+    model.dressed = Some(want);
+    for (mat, disc, pic) in &model.layers {
+        let Some(mut m) = materials.get_mut(mat) else { continue };
+        m.base.base_color_texture = match (want.0, pic) {
+            (true, Some(0)) => Some(crisp.images[0].clone()),
+            (true, Some(1)) => Some(crisp.glow.clone()),
+            _ => disc.clone(),
+        };
     }
 }
 
@@ -404,6 +521,17 @@ mod tests {
             inked.iter().all(|&x| (x as f32) < 152.0 * scale),
             "{inked:?}"
         );
+    }
+
+    /// F51: the 3D banner's glow is the banner's own coverage, every covered pixel white.
+    #[test]
+    fn glow_is_the_banner_in_white() {
+        let p = draw(&GAME_SET_MATCH, 2.0);
+        let g = glow(p.clone());
+        assert_eq!(ink(&g), ink(&p));
+        for (a, b) in p.pixels().iter().zip(g.pixels()) {
+            assert_eq!((b.alpha(), b.red(), b.green(), b.blue()), (a.alpha(), a.alpha(), a.alpha(), a.alpha()));
+        }
     }
 
     /// The outline is the dark colour, the ring white, and the fill runs from cream at the top to orange low down.
