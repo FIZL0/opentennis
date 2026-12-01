@@ -57,6 +57,8 @@ pub mod rtc;
 pub mod keeper;
 pub mod rejoin;
 pub mod player;
+/// F41: the Daily challenge's online leaderboard.
+pub mod daily;
 
 pub const ALPN: &[u8] = b"hst/lobby/1";
 #[cfg(not(target_arch = "wasm32"))]

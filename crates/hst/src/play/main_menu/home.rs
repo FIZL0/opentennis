@@ -99,6 +99,10 @@ impl Menu {
         if self.challenge_frame(out) {
             return;
         }
+        // F41: back from a Daily challenge match: its page, the run moved on or over
+        if self.daily_frame(out) {
+            return;
+        }
         match next::take() {
             Some(Next::Rematch) if self.online() => HOST_REMATCH.store(self.online_rematch(out), Relaxed),
             Some(Next::Rematch) => {

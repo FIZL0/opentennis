@@ -1,0 +1,200 @@
+//! F41: the Daily challenge's online leaderboard. There is no server of ours behind it: like the lobby board's slots,
+//! each day has [`SLOTS`] signed records on the pkarr relays (and through them the DHT), under keys anyone can derive
+//! from the day, so every player reads and writes the same ones. A player's entry always goes in the same slot (its
+//! id picks it), replacing their own older one; a full slot keeps its best entries.
+//!
+//! The day is the UTC date, so two machines anywhere read the same board and play the same challenge.
+
+use serde::{Deserialize, Serialize};
+
+/// Records per day: the browser reads every one through the pkarr relay, which answers about 10 at once.
+pub const SLOTS: usize = 8;
+/// A slot's text at most: a DHT item holds 1000 bytes, the DNS packet around it takes some.
+const SLOT_BYTES: usize = 900;
+/// A slot written longer ago than this is written again by the next player who reads it (DHT items fade in hours).
+const REFRESH_MICROS: i64 = 45 * 60 * 1_000_000;
+
+/// One player's finished run on the board.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// Their name, as their lobby seats show it.
+    #[serde(rename = "n")]
+    pub name: String,
+    /// This player's own id (random, kept by their game), so a second run replaces the first.
+    #[serde(rename = "i")]
+    pub id: String,
+    /// The character they played.
+    #[serde(rename = "c")]
+    pub character: u8,
+    /// Tiers cleared.
+    #[serde(rename = "t")]
+    pub tiers: u8,
+    /// Games won and lost over the run.
+    #[serde(rename = "g")]
+    pub games: [u16; 2],
+    /// Their average Match Rating over the run's matches, when the matches had one.
+    #[serde(rename = "r", default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<u16>,
+}
+
+impl Entry {
+    /// Its place's order: furthest first, then the better game difference, more games won, the better rating.
+    fn order(&self) -> impl Ord + '_ {
+        let diff = self.games[0] as i32 - self.games[1] as i32;
+        (std::cmp::Reverse((self.tiers, diff, self.games[0], self.rating.unwrap_or(0))), &self.name, &self.id)
+    }
+}
+
+/// The board in its order, one entry per player (their best).
+pub fn ranked(mut v: Vec<Entry>) -> Vec<Entry> {
+    v.sort_by(|a, b| a.order().cmp(&b.order()));
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|e| seen.insert(e.id.clone()));
+    v
+}
+
+/// The slot a player's entry goes in.
+pub fn slot_of(id: &str) -> usize {
+    (id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) % SLOTS as u64) as usize
+}
+
+/// A slot's entries with `e` in: its player's better run kept, the slot's best that fit in a record.
+pub fn merged(slot: Vec<Entry>, e: Entry) -> Vec<Entry> {
+    let mut v = ranked(slot.into_iter().chain([e]).collect());
+    while v.len() > 1 && slot_text(&v).len() > SLOT_BYTES {
+        v.pop();
+    }
+    v
+}
+
+fn slot_text(v: &[Entry]) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+/// Day `day`'s (YYYYMMDD) slot `i`'s record name (a short code's key seed: 15 characters at most); the tests' own.
+fn record(day: &str, i: usize) -> String {
+    format!("{}dc1{day}{i}", if cfg!(test) { "t" } else { "" })
+}
+
+/// Today's UTC date as YYYYMMDD.
+pub fn today() -> String {
+    day_of(super::unix_micros() / 1_000_000)
+}
+
+/// The UTC date of unix time `secs` as YYYYMMDD.
+pub fn day_of(secs: i64) -> String {
+    // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
+    let z = secs.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}{m:02}{d:02}")
+}
+
+/// One slot's entries and when it was written (Ok(None): nobody wrote it today).
+async fn read(day: &str, i: usize) -> Result<Option<(Vec<Entry>, i64)>, String> {
+    let r = n0_future::time::timeout(std::time::Duration::from_secs(20), super::relay_get(&record(day, i))).await;
+    let r = r.unwrap_or_else(|_| Err("the leaderboard didn't answer in 20 s".into()))?;
+    Ok(r.and_then(|(t, seq)| Some((serde_json::from_str(&t).ok()?, seq))))
+}
+
+async fn write(day: &str, i: usize, v: &[Entry]) -> Result<(), String> {
+    super::relay_put(&record(day, i), &slot_text(v)).await
+}
+
+/// Day `day`'s whole board in its order; Err only when no slot could be read.
+pub async fn board(day: &str) -> Result<Vec<Entry>, String> {
+    let all = n0_future::join_all((0..SLOTS).map(|i| read(day, i))).await;
+    let why = all.iter().find_map(|r| r.as_ref().err().cloned());
+    if all.iter().all(Result::is_err) {
+        return Err(why.unwrap_or_default());
+    }
+    // the oldest slot written again, so the day's board outlives the DHT's few hours
+    // ponytail: one a read, by whoever reads; a quiet day's board can still fade
+    let now = super::unix_micros();
+    let stale = all.iter().enumerate().filter_map(|(i, r)| Some((i, r.as_ref().ok()?.as_ref()?))).filter(|(_, (_, seq))| now - seq > REFRESH_MICROS).min_by_key(|(_, (_, seq))| *seq);
+    if let Some((i, (v, _))) = stale
+        && let Err(e) = write(day, i, v).await
+    {
+        bevy::log::info!("daily board slot {i}: {e}");
+    }
+    Ok(ranked(all.into_iter().filter_map(|r| r.ok().flatten()).flat_map(|(v, _)| v).collect()))
+}
+
+/// Puts `e` on day `day`'s board (in its player's slot), then reads the whole board back.
+// ponytail: two players writing one slot at the same moment: the later write wins and the other's entry is lost
+pub async fn post(day: &str, e: Entry) -> Result<Vec<Entry>, String> {
+    let i = slot_of(&e.id);
+    let slot = read(day, i).await?.map(|(v, _)| v).unwrap_or_default();
+    write(day, i, &merged(slot, e)).await?;
+    board(day).await
+}
+
+/// Runs `f` off the app's thread (the tokio runtime natively, the page's event loop in the browser).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn spawn(f: impl std::future::Future<Output = ()> + Send + 'static) {
+    std::thread::spawn(move || crate::runtime().block_on(f));
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn spawn(f: impl std::future::Future<Output = ()> + 'static) {
+    wasm_bindgen_futures::spawn_local(f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn e(name: &str, tiers: u8, games: [u16; 2]) -> Entry {
+        Entry { name: name.into(), id: format!("id-{name}"), character: 0, tiers, games, rating: None }
+    }
+
+    /// A finished run posted to today's (test) board shows up there, read back by a second reader as by the poster.
+    /// Run by hand: `cargo test -p hst-base daily_board_live -- --ignored` (it writes the pkarr relays).
+    #[test]
+    #[ignore = "writes the pkarr relays"]
+    fn daily_board_live_post_and_read_back() {
+        let day = today();
+        let e = Entry { name: "F41 TEST".into(), id: format!("{:016x}", crate::net::unix_micros()), character: 9, tiers: 3, games: [11, 7], rating: Some(77) };
+        let posted = crate::runtime().block_on(post(&day, e.clone())).unwrap();
+        assert!(posted.contains(&e), "{posted:?}");
+        let read = crate::runtime().block_on(board(&day)).unwrap();
+        assert!(read.contains(&e), "{read:?}");
+    }
+
+    /// The UTC date of a unix time, both sides of midnight and a leap day.
+    #[test]
+    fn daily_board_day_of() {
+        assert_eq!(day_of(0), "19700101");
+        assert_eq!(day_of(1_764_547_200), "20251201");
+        assert_eq!(day_of(1_764_547_199), "20251130");
+        assert_eq!(day_of(1_709_164_800), "20240229");
+    }
+
+    /// Furthest first, then the game difference; a player's second run keeps only their better one.
+    #[test]
+    fn daily_board_order_and_one_per_player() {
+        let b = ranked(vec![e("A", 2, [8, 2]), e("B", 3, [9, 9]), e("C", 2, [9, 2]), e("A", 1, [3, 0])]);
+        let names: Vec<&str> = b.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["B", "C", "A"]);
+        assert_eq!(b[2].tiers, 2);
+    }
+
+    /// A slot keeps its best entries that fit a DHT record, and the same id always goes to the same slot.
+    #[test]
+    fn daily_board_slot_fits_a_record() {
+        let mut slot = Vec::new();
+        for k in 0..40u8 {
+            slot = merged(slot, Entry { name: format!("PLAYER NAME {k:02}"), id: format!("{k:016x}"), character: k % 14, tiers: k % 6, games: [k as u16, 3], rating: Some(80) });
+        }
+        assert!(slot_text(&slot).len() <= SLOT_BYTES && slot.len() >= 5, "{} entries", slot.len());
+        assert!(slot.iter().all(|e| e.tiers >= 4), "the best kept");
+        assert_eq!(slot_of("abcdef0123456789"), slot_of("abcdef0123456789"));
+        assert!(record("20261201", SLOTS - 1).len() <= 15);
+    }
+}

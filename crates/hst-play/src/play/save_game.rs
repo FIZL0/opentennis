@@ -117,6 +117,29 @@ pub mod gauntlet {
     }
 }
 
+/// F41: the Daily challenge's text (this player's id, the day's run), kept as `saves/daily.json`; in the browser the
+/// page's storage.
+pub mod daily {
+    use super::{Saves, disk};
+    use std::path::PathBuf;
+
+    fn path() -> (PathBuf, PathBuf) {
+        let dir = Saves::user().dir;
+        (dir.join("daily.json"), dir)
+    }
+
+    pub fn write(text: &str) -> Result<(), String> {
+        let (path, dir) = path();
+        disk::put(&dir, &path, text.as_bytes())
+    }
+
+    /// The saved text (`None`: nothing saved yet).
+    pub fn read() -> Option<String> {
+        let b = disk::get(&path().0).ok()?;
+        String::from_utf8(b).ok().filter(|t| !t.trim().is_empty())
+    }
+}
+
 /// F12: Challenge mode's progress (rank, match states, losses, owned items, bags), kept as `saves/challenge.json`;
 /// in the browser the page's storage.
 pub mod challenge {
