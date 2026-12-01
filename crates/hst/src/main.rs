@@ -161,6 +161,8 @@ fn parse(mut a: impl Iterator<Item = String>) -> Cli {
             // F19: a Challenge match's rules, read by `play::challenge_setup::Flags::from_args`
             "--fixed-camera" => {}
             "--setup-words" => _ = a.next(),
+            // F32a: who serves first, read by `play::first_server::FirstServer::from_args`
+            "--first-server" => _ = a.next(),
             "--match-hz" => match_hz = a.next().and_then(|r| r.parse().ok()).unwrap_or(match_hz),
             // M98: no HUD in the match (promo screenshots)
             "--no-hud" => play::no_hud::OFF.store(true, std::sync::atomic::Ordering::Relaxed),
@@ -401,6 +403,7 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
 fn start(argv: Vec<String>) {
     let start_flags = play::save_game::StartFlags(match_flags(&argv));
     let challenge = play::challenge_setup::Flags::from_args(&argv);
+    let first_server = play::first_server::FirstServer::from_args(&argv);
     let Cli { args, mut gfx, upscale, viewer_mod, mod_slot, slot_mods, roster, swap_hands, names, handicaps, offbeat, umpire_mod, court_mod } = parse(argv.into_iter());
     // M142: the disc a lobby's host checks a guest's against (an imported pack's hash; an ISO's ID was checked)
     handshake::set_disc(&args.iso);
@@ -629,6 +632,7 @@ fn start(argv: Vec<String>) {
         let first = mode::Mode::new(move |app| {
             app.insert_resource(start_flags);
             app.insert_resource(challenge.clone());
+            app.insert_resource(first_server);
             app.insert_resource(a).insert_resource(swap_hands).insert_resource(names).insert_resource(handicaps).insert_resource(offbeat).add_systems(Startup, load);
             add_match(app, viewer_mod, mod_slot, slot_mods, umpire_mod);
             court_mod::add(app, court_mod);
@@ -786,10 +790,12 @@ pub fn match_mode(iso: &str, flags: &[String], back: mode::Mode) -> mode::Mode {
     // M198: kept for Save and Quit, which starts the match again from them
     let start = play::save_game::StartFlags(flags.to_vec());
     let challenge = play::challenge_setup::Flags::from_args(flags);
+    let first_server = play::first_server::FirstServer::from_args(flags);
     mode::Mode::new(move |app| {
         app.insert_resource(gfx);
         app.insert_resource(start.clone());
         app.insert_resource(challenge.clone());
+        app.insert_resource(first_server);
         // the app's own `--shot` goes on through the match
         let old = app.world().resource::<Args>();
         (args.shot, args.shot_at) = (old.shot.clone(), old.shot_at);
