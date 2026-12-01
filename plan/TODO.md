@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B795** Online Singles puts players in a doubles match (user report on the concept/menu-r3 build, 2026-12-01). Checked so far: the menu step sends Quick with a singles room (test online_singles_quickplays_singles on concept/menu-r3), and two 'hst net quick --relay off' CLI peers meet in a singles room. So the doubles comes later in the GUI flow: a guest joining by Quick, the lobby's mode pill or roster switch, align_to/heard, or the match launch. Reproduce with two hst windows (Online > Singles on both), find where doubles flips, fix, and add a test that covers that step. | files: crates/hst/src/play/main_menu/online.rs, crates/hst-base/src/net.rs, crates/hst/src/play/main_menu.rs | after: F25 | test: online_singles
 - [~] **F25** Build the option a person approves on concept K4's page: Main menu round 3 (plain tiles, Online top right, card on player 1 with L1/R1), Online with Play's options, no square doubles switch, Challenge and Gauntlet orbit look, Support my work wording; rough build on concept/menu-r3 | files: crates/hst/src/play/main_menu/home.rs, crates/hst/src/play/main_menu/roster.rs, crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu.rs BLOCKED: waiting for your OK on https://claude.ai/artifact/3JLvDgjihUHU2YG1KAMQPo (asked 2026-12-01 00:35)
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
