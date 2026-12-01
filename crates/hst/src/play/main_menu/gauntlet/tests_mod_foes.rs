@@ -70,3 +70,21 @@ fn gauntlet_mod_opponents_off_meets_disc_characters_only() {
     m.gauntlet.rules.mods = true;
     assert!(m.gauntlet_mod_foes().is_empty());
 }
+
+#[test]
+fn gauntlet_runs_saved_before_mod_opponents_keep_meeting_mods() {
+    // a run kept before the choice (no rules, or rules without it) met mod characters: it still does
+    let old = r#"{"seed":1,"start":3,"rank":4,"you":[3,0],"foe":[4,1],"games":4,"beaten":[]}"#;
+    assert!(serde_json::from_str::<Run>(old).unwrap().rules.mods);
+    let f28 = r#"{"seed":1,"start":3,"rank":4,"you":[3,0],"foe":[4,1],"games":4,"beaten":[],"rules":{"sets":1}}"#;
+    assert!(serde_json::from_str::<Run>(f28).unwrap().rules.mods);
+    // a new run with it off (or on) reads back as it was
+    for mods in [false, true] {
+        let mut r: Run = serde_json::from_str(old).unwrap();
+        r.rules = RunRules { mods, ..default() };
+        let back: Run = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back.rules.mods, mods);
+    }
+    // the Setup page starts with it off
+    assert!(!Menu::default().gauntlet.rules.mods);
+}

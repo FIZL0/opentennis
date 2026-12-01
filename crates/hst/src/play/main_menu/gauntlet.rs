@@ -156,7 +156,8 @@ pub(super) struct Run {
     #[serde(default)]
     pub mate_swap: bool,
     /// F28: the run's rules (sets, handicaps, Offbeat Rules), set before it and kept for every rung.
-    #[serde(default, skip_serializing_if = "RunRules::is_default")]
+    /// F29: a run saved without them (or without Mod opponents) met mod characters: it reads them as on.
+    #[serde(default = "RunRules::kept", skip_serializing_if = "RunRules::is_kept")]
     pub rules: RunRules,
 }
 
@@ -167,7 +168,7 @@ impl Run {
         let mut d = Dice::new(seed);
         let you = you.unwrap_or_else(|| Char::Disc(d.below(CHARS)));
         let rank = l.get(start).map_or(0, |r| r.rank);
-        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (Char::Disc(0), 0), games, beaten: Vec::new(), swap: false, pair: None, mate: None, mate_swap: false, rules: RunRules::default() };
+        let mut r = Run { seed, start: rank, rank, you: (you, 0), foe: (Char::Disc(0), 0), games, beaten: Vec::new(), swap: false, pair: None, mate: None, mate_swap: false, rules: RunRules::kept() };
         r.draw_foe(l);
         r
     }

@@ -22,13 +22,29 @@ pub(in crate::play::main_menu) struct RunRules {
     #[serde(default)]
     pub first_serve: u8,
     /// F29: mod characters meet you on the ladder too, at the rungs their AI skill fits (off: disc characters only).
-    #[serde(default)]
+    #[serde(default = "on")]
     pub mods: bool,
 }
 
+/// F29: Mod opponents as a run saved before the choice read it (mod characters were always on the ladder then).
+fn on() -> bool {
+    true
+}
+
 impl RunRules {
+    /// F29: the rules a saved run with none written reads as: the defaults, Mod opponents on.
+    pub(in crate::play::main_menu) fn kept() -> RunRules {
+        RunRules { mods: true, ..RunRules::default() }
+    }
+
+    /// F29: what a saved run leaves out (it reads back as [`RunRules::kept`]).
+    pub(in crate::play::main_menu) fn is_kept(&self) -> bool {
+        *self == RunRules::kept()
+    }
+
     pub(in crate::play::main_menu) fn is_default(&self) -> bool {
-        *self == RunRules::default()
+        // F29: Mod opponents shows in the opponents themselves, not as a rule
+        RunRules { mods: false, ..*self } == RunRules::default()
     }
 
     /// First serve in force with `players` on court (a player past them: Random).

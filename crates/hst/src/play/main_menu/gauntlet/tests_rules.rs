@@ -124,5 +124,5 @@ fn a_run_saved_before_rules_reads_as_none() {
     let text = serde_json::to_string(&r).unwrap();
     assert!(!text.contains("rules"), "{text}");
     let back: Run = serde_json::from_str(&text).unwrap();
-    assert_eq!(back.rules, RunRules::default());
+    assert_eq!(back.rules, RunRules::kept(), "F29: and meets mod characters, as it did");
 }
