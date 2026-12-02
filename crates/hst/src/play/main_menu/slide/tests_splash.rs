@@ -102,3 +102,46 @@ fn chosen_tile_stays_while_the_main_menu_leaves_for_the_splash() {
     let (menu, seen) = tile_with_menu(&frames, &main, k);
     assert_eq!((menu, seen), (40 - HALF as usize, 40 - HALF as usize - 1), "back on the main menu");
 }
+
+/// B844: a true fresh start answered by `answer` (the splash's press as that device sends it), then the main menu as
+/// the splash's `tick` turns to it: the press took 1P for `dev` and left the menu on the splash, and from the first
+/// frame the main menu shows, its chosen tile shows with it.
+fn fresh_start(dev: Dev, answer: impl FnOnce(&mut Menu)) {
+    let mut m = Menu { screen: Screen::Press, ..Default::default() };
+    let mut slide = Slide::default();
+    for _ in 0..10 {
+        frame(&m, &mut slide);
+    }
+    answer(&mut m);
+    assert_eq!((m.screen, m.p1), (Screen::Press, Some(dev)), "the press takes 1P and stays on the splash");
+    for _ in 0..10 {
+        frame(&m, &mut slide);
+    }
+    (m.screen, m.sel) = (Screen::Main, 0);
+    let (main, k) = home(&m);
+    let frames: Vec<_> = (0..40).map(|_| frame(&m, &mut slide)).collect();
+    let (menu, seen) = tile_with_menu(&frames, &main, k);
+    assert_eq!(menu, 40 - HALF as usize, "the main menu from the slide's midpoint on");
+    assert_eq!(seen, menu - 1, "the tile from the menu's first visible frame");
+    assert_eq!(frames.last().unwrap(), &main, "landed: the main menu as drawn");
+}
+
+/// B844: a gamepad's Start on the splash (✕ and Start at once, as `step_sys` reads it): the tile from the first frame.
+#[test]
+fn chosen_tile_after_a_pads_start_on_the_splash() {
+    let pad = Dev::Pad(bevy::prelude::Entity::from_raw_u32(3).unwrap());
+    fresh_start(pad, |m| {
+        m.step(pad, super::super::Press { ok: true, name: true, ..Default::default() });
+    });
+}
+
+/// B844: a phone's tap on the splash (its middle, through the splash's own hits as `pointer` sends them): the tile
+/// from the first frame.
+#[test]
+fn chosen_tile_after_a_tap_on_the_splash() {
+    fresh_start(Dev::Keys, |m| {
+        let (hits, outside) = super::super::pointer::tests::hits(m);
+        let a = super::super::pointer::hit_at(&hits, bevy::math::Vec2::new(0.5, 0.5), 4.0 / 3.0, 1.0, 12.0).or(outside).expect("the splash takes the tap");
+        m.point(Dev::Keys, a, true);
+    });
+}

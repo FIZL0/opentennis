@@ -40,7 +40,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B844** (follow-up, normal) Check the main menu's chosen tile on a true fresh start with a gamepad's Start and with a phone tap on the title screen: B843 fixed the tile vanishing around the title screen once the main menu had been shown, but its fresh-start report never reproduced with the keyboard, and shot runs read no pad or touch. If the tile is missing on the first main-menu frame on either path, find why and fix it, with a test. | files: crates/hst/src/play/main_menu/splash.rs, crates/hst/src/play/main_menu/slide.rs, crates/hst/src/play/main_menu/slide/tests_splash.rs | after: B843
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
