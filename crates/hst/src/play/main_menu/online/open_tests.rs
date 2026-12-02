@@ -313,7 +313,7 @@ fn challenge_lobby_seats_the_match() {
         assert!(cmds(&out).is_empty() && out.contains(&Effect::Sound(1)), "{k:?}: {out:?}");
     }
 
-    // the same two the team match lines up: the host's Start, then ✕ on the match
+    // the same two the team match's picks give for this match and these people (`team_foes` shares `challenge_foes`)
     let mut s = m.challenge.progress.clone().unwrap().setup(&m.challenge.table, 0, |_| 0);
     as_doubles(&mut s);
     let side = [(3, 1), (5, 0)];
