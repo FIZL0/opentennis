@@ -37,6 +37,7 @@ use crate::{Args, GameSpace};
 
 mod court_clear;
 mod court_people;
+mod point_kind;
 #[cfg(test)]
 pub(super) use court_people::seen as court_people_seen;
 #[cfg(test)]
@@ -803,13 +804,11 @@ fn pause_over(post: Option<&hst_sim::flow::PostPoint>, match_over: bool) -> bool
 }
 
 /// What the match-event creatures hear about the point (`npc::Near`): a game or set won short of the match, a named
-/// point (an ace, return winner or smash winner by the last hitter's team), the call, winner and shots, the teams
-/// with a human, the ball's first bounce and the camera's eye.
-// ponytail: a passing or diving winner (the game's fourth named kind) is not told apart: not named
+/// point (the scoreboard's point kind isn't 0: an ace, return winner, smash or counter, [`point_kind`]), the call,
+/// winner and shots, the teams with a human, the ball's first bounce and the camera's eye.
 fn match_news(near: &mut npc::Near, g: &Game) {
-    let hitter_won = g.last_hitter & 1 == g.post_winner;
     (near.game, near.call, near.winner, near.shots) = (g.gallery_game && !g.score.match_over, g.rally.judge(g.body_hit).call, g.post_winner, g.shots);
-    near.named = hitter_won && ((1..=2).contains(&g.shots) || g.smashed);
+    near.named = point_kind::kind(&decided(g)) != 0;
     near.humans = [false; 2];
     for (i, &h) in g.humans.iter().enumerate() {
         near.humans[i & 1] |= h;
@@ -818,6 +817,13 @@ fn match_news(near: &mut npc::Near, g: &Game) {
     (near.bounces, near.landing, near.in_court) = (g.flight.bounces, [at[0], at[1], at[2], 1.0], material.court && g.body_hit.is_none());
     let e = g.cam.view.eye;
     near.eye = [e[0], e[1], e[2], 1.0];
+}
+
+/// The decided point as the scoreboard's point kind reads it.
+fn decided(g: &Game) -> point_kind::Decided {
+    let record = g.finish.record().map(|(hitter, branch, counter)| point_kind::Shot { hitter, branch, counter });
+    let server = g.rally.server.max(0) as usize;
+    point_kind::Decided { shots: g.shots, call: g.rally.call, server, winner: g.post_winner, body_hit: g.body_hit, record }
 }
 
 /// The cheer marks' sprites, drawn while the gallery's manager runs and it isn't raining: each faces the camera,

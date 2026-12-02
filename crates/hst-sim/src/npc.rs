@@ -1145,8 +1145,8 @@ pub struct Near {
     /// (the obstacles run before the ball and players move).
     pub boxes: Vec<M4>,
     pub kmh: f32,
-    /// The point just decided: a game or set won short of the match's end, a point the game names (an ace, a
-    /// return, smash or passing winner), its call (0 plain), the winning team and the shots played.
+    /// The point just decided: a game or set won short of the match's end, a point the game names (its point kind
+    /// isn't 0: an ace, a return winner, a smash or a counter), its call (0 plain), the winning team and the shots played.
     pub game: bool,
     pub named: bool,
     pub call: u8,

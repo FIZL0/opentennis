@@ -1175,6 +1175,9 @@ pub(super) struct Finish {
     /// The build has no counter (`hst_sim::build::Build::counter`): no strike is one, so none is named either.
     #[serde(default)]
     pub no_counter: bool,
+    /// The shot before the last: its hitter and whether it was a counter (B848, the scoreboard's record).
+    #[serde(default)]
+    before: (usize, bool),
 }
 
 /// A character's stroke and volley power from its TParam.csv row (the parser skips the empty Special POW cell).
@@ -1205,8 +1208,15 @@ impl Finish {
             let (mine, theirs) = (self.power.get(who)?[c], self.power.get(prev)?[c]);
             (mine < theirs).then_some(theirs - mine)
         });
+        self.before = (prev, self.last.1);
         self.last = (branch, gap.is_some());
         gap
+    }
+
+    /// The scoreboard's record of the last shot and the one before: hitter, branch (5 none yet this point) and
+    /// counter flag.
+    pub fn record(&self) -> [(usize, u8, bool); 2] {
+        [(self.prev.0, self.branches[0], self.last.1), (self.before.0, self.branches[1], self.before.1)]
     }
 
     /// The ball's first bounce off the court in a flight, at `at` moving at `vel` after it: the mark runs from the
@@ -1260,6 +1270,8 @@ impl Finish {
         self.mark = [[0.0; 2]; 2];
         self.marking = true;
         self.branches = [5; 2];
+        // the scoreboard's record starts afresh: no counter yet this point
+        (self.last.1, self.before) = (false, (0, false));
         match (0..2).find_map(|t| set_point(score, rules, t)) {
             None | Some(0) => self.armed = true,
             Some(r) => {
