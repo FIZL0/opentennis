@@ -452,14 +452,16 @@ pub(super) fn dress(model: Option<ResMut<Model>>, crisp: Option<Res<Crisp>>, mut
 }
 
 /// B835: the intro banner's model (`i_gamestart_00`, [`crate::play::intro`]): the materials drawing its words with
-/// the disc's picture they had, our crisp words, the disc picture's texture-pack key, and what it was last dressed as
-/// (ours or not, at what scale).
+/// the disc's picture they had (its only one: no glow layer), our crisp words, the disc picture's texture-pack key,
+/// and what it was last dressed as (ours or not, at what scale).
 #[derive(Resource)]
 pub(in crate::play) struct StartWords {
     layers: Vec<(Handle<StandardMaterial>, Option<Handle<Image>>)>,
     image: Handle<Image>,
     key: Option<(String, Vec<String>)>,
     dressed: Option<(bool, f32)>,
+    /// The scale our words were last drawn at (0: not yet).
+    drawn: f32,
 }
 
 impl StartWords {
@@ -469,7 +471,7 @@ impl StartWords {
             let g = t.gs();
             (g.key(), g.pcsx2_names(t.width, texhash::TEXA))
         });
-        StartWords { layers, image: images.add(image(Pixmap::new(1, 1).expect("pixmap"))), key, dressed: None }
+        StartWords { layers, image: images.add(image(Pixmap::new(1, 1).expect("pixmap"))), key, dressed: None, drawn: 0.0 }
     }
 }
 
@@ -490,7 +492,8 @@ pub(in crate::play) fn dress_start(
     if words.dressed == Some(want) {
         return;
     }
-    if want.0 && words.dressed.is_none_or(|d| d.1 != want.1) {
+    if want.0 && words.drawn != want.1 {
+        words.drawn = want.1;
         put(&mut images, &words.image, draw(&START_THE_MATCH, want.1), &START_THE_MATCH);
     }
     words.dressed = Some(want);
