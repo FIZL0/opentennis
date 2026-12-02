@@ -871,8 +871,8 @@ impl Menu {
             Page::Setup if self.tour.typing.as_ref().is_some_and(|t| t.2) => osk::legend(self.sel, Some("Next name")),
             Page::Setup if self.tour.typing.is_some() => vec![(L::Type, "Type name"), (L::Ok, "Next name"), (L::Back, "Cancel")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Page, "Draw size"), (L::Name, "Draw"), (L::Back, "Back")],
-            Page::Standings if self.tour.skipping.is_some() => vec![(L::Page, "Standings"), (L::Back, "Save & quit")],
-            Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Standings"), (L::Back, "Save & quit")],
+            Page::Standings if self.tour.skipping.is_some() => vec![(L::Page, "Standings"), (L::Back, "Quit")],
+            Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Standings"), (L::Back, "Quit")],
             Page::Champion => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
     }

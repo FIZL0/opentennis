@@ -27,6 +27,8 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     if m.gauntlet.page == Page::Setup {
         super::super::offbeat::draw_gauntlet(d, m);
     }
+    // B832a: the Quit the run? pop-up over the Ladder
+    super::quit::draw(d, m, hand_x);
 }
 
 /// The main menu's Gauntlet picture: a staircase of ranks climbing to the right, the lowest to the highest.

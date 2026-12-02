@@ -29,7 +29,7 @@ impl Menu {
         self.go(Screen::Gauntlet, out);
     }
 
-    fn gauntlet_home(&mut self, out: &mut Vec<Effect>, sound: u8) {
+    pub(super) fn gauntlet_home(&mut self, out: &mut Vec<Effect>, sound: u8) {
         (self.screen, self.sel) = (Screen::Main, self.main_at(home::Row::Gauntlet));
         out.push(Effect::Sound(sound));
     }
@@ -38,6 +38,10 @@ impl Menu {
         // F34: a team-up run's pages answer to the lobby (only the host moves them)
         if self.gauntlet.team && self.team_gauntlet_step(k, out) {
             return;
+        }
+        // B832a: the Quit the run? pop-up over the Ladder takes every press while it's up
+        if self.gauntlet.quit.is_some() {
+            return self.gauntlet_quit_step(k, out);
         }
         // F28: the Offbeat Rules box over the Setup page takes every press while it's up
         if self.gauntlet.page == Page::Setup && self.gauntlet_rules_step(k, out) {
@@ -54,8 +58,8 @@ impl Menu {
             Page::Ladder => {
                 super::super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
                 if k.back {
-                    // the run stays kept: Gauntlet goes on from here
-                    self.gauntlet_home(out, 1);
+                    // B832a: Quit asks first: keep the run, end it and delete its save, or stay
+                    self.gauntlet_quit_open(out);
                 } else if k.ok && self.sel == 0 {
                     self.gauntlet_rung_pick(out);
                 } else if k.ok {
@@ -441,6 +445,9 @@ impl Menu {
     }
 
     pub(in crate::play::main_menu) fn gauntlet_legend(&self) -> Vec<(super::super::legend::Act, &'static str)> {
+        if let Some(v) = self.gauntlet_quit_legend() {
+            return v;
+        }
         use super::super::legend::Act as L;
         match self.gauntlet.page {
             Page::Setup if self.gauntlet.team => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
@@ -455,7 +462,7 @@ impl Menu {
             Page::Ladder if self.gauntlet.team && self.net.team.own => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
             Page::Ladder if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Give up")],
             Page::Over if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
-            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Save & quit")],
+            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Quit")],
             Page::Over => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
     }
