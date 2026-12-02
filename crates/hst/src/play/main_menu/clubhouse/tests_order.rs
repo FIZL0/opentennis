@@ -1,5 +1,5 @@
 //! B816c: the tiles' order on home: Match top left, Continue the last tile (bottom right), the rest as before; the
-//! cursor starts on Match, back from Continue's page comes home on Continue, and each tile's pointer box is its own.
+//! cursor starts on Match (back from Continue's page lands on it: `tests_back`), and each tile's pointer box is its own.
 
 use super::*;
 
