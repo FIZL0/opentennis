@@ -82,8 +82,9 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
     d.outlined(|d| d.text("Who's playing?", lx, y, 24.0, WHITE));
     // B825: online, the lobby's code and how its relay goes, top right (over the panel when wide)
     let guest = m.tour.online && !m.net.hosting;
-    // B829: a guest also sees the host's Draw Size and Courts, read-only
-    let lines = if guest { lines.into_iter().chain([Line::Size, Line::Courts]).collect() } else { lines };
+    // B829: a guest also sees the host's Draw Size and Courts, read-only, above the names (a guest's list never
+    // scrolls: its cursor stays on the first line)
+    let lines: Vec<Line> = if guest { [Line::Size, Line::Courts].into_iter().chain(lines).collect() } else { lines };
     if m.tour.online {
         let right = if wide { lx + lw + 30.0 + (x + w - lx - lw - 30.0).min(300.0) } else { x + w };
         super::online::corner(d, m, right, y - 2.0, 28.0, lx + d.width("Who's playing?", 24.0) + 16.0);
