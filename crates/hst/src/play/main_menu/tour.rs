@@ -506,9 +506,10 @@ impl Menu {
         }
     }
 
-    /// F60: Save & quit on the Standings: the Quit the cup? pop-up, on its first choice, the count held.
+    /// F60: Save & quit on the Standings: the Quit the cup? pop-up, on its first choice; the count waits under it
+    /// (`tour_frame`) and starts again on Cancel.
     fn tour_quit_open(&mut self, out: &mut Vec<Effect>) {
-        (self.tour.quit, self.tour.start_at) = (Some(0), None);
+        self.tour.quit = Some(0);
         out.push(Effect::Sound(2));
     }
 
@@ -532,8 +533,14 @@ impl Menu {
         };
         self.tour.quit = None;
         match choice {
-            QuitChoice::Cancel => out.push(Effect::Sound(1)),
+            QuitChoice::Cancel => {
+                if self.tour.start_at.is_some() {
+                    self.tour.start_at = Some(Instant::now() + COUNT);
+                }
+                out.push(Effect::Sound(1));
+            }
             QuitChoice::Save | QuitChoice::Drop => {
+                self.tour.start_at = None;
                 if choice == QuitChoice::Drop {
                     // no cup: TourSave clears the saved one
                     self.tour.cup = None;
@@ -814,7 +821,7 @@ impl Menu {
     /// Every frame (`after_result`): back from a cup's match, its result recorded and the Standings up (a match quit
     /// before its end isn't: it's played again); the count's end starts the next match. `true`: it was a cup's match.
     pub(super) fn tour_frame(&mut self, out: &mut Vec<Effect>) -> bool {
-        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| Instant::now() >= t) {
+        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.quit.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| Instant::now() >= t) {
             self.tour_play(out);
         }
         if self.tour.playing.is_none() || matches!(self.screen, Screen::Playing | Screen::Tournament) {
@@ -1036,7 +1043,7 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
                 m.tour.ask = m.tour.cup.as_ref().and_then(Cup::next);
             }
             if screen == "tour-quit" {
-                (m.tour.quit, m.tour.start_at) = (Some(1), None);
+                m.tour.quit = Some(1);
             }
             m.tour.table = screen == "tour-table";
             if screen == "tour-pick" && let Some((at, _)) = m.tour_next() {
@@ -1263,12 +1270,15 @@ mod tests {
         let (mut m, _, _) = dads_match();
         save(&m);
         assert!(saved_cup().is_some());
-        // Back: the pop-up, the count held; Back again (Cancel) puts it away
+        // Back: the pop-up, the count waiting under it; Back again (Cancel) puts it away, the count going again
+        m.tour.start_at = Some(Instant::now());
         m.step(Dev::Keys, back);
-        assert_eq!((m.tour.quit, m.tour.start_at), (Some(0), None));
+        assert_eq!(m.tour.quit, Some(0));
+        assert!(!m.tour_frame(&mut vec![]) && m.tour.pick.is_none(), "no match starts under the pop-up");
         assert!(m.tour_legend().iter().any(|l| l.1 == "Cancel"));
         m.step(Dev::Keys, back);
         assert_eq!((m.screen, m.tour.quit), (Screen::Tournament, None));
+        assert!(m.tour.start_at.is_some_and(|t| t > Instant::now()), "the count starts again");
         // Save and Quit: home, the cup kept
         m.step(Dev::Keys, back);
         let out = m.step(Dev::Keys, press(|p| p.ok = true));
