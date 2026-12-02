@@ -75,6 +75,17 @@ pub(super) const GAME_SET_MATCH: Design = Design {
     rw: 2.0,
 };
 
+/// B835: the intro's "Start the Match!" (`i_gamestart_00`'s 256×64 picture, its words' boxes measured as above) in
+/// "Game, Set, Match!"'s look: the same fill, outline and white ring.
+pub(super) const START_THE_MATCH: Design = Design {
+    words: &[
+        word("Start", 2.0, 84.0, 17.0, 52.0),
+        word("the", 92.0, 142.0, 17.0, 52.0),
+        word("Match!", 151.0, 253.0, 17.0, 52.0),
+    ],
+    ..GAME_SET_MATCH
+};
+
 /// The ceremony's rows in `result_gameset05`'s order (`ceremony::Plan::row`), each 256×80: capitals with a gloss,
 /// light at the top, darker low down, lighter again at the foot; outline 2 px in the row's own dark colour, white 3 px.
 pub(super) const ROWS: [Design; 6] = [
@@ -440,6 +451,59 @@ pub(super) fn dress(model: Option<ResMut<Model>>, crisp: Option<Res<Crisp>>, mut
     }
 }
 
+/// B835: the intro banner's model (`i_gamestart_00`, [`crate::play::intro`]): the materials drawing its words with
+/// the disc's picture they had (its only one: no glow layer), our crisp words, the disc picture's texture-pack key,
+/// and what it was last dressed as (ours or not, at what scale).
+#[derive(Resource)]
+pub(in crate::play) struct StartWords {
+    layers: Vec<(Handle<StandardMaterial>, Option<Handle<Image>>)>,
+    image: Handle<Image>,
+    key: Option<(String, Vec<String>)>,
+    dressed: Option<(bool, f32)>,
+    /// The scale our words were last drawn at (0: not yet).
+    drawn: f32,
+}
+
+impl StartWords {
+    /// The model's materials `layers` that draw its words, whose disc picture is `t`.
+    pub(in crate::play) fn new(images: &mut Assets<Image>, layers: Vec<(Handle<StandardMaterial>, Option<Handle<Image>>)>, t: &mtl::Texture) -> Self {
+        let key = (!t.levels.is_empty()).then(|| {
+            let g = t.gs();
+            (g.key(), g.pcsx2_names(t.width, texhash::TEXA))
+        });
+        StartWords { layers, image: images.add(image(Pixmap::new(1, 1).expect("pixmap"))), key, dressed: None, drawn: 0.0 }
+    }
+}
+
+/// B835: the intro banner wears our "Start the Match!", drawn again whenever the window's scale changes, unless
+/// `--original` or a texture pack has its own picture of the disc's (then the disc's or the pack's); the model's
+/// alpha animation stays its own.
+pub(in crate::play) fn dress_start(
+    words: Option<ResMut<StartWords>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let (Some(mut words), Ok(w)) = (words, window.single()) else {
+        return;
+    };
+    let packed = crate::textures::replacing() && words.key.as_ref().is_some_and(|(k, n)| crate::textures::has(k, n));
+    let want = (on() && !packed, scale_for(w));
+    if words.dressed == Some(want) {
+        return;
+    }
+    if want.0 && words.drawn != want.1 {
+        words.drawn = want.1;
+        put(&mut images, &words.image, draw(&START_THE_MATCH, want.1), &START_THE_MATCH);
+    }
+    words.dressed = Some(want);
+    for (mat, disc) in &words.layers {
+        if let Some(mut m) = materials.get_mut(mat) {
+            m.base_color_texture = if want.0 { Some(words.image.clone()) } else { disc.clone() };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,7 +539,7 @@ mod tests {
     /// scale: the same width and place, words apart by the same gaps.
     #[test]
     fn words_fill_their_boxes() {
-        for d in std::iter::once(&GAME_SET_MATCH).chain(&ROWS) {
+        for d in [&GAME_SET_MATCH, &START_THE_MATCH].into_iter().chain(&ROWS) {
             for scale in [1.0, 5.0] {
                 let p = draw(d, scale);
                 let (cols, _) = ink(&p);
@@ -498,7 +562,7 @@ mod tests {
     #[test]
     fn letter_height_and_hanging_commas() {
         let scale = 4.0;
-        for d in std::iter::once(&GAME_SET_MATCH).chain(&ROWS) {
+        for d in [&GAME_SET_MATCH, &START_THE_MATCH].into_iter().chain(&ROWS) {
             let p = draw(d, scale);
             let w = p.width() as usize;
             // every word's own top (NARROW WIN's and NARROW LOSS's second words start lower)
@@ -568,7 +632,7 @@ mod tests {
         let Ok(dir) = std::env::var("HST_BANNER_ART") else {
             return;
         };
-        for (i, d) in std::iter::once(&GAME_SET_MATCH).chain(&ROWS).enumerate() {
+        for (i, d) in [&GAME_SET_MATCH, &START_THE_MATCH].into_iter().chain(&ROWS).enumerate() {
             let p = draw(d, 4.0);
             image::save_buffer(
                 format!("{dir}/banner{i}.png"),

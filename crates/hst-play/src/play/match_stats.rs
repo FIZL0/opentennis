@@ -19,7 +19,7 @@
 //!
 //! Before it, the original's first state: the winners' ceremony ([`ceremony`]), the banner already up.
 
-mod banner_art;
+pub(super) mod banner_art;
 mod board;
 mod ceremony;
 pub(super) use ceremony::END_JINGLE;
