@@ -86,9 +86,7 @@ fn gauntlet_select_allows_mod_characters_and_plays_them() {
     m.step(Dev::Keys, Press { ok: true, ..default() });
     let r = m.gauntlet.run.clone().expect("a run");
     assert_eq!((r.you.clone(), m.gauntlet.page), (mod_pick("hst_m", 2), Page::Ladder));
-    // Play: the select reopens on the mod; ready: the match plays it as itself
-    m.step(Dev::Keys, Press { ok: true, ..default() });
-    assert_eq!((m.screen, m.who(0), m.players[0].costume), (Screen::Chars, Who::Mod(0), 2));
+    // Play (B832c): the match plays the mod as itself, no second select
     let out = m.step(Dev::Keys, Press { ok: true, ..default() });
     assert!(out.contains(&Effect::Launch), "{out:?}");
     assert_eq!((m.pick(0), m.players[0].ready), ((Who::Mod(0), 2), true));
@@ -153,9 +151,8 @@ fn gauntlet_saved_run_reads_old_and_survives_a_removed_mod() {
     assert!(matches!(r.foe.0, Char::Disc(_)) && m.gauntlet_ladder()[rung_of(&m.gauntlet_ladder(), r.rank)].picks.contains(&r.foe), "{r:?}");
     assert_eq!((m.screen, m.gauntlet.page, r.wins()), (Screen::Gauntlet, Page::Ladder, 1));
     assert_eq!(m.gauntlet_name(&r.beaten[0].foe), "Removed character");
-    // and plays on: Play, ready, launched
+    // and plays on: Play, launched (B832c)
     m.sel = 0;
-    m.step(Dev::Keys, Press { ok: true, ..default() });
     let out = m.step(Dev::Keys, Press { ok: true, ..default() });
     assert!(out.contains(&Effect::Launch), "{out:?}");
     // a run over on it draws without a mod (faces fall back)

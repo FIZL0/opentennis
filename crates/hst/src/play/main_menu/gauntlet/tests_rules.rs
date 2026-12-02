@@ -17,11 +17,10 @@ fn flag(a: &[String], flag: &str) -> Option<String> {
     a.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
-/// Play's match as the rung launches it (the character select on the run's pick, readied): its arguments.
+/// Play's match as the rung launches it (on the run's picks, B832c): its arguments.
 fn play_rung(m: &mut Menu) -> Vec<String> {
     m.screen = Screen::Gauntlet;
     (m.gauntlet.page, m.sel) = (Page::Ladder, 0);
-    m.step(Dev::Keys, press(|p| p.ok = true));
     let out = m.step(Dev::Keys, press(|p| p.ok = true));
     assert!(out.contains(&Effect::Launch), "{out:?}");
     m.args(&[])

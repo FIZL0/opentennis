@@ -55,13 +55,15 @@ impl Menu {
             Page::Setup => self.gauntlet_setup_step(k, out),
             // F37: □ / Tab on the Ladder: the other format's run (or its Setup page)
             Page::Ladder if k.page && !self.gauntlet.team => self.gauntlet_format(!self.gauntlet.doubles, out),
+            // B832c: Select / C on the Ladder: the character select again, to change your picks for the run
+            Page::Ladder if k.hand && !self.gauntlet.team => self.gauntlet_rung_pick(out),
             Page::Ladder => {
                 super::super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
                 if k.back {
                     // B832a: Quit asks first: keep the run, end it and delete its save, or stay
                     self.gauntlet_quit_open(out);
                 } else if k.ok && self.sel == 0 {
-                    self.gauntlet_rung_pick(out);
+                    self.gauntlet_rung_play(out);
                 } else if k.ok {
                     self.gauntlet_end(None, out);
                 }
@@ -204,7 +206,15 @@ impl Menu {
         self.gauntlet_begin(out);
     }
 
-    /// F26: Play on the Ladder: the normal character select on the run's latest pick (keep it or change it), the
+    /// B832c: Play on the Ladder: this rung's match straight away, on the characters the run already has (picked once
+    /// when it began, or changed since with Select on the Ladder).
+    fn gauntlet_rung_play(&mut self, out: &mut Vec<Effect>) {
+        // F30: a mod character uninstalled while the menu was up
+        self.gauntlet_heal();
+        self.gauntlet_launch(out);
+    }
+
+    /// F26: Select on the Ladder (B832c; Play before it): the normal character select on the run's latest pick (keep it or change it), the
     /// opponent this rung's computer player, locked.
     fn gauntlet_rung_pick(&mut self, out: &mut Vec<Effect>) {
         // F30: a mod character uninstalled while the menu was up
@@ -490,7 +500,7 @@ impl Menu {
             Page::Ladder if self.gauntlet.team && self.net.team.own => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
             Page::Ladder if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Give up")],
             Page::Over if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
-            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Quit")],
+            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Hand, "Characters"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Quit")],
             Page::Over => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
     }

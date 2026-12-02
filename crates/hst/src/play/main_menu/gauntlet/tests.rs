@@ -123,8 +123,7 @@ fn main_menu_to_a_run_and_its_end() {
     assert!(out.contains(&Effect::GauntletSave));
     let r = m.gauntlet.run.clone().expect("a run");
     assert_eq!((r.start, r.you.0.disc(), r.games, m.gauntlet.page), (1, Some(0), 4, Page::Ladder));
-    m.step(Dev::Keys, ok); // Play: the character select on the run's pick, the opponent locked on its own
-    assert_eq!((m.screen, m.players[0].char(), m.players[1].char(), m.players[1].ready), (Screen::Chars, 0, r.foe.0.disc().unwrap(), true));
+    // B832c: Play: the match on the run's picks, no second trip to the character select
     let out = m.step(Dev::Keys, ok);
     assert!(out.contains(&Effect::Launch));
     assert_eq!((m.screen, m.doubles, m.seats[0], m.seats[1], m.games, m.sets), (Screen::Playing, false, Some(Dev::Keys), None, 4, 0));
@@ -194,7 +193,7 @@ fn gauntlet_pick_changes_between_rungs() {
     let r = m.gauntlet.run.clone().unwrap();
     assert_eq!((r.wins(), r.you.0.disc()), (1, Some(0)));
     m.sel = 0;
-    m.step(Dev::Keys, ok); // Play
+    m.step(Dev::Keys, press(|p| p.hand = true)); // B832c: Select (Play launches on the run's picks)
     assert_eq!((m.screen, m.players[0].char(), m.players[0].ready), (Screen::Chars, 0, false));
     // onto the computer player's own character: it is drawn again on another
     let to = r.foe.0.disc().unwrap();
@@ -215,7 +214,7 @@ fn gauntlet_pick_changes_between_rungs() {
     m.screen = Screen::Gauntlet;
     m.gauntlet.playing = false;
     m.sel = 0;
-    m.step(Dev::Keys, ok);
+    m.step(Dev::Keys, press(|p| p.hand = true));
     m.step(Dev::Keys, press(|p| p.back = true));
     assert_eq!((m.screen, m.gauntlet.page, m.gauntlet.run.as_ref().map(|r| r.you.clone())), (Screen::Gauntlet, Page::Ladder, Some(d(to, 2))));
 }
