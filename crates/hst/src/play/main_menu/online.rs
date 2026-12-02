@@ -1393,6 +1393,10 @@ impl Menu {
             Some(Item::Seat(i)) if self.net.room.as_ref().is_some_and(|r| r.seats[*i].as_ref().is_some_and(|s| !s.human())) => Some(*i),
             _ => None,
         };
+        // B838: 3P and 4P of a Gauntlet lobby opened to online are the next rung's computer players, not to edit
+        if bot.is_some_and(|i| self.open_held(i)) && (k.prev || k.next || k.card || (k.ok && !(k.left || k.right))) {
+            return out.push(Sound(1));
+        }
         let rects = self.lobby_rects();
         // B449: a tap on a value's ‹ › halves (✕ with ← or →): back or on
         if let (Some(&Item::Set(i @ 2..)), true) = (items.get(self.sel), k.ok && (k.left || k.right) && !self.resume_locked(Item::Set(2))) {
@@ -1753,7 +1757,9 @@ impl Menu {
         if self.net.hosting || self.net.started || !self.online() || !self.mine(p) {
             return None;
         }
-        self.net.room.as_ref()?.team_target(p)
+        // B838: never onto a Gauntlet run's computer players (a lobby opened to online)
+        let r = self.net.room.as_ref()?;
+        r.team_target(p).filter(|&q| r.team != crate::net::TEAM_GAUNTLET || r.seats[q].as_ref().is_none_or(crate::net::Seat::human))
     }
 
     /// B522: the guest's seat its □ / X moves on the online roster (`dev`'s own; the host's is singles / doubles).
@@ -2997,6 +3003,10 @@ pub(super) fn sample(m: &mut Menu) {
         r.names.remove(peers[1]);
         r.resume = Some(crate::net::Resume { chip: "3-5 · 40-40 · MAYA to serve".into(), score: "3-5".into(), on: menu == "lobby-resume", saved });
         m.sel = m.items().iter().position(|it| *it == Item::Button("Match")).unwrap_or(0);
+    }
+    // B838: a Gauntlet run opened to online, the buddy in 2P, 3P and 4P the next rung's computer players
+    if menu == "lobby-gauntlet" {
+        open::sample(m);
     }
     m.net.short = "K7QX".into();
     // B519: friends can join (but the relay samples, its code still going up)

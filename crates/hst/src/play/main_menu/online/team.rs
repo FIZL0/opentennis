@@ -59,6 +59,8 @@ pub struct Team {
     /// are the host's own: the host's solo run and progress, a guest's save left alone (`own`, a guest's from the run).
     pub open: u8,
     pub own: bool,
+    /// B838: the room version the host last seated the next rung's computer players at (`open_seat_foes`).
+    pub seated: Option<u32>,
 }
 
 /// A team-up run as the room carries it: the Gauntlet's pages, or the Challenge (or Daily challenge) match being lined
@@ -551,6 +553,8 @@ impl Menu {
             return;
         }
         if self.net.hosting {
+            // B838: a Gauntlet lobby opened to online keeps 3P and 4P on the next rung's computer players
+            self.open_seat_foes(out);
             let wire = self.team_wire();
             if wire != self.net.team.wire && self.net.room.as_ref().is_some_and(|r| r.run != wire) {
                 self.net.team.wire = wire.clone();

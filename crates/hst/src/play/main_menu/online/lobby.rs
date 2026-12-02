@@ -433,6 +433,8 @@ fn start_button(d: &mut Draw, m: &Menu, r: Option<&Room>, g: &frame::Geo, items:
     let ready = match (&picking, r.open()) {
         (Some(p), _) => format!("{n} of {of} ready · {p} is still picking"),
         (None, _) if let Some(f) = &fetching => format!("{n} of {of} ready · downloading a mod: {f}"),
+        // B838: a Gauntlet run opened to online: one seat for a buddy, then full
+        (None, _) if let Some(w) = super::open::gauntlet_seats_word(r) => format!("{n} of {of} ready · {w}"),
         (None, 0) if n == of => "Everyone ready".to_string(),
         (None, 0) => format!("{n} of {of} ready"),
         (None, open) => format!("{n} of {of} ready · +{open} COM"),
