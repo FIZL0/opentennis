@@ -49,6 +49,11 @@ pub fn take_result() -> Option<MatchResult> {
     RESULT.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
+/// B837: the last match's result, left in place (the result screen's menu reads who won).
+pub fn peek_result() -> Option<MatchResult> {
+    *RESULT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// F8: forgets a result nobody took (a match is about to start).
 pub fn clear_result() {
     take_result();
