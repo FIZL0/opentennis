@@ -43,7 +43,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B827** (follow-up, normal) Fields Club court: check in Get a Grip (PPSSPP, court 06) when and how often the salmon leaps out of the river and whether it travels along its route; set the court export's leap interval (now 12 s, a guess from B820) and path to match, re-export, bump the mod's version | files: ../opentennis-mods/tools/psp2gltf/export_getagrip_courts.py, research/journal/** | after: B820
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
