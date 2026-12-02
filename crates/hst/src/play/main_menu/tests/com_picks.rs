@@ -623,7 +623,7 @@ fn a_com_teammate_on_random_at_king_plays_at_king() {
         let (chars, outfits) = (flag("--chars"), flag("--outfits"));
         // match order: 1P, 3P, 2P, 4P
         for (q, slot) in [(1, 2), (2, 1), (3, 3)] {
-            assert_eq!(super::super::com_rank(&ranks, chars[slot], outfits[slot], true) as u8, king, "{a:?}");
+            assert_eq!(super::super::com_rank(&ranks, chars[slot], outfits[slot], true) as u8, king, "COM {q}: {a:?}");
         }
     }
     // the Gauntlet: 1P on Ashley, the computer partner on Random at King
