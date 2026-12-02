@@ -775,7 +775,7 @@ pub(super) mod tests {
         use super::super::home::Row;
         let mut m = with_saves(3);
         let mut fx = Vec::new();
-        assert_eq!(m.main_rows()[0], Row::Continue);
+        m.sel = m.main_at(Row::Continue);
         m.continue_chosen(Dev::Keys, &mut fx);
         assert!(m.saved.open && m.sel == 0);
         m.continue_step(Dev::Keys, Press { left: true, ..Default::default() }, &mut fx);

@@ -22,8 +22,8 @@ fn rematch_replays_the_setup() {
     assert!(!m.main_rows().contains(&home::Row::Rematch));
     assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2), Effect::Launch]);
     let first = m.args(&[]);
-    (m.screen, m.sel) = (Screen::Main, 0);
-    assert_eq!(m.main_rows()[0], home::Row::Rematch);
+    (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Rematch));
+    assert_eq!(m.main_rows()[m.sel], home::Row::Rematch);
     assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2), Effect::Launch]);
     assert_eq!((m.screen, m.args(&[])), (Screen::Playing, first));
     (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Local));
@@ -232,8 +232,8 @@ fn first_server_random_and_the_rule_reach_the_match() {
     assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2), Effect::Launch]);
     let first = m.args(&[]);
     assert_eq!(flag(&m), 1);
-    (m.screen, m.sel) = (Screen::Main, 0);
-    assert_eq!(m.main_rows()[0], home::Row::Rematch);
+    (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Rematch));
+    assert_eq!(m.main_rows()[m.sel], home::Row::Rematch);
     m.step(Dev::Keys, press(|p| &mut p.ok));
     assert_eq!(m.args(&[]), first);
 }

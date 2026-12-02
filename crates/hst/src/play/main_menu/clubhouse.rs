@@ -1,6 +1,6 @@
 //! F53 (concept K10, option 1, approved 2026-12-01): the Clubhouse is the one play menu, offline and online. The
 //! who's-playing switch (`switch.rs`: Just me / Friends here / Online) sits over five mode tiles, Match, Tournament,
-//! Challenge, Gauntlet and Daily, two across and centred (Continue and Rematch first while there's one); Mods,
+//! Challenge, Gauntlet and Daily, two across and centred (B816c: Match top left, Rematch after it and Continue the last tile while there's one); Mods,
 //! Settings, Extras and Quit are pills top right; no player card. Online adds Find a lobby and Join by code under the
 //! tiles. What a tile opens follows the switch (`club_open`).
 //!
@@ -32,6 +32,8 @@ mod tests_settle;
 mod tests_back;
 #[cfg(test)]
 mod tests_hover;
+#[cfg(test)]
+mod tests_order;
 mod tiles;
 
 use self::backdrop::*;
@@ -81,22 +83,23 @@ pub(super) struct Club {
     away: bool,
 }
 
-/// F53: the Clubhouse's rows: Continue and Rematch while there's one, the five mode tiles, the update tiles, online's
-/// pills (with Online on the switch), the switch, then Mods, Settings, Extras and Quit.
+/// F53: the Clubhouse's rows: Match (Rematch beside it while there's one), the other four mode tiles, the update
+/// tiles, Continue while there's one (B816c: last, bottom right), online's pills (with Online on the switch), the switch, then Mods, Settings, Extras and Quit.
 pub(super) fn rows(m: &Menu) -> Vec<Row> {
-    let mut v = Vec::new();
-    if m.continue_len() > 0 {
-        v.push(Row::Continue);
-    }
+    // B816c: Match first (top left), Continue the last tile (bottom right); the rest in their old order
+    let mut v = vec![Row::Local];
     if m.rematch {
         v.push(Row::Rematch);
     }
-    v.extend([Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily]);
+    v.extend([Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily]);
     if super::mods_screen::updating(m).0 > 0 {
         v.push(Row::ModUpdates);
     }
     if crate::update::latest().is_some() {
         v.push(Row::Update);
+    }
+    if m.continue_len() > 0 {
+        v.push(Row::Continue);
     }
     if m.club.party == Party::Online {
         // F55: Name and Relay are in Settings › Online & Mods now (F53's pill for them gone)

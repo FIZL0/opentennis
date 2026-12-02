@@ -1121,7 +1121,7 @@ mod tests {
         let mut m = Menu { screen: Screen::Playing, sel: 3, rematch: true, ..Default::default() };
         m.after_match();
         assert_eq!((m.screen, m.main_rows()[m.sel]), (Screen::Main, Row::Local));
-        assert_eq!(m.main_rows()[0], Row::Rematch);
+        assert!(m.main_rows().contains(&Row::Rematch));
     }
 
     /// M196: the result screen's Rematch launches the same setup at once; New Match opens the select with the picks
@@ -1173,7 +1173,9 @@ mod tests {
             }
         }
         let m = super::super::continue_screen::tests::with_saves(2);
-        assert_eq!(m.main_rows()[..2], [Continue, Local]);
+        // B816c: the Clubhouse puts Match first and Continue last among its tiles
+        assert_eq!(m.main_rows()[0], Local);
+        assert!(m.main_rows().contains(&Continue));
     }
 
     /// M135: with every card up (Rematch, Update, Mod updates) the pills close up and shrink so the last card still
