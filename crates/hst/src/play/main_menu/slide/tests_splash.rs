@@ -37,6 +37,8 @@ fn tile_with_menu(frames: &[Vec<Quad>], main: &[Quad], k: usize) -> (usize, usiz
     for out in frames.iter().filter(|out| out.len() == main.len() && out.iter().zip(main).all(|(a, b)| a.tex == b.tex)) {
         let (rim, at) = (out[k], out[r]);
         assert_eq!((rim.tex, rim.rgb), (Tex::Solid, GOLD), "the chosen tile's border in its place");
+        // seen exactly when the menu is: from its first visible frame, never later
+        assert_eq!(rim.alpha > 0.0, at.alpha > 0.0, "the tile shows with the menu");
         let a = at.alpha / main[r].alpha;
         assert!((rim.alpha - main[k].alpha * a).abs() < 1e-3, "faded as the menu: {} vs {}", rim.alpha, main[k].alpha * a);
         let dx = at.dst[0] - main[r].dst[0];
