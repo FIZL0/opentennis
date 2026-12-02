@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B852** Ball model never rotates: the original turns the ball as it flies (watch a serve and a hit: topspin, slice, flat, lob, smash). Find how the original turns ball1.mdl (axis from the shot's spin or flight, rate, reset on serve toss/hit/bounce) spec first, then turn our ball in play.rs draw() the same way. Presentation only: match by eye, side-by-side tools/screenshot.sh vs --shot (or a short clip) of a serve and a rally hit; must not touch sim state or RNG (replay tests stay bit-exact). | files: crates/hst-play/src/play.rs
 - [ ] **B851** Match intro: the 'Start the Match!' banner shows a texture pack's picture (the HD pack's disc art) instead of our sharp banner (B835's dress_start lets a pack win). Make ours win unless --original, as B845 did for the Game, Set, Match! zoom-in. Check: match_stats/intro tests pass. | files: crates/hst-play/src/play/match_stats/banner_art.rs, crates/hst-play/src/play/intro.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 

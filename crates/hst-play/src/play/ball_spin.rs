@@ -11,7 +11,16 @@ use bevy::prelude::*;
 use super::{BallView, Game};
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Update, turn.after(super::draw));
+    app.init_resource::<LastTurn>().add_systems(FixedPreUpdate, remember).add_systems(Update, turn.after(super::draw));
+}
+
+/// The ball rotation before the latest match tick (as `Game::prev_ball` is its position), blended from by `turn`.
+#[derive(Resource, Default)]
+struct LastTurn(Option<[[f32; 4]; 4]>);
+
+/// Before each tick, keep the ball's rotation as it stands.
+fn remember(g: Option<Res<Game>>, mut last: ResMut<LastTurn>) {
+    last.0 = g.map(|g| g.flight.model);
 }
 
 /// A ball model matrix's rotation (its first three rows, game space, row vectors) as a turn. The rows are always
@@ -27,17 +36,10 @@ fn rotation(model: &[[f32; 4]; 4]) -> Quat {
 }
 
 /// Turn the drawn ball by the match's ball rotation, blended from the last tick's to this one's.
-fn turn(g: Option<Res<Game>>, time: Res<Time<Fixed>>, mut seen: Local<Option<([[f32; 4]; 4], [[f32; 4]; 4])>>, mut balls: Query<(&BallView, &mut Transform)>) {
+fn turn(g: Option<Res<Game>>, last: Res<LastTurn>, time: Res<Time<Fixed>>, mut balls: Query<(&BallView, &mut Transform)>) {
     let Some(g) = g else { return };
-    let now = g.flight.model;
-    // (last tick's, this tick's): a new tick shows as a changed model
-    let (prev, cur) = match *seen {
-        Some((_, cur)) if cur != now => (cur, now),
-        Some(pair) => pair,
-        None => (now, now),
-    };
-    *seen = Some((prev, cur));
-    let q = rotation(&prev).slerp(rotation(&cur), time.overstep_fraction());
+    let cur = g.flight.model;
+    let q = rotation(&last.0.unwrap_or(cur)).slerp(rotation(&cur), time.overstep_fraction());
     for (v, mut t) in &mut balls {
         // the ball, not its shadow (ball_shadow places that)
         if !v.0 {
