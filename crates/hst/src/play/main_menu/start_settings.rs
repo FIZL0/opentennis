@@ -50,8 +50,7 @@ mod tests {
             (Dev::Pad(bevy::prelude::Entity::PLACEHOLDER), press(|p| (p.name, p.ok) = (true, true))),
             (Dev::Keys, press(|p| p.name = true)),
         ] {
-            let mut m = Menu::default();
-            m.screen = Screen::Main;
+            let mut m = Menu { screen: Screen::Main, ..Default::default() };
             let at = m.main_at(Row::Gauntlet);
             assert_ne!(at, m.main_at(Row::Settings));
             m.sel = at;
@@ -67,8 +66,7 @@ mod tests {
     /// The legend says Start opens Settings on the main menu; the Extras tile and its page are called Donate.
     #[test]
     fn legend_and_donate_name() {
-        let mut m = Menu::default();
-        m.screen = Screen::Main;
+        let m = Menu { screen: Screen::Main, ..Default::default() };
         let acts = super::super::legend::acts(&m, Dev::Keys);
         assert!(acts.contains(&(super::super::legend::Act::Go, "Settings".into())), "{acts:?}");
         assert_eq!(super::super::clubhouse::tile_name(Row::Extras), "Donate");
@@ -78,8 +76,7 @@ mod tests {
     /// Not while the Continue screen is open over the main menu: Start is its ✕ there.
     #[test]
     fn start_not_over_continue() {
-        let mut m = Menu::default();
-        m.screen = Screen::Main;
+        let mut m = Menu { screen: Screen::Main, ..Default::default() };
         m.saved.open = true;
         assert!(!m.start_opens_settings());
     }

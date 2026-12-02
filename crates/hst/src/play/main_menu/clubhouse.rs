@@ -120,6 +120,7 @@ pub(super) fn on() -> bool {
 }
 
 /// B817: a tile's name as drawn (the Extras tile reads Donate).
+#[cfg(test)]
 pub(super) fn tile_name(r: Row) -> &'static str {
     name(r)
 }
