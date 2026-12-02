@@ -103,6 +103,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
   solve (`pose::DiveIk`) into `Player::arm`/`racket` · `play/save_game.rs` match saves (M193): setup + point-start
   state (`PointStart`, `capture`/`resume`), `Saves` (data dir `saves/`, one per line-up+mode, newest 5), `Head::check` · `play/player_stats.rs` career stats per player name (F23): match-end counts summed, saves/career.json, read by the Clubhouse card · `mode.rs` mode switches/teardown · `preload.rs` · `stage.rs` court models/layout/sky (from main.rs)
 - `play/cpu_override.rs` CPU overrides (F40): `--cpu-overrides`, a computer player's own stats (select grades) and skill level (AI rank) on a stock costume, applied at match setup
+- `play/npcs/intro_figures.rs` the court figures through the court intro (B853): walkers' cheer, court 5's creature crowd and marks tick once per intro tick on the intro's own generator copy (`intro.rs`)
 
 
 ## hst

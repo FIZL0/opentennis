@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B853** Court intro: spectators don't clap while the intro's applause plays (user 2026-12-02). In the original, the NPC crowd plays its clap animation (and clap marks) during the pre-match court intro while the clapping sound runs; ours stands still. Find what the original starts at the intro (which figures, which motion, start/stop frames, tied to the applause cue) and match it, spec first (clean-room) then port. Check side by side vs tools/screenshot.sh during the intro; must not touch the sim RNG or match timing unless the original draws from them | files: crates/hst-sim/src/npc.rs, crates/hst-sim/src/cutaway.rs, crates/hst-play/src/play/npcs.rs, crates/hst-play/src/play/npcs/**, crates/hst-play/src/play/intro.rs, crates/hst-sim/tests/npc_intro.rs | test: walkers_cheer_through_the_intro | journal: research/journal/2026-12-02-b853-intro-clap
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

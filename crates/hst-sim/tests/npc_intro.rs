@@ -49,30 +49,36 @@ fn walkers_cheer_through_the_intro() {
     let mut walkers: Vec<npc::Walker> = (0..n).map(|k| state(samples[0], k)).collect();
     assert!(walkers.iter().all(|w| w.anim == npc::anim::CHEER && w.counter == -1), "the match-start cheer: {walkers:?}");
     // a long frame (the game stood still a few vsyncs) is caught up after it, and a sample there can be read mid-frame
-    // (the walkers ticked, the manager's counter not yet): each sample is 0 to 2 ticks on, the same for every walker,
-    // and the walkers' ticks add up to the manager's
-    let mut ticks = 0;
+    // (the walkers ticked, the manager's counter not yet): next to a sample where the manager's counter didn't go up
+    // by one, a sample may be 0 to 2 ticks on (the same for every walker); every other sample exactly one. The
+    // walkers carry their own stepped state through, and their ticks add up to the manager's.
+    let counter = |i: usize| u(samples[i], mgr2 + 0x14);
+    let steady = |i: usize| i == 0 || counter(i) == counter(i - 1) + 1;
+    let (mut ticks, mut leeway) = (0, 0);
     for (i, s) in samples.iter().enumerate().take(intro).skip(1) {
         assert_eq!(u(s, 0), u(samples[i - 1], 0) + 1, "a frame missed before sample {i}");
         let want: Vec<npc::Walker> = (0..n).map(|k| state(s, k)).collect();
-        let steps = (0..=2).find(|&m| {
-            walkers.iter().enumerate().all(|(k, w)| {
-                let mut w = w.clone();
+        let long = !(i.saturating_sub(1)..(i + 2).min(intro)).all(steady);
+        let after = |m: usize| -> Vec<npc::Walker> {
+            let mut ws = walkers.clone();
+            for (k, w) in ws.iter_mut().enumerate() {
                 for _ in 0..m {
                     // the manager's tick only paces the idle loops; the cheer advances every tick
                     w.step(players, false, 0, &mut || panic!("walker {k} drew at sample {i}"));
                 }
-                w == want[k]
-            })
-        });
+            }
+            ws
+        };
+        let steps = if long { (0..=2).find(|&m| after(m) == want) } else { Some(1).filter(|&m| after(m) == want) };
         let Some(steps) = steps else {
             panic!("sample {i} (vsync {}): from {walkers:?}\n want {want:?}", u(s, 0));
         };
+        walkers = after(steps);
         ticks += steps;
-        walkers = want;
+        leeway += long as usize;
     }
     let (first, last) = (u(samples[0], mgr2 + 0x14), u(samples[intro - 1], mgr2 + 0x14));
     assert_eq!(ticks as u32, last - first, "walker ticks against the manager's");
-    eprintln!("court {court}: {intro} intro samples, {ticks} ticks of {n} walkers");
+    eprintln!("court {court}: {intro} intro samples, {ticks} ticks of {n} walkers, {leeway} samples by a long frame");
     assert!(intro >= 390, "only {intro} samples in the intro");
 }
