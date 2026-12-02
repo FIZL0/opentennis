@@ -402,6 +402,8 @@ fn icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::I
         Screen::Tournament => super::tour::faces(&menu),
         Screen::Gauntlet => super::gauntlet::faces(&menu),
         Screen::Challenge => super::challenge_screen::faces(&menu),
+        // F58: the Daily challenge's computer players
+        Screen::Online if menu.net.daily.open => menu.daily_big_picks().into_iter().map(|p| p.0).collect(),
         _ => return,
     };
     let mut reads = 0;
@@ -804,6 +806,8 @@ fn sync(
         Some(_) if super::clubhouse::card_shown(&menu) => shown_layout(&menu, &art.2, &bind, &slide),
         // F25: Challenge's and Gauntlet's match cards
         Some(_) if matches!(menu.screen, Screen::Challenge | Screen::Gauntlet) => shown_layout(&menu, &art.2, &bind, &slide),
+        // F58: the Daily challenge page's
+        Some(_) if menu.daily_page_up() => shown_layout(&menu, &art.2, &bind, &slide),
         // F47: out of a Clubhouse tile, the home's player card rides the home screen out (already moved)
         // B814: only while the home draws its card (the zoom's frame also holds the coming page's cards)
         None if super::clubhouse::card_shown(&menu) => slide.leaving(),
@@ -1121,6 +1125,7 @@ fn bake(
         Screen::Tournament => super::tour::faces(&menu),
         Screen::Gauntlet => super::gauntlet::faces(&menu),
         Screen::Challenge => super::challenge_screen::faces(&menu),
+        Screen::Online if menu.net.daily.open => menu.daily_big_picks().into_iter().map(|p| p.0).collect(),
         _ => Vec::new(),
     }
     .into_iter()

@@ -1,0 +1,322 @@
+//! F58: the Daily challenge page, drawn as Challenge's and Gauntlet's are: the title bar, the day's tiers as match
+//! cards down the left with Play and Leaderboard under them, and beside them (under them on a narrow view) the
+//! highlighted tier's Match conditions panel: its court, umpire and length, its computer players big in 3D with their
+//! stats for the day; on the Leaderboard row, the shown run's board instead.
+
+use super::super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
+use super::super::{Anchor, Draw, GOLD, INK, Tex, WHITE, pointer};
+use super::*;
+
+/// The page's title band colour (the Clubhouse's Daily tile's).
+const BAND: [f32; 3] = [40.0, 96.0, 104.0];
+/// A cleared tier's fill, the tier that ended a run's, the next tier's.
+const WON_FILL: [f32; 3] = [70.0, 100.0, 70.0];
+const LOST_FILL: [f32; 3] = [110.0, 48.0, 44.0];
+/// The narrowest area the panel sits beside the cards in.
+const WIDE: f32 = 560.0;
+/// The panel's height under the cards on a narrow view.
+const PANEL_H: f32 = 300.0;
+const CARD: f32 = 34.0;
+
+/// The YYYYMMDD day as YYYY-MM-DD.
+fn dashed(day: &str) -> String {
+    match (day.get(..4), day.get(4..6), day.get(6..)) {
+        (Some(y), Some(m), Some(dd)) => format!("{y}-{m}-{dd}"),
+        _ => day.into(),
+    }
+}
+
+/// A tier's state in the shown run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Won,
+    Lost,
+    Next,
+    Later,
+}
+
+fn state(d: &Daily, t: usize) -> State {
+    let run = d.shown();
+    match run {
+        Some(r) if (r.cleared as usize) > t => State::Won,
+        Some(r) if r.over && r.cleared as usize == t => State::Lost,
+        _ if d.next_tier() == Some(t) => State::Next,
+        _ => State::Later,
+    }
+}
+
+impl Menu {
+    /// The tier the panel shows: the highlighted card's, else (Play) the next one's; `None` on the Leaderboard row.
+    pub(in crate::play::main_menu) fn daily_panel_tier(&self) -> Option<usize> {
+        match self.sel {
+            t if t < TIERS => Some(t),
+            PLAY_ROW => Some(self.net.daily.next_tier().unwrap_or(TIERS - 1)),
+            _ => None,
+        }
+    }
+
+    /// The computer players the panel shows big in 3D (character, costume), in preview order.
+    pub(in crate::play::main_menu) fn daily_big_picks(&self) -> Vec<(Who, usize)> {
+        let d = &self.net.daily;
+        let Some(t) = self.daily_panel_tier() else { return vec![] };
+        let s = match d.kind() {
+            Kind::Singles => tiers(&d.saved.day).get(t).map(setup_of),
+            _ => team_setup_of(&d.saved.day, t),
+        };
+        s.map_or_else(Vec::new, |s| s.cpus.iter().map(|c| (Who::Disc(c.character as usize), c.costume.map_or(0, usize::from))).collect())
+    }
+
+    /// Whether the Daily page is up (its previews drawn).
+    pub(in crate::play::main_menu) fn daily_page_up(&self) -> bool {
+        let d = &self.net.daily;
+        (self.screen == Screen::Online && d.open) || (self.screen == Screen::Lobby && d.team)
+    }
+}
+
+/// The page: the title, the cards, the panel beside them (or under them, or left out on a short narrow view).
+pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
+    super::super::arena::over_wall(d, m.grid.view, 0.0, &super::super::arena::ORBIT, |d| {
+        d.wall(super::super::WALL);
+        d.title_bar("Daily Challenge", BAND);
+        d.anchor = Anchor::Centre;
+    });
+    let (top, foot) = home::span(&m.grid);
+    let [x, y, w, h] = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    let [l, t, r, b] = m.grid.view;
+    let col_h = 96.0 + CARD * TIERS as f32 + 2.0 * 38.0 + 36.0;
+    if w >= WIDE && b - t <= r - l {
+        let lw = (w * 0.46).min(330.0);
+        let lx = x + 50.0;
+        column(d, m, [lx, y, lw, h], hand_x);
+        let px = lx + lw + 30.0;
+        let pw = (x + w - px).min(360.0);
+        if pw >= 200.0 {
+            panel(d, m, [px, y, pw, h - 10.0]);
+        }
+        return;
+    }
+    let lw = w.min(420.0) - 40.0;
+    let lx = x + (w - lw) / 2.0 + 20.0;
+    // a tall view: the cards over the panel in the window's whole height
+    let room = [t + home::TOP, b - (432.0 - home::FOOT)];
+    if room[1] - room[0] >= col_h + 16.0 + PANEL_H {
+        let y0 = room[0] + (room[1] - room[0] - col_h - 16.0 - PANEL_H) / 2.0;
+        column(d, m, [lx, y0, lw, col_h], hand_x);
+        panel(d, m, [lx, y0 + col_h + 16.0, lw, PANEL_H]);
+    } else {
+        column(d, m, [lx, y, lw, h], hand_x);
+    }
+}
+
+/// The cards' column: heading and day, what the run is, Singles / Doubles, the tiers, Play, Leaderboard, the run so far.
+fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
+    let dl = &m.net.daily;
+    let kind = dl.kind();
+    d.outlined(|d| d.text("Today's tiers", x, y, 22.0, WHITE));
+    let day = dashed(&dl.saved.day);
+    let dw = d.width(&day, 13.0);
+    d.outlined(|d| d.text(&day, x + w - dw, y + 6.0, 13.0, GOLD));
+    let about = match kind {
+        Kind::Singles => "The same five tiers for every player today. One loss ends the run; one run a day.",
+        Kind::Doubles => "You and a partner against two computer players a tier. One loss ends the run; one run a day.",
+        Kind::Team => "Your lobby's first two players against two computer players a tier. One team run a day.",
+    };
+    para(d, about, x, y + 28.0, w, 12.0, 2, WHITE);
+    // Singles / Doubles (□); a Team up lobby's page has its team run only
+    let ty = y + 62.0;
+    if kind == Kind::Team {
+        d.outlined(|d| fit_text(d, "Team run", x, ty + 2.0, 14.0, w, GOLD));
+    } else {
+        let half = (w - 6.0) / 2.0;
+        for (k, words) in ["Singles", "Doubles"].iter().enumerate() {
+            let on = (k == 1) == dl.duo;
+            let r = [x + (half + 6.0) * k as f32, ty, half, 22.0];
+            d.pill_at(r, [INK, if on { WHITE } else { [70.0; 3] }, if on { GOLD } else { OFF }], 128.0);
+            d.label(words, r[0] + half / 2.0, ty + 4.0, 13.0, half - 10.0, if on { INK } else { WHITE });
+            if !on {
+                d.hit(r, pointer::press(|p| p.page = true));
+            }
+        }
+    }
+    let ts = tiers(&dl.saved.day);
+    let pairs = team_pairs(&dl.saved.day);
+    let cy = y + 96.0;
+    for (i, t) in ts.iter().enumerate() {
+        let rect = [x, cy + CARD * i as f32, w, CARD - 4.0];
+        let on = m.sel == i;
+        let st = state(dl, i);
+        let fill = match st {
+            _ if on => ON,
+            State::Won => WON_FILL,
+            State::Lost => LOST_FILL,
+            _ => OFF,
+        };
+        let rim = if on { WHITE } else if st == State::Next { GOLD } else { [70.0; 3] };
+        d.box3(rect, (CARD - 4.0) / 2.0, [Some(INK), Some(rim), Some(fill)], 128.0);
+        let ink = if on { INK } else { WHITE };
+        let foes = match kind {
+            Kind::Singles => char_name(t.foe.0).to_string(),
+            _ => format!("{} & {}", char_name(t.foe.0), char_name(pairs[i].0)),
+        };
+        d.text(&format!("Tier {}", i + 1), x + 14.0, rect[1] + 8.0, 13.0, ink);
+        let tag = match st {
+            State::Won => "WON",
+            State::Lost => "LOST",
+            State::Next => "NEXT",
+            State::Later => "",
+        };
+        let tw = d.width(tag, 11.0);
+        fit_text(d, &format!("vs {foes}"), x + 70.0, rect[1] + 8.0, 13.0, w - 70.0 - tw - 24.0, ink);
+        d.text(tag, x + w - 14.0 - tw, rect[1] + 9.0, 11.0, if on || st != State::Next { ink } else { GOLD });
+        d.hit(rect, pointer::Act::Row(i, pointer::OK));
+        if on {
+            hand(d, x, rect[1], CARD - 4.0, hand_x);
+        }
+    }
+    let run = dl.shown();
+    let play = match (run, dl.next_tier()) {
+        (_, None) => "Refresh the leaderboard".to_string(),
+        (None, _) => "Start the run".to_string(),
+        (Some(_), Some(t)) => format!("Play tier {}", t + 1),
+    };
+    let py = cy + CARD * TIERS as f32 + 6.0;
+    for (k, words) in [(PLAY_ROW, play.as_str()), (BOARD_ROW, "Leaderboard")] {
+        let r = [x + 20.0, py + 38.0 * (k - PLAY_ROW) as f32, w - 40.0, 32.0];
+        let on = m.sel == k;
+        d.pill_at(r, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
+        d.label(words, r[0] + r[2] / 2.0, r[1] + 8.0, 15.0, r[2] - 14.0, if on { INK } else { WHITE });
+        d.hit(r, pointer::Act::Row(k, pointer::OK));
+        if on {
+            hand(d, r[0], r[1], 32.0, hand_x);
+        }
+    }
+    let status = match run {
+        Some(r) if r.over => format!("Run over: {} of {TIERS} tiers, games {}-{}.", r.cleared, r.games[0], r.games[1]),
+        Some(r) => format!("{} of {TIERS} tiers cleared, games {}-{}. Leaving a match is a loss.", r.cleared, r.games[0], r.games[1]),
+        None if kind == Kind::Team => "Play lines tier 1 up for the lobby's first two players.".into(),
+        None if kind == Kind::Doubles && dl.mate_dev.is_some() => "Player 2 is your partner: you both pick on the roster.".into(),
+        None if kind == Kind::Doubles => "Player 2: press OK on another controller to be the partner.".into(),
+        None => "Pick any player on the roster before each tier.".into(),
+    };
+    para(d, &status, x, py + 2.0 * 38.0 + 4.0, w, 12.0, 2, WHITE);
+}
+
+/// The hand by a chosen row.
+fn hand(d: &mut Draw, x: f32, y: f32, h: f32, hand_x: f32) {
+    d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [x - 56.0 + hand_x, y + h / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
+}
+
+/// The panel: the highlighted tier's Match conditions, or (Leaderboard) the board.
+fn panel(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
+    d.box3([x, y, w, h], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
+    match m.daily_panel_tier() {
+        Some(t) => conditions(d, m, t, [x, y, w, h]),
+        None => leaderboard(d, m, [x + 16.0, y + 12.0, w - 32.0, h - 20.0]),
+    }
+}
+
+/// Tier `t`'s Match conditions: its rows, then its computer players big in 3D with the day's stats.
+fn conditions(d: &mut Draw, m: &Menu, t: usize, [x, y, w, h]: [f32; 4]) {
+    let dl = &m.net.daily;
+    let s = match dl.kind() {
+        Kind::Singles => tiers(&dl.saved.day).get(t).map(setup_of),
+        _ => team_setup_of(&dl.saved.day, t),
+    };
+    let Some(s) = s else { return };
+    let mid = x + w / 2.0;
+    d.label("MATCH CONDITIONS", mid, y + 10.0, 11.0, w - 30.0, MUTED);
+    let title = match state(dl, t) {
+        State::Won => format!("Tier {} - won", t + 1),
+        State::Lost => format!("Tier {} - lost", t + 1),
+        State::Next => format!("Tier {} - next", t + 1),
+        State::Later => format!("Tier {}", t + 1),
+    };
+    d.label(&title, mid, y + 26.0, 18.0, w - 30.0, INK);
+    let mut ly = y + 54.0;
+    let (kx, vx) = (x + 16.0, x + 86.0);
+    for (k, v) in super::pick::tier_rows(m, d.text, t, &s) {
+        let label: String = k.chars().take(1).chain(k.chars().skip(1).flat_map(char::to_lowercase)).collect();
+        d.text(&label, kx, ly, 12.0, MUTED);
+        fit_text(d, &v, vx, ly - 1.0, 13.0, x + w - 14.0 - vx, INK);
+        ly += 19.0;
+    }
+    let n = s.cpus.len().max(1) as f32;
+    let card_h = y + h - 12.0 - ly;
+    let cw = (w - 24.0 - 10.0 * (n - 1.0)) / n;
+    if card_h < 90.0 {
+        return;
+    }
+    for (k, c) in s.cpus.iter().enumerate() {
+        let grades = c.over.stats.unwrap_or_else(|| d.text.grades[c.character as usize]);
+        let sub = format!("Computer - {}", letters(&c.over));
+        foe_card(d, k, c.character as usize, &sub, grades, [x + 12.0 + (cw + 10.0) * k as f32, ly, cw, card_h]);
+    }
+}
+
+/// A computer player's card: big in 3D (preview `i`), its name, a line under it, and its stats as the tier sets them.
+fn foe_card(d: &mut Draw, i: usize, ch: usize, sub: &str, grades: [u8; 5], [x, y, w, h]: [f32; 4]) {
+    let wide = w > h * 1.3;
+    let stats_h = if wide { h - 44.0 } else { (h * 0.3).clamp(40.0, 80.0) };
+    let model = if wide { [x, y, h * 0.8, h] } else { [x, y, w, h - stats_h - 40.0] };
+    d.box3(model, 12.0, [Some(INK), Some(WHITE), Some([80.0, 100.0, 120.0])], 128.0);
+    d.q(Tex::Preview(i), super::super::previews::FIT, [model[0] + 4.0, model[1] + 4.0, model[2] - 8.0, model[3] - 8.0], WHITE, 128.0);
+    let [ix, ny, iw] = if wide { [x + model[2] + 12.0, y, w - model[2] - 12.0] } else { [x, y + model[3] + 4.0, w] };
+    d.label(char_name(ch), ix + iw / 2.0, ny, 16.0, iw, INK);
+    d.label(sub, ix + iw / 2.0, ny + 18.0, 11.0, iw, MUTED);
+    super::super::roster::stats(d, Some(grades), [ix, ny + 36.0, iw, stats_h]);
+}
+
+/// The shown run's board in `[x, y, w, h]`: place, name, characters, tiers, games, rating; your place under it when
+/// it's off the rows shown.
+fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
+    let dl = &m.net.daily;
+    let kind = dl.kind();
+    let b = dl.board_of(kind).lock().unwrap();
+    let title = if kind == Kind::Singles { "Singles leaderboard" } else { "Doubles leaderboard" };
+    d.label("TODAY", x + w / 2.0, y, 11.0, w, MUTED);
+    d.label(title, x + w / 2.0, y + 14.0, 18.0, w, INK);
+    let pitch = 20.0;
+    let shown = (((h - 76.0) / pitch).floor().max(0.0) as usize).min(12);
+    let note = match (&b.list, &b.why, b.busy) {
+        (Some(l), _, _) if !l.is_empty() => None,
+        (_, _, true) => Some("Reading the leaderboard...".to_string()),
+        (_, Some(why), _) => Some(format!("Couldn't read the leaderboard: {why}")),
+        _ => Some("Nobody has finished today's run yet.".to_string()),
+    };
+    let (Some(list), None) = (&b.list, note.as_ref()) else {
+        para(d, note.as_deref().unwrap_or_default(), x, y + 46.0, w, 12.0, 4, INK);
+        return;
+    };
+    let me = match kind {
+        Kind::Singles => dl.saved.id.clone(),
+        Kind::Doubles => pair_id(&dl.saved.id),
+        Kind::Team => team_id(&dl.saved.id),
+    };
+    let row = |d: &mut Draw, place: usize, e: &Entry, ry: f32| {
+        let mine = e.id == me;
+        if mine {
+            d.box3([x - 4.0, ry - 2.0, w + 8.0, pitch - 2.0], 6.0, [None, None, Some([200.0, 170.0, 80.0])], 128.0);
+        }
+        d.text(&format!("{place}"), x, ry, 12.0, INK);
+        fit_text(d, &e.name, x + 22.0, ry, 12.0, w * 0.32, INK);
+        let who = match (&e.names, e.partner) {
+            (Some(n), _) => n.clone(),
+            (None, Some(p)) => format!("{} & {}", char_name(e.character as usize), char_name(p as usize)),
+            (None, None) => char_name(e.character as usize).to_string(),
+        };
+        fit_text(d, &who, x + 26.0 + w * 0.32, ry, 12.0, w * 0.26, INK);
+        let rating = e.rating.map_or("-".into(), |r| r.to_string());
+        let stats = format!("{}/{TIERS}  {}-{}  {rating}", e.tiers, e.games[0], e.games[1]);
+        let sw = d.width(&stats, 12.0).min(w * 0.38);
+        fit_text(d, &stats, x + w - sw, ry, 12.0, w * 0.38, INK);
+    };
+    let head = "TIERS  GAMES  RATING";
+    let hw = d.width(head, 10.0).min(w * 0.45);
+    fit_text(d, head, x + w - hw, y + 42.0, 10.0, w * 0.45, MUTED);
+    for (i, e) in list.iter().take(shown).enumerate() {
+        row(d, i + 1, e, y + 58.0 + pitch * i as f32);
+    }
+    if let Some(at) = list.iter().position(|e| e.id == me).filter(|&at| at >= shown) {
+        row(d, at + 1, &list[at], y + 62.0 + pitch * shown as f32);
+    }
+}

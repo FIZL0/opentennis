@@ -1,0 +1,169 @@
+//! F58: the Daily challenge's roster pick, the Doubles daily beside the Singles one, and the singles day seed kept.
+
+use super::super::Dev;
+use super::*;
+
+fn press(f: fn(&mut Press)) -> Press {
+    let mut k = Press::default();
+    f(&mut k);
+    k
+}
+
+fn ok() -> Press {
+    press(|k| k.ok = true)
+}
+
+fn pad() -> Dev {
+    Dev::Pad(bevy::prelude::Entity::from_raw_u32(7).unwrap())
+}
+
+/// The Daily page open on today's runs, player 1 on the keyboard.
+fn page() -> Menu {
+    let net = super::super::online::View { cfg: Some(crate::net::Online::default()), ..Default::default() };
+    let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
+    let _ = m.net.daily.today(&board::today());
+    m.net.daily.open = true;
+    m.sel = m.net.daily.first_row();
+    m
+}
+
+/// An installed mod character with `costumes` costumes on body `donor`.
+fn mod_char(id: &str, donor: usize, costumes: usize) -> crate::mods::Mod {
+    crate::mods::Mod {
+        dir: format!("mods/{id}").into(),
+        id: id.into(),
+        name: format!("Mod {id}"),
+        source: String::new(),
+        costumes: (0..costumes).map(|k| format!("model/c{k:02}.glb")).collect(),
+        donor,
+        hand: 1.0,
+        base: donor,
+        overrides: vec![],
+        ai_row: donor,
+        texture_face: false,
+        no_face: false,
+        voice: "voice/".into(),
+        motions: None,
+        costume_of: None,
+        skeleton: None,
+        emotes: None,
+        voice_takes: None,
+        upscale: true,
+        build: Default::default(),
+    }
+}
+
+/// The singles day seed is the one the Daily challenge has always had: the same day gives the same tiers on every
+/// version (a changed seed would split one day's board between versions).
+#[test]
+fn daily_challenge_singles_seed_unchanged() {
+    let got: Vec<(usize, usize, u8, u8, [u8; 5])> = tiers("20261201").iter().map(|t| (t.foe.0, t.foe.1, t.court, t.umpire, t.over.stats.unwrap())).collect();
+    assert_eq!(got, SEED_20261201);
+    assert_eq!(seed_of("hst-daily/1/20261201"), seed_of("hst-daily/1/20261201"));
+    assert_eq!(team_pairs("20261201"), TEAM_20261201);
+}
+
+const SEED_20261201: [(usize, usize, u8, u8, [u8; 5]); TIERS] = [(1, 3, 10, 1, [4, 5, 5, 5, 4]), (10, 9, 10, 4, [4, 5, 4, 4, 4]), (0, 4, 4, 2, [6, 5, 5, 5, 5]), (12, 4, 9, 4, [6, 5, 5, 6, 5]), (11, 8, 7, 3, [6, 6, 6, 6, 6])];
+const TEAM_20261201: [(usize, usize); TIERS] = [(4, 8), (13, 2), (3, 7), (9, 6), (2, 6)];
+
+/// □ swaps the page to the Doubles daily: ✕ on tier 1 opens the roster as doubles, a computer partner beside you and
+/// the tier's computer pair locked; both picks launch the tier into the Doubles daily's own run (its own board entry,
+/// on the Doubles board), the Singles run untouched.
+#[test]
+fn daily_doubles_own_run_and_board() {
+    let mut m = page();
+    m.step(Dev::Keys, press(|k| k.page = true));
+    assert!(m.net.daily.duo && m.sel == 0);
+    assert_eq!(m.net.daily.kind(), Kind::Doubles);
+    m.step(Dev::Keys, ok());
+    let s = team_setup_of(&m.net.daily.saved.day, 0).unwrap();
+    assert_eq!((m.screen, m.doubles, m.seats[1]), (Screen::Chars, true, None));
+    assert!(m.contest_locked(2) && m.contest_locked(3) && !m.contest_locked(1));
+    assert_eq!((m.players[2].char(), m.players[3].char()), (s.cpus[0].character as usize, s.cpus[1].character as usize));
+    m.put(0, Some(Who::Disc(1)));
+    m.step(Dev::Keys, ok());
+    assert!(m.players[0].ready && !m.players[1].ready, "your ✕: the partner's pick next");
+    m.put(1, Some(Who::Disc(5)));
+    let out = m.step(Dev::Keys, ok());
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    assert_eq!((m.screen, m.doubles, m.players[0].char(), m.players[1].char()), (Screen::Playing, true, 1, 5));
+    let d = &m.net.daily;
+    let r = d.saved.doubles.clone().unwrap();
+    assert_eq!((r.you, r.partner, r.playing), (1, Some(5), true));
+    assert!(d.saved.run.is_none() && d.saved.team.is_none());
+    let e = d.entry_of(&r, Kind::Doubles, "Sunny");
+    assert_eq!((e.character, e.partner), (1, Some(5)));
+    assert_eq!(e.id, pair_id(&d.saved.id));
+    assert!(e.id != d.saved.id && e.id != team_id(&d.saved.id), "beside your Singles entry and a Team up run's");
+    assert!(board::on_doubles(&e) && Arc::ptr_eq(d.board_of(Kind::Doubles), &d.board_pair));
+    // back from it won: the next tier on the Doubles daily
+    m.screen = Screen::Main;
+    m.daily_record(Some((true, [4, 1], Some(88))));
+    assert_eq!((m.net.daily.saved.doubles.as_ref().unwrap().cleared, m.sel, m.net.daily.duo), (1, 1, true));
+    // □ back: the Singles daily not started
+    m.step(Dev::Keys, press(|k| k.page = true));
+    assert!(!m.net.daily.duo && m.net.daily.shown().is_none() && m.sel == 0);
+}
+
+/// A mod character in any of its costumes plays the Daily as itself; its name goes on the board; your next pick
+/// starts on it. Another machine's mod character and a costume pack stay closed.
+#[test]
+fn daily_pick_plays_a_mod_character() {
+    let mut m = page();
+    let mut pack = mod_char("pack", 4, 1);
+    pack.costume_of = Some(4);
+    m.mods = vec![mod_char("hst_m", 9, 3), pack];
+    m.step(Dev::Keys, ok());
+    assert!(!m.contest_barred(0, Some(Who::Mod(0))) && m.contest_barred(0, Some(Who::Mod(1))));
+    m.put(0, Some(Who::Mod(0)));
+    m.players[0].costume = 2;
+    let out = m.step(Dev::Keys, ok());
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    assert_eq!((m.who(0), m.players[0].costume), (Who::Mod(0), 2));
+    let r = m.net.daily.saved.run.clone().unwrap();
+    assert_eq!((r.you_mod.as_deref(), r.costume, r.names.as_deref()), (Some("hst_m"), 2, Some("Mod hst_m")));
+    assert_eq!(m.net.daily.entry("You").unwrap().names.as_deref(), Some("Mod hst_m"));
+    m.screen = Screen::Main;
+    m.daily_record(Some((true, [3, 0], Some(90))));
+    m.step(Dev::Keys, ok());
+    assert_eq!((m.screen, m.who(0), m.players[0].costume), (Screen::Chars, Who::Mod(0), 2));
+}
+
+/// On the Doubles daily a second controller's ✕ on the page takes the partner's seat (they pick on the roster), and
+/// their ○ there before their pick leaves it to a computer partner.
+#[test]
+fn daily_doubles_second_human() {
+    let mut m = page();
+    m.net.daily.duo = true;
+    assert!(m.daily_duo_press(pad(), ok(), &mut Vec::new()));
+    assert_eq!(m.net.daily.mate_dev, Some(pad()));
+    m.step(Dev::Keys, ok());
+    assert_eq!((m.screen, m.seats[1]), (Screen::Chars, Some(pad())));
+    m.step(pad(), press(|k| k.back = true));
+    assert_eq!((m.seats[1], m.net.daily.mate_dev), (None, None));
+    m.step(pad(), ok());
+    assert_eq!((m.seats[1], m.net.daily.mate_dev), (Some(pad()), Some(pad())));
+    // the Singles daily's page takes no partner
+    let mut m = page();
+    assert!(!m.daily_duo_press(pad(), ok(), &mut Vec::new()));
+}
+
+/// ○ on your own card goes back to the page; the legend offers Play on the next tier only, and Singles / Doubles off
+/// a Team up lobby.
+#[test]
+fn daily_pick_back_and_legend() {
+    use super::super::legend::Act;
+    let mut m = page();
+    assert!(m.daily_legend().contains(&(Act::Ok, "Play")) && m.daily_legend().contains(&(Act::Page, "Singles / Doubles")));
+    m.sel = 3;
+    assert!(!m.daily_legend().iter().any(|a| a.0 == Act::Ok));
+    let out = m.step(Dev::Keys, ok());
+    assert_eq!((m.screen, out), (Screen::Online, vec![Effect::Sound(1)]), "a later tier doesn't start");
+    m.sel = 0;
+    m.step(Dev::Keys, ok());
+    assert_eq!(m.screen, Screen::Chars);
+    m.step(Dev::Keys, press(|k| k.back = true));
+    assert_eq!((m.screen, m.contest, m.net.daily.open, m.sel), (Screen::Online, None, true, 0));
+    m.net.daily.team = true;
+    assert!(!m.daily_legend().iter().any(|a| a.0 == Act::Page));
+}

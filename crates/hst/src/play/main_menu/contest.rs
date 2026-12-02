@@ -15,6 +15,8 @@ use super::{CHARS, COSTUMES, Dev, Draw, Effect, GRID, Menu, Player, Press, Scree
 pub(super) enum Contest {
     Challenge,
     Gauntlet,
+    /// F58: a Daily challenge tier (`daily_challenge::pick`).
+    Daily,
 }
 
 /// The local setup a pick replaces (the Rematch tile reads it), kept to put back when the pick is left.
@@ -91,7 +93,7 @@ impl Menu {
         out.push(Effect::Sound(2));
     }
 
-    fn contest_seat(&mut self, doubles: bool) {
+    pub(super) fn contest_seat(&mut self, doubles: bool) {
         self.contest_was = Some(Was { doubles: self.doubles, seats: self.seats, bots: self.bots, players: self.players, rematch: self.rematch });
         self.doubles = doubles;
         self.players = [Player::default(); 4];
@@ -100,7 +102,7 @@ impl Menu {
         self.scroll = default();
     }
 
-    fn contest_put(&mut self, p: usize, (ch, costume): (usize, usize), ready: bool) {
+    pub(super) fn contest_put(&mut self, p: usize, (ch, costume): (usize, usize), ready: bool) {
         let cursor = GRID.iter().position(|g| g.0 == ch).unwrap_or(0);
         self.players[p] = Player { cursor, costume, ready, tab: self.players[p].tab, ..default() };
     }
@@ -109,7 +111,7 @@ impl Menu {
     pub(super) fn contest_locked(&self, p: usize) -> bool {
         match self.contest {
             Some(Contest::Challenge) => p >= if self.doubles { 2 } else { 1 },
-            Some(Contest::Gauntlet) => p >= if self.doubles { 2 } else { 1 },
+            Some(Contest::Gauntlet | Contest::Daily) => p >= if self.doubles { 2 } else { 1 },
             None => false,
         }
     }
@@ -124,6 +126,7 @@ impl Menu {
             Some(Contest::Challenge) => !matches!(cell, Some(Who::Disc(ch)) if self.challenge.allowed(ch)),
             // F30: any of this machine's mod characters (not a team-up's: the lobby's other machines may not have it)
             Some(Contest::Gauntlet) => matches!(cell, Some(Who::Mod(i)) if self.gauntlet.team || i >= self.own_mods() || self.mods[i].costume_of.is_some()),
+            Some(Contest::Daily) => self.daily_barred(cell),
             None => false,
         }
     }
@@ -133,6 +136,9 @@ impl Menu {
         let Some(kind) = self.contest else { return false };
         // nobody joins, no Singles / Doubles swap, no strip to move down to
         if kind == Contest::Gauntlet && self.gauntlet_partner_join(dev, k, out) {
+            return true;
+        }
+        if kind == Contest::Daily && self.daily_partner_join(dev, k, out) {
             return true;
         }
         // F54: a Friends here Challenge: player 2's ✕ takes the partner's card, ○ leaves it
@@ -185,7 +191,7 @@ impl Menu {
             out.push(Effect::Sound(1));
             return true;
         }
-        if kind == Contest::Gauntlet && p == 0 && k.ok && !k.name && !pl.ready && self.doubles {
+        if kind != Contest::Challenge && p == 0 && k.ok && !k.name && !pl.ready && self.doubles {
             self.gauntlet_you_ready(out);
             return true;
         }
@@ -233,6 +239,10 @@ impl Menu {
                 self.contest = None;
                 self.gauntlet_begin_picked(out);
             }
+            Contest::Daily => {
+                self.contest = None;
+                self.daily_picked(out);
+            }
         }
         true
     }
@@ -250,6 +260,7 @@ impl Menu {
                 self.screen = Screen::Gauntlet;
                 self.sel = 0;
             }
+            Some(Contest::Daily) => self.daily_pick_left(),
             None => {}
         }
         out.push(Effect::Sound(1));
@@ -278,7 +289,7 @@ impl Menu {
                 Some(Who::Disc(ch)) => self.challenge.owned_costumes(ch).len() > 1,
                 _ => false,
             }),
-            Contest::Gauntlet => None,
+            Contest::Gauntlet | Contest::Daily => None,
         }
     }
 
@@ -287,6 +298,7 @@ impl Menu {
         match self.contest? {
             Contest::Challenge => Some(self.challenge.title()),
             Contest::Gauntlet => Some("Gauntlet - pick your player".into()),
+            Contest::Daily => Some(self.daily_pick_title()),
         }
     }
 
@@ -296,6 +308,7 @@ impl Menu {
         Some(match (kind, self.contest_locked(p)) {
             (Contest::Gauntlet, true) => ("Opponent", "Drawn at each rung"),
             (Contest::Gauntlet, false) => ("Partner", "Computer partner"),
+            (Contest::Daily, true) => ("Opponent", "Set by today's tier"),
             (_, true) => ("Opponent", "Set by the match"),
             (_, false) => ("Partner", "Computer partner"),
         })
@@ -306,6 +319,7 @@ impl Menu {
         match self.contest {
             Some(Contest::Challenge) => self.challenge.strip_rows(self, text),
             Some(Contest::Gauntlet) => self.gauntlet_strip_rows(),
+            Some(Contest::Daily) => self.daily_strip_rows(text),
             None => vec![],
         }
     }

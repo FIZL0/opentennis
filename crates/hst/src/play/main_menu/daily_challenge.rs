@@ -9,14 +9,25 @@
 //! with a second one drawn for the day, both on the tier's override. The host's page over the lobby lines each tier up
 //! (`online::team`, whose run carries the match and its overrides to every machine); the host keeps the team's run
 //! (one a day, beside their own) and puts it on the day's board as one entry, both players' names on it.
+//!
+//! F58: the page is drawn as Challenge's and Gauntlet's are (`draw`): the day's tiers as match cards, the highlighted
+//! one's Match conditions panel beside them with its computer players in 3D and their stats. Play picks your player
+//! on the normal roster before each tier (`pick`: any character, a mod character too, any costume). Beside the
+//! Singles daily there's a Doubles daily (□ swaps): the team run's tiers played offline, you and a computer partner
+//! or a second human here, its own run a day and its own board.
+
+mod draw;
+mod pick;
+#[cfg(test)]
+mod tests_pick;
 
 use std::sync::{Arc, Mutex};
 
 use bevy::log::warn;
 use serde::{Deserialize, Serialize};
 
-use super::home::{self, OFF, ON, fit_text, para};
-use super::{CHAR_NAMES, CHARS, COSTUMES, COURTS, Draw, Effect, GOLD, INK, Menu, Press, Screen, Tex, UMPIRES, WHITE, pointer};
+use super::gauntlet::Char;
+use super::{CHAR_NAMES, CHARS, COSTUMES, COURTS, Effect, Menu, Press, Screen, UMPIRES, Who};
 use crate::net::daily::{self as board, Entry};
 use crate::play::challenge::{self, Cpu, Setup};
 use crate::play::cpu_override::Override;
@@ -33,10 +44,10 @@ const TOP_GRADE: [u8; TIERS] = [5, 5, 6, 6, 6];
 const GAMES: [u8; TIERS] = [3, 3, 4, 4, 4];
 /// The grades' letters, F (0) to S (6), as the character select shows them.
 const LETTERS: &[u8; 7] = b"FEDCBAS";
-/// The page's rows: your character, Play, Back.
-const ROWS: usize = 3;
-const PLAY_ROW: usize = 1;
-const BACK_ROW: usize = 2;
+/// F58: the page's rows: the tiers' cards, then Play and Leaderboard.
+pub(super) const PLAY_ROW: usize = TIERS;
+pub(super) const BOARD_ROW: usize = TIERS + 1;
+const ROWS: usize = TIERS + 2;
 
 /// One tier of a day: the computer player (character, costume), where and how long it's played, and its override.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,8 +126,13 @@ fn letters(o: &Override) -> String {
 /// The day's run.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Run {
-    /// Your character.
+    /// Your character (a disc character's number; F58: 0 with `you_mod`).
     pub you: usize,
+    /// F58: your mod character's id, when you played one; your costume (as the roster numbers it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub you_mod: Option<String>,
+    #[serde(default)]
+    pub costume: usize,
     /// Tiers cleared, games won and lost, each match's Match Rating (yours).
     pub cleared: u8,
     pub games: [u16; 2],
@@ -129,12 +145,30 @@ pub(super) struct Run {
     pub over: bool,
     #[serde(default)]
     pub posted: bool,
-    /// F43: a team's run (Team up's Daily challenge): both players' names, as its board entry shows them, and the
-    /// teammate's character (`you` the host's).
+    /// F43: a team's run (Team up's Daily challenge; F58: a Doubles daily's too): both players' names, as its board
+    /// entry shows them, and the teammate's character (`you` the host's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partner: Option<usize>,
+    /// F58: the partner's mod character's id, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partner_mod: Option<String>,
+    /// F58: the players' characters' names for the board, when a mod character played (`Entry::names`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<String>,
+}
+
+impl Run {
+    /// F58: your character as a Gauntlet run keeps one (a disc character or a mod character by its id).
+    pub(super) fn you_char(&self) -> Char {
+        self.you_mod.clone().map_or(Char::Disc(self.you), Char::Mod)
+    }
+
+    /// F58: the partner's character, in a doubles run.
+    pub(super) fn partner_char(&self) -> Option<Char> {
+        self.partner_mod.clone().map(Char::Mod).or(self.partner.map(Char::Disc))
+    }
 }
 
 /// What's kept between sessions (`save_game::daily`).
@@ -148,6 +182,9 @@ pub(super) struct Saved {
     /// F43: the day's team run, hosted from this machine (none: not started).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<Run>,
+    /// F58: the day's Doubles daily run on this machine (you and a computer partner or a second human).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubles: Option<Run>,
 }
 
 /// The saved run (the tests' own: none, never the player's file).
@@ -167,62 +204,77 @@ fn save(s: &Saved) {
     }
 }
 
-/// The day's leaderboard as last read (shared with its read in the background).
+/// One of the day's boards as last read (shared with its read in the background): F58 the Singles board, or the
+/// Doubles board.
 #[derive(Debug, Default)]
 pub(super) struct Board {
     pub day: String,
     pub list: Option<Vec<Entry>>,
     pub why: Option<String>,
     pub busy: bool,
-    /// The day whose run went on the board (its save to be marked), and whose team run did.
+    /// The day whose run went on the board (its save to be marked), and (the Doubles board) whose team run did.
     pub posted: Option<String>,
     pub posted_team: Option<String>,
+}
+
+/// F58: which of the day's runs: the Singles daily, the Doubles daily, or a Team up lobby's team run (F43).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Singles,
+    Doubles,
+    Team,
 }
 
 /// The Daily challenge's state on this machine (`View::daily`).
 #[derive(Clone, Debug, Default)]
 pub struct Daily {
-    /// Its page is up over the Online menu.
+    /// Its page is up.
     pub open: bool,
     pub saved: Saved,
     /// A Daily challenge match was launched from here: its result comes back to the run.
     pub playing: bool,
     pub setup: Option<Setup>,
-    /// Your character pick before the run starts.
-    pub you: usize,
+    /// F58: your last pick on the roster (character, costume as the roster numbers it) and hand; `None`: the Random
+    /// card.
+    pub you: Option<(Who, usize)>,
+    pub swap: bool,
+    /// The Singles board, and (F58) the Doubles board (the Doubles daily's and Team up's team runs).
     pub board: Arc<Mutex<Board>>,
+    pub board_pair: Arc<Mutex<Board>>,
     /// F43: the team run's page is up over a Team up lobby (the host's): its matches' results go to the team run.
     pub team: bool,
-    /// F54: the page is a Friends here co-op's: the day's team run, player 2 on this machine beside you.
+    /// F58: the page shows the Doubles daily (□ swaps; F54: Friends here opens on it).
     pub duo: bool,
-    /// F54: player 2's character pick before the co-op run starts (`None`: the one after yours).
-    pub mate: Option<usize>,
+    /// F58: your partner's last pick and hand (`None`: the Random card), and the second human's device in the
+    /// partner's seat (`None`: a computer partner).
+    pub mate: Option<(Who, usize)>,
+    pub mate_swap: bool,
+    pub mate_dev: Option<super::Dev>,
 }
 
 impl Daily {
-    /// Today's run (a new one when the saved run is another day's): the saved one brought up to date.
-    /// Returns an earlier day's run not yet on its board (ended, or under way when the game closed: lost), with its
-    /// day, for the caller to post there.
-    /// The team run (F43) the same way, beside it.
-    fn today(&mut self, today: &str) -> Vec<(String, Run)> {
+    /// Today's runs (new ones when the saved runs are another day's): the saved ones brought up to date.
+    /// Returns an earlier day's runs not yet on their board (ended, or under way when the game closed: lost), with
+    /// their day and kind, for the caller to post there.
+    fn today(&mut self, today: &str) -> Vec<(String, Kind, Run)> {
         let s = &mut self.saved;
         if s.id.is_empty() {
             s.id = format!("{:016x}", super::dice());
         }
-        let (posted, posted_team) = {
-            let b = self.board.lock().unwrap();
-            (b.posted.clone(), b.posted_team.clone())
+        let (posted, posted_pair, posted_team) = {
+            let (b, p) = (self.board.lock().unwrap(), self.board_pair.lock().unwrap());
+            (b.posted.clone(), p.posted.clone(), p.posted_team.clone())
         };
         let mut left = Vec::new();
         if s.day != today {
             let old = std::mem::replace(&mut s.day, today.to_string());
-            for (run, on) in [(s.run.take(), &posted), (s.team.take(), &posted_team)] {
+            for (kind, run, on) in [(Kind::Singles, s.run.take(), &posted), (Kind::Doubles, s.doubles.take(), &posted_pair), (Kind::Team, s.team.take(), &posted_team)] {
                 if let Some(r) = run.filter(|r| (r.over || r.playing) && !r.posted && on.as_deref() != Some(old.as_str())) {
-                    left.push((old.clone(), Run { playing: false, over: true, ..r }));
+                    left.push((old.clone(), kind, Run { playing: false, over: true, ..r }));
                 }
             }
         }
-        for (run, on) in [(s.run.as_mut(), &posted), (s.team.as_mut(), &posted_team)] {
+        for (run, on) in [(s.run.as_mut(), &posted), (s.doubles.as_mut(), &posted_pair), (s.team.as_mut(), &posted_team)] {
             let Some(r) = run else { continue };
             if r.playing {
                 // a match under way when the game last closed: lost
@@ -232,37 +284,104 @@ impl Daily {
                 r.posted = true;
             }
         }
-        if let Some(r) = &s.run {
-            self.you = r.you;
-        }
         left
     }
 
     /// The run's entry on the board.
+    #[cfg(test)]
     fn entry(&self, name: &str) -> Option<Entry> {
-        self.saved.run.as_ref().map(|r| self.entry_of(r, name))
+        self.saved.run.as_ref().map(|r| self.entry_of(r, Kind::Singles, name))
     }
 
-    /// A run's entry: a team run (F43) under the team's names and its own id, so it stands beside the player's own.
-    fn entry_of(&self, r: &Run, name: &str) -> Entry {
+    /// A run's entry: a team run (F43) or a Doubles daily's (F58) under the team's names and an id of its own, so
+    /// each stands beside the player's own.
+    fn entry_of(&self, r: &Run, kind: Kind, name: &str) -> Entry {
         let rating = (!r.ratings.is_empty()).then(|| (r.ratings.iter().map(|&x| x as u32).sum::<u32>() / r.ratings.len() as u32) as u16);
-        let (name, id) = match &r.team {
-            Some(t) => (t.clone(), team_id(&self.saved.id)),
-            None => (name.chars().take(16).collect(), self.saved.id.clone()),
+        let id = match kind {
+            Kind::Singles => self.saved.id.clone(),
+            Kind::Doubles => pair_id(&self.saved.id),
+            Kind::Team => team_id(&self.saved.id),
         };
-        Entry { name, id, character: r.you as u8, partner: r.partner.map(|p| p as u8), tiers: r.cleared, games: r.games, rating }
+        let name = match (&r.team, kind) {
+            (Some(t), Kind::Doubles | Kind::Team) => t.clone(),
+            _ => name.chars().take(16).collect(),
+        };
+        // a doubles run always has a partner on the board (a mod character: the first disc one, its name in `names`)
+        let partner = match kind {
+            Kind::Singles => None,
+            _ => Some(r.partner.unwrap_or(0) as u8),
+        };
+        Entry { name, id, character: r.you as u8, partner, names: r.names.clone(), tiers: r.cleared, games: r.games, rating }
     }
 
-    /// The run the page shows: the team run on a Team up lobby's page, else your own.
-    fn shown(&self) -> Option<&Run> {
-        if self.team || self.duo { self.saved.team.as_ref() } else { self.saved.run.as_ref() }
+    /// F58: the run the page shows.
+    pub(super) fn kind(&self) -> Kind {
+        match (self.team, self.duo) {
+            (true, _) => Kind::Team,
+            (false, true) => Kind::Doubles,
+            (false, false) => Kind::Singles,
+        }
+    }
+
+    pub(super) fn run_of(&self, kind: Kind) -> Option<&Run> {
+        match kind {
+            Kind::Singles => self.saved.run.as_ref(),
+            Kind::Doubles => self.saved.doubles.as_ref(),
+            Kind::Team => self.saved.team.as_ref(),
+        }
+    }
+
+    fn run_mut(&mut self, kind: Kind) -> &mut Option<Run> {
+        match kind {
+            Kind::Singles => &mut self.saved.run,
+            Kind::Doubles => &mut self.saved.doubles,
+            Kind::Team => &mut self.saved.team,
+        }
+    }
+
+    /// The run the page shows: the team run on a Team up lobby's page, the Doubles daily's, else your own.
+    pub(super) fn shown(&self) -> Option<&Run> {
+        self.run_of(self.kind())
+    }
+
+    /// F58: the board a kind of run goes on.
+    pub(super) fn board_of(&self, kind: Kind) -> &Arc<Mutex<Board>> {
+        if kind == Kind::Singles { &self.board } else { &self.board_pair }
+    }
+
+    /// F58: the tier the shown run plays next (`None`: the run is over).
+    pub(super) fn next_tier(&self) -> Option<usize> {
+        match self.shown() {
+            None => Some(0),
+            Some(r) if r.over || r.cleared as usize >= TIERS => None,
+            Some(r) => Some(r.cleared as usize),
+        }
+    }
+
+    /// F58: the page's row a fresh look starts on: the next tier's card (the run over: Leaderboard).
+    pub(super) fn first_row(&self) -> usize {
+        self.next_tier().unwrap_or(BOARD_ROW)
+    }
+
+    /// F58: the shown run's next match (`None`: the run is over): tier `t` of the day, singles or (the Doubles daily,
+    /// a team run) against the tier's computer pair.
+    pub(super) fn next_setup(&self) -> Option<Setup> {
+        let t = self.next_tier()?;
+        match self.kind() {
+            Kind::Singles => tiers(&self.saved.day).get(t).map(setup_of),
+            Kind::Doubles | Kind::Team => team_setup_of(&self.saved.day, t),
+        }
     }
 }
 
-/// Reads day `day`'s board, or (`post`) puts the entry on it first, in the background.
 /// F43: the board id of the team runs hosted by player `id`.
 fn team_id(id: &str) -> String {
     format!("{id}t")
+}
+
+/// F58: the board id of player `id`'s Doubles daily runs.
+fn pair_id(id: &str) -> String {
+    format!("{id}p")
 }
 
 /// A team's name on the board: both players' names, cut short to fit.
@@ -271,7 +390,9 @@ fn team_name(a: &str, b: &str) -> String {
     format!("{} & {}", short(a), short(b))
 }
 
-fn fetch(b: &Arc<Mutex<Board>>, day: &str, post: Option<Entry>) {
+/// Reads one of day `day`'s boards (F58: `doubles` the Doubles board), or (`post`) puts the entry on it first, in the
+/// background.
+fn fetch(b: &Arc<Mutex<Board>>, day: &str, doubles: bool, post: Option<Entry>) {
     // the tests never reach the network
     if cfg!(test) {
         return;
@@ -288,10 +409,10 @@ fn fetch(b: &Arc<Mutex<Board>>, day: &str, post: Option<Entry>) {
     }
     let (b, day) = (b.clone(), day.to_string());
     board::spawn(async move {
-        let (posting, team) = (post.is_some(), post.as_ref().is_some_and(|e| e.partner.is_some()));
+        let (posting, team) = (post.is_some(), post.as_ref().is_some_and(|e| e.id.ends_with('t')));
         let r = match post {
             Some(e) => board::post(&day, e).await,
-            None => board::board(&day).await,
+            None => board::board(&day, doubles).await,
         };
         let mut s = b.lock().unwrap();
         s.busy = false;
@@ -314,16 +435,16 @@ impl Menu {
         self.net.cfg.as_ref().map_or_else(|| "Player".into(), |c| c.name.clone())
     }
 
-    /// Today's run brought up; an earlier day's run left off its board (offline, or the game closed) put on that
+    /// Today's runs brought up; an earlier day's run left off its board (offline, or the game closed) put on that
     /// day's board.
     fn daily_today(&mut self) {
         let name = self.daily_name();
         let d = &mut self.net.daily;
-        for (day, run) in d.today(&board::today()) {
+        for (day, kind, run) in d.today(&board::today()) {
             if cfg!(test) {
                 continue;
             }
-            let e = d.entry_of(&run, &name);
+            let e = d.entry_of(&run, kind, &name);
             board::spawn(async move {
                 if let Err(e) = board::post(&day, e).await {
                     warn!("daily board {day}: {e}");
@@ -332,71 +453,64 @@ impl Menu {
         }
     }
 
-    /// The Online menu's Daily challenge bar: its page, today's run and board.
+    /// The Clubhouse's Daily tile: its page, today's runs and board (the Singles daily's; F54 Friends here: the
+    /// Doubles daily's, `daily_duo_open`).
     pub(super) fn daily_open(&mut self, out: &mut Vec<Effect>) {
         self.net.daily.saved = load();
         self.daily_today();
         let d = &mut self.net.daily;
         save(&d.saved);
         d.duo = false;
-        (d.open, self.sel) = (true, if d.saved.run.is_some() { PLAY_ROW } else { 0 });
+        d.open = true;
+        self.sel = d.first_row();
         out.push(Effect::Sound(2));
         self.daily_refresh();
     }
 
-    /// The board read again; a finished run not on it yet is put there first.
+    /// The shown board read again; a finished run not on it yet is put there first.
     fn daily_refresh(&mut self) {
         let name = self.daily_name();
         let d = &self.net.daily;
-        let post = d.shown().filter(|r| r.over && !r.posted).map(|r| d.entry_of(r, &name));
-        fetch(&d.board, &d.saved.day, post);
+        let kind = d.kind();
+        let post = d.shown().filter(|r| r.over && !r.posted).map(|r| d.entry_of(r, kind, &name));
+        fetch(d.board_of(kind), &d.saved.day, kind != Kind::Singles, post);
     }
 
-    /// A press on the Daily challenge page: ↑↓ a row, ←→ your character (before the run starts), Play the next tier
-    /// (or, the run over, read the board again), ○ or Back home.
+    /// A press on the Daily challenge page: ↑↓ a row (a tier's card, Play, Leaderboard), ✕ on the next tier's card or
+    /// Play picks your player for it on the roster (the run over: reads the board again), ✕ on Leaderboard reads it
+    /// again, □ Singles / Doubles, ○ home.
     pub(super) fn daily_step(&mut self, k: Press, out: &mut Vec<Effect>) {
-        super::step_rows(k, ROWS, &mut self.sel, out);
-        let started = self.net.daily.shown().is_some();
-        if self.sel == 0 && !started && (k.left || k.right || k.ok) {
+        if k.page {
             let d = &mut self.net.daily;
-            d.you = if k.left { (d.you + CHARS - 1) % CHARS } else { (d.you + 1) % CHARS };
-            return out.push(Effect::Sound(0));
+            d.duo = !d.duo;
+            self.sel = d.first_row();
+            out.push(Effect::Sound(0));
+            return self.daily_refresh();
         }
-        if k.back || k.ok && self.sel == BACK_ROW {
+        super::step_rows(k, ROWS, &mut self.sel, out);
+        if k.back {
             self.net.daily.open = false;
             // F53: opened from the Clubhouse's Daily tile: back there (F55: no Online menu: else home too)
             out.push(Effect::Sound(1));
             return self.online_home(out);
         }
-        if k.ok && self.sel == PLAY_ROW {
-            if self.net.daily.shown().is_some_and(|r| r.over) {
+        if !k.ok {
+            return;
+        }
+        let next = self.net.daily.next_tier();
+        match self.sel {
+            BOARD_ROW => {
                 self.daily_refresh();
-                return out.push(Effect::Sound(0));
+                out.push(Effect::Sound(0));
             }
-            if self.net.daily.duo {
-                return self.daily_duo_play(out);
+            PLAY_ROW if next.is_none() => {
+                self.daily_refresh();
+                out.push(Effect::Sound(0));
             }
-            self.daily_play(out);
+            PLAY_ROW => self.daily_pick(out),
+            t if Some(t) == next => self.daily_pick(out),
+            _ => out.push(Effect::Sound(1)),
         }
-    }
-
-    /// The run's next tier launched (the run started on the first).
-    fn daily_play(&mut self, out: &mut Vec<Effect>) {
-        self.daily_today();
-        let d = &mut self.net.daily;
-        let you = d.you;
-        let run = d.saved.run.get_or_insert_with(|| Run { you, ..Run::default() });
-        if run.over || run.cleared as usize >= TIERS {
-            return out.push(Effect::Sound(1));
-        }
-        let t = tiers(&d.saved.day).swap_remove(run.cleared as usize);
-        run.playing = true;
-        let s = setup_of(&t);
-        save(&d.saved);
-        (d.playing, d.setup) = (true, Some(s.clone()));
-        // your costume clear of the computer player's look
-        let pick = (you, if t.foe == (you, 0) { 1 } else { 0 });
-        self.challenge_launch(&s, pick, pick, out);
     }
 
     /// At the launch: a Daily challenge match's rules in the flags (its computer player's override), no earlier result
@@ -430,13 +544,14 @@ impl Menu {
     fn daily_record(&mut self, r: Option<(bool, [u16; 2], Option<u16>)>) {
         let d = &mut self.net.daily;
         (d.playing, d.setup) = (false, None);
+        let kind = d.kind();
         if d.team {
-            (self.screen, self.sel) = (Screen::Lobby, PLAY_ROW);
+            self.screen = Screen::Lobby;
         } else {
             d.open = true;
-            (self.screen, self.sel) = (Screen::Online, PLAY_ROW);
+            self.screen = Screen::Online;
         }
-        let Some(run) = (if d.team || d.duo { d.saved.team.as_mut() } else { d.saved.run.as_mut() }) else { return };
+        let Some(run) = d.run_mut(kind).as_mut() else { return };
         run.playing = false;
         match r {
             Some((won, games, rating)) => {
@@ -449,9 +564,30 @@ impl Menu {
         }
         let over = run.over;
         save(&d.saved);
+        self.sel = d.first_row();
         if over {
             self.daily_refresh();
         }
+    }
+
+    /// F58: the button legend under the page.
+    pub(super) fn daily_legend(&self) -> Vec<(super::legend::Act, &'static str)> {
+        use super::legend::Act as L;
+        let d = &self.net.daily;
+        let ok = match self.sel {
+            BOARD_ROW => Some("Refresh"),
+            PLAY_ROW if d.next_tier().is_none() => Some("Refresh"),
+            PLAY_ROW => Some("Play"),
+            t if Some(t) == d.next_tier() => Some("Play"),
+            _ => None,
+        };
+        let mut v = vec![(L::UpDown, "Move")];
+        v.extend(ok.map(|w| (L::Ok, w)));
+        if !d.team {
+            v.push((L::Page, "Singles / Doubles"));
+        }
+        v.push((L::Back, if d.team { "Lobby" } else { "Back" }));
+        v
     }
 }
 
@@ -464,23 +600,34 @@ impl Menu {
         let d = &mut self.net.daily;
         save(&d.saved);
         (d.team, d.duo) = (true, false);
-        (self.screen, self.sel) = (Screen::Lobby, PLAY_ROW);
+        self.screen = Screen::Lobby;
+        self.sel = d.first_row();
         self.daily_refresh();
     }
 
-    /// A press on the team run's page: ↑↓ a row, Play lines the next tier up for the team (or, the run over, reads
-    /// the board again), ○ or Lobby closes it for everyone.
+    /// A press on the team run's page: ↑↓ a row, ✕ on the next tier's card or Play lines it up for the team (the run
+    /// over: reads the board again), ✕ on Leaderboard reads it again, ○ closes it for everyone.
     pub(super) fn daily_team_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         super::step_rows(k, ROWS, &mut self.sel, out);
-        if k.back || k.ok && self.sel == BACK_ROW {
+        if k.back {
             return self.team_close(out);
         }
-        if k.ok && self.sel == PLAY_ROW {
-            if self.net.daily.saved.team.as_ref().is_some_and(|r| r.over) {
+        if !k.ok {
+            return;
+        }
+        let next = self.net.daily.next_tier();
+        match self.sel {
+            BOARD_ROW => {
                 self.daily_refresh();
-                return out.push(Effect::Sound(0));
+                out.push(Effect::Sound(0));
             }
-            self.daily_team_play(out);
+            PLAY_ROW if next.is_none() => {
+                self.daily_refresh();
+                out.push(Effect::Sound(0));
+            }
+            PLAY_ROW => self.daily_team_play(out),
+            t if Some(t) == next => self.daily_team_play(out),
+            _ => out.push(Effect::Sound(1)),
         }
     }
 
@@ -488,9 +635,7 @@ impl Menu {
     fn daily_team_play(&mut self, out: &mut Vec<Effect>) {
         self.daily_today();
         let d = &mut self.net.daily;
-        let run = d.saved.team.as_ref();
-        let next = run.map_or(0, |r| r.cleared as usize);
-        let Some(s) = team_setup_of(&d.saved.day, next).filter(|_| !run.is_some_and(|r| r.over)) else { return out.push(Effect::Sound(1)) };
+        let Some(s) = d.next_setup() else { return out.push(Effect::Sound(1)) };
         d.setup = Some(s);
         save(&d.saved);
         self.team_match(out);
@@ -518,244 +663,86 @@ impl Menu {
     }
 }
 
-/// F54: Friends here's Daily challenge: the day's team run on this machine, player 2 on their own pad beside you.
+/// F54: Friends here's Daily challenge: F58 the Doubles daily, player 2 your partner on their own pad.
 impl Menu {
-    /// The Clubhouse's Daily tile with Friends here: the page shows the day's team run (`Daily::duo`).
+    /// The Clubhouse's Daily tile with Friends here: the page opens on the Doubles daily.
     pub(super) fn daily_duo_open(&mut self) {
         if !self.co_op() {
             return;
         }
         let d = &mut self.net.daily;
         d.duo = true;
-        self.sel = if d.saved.team.is_some() { PLAY_ROW } else { 0 };
+        self.sel = d.first_row();
+        self.daily_refresh();
     }
 
-    /// Player 2's character before the run: their pick, else the one after yours.
-    pub(super) fn daily_mate(&self) -> usize {
-        let d = &self.net.daily;
-        d.mate.unwrap_or((d.you + 1) % CHARS)
-    }
-
-    /// A press from another device than player 1's on a co-op Daily page (true: taken): ✕ seats player 2, their ←→
-    /// turn their character before the run starts, their ○ leaves the seat to a computer partner.
+    /// A press from another device than player 1's on the Doubles daily's page (true: taken): ✕ takes the partner's
+    /// seat (they pick on the roster at Play), their ○ leaves it to a computer partner.
     pub(super) fn daily_duo_press(&mut self, dev: super::Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         let d = &self.net.daily;
-        if self.screen != Screen::Online || !d.open || !d.duo || d.playing || !self.co_op() {
+        if self.screen != Screen::Online || !d.open || !d.duo || d.team || d.playing || dev == super::Dev::Open {
             return false;
         }
-        if self.co_op_mate() != Some(dev) {
-            if k.ok && self.co_op_joins(dev) {
-                self.co_op_set_mate(Some(dev));
+        if d.mate_dev != Some(dev) {
+            if k.ok && d.mate_dev.is_none() && (!self.co_op() || self.co_op_joins(dev)) {
+                self.daily_mate_seat(Some(dev));
                 out.push(Effect::Sound(2));
                 return true;
             }
             return false;
         }
-        let started = self.net.daily.shown().is_some();
         if k.back {
-            self.co_op_set_mate(None);
+            self.daily_mate_seat(None);
             out.push(Effect::Sound(1));
-        } else if (k.left || k.right) && !started {
-            let to = if k.left { (self.daily_mate() + CHARS - 1) % CHARS } else { (self.daily_mate() + 1) % CHARS };
-            self.net.daily.mate = Some(to);
-            out.push(Effect::Sound(0));
         }
         true
     }
 
-    /// The team run's next tier launched (the run started on the first): you on player 1's device, your partner on
-    /// player 2's (nobody joined: a computer player), against the tier's computer pair.
-    fn daily_duo_play(&mut self, out: &mut Vec<Effect>) {
-        self.daily_today();
-        let (name, mate) = (self.daily_name(), self.daily_mate());
-        let d = &mut self.net.daily;
-        let you = d.you;
-        let run = d.saved.team.get_or_insert_with(|| Run { you, team: Some(team_name(&name, "Player 2")), partner: Some(mate), ..Run::default() });
-        let (you, mate) = (run.you, run.partner.unwrap_or(mate));
-        let next = run.cleared as usize;
-        let Some(s) = team_setup_of(&d.saved.day, next).filter(|_| !run.over && next < TIERS) else { return out.push(Effect::Sound(1)) };
-        run.playing = true;
-        save(&d.saved);
-        (d.playing, d.setup) = (true, Some(s.clone()));
-        // each of you clear of the computer players' looks and of each other's
-        let foes: Vec<(usize, usize)> = s.cpus.iter().map(|c| (c.character as usize, c.costume.map_or(0, usize::from))).collect();
-        let clear = |ch: usize, taken: &[(usize, usize)]| (ch, (0..COSTUMES).find(|&k| !taken.contains(&(ch, k))).unwrap_or(0));
-        let first = clear(you, &foes);
-        let second = clear(mate, &[foes.as_slice(), &[first]].concat());
-        self.challenge_launch(&s, first, second, out);
-        self.seats[1] = self.co_op_mate();
+    /// F58: the second human in the partner's seat (`None`: a computer partner), Friends here's player 2 too.
+    pub(super) fn daily_mate_seat(&mut self, dev: Option<super::Dev>) {
+        self.net.daily.mate_dev = dev;
+        if self.co_op() {
+            self.co_op_set_mate(dev);
+        }
     }
 }
 
-/// `HST_MENU=online-daily`: the page with today's run two tiers in and a sample board (nothing read or written).
+/// `HST_MENU=online-daily`: the page with today's run two tiers in and a sample board (nothing read or written);
+/// F58 `online-daily-doubles` the Doubles daily's (a computer partner), `-board` after either the Leaderboard row
+/// chosen.
 pub(super) fn sample(m: &mut Menu) {
+    let menu = std::env::var("HST_MENU").unwrap_or_default();
+    let doubles = menu.contains("-doubles");
     let d = &mut m.net.daily;
     let _ = d.today(&board::today());
-    d.saved.run = Some(Run { you: 6, cleared: 2, games: [6, 3], ratings: vec![84, 71], ..Run::default() });
-    d.you = 6;
+    let run = Run { you: 6, cleared: 2, games: [6, 3], ratings: vec![84, 71], ..Run::default() };
+    if doubles {
+        d.saved.doubles = Some(Run { team: Some(team_name("You", "Computer")), partner: Some(2), ..run });
+    } else {
+        d.saved.run = Some(run);
+    }
+    (d.duo, d.you) = (doubles, Some((Who::Disc(6), 0)));
     let names = ["ACE-42", "Sunny Day", "MAYA", "netrusher", "Lobster", "K.O.", "deuce_bigalow", "Pip"];
     let mut list: Vec<Entry> = names
         .iter()
         .enumerate()
-        .map(|(i, n)| Entry { name: n.to_string(), id: format!("sample{i}"), character: (i * 5 % CHARS) as u8, partner: None, tiers: (5 - i.min(9) / 2) as u8, games: [20 - i as u16, 4 + i as u16], rating: Some(95 - 3 * i as u16) })
+        .map(|(i, n)| {
+            let partner = doubles.then_some(((i * 3 + 1) % CHARS) as u8);
+            Entry { name: n.to_string(), id: format!("sample{i}"), character: (i * 5 % CHARS) as u8, partner, names: None, tiers: (5 - i.min(9) / 2) as u8, games: [20 - i as u16, 4 + i as u16], rating: Some(95 - 3 * i as u16) }
+        })
         .collect();
-    list.push(d.entry("You").map(|e| Entry { id: d.saved.id.clone(), ..e }).unwrap());
-    *d.board.lock().unwrap() = Board { day: d.saved.day.clone(), list: Some(board::ranked(list)), ..Board::default() };
-    (d.open, m.sel) = (true, PLAY_ROW);
-}
-
-// ---- drawn ----
-
-/// The YYYYMMDD day as YYYY-MM-DD.
-fn dashed(day: &str) -> String {
-    match (day.get(..4), day.get(4..6), day.get(6..)) {
-        (Some(y), Some(m), Some(dd)) => format!("{y}-{m}-{dd}"),
-        _ => day.into(),
-    }
+    let kind = d.kind();
+    list.push(d.shown().map(|r| d.entry_of(r, kind, "You")).unwrap());
+    *d.board_of(kind).lock().unwrap() = Board { day: d.saved.day.clone(), list: Some(board::ranked(list)), ..Board::default() };
+    d.open = true;
+    m.sel = if menu.ends_with("-board") { BOARD_ROW } else { d.first_row() };
 }
 
 fn char_name(c: usize) -> &'static str {
     CHAR_NAMES.get(c).copied().unwrap_or("?")
 }
 
-/// The Daily challenge page: the day's tiers and your run beside the leaderboard (stacked on a narrow view). F43: over a
-/// Team up lobby, the team run's (two computer players a tier).
-pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    d.frame(8, super::WALL);
-    let (top, foot) = home::span(&m.grid);
-    let [x, y, w, h] = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
-    let dl = &m.net.daily;
-    let wide = w >= 600.0;
-    let lw = if wide { (w * 0.48).min(360.0) } else { w.min(420.0) };
-    let lx = if wide { x + (w - lw - 20.0 - (w - lw - 20.0).min(320.0)) / 2.0 } else { x + (w - lw) / 2.0 };
-    d.outlined(|d| d.text("Daily challenge", lx, y, 24.0, WHITE));
-    d.outlined(|d| fit_text(d, &dashed(&dl.saved.day), lx + lw - 90.0, y + 6.0, 13.0, 90.0, GOLD));
-    // F54: a Friends here page plays the team run as a Team up lobby's does
-    let about = match dl.team || dl.duo {
-        true => "Doubles against two computer players a tier, the same for every team today. One loss ends the run. One team run a day.",
-        false => "The same for every player today. Every tier is hard; one loss ends the run. One run a day.",
-    };
-    para(d, about, lx, y + 30.0, lw, 12.0, 2, WHITE);
-    let run = dl.shown();
-    let ts = tiers(&dl.saved.day);
-    let pairs = team_pairs(&dl.saved.day);
-    let pitch = if wide { 30.0 } else { 24.0 };
-    let ty = y + 66.0;
-    for (i, t) in ts.iter().enumerate() {
-        let ry = ty + pitch * i as f32;
-        let cleared = run.is_some_and(|r| (r.cleared as usize) > i);
-        let next = run.is_none_or(|r| !r.over && r.cleared as usize == i);
-        let lost = run.is_some_and(|r| r.over && r.cleared as usize == i);
-        let fill = if cleared { [70.0, 100.0, 70.0] } else if lost { [110.0, 48.0, 44.0] } else if next { [128.0, 116.0, 50.0] } else { OFF };
-        let rh = pitch - 4.0;
-        d.box3([lx, ry, lw, rh], rh / 2.0, [Some(INK), Some(if next { WHITE } else { [70.0; 3] }), Some(fill)], 128.0);
-        let ink = if next { INK } else { WHITE };
-        let rank = super::gauntlet::rank_name(t.over.rank.unwrap_or(0));
-        let foes = if dl.team || dl.duo { format!("{} & {}", char_name(t.foe.0), char_name(pairs[i].0)) } else { char_name(t.foe.0).to_string() };
-        let line = format!("{}  {foes}  {}  {}", i + 1, rank, letters(&t.over));
-        fit_text(d, &line, lx + 12.0, ry + (rh - 13.0) / 2.0, 13.0, lw - 70.0, ink);
-        let tag = if cleared { "WON" } else if lost { "LOST" } else if next && run.is_some() { "NEXT" } else { "" };
-        let tw = d.width(tag, 11.0);
-        d.text(tag, lx + lw - 12.0 - tw, ry + (rh - 11.0) / 2.0, 11.0, ink);
-    }
-    // the rows: your character, Play, Back
-    let ry0 = ty + pitch * TIERS as f32 + 8.0;
-    let you = run.map_or(dl.you, |r| r.you);
-    let play = match run {
-        Some(r) if r.over => "Refresh the leaderboard".to_string(),
-        Some(r) => format!("Play tier {}", r.cleared + 1),
-        None => "Start the run".into(),
-    };
-    let mate = m.co_op_mate().is_some();
-    let first = match (dl.team, run) {
-        (false, Some(r)) if dl.duo => format!("{} & {}", char_name(r.you), char_name(r.partner.unwrap_or_default())),
-        (false, None) if dl.duo => format!("<  {}  >  &  {}", char_name(you), if mate { char_name(m.daily_mate()) } else { "Computer" }),
-        (true, Some(r)) => format!("Team: {}", r.team.as_deref().unwrap_or_default()),
-        (true, None) => "Team: the lobby's first two players".into(),
-        (false, Some(_)) => format!("Playing as {}", char_name(you)),
-        (false, None) => format!("<  {}  >", char_name(you)),
-    };
-    let rows = [first, play, if dl.team { "Lobby" } else { "Back" }.into()];
-    for (i, words) in rows.iter().enumerate() {
-        let on = i == m.sel;
-        let rect = [lx, ry0 + 36.0 * i as f32, lw, 30.0];
-        d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
-        d.label(words, rect[0] + rect[2] / 2.0, rect[1] + 7.0, 15.0, rect[2] - 14.0, if on { INK } else { WHITE });
-        d.hit(rect, pointer::Act::Row(i, pointer::OK));
-        if on {
-            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rect[0] - 56.0 + hand_x, rect[1] - 1.0, 64.0, 32.0], WHITE, 128.0);
-        }
-    }
-    let (bx, by, bw, bh) = if wide {
-        let bx = lx + lw + 20.0;
-        (bx, y, (x + w - bx).min(320.0), h)
-    } else {
-        let by = ry0 + 36.0 * ROWS as f32 + 6.0;
-        (lx, by, lw, (y + h - by).max(0.0))
-    };
-    leaderboard(d, m, [bx, by, bw, bh]);
-    let status = match run {
-        Some(r) if r.over => format!("Run over: {} of {TIERS} tiers, games {}-{}.", r.cleared, r.games[0], r.games[1]),
-        Some(r) => format!("{} of {TIERS} tiers cleared, games {}-{}. Leaving a match counts as a loss.", r.cleared, r.games[0], r.games[1]),
-        None if dl.team => "Start lines tier 1 up for the lobby: the first two players against the computer.".into(),
-        None if dl.duo && mate => "Pick your players with left and right, each on your own controller, then start.".into(),
-        None if dl.duo => "Player 2: press OK on another controller to be your partner, or a computer player is.".into(),
-        None => "Pick your player with left and right, then start: it's yours for the whole run.".into(),
-    };
-    d.info(&status);
-}
-
-/// The day's leaderboard in `[x, y, w, h]`: place, name, character, tiers, games, rating; your place under it when
-/// it's off the rows shown.
-fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
-    if h < 60.0 || w < 160.0 {
-        return;
-    }
-    let b = m.net.daily.board.lock().unwrap();
-    d.outlined(|d| d.text("Leaderboard", x, y, 18.0, WHITE));
-    let pitch = 20.0;
-    let shown = (((h - 52.0) / pitch).floor().max(0.0) as usize).min(12);
-    let note = match (&b.list, &b.why, b.busy) {
-        (Some(l), _, _) if !l.is_empty() => None,
-        (_, _, true) => Some("Reading the leaderboard...".to_string()),
-        (_, Some(why), _) => Some(format!("Couldn't read the leaderboard: {why}")),
-        _ => Some("Nobody has finished today's run yet.".to_string()),
-    };
-    let (Some(list), None) = (&b.list, note.as_ref()) else {
-        para(d, note.as_deref().unwrap_or_default(), x, y + 30.0, w, 12.0, 4, WHITE);
-        return;
-    };
-    let me = &m.net.daily.saved.id;
-    let team = team_id(me);
-    let mine = |e: &Entry| &e.id == me || e.id == team;
-    let row = |d: &mut Draw, place: usize, e: &Entry, ry: f32| {
-        let mine = mine(e);
-        if mine {
-            d.box3([x - 4.0, ry - 2.0, w + 8.0, pitch - 2.0], 6.0, [None, None, Some([60.0, 54.0, 24.0])], 128.0);
-        }
-        let ink = if mine { GOLD } else { WHITE };
-        d.text(&format!("{place}"), x, ry, 12.0, ink);
-        fit_text(d, &e.name, x + 26.0, ry, 12.0, w * 0.34, ink);
-        let who = match e.partner {
-            Some(p) => format!("{} & {}", char_name(e.character as usize), char_name(p as usize)),
-            None => char_name(e.character as usize).to_string(),
-        };
-        fit_text(d, &who, x + 30.0 + w * 0.34, ry, 12.0, w * 0.2, ink);
-        let rating = e.rating.map_or("-".into(), |r| r.to_string());
-        let stats = format!("{}/{TIERS}  {}-{}  {rating}", e.tiers, e.games[0], e.games[1]);
-        let sw = d.width(&stats, 12.0).min(w * 0.4);
-        fit_text(d, &stats, x + w - sw, ry, 12.0, w * 0.4, ink);
-    };
-    let head = "TIERS  GAMES  RATING";
-    let hw = d.width(head, 10.0).min(w * 0.45);
-    d.outlined(|d| fit_text(d, head, x + w - hw, y + 26.0, 10.0, w * 0.45, WHITE));
-    for (i, e) in list.iter().take(shown).enumerate() {
-        row(d, i + 1, e, y + 42.0 + pitch * i as f32);
-    }
-    if let Some(at) = list.iter().position(|e| if m.net.daily.team || m.net.daily.duo { e.id == team } else { &e.id == me }).filter(|&at| at >= shown) {
-        row(d, at + 1, &list[at], y + 46.0 + pitch * shown as f32);
-    }
-}
+pub(super) use draw::layout;
 
 #[cfg(test)]
 mod tests {
@@ -795,8 +782,9 @@ mod tests {
         assert_eq!((s.doubles, s.sets, s.games), (false, 1, t.games));
     }
 
-    /// The Online menu's Daily challenge row opens the page; ←→ pick your player, Start launches tier 1 with its
-    /// override in the flags; back from the match unfinished, the run is over and the page up again; ○ goes back.
+    /// The Clubhouse's Daily tile opens the page on tier 1's card; ✕ opens the roster (F58) with the tier's computer
+    /// player locked, your pick there launches tier 1 with its override in the flags; back from the match unfinished,
+    /// the run is over and the page up again; ○ goes back.
     #[test]
     fn daily_challenge_page_launch_and_back() {
         use super::super::Dev;
@@ -809,14 +797,15 @@ mod tests {
         let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
         m.daily_open(&mut Vec::new());
         assert!(m.net.daily.open && m.sel == 0);
-        m.step(Dev::Keys, press(|k| k.right = true));
-        m.step(Dev::Keys, press(|k| k.right = true));
-        assert_eq!(m.net.daily.you, 2);
-        m.step(Dev::Keys, press(|k| k.down = true));
+        m.step(Dev::Keys, press(|k| k.ok = true));
+        let t = tiers(&m.net.daily.saved.day)[0].clone();
+        assert_eq!((m.screen, m.doubles), (Screen::Chars, false));
+        assert!(m.contest_locked(1) && m.players[1].ready && m.players[1].char() == t.foe.0);
+        assert_eq!(m.contest_owner(1), Some(("Opponent", "Set by today's tier")));
+        m.put(0, Some(Who::Disc(2)));
         let out = m.step(Dev::Keys, press(|k| k.ok = true));
         assert!(out.contains(&Effect::Launch), "{out:?}");
-        assert_eq!((m.screen, m.net.daily.playing, m.doubles), (Screen::Playing, true, false));
-        let t = &tiers(&m.net.daily.saved.day)[0];
+        assert_eq!((m.screen, m.net.daily.playing, m.doubles, m.players[0].char()), (Screen::Playing, true, false, 2));
         let a = m.daily_flags(m.args(&[]));
         assert_eq!(crate::play::challenge_setup::Flags::from_args(&a).cpus[1], t.over);
         assert!(a.contains(&"--singles".to_string()));
@@ -825,6 +814,7 @@ mod tests {
         assert!(m.daily_frame(&mut out));
         let r = m.net.daily.saved.run.clone().unwrap();
         assert_eq!((r.you, r.cleared, r.over, m.screen, m.net.daily.open), (2, 0, true, Screen::Online, true));
+        assert_eq!(m.sel, BOARD_ROW, "the run over: on the Leaderboard");
         assert!(!m.daily_frame(&mut out), "taken once");
         m.step(Dev::Keys, press(|k| k.back = true));
         // F55: no Online menu under it: home
@@ -864,11 +854,11 @@ mod tests {
         m.daily_record(Some((false, [2, 3], Some(70))));
         let r = m.net.daily.saved.team.clone().unwrap();
         assert_eq!((r.cleared, r.games, r.over), (1, [5, 4], true));
-        let e = m.net.daily.entry_of(&r, "Ann");
+        let e = m.net.daily.entry_of(&r, Kind::Team, "Ann");
         assert_eq!((e.name.as_str(), e.character, e.partner, e.tiers, e.rating), ("Ann & Bo", 3, Some(5), 1, Some(80)), "the team kept from its first tier");
         assert_eq!(e.id, team_id(&m.net.daily.saved.id));
         assert_ne!(e.id, m.net.daily.saved.id, "beside the player's own entry");
-        m.net.daily.board.lock().unwrap().posted_team = Some("20261201".into());
+        m.net.daily.board_pair.lock().unwrap().posted_team = Some("20261201".into());
         let left = m.net.daily.today("20261202");
         assert!(left.is_empty(), "a posted team run isn't posted again");
         m.net.daily.saved.team = Some(Run { over: true, team: Some("A & B".into()), partner: Some(1), ..Run::default() });
@@ -902,7 +892,7 @@ mod tests {
         let id = d.saved.id.clone();
         let left = d.today("20261202");
         assert_eq!((d.saved.run.clone(), d.saved.id.clone()), (None, id), "a new day, the same player");
-        assert_eq!(left.into_iter().map(|(day, r)| (day, r.over, r.you)).collect::<Vec<_>>(), [("20261201".into(), true, 1)], "yesterday's run left off its board goes on it");
+        assert_eq!(left.into_iter().map(|(day, k, r)| (day, k, r.over, r.you)).collect::<Vec<_>>(), [("20261201".into(), Kind::Singles, true, 1)], "yesterday's run left off its board goes on it");
         d.saved.run = Some(Run { you: 1, over: true, posted: true, ..Run::default() });
         assert_eq!(d.today("20261203"), [], "a posted run isn't posted again");
     }
