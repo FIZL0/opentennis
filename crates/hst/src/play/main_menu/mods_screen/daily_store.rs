@@ -52,3 +52,8 @@ impl Menu {
         self.add.reloading = None;
     }
 }
+
+/// F59: whether the store's listing is being read (asked for, not in yet).
+pub(in crate::play::main_menu) fn store_reading(m: &Menu) -> bool {
+    m.add.store.is_none() && m.add.busy
+}

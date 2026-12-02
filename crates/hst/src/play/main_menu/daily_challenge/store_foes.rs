@@ -263,6 +263,13 @@ impl Menu {
         if !self.daily_store_kind() || self.net.daily.fetch.is_some() {
             return self.net.daily.fetch.is_some();
         }
+        // the store's listing still on its way: the tier waits for the day's draw rather than keep the stock one
+        let d = &self.net.daily;
+        let started = d.saved.run.is_some() || d.saved.doubles.is_some();
+        let drawn = d.saved.lineup.as_ref().is_some_and(|l| l.day == d.saved.day && (started || d.drawn));
+        if !drawn && super::super::mods_screen::store_reading(self) {
+            return true;
+        }
         let Some(t) = self.net.daily.next_tier() else { return false };
         let mut l = self.daily_lineup();
         let mut keys = Vec::new();
