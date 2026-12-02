@@ -243,7 +243,8 @@ fn gauntlet_lobby_seats_the_next_rung() {
     assert_eq!((r.seats[2].as_ref().unwrap().pick.char, r.seats[2].as_ref().unwrap().pick.costume), (next.foe.0.disc().unwrap(), next.foe.1));
 }
 
-/// B838: no run yet (opened from Setup): 3P and 4P are the start rung's, two looks; a Challenge lobby is left open.
+/// B838: no run yet (opened from Setup): 3P and 4P are the start rung's, two looks; a Challenge lobby with no match
+/// table (B839: it seats the chosen match's) is left open.
 #[test]
 fn gauntlet_setup_lobby_seats_the_start_rung() {
     let mut m = opened(TEAM_GAUNTLET, true, false);
@@ -257,4 +258,77 @@ fn gauntlet_setup_lobby_seats_the_start_rung() {
     out.clear();
     m.open_seat_foes(&mut out);
     assert!(out.is_empty());
+}
+
+/// B839: two Challenge matches: 0 singles (one computer player, its look fixed), 1 doubles (a second whose costume is
+/// left open).
+fn challenge_table() -> std::sync::Arc<Vec<hst_data::challenge::Match>> {
+    use hst_data::challenge::Opponent;
+    let foe = |ai_row: u8, costume: Option<u8>| Opponent { ai_row, formation: 0, costume, handicap: None, weak_row: None };
+    let row = |id: u8, doubles: bool, opponents: Vec<Opponent>| hst_data::challenge::Match {
+        id, rank: 0, wins_needed: 1, needs: [None, None], doubles, court: None, sets: 1, games: 4, grade: None, handicap: None,
+        reward: None, fixed_camera: false, markers_off: false, opponents,
+    };
+    std::sync::Arc::new(vec![row(0, false, vec![foe(6, Some(2))]), row(1, true, vec![foe(7, Some(0)), foe(3, None)])])
+}
+
+/// B839: a Challenge lobby opened to online from the match list seats the chosen match's computer players in 3P and
+/// 4P (a singles match's one in both, the second in its next costume, as the team match plays it), so only 2P is open:
+/// the buddy takes it, the lobby is full and a second joiner finds no seat; the guest's Swap team and the host's edits
+/// never land on 3P or 4P. A doubles match: its two, a costume left open not the host's own look.
+#[test]
+fn challenge_lobby_seats_the_match() {
+    let mut m = opened(TEAM_CHALLENGE, true, false);
+    let t = challenge_table();
+    m.challenge.progress = Some(crate::play::challenge::Progress::new(&t));
+    m.challenge.table = t;
+    m.challenge.at = 0;
+    let mut out = Vec::new();
+    m.open_seat_foes(&mut out);
+    apply(m.net.room.as_mut().unwrap(), &out);
+    let r = m.net.room.clone().unwrap();
+    let look = |r: &Room, i: usize| r.seats[i].as_ref().map(|s| (s.peer.clone(), s.pick.char, s.pick.costume));
+    assert_eq!(look(&r, 2), Some((CPU.into(), 6, 2)), "3P: the match's computer player");
+    assert_eq!(look(&r, 3), Some((CPU.into(), 6, 3)), "4P: the same one in its next costume");
+    assert_eq!((r.open(), r.seats[1].is_none()), (1, true), "only 2P open");
+    assert_eq!(gauntlet_seats_word(&r), Some("1 seat open"));
+    out.clear();
+    m.open_seat_foes(&mut out);
+    assert!(out.is_empty(), "seated once: {out:?}");
+
+    // the buddy joins into 2P: full, a second joiner has no seat to take
+    let r = m.net.room.as_mut().unwrap();
+    r.names.insert("g".into(), "Bo".into());
+    r.seats[1] = Some(Seat { peer: "g".into(), pick: Pick::disc(5, 0) });
+    r.ver += 1;
+    assert_eq!(r.open(), 0, "a second joiner is turned away: not enough open seats");
+    assert_eq!(gauntlet_seats_word(r), Some("Lobby full"));
+    let mut guest = opened(TEAM_CHALLENGE, false, true);
+    guest.net.room = m.net.room.clone();
+    assert_eq!(guest.team_target(1), None, "the guest's Swap team never lands on 3P or 4P");
+    for k in [Press { card: true, ..Press::default() }, Press { ok: true, ..Press::default() }, Press { next: true, ..Press::default() }] {
+        m.sel = m.items().iter().position(|it| *it == super::super::Item::Seat(3)).expect("4P's card");
+        out.clear();
+        m.lobby_step(k, &mut out);
+        assert!(cmds(&out).is_empty() && out.contains(&Effect::Sound(1)), "{k:?}: {out:?}");
+    }
+
+    // the same two the team match lines up: the host's Start, then ✕ on the match
+    let mut s = m.challenge.progress.clone().unwrap().setup(&m.challenge.table, 0, |_| 0);
+    as_doubles(&mut s);
+    let side = [(3, 1), (5, 0)];
+    let r = m.net.room.as_ref().unwrap();
+    assert_eq!(challenge_foes(&s, &side, true), Some([r.seats[2].clone().unwrap().pick, r.seats[3].clone().unwrap().pick]));
+
+    // a doubles match: its two computer players, the open costume clear of the host's look (Carol-ish 3, costume 1)
+    let mut m = opened(TEAM_CHALLENGE, true, false);
+    let t = challenge_table();
+    m.challenge.progress = Some(crate::play::challenge::Progress::new(&t));
+    m.challenge.table = t;
+    m.challenge.at = 1;
+    out.clear();
+    m.open_seat_foes(&mut out);
+    apply(m.net.room.as_mut().unwrap(), &out);
+    let r = m.net.room.as_ref().unwrap();
+    assert_eq!((look(r, 2), look(r, 3)), (Some((CPU.into(), 7, 0)), Some((CPU.into(), 3, 0))));
 }

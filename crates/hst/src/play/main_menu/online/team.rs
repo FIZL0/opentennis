@@ -20,7 +20,7 @@
 use serde::{Deserialize, Serialize};
 use web_time::Instant;
 
-use super::super::challenge_match::{challenge_rules, cpu_pick};
+use super::super::challenge_match::challenge_rules;
 use super::super::gauntlet::{self, Page, Run};
 use super::super::pointer::Act;
 use super::super::{COURTS, Draw, Effect, Menu, Press, SETS, Screen, dice, step_rows};
@@ -397,14 +397,8 @@ impl Menu {
                 Some([disc(&r.foe), r.pair.as_ref().map_or_else(|| disc(&super::open::second_foe(&self.gauntlet_ladder(), r)), disc)])
             }
             TEAM_CHALLENGE | TEAM_DAILY => {
-                let s = self.team_rules()?;
-                let v: Vec<Pick> = s.cpus.iter().map(|c| cpu_pick(c, people)).map(|(ch, co)| Pick::disc(ch, co)).collect();
-                let (first, mut second) = (v.first()?.clone(), v.get(1).or(v.first())?.clone());
                 // F27: a singles match's computer player twice (`open::as_doubles`): never in one look
-                if second == first && self.net.team.own {
-                    second.costume = (second.costume + 1) % super::super::COSTUMES;
-                }
-                Some([first, second])
+                super::open::challenge_foes(self.team_rules()?, people, self.net.team.own)
             }
             _ => None,
         }
