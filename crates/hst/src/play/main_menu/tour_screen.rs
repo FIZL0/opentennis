@@ -33,7 +33,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
         quit(d, q, hand_x);
     }
     if let Some((_, t, true)) = &m.tour.typing {
-        osk::draw(d, t, m.sel, hand_x, osk::Look { title: Some("Player's name"), space: "Space", done: "Next name", full: t.chars().count() >= crate::play::tournament::NAME_MAX });
+        osk::draw(d, t, m.sel, hand_x, osk::Look { title: Some(if m.tour.entry.rules.doubles { "Team's name" } else { "Player's name" }), space: "Space", done: "Next name", full: t.chars().count() >= crate::play::tournament::NAME_MAX });
     }
 }
 
@@ -49,6 +49,7 @@ fn value(m: &Menu, text: &Text, l: Line) -> String {
         Line::Sets => format!("{}", r.sets),
         Line::Games => format!("{}", r.games),
         Line::Cpu => r.cpu.word().to_string(),
+        Line::Format => (if r.doubles { "Doubles" } else { "Singles" }).to_string(),
         _ => String::new(),
     }
 }
@@ -89,7 +90,9 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
         let right = if wide { lx + lw + 30.0 + (x + w - lx - lw - 30.0).min(300.0) } else { x + w };
         super::online::corner(d, m, right, y - 2.0, 28.0, lx + d.width("Who's playing?", 24.0) + 16.0);
     }
-    let foot = format!("{} name{} · {} computer player{}{}", e.people(), if e.people() == 1 { "" } else { "s" }, e.computers(), if e.computers() == 1 { "" } else { "s" }, match e.byes() {
+    // F61: a doubles cup's entrants are teams
+    let (who, cpu) = if e.rules.doubles { ("team", "computer team") } else { ("name", "computer player") };
+    let foot = format!("{} {who}{} · {} {cpu}{}{}", e.people(), if e.people() == 1 { "" } else { "s" }, e.computers(), if e.computers() == 1 { "" } else { "s" }, match e.byes() {
         0 => String::new(),
         1 => " · 1 bye".into(),
         n => format!(" · {n} byes"),
@@ -113,7 +116,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
                 match editing {
                     Some(t) => fit_text(d, &format!("{}_", t.1), lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
                     None if ent.human() => fit_text(d, &ent.name, lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
-                    None => fit_text(d, "Computer", lx + 40.0, ry + 5.0, 14.0, lw - 50.0, if on { MUTED } else { [90.0; 3] }),
+                    None => fit_text(d, if e.rules.doubles { "Computer Team" } else { "Computer" }, lx + 40.0, ry + 5.0, 14.0, lw - 50.0, if on { MUTED } else { [90.0; 3] }),
                 }
             }
             Line::Add => {
@@ -142,6 +145,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
                     Line::Final => "Final On",
                     Line::Sets => "Sets",
                     Line::Games => "Games",
+                    Line::Format => "Matches",
                     _ => "Computer Matches",
                 };
                 options::stepper_row(d, rect, i, on, name, &value(m, text, l));
@@ -182,7 +186,11 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
         }
         d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
         d.text(&format!("{}-player cup", e.size), px + 16.0, y + 48.0, 24.0, INK);
-        let words = "Pick a saved name, or type a new one, Enter, then the next. The lines past the last name are computer players. Everyone gets a random character at the draw and keeps it for the cup; the matches then play one after another.";
+        let words = if e.rules.doubles {
+            "Doubles: each name is a team of two. Before each match a team picks both its characters, one person for both or one each when two play as a team. The lines past the last name are computer teams."
+        } else {
+            "Pick a saved name, or type a new one, Enter, then the next. The lines past the last name are computer players. Everyone gets a random character at the draw and keeps it for the cup; the matches then play one after another."
+        };
         para(d, words, px + 16.0, y + 84.0, pw - 32.0, 13.0, 9, MUTED);
     }
 }
@@ -357,14 +365,39 @@ enum Look {
 
 /// The face beside a name: the character it played on last, else the select's "?" (not picked yet).
 fn face_of(c: &Cup, e: usize) -> (Tex, [f32; 4]) {
-    match c.played.get(e).copied().flatten() {
+    face_or_random(c.played.get(e).copied().flatten())
+}
+
+fn face_or_random(pick: Option<(usize, usize)>) -> (Tex, [f32; 4]) {
+    match pick {
         Some((ch, _)) => (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]),
         None => (super::C02, super::RANDOM_TILE),
     }
 }
 
+/// F61: the faces beside an entrant's name: its character, or in a doubles cup the team's two (each "?" until played).
+fn faces_of(c: &Cup, e: usize) -> Vec<(Tex, [f32; 4])> {
+    let mut v = vec![face_of(c, e)];
+    if c.doubles() {
+        v.push(face_or_random(c.partners.get(e).copied().flatten()));
+    }
+    v
+}
+
+/// F61: how far a team's second face sits from its first, for faces `size` across (they overlap a little).
+const PAIR_STEP: f32 = 0.7;
+
+/// F61: an entrant's faces centred at `[x, y]`, the second (a doubles team's) `dir` of the first (−1 left, +1 right);
+/// the width they take past one face.
+fn pair_frames(d: &mut Draw, faces: &[(Tex, [f32; 4])], [x, y]: [f32; 2], size: f32, dir: f32, tint: [f32; 3]) -> f32 {
+    for (k, &f) in faces.iter().enumerate().rev() {
+        face_frame(d, f, x + dir * k as f32 * size * PAIR_STEP, y, size, tint);
+    }
+    faces.len().saturating_sub(1) as f32 * size * PAIR_STEP
+}
+
 /// One name's line: a rounded plate, the face, the name and what it won.
-fn name_line(d: &mut Draw, rect: [f32; 4], face: Option<(Tex, [f32; 4])>, words: &str, score: Option<(String, bool)>, look: Look) {
+fn name_line(d: &mut Draw, rect: [f32; 4], faces: &[(Tex, [f32; 4])], words: &str, score: Option<(String, bool)>, look: Look) {
     let [x, y, w, h] = rect;
     let r = h / 2.0;
     match look {
@@ -383,9 +416,9 @@ fn name_line(d: &mut Draw, rect: [f32; 4], face: Option<(Tex, [f32; 4])>, words:
         }
     }
     let mut tx = x + r * 0.7;
-    if let Some(f) = face {
-        face_frame(d, f, x + r + 0.5, y + r, h - 2.0, if look == Look::Lost { [80.0; 3] } else { WHITE });
-        tx = x + h + 3.0;
+    if !faces.is_empty() {
+        let more = pair_frames(d, faces, [x + r + 0.5, y + r], h - 2.0, 1.0, if look == Look::Lost { [80.0; 3] } else { WHITE });
+        tx = x + h + 3.0 + more;
     }
     let ts = h * if look == Look::Open { 0.55 } else { 0.62 };
     let ink = match look {
@@ -439,7 +472,7 @@ fn draw_bracket(d: &mut Draw, m: &Menu, c: &Cup, area: [f32; 4], next: Option<(u
                 match c.side(r, i, s) {
                     Side::In(e) => {
                         if r == 0 && reveal < DROP * (2 * i + s) as f32 {
-                            name_line(d, line, None, "", None, Look::Plain);
+                            name_line(d, line, &[], "", None, Look::Plain);
                             continue;
                         }
                         let look = match sc {
@@ -450,16 +483,16 @@ fn draw_bracket(d: &mut Draw, m: &Menu, c: &Cup, area: [f32; 4], next: Option<(u
                             None => Look::Plain,
                         };
                         let score = sc.filter(|sc| !sc.bye).map(|sc| (sc.won[s].to_string(), sc.winner == s));
-                        name_line(d, line, Some(face_of(c, e)), &c.name(e), score, look);
+                        name_line(d, line, &faces_of(c, e), &c.name(e), score, look);
                     }
-                    Side::Bye => name_line(d, line, None, "Bye", None, Look::Open),
+                    Side::Bye => name_line(d, line, &[], "Bye", None, Look::Open),
                     Side::Open => {
                         let at = (r - 1, 2 * i + s);
                         let words = match c.sides(at.0, at.1) {
                             [Side::In(a), Side::In(b)] => format!("{} or {}", c.name(a), c.name(b)),
                             _ => format!("Winner of {}", c.match_name(at).to_lowercase()),
                         };
-                        name_line(d, line, None, &words, None, Look::Open);
+                        name_line(d, line, &[], &words, None, Look::Open);
                     }
                 }
             }
@@ -492,9 +525,10 @@ fn vs_bar(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], 
                     Some(t) => format!("Starts in {}", t.saturating_duration_since(Instant::now()).as_secs() + 1),
                     None => "Play when ready".into(),
                 };
+                let two = if r.doubles { "two computer teams" } else { "two computer players" };
                 match people.len() {
-                    0 if r.cpu == CpuMatches::Skip => format!("{start}: two computer players, played out unseen"),
-                    0 => format!("{start}: two computer players"),
+                    0 if r.cpu == CpuMatches::Skip => format!("{start}: {two}, played out unseen"),
+                    0 => format!("{start}: {two}"),
                     1 => format!("{start}. {}: grab a controller", people[0]),
                     _ => format!("{start}. Grab a controller each"),
                 }
@@ -526,16 +560,18 @@ fn vs_bar(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], 
                 _ => 0.0,
             };
             let vsw = 40.0;
-            let nw = ((play[0] - 8.0 - mw - (bx + 8.0) - 2.0 * fs - vsw - 16.0) / 2.0).max(10.0);
+            // F61: a doubles team's two faces each side
+            let more = if c.doubles() { fs * PAIR_STEP } else { 0.0 };
+            let nw = ((play[0] - 8.0 - mw - (bx + 8.0) - 2.0 * (fs + more) - vsw - 16.0) / 2.0).max(10.0);
             let fa = bx + 8.0 + fs / 2.0;
-            face_frame(d, face_of(c, a), fa, y + h / 2.0, fs, WHITE);
-            let na = fa + fs / 2.0 + 4.0 + nw / 2.0;
+            pair_frames(d, &faces_of(c, a), [fa, y + h / 2.0], fs, 1.0, WHITE);
+            let na = fa + more + fs / 2.0 + 4.0 + nw / 2.0;
             d.label(&c.name(a), na, ty - 1.0, 17.0, nw, WHITE);
             let vx = na + nw / 2.0 + vsw / 2.0;
             d.label("VS", vx, ty - 2.0, 20.0, vsw, LIT);
             let nb = vx + vsw / 2.0 + nw / 2.0;
             d.label(&c.name(b), nb, ty - 1.0, 17.0, nw, WHITE);
-            face_frame(d, face_of(c, b), nb + nw / 2.0 + 4.0 + fs / 2.0, y + h / 2.0, fs, WHITE);
+            pair_frames(d, &faces_of(c, b), [nb + nw / 2.0 + 4.0 + more + fs / 2.0, y + h / 2.0], fs, -1.0, WHITE);
             if let Some(meta) = meta.filter(|_| roomy) {
                 squeezed(d, &meta, play[0] - 8.0 - mw, y + (h - 11.0) / 2.0, 11.0, mw, META);
             }
@@ -547,8 +583,8 @@ fn vs_bar(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], 
         }
         None => {
             let Some(e) = c.champion() else { return };
-            face_frame(d, face_of(c, e), bx + 8.0 + fs / 2.0, y + h / 2.0, fs, WHITE);
-            let left = bx + 16.0 + fs;
+            let more = pair_frames(d, &faces_of(c, e), [bx + 8.0 + fs / 2.0, y + h / 2.0], fs, 1.0, WHITE);
+            let left = bx + 16.0 + fs + more;
             d.label(&format!("{} wins the cup!", c.name(e)), (left + play[0]) / 2.0, ty - 1.0, 17.0, play[0] - left - 8.0, LIT);
             pill(d, "Champion >", true);
         }
@@ -624,9 +660,11 @@ fn champion(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let by = y + (h - bh) / 2.0;
     d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     d.label("Champion!", x + w / 2.0, by + 12.0, 34.0, bw - 30.0, GOLD);
-    if let Some((ch, _)) = c.played.get(e).copied().flatten() {
-        face_frame(d, (Tex::Face(Who::Disc(ch)), [0.0, 0.0, 64.0, 64.0]), x + w / 2.0, by + 78.0, 44.0, WHITE);
-    }
+    // F61: a doubles team's two faces side by side
+    let picks = c.faces(e);
+    let half = picks.len().saturating_sub(1) as f32 * 44.0 * PAIR_STEP / 2.0;
+    let faces: Vec<_> = picks.into_iter().map(|p| face_or_random(Some(p))).collect();
+    pair_frames(d, &faces, [x + w / 2.0 - half, by + 78.0], 44.0, 1.0, WHITE);
     d.label(&c.name(e), x + w / 2.0, by + 104.0, 22.0, bw - 30.0, INK);
     d.label(&format!("{}-player cup", c.entry.size), x + w / 2.0, by + 130.0, 12.0, bw - 30.0, MUTED);
     let mut ry = by + 152.0;

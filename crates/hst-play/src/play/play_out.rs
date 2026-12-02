@@ -44,6 +44,17 @@ const MAX_TICKS: u64 = 60 * 60 * 180;
 
 impl PlayOut {
     pub fn new(s: &Setup) -> Self {
+        Self::with_partners(s, None)
+    }
+
+    /// F61: a doubles match played out: `partners` are the two sides' second characters and costumes (`s.chars` has
+    /// their first ones); `None`: singles, as [`PlayOut::new`].
+    pub fn with_partners(s: &Setup, partners: Option<[(usize, usize); 2]>) -> Self {
+        // match order: the sides' first players, then their partners
+        let (chars, outfits) = match partners {
+            Some([a, b]) => (vec![s.chars[0], s.chars[1], a.0, b.0], vec![s.outfits[0], s.outfits[1], a.1, b.1]),
+            None => (s.chars.to_vec(), s.outfits.to_vec()),
+        };
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -57,9 +68,9 @@ impl PlayOut {
             court: s.court + 1,
             stage: Some(s.court as u32 + 1),
             play: true,
-            singles: true,
-            chars: s.chars.to_vec(),
-            outfits: s.outfits.to_vec(),
+            singles: partners.is_none(),
+            chars,
+            outfits,
             viewer: None,
             sound: None,
             music: false,
@@ -138,5 +149,16 @@ mod tests {
         assert_eq!(o.sets[o.winner], 1);
         assert_eq!(o.sets[1 - o.winner], 0);
         assert_eq!(o.games[o.winner][0], 2);
+    }
+
+    /// F61: a doubles bot match of one 1-game set (a doubles tournament's unseen match) plays to a winner too.
+    #[test]
+    fn a_skipped_doubles_match_plays_to_a_winner() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let s = Setup { iso: hst_data::fixture::ISO_PATH.into(), chars: [6, 1], outfits: [0, 0], court: 0, umpire: 4, sets: 1, games: 1, seed: 7 };
+        let o = PlayOut::with_partners(&s, Some([(3, 0), (9, 0)])).run().expect("the match ended");
+        assert_eq!((o.sets[o.winner], o.sets[1 - o.winner]), (1, 0));
     }
 }
