@@ -1,9 +1,9 @@
-# B836 — Aloha Beach plane engine sound (READY)
+# B836 — Aloha Beach plane engine sound (done)
 
 Task: the plane that flies over after a game or set is won makes no engine sound (user, 2026-12-02). Find why it is
 silent: play never starts, volume or pan wrong, sound id or bank wrong, or the plane does not trigger.
 
-Decision needed from the human (see the end). Everything else is checked.
+Done. The human decided (2026-12-02) that the engine plays under the Sound Effects slider.
 
 ## When the plane flies (original vs ours)
 
@@ -48,7 +48,7 @@ Decision needed from the human (see the end). Everything else is checked.
   77, is audible (peak > 0.01). It gets louder when re-levelled to 127, goes silent at 0 while still playing, and is
   audible again once turned back up.
 
-`flyover_engine_is_heard` also pins that the flyover's play (court bank slot 0, program 7) is in the Ambience group.
+`flyover_engine_is_heard` also pins that program 7 is in the Ambience group by default, while the flyover plays it under Sound Effects.
 The tests do not run the real `npcs.rs` path; that path was checked with a temporary debug log (removed).
 
 ## Scripts
@@ -69,13 +69,23 @@ Under `research/journal/2026-12-02-b836-plane-engine/scripts/` (committed with t
   presence is inferred from the tone tracking.
 - The flight in ours lasted until z ≈ −637 before the reset stopped it. B261 measured the original's reset at
   z ≈ −406 (about 3.1 s). Not chased here; the sound stops at the reset either way. Worth a follow-up check.
-- The fourth named-point kind (B261) is still missing, so ours flies slightly less often than the original.
-- The pause screen holds followed sounds at pitch 0, and `turn` does not restore pitch. So a flyover paused
-  mid-flight may stay silent after resuming. Read in the code, not tried.
+- The pause screen holds followed sounds at pitch 0, and `turn` did not restore pitch. So a flyover paused
+  mid-flight could stay silent after resuming. B846 has since fixed it: the pause closing gives followed sounds
+  their pitch back.
+- The engine's level against the applause after the move was not heard from the speakers either (same reason as
+  the first bullet); it now follows the Sound Effects slider at 10/10 by default, the same as the applause.
 
-## Decision asked
+## Decision and change
 
-DECIDE: should the Aloha Beach plane's engine follow the Sound Effects slider instead of Ambience, so it is heard
-over the applause as in the original?
+The user answered Yes (2026-12-02): the plane's engine follows the Sound Effects slider instead of Ambience, so it
+carries over the post-game applause as in the original, which has no separate ambience volume.
 
-Recommended: yes.
+- hst-base `audio.rs`: new `Sound::play_toward_as` (play_toward with an explicit volume group); `play_toward` now
+  calls it with the slot's group, unchanged otherwise.
+- hst-play `npcs.rs`: the flyover (trigger type 6) starts its engine with `play_toward_as(..., Group::Sfx)`. Every
+  other court bank program 7 sound (birds, surf, chimes) stays in Ambience. The engine's re-levelling each tick
+  (`turn`) keeps the play's group.
+- Test `flyover_engine_is_heard` now pins that the engine's play is in Sound Effects and that it is heard with the
+  Ambience slider at 0. Checked that it fails if the engine is left in Ambience (peak 0).
+- Also in this session: B848 made the plane fly after a game won on a counter (the fourth point kind), so the old
+  "fourth named-point kind is still missing" note no longer holds.
