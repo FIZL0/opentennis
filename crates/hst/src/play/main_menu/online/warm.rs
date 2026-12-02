@@ -36,6 +36,8 @@ fn ready(key: Key, work: impl FnOnce() + Send + 'static) -> bool {
             return false;
         }
     }
+    #[cfg(not(any(test, target_arch = "wasm32")))]
+    let held = key.clone();
     let finish = move || {
         work();
         let mut g = WARM.lock().unwrap();
@@ -51,8 +53,15 @@ fn ready(key: Key, work: impl FnOnce() + Send + 'static) -> bool {
     }
     #[cfg(not(any(test, target_arch = "wasm32")))]
     {
-        // no thread to be had: the caller builds it on the frame, as before
-        std::thread::Builder::new().name("wire".into()).spawn(finish).is_err()
+        let failed = std::thread::Builder::new().name("wire".into()).spawn(finish).is_err();
+        if failed {
+            // no thread to be had: counted done, so the caller builds it on the frame, as before
+            let mut g = WARM.lock().unwrap();
+            let w = g.get_or_insert_with(Warm::default);
+            w.running.remove(&held);
+            w.done.insert(held);
+        }
+        failed
     }
 }
 

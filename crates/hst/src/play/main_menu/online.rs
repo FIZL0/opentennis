@@ -334,7 +334,17 @@ impl Menu {
 
     /// This machine's players' picks, in seat order.
     fn picks(&self) -> Vec<Pick> {
-        (0..self.players()).filter(|&p| self.seats[p].is_some()).map(|p| self.wire(p)).collect()
+        // B824: a custom character's pack hashed on a thread first; the bare donor until then (`mod_picks_out` and
+        // `rush_picks` send again)
+        let cold = |p: usize| match self.pick(p) {
+            (super::Who::Mod(i), costume) if i < self.own_mods() => (!warm::wire_ready(&self.mods[i], costume)).then(|| Pick {
+                random: self.players[p].random,
+                swap: self.players[p].swap,
+                ..Pick::disc(self.mods[i].donor, costume)
+            }),
+            _ => None,
+        };
+        (0..self.players()).filter(|&p| self.seats[p].is_some()).map(|p| cold(p).unwrap_or_else(|| self.wire(p))).collect()
     }
 
     /// Player `p`'s pick as it travels.
@@ -352,10 +362,6 @@ impl Menu {
                 let m = &self.mods[i];
                 // ponytail: B336's read-in is asked here but not waited for; a hover in the select has read it already
                 crate::modfs::ready(&m.dir);
-                // B824: its pack hashed on a thread first; the bare donor until then (`mod_picks_out` sends again)
-                if i < self.own_mods() && !warm::wire_ready(m, costume) {
-                    return Pick::disc(m.donor, costume);
-                }
                 Pick { r#mod: Wire::of(m, costume).map_err(|e| warn!("{e}")).ok().map(Box::new), ..Pick::disc(m.donor, costume) }
             }
             super::Who::Disc(c) => Pick::disc(c, costume),
