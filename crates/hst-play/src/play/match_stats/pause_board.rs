@@ -110,7 +110,7 @@ pub(super) fn build(
             Tex::Hand => continue,
         };
         let [u, v, w, h] = q.src;
-        let rect = (!matches!(q.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_))).then(|| Rect::new(u, v, u + w, v + h));
+        let rect = (!matches!(q.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = q.rgb.map(|c| c / 128.0);
         board.quads.push(BoardQuad { image, rect, dst: q.dst, color: Color::srgba(r, g, b, q.alpha / 128.0) });
     }
