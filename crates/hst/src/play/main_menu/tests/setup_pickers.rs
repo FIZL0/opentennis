@@ -203,16 +203,19 @@ fn first_server_random_and_the_rule_reach_the_match() {
     let was = m.serve_dice;
     m.throw_serve_dice();
     assert_ne!(m.serve_dice, was, "a fresh throw each time");
-    // the rules box: Select opens it, ↑ wraps to First serve (the last pill), ✕ steps Random → 1P → 2P → Random
+    // the rules box: Select opens it, ↑ wraps to First serve (the last pill), ✕ steps 1P (the default against the
+    // computer) → 2P → Random → 1P
     m.seats[1] = None;
     m.step(Dev::Keys, press(|p| &mut p.hand));
     m.step(Dev::Keys, press(|p| &mut p.up));
-    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!((m.first_serve_shown(), m.rules_label()), (1, Some("Rules")), "1P by default, no rule on");
     m.step(Dev::Keys, press(|p| &mut p.ok));
     assert_eq!((m.first_serve, flag(&m), m.first_server()), (2, 1, (1, true)), "the rule overrides a computer side");
     assert_eq!(m.rules_label(), Some("Rules (1 on)"));
     m.step(Dev::Keys, press(|p| &mut p.ok));
-    assert_eq!(m.first_serve, 0, "past the players on court: Random");
+    assert_eq!((m.first_serve_shown(), m.first_server().1), (0, true), "past the players on court: Random");
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!(m.first_serve, 0, "back to 1P: the default again");
     // doubles: 3P (the other team's first) is match slot 1
     m.doubles = true;
     m.first_serve = 3;

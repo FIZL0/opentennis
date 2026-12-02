@@ -1,34 +1,72 @@
-//! F32b: who serves first in a local match. Offbeat Rules' First serve picks a player (1P..4P, only those on court);
-//! left on Random, the menu's own dice (`Menu::serve_dice`, thrown as the setup reaches the confirm screen, never the
-//! match's generators) draws one of the players on court when both sides have a person on them, else 1P's side serves
-//! as in the original. The confirm strip names the server and the match gets it as `--first-server`; a rematch keeps
-//! the same server, a saved match its start flags.
+//! F32b: who serves first in a local match. Offbeat Rules' First serve shows the default until the player changes it:
+//! Random when both sides have a person on them (the menu's own dice, `Menu::serve_dice`, thrown as the setup reaches
+//! the confirm screen, never the match's generators, draws one of the players on court), else 1P as in the original.
+//! B818: against a side of computer players the player can still pick Random, which then really draws among every
+//! player on court (computer players too), or another player; only a choice that differs from the default counts as a
+//! rule on and shows on the confirm strip. The match gets the server as `--first-server`; a rematch keeps the same
+//! server, a saved match its start flags.
 use super::*;
 use crate::play::first_server::FirstServer;
 
-/// The rule's words by choice (Random, then the players).
+/// The rule's words by what it shows (Random, then the players).
 pub(super) const CHOICES: [&str; 5] = ["Random", "1P", "2P", "3P", "4P"];
 
-impl Menu {
-    /// The First serve choice in force: a player no longer on court (3P or 4P after a switch to singles) is Random.
-    pub(super) fn first_serve_choice(&self) -> u8 {
-        if self.first_serve as usize > self.players() { 0 } else { self.first_serve }
-    }
+/// `Menu::first_serve`'s value for Random picked by the player (0 is the default, 1-4 a player).
+const RANDOM: u8 = 5;
 
-    /// The menu player (0-3) who serves first, and whether the rule chose them (else Random's draw or the original's 1P).
-    pub(super) fn first_server(&self) -> (usize, bool) {
-        match self.first_serve_choice() {
-            0 => {
-                let human: Vec<bool> = (0..self.players()).map(|p| matches!(self.seats[p], Some(Dev::Keys | Dev::Pad(_)))).collect();
-                (hst_base::first_serve::random(&human, self.doubles, self.serve_dice).unwrap_or(0), false)
-            }
-            c => (c as usize - 1, true),
+impl Menu {
+    /// The First serve choice in force: 0 the default, 1-4 a player on court, [`RANDOM`]; a player no longer on court
+    /// (3P or 4P after a switch to singles) is the default.
+    pub(super) fn first_serve_choice(&self) -> u8 {
+        match self.first_serve {
+            RANDOM => RANDOM,
+            c if c as usize > self.players() => 0,
+            c => c,
         }
     }
 
-    /// The rule box's press on First serve: the next choice, past the players on court back to Random.
+    /// Whether both sides have a person on them: the default is Random then, else 1P.
+    fn people_on_both_sides(&self) -> bool {
+        let human: Vec<bool> = (0..self.players()).map(|p| matches!(self.seats[p], Some(Dev::Keys | Dev::Pad(_)))).collect();
+        hst_base::first_serve::random(&human, self.doubles, 0).is_some()
+    }
+
+    /// What the rule shows, as an index into [`CHOICES`] (0 Random, else the player).
+    pub(super) fn first_serve_shown(&self) -> u8 {
+        match self.first_serve_choice() {
+            RANDOM => 0,
+            0 if self.people_on_both_sides() => 0,
+            0 => 1,
+            c => c,
+        }
+    }
+
+    /// Whether the player changed First serve from its default (a rule on).
+    pub(super) fn first_serve_set(&self) -> bool {
+        self.first_serve_choice() != 0
+    }
+
+    /// The menu player (0-3) who serves first, and whether the rule chose them (else the default: Random's draw or the
+    /// original's 1P).
+    pub(super) fn first_server(&self) -> (usize, bool) {
+        let p = match self.first_serve_shown() {
+            // Random: everyone on court can be drawn, whoever is a person
+            0 => hst_base::first_serve::random(&[true; 4][..self.players()], self.doubles, self.serve_dice).unwrap_or(0),
+            c => c as usize - 1,
+        };
+        (p, self.first_serve_set())
+    }
+
+    /// The rule box's press on First serve: what it shows steps Random → 1P → … → the last player on court → Random;
+    /// landing on the default puts it back to the default.
     pub(super) fn cycle_first_serve(&mut self) {
-        self.first_serve = (self.first_serve_choice() + 1) % (self.players() as u8 + 1);
+        let next = (self.first_serve_shown() + 1) % (self.players() as u8 + 1);
+        let default = if self.people_on_both_sides() { 0 } else { 1 };
+        self.first_serve = match next {
+            n if n == default => 0,
+            0 => RANDOM,
+            n => n,
+        };
     }
 
     /// A fresh Random draw for the next match (the confirm screen shows it before Start).
@@ -41,9 +79,52 @@ impl Menu {
         format!("{}P serves", self.first_server().0 + 1)
     }
 
+    /// The strip's note on who serves: a Random draw's result or a player picked; none when 1P serves by default (the
+    /// original's start, nothing to tell).
+    pub(super) fn first_server_note(&self) -> Option<String> {
+        (self.first_serve_set() || self.first_serve_shown() == 0).then(|| self.first_server_words())
+    }
+
     /// `--first-server` for the match (none for 1P, the original's start).
     pub(super) fn first_server_flags(&self) -> Vec<String> {
         let (p, _) = self.first_server();
         FirstServer(hst_base::first_serve::slot_of(p, self.doubles)).flag().into_iter().flatten().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// B818: against the computer the default is 1P with nothing on the strip; Random picked there draws every player
+    /// on court, the computer's too; with a person on each side Random is the default, and picking it again is no rule.
+    #[test]
+    fn first_serve_default_against_the_computer_is_1p_and_random_draws() {
+        let mut m = Menu { seats: [Some(Dev::Keys), None, None, None], ..Default::default() };
+        for d in 0..16u64 {
+            m.serve_dice = d << 24;
+            assert_eq!((m.first_serve_shown(), m.first_server(), m.first_server_note()), (1, (0, false), None));
+            assert!(m.first_server_flags().is_empty(), "the original's start");
+        }
+        m.cycle_first_serve();
+        m.cycle_first_serve();
+        assert_eq!((m.first_serve_shown(), m.first_serve_set()), (0, true), "1P → 2P → Random");
+        let drawn: std::collections::BTreeSet<_> = (0..32u64).map(|d| { m.serve_dice = d << 24; m.first_server_note().unwrap() }).collect();
+        assert_eq!(drawn, ["1P serves".to_string(), "2P serves".into()].into(), "the computer player can be drawn");
+        m.doubles = true;
+        let drawn: std::collections::BTreeSet<_> = (0..32u64).map(|d| { m.serve_dice = d << 24; m.first_server().0 }).collect();
+        assert_eq!(drawn, [0, 1, 2, 3].into(), "doubles: all four");
+        m.cycle_first_serve();
+        assert_eq!((m.first_serve, m.first_server_note()), (0, None), "Random → 1P: the default again");
+        // a person on each side: Random by default, and the strip names the draw
+        m.doubles = false;
+        m.seats[1] = Some(Dev::Keys);
+        assert_eq!((m.first_serve_shown(), m.first_serve_set()), (0, false));
+        assert!(m.first_server_note().is_some());
+        m.cycle_first_serve();
+        m.cycle_first_serve();
+        assert_eq!((m.first_serve, m.first_server()), (2, (1, true)), "Random → 1P → 2P");
+        m.cycle_first_serve();
+        assert_eq!(m.first_serve, 0, "→ Random, the default");
     }
 }
