@@ -319,7 +319,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
         .iter()
         .filter(|r| **r != Row::Quit)
         .map(|r| match r {
-            Row::Continue => card_h(&rows, *r),
+            Row::Continue => card_h(*r),
             Row::Update | Row::ModUpdates => UPDATE_H + 4.0,
             _ => pitch,
         })
@@ -419,7 +419,7 @@ const STALE_TOP: f32 = 226.0;
 const MIN_PITCH: f32 = PILL_H + 4.0;
 
 /// M195: the Continue card's room in the list (with its gap).
-fn card_h(_rows: &[Row], r: Row) -> f32 {
+fn card_h(r: Row) -> f32 {
     match r {
         Row::Continue => CONTINUE_H + 10.0,
         _ => 0.0,
@@ -442,7 +442,7 @@ fn pitch(rows: &[Row], room: f32) -> (f32, f32) {
     let cards: f32 = rows
         .iter()
         .map(|r| match r {
-            Row::Continue => card_h(rows, *r),
+            Row::Continue => card_h(*r),
             Row::Update | Row::ModUpdates => UPDATE_H + 8.0,
             _ => 0.0,
         })
@@ -585,9 +585,14 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
     let save = m.newest_save().map(|c| &c.head);
     let words = match r {
         // B808: generic, as the Clubhouse tile: never the saved match's players or score (B803: a saved cup counts)
-        Row::Continue if m.saved.list.is_empty() && m.saved.cup.is_some() => {
+        Row::Continue if m.saved.list.is_empty() && m.saved.cup.is_some() && !m.rematch => {
             "Picks up the tournament where you left it: same names, draw and results.".into()
         }
+        // B821: the last match played is Continue's first card
+        Row::Continue if m.continue_len() == 1 && m.rematch => {
+            "Play the last match again: same players, characters, costumes, court, umpire and length. A random court or umpire is drawn again.".into()
+        }
+        Row::Continue if m.rematch => format!("Play the last match again, or pick up a saved one. {} to choose from: Continue lists them all.", m.continue_len()),
         Row::Continue => continue_words(m.continue_len()),
         Row::Local => format!("{} Or run a tournament: a knockout cup for 2-16 named players, played match by match.", text.msg(188).trim_end()),
         Row::Challenge => "Climb the classes match by match against set opponents and rules, and unlock characters, costumes, courts and umpires. Lost matches get easier.".into(),
@@ -1089,7 +1094,7 @@ mod tests {
         use Row::*;
         for (rows, full) in [(vec![Continue, Local, Online, Mods, Settings, Extras, Quit], true), (vec![Continue, Local, Online, Mods, Settings, Extras, ModUpdates, Update, Quit], false)] {
             let (pitch, ph) = pitch(&rows, FOOT - 32.0 - TOP);
-            let cards: f32 = rows.iter().map(|r| card_h(&rows, *r) + if matches!(r, Update | ModUpdates) { UPDATE_H + 8.0 } else { 0.0 }).sum();
+            let cards: f32 = rows.iter().map(|r| card_h(*r) + if matches!(r, Update | ModUpdates) { UPDATE_H + 8.0 } else { 0.0 }).sum();
             let end = TOP + 5.0 * pitch + cards;
             if full {
                 assert!(end <= FOOT - 32.0 && ph == PILL_H, "{rows:?}: {end} {ph}");
