@@ -83,7 +83,7 @@ impl Menu {
 /// they fit. B816b: while the hover is on it, the chosen part itself stands out (no band behind the strip): lifted, in
 /// a wider white-edged gold ring, a brighter yellow; the ring stays inside the gap to the next part.
 pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, _t: f32) {
-    for (k, (&rect @ [x, y, w, h], p)) in lay.switch.iter().zip(Party::ALL).enumerate() {
+    for (k, (&[x, y, w, h], p)) in lay.switch.iter().zip(Party::ALL).enumerate() {
         let on = p == m.club.party;
         let lift = if on && focused { LIFT } else { 0.0 };
         let y = y - lift;
@@ -100,7 +100,7 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, _t: f32) {
         };
         d.pill_at([x, y, w, h], [INK, WHITE, fill], 128.0);
         d.label(p.words(), x + w / 2.0, y + (h - 16.0) / 2.0, 16.0, w - 16.0, if on { INK } else { WHITE });
-        d.hit(rect, pointer::Act::Tab(k));
+        d.hit([x, y, w, h], pointer::Act::Tab(k));
     }
     if let Some(keys) = lay.keys {
         for ([x, y, w, h], word) in keys.into_iter().zip(["L1", "R1"]) {

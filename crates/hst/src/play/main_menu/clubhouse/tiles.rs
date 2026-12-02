@@ -179,7 +179,7 @@ fn solid(d: &mut Draw, rect: [f32; 4], r: f32, rgb: [f32; 3]) {
     d.out.last_mut().unwrap().round = [r; 4];
 }
 
-/// The tiles: the chosen one grows a little inside a gold rim of its own rounded shape; a press squashes it. The words
+/// The tiles: the chosen one inside a white-edged gold border of its own rounded shape (B816b); a press squashes it. The words
 /// stay put on the tile's resting box whatever it does (F25).
 pub(super) fn tiles(
     d: &mut Draw,
