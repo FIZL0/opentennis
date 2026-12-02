@@ -109,6 +109,7 @@ mod surprise;
 pub mod rumble;
 pub(crate) mod snapshot;
 mod serve_check;
+mod ball_spin;
 mod smash_ik;
 mod partner_ball;
 pub mod tick_input;
@@ -684,6 +685,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(cutaway::plugin);
     app.add_plugins(change_ends::plugin);
     app.add_plugins(ball_shadow::plugin);
+    app.add_plugins(ball_spin::plugin);
     app.add_plugins(smooth::plugin);
     app.add_plugins(net_hide::plugin);
     app.add_plugins(court_load::plugin);
