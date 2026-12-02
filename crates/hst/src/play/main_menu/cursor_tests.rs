@@ -198,7 +198,7 @@ fn hand_after_a_match_quit_during_its_intro_is_a_fresh_one() {
     app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<SkinnedMeshInverseBindposes>();
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::ZERO));
     app.insert_resource(args());
-    let menu = || Mode::new(|app| _ = app.add_systems(Startup, (setup, quad).chain()).add_systems(Update, tick));
+    let menu = || Mode::new(|app| _ = app.add_systems(Startup, (setup, quad).chain()).add_systems(Update, (follow_page, tick).chain()));
     let until = |app: &mut App, done: &dyn Fn(&mut World) -> bool, what: &str| {
         // the switch waits on real time too (the old mode's last frame)
         let start = std::time::Instant::now();
