@@ -87,9 +87,9 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static RUNS: AtomicUsize = AtomicUsize::new(0);
         let key = (PathBuf::from("b824-warm-test"), Some(1));
-        assert!(ready(key.clone(), || drop(RUNS.fetch_add(1, Ordering::Relaxed))));
+        assert!(ready(key.clone(), || { RUNS.fetch_add(1, Ordering::Relaxed); }));
         // done: not built again
-        assert!(ready(key, || drop(RUNS.fetch_add(1, Ordering::Relaxed))));
+        assert!(ready(key, || { RUNS.fetch_add(1, Ordering::Relaxed); }));
         assert_eq!(RUNS.load(Ordering::Relaxed), 1);
     }
 }
