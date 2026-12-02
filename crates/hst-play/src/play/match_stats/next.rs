@@ -74,13 +74,17 @@ pub fn set_challenge(on: bool) {
 /// A Challenge match's outcome for the menu: `Some(won)` in a Challenge match ([`set_challenge`], your side 0 winning
 /// by the match's result), or `HST_RESULT_CHALLENGE=won|lost` (a `--shot` of the menu); `None`: not one.
 fn challenge() -> Option<bool> {
+    shot_outcome().or_else(|| CHALLENGE.load(Relaxed).then(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)))
+}
+
+/// `HST_RESULT_CHALLENGE=won|lost`: a `--shot` of a Challenge match's menu after a win or a loss (read once).
+fn shot_outcome() -> Option<bool> {
     static ENV: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
-    let env = *ENV.get_or_init(|| match std::env::var("HST_RESULT_CHALLENGE").as_deref() {
+    *ENV.get_or_init(|| match std::env::var("HST_RESULT_CHALLENGE").as_deref() {
         Ok("won") => Some(true),
         Ok("lost") => Some(false),
         _ => None,
-    });
-    env.or_else(|| CHALLENGE.load(Relaxed).then(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)))
+    })
 }
 
 /// B834: whether the match about to start is a Gauntlet run's (its result screen then offers Next Match and Return to
@@ -108,8 +112,7 @@ pub fn choose(n: Next) {
 pub(super) fn pills(online: bool) -> &'static [Next] {
     // B849: a Challenge team-up's online match: your side 0 won or lost, as offline
     if let Some(host) = team().filter(|_| online) {
-        let env = std::env::var("HST_RESULT_CHALLENGE").ok().map(|v| v == "won");
-        return team_challenge_pills(host, env.unwrap_or_else(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)));
+        return team_challenge_pills(host, shot_outcome().unwrap_or_else(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)));
     }
     match challenge() {
         Some(won) if !online => challenge_pills(won),
