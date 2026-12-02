@@ -90,8 +90,9 @@ fn line(pills: &[(usize, f32)], x: f32, right: f32, y: f32, centred: bool) -> Ve
         .collect()
 }
 
-/// The layout for `rows` (`main_rows`) on `view` (`Grid::view`): Mods, Settings, Extras and Quit as pills top right (on a line of their own under it where they don't fit), the switch
-/// centred under them, then the tiles in two columns where they fit across (else one), centred, online's pills under
+/// The layout for `rows` (`main_rows`) on `view` (`Grid::view`): Mods, Settings, Extras and Quit as pills top right
+/// (on a line of their own lower down where they don't fit beside the room kept top left), the switch centred under
+/// them, then the tiles in two columns where they fit across (else one), centred, online's pills under
 /// them, the header along the foot. A short view takes the tiles' taglines first; the words keep their size
 /// throughout.
 pub(super) fn lay(view: [f32; 4], rows: &[Row]) -> Lay {

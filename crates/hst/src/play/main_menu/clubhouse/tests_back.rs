@@ -132,3 +132,26 @@ fn a_cup_saved_and_quit_comes_home_on_tournament() {
     step(&mut m, ok());
     assert_eq!((m.screen, m.main_rows()[m.sel]), (Screen::Main, Row::Tournament));
 }
+
+/// Arriving from the title (the cursor on the first row): the first tile is drawn chosen, inside an opaque white-edged
+/// rim wider than the tile on every side, so a tile always shows highlighted.
+#[test]
+fn arriving_the_first_tile_wears_the_rim() {
+    use super::super::{Tex, Text};
+    let text = Text { msg: Vec::new(), glyphs: Default::default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+    let mut m = home();
+    m.sel = 0;
+    let rows = m.main_rows();
+    let lay = lay(m.grid.view, &rows);
+    let mut d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+    tiles(&mut d, &m, &text, &rows, m.sel, &lay, 0.0);
+    let [x, y, w, h] = lay.tiles[0];
+    let rim = d.out.iter().any(|q| {
+        let [qx, qy, qw, qh] = q.dst;
+        q.tex == Tex::Solid && q.rgb == WHITE && q.alpha >= 128.0 && qx < x - 4.0 && qy < y - 4.0 && qx + qw > x + w + 4.0 && qy + qh > y + h + 4.0
+    });
+    assert!(rim, "{:?}", lay.tiles[0]);
+    // the others: no rim
+    let [x, y, w, h] = lay.tiles[1];
+    assert!(!d.out.iter().any(|q| q.tex == Tex::Solid && q.rgb == WHITE && q.dst[0] < x - 4.0 && q.dst[0] + q.dst[2] > x + w + 4.0 && q.dst[1] < y && q.dst[1] + q.dst[3] > y + h));
+}
