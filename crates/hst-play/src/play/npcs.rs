@@ -492,6 +492,7 @@ fn step(
 /// creatures said (to be heard once).
 #[allow(clippy::too_many_arguments)]
 fn point_news(npcs: &mut Npcs, g: &mut Game, turn: &mut Query<&mut Transform, With<character::Rig>>, motion: u8, players: u32, serve: bool, ends: bool, side: f32, reaction: Option<u8>) -> ([bool; 6], Vec<(i32, u8, [f32; 3])>) {
+    let paused_out = pause_over(g.post.as_ref(), g.score.match_over);
     let rng = &mut g.rng.court;
     let mut roll = || rng.next();
     // a decided point: some cheering, the gallery's applause, then the walkers react
@@ -559,8 +560,8 @@ fn point_news(npcs: &mut Npcs, g: &mut Game, turn: &mut Query<&mut Transform, Wi
             npcs.crowd.iter_mut().for_each(|(c, _)| c.cheer(&mut roll));
         }
     }
-    // the scoreboard's pause over (a game, set or match decided)
-    let reacted = g.post.as_ref().is_some_and(|p| p.reacted && p.event.is_some());
+    // the scoreboard's pause over (a point scored, short of the match's end)
+    let reacted = paused_out;
     if reacted && !npcs.reacted {
         for (_, t, row) in &mut npcs.triggers {
             heard.extend(t.message(row, 7, &mut npcs.near, &mut roll).into_iter().map(|s| (s, t.ty, t.pos3())));
@@ -791,6 +792,14 @@ fn figures(
     // the AI's own handling of each strike (its generator, not the figures'), at the tick after next (`hear_strike`)
     npcs.strike_heard[1] += strikes;
     (flyover, surf)
+}
+
+/// B847: the scoreboard's pause is over for a scored point short of the match's end: the creatures hear it (message
+/// 7) on the tick the board leaves its pause, a tick before the players react (`PostPoint::reacted`). In the original
+/// court 2's flyover is on by then and takes its first step on the point-over phase's 32nd tick, so it flies 249
+/// steps before the change of ends (or the next serve) resets it on its 281st.
+fn pause_over(post: Option<&hst_sim::flow::PostPoint>, match_over: bool) -> bool {
+    !match_over && post.is_some_and(|p| p.event.is_some() && (p.waited().is_some() || p.showing()))
 }
 
 /// What the match-event creatures hear about the point (`npc::Near`): a game or set won short of the match, a named
@@ -1141,6 +1150,32 @@ impl Ambience {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B847: a game won: the creatures hear the pause's end on the point-over phase's 32nd tick (its `tick` 31), a
+    /// tick before the players react; court 2's flyover steps from that tick to the phase's last (the original, over
+    /// PINE: on at its tick 31, steps at 32 to 280, 249 in all, then the change of ends).
+    #[test]
+    fn flyover_hears_the_pause_end_a_tick_before_the_reaction() {
+        use hst_sim::{flow::PostPoint, score::Event};
+        let Ok(mut iso) = hst_data::fixture::iso() else { return };
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let game = exe::Game::new(&cnf, &bin).unwrap();
+        let timing = game.scoreboard_timing(0, 4);
+        let mut post = PostPoint::called(Some(Event::Game), 0, &timing);
+        let (mut score, mut rally) = (hst_sim::score::Score::default(), hst_sim::judge::Rally::default());
+        let (mut heard, mut reacted) = (None, None);
+        while heard.is_none() || reacted.is_none() {
+            post.step(&mut score, &mut rally, &timing);
+            if heard.is_none() && pause_over(Some(&post), false) {
+                heard = Some(post.tick);
+            }
+            if reacted.is_none() && post.reacted {
+                reacted = Some(post.tick);
+            }
+        }
+        assert_eq!((heard, reacted), (Some(31), Some(32)));
+        assert!(!pause_over(Some(&post), true), "a match's end is not heard");
+    }
 
     #[test]
     fn chimes_ring_one_to_four_times_in_turn() {
