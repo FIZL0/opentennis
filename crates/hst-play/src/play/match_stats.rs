@@ -550,9 +550,6 @@ fn setup(
             // F52: as texture packs know it, so a pack's banner wins over ours
             let disc = crate::textures::add_mtl(&mut images, crate::character::texture_image(&mtl.textures[0]), &mtl.textures[0]);
             banner_art::know_banner(&mtl.textures[0]);
-            if let Some(t) = mtl.textures.get(1) {
-                banner_art::know_glow(t);
-            }
             // F51: the model's materials, to wear our banner and its glow (`banner_art::dress`); `effects::model`
             // makes them in the MTL's order
             let layers = model_mats.into_iter().zip(&mtl.materials).map(|(h, m)| {
