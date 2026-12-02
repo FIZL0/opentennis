@@ -149,9 +149,10 @@ pub(super) fn local_foot(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings) {
 
 /// B616: the Rules cell's value: how many rules are on.
 fn rules_words(m: &Menu) -> String {
-    // F32b: a First serve picked counts as a rule on; with none on, the value names who serves first
-    match m.rules_on().len() + (m.first_serve_choice() > 0) as usize {
-        0 => m.first_server_words(),
+    // F32b: a First serve picked counts as a rule on; with none on, the value names a drawn server (B818: nothing when
+    // 1P serves by default)
+    match m.rules_on().len() + m.first_serve_set() as usize {
+        0 => m.first_server_note().unwrap_or_else(|| "None on".into()),
         n => format!("{n} on"),
     }
 }
@@ -184,8 +185,8 @@ fn rules_cell(d: &mut Draw, m: &Menu, bind: &Bindings, [x, y, w, h]: [f32; 4], k
     let ch = 16.0 * k * PY;
     let cy = vy + (vs - ch) / 2.0;
     // F32b: who serves first, ahead of the rules' chips (gold when First serve picked them)
-    let serve = m.first_server_words();
-    if rules_words(m) != serve && cx + chip_w(d, &serve, ch) <= r {
+    let serve = m.first_server_note().unwrap_or_default();
+    if !serve.is_empty() && rules_words(m) != serve && cx + chip_w(d, &serve, ch) <= r {
         cx += chip(d, &serve, [cx, cy], ch, if m.first_server().1 { frame::GOLD } else { CAPTION_CHIP }) + 4.0 * k * PX;
     }
     for (i, words) in on.iter().enumerate() {

@@ -20,7 +20,7 @@ const ON_OFF: &[&str] = &["Off", "On"];
 /// F32b: the box's last pill, First serve (`first_serve.rs`), after the rules; the box's pill count.
 const FIRST_SERVE: usize = RULES.len();
 const PILLS: usize = RULES.len() + 1;
-const FIRST_SERVE_HELP: &str = "Who serves first. Random draws a player on court when both sides have a person.";
+const FIRST_SERVE_HELP: &str = "Who serves first. Random draws any player on court, computer players too.";
 /// B616: each rule's short name on the strip's Rules cell (size and speed say their choice instead).
 const CHIPS: [&str; 8] = ["Bounce", "Slow-mo", "Turbo", "Ghost", "", "", "Sweet spot", ""];
 
@@ -41,7 +41,7 @@ pub(in crate::play) fn chips(o: &crate::play::offbeat::Offbeat) -> Vec<&'static 
 impl Menu {
     /// The legend's word for Select on the confirm screen: the rules, and how many are on.
     pub(super) fn rules_label(&self) -> Option<&'static str> {
-        let on = (0..RULES.len()).filter(|&i| self.offbeat.get(i) > 0).count() + (self.first_serve_choice() > 0) as usize;
+        let on = (0..RULES.len()).filter(|&i| self.offbeat.get(i) > 0).count() + self.first_serve_set() as usize;
         (!self.online()).then(|| ["Rules", "Rules (1 on)", "Rules (2 on)", "Rules (3 on)", "Rules (4 on)", "Rules (5 on)", "Rules (6 on)", "Rules (7 on)", "Rules (8 on)", "Rules (9 on)"][on])
     }
 
@@ -120,7 +120,7 @@ impl Menu {
 /// pill per rule with its On / Off, the chosen rule's help under them.
 pub(super) fn draw(d: &mut Draw, m: &Menu) {
     let Some(at) = m.rules else { return };
-    draw_box(d, at, &m.offbeat, m.first_serve_choice());
+    draw_box(d, at, &m.offbeat, m.first_serve_shown());
 }
 
 /// F28: the box over the Gauntlet Setup page, on the run's own rules.

@@ -2316,6 +2316,15 @@ pub(super) fn status_line(m: &Menu) -> Option<String> {
     }
 }
 
+impl Menu {
+    /// B819: how far right the Online lobby's title may reach: short of the first of the top bar's buttons (Copy
+    /// link, the host's Public, the code pill), the back pill before it (`frame::back_and_title`).
+    pub(super) fn lobby_title_right(&self) -> f32 {
+        let [code, copy, public, _] = self.lobby_bar();
+        [code, copy, public].iter().filter(|b| b[2] > 0.0).map(|b| b[0]).fold(f32::MAX, f32::min) - 10.0 * super::roster::PX
+    }
+}
+
 /// M121: the lobby around the online select's columns (`lobby::over`).
 pub(super) fn lobby_over(d: &mut Draw, m: &Menu) {
     lobby::over(d, m);
@@ -4854,5 +4863,88 @@ mod tests {
         m.net.room.as_mut().unwrap().resume.as_mut().unwrap().on = false;
         assert_eq!(m.lobby_ok(), Some("Resume"));
         assert_eq!(net(&m.step(dev, ok)), vec![Cmd::ResumeOn(true)]);
+    }
+}
+
+#[cfg(test)]
+mod back_pill_tests {
+    use super::super::pointer::tests::text_with_mods;
+    use super::super::{Bindings, Grid, drawn};
+    use super::*;
+
+    /// The back pill's hit (left of the title) as drawn, if any.
+    fn pill(m: &Menu) -> Option<[f32; 4]> {
+        let t = text_with_mods(0);
+        let d = drawn(m, &t, &Bindings::default(), &[], 0, 0.0);
+        let back = super::super::pointer::press(|k| k.back = true);
+        d.hits.iter().filter(|h| h.act == back).map(|h| h.rect).find(|r| r[0] < m.grid.view[0] + 30.0)
+    }
+
+    /// B819: the Online lobby (the lobby and its character select) has the back pill at any aspect, under the relay's
+    /// band and clear of the top bar's buttons; tapping it steps back out of the lobby (1P's pick undone, then the
+    /// leave prompt, as ○ does).
+    #[test]
+    fn the_back_pill_backs_out_of_the_online_lobby() {
+        for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0] {
+            for screen in [Screen::Lobby, Screen::Chars] {
+                let mut m = Menu { screen, grid: Grid::fit(aspect), ..Default::default() };
+                sample(&mut m);
+                m.net.joinable = false;
+                m.seats[0] = Some(super::super::Dev::Keys);
+                let [l, t, r, _] = m.grid.view;
+                let band = band_h(&m, r - l - 2.0 * super::super::roster::MARGIN * super::super::roster::PX);
+                assert!(band > 0.0, "the relay's band shows");
+                let p = pill(&m).unwrap_or_else(|| panic!("{aspect} {screen:?}: no back pill"));
+                assert!(p[1] >= t + band - 0.01, "{aspect} {screen:?}: pill {p:?} over the band (to {})", t + band);
+                assert!(p[0] + p[2] < m.lobby_title_right(), "{aspect} {screen:?}: pill {p:?} into the top bar's buttons");
+                let mut steps = 0;
+                while m.net.leave.is_none() && matches!(m.screen, Screen::Lobby | Screen::Chars) {
+                    let at = pill(&m).expect("the pill stays until the lobby is left");
+                    m.point(super::super::Dev::Keys, super::super::pointer::Act::Press(Press { back: true, ..Default::default() }), true);
+                    assert!(at[2] > 0.0);
+                    steps += 1;
+                    assert!(steps < 5, "{aspect} {screen:?}: the pill never leaves the lobby");
+                }
+                // with nobody else here it leaves at once
+                let mut m = Menu { screen, grid: Grid::fit(aspect), ..Default::default() };
+                sample(&mut m);
+                let r = m.net.room.as_mut().unwrap();
+                r.seats = vec![r.seats[0].clone(), None, None, None];
+                (r.ready, r.picking) = (Default::default(), Default::default());
+                r.names.retain(|p, _| p == "host");
+                m.seats[0] = Some(super::super::Dev::Keys);
+                for _ in 0..4 {
+                    if !matches!(m.screen, Screen::Lobby | Screen::Chars) {
+                        break;
+                    }
+                    pill(&m).unwrap_or_else(|| panic!("{aspect} {screen:?} no pill: room {} online {} leave {:?}", m.net.room.is_some(), m.online(), m.net.leave));
+                    m.point(super::super::Dev::Keys, super::super::pointer::Act::Press(Press { back: true, ..Default::default() }), true);
+                }
+                assert!(!matches!(m.screen, Screen::Lobby | Screen::Chars), "{aspect} {screen:?}: still in the lobby: {:?}", m.screen);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod back_pill_local_tests {
+    use super::super::pointer::tests::text_with_mods;
+    use super::super::{Bindings, Dev, Grid, drawn};
+    use super::*;
+
+    /// B819: on the local Ready to play? the back pill is a press of Back, as ○ is: a tap on it goes back to the select.
+    #[test]
+    fn the_back_pill_on_ready_to_play_goes_back() {
+        for aspect in [4.0 / 3.0, 16.0 / 9.0] {
+            let mut m = Menu { screen: Screen::Confirm, grid: Grid::fit(aspect), seats: [Some(Dev::Keys), None, None, None], ..Default::default() };
+            m.players.iter_mut().take(2).for_each(|p| p.ready = true);
+            let t = text_with_mods(0);
+            let d = drawn(&m, &t, &Bindings::default(), &[], 0, 0.0);
+            let back = super::super::pointer::press(|k| k.back = true);
+            let hits: Vec<_> = d.hits.iter().filter(|h| h.act == back && h.rect[1] < m.grid.view[1] + 60.0).collect();
+            assert_eq!(hits.len(), 1, "{aspect}: one back target up top, the pill");
+            m.point(Dev::Keys, back, true);
+            assert_eq!(m.screen, Screen::Chars, "{aspect}");
+        }
     }
 }

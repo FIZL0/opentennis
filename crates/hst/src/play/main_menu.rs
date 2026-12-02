@@ -1717,9 +1717,10 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
     online::draw_ask_over(&mut d, m);
     rules_note::draw_rules_over(&mut d, m);
     takeover::layout(&mut d, m, hand_x);
-    // B221: the screens with no Back row show the title tab's Back (B449: the confirm screen has its own)
+    // B221: the screens with no Back row show the title tab's Back (B819: the select, Ready to play? and the Online
+    // lobby have their back pill, `frame::back_pill`)
     // the main menu's pill draws its own arrow (`clubhouse::layout`)
-    if (matches!(m.screen, Screen::Mode | Screen::Assign | Screen::Chars) || m.local_roster()) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
+    if matches!(m.screen, Screen::Mode | Screen::Assign) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
         d.title_arrow();
     }
     d
