@@ -916,6 +916,43 @@ pub(super) fn style_of(text: &Text, who: Who) -> usize {
     }
 }
 
+/// B819: the back pill's words, its height on the select's top bar (board px, `PY` units), and the room round them.
+pub(super) const BACK_WORDS: &str = "Back";
+const BACK_H: f32 = 40.0;
+const BACK_GAP: f32 = 14.0;
+
+/// B819: the lobby screens' back pill (the character select, Ready to play? and the Online lobby), in the Main Menu's
+/// "< Title Screen" pill's look: yellow with a dark rim, the "<" inside it, the words after. Its left edge at `x`, centred
+/// on `mid` (window units); drawn on the page (it slides with it, as the Main Menu's does), a press on it is Back.
+/// Where the title can start after it.
+pub(super) fn back_pill(d: &mut Draw, x: f32, mid: f32) -> f32 {
+    let r = back_rect(d, x, mid);
+    let [x, y, w, h] = r;
+    d.pill_at(r, [super::INK, WHITE, [128.0, 110.0, 20.0]], 128.0);
+    let (arrow, words) = (h * 24.0 / 34.0, h * 22.0 / 34.0);
+    d.text("<", x + h * 12.0 / 34.0, y + (h - arrow) / 2.0, arrow, super::INK);
+    d.label(BACK_WORDS, x + w / 2.0 + h * 9.0 / 34.0, y + (h - words) / 2.0, words, w - h * 38.0 / 34.0, super::INK);
+    d.hit(r, super::pointer::press(|k| k.back = true));
+    x + w + BACK_GAP * PX
+}
+
+/// B819: a lobby screen's top bar left end: the back pill at the view's left `l` (under the band, top `t`), the title
+/// after it at `size`, smaller where it would reach `right` (the first of the top bar's buttons). Where the title
+/// starts, and its size.
+pub(super) fn back_and_title(d: &mut Draw, title: &str, [l, t, right]: [f32; 3], size: f32) -> (f32, f32) {
+    let tx = back_pill(d, l + 12.0 * PX, t + 31.0 * PY);
+    let size = size * ((right - tx) / d.width(title, size).max(1.0)).clamp(0.5, 1.0);
+    d.outlined(|d| d.text(title, tx, t + 31.0 * PY - size / 2.0, size, WHITE));
+    (tx, size)
+}
+
+/// The back pill's box: as wide as its words need (as the Main Menu's, `clubhouse::bar::tab`).
+pub(super) fn back_rect(d: &Draw, x: f32, mid: f32) -> [f32; 4] {
+    let h = BACK_H * PY;
+    let w = d.width(BACK_WORDS, h * 22.0 / 34.0) + h * 46.0 / 34.0;
+    [x, mid - h / 2.0, w, h]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

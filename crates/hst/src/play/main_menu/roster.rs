@@ -338,14 +338,17 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     // M121: online, the select is the lobby
     let contest = m.contest_title();
     let title = if let Some(t) = &contest { t.as_str() } else if m.online() { "Online lobby" } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
-    d.outlined(|d| d.text(title, l + 32.0, t + 16.0 * PY, size, WHITE));
-    d.hit([l, t, d.width(title, size) + 40.0, TOP_BAR * PY], pointer::press(|k| k.back = true));
+    // B819: the back pill before it (the Main Menu's look), under the relay's band online; the title fits the room
+    // left before the top bar's buttons
+    let right = if m.online() { m.lobby_title_right() } else { r - MARGIN * PX - if contest.is_some() { 0.0 } else { 200.0 * PX } };
+    let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
+    d.hit([tx, t, d.width(title, size) + 8.0, TOP_BAR * PY], pointer::press(|k| k.back = true));
     if m.online() {
         return online_chars(d, m, text, bind, pads);
     }
     if contest.is_some() {
         // F56: who's playing, right of the title
-        d.title_chip(l + 32.0 + d.width(title, size), t + 31.0 * PY, r - MARGIN * PX, PY);
+        d.title_chip(tx + d.width(title, size), t + 31.0 * PY, r - MARGIN * PX, PY);
         // F22: no mode pill (the match sets it), the match's conditions in the strip
         let c = player_columns(d, m, text, bind, pads);
         let g = m.confirm_geo();
@@ -373,7 +376,7 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     let mx = r - MARGIN * PX - mw;
     let my = t + 16.0 * PY;
     // F56: who's playing, right of the title, if it fits before the mode pill
-    d.title_chip(l + 32.0 + d.width(title, size), my + 15.0 * PY, mx, PY);
+    d.title_chip(tx + d.width(title, size), my + 15.0 * PY, mx, PY);
     rounded(d, [mx, my, mw, 30.0 * PY], 15.0, WHITE, 128.0);
     rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 26.0 * PY], 13.0, hex(fill), 128.0);
     if let Some(style) = glyph {
