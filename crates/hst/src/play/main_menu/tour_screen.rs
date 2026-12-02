@@ -6,7 +6,7 @@ use web_time::Instant;
 
 use super::frame::{dashed, rounded};
 use super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
-use super::tour::{DROP, Line, Page, Pill};
+use super::tour::{DROP, Line, Page, Pill, QUIT_CHOICES, QuitChoice};
 use super::{Draw, GOLD, INK, Menu, Tex, Text, WHITE, Who, face_frame, options, osk, pointer};
 use crate::play::tournament::{Cup, CpuMatches, Side};
 
@@ -28,6 +28,9 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     }
     if m.tour.ask.is_some() {
         ask(d, m, hand_x);
+    }
+    if let Some(q) = m.tour.quit {
+        quit(d, q, hand_x);
     }
     if let Some((_, t, true)) = &m.tour.typing {
         osk::draw(d, t, m.sel, hand_x, osk::Look { title: Some("Player's name"), space: "Space", done: "Next name", full: t.chars().count() >= crate::play::tournament::NAME_MAX });
@@ -644,4 +647,43 @@ fn ask(d: &mut Draw, m: &Menu, hand_x: f32) {
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rect[0] - 30.0 + hand_x, rect[1] - 1.0, 64.0, 32.0], WHITE, 128.0);
         }
     }
+}
+
+/// F60: the Quit the cup? pop-up, laid out as the in-match quit's (`menu.rs`): its question over a column of pills in
+/// the pause dialog's colours, the chosen one's note under them; centred on the view at any aspect.
+fn quit(d: &mut Draw, sel: usize, hand_x: f32) {
+    use crate::play::menu::{CHOSEN, PANEL, UNCHOSEN};
+    d.popup(Some(pointer::press(|k| k.back = true)));
+    d.anchor = super::Anchor::Span;
+    d.q(Tex::Solid, [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 640.0, 448.0], [0.0; 3], 70.0);
+    d.anchor = super::Anchor::Centre;
+    // the in-match dialog's box: 320 wide, 288×32 pills 40 apart under the title, the note, 20 px under it
+    let (bw, first, step, ph, note_h) = (320.0, 46.0, 40.0, 32.0, 15.0);
+    let end = first + step * QUIT_CHOICES.len() as f32 - (step - ph);
+    let bh = end + 6.0 + note_h + 20.0;
+    let (bx, by) = (320.0 - bw / 2.0, 224.0 - bh / 2.0);
+    d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(WHITE), Some(PANEL)], 128.0);
+    d.label("Quit the cup?", 320.0, by + 14.0, 20.0, bw - 32.0, WHITE);
+    let sel = sel.min(QUIT_CHOICES.len() - 1);
+    for (i, c) in QUIT_CHOICES.iter().enumerate() {
+        let rect = [bx + 16.0, by + first + step * i as f32, 288.0, ph];
+        let on = sel == i;
+        let words = match c {
+            QuitChoice::Save => "Save and Quit",
+            QuitChoice::Drop => "Quit without Saving",
+            QuitChoice::Cancel => "Cancel",
+        };
+        d.pill_at(rect, [INK, WHITE, if on { CHOSEN } else { UNCHOSEN }], 128.0);
+        d.label(words, rect[0] + rect[2] / 2.0, rect[1] + 8.0, 16.0, 160.0, if on { WHITE } else { UNCHOSEN.map(|c| c + 34.0) });
+        d.hit(rect, pointer::Act::Row(i, pointer::OK));
+        if on {
+            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rect[0] - 48.0 + hand_x, rect[1] + 8.0, 64.0, 32.0], WHITE, 128.0);
+        }
+    }
+    let note = match QUIT_CHOICES[sel] {
+        QuitChoice::Save => "Keep this cup to continue later",
+        QuitChoice::Drop => "End this cup and delete its save",
+        QuitChoice::Cancel => "Back to the standings",
+    };
+    d.label(note, 320.0, by + end + 6.0, 12.0, bw - 32.0, UNCHOSEN.map(|c| c + 24.0));
 }
