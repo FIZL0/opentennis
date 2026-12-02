@@ -1,26 +1,7 @@
-//! The Clubhouse's back tab, top left, and the pads / disc / version header (F53: along the foot, right; the pills
-//! have the top right).
+//! The Clubhouse's pads / disc / version header (F53: along the foot, right; the pills have the top right; B815: no
+//! back tab top left).
 
 use super::*;
-
-/// B811: the tab's words: this screen is the Main Menu, and Back from it leads to the title screen.
-pub(super) const TAB_WORDS: &str = "Title Screen";
-/// Their size, and the pill's width round them: the back arrow before them and the room either side.
-const TAB_SIZE: f32 = 22.0;
-const TAB_ROOM: f32 = 46.0;
-
-/// The tab, top left (the original's yellow Main Menu); Back for the pointer, as the other screens' title tabs. As
-/// wide as its words need, never narrower than `rect`.
-pub(super) fn tab(d: &mut Draw, rect: [f32; 4]) {
-    d.anchor = Anchor::Centre;
-    let [x, y, w, h] = rect;
-    let w = w.max(d.width(TAB_WORDS, TAB_SIZE) + TAB_ROOM);
-    d.pill_at([x, y, w, h], [INK, WHITE, [128.0, 110.0, 20.0]], 128.0);
-    // the back arrow inside the pill, the words after it
-    d.text("<", x + 12.0, y + 5.0, 24.0, INK);
-    d.label(TAB_WORDS, x + w / 2.0 + 9.0, y + 6.0, TAB_SIZE, w - 38.0, INK);
-    d.hit([x, y, w, h], pointer::press(|k| k.back = true));
-}
 
 /// The header, bottom right: pads and disc, the build's version under it (as the list menu's). F56: pinned to the
 /// view's foot (over the legend strip) and right edge, on a tall or short view as on 4:3.

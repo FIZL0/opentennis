@@ -30,6 +30,10 @@ impl Menu {
         }
         if k.ok {
             use home::Row;
+            // B815: back from the page it opens comes home on this row
+            if let Some(&r) = main.get(self.sel) {
+                self.club_chose(r);
+            }
             match main.get(self.sel).copied().unwrap_or(Row::Local) {
                 // M141: new mods waiting and the Reload popup put off: asks first
                 Row::Local | Row::Online if mods_screen::play_ask(self, dev) => out.push(Sound(2)),

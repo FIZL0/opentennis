@@ -123,7 +123,6 @@ fn the_layout_fits_every_view() {
                 let inside = |[x, y, w, h]: [f32; 4]| x >= l - 0.01 && y >= t && x + w <= r + 0.01 && y + h <= b;
                 let mut parts: Vec<[f32; 4]> = lay.pills.iter().map(|p| p.1).collect();
                 parts.push(lay.switch_box());
-                parts.push(lay.tab);
                 parts.extend(lay.keys.into_iter().flatten());
                 parts.extend(lay.tiles.iter().copied());
                 let n = rows.len();
@@ -202,30 +201,4 @@ fn chosen_tile_breathes() {
             && s.iter().any(|&v| v < 0.98)
             && s.iter().all(|&v| (0.97..=1.03).contains(&v))
     );
-}
-
-/// B811: the Main Menu's back tab reads Title Screen (where Back leads), and its pill grows to fit the words rather
-/// than squeeze them, however wide the font's letters are.
-#[test]
-fn back_tab_reads_title_screen_and_fits() {
-    use super::super::{Draw, Tex, Text};
-    let mut text = Text { msg: Vec::new(), glyphs: Default::default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
-    for (i, c) in "<TitleScrn ".chars().enumerate() {
-        // wide letters: the words need more than the layout's 150 units
-        text.glyphs.insert(c, (i as f32 * 40.0, 0.0, 24.0));
-    }
-    let mut d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
-    let rect = [20.0, 30.0, 150.0, 34.0];
-    super::bar::tab(&mut d, rect);
-    assert_eq!(super::bar::TAB_WORDS, "Title Screen");
-    let pill = d.out.iter().filter(|q| q.tex == Tex::Solid).map(|q| q.dst[0] + q.dst[2]).fold(0.0, f32::max);
-    let letters: Vec<_> = d.out.iter().filter(|q| q.tex == Tex::Font).collect();
-    // the arrow and the words' twelve cells (the space has one here), at the full size (none squeezed), inside the pill
-    assert_eq!(letters.len(), 13);
-    let first = letters[1].dst[3];
-    assert!(letters[1..].iter().all(|q| (q.dst[3] - first).abs() < 1e-3));
-    let right = letters.iter().map(|q| q.dst[0] + q.dst[2]).fold(0.0, f32::max);
-    assert!(pill > 150.0 + rect[0] && right < pill, "{pill} {right}");
-    assert_eq!(d.hits.len(), 1);
-    assert!((d.hits[0].rect[2] - (pill - rect[0])).abs() < 1e-3);
 }
