@@ -32,6 +32,9 @@ mod warm;
 pub(super) use open::OPEN_TO_ONLINE;
 // F57: the list menu's Online page
 mod hosts;
+// B831: the lobby's prompts keep its focus
+#[cfg(test)]
+mod popup_focus;
 pub(super) use open::as_doubles;
 use crate::mods_online::{self as mo, Ask, Wire};
 use crate::net::{Cmd, Event, Listing, Live, Msg, Net, Online, Pick, Relay, Room, SHORT, SYMBOLS, Seat, is_short};
@@ -76,7 +79,8 @@ pub struct View {
     /// and the ones already kept or turned down, not asked about again.
     pub keep: Vec<(PathBuf, String)>,
     pub kept: HashSet<PathBuf>,
-    /// B484: the prompt's cursor when it's asked over the select or the confirm (the lobby's is `sel`).
+    /// The cursor of a prompt over the lobby (B831: Team up, Kick, Leave, Download, Keep) or (B484) over the select or
+    /// the confirm; the screen's own cursor (`sel`) stays where it was under it.
     pub ask_row: usize,
     /// M171: the host's rules (`Room::rules`) while the note on how they differ from this disc's shows (`rules_note`).
     pub rules_note: Option<String>,
@@ -291,6 +295,11 @@ impl Menu {
     /// A prompt is up over the lobby: a mod to download, or the downloads to keep.
     pub(super) fn lobby_asking(&self) -> bool {
         self.net.ask.is_some() || !self.net.keep.is_empty() || self.net.kick.is_some() || self.net.leave.is_some()
+    }
+
+    /// B831: a prompt over the lobby whose rows `ask_row` moves on (the lobby's prompts and the Team up menu).
+    pub(in super::super) fn lobby_popup(&self) -> bool {
+        self.screen == Screen::Lobby && (self.lobby_asking() || self.net.team.ask)
     }
 
     pub(super) fn online(&self) -> bool {
@@ -1240,22 +1249,16 @@ impl Menu {
             Screen::Code if !self.net.url => self.online_name_step(k, out),
             Screen::Code => self.code_step(k, out),
             Screen::Lobby if let Some(h) = self.net.ask.filter(|_| !k.back) => {
-                // the prompt may have come up on another screen (the select's cursor, say 15): its first row
-                if self.sel >= ASK_ROWS.len() {
-                    self.sel = 0;
-                }
-                step_rows(k, ASK_ROWS.len(), &mut self.sel, out);
+                // B831: the prompt's own cursor; the lobby's stays put under it
+                step_rows(k, ASK_ROWS.len(), &mut self.net.ask_row, out);
                 if k.ok {
-                    self.answer_ask(h, self.sel, out);
+                    self.answer_ask(h, self.net.ask_row.min(ASK_ROWS.len() - 1), out);
                 }
             }
             Screen::Lobby if !self.net.keep.is_empty() => {
-                if self.sel >= KEEP_ROWS.len() {
-                    self.sel = 0;
-                }
-                step_rows(k, KEEP_ROWS.len(), &mut self.sel, out);
+                step_rows(k, KEEP_ROWS.len(), &mut self.net.ask_row, out);
                 if k.ok || k.back {
-                    self.answer_keep(if k.back { NOT_NOW } else { self.sel }, out);
+                    self.answer_keep(if k.back { NOT_NOW } else { self.net.ask_row.min(KEEP_ROWS.len() - 1) }, out);
                 }
             }
             // B523: the host's kick prompt; a card carried to another
@@ -1965,11 +1968,8 @@ impl Menu {
                 _ if room.stand_in => drop(self.net.looks.insert(h, None)),
                 _ if self.net.ask.is_none() => {
                     self.net.ask = Some(h);
+                    // B484, B831: the screen's own cursor (the lobby's, the select's, the confirm's) stays put
                     self.net.ask_row = 0;
-                    // B484: on the select or the confirm their own cursors stay put
-                    if self.screen == Screen::Lobby {
-                        self.sel = 0;
-                    }
                 }
                 _ => {}
             }
@@ -2008,7 +2008,6 @@ impl Menu {
             self.net.status = s;
         }
         self.net.kept.extend(dirs);
-        self.sel = 0;
         self.settings.keep_downloads = remember;
         out.extend([Effect::Sound(2), Effect::SaveSettings]);
     }
@@ -2272,7 +2271,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             let room = m.net.room.as_ref();
             let status = status_line(m);
             if !m.net.keep.is_empty() {
-                keep_popup(d, &m.net.keep, m.sel);
+                keep_popup(d, &m.net.keep, m.net.ask_row);
                 return;
             }
             // F34: the host's Team up menu (the mode pill on from Tournament or a team-up lobby)
@@ -2282,7 +2281,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             if let Some((name, court)) = m.net.ask.and_then(|h| asked(room?, h)) {
                 // a mod this machine doesn't have: its looks, or its donor as a stand-in, asked over the lobby; the gold
                 // pill is the cursor, and it has to be answered
-                ask_popup(d, name, court, room.map_or(0, |r| r.wait), m.sel, None);
+                ask_popup(d, name, court, room.map_or(0, |r| r.wait), m.net.ask_row, None);
                 return;
             }
             // F43: the host's team Daily challenge page over the lobby
@@ -2292,12 +2291,12 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             }
             if let Some((title, help)) = m.kick_words() {
                 // B523: the host's kick, confirmed (a press off the box: Cancel)
-                rows_popup(d, &title, &arrange::KICK_ROWS, &help, m.sel, Some(Act::Press(Press { back: true, ..Default::default() })));
+                rows_popup(d, &title, &arrange::KICK_ROWS, &help, m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
                 return;
             }
             if m.net.leave.is_some() {
                 let help = if m.net.hosting { "The lobby closes for everyone in it." } else { "Your seats open for others." };
-                rows_popup(d, "Leave the lobby?", &arrange::LEAVE_ROWS, help, m.sel, Some(Act::Press(Press { back: true, ..Default::default() })));
+                rows_popup(d, "Leave the lobby?", &arrange::LEAVE_ROWS, help, m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
                 return;
             }
             if room.is_some() {
@@ -3139,7 +3138,7 @@ fn launch(menu: &Menu, room: Room, me: String, gamepads: &Query<(Entity, &Gamepa
                 if always {
                     m.net.kept.extend(fetched.into_iter().map(|(d, _)| d));
                 } else if !fetched.is_empty() {
-                    (m.net.keep, m.sel) = (fetched, 0);
+                    (m.net.keep, m.net.ask_row) = (fetched, 0);
                 }
                 offer_saved(&m, &net);
                 app.insert_resource(net).insert_resource(super::Kept(m));
@@ -3462,7 +3461,7 @@ mod tests {
         r.names.insert("g".into(), "Guest".into());
         m.heard(Event::Room(r));
         let fx = m.step(dev, back);
-        assert_eq!((fx.iter().any(|e| matches!(e, Effect::Online(_))), m.net.leave.is_some(), m.sel), (false, true, 1), "asked, on Cancel");
+        assert_eq!((fx.iter().any(|e| matches!(e, Effect::Online(_))), m.net.leave.is_some(), m.net.ask_row), (false, true, 1), "asked, on Cancel");
         m.step(dev, back);
         assert_eq!((m.screen, m.net.leave), (Screen::Lobby, None));
         m.step(dev, back);
@@ -3782,7 +3781,7 @@ mod tests {
         to(&mut m, Item::Seat(1));
         assert_eq!((m.lobby_ok(), net(&m.step(dev, ok)), m.net.grab), (Some("Move"), None, Some(1)));
         assert_eq!((net(&m.step(dev, Press { back: true, ..default() })), m.net.grab, m.items()[m.sel]), (None, None, Item::Seat(1)));
-        assert_eq!((net(&m.step(dev, Press { card: true, ..default() })), m.net.kick, m.sel), (None, Some((1, 1)), 1), "asked, on Cancel");
+        assert_eq!((net(&m.step(dev, Press { card: true, ..default() })), m.net.kick, m.net.ask_row), (None, Some((1, 1)), 1), "asked, on Cancel");
         m.step(dev, Press { up: true, ..default() });
         assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Kick("k51qzi5uqu5d".into())));
         assert_eq!((m.items()[m.sel], m.net.kick), (Item::Seat(1), None));
