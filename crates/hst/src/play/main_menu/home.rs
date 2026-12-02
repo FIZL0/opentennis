@@ -181,7 +181,7 @@ pub(super) fn scrolled(d: &mut Draw, hs: &[f32], sel: usize, top: f32, room: f32
     let band = [bar - 2000.0, top, 2000.0, room];
     let pointing = !super::pointer::MOUSE_IDLE.load(std::sync::atomic::Ordering::Relaxed) && super::pointer::over(band, d.anchor);
     let mut last = SHIFTS.lock().unwrap_or_else(|e| e.into_inner());
-    let from = pointing.then(|| last.iter().find(|l| l.0 == key).map_or(0.0, |l| l.1));
+    let from = if pointing { last.iter().find(|l| l.0 == key).map(|l| l.1) } else { None };
     let shift = list_shift(hs, sel, room, from);
     last.retain(|l| l.0 != key);
     last.push((key, shift));
