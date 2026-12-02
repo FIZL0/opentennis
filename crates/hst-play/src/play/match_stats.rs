@@ -77,6 +77,8 @@ enum Tex {
     Chara(usize),
     /// B764: the pause menu's pointing hand ([`next::Pointer`]).
     Hand,
+    /// B822: the in-match sweet-spot balloon (`BalloonArt`'s), before the Sweet Spot Hits row's name.
+    Sweet,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,6 +94,19 @@ const WHITE: [f32; 3] = [128.0; 3];
 /// B764: the header is this much taller than the original's 40 (the pause board's plates: ring, name, pill under the
 /// face), the rows and the bar this much lower.
 const HEAD: i32 = 16;
+/// B822: the Sweet Spot Hits row (of the nine), and its balloon's box: where the disc sheet's note icon stood before
+/// the name (its row's x 0..22, y 2..24), the balloon art's whole 64×64.
+const SWEET_ROW: i32 = 5;
+const SWEET_ICON: [i32; 4] = [0, 2, 22, 22];
+
+/// B822: whether the stats sheet is ours (its note icon erased, `menu_art`), so the balloon goes in its place.
+#[derive(Resource)]
+struct SweetOurs(bool);
+
+/// B822: the balloon's picture, while the stats sheet is ours and the match's balloons are loaded.
+fn sweet_image(balloons: Option<&super::BalloonArt>, ours: Option<&SweetOurs>) -> Option<Handle<Image>> {
+    balloons.filter(|_| ours.is_some_and(|o| o.0)).map(|b| b.0[Balloon::Sweet as usize].clone())
+}
 
 /// The struck shot's counts: shot number, contact branch, the forehand side, the sweet balloon, the net distance.
 pub(super) fn hit(g: &mut Game, who: usize, branch: u8, grade: u8, offset: i32) {
@@ -244,6 +259,8 @@ fn layout(v: &View) -> Vec<Quad> {
     for k in 0..9 {
         q(Tex::Text, [0, 104 + 24 * k, 160, 24], [240, 120 + HEAD + 24 * k, 160, 24], WHITE, 128);
     }
+    let [ix, iy, iw, ih] = SWEET_ICON;
+    q(Tex::Sweet, [0, 0, 64, 64], [240 + ix, 120 + HEAD + 24 * SWEET_ROW + iy, iw, ih], WHITE, 128);
     // the values
     let (a, b, d, e): (&[i32], &[i32], &[i32], &[i32]) = if singles {
         (&[0xd2, 0x1e2], &[0x8a, 0x19a], &[0x92, 0x1a2], &[0x92, 0x1a2])
@@ -507,6 +524,9 @@ fn setup(
             if name.ends_with("/result_gameset05.tm2") {
                 banner_art::know_rows(&bytes);
             }
+            if name.ends_with("/result_status01.tm2") {
+                commands.insert_resource(SweetOurs(super::menu_art::rebuilds(&bytes, name)));
+            }
             art.push(super::menu_art::image(&mut images, &bytes, name));
         }
         if xb.contains("PRIZE") {
@@ -767,8 +787,9 @@ fn draw(
         ResMut<next::Hits>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
     ),
-    disc_banner: Option<Res<banner_art::DiscBanner>>,
+    (disc_banner, balloons, sweet_ours): (Option<Res<banner_art::DiscBanner>>, Option<Res<super::BalloonArt>>, Option<Res<SweetOurs>>),
 ) {
+    let sweet = sweet_image(balloons.as_deref(), sweet_ours.as_deref());
     for mut c in &mut fade {
         c.set_if_neq(BackgroundColor(Color::BLACK.with_alpha(screen.leaving.map_or(0.0, |t| (t as f32 / 60.0).min(1.0)))));
     }
@@ -830,6 +851,13 @@ fn draw(
             Tex::Slot => panel_art.0[1].clone(),
             Tex::Name(p) => words.name[p].as_ref().map_or_else(Handle::default, |w| w.0.clone()),
             Tex::Chara(p) => words.chara[p].as_ref().map_or_else(Handle::default, |w| w.0.clone()),
+            Tex::Sweet => match &sweet {
+                Some(h) => h.clone(),
+                None => {
+                    vis.set_if_neq(Visibility::Hidden);
+                    continue;
+                }
+            },
             Tex::Hand => match &pointer {
                 Some(h) => h.0.clone(),
                 None => {
@@ -840,7 +868,7 @@ fn draw(
         };
         let [u, v, w, h] = quad.src;
         // B160: a face is its whole image (INPANE's 64×64, or a baked one's larger square); our words and the hand too
-        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Hand)).then(|| Rect::new(u, v, u + w, v + h));
+        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Hand | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = quad.rgb.map(|c| c / 128.0);
         img.color = Color::srgba(r, g, b, quad.alpha / 128.0);
         let [x, y, w, h] = quad.dst;
@@ -918,6 +946,21 @@ mod tests {
         rows[0] = [161.0 * 0.62137, 24.0, 3.0, 1.0, 2.0, 37.5, 0.0, 60.0, 64.0];
         rows[1] = [149.0 * 0.62137, 18.0, 7.0, 1.0, 0.0, 12.25, 10.0, 55.0, 36.0];
         Table { rows, longest_rally: 7, frames: 60 * 754, winner: 0, score: Default::default() }
+    }
+
+    /// B822: the sweet-spot balloon, once, over the Sweet Spot Hits row name's erased note icon (its row's x 0..22,
+    /// y 2..24), after the name so it draws over it, whole.
+    #[test]
+    fn sweet_balloon() {
+        let t = table();
+        let v = View { table: &t, players: 2, slots: [0, 4, 4, 4], pill: [[128; 3]; 4], ranks: [None; 4], rank_rgb: [[128; 3]; 4], pulse: 0, sets_to_win: 1, words: [None; 4] };
+        let quads = layout(&v);
+        let sweet: Vec<_> = quads.iter().enumerate().filter(|(_, q)| q.tex == Tex::Sweet).collect();
+        assert_eq!(sweet.len(), 1);
+        let (i, q) = sweet[0];
+        assert_eq!((q.src, q.dst), ([0.0, 0.0, 64.0, 64.0], [240.0, (242 + HEAD) as f32, 22.0, 22.0]));
+        let name = quads.iter().position(|q| q.tex == Tex::Text && q.src == [0.0, 224.0, 160.0, 24.0]).unwrap();
+        assert!(name < i && quads[name].dst[1] + 2.0 == q.dst[1]);
     }
 
     /// Singles: the values' digits where the original draws them (B764: the board's outlined digits, 20 px round
