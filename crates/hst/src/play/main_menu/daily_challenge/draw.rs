@@ -73,7 +73,7 @@ impl Menu {
     }
 }
 
-/// The page: the title, the cards, the panel beside them (or under them, or left out on a short narrow view).
+/// The page: the title, the cards, the panel beside them (or under them on a tall view).
 pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     super::super::arena::over_wall(d, m.grid.view, 0.0, &super::super::arena::ORBIT, |d| {
         d.wall(super::super::WALL);
@@ -84,28 +84,24 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let [x, y, w, h] = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     let [l, t, r, b] = m.grid.view;
     let col_h = 96.0 + CARD * TIERS as f32 + 2.0 * 38.0 + 36.0;
-    if w >= WIDE && b - t <= r - l {
-        let lw = (w * 0.46).min(330.0);
-        let lx = x + 50.0;
-        column(d, m, [lx, y, lw, h], hand_x);
-        let px = lx + lw + 30.0;
-        let pw = (x + w - px).min(360.0);
-        if pw >= 200.0 {
-            panel(d, m, [px, y, pw, h - 10.0]);
-        }
-        return;
-    }
     let lw = w.min(420.0) - 40.0;
-    let lx = x + (w - lw) / 2.0 + 20.0;
     // a tall view: the cards over the panel in the window's whole height
     let room = [t + home::TOP, b - (432.0 - home::FOOT)];
-    if room[1] - room[0] >= col_h + 16.0 + PANEL_H {
+    let tall = room[1] - room[0] >= col_h + 16.0 + PANEL_H;
+    if tall && !(w >= WIDE && b - t <= r - l) {
+        let lx = x + (w - lw) / 2.0 + 20.0;
         let y0 = room[0] + (room[1] - room[0] - col_h - 16.0 - PANEL_H) / 2.0;
         column(d, m, [lx, y0, lw, col_h], hand_x);
         panel(d, m, [lx, y0 + col_h + 16.0, lw, PANEL_H]);
-    } else {
-        column(d, m, [lx, y, lw, h], hand_x);
+        return;
     }
+    // side by side (a narrow short view: closer together, the panel narrower)
+    let lw = (w * 0.46).min(330.0);
+    let lx = x + (w * 0.06).min(50.0);
+    column(d, m, [lx, y, lw, h], hand_x);
+    let px = lx + lw + (w * 0.04).min(30.0);
+    let pw = (x + w - px).min(360.0);
+    panel(d, m, [px, y, pw, h - 10.0]);
 }
 
 /// The cards' column: heading and day, what the run is, Singles / Doubles, the tiers, Play, Leaderboard, the run so far.
@@ -272,7 +268,7 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
     let dl = &m.net.daily;
     let kind = dl.kind();
     let b = dl.board_of(kind).lock().unwrap();
-    let title = if kind == Kind::Singles { "Singles leaderboard" } else { "Doubles leaderboard" };
+    let title = if kind == Kind::Doubles { "Doubles leaderboard" } else { "Singles leaderboard" };
     d.label("TODAY", x + w / 2.0, y, 11.0, w, MUTED);
     d.label(title, x + w / 2.0, y + 14.0, 18.0, w, INK);
     let pitch = 20.0;

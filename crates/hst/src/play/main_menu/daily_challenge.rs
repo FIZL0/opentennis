@@ -212,7 +212,7 @@ pub(super) struct Board {
     pub list: Option<Vec<Entry>>,
     pub why: Option<String>,
     pub busy: bool,
-    /// The day whose run went on the board (its save to be marked), and (the Doubles board) whose team run did.
+    /// The day whose run went on the board (its save to be marked), and (the Singles board) whose team run did.
     pub posted: Option<String>,
     pub posted_team: Option<String>,
 }
@@ -238,7 +238,7 @@ pub struct Daily {
     /// card.
     pub you: Option<(Who, usize)>,
     pub swap: bool,
-    /// The Singles board, and (F58) the Doubles board (the Doubles daily's and Team up's team runs).
+    /// The Singles board, and (F58) the Doubles board (the Doubles daily's runs; a Team up run goes on the Singles one).
     pub board: Arc<Mutex<Board>>,
     pub board_pair: Arc<Mutex<Board>>,
     /// F43: the team run's page is up over a Team up lobby (the host's): its matches' results go to the team run.
@@ -263,7 +263,7 @@ impl Daily {
         }
         let (posted, posted_pair, posted_team) = {
             let (b, p) = (self.board.lock().unwrap(), self.board_pair.lock().unwrap());
-            (b.posted.clone(), p.posted.clone(), p.posted_team.clone())
+            (b.posted.clone(), p.posted.clone(), b.posted_team.clone())
         };
         let mut left = Vec::new();
         if s.day != today {
@@ -344,9 +344,9 @@ impl Daily {
         self.run_of(self.kind())
     }
 
-    /// F58: the board a kind of run goes on.
+    /// F58: the board a kind of run goes on (a Team up run on the Singles one, as before).
     pub(super) fn board_of(&self, kind: Kind) -> &Arc<Mutex<Board>> {
-        if kind == Kind::Singles { &self.board } else { &self.board_pair }
+        if kind == Kind::Doubles { &self.board_pair } else { &self.board }
     }
 
     /// F58: the tier the shown run plays next (`None`: the run is over).
@@ -381,7 +381,7 @@ fn team_id(id: &str) -> String {
 
 /// F58: the board id of player `id`'s Doubles daily runs.
 fn pair_id(id: &str) -> String {
-    format!("{id}p")
+    format!("{id}{}", board::PAIR)
 }
 
 /// A team's name on the board: both players' names, cut short to fit.
@@ -473,7 +473,7 @@ impl Menu {
         let d = &self.net.daily;
         let kind = d.kind();
         let post = d.shown().filter(|r| r.over && !r.posted).map(|r| d.entry_of(r, kind, &name));
-        fetch(d.board_of(kind), &d.saved.day, kind != Kind::Singles, post);
+        fetch(d.board_of(kind), &d.saved.day, kind == Kind::Doubles, post);
     }
 
     /// A press on the Daily challenge page: ↑↓ a row (a tier's card, Play, Leaderboard), ✕ on the next tier's card or
@@ -858,7 +858,7 @@ mod tests {
         assert_eq!((e.name.as_str(), e.character, e.partner, e.tiers, e.rating), ("Ann & Bo", 3, Some(5), 1, Some(80)), "the team kept from its first tier");
         assert_eq!(e.id, team_id(&m.net.daily.saved.id));
         assert_ne!(e.id, m.net.daily.saved.id, "beside the player's own entry");
-        m.net.daily.board_pair.lock().unwrap().posted_team = Some("20261201".into());
+        m.net.daily.board.lock().unwrap().posted_team = Some("20261201".into());
         let left = m.net.daily.today("20261202");
         assert!(left.is_empty(), "a posted team run isn't posted again");
         m.net.daily.saved.team = Some(Run { over: true, team: Some("A & B".into()), partner: Some(1), ..Run::default() });

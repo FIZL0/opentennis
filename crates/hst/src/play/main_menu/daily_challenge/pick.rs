@@ -137,7 +137,7 @@ impl Menu {
         run.costume = picks[0].1;
         if human == 2 {
             let (ch, id) = disc(&chars[1]);
-            (run.partner, run.partner_mod, run.team) = (Some(ch), id, Some(run.team.clone().unwrap_or(team)));
+            (run.partner, run.partner_mod, run.team) = (Some(ch), id, Some(team));
         }
         run.names = modded.then(|| names.join(" & "));
         run.playing = true;

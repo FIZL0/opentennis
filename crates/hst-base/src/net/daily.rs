@@ -141,7 +141,7 @@ pub async fn board(day: &str, doubles: bool) -> Result<Vec<Entry>, String> {
     Ok(ranked(all.into_iter().filter_map(|r| r.ok().flatten()).flat_map(|(v, _)| v).collect()))
 }
 
-/// Puts `e` on day `day`'s board (in its player's slot; a doubles run's, [`on_doubles`], on the Doubles board), then
+/// Puts `e` on day `day`'s board (in its player's slot; a Doubles daily run's, [`on_doubles`], on the Doubles board), then
 /// reads that whole board back.
 // ponytail: two players writing one slot at the same moment: the later write wins and the other's entry is lost
 pub async fn post(day: &str, e: Entry) -> Result<Vec<Entry>, String> {
@@ -151,9 +151,13 @@ pub async fn post(day: &str, e: Entry) -> Result<Vec<Entry>, String> {
     board(day, doubles).await
 }
 
-/// F58: whether an entry goes on the Doubles board: a run with a partner.
+/// F58: the end of a Doubles daily run's entry id (beside the player's Singles one); a Team up run keeps posting to
+/// the Singles board, as before.
+pub const PAIR: char = 'p';
+
+/// F58: whether an entry goes on the Doubles board: a Doubles daily run.
 pub fn on_doubles(e: &Entry) -> bool {
-    e.partner.is_some()
+    e.partner.is_some() && e.id.ends_with(PAIR)
 }
 
 /// Runs `f` off the app's thread (the tokio runtime natively, the page's event loop in the browser).
@@ -235,6 +239,7 @@ mod tests {
         assert_eq!(back[1].partner, None);
         assert!(!slot_text(&[e("A", 1, [3, 0])]).contains("\"p\""));
         assert!(!slot_text(&[e("A", 1, [3, 0])]).contains("\"w\""), "F58: no names unless a mod character played");
-        assert!(on_doubles(&t) && !on_doubles(&e("A", 1, [3, 0])));
+        let pair = Entry { id: "abcp".into(), ..t.clone() };
+        assert!(on_doubles(&pair) && !on_doubles(&t) && !on_doubles(&e("A", 1, [3, 0])), "F58: a team run stays on the Singles board");
     }
 }
