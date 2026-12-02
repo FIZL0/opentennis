@@ -45,7 +45,8 @@ fn taps_from_main_menu_to_match() {
     // F25: the mode pill over the roster only says the format (Play's mode list picked it): no tap swaps it
     let [sx, sy, sw, _] = m.grid.strip;
     let (h, _) = hits(&m);
-    assert!(hit_at(&h, Vec2::new((sx + sw - 60.0) / 640.0, (sy - 19.0) / 448.0), 4.0 / 3.0, 1.0, SLOP_TOUCH).is_none());
+    // (B828b: 2P's open "✕ Add CPU" card under it takes the tap)
+    assert!(hit_at(&h, Vec2::new((sx + sw - 60.0) / 640.0, (sy - 19.0) / 448.0), 4.0 / 3.0, 1.0, SLOP_TOUCH).is_none_or(|a| a == Act::Grid(1)));
     assert!(!m.doubles);
     // a face (B296: roster cell 1 + its place in the disc grid, after the Random card) in 1P's column (B368): 1P
     // moves there and is ready; B828a: 2P stays an open slot, no computer pick asked
@@ -120,7 +121,8 @@ fn hover_then_click_and_arrows() {
 }
 
 /// Hit rects follow their quads: on 16:9 the select (B296) reaches past the middle 4:3 to the window's sides,
-/// 1P's column's Random card left of it (B368); an unjoined seat's column is an empty card with no tiles.
+/// 1P's column's Random card left of it (B368); an unjoined seat's column is an empty card with no tiles (B828b: the
+/// open card's own tap, adding a computer).
 #[test]
 fn wide_window_hits() {
     let m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], grid: super::super::Grid::fit(16.0 / 9.0), ..default() };
@@ -129,7 +131,7 @@ fn wide_window_hits() {
     let cell = |p, k| m.tile_rect(p, k).unwrap();
     for (p, k) in [(0, 0), (0, 10), (1, 0), (1, 10)] {
         let [x, y, w, hh] = cell(p, k);
-        assert_eq!(at(x + w / 2.0, y + hh / 2.0), (p == 0).then_some(Act::Cell(p, k)));
+        assert_eq!(at(x + w / 2.0, y + hh / 2.0), Some(if p == 0 { Act::Cell(p, k) } else { Act::Grid(1) }));
     }
     assert!(cell(0, 0)[0] + cell(0, 0)[2] < 0.0, "left of the 4:3 screen");
     assert!(cell(1, 0)[0] > 320.0, "2P's column right of the middle");
@@ -466,4 +468,28 @@ fn the_mouse_drags_a_player_card() {
         assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(pad), None, None], [false, false, true, false]), "{a}");
         assert_eq!(m.driven(pad), Some(1), "{a}");
     }
+}
+
+/// B828b: doubles, 1P (the keyboard) ready alone: hovering an open "✕ Add CPU" card does nothing; a click or tap on
+/// one adds a computer player there and opens its pick for 1P, as ✕ up on it does.
+#[test]
+fn click_on_an_open_card_adds_a_computer() {
+    let mut m = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), None, None, None], ..Menu::default() };
+    m.step(Dev::Keys, Press { right: true, ..Press::default() });
+    m.step(Dev::Keys, OK);
+    assert!(m.players[0].ready && m.add_com_slot(2));
+    let card = hits(&m).0.into_iter().find(|h| h.act == Act::Grid(2)).expect("3P's open card takes taps").rect;
+    let (x, y) = (card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
+    let a = act_at(&m, x, y).expect("an act on the open card");
+    assert_eq!(a, Act::Grid(2));
+    assert!(m.point(Dev::Keys, a, false).is_empty() && m.add_com_slot(2), "hovering does nothing");
+    let fx = tap(&mut m, x, y);
+    assert!(fx.contains(&Effect::Sound(2)), "{fx:?}");
+    assert!(m.bots[2] && !m.players[2].ready && !m.add_com_slot(2));
+    assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(2)), "its pick open for 1P");
+    // its face picked by tap, 1P back on its own card
+    let [x, y, w, h] = m.tile_rect(2, 6).unwrap();
+    tap(&mut m, x + w / 2.0, y + h / 2.0);
+    assert!(m.players[2].ready);
+    assert_eq!(m.driven(Dev::Keys), Some(0));
 }
