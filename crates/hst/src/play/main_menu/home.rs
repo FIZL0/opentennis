@@ -1,5 +1,5 @@
 //! B297 (user 2026-10-14, the approved mockups `Main` and `Ultrawide`; ours, menus aren't 1:1): the main menu as a
-//! list on the left (a Rematch card once a local match has been played this session, Local, Online, Mods, Settings,
+//! list on the left (a Continue card while there's a saved match or one played this session (B821), Local, Online, Mods, Settings,
 //! a smaller Quit at the foot), a preview panel for the highlighted row (a picture, its words and three facts) and a
 //! header line with the pads and the disc. No description bar: the legend strip is the footer. A window wide enough
 //! (21:9) keeps the list and panel at their 16:9 size and adds a New in the store column (`mods_screen::news`).
@@ -7,7 +7,7 @@
 //! uniformly at any aspect ratio.
 
 use super::{
-    CARD_FILL, CHAR_NAMES, COURTS, Dev, Draw, Effect, Press, GOLD, INK, Menu, SETS, Screen, Tex, Text, WHITE, Who, face_frame, legend, mods_screen, options, pointer,
+    CARD_FILL, COURTS, Dev, Draw, Effect, Press, GOLD, INK, Menu, Screen, Tex, Text, WHITE, Who, legend, mods_screen, options, pointer,
 };
 
 /// M196: the host chose Rematch on an online match's result screen and waits in the lobby for every seat to be ready.
@@ -17,7 +17,6 @@ static HOST_REMATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 pub(super) enum Row {
     /// M195: the newest saved match (`continue_screen`), at the head of the list while there's one.
     Continue,
-    Rematch,
     Local,
     /// F7: Gauntlet mode (`gauntlet.rs`).
     Gauntlet,
@@ -57,9 +56,6 @@ impl Menu {
         if self.continue_len() > 0 {
             v.push(Row::Continue);
         }
-        if self.rematch {
-            v.push(Row::Rematch);
-        }
         v.extend([Row::Local, Row::Challenge, Row::Gauntlet, Row::Online, Row::Mods, Row::Settings, Row::Extras]);
         if mods_screen::updating(self).0 > 0 {
             v.push(Row::ModUpdates);
@@ -78,7 +74,7 @@ impl Menu {
         self.main_rows().iter().position(|x| *x == r).unwrap_or(0)
     }
 
-    /// Back from a match: the main screen on Local, not the Rematch card above it (B440, user 2026-10-15).
+    /// Back from a match: the main screen on Local, not the Continue card above it (B440, user 2026-10-15).
     pub(super) fn after_match(&mut self) {
         self.saved_stale();
         (self.screen, self.sel) = (Screen::Main, self.main_at(Row::Local));
@@ -129,22 +125,6 @@ impl Menu {
             HOST_REMATCH.store(self.host_rematch(out), Relaxed);
         }
     }
-
-    /// The Rematch card's words: "Singles - Carol vs Kent", "Random Court - 1 set".
-    pub(super) fn rematch_lines(&self, text: &Text) -> (String, String) {
-        let name = |p: usize| match self.pick(p).0 {
-            Who::Disc(c) => CHAR_NAMES[c].to_string(),
-            Who::Mod(i) => self.mods.get(i).map_or("?".into(), |m| m.name.clone()),
-        };
-        let teams = if self.doubles {
-            format!("Doubles - {} & {} vs {} & {}", name(0), name(1), name(2), name(3))
-        } else {
-            format!("Singles - {} vs {}", name(0), name(1))
-        };
-        let court = self.court_short(text, self.court);
-        let sets = SETS[self.sets];
-        (teams, format!("{court} - {sets} set{}", if sets == 1 { "" } else { "s" }))
-    }
 }
 
 /// The panels' sizes (640 units): the list, the gaps, the preview panel's widest, the store column; the content's
@@ -161,10 +141,8 @@ const RIGHT: f32 = 16.0;
 /// The list's pills.
 pub(super) const PILL_H: f32 = 38.0;
 pub(super) const PITCH: f32 = 46.0;
-const CARD_H: f32 = 62.0;
-/// M195: the Continue card, and the Rematch card's slim form under it.
+/// M195: the Continue card.
 const CONTINUE_H: f32 = 70.0;
-const SLIM_H: f32 = 36.0;
 /// B317's new-version card.
 const UPDATE_H: f32 = 48.0;
 /// The preview's picture height and the facts' tiles.
@@ -273,7 +251,6 @@ pub(super) const MUTED: [f32; 3] = [45.0, 40.0, 52.0];
 fn backdrop(r: Row) -> [f32; 3] {
     match r {
         Row::Continue => [70.0, 92.0, 120.0],
-        Row::Rematch => [118.0, 104.0, 70.0],
         Row::Local => [100.0, 116.0, 96.0],
         Row::Gauntlet => [122.0, 92.0, 84.0],
         Row::Challenge => [84.0, 100.0, 122.0],
@@ -334,7 +311,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
     // B695: a short view (Menu Size past what fills it) closes the pills' gaps up to `MIN_PITCH` (no further than the
     // whole screen does) and then scrolls them over Quit, at its foot, rather than shrink their words
     let whole = pitch(&rows, FOOT - 32.0 - TOP);
-    // M195: Continue, Rematch and both update cards up at once: the pills keep a readable height and the list scrolls
+    // M195: Continue and both update cards up at once: the pills keep a readable height and the list scrolls
     let whole = if whole.0 < LEAST_PITCH { (LEAST_PITCH, LEAST_PITCH - 4.0) } else { whole };
     let (pitch, ph) = pitch(&rows, foot - 32.0 - top);
     let (pitch, ph) = if pitch < MIN_PITCH.min(whole.0) { (MIN_PITCH.min(whole.0), whole.1.min(MIN_PITCH - 4.0)) } else { (pitch, ph) };
@@ -342,7 +319,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
         .iter()
         .filter(|r| **r != Row::Quit)
         .map(|r| match r {
-            Row::Continue | Row::Rematch => card_h(&rows, *r),
+            Row::Continue => card_h(&rows, *r),
             Row::Update | Row::ModUpdates => UPDATE_H + 4.0,
             _ => pitch,
         })
@@ -366,24 +343,6 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
                     d.text(">", x + LIST_W - 28.0, y + 9.0, 22.0, WHITE);
                 }
                 super::frame::dotted(d, &super::clubhouse::continue_tagline(m.continue_len()), x + 14.0, y + 37.0, 13.0, LIST_W - 26.0, if on { WHITE } else { INK }, false);
-                rect
-            }
-            Row::Rematch if rows.contains(&Row::Continue) => {
-                // M195: slim under the Continue card
-                let rect = [x, y, LIST_W, SLIM_H];
-                d.box3(rect, 10.0, [Some(INK), Some(if on { ON } else { WHITE }), Some(PAPER)], 128.0);
-                let (a, _) = m.rematch_lines(text);
-                d.text("REMATCH", x + 14.0, y + 4.0, 11.0, [90.0, 60.0, 0.0]);
-                fit_text(d, &a, x + 14.0, y + 17.0, 14.0, LIST_W - 26.0, INK);
-                rect
-            }
-            Row::Rematch => {
-                let rect = [x, y, LIST_W, CARD_H];
-                d.box3(rect, 12.0, [Some(INK), Some(if on { ON } else { WHITE }), Some(PAPER)], 128.0);
-                let (a, b) = m.rematch_lines(text);
-                d.text("REMATCH", x + 14.0, y + 6.0, 13.0, [90.0, 60.0, 0.0]);
-                fit_text(d, &a, x + 14.0, y + 21.0, 18.0, LIST_W - 26.0, INK);
-                fit_text(d, &b, x + 14.0, y + 41.0, 14.0, LIST_W - 26.0, MUTED);
                 rect
             }
             Row::Update => {
@@ -459,12 +418,10 @@ const STALE_TOP: f32 = 226.0;
 /// with every card up the whole screen closes them up further (`cards_clear_quit`), and a short view no more.
 const MIN_PITCH: f32 = PILL_H + 4.0;
 
-/// M195: the Continue and Rematch cards' room in the list (each with its gap): the Rematch card slim under Continue.
-fn card_h(rows: &[Row], r: Row) -> f32 {
+/// M195: the Continue card's room in the list (with its gap).
+fn card_h(_rows: &[Row], r: Row) -> f32 {
     match r {
         Row::Continue => CONTINUE_H + 10.0,
-        Row::Rematch if rows.contains(&Row::Continue) => SLIM_H + 8.0,
-        Row::Rematch => CARD_H + 12.0,
         _ => 0.0,
     }
 }
@@ -478,19 +435,19 @@ const CONTINUE_FILL: [f32; 3] = [86.0, 104.0, 124.0];
 /// The Mod updates card's fill (the Mods row's backdrop, deeper).
 const MODS_UP: [f32; 3] = [70.0, 104.0, 80.0];
 
-/// The five pills' pitch and height: M97: with the cards (Rematch, Update; M135: Mod updates) they close up so the last
+/// The five pills' pitch and height: M97: with the cards (Continue, Update; M135: Mod updates) they close up so the last
 /// card clears Quit, and (all three up) get shorter too.
 /// `room` is from the list's top to over Quit.
 fn pitch(rows: &[Row], room: f32) -> (f32, f32) {
     let cards: f32 = rows
         .iter()
         .map(|r| match r {
-            Row::Continue | Row::Rematch => card_h(rows, *r),
+            Row::Continue => card_h(rows, *r),
             Row::Update | Row::ModUpdates => UPDATE_H + 8.0,
             _ => 0.0,
         })
         .sum();
-    let pills = rows.iter().filter(|r| !matches!(r, Row::Continue | Row::Rematch | Row::Update | Row::ModUpdates | Row::Quit)).count().max(1);
+    let pills = rows.iter().filter(|r| !matches!(r, Row::Continue | Row::Update | Row::ModUpdates | Row::Quit)).count().max(1);
     let pitch = PITCH.min(((room - cards) / pills as f32).floor());
     (pitch, PILL_H.min(pitch - 4.0))
 }
@@ -573,7 +530,6 @@ fn stale_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
 fn name(r: Row) -> &'static str {
     match r {
         Row::Continue => "Continue",
-        Row::Rematch => "Rematch",
         Row::Local => "Local",
         Row::Gauntlet => "Gauntlet",
         Row::Challenge => "Challenge",
@@ -587,11 +543,6 @@ fn name(r: Row) -> &'static str {
         Row::Quit => "Quit",
         Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => "",
     }
-}
-
-/// The umpire's name, or Random.
-fn umpire(m: &Menu, text: &Text) -> String {
-    m.umpire_name(text, m.umpire as usize)
 }
 
 /// `s` from (x, y) at `size` in `max` px: too long, it slides along to its end and back, clipped (never squeezed).
@@ -638,7 +589,6 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
             "Picks up the tournament where you left it: same names, draw and results.".into()
         }
         Row::Continue => continue_words(m.continue_len()),
-        Row::Rematch => "Play the last match again: same players, characters, costumes, court, umpire and length. A random court or umpire is drawn again.".to_string(),
         Row::Local => format!("{} Or run a tournament: a knockout cup for 2-16 named players, played match by match.", text.msg(188).trim_end()),
         Row::Challenge => "Climb the classes match by match against set opponents and rules, and unlock characters, costumes, courts and umpires. Lost matches get easier.".into(),
         Row::Gauntlet => "Computer players one after another, a rank harder each win: pick where you start on the ladder and see how far you climb. One loss ends the run.".into(),
@@ -667,10 +617,6 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
                 None => vec![],
             },
         },
-        Row::Rematch => {
-            let humans = m.seats[..m.players()].iter().filter(|s| s.is_some()).count();
-            vec![("Players", format!("{humans} + {} COM", m.players() - humans)), ("Games", m.games.to_string()), ("Umpire", umpire(m, text))]
-        }
         Row::Local => {
             // F8 (mockup v4): the third card beside Singles and Doubles
             let cup = if super::tour::resume_line().is_some() { "Cup saved" } else { "2-16 names" }.to_string();
@@ -746,31 +692,13 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
     }
 }
 
-/// The picture: the Rematch's players, a tile per input device (a seat each), the courts, the installed mods'
+/// The picture: a tile per input device (a seat each), the courts, the installed mods'
 /// portraits, or the Settings pages.
 fn picture(d: &mut Draw, m: &Menu, r: Row, pads: usize, [x, y, w, h]: [f32; 4]) {
-    // a player's card `ph` tall from (cx - its half, top)
-    let card = |d: &mut Draw, who: (Who, usize), cx: f32, top: f32, ph: f32| {
-        let pw = ph * 128.0 / 168.0;
-        // ponytail: face icons for both (B295 dropped the costume portrait sheets)
-        face_frame(d, (Tex::Face(who.0), [0.0, 0.0, 64.0, 64.0]), cx, top + ph / 2.0, pw * 0.9, WHITE);
-    };
-    let ph = h - 20.0;
-    let pw = ph * 128.0 / 168.0;
     match r {
         Row::Continue => {
             if let Some(c) = m.newest_save() {
                 save_picture(d, m, c, [x, y, w, h]);
-            }
-        }
-        Row::Rematch => {
-            let n = m.players();
-            let step = (pw + 8.0).min((w - 40.0) / n as f32);
-            let x0 = x + w / 2.0 - step * (n as f32 - 1.0) / 2.0;
-            // as the confirm screen orders them: team 0, then team 1
-            let order: &[usize] = if m.doubles { &[0, 1, 3, 2] } else { &[0, 1] };
-            for (k, &p) in order.iter().enumerate() {
-                card(d, m.pick(p), x0 + step * k as f32, y + 10.0, ph);
             }
         }
         Row::Local => {
@@ -1043,13 +971,10 @@ fn mod_tiles(d: &mut Draw, m: &Menu, [x, y, w, _]: [f32; 4]) {
     }
 }
 
-/// Every face the main screen's pictures can show (the Rematch's players, the Mods row's tiles), in the order they
+/// Every face the main screen's pictures can show (the newest save's players, the Mods row's tiles), in the order they
 /// draw: what `previews.rs` bakes and reads first while this screen is up, so they fill in on their own.
 pub(super) fn faces(m: &Menu) -> Vec<Who> {
     let mut v: Vec<Who> = m.save_faces();
-    if m.rematch {
-        v.extend((0..m.players()).map(|p| m.pick(p).0));
-    }
     v.extend(shown_mods(m).into_iter().map(Who::Mod));
     // F22: the Clubhouse's mascots and player card
     v.extend(super::clubhouse::faces(m));
@@ -1115,13 +1040,14 @@ mod tests {
         }
     }
 
-    /// B440: a match comes back to the main screen with Local highlighted, the Rematch card one row up.
+    /// B440: a match comes back to the main screen with Local highlighted; B821: no Rematch row, the Continue card
+    /// above it (the last match is Continue's first card).
     #[test]
     fn a_match_comes_back_on_local() {
         let mut m = Menu { screen: Screen::Playing, sel: 3, rematch: true, ..Default::default() };
         m.after_match();
         assert_eq!((m.screen, m.main_rows()[m.sel]), (Screen::Main, Row::Local));
-        assert!(m.main_rows().contains(&Row::Rematch));
+        assert!(m.main_rows().contains(&Row::Continue));
     }
 
     /// M196: the result screen's Rematch launches the same setup at once; New Match opens the select with the picks
@@ -1156,12 +1082,12 @@ mod tests {
         assert_eq!(m.screen, Screen::Main);
     }
 
-    /// M195: the Continue card at the head with the slim Rematch under it (and every other card too) still clears
-    /// Quit, the pills at their full height while it's only the two.
+    /// M195: the Continue card at the head (and every other card too) still clears Quit, the pills at their full
+    /// height while it's the only card.
     #[test]
     fn continue_card_clears_quit() {
         use Row::*;
-        for (rows, full) in [(vec![Continue, Local, Online, Mods, Settings, Extras, Quit], true), (vec![Continue, Rematch, Local, Online, Mods, Settings, Extras, Quit], true), (vec![Continue, Rematch, Local, Online, Mods, Settings, Extras, ModUpdates, Update, Quit], false)] {
+        for (rows, full) in [(vec![Continue, Local, Online, Mods, Settings, Extras, Quit], true), (vec![Continue, Local, Online, Mods, Settings, Extras, ModUpdates, Update, Quit], false)] {
             let (pitch, ph) = pitch(&rows, FOOT - 32.0 - TOP);
             let cards: f32 = rows.iter().map(|r| card_h(&rows, *r) + if matches!(r, Update | ModUpdates) { UPDATE_H + 8.0 } else { 0.0 }).sum();
             let end = TOP + 5.0 * pitch + cards;
@@ -1178,20 +1104,20 @@ mod tests {
         assert!(m.main_rows().contains(&Continue));
     }
 
-    /// M135: with every card up (Rematch, Update, Mod updates) the pills close up and shrink so the last card still
-    /// clears Quit; with fewer, the pitch is as before (46, and 42 with Rematch and Update).
+    /// M135: with every card up (Continue, Update, Mod updates) the pills close up and shrink so the last card still
+    /// clears Quit; with fewer, the pitch is as before (46).
     #[test]
     fn cards_clear_quit() {
         use Row::*;
         let base = [Local, Online, Mods, Settings, Extras];
-        for (cards, want) in [(vec![], 46.0), (vec![Rematch], 46.0), (vec![Update], 46.0), (vec![Rematch, Update], 42.0), (vec![ModUpdates], 46.0), (vec![Rematch, ModUpdates, Update], 0.0)] {
-            let mut rows: Vec<Row> = cards.iter().filter(|r| **r == Rematch).copied().chain(base).chain(cards.iter().filter(|r| **r != Rematch).copied()).collect();
+        for (cards, want) in [(vec![], 46.0), (vec![Update], 46.0), (vec![ModUpdates], 46.0), (vec![Continue, ModUpdates, Update], 0.0)] {
+            let mut rows: Vec<Row> = cards.iter().filter(|r| **r == Continue).copied().chain(base).chain(cards.iter().filter(|r| **r != Continue).copied()).collect();
             rows.push(Quit);
             let (pitch, ph) = pitch(&rows, FOOT - 32.0 - TOP);
             if want > 0.0 {
                 assert_eq!(pitch, want, "{cards:?}");
             }
-            let end = TOP + 5.0 * pitch + cards.iter().map(|r| if *r == Rematch { CARD_H + 12.0 } else { UPDATE_H + 8.0 }).sum::<f32>();
+            let end = TOP + 5.0 * pitch + cards.iter().map(|r| if *r == Continue { CONTINUE_H + 10.0 } else { UPDATE_H + 8.0 }).sum::<f32>();
             assert!(end <= FOOT - 32.0 && (24.0..=PILL_H).contains(&ph), "{cards:?}: {end} {ph}");
         }
     }

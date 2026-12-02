@@ -21,7 +21,8 @@ fn tile_rows(m: &Menu) -> Vec<Row> {
 fn match_first_continue_last() {
     use Row::*;
     assert_eq!(tile_rows(&saves(false)), [Local, Tournament, Challenge, Gauntlet, Daily, Continue]);
-    assert_eq!(tile_rows(&saves(true)), [Local, Rematch, Tournament, Challenge, Gauntlet, Daily, Continue]);
+    // B821: a match played this session adds no Rematch tile (it's Continue's first card)
+    assert_eq!(tile_rows(&saves(true)), [Local, Tournament, Challenge, Gauntlet, Daily, Continue]);
     assert_eq!(tile_rows(&Menu::default()), [Local, Tournament, Challenge, Gauntlet, Daily]);
     // arriving home (from the title screen): the first row, Match
     assert_eq!(saves(true).main_rows()[0], Local);
@@ -45,9 +46,7 @@ fn match_top_left_continue_bottom_right() {
                 assert!(mt[0] <= t[0] + 0.01 && mt[1] <= t[1] + 0.01, "{aspect}: Match {mt:?} not top left of {t:?}");
                 assert!(ct[1] + 0.01 >= t[1] && ct[0] + ct[2] + 0.01 >= t[0] + t[2], "{aspect}: Continue {ct:?} not bottom right of {t:?}");
             }
-            if !rematch {
-                assert!(ct[0] > mt[0] + 1.0, "{aspect}: six tiles, Continue in the right column");
-            }
+            assert!(ct[0] > mt[0] + 1.0, "{aspect}: six tiles, Continue in the right column");
             let mut d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
             tiles(&mut d, &m, &text, &rows, 0, &lay, 0.0);
             for r in [Row::Local, Row::Continue] {

@@ -71,11 +71,13 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Main if m.saved.open => {
             let n = m.continue_len();
             let s = s.min(n.saturating_sub(1));
-            let c = m.saved.list.get(s);
+            // B821: the last match played is the first card (no save: played again, never deleted)
+            let c = m.save_at(s);
             if n > 1 {
                 v.push((Act::Move, "Move"));
             }
             match c {
+                None if m.rematch_at(s) => v.push((Act::Ok, "Rematch")),
                 Some(c) if c.refusal.is_none() => v.push((Act::Ok, if c.head.mode == crate::play::save_game::Mode::Online { "Open lobby" } else { "Resume" })),
                 // B803: the saved tournament's card
                 None if m.cup_at(s) => v.push((Act::Ok, "Resume")),

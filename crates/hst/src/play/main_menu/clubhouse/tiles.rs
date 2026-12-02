@@ -5,7 +5,6 @@ use super::*;
 pub(super) fn name(r: Row) -> &'static str {
     match r {
         Row::Continue => "Continue",
-        Row::Rematch => "Rematch",
         Row::Local => "Match",
         Row::Tournament => "Tournament",
         Row::Daily => "Daily",
@@ -25,7 +24,7 @@ pub(super) fn name(r: Row) -> &'static str {
     }
 }
 
-/// B805: the Continue tile's line: how many matches are saved, never which.
+/// B805: the Continue tile's line: how many matches are saved, never which (B821: the last match played counts).
 pub(in crate::play::main_menu) fn continue_tagline(n: usize) -> String {
     match n {
         0 | 1 => "Pick up where you left off".into(),
@@ -33,9 +32,9 @@ pub(in crate::play::main_menu) fn continue_tagline(n: usize) -> String {
     }
 }
 
-/// A tile's line under its name: the saved match, the rematch, the update counts where the row has them; F53: a mode
+/// A tile's line under its name: the saved matches, the update counts where the row has them; F53: a mode
 /// tile's, what it does with who's playing (`Party`).
-pub(super) fn tagline(m: &Menu, text: &Text, r: Row) -> String {
+pub(super) fn tagline(m: &Menu, r: Row) -> String {
     use Party::*;
     let party = m.club.party;
     match r {
@@ -64,7 +63,6 @@ pub(super) fn tagline(m: &Menu, text: &Text, r: Row) -> String {
         .into(),
         // B805: generic, it never names the saved match
         Row::Continue => continue_tagline(m.continue_len()),
-        Row::Rematch => m.rematch_lines(text).0,
         Row::Gauntlet => "One loss ends the run. How high can you climb?".into(),
         Row::Challenge => "Beat the classes, unlock players and courts".into(),
         Row::Online => "Find a match over the internet".into(),
@@ -88,7 +86,7 @@ pub(super) fn tagline(m: &Menu, text: &Text, r: Row) -> String {
 
 pub(super) fn hue(r: Row) -> [f32; 3] {
     match r {
-        Row::Continue | Row::Rematch => [70.0, 100.0, 125.0],
+        Row::Continue => [70.0, 100.0, 125.0],
         Row::Local => [125.0, 70.0, 45.0],
         Row::Gauntlet => [110.0, 45.0, 60.0],
         Row::Challenge => [60.0, 100.0, 50.0],
@@ -184,7 +182,7 @@ fn solid(d: &mut Draw, rect: [f32; 4], r: f32, rgb: [f32; 3]) {
 pub(super) fn tiles(
     d: &mut Draw,
     m: &Menu,
-    text: &Text,
+    _text: &Text,
     rows: &[Row],
     sel: usize,
     lay: &Lay,
@@ -227,7 +225,7 @@ pub(super) fn tiles(
         if lines > 0 {
             para(
                 d,
-                &tagline(m, text, row),
+                &tagline(m, row),
                 x0 + 12.0,
                 y0 + h0 - 4.0 - 12.8 * lines as f32,
                 w0 - 24.0,

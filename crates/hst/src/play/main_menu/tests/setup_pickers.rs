@@ -12,18 +12,19 @@ fn back_calls_off_a_waiting_launch() {
     assert_eq!(m.screen, Screen::Confirm);
 }
 
-/// B297: Start puts a Rematch card at the top of the main menu; it launches the same match flags, Local takes it
-/// off again, and Back from Local lands on the Local row.
+/// B297: Start leaves the match to play again; B821: as the Continue page's first card (with no saves, Continue
+/// starts it at once), never a Rematch row. It launches the same match flags, Local takes it off again, and Back
+/// from Local lands on the Local row.
 #[test]
 fn rematch_replays_the_setup() {
     // a fixed umpire: Random (B191's default) draws again for the rematch
     let mut m = Menu { screen: Screen::Confirm, seats: [Some(Dev::Keys), None, None, None], court: 3, umpire: 2, ..default() };
     m.players.iter_mut().for_each(|p| p.ready = true);
-    assert!(!m.main_rows().contains(&home::Row::Rematch));
+    assert!(!m.main_rows().contains(&home::Row::Continue));
     assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2), Effect::Launch]);
     let first = m.args(&[]);
-    (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Rematch));
-    assert_eq!(m.main_rows()[m.sel], home::Row::Rematch);
+    (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Continue));
+    assert_eq!(m.main_rows()[m.sel], home::Row::Continue);
     assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2), Effect::Launch]);
     assert_eq!((m.screen, m.args(&[])), (Screen::Playing, first));
     (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Local));
@@ -225,15 +226,15 @@ fn first_server_random_and_the_rule_reach_the_match() {
     m.doubles = false;
     m.first_serve = 3;
     assert_eq!((m.first_serve_choice(), flag(&m)), (0, 0), "3P isn't on court in singles");
-    // Start, then Rematch: the same server again (Random isn't drawn again)
+    // Start, then the rematch (Continue's last match): the same server again (Random isn't drawn again)
     let mut m = Menu { screen: Screen::Confirm, seats: [Some(Dev::Keys), Some(pad), None, None], court: 3, umpire: 2, ..default() };
     m.players.iter_mut().for_each(|p| p.ready = true);
     m.serve_dice = 1 << 24;
     assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2), Effect::Launch]);
     let first = m.args(&[]);
     assert_eq!(flag(&m), 1);
-    (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Rematch));
-    assert_eq!(m.main_rows()[m.sel], home::Row::Rematch);
+    (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Continue));
+    assert_eq!(m.main_rows()[m.sel], home::Row::Continue);
     m.step(Dev::Keys, press(|p| &mut p.ok));
     assert_eq!(m.args(&[]), first);
 }
