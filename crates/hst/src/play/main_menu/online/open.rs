@@ -10,12 +10,16 @@
 //! (their characters and costumes as the match plays them), so only 2P is open: one buddy joins, and the lobby is full.
 //! Nobody takes 3P or 4P: a guest's Swap team and the host's edits there are turned away, and a person carried there
 //! goes back to 2P.
+//!
+//! B839 (user 2026-12-02): a Challenge lobby opened to online does the same with the match chosen on the list: its two
+//! computer players in 3P and 4P (a singles match's one in both, as the team match plays it), only 2P open.
 
 use super::super::gauntlet::{Char, Page, Run, Rung};
 use super::super::{COSTUMES, Dev, Effect, Menu, Press, Screen};
 use super::team::Team;
 use super::{Fx, Go};
 use crate::net::{Cmd, Pick, Room, Seat, TEAM_CHALLENGE, TEAM_GAUNTLET};
+use super::super::challenge_match::cpu_pick;
 use crate::play::challenge::{Cpu, Setup};
 use crate::play::tournament::Dice;
 
@@ -119,10 +123,34 @@ impl Menu {
     /// match's two, as the lobby's Start will play them (a mod character drawn again from the rung's disc characters,
     /// a singles run's second one of the same rung). No run yet: the Setup page's start rung, drawn as a run from it
     /// would be (the run's own draw replaces them once it starts).
+    /// B839: a Challenge lobby's, the chosen match's (`open_challenge_foes`).
     pub(super) fn open_foes(&self) -> Option<[Pick; 2]> {
-        if !(self.net.hosting && self.net.team.own) || self.net.room.as_ref().is_none_or(|r| r.team != TEAM_GAUNTLET) {
+        if !(self.net.hosting && self.net.team.own) {
             return None;
         }
+        match self.net.room.as_ref()?.team {
+            TEAM_GAUNTLET => Some(self.open_gauntlet_foes()),
+            TEAM_CHALLENGE => self.open_challenge_foes(),
+            _ => None,
+        }
+    }
+
+    /// B839: the computer players of the Challenge match chosen on the list when it was opened to online, as the team
+    /// match plays them (a singles match's one computer player twice, the second in its next costume; a costume left
+    /// open is one that doesn't clash with the people in 1P and 2P).
+    fn open_challenge_foes(&self) -> Option<[Pick; 2]> {
+        let c = &self.challenge;
+        c.table.get(c.at)?;
+        let mut p = c.progress.clone()?;
+        // the court and umpire draws aren't wanted here: only the computer players, which are the match's own
+        let mut s = p.setup(&c.table, c.at, |_| 0);
+        as_doubles(&mut s);
+        let r = self.net.room.as_ref()?;
+        let side: Vec<(usize, usize)> = r.seats.iter().take(2).flatten().filter(|s| s.human()).map(|s| (s.pick.char, s.pick.costume)).collect();
+        challenge_foes(&s, &side, true)
+    }
+
+    fn open_gauntlet_foes(&self) -> [Pick; 2] {
         let l = self.gauntlet_open_ladder();
         let g = &self.gauntlet;
         let mut r = match g.run.clone() {
@@ -136,10 +164,10 @@ impl Menu {
             r.draw_foe(&l);
         }
         let disc = |p: &(Char, usize)| Pick::disc(p.0.disc().unwrap_or(0), p.1);
-        Some([disc(&r.foe), r.pair.as_ref().map_or_else(|| disc(&second_foe(&l, &r)), disc)])
+        [disc(&r.foe), r.pair.as_ref().map_or_else(|| disc(&second_foe(&l, &r)), disc)]
     }
 
-    /// B838: 3P or 4P of the host's Gauntlet lobby opened to online, held by the computer: nobody edits or takes it.
+    /// B838: 3P or 4P of the host's Gauntlet (B839: or Challenge) lobby opened to online, held by the computer: nobody edits or takes it.
     pub(super) fn open_held(&self, i: usize) -> bool {
         i >= 2 && self.open_foes().is_some()
     }
@@ -176,11 +204,22 @@ impl Menu {
     }
 }
 
-/// B838: the lobby's word for a Gauntlet lobby whose 3P and 4P are the computer's (a run opened to online): full once
-/// a buddy has 2P, else the one seat it has open.
+/// A Challenge (or Daily challenge) match's two computer players as room picks, `people` the human side's looks: a
+/// singles match's one twice, never in one look when it's the host's own match (`as_doubles`).
+pub(super) fn challenge_foes(s: &Setup, people: &[(usize, usize)], own: bool) -> Option<[Pick; 2]> {
+    let v: Vec<Pick> = s.cpus.iter().map(|c| cpu_pick(c, people)).map(|(ch, co)| Pick::disc(ch, co)).collect();
+    let (first, mut second) = (v.first()?.clone(), v.get(1).or(v.first())?.clone());
+    if second == first && own {
+        second.costume = (second.costume + 1) % COSTUMES;
+    }
+    Some([first, second])
+}
+
+/// B838: the lobby's word for a Gauntlet (B839: or Challenge) lobby whose 3P and 4P are the computer's (opened to
+/// online): full once a buddy has 2P, else the one seat it has open.
 pub(super) fn gauntlet_seats_word(r: &Room) -> Option<&'static str> {
     let cpu = |i: usize| r.seats.get(i).is_some_and(|s| s.as_ref().is_some_and(|s| !s.human()));
-    if r.team != TEAM_GAUNTLET || r.seats.len() != 4 || !(cpu(2) && cpu(3)) {
+    if !held_mode(r.team) || r.seats.len() != 4 || !(cpu(2) && cpu(3)) {
         return None;
     }
     Some(match &r.seats[1] {
@@ -190,19 +229,33 @@ pub(super) fn gauntlet_seats_word(r: &Room) -> Option<&'static str> {
     })
 }
 
+/// B838, B839: the team-up modes whose lobby opened to online holds 3P and 4P for the match's computer players.
+pub(super) fn held_mode(team: u8) -> bool {
+    matches!(team, TEAM_GAUNTLET | TEAM_CHALLENGE)
+}
+
 /// B838: `HST_MENU=lobby-gauntlet` (`online::sample`'s lobby): opened to online from a Gauntlet run, Sunny Day in 2P,
-/// 3P and 4P seated as the host seats them.
-pub(super) fn sample(m: &mut Menu) {
+/// 3P and 4P seated as the host seats them. B839: `lobby-challenge` (`mode` TEAM_CHALLENGE), opened from the match
+/// list on class 1's first singles match.
+pub(super) fn sample(m: &mut Menu, mode: u8) {
     let Some(r) = m.net.room.as_mut() else { return };
-    r.team = TEAM_GAUNTLET;
+    r.team = mode;
     r.picking.clear();
     let gone: Vec<String> = r.seats[2..].iter().flatten().map(|s| s.peer.clone()).collect();
     for p in gone {
         r.names.remove(&p);
     }
     (r.seats[2], r.seats[3]) = (None, None);
-    m.net.team = Team { open: TEAM_GAUNTLET, own: true, ..Team::default() };
-    m.gauntlet.run = Some(Run::new(&m.gauntlet_open_ladder(), 2, Some(Char::Disc(6)), 4, 7));
+    m.net.team = Team { open: mode, own: true, ..Team::default() };
+    if mode == TEAM_CHALLENGE {
+        let t = super::super::challenge_screen::table();
+        let c = &mut m.challenge;
+        c.at = t.iter().position(|x| x.rank == 1 && !x.doubles).unwrap_or(0);
+        c.progress = Some(crate::play::challenge::Progress::new(&t));
+        c.table = t;
+    } else {
+        m.gauntlet.run = Some(Run::new(&m.gauntlet_open_ladder(), 2, Some(Char::Disc(6)), 4, 7));
+    }
     let mut out = Vec::new();
     m.open_seat_foes(&mut out);
     let r = m.net.room.as_mut().unwrap();

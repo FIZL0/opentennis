@@ -1757,9 +1757,9 @@ impl Menu {
         if self.net.hosting || self.net.started || !self.online() || !self.mine(p) {
             return None;
         }
-        // B838: never onto a Gauntlet run's computer players (a lobby opened to online)
+        // B838, B839: never onto a Gauntlet run's or Challenge match's computer players (a lobby opened to online)
         let r = self.net.room.as_ref()?;
-        r.team_target(p).filter(|&q| r.team != crate::net::TEAM_GAUNTLET || r.seats[q].as_ref().is_none_or(crate::net::Seat::human))
+        r.team_target(p).filter(|&q| !open::held_mode(r.team) || r.seats[q].as_ref().is_none_or(crate::net::Seat::human))
     }
 
     /// B522: the guest's seat its □ / X moves on the online roster (`dev`'s own; the host's is singles / doubles).
@@ -3006,7 +3006,11 @@ pub(super) fn sample(m: &mut Menu) {
     }
     // B838: a Gauntlet run opened to online, the buddy in 2P, 3P and 4P the next rung's computer players
     if menu == "lobby-gauntlet" {
-        open::sample(m);
+        open::sample(m, crate::net::TEAM_GAUNTLET);
+    }
+    // B839: the same from a Challenge match
+    if menu == "lobby-challenge" {
+        open::sample(m, crate::net::TEAM_CHALLENGE);
     }
     m.net.short = "K7QX".into();
     // B519: friends can join (but the relay samples, its code still going up)
