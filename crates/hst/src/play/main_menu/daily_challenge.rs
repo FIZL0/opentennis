@@ -15,11 +15,17 @@
 //! on the normal roster before each tier (`pick`: any character, a mod character too, any costume). Beside the
 //! Singles daily there's a Doubles daily (□ swaps): the team run's tiers played offline, you and a computer partner
 //! or a second human here, its own run a day and its own board.
+//!
+//! F59: the day's computer players on the Singles and Doubles daily come from the mod store's characters too, drawn
+//! by the date (`store_foes`); one not on this machine is downloaded before its tier.
 
 mod draw;
 mod pick;
+mod store_foes;
 #[cfg(test)]
 mod tests_pick;
+#[cfg(test)]
+mod tests_store;
 
 use std::sync::{Arc, Mutex};
 
@@ -185,6 +191,9 @@ pub(super) struct Saved {
     /// F58: the day's Doubles daily run on this machine (you and a computer partner or a second human).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doubles: Option<Run>,
+    /// F59: the day's computer players as drawn (kept once a run of the day has started).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineup: Option<store_foes::Lineup>,
 }
 
 /// The saved run (the tests' own: none, never the player's file).
@@ -250,6 +259,9 @@ pub struct Daily {
     pub mate: Option<(Who, usize)>,
     pub mate_swap: bool,
     pub mate_dev: Option<super::Dev>,
+    /// F59: the day's lineup was drawn since the page opened; the store downloads the next tier waits on.
+    pub drawn: bool,
+    pub fetch: Option<store_foes::Fetch>,
 }
 
 impl Daily {
@@ -306,12 +318,18 @@ impl Daily {
             (Some(t), Kind::Doubles | Kind::Team) => t.clone(),
             _ => name.chars().take(16).collect(),
         };
-        // a doubles run always has a partner on the board (a mod character: the first disc one, its name in `names`)
+        // a doubles run always has a partner on the board (F59: a mod character by its id)
+        let id_of = |c: Char| match c {
+            Char::Disc(ch) => board::CharId::Disc(ch as u8),
+            Char::Mod(id) => board::CharId::Mod(id),
+        };
         let partner = match kind {
             Kind::Singles => None,
-            _ => Some(r.partner.unwrap_or(0) as u8),
+            _ => Some(r.partner_char().map_or(board::CharId::Disc(0), id_of)),
         };
-        Entry { name, id, character: r.you as u8, partner, names: r.names.clone(), tiers: r.cleared, games: r.games, rating }
+        let mut e = Entry { name, id, character: 0, partner: None, names: r.names.clone(), mod_id: None, partner_mod: None, tiers: r.cleared, games: r.games, rating };
+        e.set_chars(id_of(r.you_char()), partner);
+        e
     }
 
     /// F58: the run the page shows.
@@ -462,6 +480,7 @@ impl Menu {
         save(&d.saved);
         d.duo = false;
         d.open = true;
+        d.drawn = false;
         self.sel = d.first_row();
         out.push(Effect::Sound(2));
         self.daily_refresh();
@@ -480,6 +499,9 @@ impl Menu {
     /// Play picks your player for it on the roster (the run over: reads the board again), ✕ on Leaderboard reads it
     /// again, □ Singles / Doubles, ○ home.
     pub(super) fn daily_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        if k.page && self.net.daily.fetch.is_some() {
+            return out.push(Effect::Sound(1));
+        }
         if k.page {
             let d = &mut self.net.daily;
             d.duo = !d.duo;
@@ -507,6 +529,8 @@ impl Menu {
                 self.daily_refresh();
                 out.push(Effect::Sound(0));
             }
+            // F59: the tier's players still downloading
+            _ if self.net.daily.fetch.is_some() => out.push(Effect::Sound(1)),
             PLAY_ROW => self.daily_pick(out),
             t if Some(t) == next => self.daily_pick(out),
             _ => out.push(Effect::Sound(1)),
@@ -529,6 +553,7 @@ impl Menu {
     /// cleared, a loss or a match left unfinished the run over and onto the board), the page up again. `true`: it was
     /// one.
     pub(super) fn daily_frame(&mut self, out: &mut Vec<Effect>) -> bool {
+        self.daily_store_frame(out);
         if !self.net.daily.playing || self.screen == Screen::Playing {
             return false;
         }
@@ -728,7 +753,7 @@ pub(super) fn sample(m: &mut Menu) {
         .enumerate()
         .map(|(i, n)| {
             let partner = doubles.then_some(((i * 3 + 1) % CHARS) as u8);
-            Entry { name: n.to_string(), id: format!("sample{i}"), character: (i * 5 % CHARS) as u8, partner, names: None, tiers: (5 - i.min(9) / 2) as u8, games: [20 - i as u16, 4 + i as u16], rating: Some(95 - 3 * i as u16) }
+            Entry { name: n.to_string(), id: format!("sample{i}"), character: (i * 5 % CHARS) as u8, partner, names: None, mod_id: None, partner_mod: None, tiers: (5 - i.min(9) / 2) as u8, games: [20 - i as u16, 4 + i as u16], rating: Some(95 - 3 * i as u16) }
         })
         .collect();
     let kind = d.kind();
@@ -736,6 +761,24 @@ pub(super) fn sample(m: &mut Menu) {
     *d.board_of(kind).lock().unwrap() = Board { day: d.saved.day.clone(), list: Some(board::ranked(list)), ..Board::default() };
     d.open = true;
     m.sel = if menu.ends_with("-board") { BOARD_ROW } else { d.first_row() };
+    if std::env::var_os("HST_DAILY_STORE").is_some() {
+        store_sample(m);
+    }
+}
+
+/// F59: `HST_DAILY_STORE=1` beside any `HST_MENU=online-daily…`: the day's draw with this machine's first mod character
+/// as the next tier's computer player, and a store character not downloaded yet on the tier after it.
+fn store_sample(m: &mut Menu) {
+    let mut l = m.daily_lineup();
+    let t = m.net.daily.next_tier().unwrap_or(0);
+    if let Some(i) = (0..m.own_mods()).find(|&i| m.mods[i].costume_of.is_none() && !m.mods[i].joke()) {
+        l.foes[t] = (Char::Mod(m.mods[i].id.clone()), 0);
+    }
+    let far = store_foes::StoreFoe { id: "f59_sample".into(), key: "sample/f59_sample".into(), name: "Store Player".into(), costumes: 1 };
+    l.foes[(t + 1) % TIERS] = (Char::Mod(far.id.clone()), 0);
+    l.store.push(far);
+    let d = &mut m.net.daily;
+    (d.saved.lineup, d.drawn) = (Some(l), true);
 }
 
 fn char_name(c: usize) -> &'static str {

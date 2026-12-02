@@ -57,13 +57,9 @@ impl Menu {
 
     /// The computer players the panel shows big in 3D (character, costume), in preview order.
     pub(in crate::play::main_menu) fn daily_big_picks(&self) -> Vec<(Who, usize)> {
-        let d = &self.net.daily;
         let Some(t) = self.daily_panel_tier() else { return vec![] };
-        let s = match d.kind() {
-            Kind::Singles => tiers(&d.saved.day).get(t).map(setup_of),
-            _ => team_setup_of(&d.saved.day, t),
-        };
-        s.map_or_else(Vec::new, |s| s.cpus.iter().map(|c| (Who::Disc(c.character as usize), c.costume.map_or(0, usize::from))).collect())
+        // F59: the lineup's (a store character not here yet has no preview: the ones after it move up)
+        self.daily_shown(t).into_iter().filter_map(|f| Some((f.who?, f.costume))).collect()
     }
 
     /// Whether the Daily page is up (its previews drawn).
@@ -134,10 +130,8 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
             }
         }
     }
-    let ts = tiers(&dl.saved.day);
-    let pairs = team_pairs(&dl.saved.day);
     let cy = y + 96.0;
-    for (i, t) in ts.iter().enumerate() {
+    for i in 0..TIERS {
         let rect = [x, cy + CARD * i as f32, w, CARD - 4.0];
         let on = m.sel == i;
         let st = state(dl, i);
@@ -150,10 +144,7 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
         let rim = if on { WHITE } else if st == State::Next { GOLD } else { [70.0; 3] };
         d.box3(rect, (CARD - 4.0) / 2.0, [Some(INK), Some(rim), Some(fill)], 128.0);
         let ink = if on { INK } else { WHITE };
-        let foes = match kind {
-            Kind::Singles => char_name(t.foe.0).to_string(),
-            _ => format!("{} & {}", char_name(t.foe.0), char_name(pairs[i].0)),
-        };
+        let foes = m.daily_shown(i).into_iter().map(|f| f.name).collect::<Vec<_>>().join(" & ");
         d.text(&format!("Tier {}", i + 1), x + 14.0, rect[1] + 8.0, 13.0, ink);
         let tag = match st {
             State::Won => "WON",
@@ -187,6 +178,8 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
         }
     }
     let status = match run {
+        // F59: the tier waits on the store
+        _ if m.daily_fetch_note().is_some() => m.daily_fetch_note().unwrap_or_default(),
         Some(r) if r.over => format!("Run over: {} of {TIERS} tiers, games {}-{}.", r.cleared, r.games[0], r.games[1]),
         Some(r) => format!("{} of {TIERS} tiers cleared, games {}-{}. Leaving a match is a loss.", r.cleared, r.games[0], r.games[1]),
         None if kind == Kind::Team => "Play lines tier 1 up for the lobby's first two players.".into(),
@@ -214,11 +207,8 @@ fn panel(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
 /// Tier `t`'s Match conditions: its rows, then its computer players big in 3D with the day's stats.
 fn conditions(d: &mut Draw, m: &Menu, t: usize, [x, y, w, h]: [f32; 4]) {
     let dl = &m.net.daily;
-    let s = match dl.kind() {
-        Kind::Singles => tiers(&dl.saved.day).get(t).map(setup_of),
-        _ => team_setup_of(&dl.saved.day, t),
-    };
-    let Some(s) = s else { return };
+    let Some(s) = m.daily_setup_at(t) else { return };
+    let shown = m.daily_shown(t);
     let mid = x + w / 2.0;
     d.label("MATCH CONDITIONS", mid, y + 10.0, 11.0, w - 30.0, MUTED);
     let title = match state(dl, t) {
@@ -242,22 +232,33 @@ fn conditions(d: &mut Draw, m: &Menu, t: usize, [x, y, w, h]: [f32; 4]) {
     if card_h < 90.0 {
         return;
     }
+    let mut preview = 0;
     for (k, c) in s.cpus.iter().enumerate() {
-        let grades = c.over.stats.unwrap_or_else(|| d.text.grades[c.character as usize]);
-        let sub = format!("Computer - {}", letters(&c.over));
-        foe_card(d, k, c.character as usize, &sub, grades, [x + 12.0 + (cw + 10.0) * k as f32, ly, cw, card_h]);
+        let grades = c.over.stats.unwrap_or_else(|| d.text.grades[(c.character as usize).min(CHARS - 1)]);
+        let f = shown.get(k);
+        let here = f.is_none_or(|f| f.who.is_some());
+        let sub = if here { format!("Computer - {}", letters(&c.over)) } else { format!("From the mod store - {}", letters(&c.over)) };
+        let name = f.map_or_else(|| char_name(c.character as usize).to_string(), |f| f.name.clone());
+        foe_card(d, here.then_some(preview), &name, &sub, grades, [x + 12.0 + (cw + 10.0) * k as f32, ly, cw, card_h]);
+        preview += usize::from(here);
     }
 }
 
-/// A computer player's card: big in 3D (preview `i`), its name, a line under it, and its stats as the tier sets them.
-fn foe_card(d: &mut Draw, i: usize, ch: usize, sub: &str, grades: [u8; 5], [x, y, w, h]: [f32; 4]) {
+/// A computer player's card: big in 3D (preview `i`; F59 none: a store character not downloaded yet, said instead),
+/// its name, a line under it, and its stats as the tier sets them.
+fn foe_card(d: &mut Draw, i: Option<usize>, name: &str, sub: &str, grades: [u8; 5], [x, y, w, h]: [f32; 4]) {
     let wide = w > h * 1.3;
     let stats_h = if wide { h - 44.0 } else { (h * 0.3).clamp(40.0, 80.0) };
     let model = if wide { [x, y, h * 0.8, h] } else { [x, y, w, h - stats_h - 40.0] };
     d.box3(model, 12.0, [Some(INK), Some(WHITE), Some([80.0, 100.0, 120.0])], 128.0);
-    d.q(Tex::Preview(i), super::super::previews::FIT, [model[0] + 4.0, model[1] + 4.0, model[2] - 8.0, model[3] - 8.0], WHITE, 128.0);
+    match i {
+        Some(i) => d.q(Tex::Preview(i), super::super::previews::FIT, [model[0] + 4.0, model[1] + 4.0, model[2] - 8.0, model[3] - 8.0], WHITE, 128.0),
+        None => {
+            para(d, "Downloads from the mod store before the tier.", model[0] + 10.0, model[1] + model[3] / 2.0 - 14.0, model[2] - 20.0, 12.0, 3, WHITE);
+        }
+    }
     let [ix, ny, iw] = if wide { [x + model[2] + 12.0, y, w - model[2] - 12.0] } else { [x, y + model[3] + 4.0, w] };
-    d.label(char_name(ch), ix + iw / 2.0, ny, 16.0, iw, INK);
+    d.label(name, ix + iw / 2.0, ny, 16.0, iw, INK);
     d.label(sub, ix + iw / 2.0, ny + 18.0, 11.0, iw, MUTED);
     super::super::roster::stats(d, Some(grades), [ix, ny + 36.0, iw, stats_h]);
 }
@@ -295,10 +296,10 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
         }
         d.text(&format!("{place}"), x, ry, 12.0, INK);
         fit_text(d, &e.name, x + 22.0, ry, 12.0, w * 0.32, INK);
-        let who = match (&e.names, e.partner) {
+        let who = match (&e.names, e.partner_id()) {
             (Some(n), _) => n.clone(),
-            (None, Some(p)) => format!("{} & {}", char_name(e.character as usize), char_name(p as usize)),
-            (None, None) => char_name(e.character as usize).to_string(),
+            (None, Some(p)) => format!("{} & {}", m.daily_id_name(&e.char_id()), m.daily_id_name(&p)),
+            (None, None) => m.daily_id_name(&e.char_id()),
         };
         fit_text(d, &who, x + 26.0 + w * 0.32, ry, 12.0, w * 0.26, INK);
         let rating = e.rating.map_or("-".into(), |r| r.to_string());
