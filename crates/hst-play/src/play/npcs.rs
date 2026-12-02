@@ -456,8 +456,9 @@ fn step(
         match (ty, t) {
             // 19's sweep: from its bearing at its volume
             (19, Some(t)) => _ = audio.play_toward(&bank, play(s, t.volume), t.bearing),
-            // the flyover's volume is set straight from its |z| (no distance falloff), panned by its bearing
-            (6, Some(t)) => once.flyover = Some(audio.play_toward(&bank, play(s, t.volume), sound::place(at).0)),
+            // the flyover's volume is set straight from its |z| (no distance falloff), panned by its bearing; heard
+            // under the Sound Effects slider, not Ambience's, so it carries over the applause (B836, user 2026-12-02)
+            (6, Some(t)) => once.flyover = Some(audio.play_toward_as(&bank, play(s, t.volume), sound::place(at).0, crate::audio::Group::Sfx)),
             _ => _ = audio.play_at(&bank, play(s, 0x80), at),
         }
     }

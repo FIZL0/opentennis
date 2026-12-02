@@ -859,12 +859,18 @@ impl Sound {
 
     /// A sound from the fixed `angle` (whole degrees) at its full volume, as the gallery plays its stands.
     pub fn play_toward(&self, bank: &Arc<SoundBank>, p: sound::Play, angle: i32) -> u64 {
+        self.play_toward_as(bank, p, angle, Group::of_play(&p))
+    }
+
+    /// `play_toward`, heard under the volume slider of `group` instead of its slot's (B836: court 2's flyover engine,
+    /// a court bank program 7 sound, under Sound Effects so it carries over the applause as in the original).
+    pub fn play_toward_as(&self, bank: &Arc<SoundBank>, p: sound::Play, angle: i32, group: Group) -> u64 {
         let level = {
             let m = self.0.lock().unwrap();
             let seq = sound::stereo(p.volume, heard(angle), &m.stereo).map(|x| x as u32);
             Level { seq, bank: m.bank_volumes[p.slot as usize], pan: [0x40; 3], ..default() }
         };
-        self.play_as(dubbed(bank), p.program as usize, p.key as usize, level, sound::speed_word(p.speed), Group::of_play(&p))
+        self.play_as(dubbed(bank), p.program as usize, p.key as usize, level, sound::speed_word(p.speed), group)
     }
 }
 
@@ -1282,8 +1288,9 @@ mod tests {
         assert_eq!(Group::of_play(&sound::Play { slot: 6, ..court(7) }), Group::Sfx, "the gallery's program 7 is the crowd");
     }
 
-    /// B836: court 2's flyover engine (program 7, key 30) is heard: started at its start volume from its bearing,
-    /// it sounds and keeps sounding; re-levelled to 0 (out past ±550) it goes quiet, and back up it sounds again.
+    /// B836: court 2's flyover engine (program 7, key 30) is heard under the Sound Effects slider: started at its
+    /// start volume from its bearing, it sounds and keeps sounding (Ambience at 0); re-levelled to 0 (out past ±550)
+    /// it goes quiet, and back up it sounds again.
     #[test]
     fn flyover_engine_is_heard() {
         let Ok(mut iso) = hst_data::fixture::iso() else {
@@ -1293,10 +1300,13 @@ mod tests {
         let court = court_bank(&mut iso, 2).0.unwrap();
         let sound = Sound(Arc::new(Mutex::new(mix_clone(&base))));
         let engine = sound::Play { slot: 0, program: 7, key: 30, volume: 77, speed: 1.0 };
-        // the volume group it is heard in: the Ambience slider's (half by default), not Sound Effects'
+        // program 7 is the court's ambience, but the flyover plays its engine under Sound Effects (user 2026-12-02)
         assert_eq!(Group::of_play(&engine), Group::Ambience);
-        let id = sound.play_toward(&court, engine, 0);
+        let id = sound.play_toward_as(&court, engine, 0, Group::Sfx);
         assert_ne!(id, 0, "the court bank has the engine's sequence");
+        assert_eq!(sound.0.lock().unwrap().vol.groups.get(&id), Some(&Group::Sfx));
+        // the Ambience slider all the way down doesn't silence it
+        sound.set_volumes(Volumes([10, 5, 10, 10, 0]));
         // the loudest sample over `frames` frames
         let peak = |frames: usize| {
             let mut out = Vec::new();
