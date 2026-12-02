@@ -112,6 +112,7 @@ mod tour_screen;
 mod gauntlet;
 mod menu_impl;
 mod menu_main_step;
+mod start_settings;
 mod menu_assign_step;
 mod menu_chars_step;
 /// B799: the COM cursor of a human picking for a computer player (`com_cursor.rs`).
@@ -1303,7 +1304,7 @@ const TITLES: [(&str, [f32; 3]); 14] = [
     ("Select Court", [55.0, 80.0, 42.0]),
     ("Online", [32.0, 67.0, 98.0]),
     ("Select Umpire", [55.0, 80.0, 42.0]),
-    ("Extras", [102.0, 85.0, 25.0]),
+    ("Donate", [102.0, 85.0, 25.0]),
     ("Tournament", [110.0, 80.0, 30.0]),
     ("Gauntlet", [100.0, 40.0, 40.0]),
     ("Challenge", [40.0, 70.0, 105.0]),

@@ -580,7 +580,7 @@ fn name(r: Row) -> &'static str {
         Row::Online => "Online",
         Row::Mods => "Mods",
         Row::Settings => "Settings",
-        Row::Extras => "Extras",
+        Row::Extras => "Donate",
         Row::Update => crate::update::button(),
         Row::ModUpdates => "Update all",
         Row::Quit if cfg!(target_arch = "wasm32") => "Back to launcher",

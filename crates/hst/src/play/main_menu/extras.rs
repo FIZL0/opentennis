@@ -1,4 +1,4 @@
-//! M97 (user 2026-10-15; ours, menus aren't 1:1): main menu → Extras, a list on the left like the main screen's (only
+//! M97 (user 2026-10-15; ours, menus aren't 1:1): main menu → Donate (B817: the tile and the title say Donate; the code keeps Extras), a list on the left like the main screen's (only
 //! Donate so far) and its panel on the right. Donate shows what building the remaster has taken (the user's prompts,
 //! the tokens used, commits and sessions: `web/stats.json`, written by `tools/dev_stats.py` at release time, the same
 //! file the site's Donate section reads) and opens the Ko-fi page. Laid out in home's columns, so it scales uniformly

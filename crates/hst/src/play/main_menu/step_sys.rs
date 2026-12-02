@@ -103,6 +103,10 @@ pub(super) fn step(
                     k.name |= keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
                     k.ok = bind.key_just_pressed(&keys, Action::Normal) || keys.just_pressed(KeyCode::Space);
                 }
+                // B817: on the main menu Enter is Start (Settings); J / Space choose the tile
+                if menu.start_opens_settings() && keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]) {
+                    (k.name, k.ok) = (true, false);
+                }
                 // B463: on the select Q / E are the sections (Settings' tab keys), Z / X the costume; 1–4 its emotes
                 if menu.screen == Screen::Chars {
                     (k.kind_prev, k.kind_next) = (k.prev, k.next);

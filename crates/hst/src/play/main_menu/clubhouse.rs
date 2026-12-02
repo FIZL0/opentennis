@@ -119,6 +119,11 @@ pub(super) fn on() -> bool {
     !*LIST
 }
 
+/// B817: a tile's name as drawn (the Extras tile reads Donate).
+pub(super) fn tile_name(r: Row) -> &'static str {
+    name(r)
+}
+
 /// Whether the player card's 3D preview is up (`previews.rs` draws it on the main screen): never, F53 took the card
 /// off home.
 pub(super) fn card_shown(_: &Menu) -> bool {

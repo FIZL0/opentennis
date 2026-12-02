@@ -17,7 +17,7 @@ pub(super) fn name(r: Row) -> &'static str {
         Row::Online => "Online",
         Row::Mods => "Mods",
         Row::Settings => "Settings",
-        Row::Extras => "Extras",
+        Row::Extras => "Donate",
         Row::ModUpdates => "Update mods",
         Row::Update => "Update",
         Row::Quit if cfg!(target_arch = "wasm32") => "Back to launcher",

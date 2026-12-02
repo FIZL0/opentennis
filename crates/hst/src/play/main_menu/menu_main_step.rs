@@ -9,6 +9,10 @@ impl Menu {
         if self.continue_step(dev, k, out) {
             return;
         }
+        // B817: Start opens Settings (`start_settings.rs`)
+        if self.start_settings_step(k, out) {
+            return;
+        }
         let main = self.main_rows();
         // F22: the Clubhouse's tiles: a pressed tile squashes before it opens; F53: L1 / R1 flip who's playing
         if self.club_step(dev, k, out) {
