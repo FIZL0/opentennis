@@ -4,7 +4,8 @@
 //! picture (same width, letter height and gaps between words; a comma hangs below the line), filled top to bottom
 //! with the colours measured off the disc's letters (`research/journal/2026-12-01-f39-crisp-banners/scripts/f39_banner_looks.py`, its `vivid` pick for the rows), a dark outline round it and a
 //! white one round that. Drawn again whenever the window's pixels per screen unit change, so it stays as sharp as the
-//! screen; `--original` keeps the disc's pictures.
+//! screen; `--original` keeps the disc's pictures. F62: "Game, Set, Match!" has the disc's gloss along every letter's
+//! upward edges, and the results board sweeps a shine across it as the zoom-in's model does across its own.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -41,7 +42,20 @@ pub(super) struct Design {
     pub edge: [u8; 3],
     pub ew: f32,
     pub rw: f32,
+    /// F62: the gloss along every edge of a letter that faces up: colour and strength by depth below the edge (disc
+    /// px), between stops; empty for none.
+    pub gloss: &'static [(f32, [u8; 3], f32)],
 }
+
+/// F62: the disc's gloss on "Game, Set, Match!"'s letters: a near-white row just under each upward edge, a bright
+/// yellow one under it, then the fill.
+const GLOSS: &[(f32, [u8; 3], f32)] = &[
+    (0.0, [254, 253, 249], 1.0),
+    (0.8, [254, 253, 249], 1.0),
+    (1.2, [254, 226, 95], 1.0),
+    (1.8, [254, 226, 95], 1.0),
+    (2.4, [254, 226, 95], 0.0),
+];
 
 const fn word(text: &'static str, x0: f32, x1: f32, y0: f32, y1: f32) -> Word {
     Word {
@@ -73,16 +87,18 @@ pub(super) const GAME_SET_MATCH: Design = Design {
     edge: [62, 21, 19],
     ew: 2.0,
     rw: 2.0,
+    gloss: GLOSS,
 };
 
 /// B835: the intro's "Start the Match!" (`i_gamestart_00`'s 256×64 picture, its words' boxes measured as above) in
-/// "Game, Set, Match!"'s look: the same fill, outline and white ring.
+/// "Game, Set, Match!"'s look: the same fill, outline and white ring (F62: no gloss: the disc's had none).
 pub(super) const START_THE_MATCH: Design = Design {
     words: &[
         word("Start", 2.0, 84.0, 17.0, 52.0),
         word("the", 92.0, 142.0, 17.0, 52.0),
         word("Match!", 151.0, 253.0, 17.0, 52.0),
     ],
+    gloss: &[],
     ..GAME_SET_MATCH
 };
 
@@ -183,6 +199,7 @@ const fn row(words: &'static [Word], fill: &'static [(f32, [u8; 3])], edge: [u8;
         edge,
         ew: 2.0,
         rw: 3.0,
+        gloss: &[],
     }
 }
 
@@ -235,6 +252,8 @@ pub(super) fn draw(d: &Design, scale: f32) -> Pixmap {
     for (path, ..) in &placed {
         menu_art::outline(&mut out, path, rgb(d.edge), d.ew * scale);
     }
+    // the fills on their own layer, so the gloss can find each letter's upward edges
+    let mut fills = Pixmap::new(w, h).expect("banner pixmap");
     for (path, top, base) in &placed {
         let stops = d
             .fill
@@ -253,9 +272,41 @@ pub(super) fn draw(d: &Design, scale: f32) -> Pixmap {
             .expect("gradient"),
             ..Paint::default()
         };
-        out.fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
+        fills.fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
     }
+    gloss(&mut fills, d.gloss, scale);
+    out.draw_pixmap(0, 0, fills.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
     out
+}
+
+/// F62: `stops`' gloss on the fills `p` (drawn at `scale`): each pixel takes the gloss colour by how deep it lies
+/// under the nearest edge straight above it, so every letter, bowl and stroke that faces up shines along its top.
+fn gloss(p: &mut Pixmap, stops: &[(f32, [u8; 3], f32)], scale: f32) {
+    let Some(&(last, ..)) = stops.last() else {
+        return;
+    };
+    let w = p.width() as usize;
+    let mut run = vec![0usize; w];
+    for (i, px) in p.pixels_mut().iter_mut().enumerate() {
+        let x = i % w;
+        let a = px.alpha();
+        // pixels inside straight above this one, in disc px to this one's centre
+        let depth = (run[x] as f32 + 0.5) / scale;
+        run[x] = if a >= 128 { run[x] + 1 } else { 0 };
+        if a == 0 || depth >= last {
+            continue;
+        }
+        let k = stops.iter().position(|s| s.0 > depth).unwrap_or(stops.len() - 1).max(1);
+        let ((d0, c0, s0), (d1, c1, s1)) = (stops[k - 1], stops[k]);
+        let t = ((depth - d0) / (d1 - d0).max(1e-6)).clamp(0.0, 1.0);
+        let s = s0 + (s1 - s0) * t;
+        let mix = |old: u8, i: usize| {
+            let g = (c0[i] as f32 + (c1[i] as f32 - c0[i] as f32) * t) * a as f32 / 255.0;
+            (old as f32 + (g - old as f32) * s).round().min(a as f32) as u8
+        };
+        *px = PremultipliedColorU8::from_rgba(mix(px.red(), 0), mix(px.green(), 1), mix(px.blue(), 2), a)
+            .expect("premultiplied");
+    }
 }
 
 fn image(p: Pixmap) -> Image {
@@ -283,6 +334,11 @@ pub(super) struct Crisp {
     pub images: Vec<Handle<Image>>,
     glow: Handle<Image>,
     scale: f32,
+    /// F62: the 3D banner's own copy of the end screen's banner (the model sweeps its own shine through the glow
+    /// layer), the board's banner as last drawn with no shine on it, and whether the board's image has a shine on it.
+    still: Handle<Image>,
+    board: Option<Pixmap>,
+    shining: bool,
 }
 
 /// Whether the banners are ours (not `--original`).
@@ -345,6 +401,9 @@ pub(super) fn reserve(images: &mut Assets<Image>) -> Crisp {
         images: (0..1 + ROWS.len()).map(|_| images.add(blank())).collect(),
         glow: images.add(blank()),
         scale: 0.0,
+        still: images.add(blank()),
+        board: None,
+        shining: false,
     }
 }
 
@@ -371,6 +430,7 @@ pub(super) fn redraw(
         return;
     }
     crisp.scale = want;
+    let mut board = None;
     for (h, d) in crisp
         .images
         .iter()
@@ -379,9 +439,14 @@ pub(super) fn redraw(
         let p = draw(d, want);
         if std::ptr::eq(d, &GAME_SET_MATCH) {
             put(&mut images, &crisp.glow, glow(p.clone()), d);
+            put(&mut images, &crisp.still, p.clone(), d);
+            board = Some(p.clone());
         }
         put(&mut images, h, p, d);
     }
+    // the board's banner is plain again until the next sweep
+    crisp.board = board;
+    crisp.shining = false;
 }
 
 /// Banner `d` drawn as `p` into `h`.
@@ -405,6 +470,72 @@ fn glow(mut p: Pixmap) -> Pixmap {
         *px = PremultipliedColorU8::from_rgba(a, a, a, a).expect("white is premultiplied");
     }
     p
+}
+
+/// F62: the results board's shine: the first sweep this many ticks after the end screen opens, then one every
+/// [`SHINE_EVERY`], each crossing the banner in [`SHINE_PASS`] ticks, as the zoom-in's does.
+const SHINE_FIRST: i32 = 30;
+const SHINE_EVERY: i32 = 240;
+const SHINE_PASS: i32 = 30;
+/// The shine's half width (disc px) and its strength at its middle.
+const SHINE_HALF: f32 = 28.0;
+const SHINE_PEAK: f32 = 0.95;
+
+/// F62: where the board's shine is `ticks` after the end screen opened: its middle's x on the banner (disc px), or
+/// none between sweeps.
+fn shine_at(ticks: i32) -> Option<f32> {
+    let t = ticks - SHINE_FIRST;
+    if t < 0 || t % SHINE_EVERY >= SHINE_PASS {
+        return None;
+    }
+    let f = (t % SHINE_EVERY) as f32 / (SHINE_PASS - 1) as f32;
+    Some(-SHINE_HALF + f * (GAME_SET_MATCH.size[0] + 2.0 * SHINE_HALF))
+}
+
+/// F62: a soft white band across `p` (drawn at `scale`), its middle at x `centre` (disc px), whitening the letters,
+/// outlines and ring under it; their shape (alpha) stays.
+fn shine(p: &mut Pixmap, centre: f32, scale: f32) {
+    let w = p.width() as usize;
+    let x0 = ((centre - SHINE_HALF) * scale).floor().max(0.0) as usize;
+    let x1 = (((centre + SHINE_HALF) * scale).ceil().max(0.0) as usize).min(w);
+    if x0 >= x1 {
+        return;
+    }
+    let strength: Vec<f32> = (x0..x1)
+        .map(|x| {
+            let u = ((x as f32 + 0.5) / scale - centre) / SHINE_HALF;
+            SHINE_PEAK * (1.0 - u * u).max(0.0).powi(2)
+        })
+        .collect();
+    for row in p.pixels_mut().chunks_mut(w) {
+        for (px, &s) in row[x0..x1].iter_mut().zip(&strength) {
+            let a = px.alpha();
+            if a == 0 {
+                continue;
+            }
+            let up = |c: u8| (c as f32 + (a as f32 - c as f32) * s).round() as u8;
+            *px = PremultipliedColorU8::from_rgba(up(px.red()), up(px.green()), up(px.blue()), a).expect("premultiplied");
+        }
+    }
+}
+
+/// F62: sweeps the shine across the results board's banner while the end screen is open (ours only: not with
+/// `--original` or a texture pack's banner), and puts the plain banner back between sweeps.
+pub(super) fn sweep(screen: Res<super::Screen>, crisp: Option<ResMut<Crisp>>, mut images: ResMut<Assets<Image>>) {
+    let Some(mut crisp) = crisp else { return };
+    let at = shine_at(screen.timer).filter(|_| screen.open && banner_ours());
+    let Some(base) = crisp.board.as_ref() else { return };
+    let p = match at {
+        Some(c) => {
+            let mut p = base.clone();
+            shine(&mut p, c, crisp.scale);
+            p
+        }
+        None if crisp.shining => base.clone(),
+        None => return,
+    };
+    put(&mut images, &crisp.images[0], p, &GAME_SET_MATCH);
+    crisp.shining = at.is_some();
 }
 
 /// F51: the ceremony's 3D Game, Set, Match! banner (`i_gameset_00`): per material, the disc's texture it draws (or a
@@ -437,7 +568,7 @@ pub(super) fn dress(model: Option<ResMut<Model>>, crisp: Option<Res<Crisp>>, mut
     for (mat, disc, pic) in &model.layers {
         let Some(mut m) = materials.get_mut(mat) else { continue };
         m.base.base_color_texture = match (want.0, pic) {
-            (true, Some(0)) => Some(crisp.images[0].clone()),
+            (true, Some(0)) => Some(crisp.still.clone()),
             (true, Some(1)) => Some(crisp.glow.clone()),
             _ => disc.clone(),
         };
@@ -617,6 +748,54 @@ mod tests {
         let mid = m.x[0] + 4.0;
         let (hi, lo) = (at(mid, m.y[0] + 3.0), at(mid, m.y[1] - 4.0));
         assert!(hi.green() > lo.green() + 60, "top {hi:?} bottom {lo:?}");
+    }
+
+    /// F62: the gloss lights the letters' upward edges: "Match!"'s M is near white just under its top, its own
+    /// fill colour lower down; "Start the Match!" has none.
+    #[test]
+    fn gloss_on_upward_edges() {
+        let scale = 4.0;
+        let fill_only = Design { gloss: &[], ..GAME_SET_MATCH };
+        let (p, flat) = (draw(&GAME_SET_MATCH, scale), draw(&fill_only, scale));
+        let w = p.width() as usize;
+        let m = &GAME_SET_MATCH.words[2];
+        let x = ((m.x[0] + 4.0) * scale) as usize;
+        let at = |p: &Pixmap, y: f32| p.pixels()[(y * scale) as usize * w + x].demultiply();
+        let top = m.y[0] + GAME_SET_MATCH.ew + 0.3;
+        let (g, f) = (at(&p, top), at(&flat, top));
+        assert!(g.blue() > 230 && g.blue() > f.blue() + 30, "gloss {g:?} vs {f:?}");
+        let low = m.y[1] - 5.0;
+        assert_eq!(at(&p, low), at(&flat, low));
+        let s = draw(&START_THE_MATCH, scale);
+        assert!(s.pixels().iter().zip(draw(&Design { gloss: &[], ..START_THE_MATCH }, scale).pixels()).all(|(a, b)| a == b));
+    }
+
+    /// F62: the board's shine crosses the banner left to right within its pass and is gone between passes.
+    #[test]
+    fn shine_sweeps_across() {
+        assert_eq!(shine_at(0), None);
+        assert_eq!(shine_at(SHINE_FIRST + SHINE_PASS), None);
+        let a = shine_at(SHINE_FIRST).unwrap();
+        let b = shine_at(SHINE_FIRST + SHINE_PASS - 1).unwrap();
+        assert!(a + SHINE_HALF <= 0.0 && b - SHINE_HALF >= GAME_SET_MATCH.size[0], "{a} {b}");
+        assert_eq!(shine_at(SHINE_FIRST + SHINE_EVERY + 5), shine_at(SHINE_FIRST + 5));
+        // whitens what it covers, keeps the shape, leaves the rest
+        let scale = 2.0;
+        let base = draw(&GAME_SET_MATCH, scale);
+        let mut p = base.clone();
+        shine(&mut p, 120.0, scale);
+        let w = p.width() as usize;
+        let mut brighter = 0;
+        for (i, (a, b)) in base.pixels().iter().zip(p.pixels()).enumerate() {
+            assert_eq!(a.alpha(), b.alpha());
+            let x = (i % w) as f32 / scale;
+            if (x - 120.0).abs() > SHINE_HALF + 1.0 {
+                assert_eq!(a, b);
+            } else if b.blue() > a.blue() {
+                brighter += 1;
+            }
+        }
+        assert!(brighter > 1000, "{brighter}");
     }
 
     /// `HST_BANNER_ART=DIR`: every banner as PNG at 4× (for checking against the disc's).
