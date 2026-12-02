@@ -79,10 +79,9 @@ impl Menu {
     /// its disc character) and one of its open costumes, each at random by `seed`; `None` if nothing's open.
     /// B520: in an online lobby with mods off, only the disc characters and their own costumes.
     pub(super) fn draw(&self, p: usize, seed: u64) -> Option<(Who, usize)> {
-        let vanilla = self.vanilla_lobby();
-        let mods = if vanilla { 0 } else { self.own_mods() };
-        let whos = (0..CHARS).map(Who::Disc).chain((0..mods).filter(|&i| self.mods[i].costume_of.is_none() && !self.mods[i].joke()).map(Who::Mod));
-        let n = |w: Who| if vanilla { COSTUMES } else { self.costumes(w) };
+        let pool = self.random_pool(p);
+        let whos = pool.iter().map(|&(w, _)| w);
+        let n = |w: Who| pool.iter().find(|x| x.0 == w).map_or(0, |x| x.1);
         // B800: a computer player's picked difficulty: only the (character, costume) pairs that play at that rank
         let rank = self.random_rank(p);
         let ranks = rank.map(|_| gauntlet::com_ranks()).unwrap_or_default();
@@ -107,13 +106,26 @@ impl Menu {
     /// open to it (a disc one, or this machine's mod characters by their own data) plays at in some costume.
     pub(super) fn com_rank_choices(&self, p: usize) -> Vec<u8> {
         let ranks = gauntlet::com_ranks();
-        let vanilla = self.vanilla_lobby();
-        let mods = if vanilla { 0 } else { self.own_mods() };
-        let whos = (0..CHARS).map(Who::Disc).chain((0..mods).filter(|&i| self.mods[i].costume_of.is_none() && !self.mods[i].joke()).map(Who::Mod));
-        let mut v: Vec<u8> = whos.flat_map(|w| (0..if vanilla { COSTUMES } else { self.costumes(w) }).map(move |c| (w, c))).filter(|&(w, c)| self.free(p, w, c)).map(|(w, c)| self.rank_of(&ranks, w, c)).collect();
+        let mut v: Vec<u8> = self.random_pool(p).into_iter().flat_map(|(w, n)| (0..n).map(move |c| (w, c))).filter(|&(w, c)| self.free(p, w, c)).map(|(w, c)| self.rank_of(&ranks, w, c)).collect();
         v.sort_unstable();
         v.dedup();
         v
+    }
+
+    /// B833: what player `p`'s Random card draws from, each character with how many of its costumes: the disc
+    /// characters and this machine's own custom ones (none in a mods-off lobby), less any the pick bars (a Challenge's,
+    /// a Gauntlet's or a Daily's); a costume pack's costumes go with their disc character, but not in a mods-off lobby
+    /// or a Gauntlet run, which plays a disc character in its own costumes.
+    fn random_pool(&self, p: usize) -> Vec<(Who, usize)> {
+        let vanilla = self.vanilla_lobby();
+        let mods = if vanilla { 0 } else { self.own_mods() };
+        let own_costumes = vanilla || self.contest == Some(contest::Contest::Gauntlet);
+        (0..CHARS)
+            .map(Who::Disc)
+            .chain((0..mods).filter(|&i| self.mods[i].costume_of.is_none() && !self.mods[i].joke()).map(Who::Mod))
+            .filter(|&w| !self.contest_barred(p, Some(w)))
+            .map(|w| (w, if own_costumes && matches!(w, Who::Disc(_)) { COSTUMES } else { self.costumes(w) }))
+            .collect()
     }
 
     /// B800: the difficulty computer player `p` picked on the Random card (`None`: Random, or not a computer on

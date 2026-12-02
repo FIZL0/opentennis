@@ -62,9 +62,12 @@ impl Menu {
     }
 
     /// Every card ready: the partner's pick kept for the run (Random: drawn at the run's start, another than yours).
+    /// B833: a computer partner on Random at a picked difficulty keeps what its ✕ drew there, a character and costume
+    /// that play at that difficulty.
     pub(in crate::play::main_menu) fn gauntlet_partner_picked(&mut self) {
         let pl = self.players[1];
-        let w = (!pl.random).then(|| self.who(1));
+        let at_rank = pl.random && self.random_rank(1).is_some();
+        let w = (!pl.random || at_rank).then(|| self.who(1));
         let g = &mut self.gauntlet;
         g.partner = w;
         // a mod's costume on a disc character (a costume pack) stays out of the Gauntlet

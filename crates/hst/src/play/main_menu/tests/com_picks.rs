@@ -574,3 +574,78 @@ fn moving_over_faces_leaves_the_com_card() {
     m.step(Dev::Keys, ok);
     assert!(m.players[1].ready && m.players[1].random_rank.is_some());
 }
+
+/// B833: on the local doubles select 1P adds its computer players and, for each, moves the COM cursor onto the Random
+/// card, R1s to the top difficulty (King on the disc; the shared test ranks' doubles top) and ✕: each readies on a
+/// character and costume that play at it, and the match gets those. The Gauntlet's computer partner on Random at it
+/// keeps such a pick for the run too (it used to be drawn again at the run's start as any character in its first
+/// costume).
+#[test]
+fn a_com_teammate_on_random_at_king_plays_at_king() {
+    use super::super::gauntlet::{self, Page};
+    gauntlet::set_ranks(&gauntlet::test_ranks());
+    let ranks = gauntlet::test_ranks();
+    // the hardest difficulty a doubles computer can pick, which only some characters play at
+    let probe = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, false, false], ..default() };
+    let king = *probe.com_rank_choices(1).last().unwrap();
+    let at_top = (0..CHARS).filter(|&c| (0..COSTUMES).any(|k| super::super::com_rank(&ranks, c, k, true) as u8 == king)).count();
+    assert!(at_top < CHARS / 2, "{at_top} characters at the top");
+    let ok = press(|p| &mut p.ok);
+    let at_king = |m: &Menu, p: usize| m.rank_of(&ranks, m.pick(p).0, m.pick(p).1) == king;
+    // the cursor of the computer player 1P picks for onto the Random card, then R1 till its pill says King
+    let to_king = |m: &mut Menu, q: usize| {
+        let secs = m.sections();
+        let random = (0..secs.iter().map(|s| s.cells.len()).sum()).find(|&k| super::super::tabs::unflat(&secs, k).is_some_and(|(s, i)| secs[s].cells[i].is_none())).unwrap();
+        m.point(Dev::Keys, pointer::Act::Cell(q, random), false);
+        assert!(m.com_rank_choices(q).contains(&king), "{:?}", m.com_rank_choices(q));
+        for _ in 0..20 {
+            if m.cursor_view(q).map_or(m.random_rank(q), |v| v.random_rank(q)) == Some(king) {
+                return;
+            }
+            m.step(Dev::Keys, press(|p| &mut p.next));
+        }
+        panic!("no King on the pill");
+    };
+    for _ in 0..20 {
+        let mut m = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), None, None, None], ..default() };
+        m.players[0] = Player { cursor: 3, ..default() };
+        m.step(Dev::Keys, ok);
+        for q in 1..4 {
+            add_next_com(&mut m, Dev::Keys);
+            assert_eq!(m.driven(Dev::Keys), Some(q));
+            to_king(&mut m, q);
+            m.step(Dev::Keys, ok);
+            assert!(m.players[q].ready && at_king(&m, q), "COM {q}: {:?}", m.players[q]);
+        }
+        assert_eq!(m.screen, Screen::Confirm);
+        let a = m.args(&[]);
+        let flag = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].split(',').map(|v| v.parse::<usize>().unwrap()).collect::<Vec<_>>();
+        let (chars, outfits) = (flag("--chars"), flag("--outfits"));
+        // match order: 1P, 3P, 2P, 4P
+        for (q, slot) in [(1, 2), (2, 1), (3, 3)] {
+            assert_eq!(super::super::com_rank(&ranks, chars[slot], outfits[slot], true) as u8, king, "{a:?}");
+        }
+    }
+    // the Gauntlet: 1P on Ashley, the computer partner on Random at King
+    for _ in 0..20 {
+        let mut m = Menu::default();
+        m.sel = m.main_at(home::Row::Gauntlet);
+        m.step(Dev::Keys, ok);
+        m.step(Dev::Keys, press(|p| &mut p.right)); // Format: Doubles
+        m.step(Dev::Keys, press(|p| &mut p.up));
+        m.gauntlet.you = Some(Who::Disc(0));
+        m.step(Dev::Keys, ok);
+        assert_eq!((m.screen, m.doubles), (Screen::Chars, true));
+        m.step(Dev::Keys, ok); // 1P ready; its device picks the partner next
+        assert!(m.players[1].random && m.com_on_random(1));
+        while m.random_rank(1) != Some(king) {
+            m.step(Dev::Keys, press(|p| &mut p.next));
+        }
+        m.step(Dev::Keys, ok);
+        assert_eq!(m.gauntlet.page, Page::Ladder);
+        let mate = m.gauntlet.run.as_ref().and_then(|r| r.mate.clone()).expect("a partner");
+        let ch = mate.0.disc().expect("a disc character");
+        assert_eq!(super::super::com_rank(&ranks, ch, mate.1, true) as u8, king, "{mate:?}");
+        assert_eq!((m.gauntlet.partner, m.gauntlet.partner_costume), (Some(Who::Disc(ch)), mate.1), "kept for the run");
+    }
+}
