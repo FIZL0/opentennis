@@ -213,7 +213,7 @@ fn gauntlet_lobby_seats_the_next_rung() {
     assert_eq!(guest.team_target(1), Some(2), "the check is the Gauntlet's");
 
     // the host's △ / ✕ / L1 on 3P: turned away, no seat command
-    for k in [Press { card: true, ..Press::default() }, Press { ok: true, ..Press::default() }, Press { next: true, ..Press::default() }] {
+    for k in [Press { card: true, ..Press::default() }, Press { ok: true, ..Press::default() }, Press { next: true, ..Press::default() }, Press { kind_next: true, ..Press::default() }, Press { ok: true, right: true, ..Press::default() }] {
         m.screen = Screen::Lobby;
         m.sel = m.items().iter().position(|it| *it == super::super::Item::Seat(2)).expect("3P's card");
         out.clear();

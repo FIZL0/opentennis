@@ -1394,7 +1394,7 @@ impl Menu {
             _ => None,
         };
         // B838: 3P and 4P of a Gauntlet lobby opened to online are the next rung's computer players, not to edit
-        if bot.is_some_and(|i| self.open_held(i)) && (k.prev || k.next || k.card || (k.ok && !(k.left || k.right))) {
+        if bot.is_some_and(|i| self.open_held(i)) && (k.prev || k.next || k.card || k.ok || k.kind_prev || k.kind_next) {
             return out.push(Sound(1));
         }
         let rects = self.lobby_rects();
