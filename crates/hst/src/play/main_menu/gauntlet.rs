@@ -459,6 +459,8 @@ pub(super) struct Gauntlet {
     /// own in place.
     pub rules: RunRules,
     pub play_serve: Option<u8>,
+    /// B832a: the Quit the run? pop-up is up over the Ladder with this choice chosen (the tournament's choices).
+    pub quit: Option<usize>,
 }
 
 impl Default for Gauntlet {
@@ -482,6 +484,7 @@ impl Default for Gauntlet {
             partner_dev: None,
             rules: RunRules::default(),
             play_serve: None,
+            quit: None,
         }
     }
 }
@@ -604,6 +607,7 @@ impl Menu {
 mod draw;
 mod mod_foes;
 mod partner;
+mod quit;
 mod run_rules;
 mod step;
 #[cfg(test)]
@@ -612,6 +616,8 @@ mod tests;
 mod tests_doubles;
 #[cfg(test)]
 mod tests_mods;
+#[cfg(test)]
+mod tests_quit;
 #[cfg(test)]
 mod tests_mod_foes;
 #[cfg(test)]

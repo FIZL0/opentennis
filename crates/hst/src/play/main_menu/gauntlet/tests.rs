@@ -147,8 +147,9 @@ fn main_menu_to_a_run_and_its_end() {
     m.screen = Screen::Gauntlet;
     m.step(Dev::Keys, ok);
     assert_eq!((m.gauntlet.page, m.gauntlet.run.as_ref().map(|r| (r.start, r.wins()))), (Page::Ladder, Some((1, 0))));
-    // Back keeps the run; Gauntlet opens on its Ladder again
+    // Quit, Save and Quit keeps the run (B832a); Gauntlet opens on its Ladder again
     m.step(Dev::Keys, press(|p| p.back = true));
+    m.step(Dev::Keys, ok);
     assert_eq!((m.screen, m.sel), (Screen::Main, m.main_at(home::Row::Gauntlet)));
     assert!(m.gauntlet.run.is_some());
     m.step(Dev::Keys, ok);
