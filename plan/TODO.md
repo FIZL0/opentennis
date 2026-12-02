@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B854** Tournament doubles select: a team's two players belong on one side. Today a two-human-team cup match labels the four join panels with team names (GAMING, GAMING, ass, ass). Label the panels 1P, 2P, 3P, 4P like every other doubles select, show each team's name once over its side's pair (1P+2P = first team, 3P+4P = second), and check in the match that 1P and 2P really play as partners on one side (not one per side). Screenshot from user: context/notes/uploads/20261202-181002-image.png. Check: --shot of a doubles cup match with two named teams, plus a short match run with both teams' players on the right sides. | files: crates/hst/src/play/main_menu/roster/**, crates/hst/src/play/main_menu/assign.rs, crates/hst/src/play/tournament.rs, crates/hst/src/play/main_menu/tour.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
