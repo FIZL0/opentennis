@@ -30,7 +30,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 - [ ] **B847** (follow-up, normal) Aloha Beach: the plane after a won game flies on past where the original's ends: ours reaches z ≈ −637 before the post-point reset stops it, the original resets at z ≈ −406 (≈3.1 s, B261's RAM capture). Find why our reset comes later and match the original's timing; check against a PINE capture of the plane's z (research/journal/2026-12-02-b836-plane-engine/scripts/b836_plane.py). | files: crates/hst-play/src/play/npcs.rs, crates/hst-sim/src/npc.rs, crates/hst-sim/tests/npc.rs
 - [ ] **B848** (follow-up, normal) Aloha Beach plane: it also flies after a game won on the original's fourth named-point kind (a passing or diving winner flag the swing sets), which ours never tells apart, so ours flies less often. Port that kind into the trigger's named check; check against the game over PINE (point kind 4 at the game's end). | files: crates/hst-play/src/play/npcs.rs, crates/hst-sim/src/npc.rs, crates/hst-sim/tests/npc.rs
-- [ ] **B849** (follow-up, normal) Challenge team-up (online): the host's end-of-match menu still shows the online Rematch and Back to Lobby; give it Next Match / Try Again like an offline Challenge match while guests keep Back to Lobby | files: crates/hst-play/src/play/match_stats/next.rs, crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/online/team.rs | after: B837 | test: challenge
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

@@ -21,6 +21,8 @@ use crate::play::save_game;
 use crate::play::tournament::Dice;
 
 mod next;
+#[cfg(test)]
+mod team_next_tests;
 
 /// The class the ladder ends on (its matches only unlock costumes).
 const LAST_CLASS: u8 = 6;
@@ -450,9 +452,10 @@ impl Menu {
 
     /// At the launch: a Challenge match starts with no earlier result waiting and its own rules flags.
     pub(super) fn challenge_flags(&self, a: Vec<String>) -> Vec<String> {
-        // B837: an offline Challenge match ends on Next Match / Try Again and Return to the Menu (a team-up's keeps the
-        // online pills)
+        // B837: an offline Challenge match ends on Next Match / Try Again and Return to the Menu (a team-up's online
+        // match has its own, B849: `team_kept`)
         crate::play::match_stats::next::set_challenge(self.challenge.setup.is_some() && self.challenge.playing && !self.challenge.team);
+        crate::play::match_stats::next::set_team_challenge(None);
         match (&self.challenge.setup, self.challenge.playing) {
             (Some(s), true) => {
                 save_game::clear_result();
@@ -485,6 +488,7 @@ impl Menu {
         }
         self.challenge.playing = false;
         crate::play::match_stats::next::set_challenge(false);
+        crate::play::match_stats::next::set_team_challenge(None);
         let pick = crate::play::match_stats::next::take();
         let result = save_game::take_result();
         // F24: your side's Match Rating kept as the match's best
