@@ -1068,9 +1068,31 @@ pub(super) fn page_row(s: Screen, list: [f32; 4], n: usize, i: usize, top: usize
     (at >= 0.0 && at + 1.0 <= rows_shown(list, n, more).0 + 1e-3).then(|| slot(list, n, more, at).0)
 }
 
-/// The Settings page's first row on view: where it was, moved just enough to show the chosen row and no further than
-/// the last row needs (as Controls', `controls_top`).
+/// B840: the Settings page's first row on view after the cursor moves: the chosen row centred, held at the first and
+/// last rows (no blank past either end).
 pub(super) fn page_top(m: &Menu) -> usize {
+    let s = m.screen;
+    let n = page(s).len();
+    if n == 0 {
+        return 0;
+    }
+    let (list, _) = boxes(&m.grid, n);
+    let half = rows_shown(list, n, if pinned(s) { 1.0 } else { 0.0 }).0 / 2.0;
+    let sel = m.sel.min(n - 1);
+    let off = |top: usize| (place(s, sel) - scrolled(s, list, n, top) + 0.5 - half).abs();
+    let centred = (0..=sel).min_by(|&a, &b| off(a).total_cmp(&off(b)).then(a.cmp(&b))).unwrap_or(0);
+    view_from(m, centred)
+}
+
+/// The Settings page's first row on view as drawn: where it was, moved just enough to show the chosen row and no
+/// further than the last row needs (as Controls', `controls_top`), so a hovered row never scrolls the list.
+pub(super) fn page_view(m: &Menu) -> usize {
+    view_from(m, m.rows_top)
+}
+
+/// The Settings page's first row on view: `from`, moved just enough to show the chosen row and no further than the
+/// last row needs.
+fn view_from(m: &Menu, from: usize) -> usize {
     let s = m.screen;
     let n = page(s).len();
     if n == 0 {
@@ -1079,7 +1101,7 @@ pub(super) fn page_top(m: &Menu) -> usize {
     let (list, _) = boxes(&m.grid, n);
     let shown = rows_shown(list, n, if pinned(s) { 1.0 } else { 0.0 }).0 + 1e-3;
     let sel = m.sel.min(n.saturating_sub(1));
-    let mut top = m.rows_top.min(sel);
+    let mut top = from.min(sel);
     while top < sel && place(s, sel) - scrolled(s, list, n, top) + 1.0 > shown {
         top += 1;
     }
@@ -1241,7 +1263,7 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     look::backdrop(d);
     let n0 = d.out.len();
     let (list, side) = chrome(d, m, opts.len(), page_name(m.screen), "Changes apply right away");
-    let top = page_top(m);
+    let top = page_view(m);
     if pinned(m.screen) && top == 0 {
         pin_marks(d, list, opts.len());
     }
@@ -2179,8 +2201,8 @@ mod tests {
         }
     }
 
-    /// A page whose rows don't all fit at their pitch scrolls with the cursor as Controls' table: ↓ to the last row
-    /// moves the rows up, ↑ keeps them till the cursor passes the top (user 2026-10-21).
+    /// A page whose rows don't all fit at their pitch scrolls with the cursor: ↓ to the last row moves the rows up,
+    /// ↑ brings them back (B840: the chosen row kept centred).
     #[test]
     fn short_pages_scroll() {
         let mut scrolled = false;
@@ -2198,11 +2220,60 @@ mod tests {
                     scrolled = true;
                     assert!(page_row(s, list, n, top - 1, top).is_none());
                     m.step(Dev::Keys, press(|k| &mut k.up));
-                    assert_eq!(m.rows_top, top, "{a} {s:?}: ↑ keeps the view");
+                    assert!(m.rows_top <= top && page_row(s, list, n, m.sel, m.rows_top).is_some(), "{a} {s:?}: ↑ moves back up");
                 }
             }
         }
         assert!(scrolled, "some page scrolls somewhere");
+    }
+
+    /// B840: down a page that scrolls, the chosen row stays in the middle of the rows on view (as many above it as
+    /// below, give or take one), held at the first and last rows; a hovered row doesn't move the list.
+    #[test]
+    fn scrolled_pages_keep_the_cursor_centred() {
+        let mut centred = false;
+        // (a big Menu Size: the pages scroll)
+        for (a, k) in [4.0, 21.0 / 9.0, 16.0 / 9.0, 9.0 / 16.0, 0.4].into_iter().flat_map(|a| [(a, 1.0), (a, 1.5), (a, 2.0)]) {
+            for s in tabs_shown().iter().map(|t| t.1).chain([Screen::Advanced]).filter(|&s| s != Screen::Controls) {
+                let n = page(s).len();
+                let mut m = Menu { screen: s, grid: Grid::fit_at(a, k), ..default() };
+                let list = boxes(&m.grid, n).0;
+                for _ in 1..n {
+                    m.step(Dev::Keys, press(|k| &mut k.down));
+                    let top = m.rows_top;
+
+                    let on = |i: usize| page_row(s, list, n, i, top).is_some();
+                    // the chosen row's middle against the rows' room's, in rows (a pinned row's divider is half a row)
+                    let half = rows_shown(list, n, if pinned(s) { 1.0 } else { 0.0 }).0 / 2.0;
+                    let off = place(s, m.sel) - scrolled(s, list, n, top) + 0.5 - half;
+                    // (rows scroll one at a time, a pinned first row two: its label and divider go with it)
+                    let tol = if pinned(s) { 1.0 } else { 0.5 } + 1e-3;
+                    assert!(on(m.sel), "{a} {s:?} {}", m.sel);
+                    if top > 0 && !on(n - 1) {
+                        centred = true;
+                        assert!(off.abs() <= tol, "{a} {k} {s:?} row {}: {off} rows off the middle", m.sel);
+                        assert!(on(m.sel - 1) && on(m.sel + 1), "{a} {k} {s:?} row {}: rows above and below", m.sel);
+                    }
+                    if top == 0 && !on(n - 1) {
+                        assert!(off <= tol, "{a} {k} {s:?}: held at the top only while the row's in the top half");
+                    }
+                    if top > 0 && on(n - 1) {
+                        assert!(off >= -tol, "{a} {k} {s:?}: held at the foot only while the row's in the bottom half");
+                    }
+                }
+                assert!(on_last(s, list, n, m.rows_top), "{a} {s:?}: the last row at the foot");
+                // a hovered row (the cursor moved, no key) leaves the list where it is
+                let top = m.rows_top;
+                let up = (0..n).find(|&i| page_row(s, list, n, i, top).is_some()).unwrap();
+                m.sel = up;
+                assert_eq!(page_view(&m), top, "{a} {s:?}");
+            }
+        }
+        assert!(centred, "some page centres somewhere");
+    }
+
+    fn on_last(s: Screen, list: [f32; 4], n: usize, top: usize) -> bool {
+        page_row(s, list, n, n - 1, top).is_some()
     }
 
     /// B294: at any aspect every page's rows sit in its list over the footnote, the side panel has room, and the
