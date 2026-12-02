@@ -89,11 +89,8 @@ fn main_menu_to_a_doubles_run_and_its_save() {
     let r = m.gauntlet.run.clone().expect("a run");
     assert_eq!((r.you.0.clone(), r.mate.clone(), m.gauntlet.page), (Char::Disc(0), Some((Char::Disc(3), m.players[1].costume)), Page::Ladder));
     pair_ok(&l, &r);
-    // Play: the select again, the partner on its pick, the opponents locked on the rung's pair
-    m.step(Dev::Keys, ok());
+    // Play (B832c): the match on the run's picks, the partner on its pick, against the rung's pair
     let pair = r.pair.clone().unwrap();
-    assert_eq!((m.screen, m.players[1].char(), m.players[2].char(), m.players[3].char()), (Screen::Chars, 3, r.foe.0.disc().unwrap(), pair.0.disc().unwrap()));
-    m.step(Dev::Keys, ok());
     let out = m.step(Dev::Keys, ok());
     assert!(out.contains(&Effect::Launch), "{out:?}");
     assert_eq!((m.screen, m.doubles, m.seats), (Screen::Playing, true, [Some(Dev::Keys), None, None, None]));
@@ -137,16 +134,13 @@ fn a_second_human_partners_on_its_own_device() {
     m.step(pad, ok());
     let r = m.gauntlet.run.clone().expect("a run");
     assert_eq!((r.mate.clone(), m.gauntlet.partner_dev), (Some((Char::Disc(5), m.players[1].costume)), Some(pad)));
-    m.step(Dev::Keys, ok()); // Play
-    assert_eq!((m.screen, m.seats[1]), (Screen::Chars, Some(pad)));
-    m.step(Dev::Keys, ok());
-    let out = m.step(pad, ok());
+    let out = m.step(Dev::Keys, ok()); // Play (B832c): launched on the run's picks
     assert!(out.contains(&Effect::Launch), "{out:?}");
     assert_eq!(m.seats[..2], [Some(Dev::Keys), Some(pad)]);
     // its ○ before its pick hands the partner back to 1P's computer pick
     m.screen = Screen::Gauntlet;
     m.gauntlet.playing = false;
-    m.step(Dev::Keys, ok());
+    m.step(Dev::Keys, press(|p| p.hand = true)); // B832c: Select, the character select
     m.step(pad, press(|p| p.back = true));
     assert_eq!((m.seats[1], m.gauntlet.partner_dev), (None, None));
 }
