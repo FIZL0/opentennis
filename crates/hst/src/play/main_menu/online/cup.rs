@@ -12,7 +12,7 @@ use super::super::tour::{Page, clean};
 use super::super::{COURTS, Dev, Effect, Menu, Press, SETS, Screen, dice};
 use super::Fx;
 use crate::net::{CPU, Cmd, Net, Pick, Room, Seat};
-use crate::play::tournament::{Cup, Entry, Side};
+use crate::play::tournament::{Cup, Entry, Rules, Side};
 
 /// The lobby's name for the host's machine (and the peer an entrant typed on it plays on).
 const HOST: &str = "host";
@@ -61,7 +61,8 @@ impl Menu {
         self.tour.lobby_page = false;
         let rules = self.tour.entry.rules;
         self.tour.entry = Entry::online(&people);
-        self.tour.entry.rules = rules;
+        // F61: online cups stay singles (no Matches row there)
+        self.tour.entry.rules = Rules { doubles: false, ..rules };
         self.tour.lobby = Some((r.doubles, r.seats.clone()));
         (self.tour.cup, self.tour.online, self.tour.page) = (None, true, Page::Setup);
         (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed, self.tour.playing) = (None, None, None, None, None);

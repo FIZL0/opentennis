@@ -83,11 +83,14 @@ pub struct Rules {
     pub court: Option<usize>,
     pub final_court: Option<usize>,
     pub cpu: CpuMatches,
+    /// F61: a doubles cup: each entrant is a team (one name, two characters), every match plays as doubles.
+    #[serde(default)]
+    pub doubles: bool,
 }
 
 impl Default for Rules {
     fn default() -> Self {
-        Rules { sets: 1, games: 4, court: None, final_court: None, cpu: CpuMatches::Ask }
+        Rules { sets: 1, games: 4, court: None, final_court: None, cpu: CpuMatches::Ask, doubles: false }
     }
 }
 
@@ -278,6 +281,10 @@ pub struct Cup {
     /// before F10 has its drawn `picks` instead: they're dropped and read back as not played.
     #[serde(default)]
     pub played: Vec<Option<(usize, usize)>>,
+    /// F61: in a doubles cup, each team's second character and costume in the last match it played (`played` has the
+    /// first's).
+    #[serde(default)]
+    pub partners: Vec<Option<(usize, usize)>>,
     /// Results by round, then by match top to bottom.
     pub results: Vec<Vec<Option<Score>>>,
     /// The match played last (the Standings' last result).
@@ -309,9 +316,10 @@ impl Cup {
             }
         }
         let played = vec![None; entry.entrants.len()];
+        let partners = played.clone();
         let rounds = size.trailing_zeros() as usize;
         let results = (0..rounds).map(|r| vec![None; size >> (r + 1)]).collect();
-        let mut cup = Cup { entry, seed, lines, played, results, last: None };
+        let mut cup = Cup { entry, seed, lines, played, partners, results, last: None };
         cup.walkovers();
         cup
     }
@@ -444,13 +452,36 @@ impl Cup {
         if r + 1 == self.rounds() { self.entry.rules.final_court } else { self.entry.rules.court }
     }
 
-    /// Entrant `e`'s name: a person's, or Computer (numbered when there's more than one: Computer 2).
+    /// Entrant `e`'s name: a person's, or Computer (numbered when there's more than one: Computer 2). F61: in a
+    /// doubles cup a person's name is their team's, and a computer team is Computer Team (2, …).
     pub fn name(&self, e: usize) -> String {
         let ents = &self.entry.entrants;
-        if ents[e].human() || self.entry.computers() < 2 {
+        let computer = if self.doubles() { "Computer Team" } else { "Computer" };
+        if ents[e].human() {
             return ents[e].shown().to_string();
         }
-        format!("Computer {}", ents[..=e].iter().filter(|x| !x.human()).count())
+        if self.entry.computers() < 2 {
+            return computer.to_string();
+        }
+        format!("{computer} {}", ents[..=e].iter().filter(|x| !x.human()).count())
+    }
+
+    /// F61: a doubles cup (every entrant a team of two).
+    pub fn doubles(&self) -> bool {
+        self.entry.rules.doubles
+    }
+
+    /// F61: team `e`'s second character and costume in its match (the faces beside its name).
+    pub fn set_partner(&mut self, e: usize, pick: (usize, usize)) {
+        if let Some(p) = self.partners.get_mut(e).filter(|_| pick.0 < CHARS && pick.1 < COSTUMES) {
+            *p = Some(pick);
+        }
+    }
+
+    /// F61: the characters entrant `e` played on last: one in singles, the team's two in doubles (each once played).
+    pub fn faces(&self, e: usize) -> Vec<(usize, usize)> {
+        let second = if self.doubles() { self.partners.get(e).copied().flatten() } else { None };
+        self.played.get(e).copied().flatten().into_iter().chain(second).collect()
     }
 
     /// F10: entrant `e` plays match after match on character and costume `pick` (the faces on the cup's pages).
@@ -502,6 +533,10 @@ impl Cup {
         if c.played.len() != c.entry.entrants.len() || c.played.iter().flatten().any(|&(ch, co)| ch >= CHARS || co >= COSTUMES) {
             c.played = vec![None; c.entry.entrants.len()];
         }
+        // F61: a singles cup (or one saved before doubles cups) has no partners; a damaged list: none played yet
+        if c.partners.len() != c.entry.entrants.len() || c.partners.iter().flatten().any(|&(ch, co)| ch >= CHARS || co >= COSTUMES) {
+            c.partners = vec![None; c.entry.entrants.len()];
+        }
         let ok = SIZES.contains(&size)
             && c.lines.len() == size
             && c.results.len() == size.trailing_zeros() as usize
@@ -521,6 +556,21 @@ pub fn random_picks(seed: u64) -> [(usize, usize); 2] {
         pb.1 = (pb.1 + 1) % COSTUMES;
     }
     [pa, pb]
+}
+
+/// F61: a doubles match's four characters and costumes drawn at random with `seed`, by menu seat (the first side's two,
+/// then the other's): a pick another seat already has moves on to the character's next costume.
+pub fn random_picks4(seed: u64) -> [(usize, usize); 4] {
+    let mut dice = Dice::new(seed);
+    let mut out = [(0, 0); 4];
+    for k in 0..4 {
+        let mut p = (dice.below(CHARS), dice.below(COSTUMES));
+        while out[..k].contains(&p) {
+            p.1 = (p.1 + 1) % COSTUMES;
+        }
+        out[k] = p;
+    }
+    out
 }
 
 /// One entrant's line in the Standings' table.
@@ -705,5 +755,35 @@ mod tests {
         assert_eq!((t[b].won, t[b].lost, t[b].games, t[b].out), (1, 0, [4, 2], false));
         assert_eq!(c.last, Some(at));
         assert_eq!(Cup::from_text(&c.to_text()), Some(c));
+    }
+
+    /// F61: a doubles cup names its teams (Computer Team 2), keeps each team's two characters, and reads back as doubles;
+    /// a singles save (no partners) still loads, singles.
+    #[test]
+    fn a_doubles_cup_keeps_its_pairs() {
+        let mut e = Entry::with_names(&["Smiths", "Joneses"], 4);
+        e.rules.doubles = true;
+        let mut c = Cup::draw(e, 5);
+        assert_eq!((c.name(0), c.name(2), c.name(3)), ("Smiths".into(), "Computer Team 1".into(), "Computer Team 2".into()));
+        c.set_played(0, (3, 1));
+        c.set_partner(0, (7, 2));
+        assert_eq!(c.faces(0), [(3, 1), (7, 2)]);
+        let back = Cup::from_text(&c.to_text()).expect("reads back");
+        assert!(back.doubles() && back.faces(0) == [(3, 1), (7, 2)]);
+        let mut v: serde_json::Value = serde_json::from_str(&Cup::draw(entry(4, 4), 1).to_text()).unwrap();
+        v.as_object_mut().unwrap().remove("partners");
+        v["entry"]["rules"].as_object_mut().unwrap().remove("doubles");
+        let old = Cup::from_text(&v.to_string()).expect("a singles save from before doubles cups");
+        assert!(!old.doubles() && old.partners == vec![None; 4]);
+    }
+
+    #[test]
+    fn four_random_picks_never_clash() {
+        for seed in 0..500 {
+            let p = random_picks4(seed);
+            for i in 0..4 {
+                assert!(p[i].0 < CHARS && p[i].1 < COSTUMES && !p[..i].contains(&p[i]), "seed {seed}: {p:?}");
+            }
+        }
     }
 }

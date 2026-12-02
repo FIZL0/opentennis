@@ -77,7 +77,7 @@ pub(super) fn card(d: &mut Draw, c: &Cup, on: bool, [x, y, ch]: [f32; 3]) {
     let chip_x = x + CARD_W - 9.0 - cw;
     d.box3([chip_x, y + 3.0 + (HEAD_H - 15.0) / 2.0, cw, 15.0], 6.0, [Some(super::INK), None, Some(READY)], 128.0);
     d.label(words, chip_x + cw / 2.0, y + 3.0 + (HEAD_H - 10.0) / 2.0 - 0.5, 10.0, cw - 8.0, WHITE);
-    d.outlined(|d| fit(d, "Tournament", x + 10.0, y + 3.0 + (HEAD_H - 14.0) / 2.0, 14.0, chip_x - x - 16.0, WHITE));
+    d.outlined(|d| fit(d, if c.doubles() { "Doubles Tournament" } else { "Tournament" }, x + 10.0, y + 3.0 + (HEAD_H - 14.0) / 2.0, 14.0, chip_x - x - 16.0, WHITE));
     // the middle: the next round big, its match under it, the field under that
     let top = y + 5.0 + HEAD_H;
     let room = ch - (3.0 + HEAD_H + 2.0 + 6.0 + FACT_H + 6.0);
