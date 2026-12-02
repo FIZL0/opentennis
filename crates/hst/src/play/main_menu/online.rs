@@ -1251,6 +1251,8 @@ impl Menu {
                 self.online_enter(out);
                 if cup {
                     out.push(Effect::Online(Fx::Net(Cmd::Tour(true))));
+                    // B825: the lobby's page is the cup's Who's playing?
+                    self.cup_open(out);
                 }
             }
             Row::Challenge => self.team_host(Cmd::TeamUp(crate::net::TEAM_CHALLENGE), out),
@@ -3370,15 +3372,19 @@ mod tests {
         };
         let r = open(&mut m);
         m.heard(Event::Room(r.clone()));
-        assert_eq!(m.screen, Screen::Chars);
+        // B825: Tournament's lobby opens on the cup's Who's playing?, not the select; Back leaves all the same
+        assert_eq!(m.screen, Screen::Tournament);
         let fx = m.step(dev, back);
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Leave))), "{fx:?}");
         assert_eq!((m.screen, m.sel, m.net.room.is_some(), m.net.hosting), (Screen::Main, m.main_at(super::super::home::Row::Tournament), false, false));
         m.heard(Event::Room(r));
         assert_eq!((m.screen, m.net.room.is_some()), (Screen::Main, false), "a late line-up from the lobby left");
-        // opened again; seen once, the lobby is where the select goes back to
-        let r = open(&mut m);
-        m.heard(Event::Room(r));
+        // opened again (B825: a Doubles lobby, as Tournament's opens on the cup's page); seen once, the lobby is where
+        // the select goes back to
+        let mut fx = Vec::new();
+        (m.net.go, m.net.fit, m.doubles) = (Some(Go::Host), 0, true);
+        m.online_enter(&mut fx);
+        m.heard(Event::Room(room(fx)));
         assert_eq!(m.screen, Screen::Chars);
         m.step(dev, ok);
         assert_eq!(m.screen, Screen::Lobby);
@@ -3412,7 +3418,9 @@ mod tests {
         let (ok, back, up) = (Press { ok: true, ..default() }, Press { back: true, ..default() }, Press { up: true, ..default() });
         let mut m = Menu { seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
         let mut fx = Vec::new();
-        m.club_online(super::super::home::Row::Tournament, &mut fx);
+        // a Doubles lobby (B825: Tournament's opens on the cup's page instead)
+        (m.net.go, m.net.fit, m.doubles) = (Some(Go::Host), 0, true);
+        m.online_enter(&mut fx);
         let Some(Effect::Online(Fx::Net(Cmd::Host(mut r)))) = fx.into_iter().find(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Host(_))))) else { panic!() };
         m.heard(Event::Room(r.clone()));
         m.step(dev, ok);
@@ -3444,7 +3452,9 @@ mod tests {
         // B195 / B392: Host → the lobby (no character yet, 1P alone) → its select → lobby. F25: Tournament hosts, its
         // lobby opened on Tournament
         let fx = m.step(dev, ok);
-        assert_eq!((m.screen, m.net.go), (Screen::Chars, Some(Go::Host)), "M120: straight to the lobby's select");
+        // B825: Tournament's lobby opens on the cup's Who's playing?; the rest walks the lobby's select as any host's
+        assert_eq!((m.screen, m.net.go), (Screen::Tournament, Some(Go::Host)), "B825: the cup's page");
+        (m.screen, m.tour.online) = (Screen::Chars, false);
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "{fx:?}");
         let Some(Effect::Online(Fx::Net(Cmd::Host(r)))) = fx.into_iter().find(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Host(_))))) else { panic!() };
         assert_eq!((r.doubles, r.open(), r.picking.contains("host")), (true, 3, true));

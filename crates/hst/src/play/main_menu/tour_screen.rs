@@ -72,6 +72,12 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
     let lw = if wide { (w * 0.56).min(360.0) } else { w.min(420.0) };
     let lx = if wide { x + 40.0 } else { x + (w - lw) / 2.0 };
     d.outlined(|d| d.text("Who's playing?", lx, y, 24.0, WHITE));
+    // B825: online, the lobby's code and how its relay goes, top right (over the panel when wide)
+    let guest = m.tour.online && !m.net.hosting;
+    if m.tour.online {
+        let right = if wide { lx + lw + 30.0 + (x + w - lx - lw - 30.0).min(300.0) } else { x + w };
+        super::online::corner(d, m, right, y - 2.0, 28.0, lx + d.width("Who's playing?", 24.0) + 16.0);
+    }
     let foot = format!("{} name{} · {} computer player{}{}", e.people(), if e.people() == 1 { "" } else { "s" }, e.computers(), if e.computers() == 1 { "" } else { "s" }, match e.byes() {
         0 => String::new(),
         1 => " · 1 bye".into(),
@@ -84,7 +90,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
     let saved = m.tour_saved();
     for (i, (l, at)) in lines.iter().zip(&tops).enumerate() {
         let Some(ry) = *at else { continue };
-        let on = i == m.sel && m.tour.typing.as_ref().is_none_or(|t| !t.2);
+        let on = i == m.sel && m.tour.typing.as_ref().is_none_or(|t| !t.2) && !guest;
         let rh = hs[i] - 4.0;
         let rect = [lx, ry, lw, rh];
         match *l {
@@ -136,7 +142,26 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [lx - 60.0 + hand_x, ry + rh / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
         }
     }
+    // B825: narrow, the lobby's line takes the foot's place
+    let foot = if m.tour.online && !wide { m.cup_page_line() } else { foot };
     d.outlined(|d| fit_text(d, &foot, lx, y + h - 18.0, 13.0, lw, WHITE));
+    if wide && m.tour.online {
+        let px = lx + lw + 30.0;
+        let pw = (x + w - px).min(300.0);
+        if pw < 150.0 {
+            return;
+        }
+        d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
+        d.text(&format!("{}-player cup", e.size), px + 16.0, y + 48.0, 24.0, INK);
+        para(d, &m.cup_page_line(), px + 16.0, y + 84.0, pw - 32.0, 13.0, 3, INK);
+        let words = if guest {
+            "This is the host's list: everyone in the lobby is on it. Each match, its players pick their characters on their own machines while the others watch."
+        } else {
+            "Each friend shows up under their lobby name. Type more names to play on this machine; the lines past the last name are computer players."
+        };
+        para(d, words, px + 16.0, y + 136.0, pw - 32.0, 13.0, 6, MUTED);
+        return;
+    }
     if wide {
         let px = lx + lw + 30.0;
         let pw = (x + w - px).min(300.0);

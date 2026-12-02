@@ -17,6 +17,18 @@ use crate::play::tournament::{Cup, Entry, Side};
 /// The lobby's name for the host's machine (and the peer an entrant typed on it plays on).
 const HOST: &str = "host";
 
+/// The lobby's people as a cup's entrants (name, machine): the host first (on its own machine: no peer), then the
+/// guests by their lobby names, one with none as "Player N".
+fn lobby_people(r: &Room) -> Vec<(String, String)> {
+    let mut people: Vec<(String, String)> = Vec::new();
+    for (peer, name) in r.names.iter().filter(|(p, _)| *p == HOST).chain(r.names.iter().filter(|(p, _)| *p != HOST)) {
+        let name = clean(name);
+        let name = if name.is_empty() { format!("Player {}", people.len() + 1) } else { name };
+        people.push((name, if peer == HOST { String::new() } else { peer.clone() }));
+    }
+    people
+}
+
 impl Menu {
     /// The host's mode pill (□ or ✕ on it): Singles → Doubles → Tournament → Singles.
     pub(super) fn mode_cmd(r: &Room) -> Cmd {
@@ -31,12 +43,8 @@ impl Menu {
     /// first), to add names to, set the rules and draw. `false`: not a Tournament lobby.
     pub(super) fn cup_setup(&mut self, out: &mut Vec<Effect>) -> bool {
         let Some(r) = self.net.room.as_ref().filter(|r| r.tour && self.net.hosting) else { return false };
-        let mut people: Vec<(String, String)> = Vec::new();
-        for (peer, name) in r.names.iter().filter(|(p, _)| *p == HOST).chain(r.names.iter().filter(|(p, _)| *p != HOST)) {
-            let name = clean(name);
-            let name = if name.is_empty() { format!("Player {}", people.len() + 1) } else { name };
-            people.push((name, if peer == HOST { String::new() } else { peer.clone() }));
-        }
+        let people = lobby_people(r);
+        self.tour.lobby_page = false;
         let rules = self.tour.entry.rules;
         self.tour.entry = Entry::online(&people);
         self.tour.entry.rules = rules;
@@ -225,6 +233,7 @@ impl Menu {
     /// lobby when the host's changes, onto its Standings (the champion's page once it's won), and off them back to the
     /// lobby when the host ends it.
     pub(super) fn cup_sync(&mut self, net: &Net) {
+        self.cup_page_follow();
         if let Some(c) = self.cup_wire() {
             net.send(Cmd::Cup(c));
         }
@@ -284,7 +293,7 @@ impl Menu {
     /// A guest follows the lobby's cup: taken when the host's text changes, its pages shown over the lobby while it
     /// runs (not over a prompt), the lobby again once it's ended.
     pub(super) fn cup_follow(&mut self) {
-        if self.net.hosting || self.net.started {
+        if self.net.hosting || self.net.started || self.cup_guest_page() {
             return;
         }
         let Some(r) = self.net.room.as_ref() else { return };
@@ -308,6 +317,8 @@ impl Menu {
                 self.tour.revealed = Some(Instant::now());
             }
             (self.tour.cup, self.tour.online, self.tour.ask, self.tour.skipping) = (Some(c), true, None, None);
+            // B825: drawn: the page no longer stands for the lobby (once the cup ends, the lobby is)
+            self.tour.lobby_page = false;
         }
         // an open lobby sits on its character select: the draw takes a guest off it too
         let off_select = drawn && !self.tour.picking && matches!(self.screen, Screen::Chars | Screen::Confirm);
@@ -355,6 +366,147 @@ impl Menu {
     /// Whether the lobby's mode item reads Tournament.
     pub(super) fn cup_lobby(&self) -> bool {
         self.net.room.as_ref().is_some_and(|r| r.tour)
+    }
+
+    /// B825: Tournament chosen online (its Clubhouse tile, or the list menu's Host a tournament): the lobby opening
+    /// (`club_online`) shows the offline cup's Who's playing? straight away, the host's own name on it; the guests are
+    /// added as they join (`cup_page_follow`), and the host's Draw starts the cup as ever.
+    pub(in super::super) fn cup_open(&mut self, out: &mut Vec<Effect>) {
+        let me = self.player_name(0).map(|n| clean(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Player 1".into());
+        let rules = self.tour.entry.rules;
+        // the host's own line is the lobby's (its name follows the lobby's, `cup_page_follow`), not a typed one
+        self.tour.entry = Entry::online(&[(me, HOST.into())]);
+        self.tour.entry.rules = rules;
+        (self.tour.cup, self.tour.lobby, self.tour.online, self.tour.page, self.tour.lobby_page) = (None, None, true, Page::Setup, true);
+        (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed, self.tour.playing) = (None, None, None, None, None);
+        (self.tour.lined, self.tour.picking, self.tour.skipping, self.tour.wire) = (None, false, None, String::new());
+        self.go(Screen::Tournament, out);
+    }
+
+    /// B825: the host's Back on a Who's playing? that stands for the lobby: out of the lobby (asked first with others
+    /// in it), back where it was opened from.
+    pub(in super::super) fn cup_leave(&mut self, out: &mut Vec<Effect>) {
+        if !self.ask_leave(out) {
+            self.tour.lobby_page = false;
+            self.tour.online = false;
+            self.chars_back(out);
+        }
+    }
+
+    /// B825: the host's Draw on a Who's playing? that stood for the lobby: the lobby as it is now is the one End cup
+    /// puts back.
+    pub(in super::super) fn cup_drawn(&mut self) {
+        if !std::mem::take(&mut self.tour.lobby_page) || !self.tour.online {
+            return;
+        }
+        if self.tour.lobby.is_none() {
+            self.tour.lobby = self.net.room.as_ref().map(|r| (r.doubles, r.seats.clone()));
+        }
+    }
+
+    /// B825: a lobby person's line on the host's Who's playing? (a guest's, or the host's own): their lobby name, set
+    /// in Settings, not retyped or taken off here (a guest leaves the lobby for that).
+    pub(in super::super) fn cup_guest_line(&self, i: usize) -> bool {
+        self.tour.online && self.tour.entry.entrants.get(i).is_some_and(|e| !e.peer.is_empty())
+    }
+
+    /// B825: whether this machine's Who's playing? stands for an online lobby (the host's to edit, a guest's to watch).
+    pub(in super::super) fn cup_page(&self) -> bool {
+        self.tour.online && self.tour.lobby_page && self.tour.cup.is_none() && self.tour.page == Page::Setup
+    }
+
+    /// B825: each frame, before the cup's own sync: the host's Who's playing? that stands for the lobby follows it (a
+    /// guest who joins takes the first computer line by their lobby name, one who leaves gives it back; the names
+    /// typed here stay), and comes back after a cancelled leave; a lobby that failed shows why on its own screen; a
+    /// guest's page is armed again for its next lobby.
+    pub(super) fn cup_page_follow(&mut self) {
+        if self.net.room.is_none() && !self.net.hosting && !self.cup_page() {
+            self.tour.lobby_page = true;
+        }
+        if self.cup_page() && self.net.fail.is_some() && self.screen == Screen::Tournament {
+            (self.tour.online, self.tour.lobby_page) = (false, false);
+            (self.screen, self.sel) = (Screen::Lobby, 0);
+            return;
+        }
+        if !self.net.hosting || !self.cup_page() {
+            return;
+        }
+        let Some(r) = self.net.room.as_ref().filter(|r| r.tour && r.cup.is_empty()) else { return };
+        let e = &mut self.tour.entry;
+        while let Some(i) = e.entrants.iter().position(|x| !x.peer.is_empty() && !r.names.contains_key(&x.peer)) {
+            if !e.remove(i) {
+                break;
+            }
+        }
+        for (name, peer) in lobby_people(r) {
+            let peer = if peer.is_empty() { HOST.to_string() } else { peer };
+            match e.entrants.iter_mut().find(|x| x.peer == peer) {
+                Some(x) => x.name = name,
+                None => _ = e.add_entrant(crate::play::tournament::Entrant::on(&name, &peer)),
+            }
+        }
+        if self.screen == Screen::Lobby && !self.lobby_asking() {
+            (self.screen, self.sel) = (Screen::Tournament, 0);
+        }
+    }
+
+    /// B825: a guest in a Tournament lobby before its first draw is on the host's Who's playing?, read-only, its
+    /// names the lobby's people as they join and leave (its select, the confirm or the lobby give way to it; not a
+    /// prompt). Off it, into the lobby, if the host turns the lobby to Singles or Doubles. `true`: on it.
+    fn cup_guest_page(&mut self) -> bool {
+        let Some(r) = self.net.room.as_ref() else { return false };
+        let watching = self.tour.lobby_page && r.tour && r.cup.is_empty();
+        if !watching {
+            if self.cup_page() && r.cup.is_empty() {
+                self.tour.online = false;
+                if self.screen == Screen::Tournament {
+                    (self.screen, self.sel) = (Screen::Lobby, 0);
+                }
+                return true;
+            }
+            return false;
+        }
+        let rules = self.tour.entry.rules;
+        self.tour.entry = Entry::online(&lobby_people(r));
+        self.tour.entry.rules = rules;
+        (self.tour.online, self.tour.cup, self.tour.page, self.tour.typing) = (true, None, Page::Setup, None);
+        if matches!(self.screen, Screen::Lobby | Screen::Chars | Screen::Confirm) && !self.lobby_asking() && !self.tour.picking {
+            (self.screen, self.sel) = (Screen::Tournament, 0);
+        }
+        true
+    }
+
+    /// B825: `--shot` samples `tour-online` (the host's Who's playing? opened on the Tournament tile, two guests
+    /// joined, a name typed) and `tour-online-guest` (the same lobby from a guest's machine).
+    pub(in super::super) fn cup_sample(&mut self, guest: bool) {
+        let mut r = Room { name: "MAYA".into(), tour: true, doubles: true, seats: vec![None; 4], ..Default::default() };
+        for (p, n) in [(HOST, "MAYA"), ("k51qzi5uqu5d", "Sunny Day"), ("r8mxw2pa0c1e", "ACE-42")] {
+            r.names.insert(p.into(), n.into());
+        }
+        self.net.room = Some(r);
+        (self.net.go, self.net.short, self.net.joinable) = (Some(super::Go::Host), "K7QX".into(), true);
+        (self.net.hosting, self.net.me) = (true, HOST.into());
+        self.seats[0] = Some(Dev::Keys);
+        self.cup_open(&mut Vec::new());
+        self.cup_page_follow();
+        self.tour.entry.add("Grandpa");
+        if guest {
+            (self.net.hosting, self.net.me, self.net.go) = (false, "k51qzi5uqu5d".into(), Some(super::Go::Code));
+            self.cup_follow();
+        }
+    }
+
+    /// B825: the line on an online Who's playing? under the code: the lobby's state, else what happens next.
+    pub(in super::super) fn cup_page_line(&self) -> String {
+        if let Some(s) = super::status_line(self) {
+            return s;
+        }
+        let host = self.net.room.as_ref().and_then(|r| r.names.get(HOST)).map(|n| clean(n)).filter(|n| !n.is_empty());
+        match (self.net.hosting, self.net.room.is_some()) {
+            (true, false) => "Opening the lobby...".into(),
+            (true, true) => "Friends who join with the code are added. Draw when everyone's in.".into(),
+            (false, _) => format!("Waiting for {} to draw.", host.unwrap_or_else(|| "the host".into())),
+        }
     }
 }
 
@@ -640,5 +792,149 @@ mod tests {
         m.seats = [Some(Dev::Pad(pad)), None, None, None];
         assert_eq!(m.cup_devices(&room, HOST, &[]), vec![Dev::Pad(pad), Dev::Keys]);
         assert!(m.cup_devices(&room, "p9", &[]).is_empty(), "a machine watching has none");
+    }
+
+    /// B825: the lobby as the host's machine has it once open: the host, and the guests `names` (peer, name).
+    fn opened(m: &mut Menu, names: &[(&str, &str)]) {
+        let mut r = Room { tour: true, doubles: true, seats: vec![None; 4], ..Default::default() };
+        for (p, n) in [(HOST, "Ann")].iter().chain(names) {
+            r.names.insert((*p).into(), (*n).into());
+        }
+        (m.net.room, m.net.short) = (Some(r), "K7QX".into());
+    }
+
+    /// B825: the host's Tournament tile, online, from the Clubhouse.
+    fn host_from_tile() -> (Menu, Vec<Effect>) {
+        let mut m = Menu::default();
+        m.seats[0] = Some(Dev::Keys);
+        let mut out = vec![];
+        m.club_online(super::super::super::home::Row::Tournament, &mut out);
+        (m, out)
+    }
+
+    /// A guest's machine joining the host's lobby `room` from its select (as a join lands).
+    fn guest_joins(room: &Room) -> Menu {
+        let mut g = Menu { screen: Screen::Chars, ..Default::default() };
+        (g.net.go, g.net.me) = (Some(super::super::Go::Code), "p2".into());
+        // still joining: no room yet
+        g.cup_page_follow();
+        g.net.room = Some(room.clone());
+        g.cup_follow();
+        g
+    }
+
+    fn shown(m: &Menu) -> Vec<String> {
+        m.tour.entry.entrants.iter().map(|e| e.shown().to_string()).collect()
+    }
+
+    /// B825: Online + the Tournament tile opens the lobby straight onto the offline cup's Who's playing? (names, rules,
+    /// Draw), the host on it; once the lobby is up its code and relay status are on the page (the code pill).
+    #[test]
+    fn tile_opens_the_setup_page_with_the_code() {
+        let (mut m, out) = host_from_tile();
+        let cmds = net(&out);
+        assert!(cmds.iter().any(|c| matches!(c, Cmd::Host(_))) && cmds.contains(&Cmd::Tour(true)), "{cmds:?}");
+        assert_eq!((m.screen, m.tour.page, m.tour.online, m.net.hosting), (Screen::Tournament, Page::Setup, true, true));
+        assert!(m.cup_page() && m.tour.cup.is_none());
+        let lines = m.tour_lines();
+        assert!(lines.contains(&super::super::super::tour::Line::Add) && lines.contains(&super::super::super::tour::Line::Draw));
+        opened(&mut m, &[]);
+        m.cup_page_follow();
+        let pill = super::super::super::frame::hex(0x1d2a44);
+        let t = super::super::super::pointer::tests::text_with_mods(0);
+        for view in [[0.0, 0.0, 640.0, 448.0], [-107.0, 0.0, 747.0, 448.0]] {
+            m.grid.view = view;
+            let d = super::super::super::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+            let code: Vec<_> = d.out.iter().filter(|q| q.rgb == pill).collect();
+            assert!(!code.is_empty(), "the code pill at {view:?}");
+            assert!(code.iter().all(|q| q.dst[0] >= view[0] && q.dst[0] + q.dst[2] <= view[2] + 0.5), "inside the view at {view:?}");
+        }
+    }
+
+    /// B825: a guest who joins is an entrant on the host's page (by lobby name, on their machine) and on the guest's
+    /// own (read-only: its presses start nothing); the host can still type names; one who leaves gives the line back.
+    #[test]
+    fn a_joined_guest_is_an_entrant_on_both_machines() {
+        let (mut m, _) = host_from_tile();
+        opened(&mut m, &[("p2", "Bo")]);
+        m.cup_page_follow();
+        assert_eq!(&shown(&m)[..2], ["Ann", "Bo"]);
+        assert_eq!(m.tour.entry.entrants[1].peer, "p2");
+        m.tour.typing = Some((super::super::super::tour::NEW, "Cy".into(), false));
+        m.tour_commit(false, &mut vec![]);
+        m.cup_page_follow();
+        assert_eq!(&shown(&m)[..3], ["Ann", "Bo", "Cy"], "a typed name stays");
+        // a guest's line is theirs: not retyped or taken off here
+        m.sel = 1;
+        m.tour_step(Dev::Keys, Press { card: true, ..Default::default() }, &mut vec![]);
+        m.tour_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut vec![]);
+        assert!(m.tour.typing.is_none() && shown(&m)[1] == "Bo");
+        let mut g = guest_joins(m.net.room.as_ref().unwrap());
+        assert_eq!((g.screen, g.tour.page, g.tour.online), (Screen::Tournament, Page::Setup, true));
+        assert_eq!(&shown(&g)[..2], ["Ann", "Bo"]);
+        assert!(g.tour_lines().iter().all(|l| matches!(l, super::super::super::tour::Line::Name(_))), "names only");
+        let mut out = vec![];
+        g.tour_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
+        g.tour_step(Dev::Keys, Press { name: true, ..Default::default() }, &mut out);
+        assert!(net(&out).is_empty() && g.tour.cup.is_none(), "{out:?}");
+        // a third machine joins: on both
+        for x in [&mut m, &mut g] {
+            x.net.room.as_mut().unwrap().names.insert("p3".into(), "Dee".into());
+        }
+        m.cup_page_follow();
+        g.cup_follow();
+        assert!(shown(&m).contains(&"Dee".to_string()) && shown(&g).contains(&"Dee".to_string()));
+        // Bo leaves the lobby: their line is a computer player's again
+        m.net.room.as_mut().unwrap().names.remove("p2");
+        m.cup_page_follow();
+        assert!(!shown(&m).contains(&"Bo".to_string()) && shown(&m).contains(&"Cy".to_string()));
+        // the host turns the lobby to Singles: the guest is back in the lobby
+        g.net.room.as_mut().unwrap().tour = false;
+        g.cup_follow();
+        assert_eq!((g.screen, g.tour.online), (Screen::Lobby, false));
+    }
+
+    /// B825: the host's Draw starts the cup as ever; the guest follows onto the same Standings, and End cup later puts
+    /// back the lobby as it was at the draw.
+    #[test]
+    fn draw_reaches_the_standings_on_both() {
+        let (mut m, _) = host_from_tile();
+        opened(&mut m, &[("p2", "Bo")]);
+        m.cup_page_follow();
+        let mut g = guest_joins(m.net.room.as_ref().unwrap());
+        m.sel = m.tour_lines().iter().position(|l| *l == super::super::super::tour::Line::Draw).unwrap();
+        m.tour_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut vec![]);
+        assert_eq!((m.screen, m.tour.page), (Screen::Tournament, Page::Standings));
+        assert!(!m.tour.lobby_page && m.tour.lobby.is_some());
+        let text = m.cup_wire().expect("the cup goes out");
+        g.net.room.as_mut().unwrap().cup = text.clone();
+        g.cup_follow();
+        assert_eq!((g.screen, g.tour.page, g.tour.online), (Screen::Tournament, Page::Standings, true));
+        assert_eq!(g.tour.cup.as_ref().map(Cup::to_text), Some(text));
+        assert!(!g.tour.lobby_page);
+        // the cup ended: the guest goes to the lobby as before (F9b), not back to the page
+        g.net.room.as_mut().unwrap().cup.clear();
+        g.cup_follow();
+        assert_eq!(g.screen, Screen::Lobby);
+    }
+
+    /// B825: the host's Back on the page leaves the lobby (asked first with a guest in it); a cancelled leave comes
+    /// back to the page.
+    #[test]
+    fn back_leaves_the_lobby() {
+        let (mut m, _) = host_from_tile();
+        opened(&mut m, &[("p2", "Bo")]);
+        m.cup_page_follow();
+        let mut out = vec![];
+        m.tour_step(Dev::Keys, Press { back: true, ..Default::default() }, &mut out);
+        assert!(m.net.leave.is_some() && m.screen == Screen::Lobby, "asked first");
+        m.net.leave = None;
+        m.cup_page_follow();
+        assert_eq!(m.screen, Screen::Tournament, "cancelled: back on the page");
+        let (mut m, _) = host_from_tile();
+        opened(&mut m, &[]);
+        let mut out = vec![];
+        m.tour_step(Dev::Keys, Press { back: true, ..Default::default() }, &mut out);
+        assert!(net(&out).contains(&Cmd::Leave) && m.screen != Screen::Tournament && !m.tour.online, "{:?}", m.screen);
     }
 }

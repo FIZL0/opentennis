@@ -167,6 +167,8 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         "code" | "name" | "relay-url" => Screen::Code,
         "addmods" | "browsemods" | "uploadmods" | "mymods" | "signinmods" | "phonemods" | "phonemods-ask" => Screen::Mods,
         "extras" => Screen::Extras,
+        // B825: the online Who's playing? (host, guest)
+        "tour-online" | "tour-online-guest" => Screen::Tournament,
         // F8: Tournament mode's pages
         "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" | "tour-table" | "tour-big" | "tour-quit" => Screen::Tournament,
         // F28: Gauntlet's pages with a run's rules set (`gauntlet-…-rules`, `-rules-box`)
