@@ -64,9 +64,8 @@ mod tests {
             m = spin_model(&m, &IDENTITY, 0.2, 1.0, [1.0, 2.0, 3.0]);
         }
         let q = rotation(&m);
-        for r in 0..3 {
-            let local = Vec3::AXES[r];
-            let want = Vec3::new(m[r][0], m[r][1], m[r][2]);
+        for (r, (local, row)) in Vec3::AXES.into_iter().zip(m).enumerate() {
+            let want = Vec3::new(row[0], row[1], row[2]);
             assert!((q * local - want).length() < 1e-4, "axis {r}: {} vs {want}", q * local);
         }
         // it did turn, about x only
