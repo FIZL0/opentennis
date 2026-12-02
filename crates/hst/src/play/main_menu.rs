@@ -78,6 +78,7 @@ mod online;
 mod options;
 mod osk;
 mod over;
+mod pill_words;
 mod mods_kind;
 mod mods_screen;
 mod pointer;
@@ -1731,9 +1732,10 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
 fn mode_bar(d: &mut Draw, i: usize, on: bool, [x, y, w, h]: [f32; 4], words: &str) {
     let fill = if on { MODE_FILL[i] } else { MODE_FILL[i].map(|c| c * 0.7) };
     d.pill_at([x, y, w, h], [INK, if on { WHITE } else { [90.0; 3] }, fill], if on { 128.0 } else { 90.0 });
-    let size = h * 0.8;
+    // B816a: as tall as fits with the g's tail still inside the pill
+    let (size, dy) = pill_words::fit(h, 0.8);
     let start = d.out.len();
-    d.label(words, x + w / 2.0, y + h * 0.09, size, w - h, if on { WHITE } else { [100.0; 3] });
+    d.label(words, x + w / 2.0, y + dy, size, w - h, if on { WHITE } else { [100.0; 3] });
     if !on {
         d.out[start..].iter_mut().for_each(|q| q.alpha = 90.0);
     }
