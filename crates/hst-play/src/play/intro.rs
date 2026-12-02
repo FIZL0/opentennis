@@ -355,9 +355,9 @@ fn hold(w: &mut World) {
 /// with those clocks where the intro left them. Only the drawn motions and the held ball's spot (rewritten every
 /// tick before the toss; the toss leaves from the player's matrix, `serve::toss_points`), so the sim and its RNG
 /// are as the setup left them. The court's creatures and props stay on their own frame (B180: the tick would run a
-/// ball-struck prop's topple clip on a loop).
+/// ball-struck prop's topple clip on a loop); the walkers on their own intro tick's, `npcs::intro_figures`).
 fn pose_players(w: &mut World) {
-    for r in [w.run_system_cached(super::motions), w.run_system_cached(crate::character::tick), w.run_system_cached(super::npcs::hold_triggers), w.run_system_cached(super::held_ball)] {
+    for r in [w.run_system_cached(super::motions), w.run_system_cached(crate::character::tick), w.run_system_cached(super::npcs::hold_triggers), w.run_system_cached(super::npcs::intro_figures::show_walkers), w.run_system_cached(super::held_ball)] {
         if let Err(e) = r {
             warn!("intro pose: {e}");
         }
@@ -367,11 +367,12 @@ fn pose_players(w: &mut World) {
 /// The intro's sounds, each tick's once (the original's, recorded on courts 8, 4 and 5): the BGM starts with the
 /// intro (the match's ticks leave it running), the gallery cheers from tick 1 as after a point (program 10 from
 /// stand to stand, but not in the rain), and the banner's sound plays `BANNER_SOUND` ticks after the banner.
-fn sounds(intro: Option<ResMut<Intro>>, g: Option<Res<Game>>, sound: Option<Res<Sound>>, music: Option<Res<MusicBanks>>, gallery: Option<Res<GalleryBank>>, system: Option<Res<SystemBank>>) {
-    let (Some(mut intro), Some(g), Some(sound)) = (intro, g, sound) else { return };
+fn sounds(intro: Option<ResMut<Intro>>, g: Option<Res<Game>>, sound: Option<Res<Sound>>, music: Option<Res<MusicBanks>>, gallery: Option<Res<GalleryBank>>, system: Option<Res<SystemBank>>, mut npcs: Option<ResMut<super::npcs::Npcs>>) {
+    // the figures tick even with no sound out
+    let (Some(mut intro), Some(g)) = (intro, g) else { return };
     let intro = &mut *intro;
     if intro.heard.is_none() {
-        if let Some((bank, mid)) = music.as_ref().and_then(|m| m.bgm.as_ref()) {
+        if let (Some(sound), Some((bank, mid))) = (&sound, music.as_ref().and_then(|m| m.bgm.as_ref())) {
             sound.music(bank, mid, 55);
         }
         intro.heard = Some(0);
@@ -381,17 +382,26 @@ fn sounds(intro: Option<ResMut<Intro>>, g: Option<Res<Game>>, sound: Option<Res<
         let t = intro.heard.unwrap() + 1;
         intro.heard = Some(t);
         let roll = &mut || intro.rng.next();
+        // B853: the court's figures tick through the intro as in play: the crowd and the walkers before the gallery's
+        // cheer, the marks and the manager's tick count after it (`npcs::intro_figures`)
+        let raining = matches!(crate::weather::now(), 2 | 3);
+        if let Some(npcs) = npcs.as_deref_mut() {
+            super::npcs::intro_figures::tick(npcs, &g, raining, roll);
+        }
         if t == 1 {
             intro.gallery.point(Reaction { cheer: true, event: None, chain: false }, roll);
         }
         if !matches!(crate::weather::now(), 2 | 3) {
             for (p, angle) in intro.gallery.step(g.stage, g.players.len() as u32, false, &sound::Watch::default(), roll) {
-                if let Some(b) = &cheers {
+                if let (Some(b), Some(sound)) = (&cheers, &sound) {
                     sound.play_toward(b, p, angle);
                 }
             }
+            if let Some(npcs) = npcs.as_deref_mut() {
+                super::npcs::intro_figures::manager(npcs, roll);
+            }
         }
-        if let (true, Some(Some(b))) = (t == intro.banner_tick + BANNER_SOUND, system.as_ref().map(|s| &s.0)) {
+        if let (true, Some(Some(b)), Some(sound)) = (t == intro.banner_tick + BANNER_SOUND, system.as_ref().map(|s| &s.0), &sound) {
             sound.play_centre(b, sound::Play { slot: 9, program: 0, key: 8, volume: 0x80, speed: 1.0 });
         }
     }

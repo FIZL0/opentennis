@@ -37,6 +37,7 @@ use crate::{Args, GameSpace};
 
 mod court_clear;
 mod court_people;
+pub(super) mod intro_figures;
 mod point_kind;
 #[cfg(test)]
 pub(super) use court_people::seen as court_people_seen;
