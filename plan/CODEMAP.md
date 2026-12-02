@@ -122,6 +122,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
 - `play/main_menu/clubhouse.rs` the Clubhouse home (F22; F53 one play menu): who's-playing switch (`clubhouse/switch.rs`), mode tiles, pills, sky by local hour, layout by view; Friends here co-op (F54: `clubhouse/co_op.rs`): player 2 on the partner seat in Challenge, Gauntlet, Daily · `play/main_menu/contest.rs` Challenge / Gauntlet picks on the roster (F22): locked opponents, greyed disallowed characters, conditions strip · `play/main_menu/arena.rs` the orbit stage behind Challenge and Gauntlet (F25): sky, stars, planet, trophy and the medals column · `play/main_menu/backdrop.rs` the NASA photo backdrops over the Challenge, Gauntlet and tournament bracket skies (F50; baked by `tools/backdrops.py`)
 - `play/main_menu/tour_screen.rs` Tournament pages laid out (F8): Who's playing?, the bracket page on a night stadium sky closing in on the cup with faces, gold winner paths and the VS bar with Play, the standings table over it on Tab (F38), the champion page
 - `play/main_menu/card_remove.rs` F33 local □ Remove / Tab and the card's Remove pill on the select and Ready to play? (online host's remove, shared `hint`)
+- `play/main_menu/com_join.rs` B828a: computer players join the local select only on 1P's ✕ on an open "✕ Add CPU" card; open slots fill at Start
 - no `tests/` dir on purpose (in either crate): any file there makes `cargo test -p <crate>` build the whole game a
   second time (as a binary for it); sim-only tests go in hst-sim
 

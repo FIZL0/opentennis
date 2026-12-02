@@ -261,13 +261,21 @@ impl Menu {
         self.net.room.is_some() && !self.net.me.is_empty() && !self.net.started
     }
 
-    /// The player `dev` drives on the character select: its own until it is ready, then the first computer player
+    /// The player `dev` drives on the character select: a computer player it added and still picks for (B828a), else
+    /// its own (a ready person stays on their own card where computers join by hand), else the first computer player
     /// not ready.
     pub(super) fn driven(&self, dev: Dev) -> Option<usize> {
         let n = self.players();
         if let Some(p) = (0..n).find(|&p| self.seats[p] == Some(dev)) {
             if self.online() {
                 return self.online_driven(dev, p);
+            }
+            // B828a: the computer player it added and picks for; else its own card, ready or not
+            if let Some(q) = self.com_picked_by(dev) {
+                return Some(q);
+            }
+            if self.adds_coms() {
+                return Some(p);
             }
             // B258: any human (not only 1P); B572: as soon as it is ready, while others still pick
             if !self.players[p].ready {
@@ -351,7 +359,10 @@ impl Menu {
         if self.contest_done(out) {
             return;
         }
-        self.preset_coms();
+        // B828a: on a free local select the open slots stay open (they fill at Start)
+        if !self.adds_coms() {
+            self.preset_coms();
+        }
         // concept: the strip under the cards takes 1P's presses, the screen stays (no slide)
         if (0..self.players()).all(|q| self.players[q].ready) && self.screen != Screen::Confirm {
             (self.screen, self.sel) = (Screen::Confirm, 0);

@@ -240,3 +240,23 @@ pub(super) fn join_bar(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4
     d.outlined(|d| d.text(tail, cx, cy - size / 2.0, size, WHITE));
     d.out[start..].iter_mut().for_each(|q| q.alpha *= k);
 }
+
+/// B828a: open slot `p`'s card on the local select: the open seat (its number, how a controller joins) with
+/// "<✕> Add CPU" under it in 1P's button art, the press that adds a computer player there once 1P is up on the cards.
+pub(super) fn add_com_card(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize) {
+    open_seat(d, s, card, p, true);
+    let [x, y, w, h] = card;
+    let style = legend::dev_style(if let Some(Dev::Pad(e)) = m.lead() { Some(e) } else { None });
+    let size = 22.0 * PY;
+    let ih = size * 1.4;
+    let tail = " Add CPU";
+    let full = legend::ok_aspect(style) * ih + d.width(tail, size);
+    let fit = ((w - 24.0 * PX) / full.max(1.0)).min(1.0);
+    let (size, ih) = (size * fit, ih * fit);
+    let iw = legend::ok_aspect(style) * ih;
+    let cy = y + h / 2.0 + 64.0 * PY;
+    let mut cx = x + (w - full * fit) / 2.0;
+    d.q(Tex::Button(style), [0.0; 4], [cx, cy - ih / 2.0, iw, ih], WHITE, 128.0);
+    cx += iw;
+    d.text(tail, cx, cy - size / 2.0, size, hex(look::INK));
+}

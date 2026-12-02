@@ -20,7 +20,9 @@ pub(crate) use super::super::legend::Last;
 pub(super) fn card_pills(m: &Menu, dev: Dev) -> Vec<Act> {
     // the prompts `acts` answers first take the presses instead
     let asking = m.takeover_asking() || m.add.ask.is_some() || m.mod_asking() || m.switch.is_some() || m.reset_ask.is_some();
-    let Some(p) = m.driven(dev).filter(|_| m.screen == Screen::Chars && !asking) else { return vec![] };
+    // F31b / B828a: 1P up on the player cards: the cards take its presses, not its pills
+    let up = m.card_hover.is_some() && m.select_cards(dev);
+    let Some(p) = m.driven(dev).filter(|_| m.screen == Screen::Chars && !asking && !up) else { return vec![] };
     // B799: a computer player's pills say the cursor picking for it while that is off its card's face
     let view = m.cursor_view(p);
     let m = view.as_ref().unwrap_or(m);
@@ -194,6 +196,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             match m.carry {
                 Some(from) if from == at => v.push((Act::Ok, "Put down")),
                 Some(from) if m.card_swaps(from, at) => v.push((Act::Ok, "Swap")),
+                // B828a: an open card takes a computer player
+                None if m.add_com_slot(at) => v.push((Act::Ok, "Add CPU")),
                 None if m.card_carriable(at) => v.push((Act::Ok, "Pick up")),
                 _ => {}
             }
@@ -258,6 +262,9 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             }
             if me.ready {
                 v.push((Act::Back, "Cancel"));
+            } else if m.adds_for(p, dev) {
+                // B828a: off goes the computer player it added
+                v.push((Act::Back, "Remove"));
             } else if m.online() && m.net.edit == Some(p) || m.seats[p].is_none() && m.players.iter().take(m.players()).any(|q| q.ready) {
                 v.push((Act::Back, "Back"));
             } else if m.seats[p] == Some(dev) && m.droppable(p) {
@@ -320,11 +327,16 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Confirm if host => {
             // B449: about the screen; ✕ on a plate sends that player back to the select
             moves(&mut v, m.confirm_axes());
-            let all = m.online() || (0..m.players()).all(|p| m.players[p].ready);
+            // B828a: the computer slots not picked yet fill at Start
+            let all = m.online() || (0..m.players()).all(|p| m.players[p].ready) || m.coms_fill_at_start();
             let theirs = s >= CONFIRM_ROWS && s < m.rules_row() && !m.online() && !(m.seats[s - CONFIRM_ROWS] == Some(dev) || m.seats[s - CONFIRM_ROWS].is_none());
             // F31: a player card 1P can move to another slot
             let carriable = s >= CONFIRM_ROWS && s < m.rules_row() && m.card_carriable(s - CONFIRM_ROWS) && (m.lead() == Some(dev) || dev == Dev::Keys);
-            if carriable {
+            // B828a: an open slot's plate takes a computer player
+            let add = s >= CONFIRM_ROWS && s < m.rules_row() && m.add_com_slot(s - CONFIRM_ROWS) && m.lead() == Some(dev) && m.carry.is_none();
+            if add {
+                v.push((Act::Ok, "Add CPU"));
+            } else if carriable {
                 v.push((Act::Ok, "Pick up"));
             } else if (s != 0 || all) && !theirs {
                 v.push((Act::Ok, if s == 0 { "Start" } else if s < CONFIRM_ROWS || !m.online() { "Change" } else { "Back" }));

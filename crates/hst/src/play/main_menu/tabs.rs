@@ -462,6 +462,8 @@ mod tests {
     fn moves_cross_rows_and_sections() {
         let mut m = menu();
         m.players[0].random = false;
+        // B828a: 2P a computer player already, so no open card takes 1P's ↑ off the top row (F31b)
+        m.bots[1] = true;
         let k = |m: &mut Menu, f: fn(&mut Press) -> &mut bool| {
             m.step(Dev::Keys, press(f));
             at(m)
@@ -633,6 +635,8 @@ mod tests {
             m.players[0].tab = tab;
             assert_eq!(section(&m, 0), want);
             m.step(Dev::Keys, ok);
+            // B828a: 1P adds the computer player on 2P's open card
+            m.add_com_at(1, Dev::Keys, &mut Vec::new());
             assert_eq!(m.driven(Dev::Keys), Some(1));
             assert_eq!((m.cell(1), section(&m, 1)), (Some(Who::Mod(4)), want.clone()));
             // → walks on from there

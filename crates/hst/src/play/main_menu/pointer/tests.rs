@@ -48,20 +48,17 @@ fn taps_from_main_menu_to_match() {
     assert!(hit_at(&h, Vec2::new((sx + sw - 60.0) / 640.0, (sy - 19.0) / 448.0), 4.0 / 3.0, 1.0, SLOP_TOUCH).is_none());
     assert!(!m.doubles);
     // a face (B296: roster cell 1 + its place in the disc grid, after the Random card) in 1P's column (B368): 1P
-    // moves there and is ready; then the face for the computer's pick, in its column
+    // moves there and is ready; B828a: 2P stays an open slot, no computer pick asked
     let [x, y, w, h] = m.tile_rect(0, 6).unwrap();
     tap(&mut m, x + w / 2.0, y + h / 2.0);
     assert!(m.players[0].ready && m.players[0].cursor == 5);
-    let [x, y, w, h] = m.tile_rect(1, 4).unwrap();
-    tap(&mut m, x + w / 2.0, y + h / 2.0);
-    assert!(m.players[1].ready && m.players[1].cursor == 3);
-    assert_eq!(m.screen, Screen::Confirm);
+    assert!(m.open(1) && !m.players[1].ready && m.screen == Screen::Chars);
     // the court picker (B450: a panel of cards over the players): a card hovers it, a tap off (the Start button)
     // puts it back, the hovered card again keeps it
     let centre = |[x, y, w, h]: [f32; 4]| (x + w / 2.0, y + h / 2.0);
     let (cx, cy) = centre(super::super::confirm::rects(&m)[1]);
-    tap(&mut m, cx, cy); // Select Court
-    assert_eq!(m.picking, Some(m.court));
+    tap(&mut m, cx, cy); // Select Court (from the select: onto the strip)
+    assert_eq!((m.screen, m.picking), (Screen::Confirm, Some(m.court)));
     let was = m.court;
     let card = |m: &Menu| centre(super::super::court_picker::shown(m)[3].2);
     let (px, py) = card(&m);
@@ -79,6 +76,8 @@ fn taps_from_main_menu_to_match() {
     let [x, y, w, h] = super::super::confirm::rects(&m)[0];
     let fx = tap(&mut m, x + w / 2.0, y + h / 2.0); // Start the match!
     assert!(fx.contains(&Effect::Launch), "{fx:?}");
+    // the open slot filled with its automatic computer pick
+    assert!(m.players[1].ready && !m.players[1].random);
 }
 
 /// The mouse: hovering moves the cursor (no press), the click then chooses; graphics values step both ways.

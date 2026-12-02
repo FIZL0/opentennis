@@ -115,6 +115,8 @@ mod menu_assign_step;
 mod menu_chars_step;
 /// B799: the COM cursor of a human picking for a computer player (`com_cursor.rs`).
 mod com_cursor;
+/// B828a: computer players join the local select on 1P's ✕ on an open card (`com_join.rs`).
+mod com_join;
 mod menu_confirm_step;
 mod menu_match;
 mod first_serve;
@@ -246,6 +248,7 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
         assign_drag::demo(&mut menu);
         card_carry::demo(&mut menu);
         card_remove::demo(&mut menu);
+        com_join::demo(&mut menu);
     }
     // B368: each column's grid scrolls to its player's tile when it moves (or the window changes), else stays where
     // the wheel or a drag left it

@@ -29,16 +29,22 @@ fn p1_removes_3p_and_a_com() {
     assert!(legend::acts(&m, pa).iter().any(|(a, l)| *a == legend::Act::Page && l == "Remove"));
     let fx = m.step(pa, page);
     assert!(fx.contains(&Sound(LEAVE_SOUND)), "{fx:?}");
-    assert_eq!((m.seats, m.players[2].ready, m.screen), ([Some(pa), None, None, None], false, Screen::Chars));
+    // B828a: an open slot now, filled at Start: Ready to play? stays
+    assert_eq!((m.seats, m.players[2].ready, m.screen), ([Some(pa), None, None, None], false, Screen::Confirm));
+    assert!(m.add_com_slot(2));
     // 3P's pad is free: its ✕ joins again
     m.step(pc, press(|p| &mut p.ok));
     assert!(m.seats.contains(&Some(pc)));
 
-    // a computer player: removed, its pick undone (1P picks for it again or a new controller takes it)
+    // a computer player: removed, its slot open again (B828a: "Add CPU", filled at Start)
     let mut m = ready(pa, pc);
     m.sel = CONFIRM_ROWS + 3;
     m.step(pa, page);
-    assert_eq!((m.seats, m.players[3].ready, m.screen), ([Some(pa), None, Some(pc), None], false, Screen::Chars));
+    assert_eq!((m.seats, m.players[3].ready, m.screen), ([Some(pa), None, Some(pc), None], false, Screen::Confirm));
+    assert!(m.add_com_slot(3) && !m.bots[3]);
+    // B828a: ✕ on its open plate adds a computer player there again, its pick open for 1P on the select
+    m.step(pa, press(|p| &mut p.ok));
+    assert_eq!((m.screen, m.bots[3], m.driven(pa)), (Screen::Chars, true, Some(3)));
     // an unpicked computer has nothing to remove
     assert!(!m.card_removable(3));
 }
