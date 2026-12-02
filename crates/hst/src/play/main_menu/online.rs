@@ -28,6 +28,7 @@ mod settings;
 pub(super) use settings::{RELAY_CHOICES, relay_hint};
 // F27: Gauntlet's and Challenge's Open to online
 mod open;
+mod warm;
 pub(super) use open::OPEN_TO_ONLINE;
 // F57: the list menu's Online page
 mod hosts;
@@ -333,7 +334,17 @@ impl Menu {
 
     /// This machine's players' picks, in seat order.
     fn picks(&self) -> Vec<Pick> {
-        (0..self.players()).filter(|&p| self.seats[p].is_some()).map(|p| self.wire(p)).collect()
+        // B824: a custom character's pack hashed on a thread first; the bare donor until then (`mod_picks_out` and
+        // `rush_picks` send again)
+        let cold = |p: usize| match self.pick(p) {
+            (super::Who::Mod(i), costume) if i < self.own_mods() => (!warm::wire_ready(&self.mods[i], costume)).then(|| Pick {
+                random: self.players[p].random,
+                swap: self.players[p].swap,
+                ..Pick::disc(self.mods[i].donor, costume)
+            }),
+            _ => None,
+        };
+        (0..self.players()).filter(|&p| self.seats[p].is_some()).map(|p| cold(p).unwrap_or_else(|| self.wire(p))).collect()
     }
 
     /// Player `p`'s pick as it travels.
@@ -537,7 +548,22 @@ impl Menu {
 
     /// M8f8: the host's court mod, or none.
     fn court_mod_wire(&self) -> Option<mo::CourtWire> {
-        self.court_mod_of(self.court_pick()).map(mo::CourtWire::of)
+        // B824: hashed on a thread first; no looks until then (`court_looks_out` sends them)
+        self.court_mod_of(self.court_pick()).map(|c| match warm::court_ready(c) {
+            true => mo::CourtWire::of(c),
+            false => mo::CourtWire { id: c.id.clone(), name: c.name.clone(), looks: 0, dir: Some(c.dir.clone()) },
+        })
+    }
+
+    /// B824: whether this machine's players' custom character picks have their wires built (`warm`); starts the
+    /// ones that haven't.
+    fn own_wires_warm(&self) -> bool {
+        let own = self.own_mods();
+        let cold = (0..self.players()).filter(|&p| self.seats[p].is_some()).filter(|&p| match self.pick(p) {
+            (super::Who::Mod(i), costume) if i < own => !warm::wire_ready(&self.mods[i], costume),
+            _ => false,
+        });
+        cold.count() == 0
     }
 
     /// Hosting: the room's court mod again once its looks are hashed (the browser reads a mod's files in first, so
@@ -571,6 +597,10 @@ impl Menu {
         };
         // read in first (asked again each frame until they are)
         if unwired.is_empty() || unwired.iter().filter(|&&i| !crate::modfs::ready(&self.mods[i].dir)).count() > 0 {
+            return;
+        }
+        // B824: and hashed on their thread
+        if !self.own_wires_warm() {
             return;
         }
         self.net.rewired = Some(r.ver);
@@ -613,7 +643,7 @@ impl Menu {
             super::Who::Mod(i) if i < own => Some(i),
             _ => None,
         });
-        if unread.filter(|&i| !crate::modfs::ready(&self.mods[i].dir)).count() > 0 {
+        if unread.filter(|&i| !crate::modfs::ready(&self.mods[i].dir)).count() > 0 || !self.own_wires_warm() {
             return;
         }
         let picks = self.picks();
