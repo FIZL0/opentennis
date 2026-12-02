@@ -160,8 +160,8 @@ pub(super) fn span(g: &super::Grid) -> (f32, f32) {
 }
 
 /// B695: a list's rows `hs` tall (each with the gap under it) down from `top`, in `room`: each row's top, `None` for
-/// one scrolled out of it. All fit: as they come; else scrolled down a whole row at a time just far enough to show
-/// row `sel`, with a thumb at x `bar` for where the shown part is in the list.
+/// one scrolled out of it. All fit: as they come; else scrolled a whole row at a time to keep row `sel` centred
+/// (B840, [`list_shift`]), with a thumb at x `bar` for where the shown part is in the list.
 pub(super) fn scrolled(d: &mut Draw, hs: &[f32], sel: usize, top: f32, room: f32, bar: f32) -> Vec<Option<f32>> {
     let total: f32 = hs.iter().sum();
     let starts: Vec<f32> = hs
@@ -175,13 +175,63 @@ pub(super) fn scrolled(d: &mut Draw, hs: &[f32], sel: usize, top: f32, room: f32
         return starts.iter().map(|s| Some(top + s)).collect();
     }
     let sel = sel.min(hs.len() - 1);
-    let want = (starts[sel] + hs[sel] - room).max(0.0);
-    let shift = starts.iter().copied().find(|&s| s >= want - 0.5).unwrap_or(0.0);
+    // B840: the cursor's row centred; a mouse resting in the list keeps it where it was, so a hovered row (which
+    // moves the cursor) never scrolls the list under the pointer
+    let key = (bar.to_bits(), top.to_bits(), hs.len());
+    let band = [bar - 2000.0, top, 2000.0, room];
+    let pointing = !super::pointer::MOUSE_IDLE.load(std::sync::atomic::Ordering::Relaxed) && super::pointer::over(band, d.anchor);
+    let mut last = SHIFTS.lock().unwrap_or_else(|e| e.into_inner());
+    let from = pointing.then(|| last.iter().find(|l| l.0 == key).map_or(0.0, |l| l.1));
+    let shift = list_shift(hs, sel, room, from);
+    last.retain(|l| l.0 != key);
+    last.push((key, shift));
+    if last.len() > 16 {
+        last.remove(0);
+    }
+    drop(last);
     let track = [bar, top, 5.0, room - 8.0];
     super::roster::rounded(d, track, 2.5, super::look::c(super::look::RULE), 128.0);
     let t = [bar, top + track[3] * shift / total, 5.0, track[3] * room / total];
     super::roster::rounded(d, t, 2.5, super::look::c(super::look::BLUE), 128.0);
     starts.iter().zip(hs).map(|(&s, &h)| (s >= shift - 0.5 && s + h - shift <= room + 0.5).then_some(top + s - shift)).collect()
+}
+
+/// B840: where each scrolling list last stood (by its place on the view and its row count), for a mouse resting in it.
+static SHIFTS: std::sync::Mutex<Vec<((u32, u32, usize), f32)>> = std::sync::Mutex::new(Vec::new());
+
+/// B840: how far a list of rows `hs` tall that doesn't fit `room` is scrolled, always to a row's top: row `sel`'s
+/// middle at the room's middle, held at the first row's top and at the last row's foot (no blank past either end).
+/// `from`: where it stood instead, moved only as far as shows row `sel` (a mouse resting in the list).
+pub(super) fn list_shift(hs: &[f32], sel: usize, room: f32, from: Option<f32>) -> f32 {
+    let starts: Vec<f32> = hs
+        .iter()
+        .scan(0.0, |y, h| {
+            *y += h;
+            Some(*y - h)
+        })
+        .collect();
+    let total: f32 = hs.iter().sum();
+    let first_at = |y: f32| starts.iter().copied().find(|&s| s >= y - 0.5).unwrap_or(0.0);
+    let end = first_at(total - room);
+    let (top, foot) = (starts[sel], starts[sel] + hs[sel]);
+    let shift = match from {
+        Some(was) => was.min(end),
+        None => {
+            let aim = (top + hs[sel] / 2.0 - room / 2.0).clamp(0.0, (total - room).max(0.0));
+            if aim >= total - room - 0.5 {
+                end
+            } else {
+                starts.iter().copied().min_by(|a, b| (a - aim).abs().total_cmp(&(b - aim).abs())).unwrap_or(0.0)
+            }
+        }
+    };
+    if top < shift - 0.5 {
+        top
+    } else if foot - shift > room + 0.5 {
+        first_at(foot - room)
+    } else {
+        shift
+    }
 }
 
 /// B695: a preview panel `h` tall's parts: its picture's height (`pic` at most), how many of the words' `lines` lines
@@ -1137,5 +1187,37 @@ mod tests {
             assert!(!s.contains("Carol") && !s.contains("Will") && !s.contains("30-15") && !s.contains("6-4"), "{s}");
         }
         assert!(continue_words(2).contains("2 games are saved"));
+    }
+
+    /// B840: moving down a long list keeps the cursor's row centred, rows showing above and below; at the first and
+    /// last rows the list holds at its ends with no blank past them; a mouse resting in it keeps it where it stood.
+    #[test]
+    fn scrolled_keeps_the_cursor_centred() {
+        let hs = [30.0; 20];
+        let room = 150.0; // five rows
+        let shown = |shift: f32| (0..20).filter(|&i| i as f32 * 30.0 >= shift - 0.5 && i as f32 * 30.0 + 30.0 - shift <= room + 0.5).collect::<Vec<_>>();
+        assert_eq!(list_shift(&hs, 0, room, None), 0.0);
+        assert_eq!(list_shift(&hs, 2, room, None), 0.0, "held at the top");
+        for sel in 2..=17 {
+            let rows = shown(list_shift(&hs, sel, room, None));
+            assert_eq!(rows, (sel - 2..=sel + 2).collect::<Vec<_>>(), "row {sel} centred");
+        }
+        assert_eq!(list_shift(&hs, 18, room, None), 450.0, "held at the foot");
+        assert_eq!(list_shift(&hs, 19, room, None), 450.0);
+        assert_eq!(shown(450.0).last(), Some(&19));
+        // uneven rows: still whole rows, the chosen one on view
+        let hs = [30.0, 50.0, 30.0, 30.0, 50.0, 30.0, 30.0, 50.0, 30.0];
+        for sel in 0..hs.len() {
+            let sh = list_shift(&hs, sel, 140.0, None);
+            let top: f32 = hs[..sel].iter().sum();
+            assert!(hs.iter().scan(0.0, |y, h| { *y += h; Some(*y - h) }).any(|s| s == sh), "{sel}: {sh}");
+            assert!(top >= sh && top + hs[sel] - sh <= 140.5, "{sel}: {sh}");
+            assert!(sh <= 330.0 - 140.0 + 50.0, "{sel}: no blank past the foot");
+        }
+        // pointing: stays put while the hovered row shows
+        let hs = [30.0; 20];
+        assert_eq!(list_shift(&hs, 8, room, Some(150.0)), 150.0);
+        assert_eq!(list_shift(&hs, 4, room, Some(150.0)), 120.0);
+        assert_eq!(list_shift(&hs, 19, room, Some(900.0)), 450.0);
     }
 }

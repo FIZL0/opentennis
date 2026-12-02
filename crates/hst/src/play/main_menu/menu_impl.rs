@@ -754,11 +754,13 @@ impl Menu {
             Screen::Main => self.main_step(dev, k, &mut out),
             Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {
                 // (an open dropdown takes ↑ ↓ even on a row that's never picked: Base Disc)
+                let was = self.sel;
                 if self.editing.is_none() && self.listing.is_none() {
                     step_rows(k, options::page(self.screen).len(), &mut self.sel, &mut out);
                 }
                 self.step_page(k, &mut out);
-                self.rows_top = options::page_top(self);
+                // B840: the cursor moved: its row centred; else (a tap, a value stepped) the rows stay put
+                self.rows_top = if self.sel != was { options::page_top(self) } else { options::page_view(self) };
             }
             Screen::Controls => self.controls_step(k, &mut out),
             // F8: Local's mode list: Singles, Doubles, Tournament
