@@ -57,6 +57,7 @@ pub(super) fn build(
     colours: Option<Res<Colours>>,
     board_art: Option<Res<popups::Art>>,
     words: Res<super::plate::Words>,
+    (balloons, sweet_ours): (Option<Res<super::super::BalloonArt>>, Option<Res<super::SweetOurs>>),
 ) {
     board.quads.clear();
     if !board.open {
@@ -102,10 +103,14 @@ pub(super) fn build(
                 Some(w) => w.0.clone(),
                 None => continue,
             },
+            Tex::Sweet => match super::sweet_image(balloons.as_deref(), sweet_ours.as_deref()) {
+                Some(h) => h,
+                None => continue,
+            },
             Tex::Hand => continue,
         };
         let [u, v, w, h] = q.src;
-        let rect = (!matches!(q.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_))).then(|| Rect::new(u, v, u + w, v + h));
+        let rect = (!matches!(q.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = q.rgb.map(|c| c / 128.0);
         board.quads.push(BoardQuad { image, rect, dst: q.dst, color: Color::srgba(r, g, b, q.alpha / 128.0) });
     }

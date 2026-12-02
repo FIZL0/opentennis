@@ -365,6 +365,8 @@ const STATS: &[Label<'static>] = &[
     (24, 155, 113, 18, "Missed Shots"),
     (22, 179, 117, 18, "Double Faults"),
     (26, 203, 108, 18, "Service Aces"),
+    // B822: the disc's small note icon before it, erased: the stats screen draws the sweet-spot balloon there
+    (0, 226, 22, 22, ""),
     (24, 228, 135, 18, "Sweet Spot Hits"),
     (17, 251, 126, 20, "Net Play Rate"),
     (14, 275, 133, 18, "Forehand Shots"),
@@ -451,6 +453,13 @@ fn sheet_image(images: &mut Assets<Image>, data: &[u8], name: &str) -> Handle<Im
     let handle = images.add(rebuilt(data, &name, sheet));
     crate::textures::ours(handle.id(), Vec2::splat(K as f32));
     handle
+}
+
+/// B822: whether [`image`] draws this disc sheet (`name`, as given to it) again as ours, rather than showing the disc's
+/// own (`--original`) or a texture pack's picture of it.
+pub fn rebuilds(data: &[u8], name: &str) -> bool {
+    let name = name.trim_end_matches(".tm2").rsplit('/').next().unwrap_or_default().to_ascii_lowercase();
+    !OFF.load(Ordering::Relaxed) && SHEETS.iter().any(|s| s.name == name) && !replaced(data)
 }
 
 /// Whether the texture replacements have a picture for this disc sheet.
