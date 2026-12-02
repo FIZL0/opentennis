@@ -261,7 +261,8 @@ impl Menu {
         self.net.room.is_some() && !self.net.me.is_empty() && !self.net.started
     }
 
-    /// The player `dev` drives on the character select: its own until it is ready, then the first computer player
+    /// The player `dev` drives on the character select: a computer player it added and still picks for (B828a), else
+    /// its own (a ready person stays on their own card where computers join by hand), else the first computer player
     /// not ready.
     pub(super) fn driven(&self, dev: Dev) -> Option<usize> {
         let n = self.players();

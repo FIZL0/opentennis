@@ -41,7 +41,8 @@ impl Menu {
     }
 
     /// Removes slot `p`'s player (`true`: removed): a person's controller off the slot (`drop_seat`: its name freed
-    /// too), a computer player's pick undone. On Ready to play? somebody now has to pick: back to the select.
+    /// too), a computer player's pick undone. On Ready to play? somebody now has to pick: back to the select, unless
+    /// the slot is just open again and fills at Start (B828a).
     pub(super) fn remove_card(&mut self, p: usize, out: &mut Vec<Effect>) -> bool {
         if !self.card_removable(p) {
             return false;
