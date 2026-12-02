@@ -89,7 +89,20 @@ pub(super) struct Tour {
     pub pick: Option<(usize, usize)>,
     /// F38: the standings table is up over the bracket (Tab).
     pub table: bool,
+    /// F60: the Quit the cup? pop-up is up with this choice chosen ([`QUIT_CHOICES`]).
+    pub quit: Option<usize>,
 }
+
+/// F60: the Quit the cup? pop-up's choices, as the in-match quit's: keep the cup for Continue, end it and delete its
+/// save, or back to the Standings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum QuitChoice {
+    Save,
+    Drop,
+    Cancel,
+}
+
+pub(super) const QUIT_CHOICES: [QuitChoice; 3] = [QuitChoice::Save, QuitChoice::Drop, QuitChoice::Cancel];
 
 /// The saved cup's text, read at start and kept as written (the main menu's Continue line reads it every frame).
 static SAVED: Mutex<Option<String>> = Mutex::new(None);
@@ -245,10 +258,19 @@ impl Menu {
 
     /// The cursor the pointer's row moves on this screen (`pointer::choose`).
     pub(super) fn tour_cursor(&mut self) -> &mut usize {
-        if self.tour.ask.is_some() { &mut self.tour.ask_sel } else { &mut self.sel }
+        if let Some(q) = self.tour.quit.as_mut() {
+            q
+        } else if self.tour.ask.is_some() {
+            &mut self.tour.ask_sel
+        } else {
+            &mut self.sel
+        }
     }
 
     pub(super) fn tour_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        if self.tour.quit.is_some() {
+            return self.tour_quit_step(k, out);
+        }
         if self.tour.ask.is_some() {
             return self.tour_ask_step(k, out);
         }
@@ -463,11 +485,10 @@ impl Menu {
 
     fn tour_standings_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         if self.tour.skipping.is_some() {
-            // Back leaves while a computer match is played out: it's dropped, played again when the cup goes on
+            // Back while a computer match is played out: the quit pop-up (F60); quitting drops that match, played again
+            // when the cup goes on
             if k.back {
-                self.tour.skipping = None;
-                (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
-                out.push(Effect::Sound(1));
+                self.tour_quit_open(out);
             }
             return;
         }
@@ -480,10 +501,55 @@ impl Menu {
                 out.push(Effect::Sound(2));
             }
         } else if k.back {
-            // saved after every match: quit any time
-            self.tour.start_at = None;
-            (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
-            out.push(Effect::Sound(1));
+            // F60: the quit pop-up (the cup is saved after every match: Save & quit keeps it)
+            self.tour_quit_open(out);
+        }
+    }
+
+    /// F60: Save & quit on the Standings: the Quit the cup? pop-up, on its first choice; the count waits under it
+    /// (`tour_frame`) and starts again on Cancel.
+    fn tour_quit_open(&mut self, out: &mut Vec<Effect>) {
+        self.tour.quit = Some(0);
+        out.push(Effect::Sound(2));
+    }
+
+    /// F60: the Quit the cup? pop-up: Save and Quit keeps the cup to continue later (it's saved after every match);
+    /// Quit without Saving ends it and deletes its save (Continue no longer lists it); Cancel (or Back) puts the
+    /// pop-up away. Quitting drops a computer match being played out unseen.
+    fn tour_quit_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        let Some(q) = self.tour.quit else { return };
+        let n = QUIT_CHOICES.len();
+        if k.up || k.down || k.left || k.right {
+            self.tour.quit = Some(if k.down || k.right { (q + 1) % n } else { (q + n - 1) % n });
+            out.push(Effect::Sound(0));
+            return;
+        }
+        let choice = if k.back {
+            QuitChoice::Cancel
+        } else if k.ok {
+            QUIT_CHOICES[q.min(n - 1)]
+        } else {
+            return;
+        };
+        self.tour.quit = None;
+        match choice {
+            QuitChoice::Cancel => {
+                if self.tour.start_at.is_some() {
+                    self.tour.start_at = Some(Instant::now() + COUNT);
+                }
+                out.push(Effect::Sound(1));
+            }
+            QuitChoice::Save | QuitChoice::Drop => {
+                self.tour.start_at = None;
+                if choice == QuitChoice::Drop {
+                    // no cup: TourSave clears the saved one
+                    self.tour.cup = None;
+                    out.push(Effect::TourSave);
+                }
+                self.tour.skipping = None;
+                (self.screen, self.sel) = (Screen::Main, self.main_at(super::home::Row::Local));
+                out.push(Effect::Sound(2));
+            }
         }
     }
 
@@ -755,7 +821,7 @@ impl Menu {
     /// Every frame (`after_result`): back from a cup's match, its result recorded and the Standings up (a match quit
     /// before its end isn't: it's played again); the count's end starts the next match. `true`: it was a cup's match.
     pub(super) fn tour_frame(&mut self, out: &mut Vec<Effect>) -> bool {
-        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| Instant::now() >= t) {
+        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.quit.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| Instant::now() >= t) {
             self.tour_play(out);
         }
         if self.tour.playing.is_none() || matches!(self.screen, Screen::Playing | Screen::Tournament) {
@@ -775,6 +841,9 @@ impl Menu {
     /// The legend while the tournament's page is up.
     pub(super) fn tour_legend(&self) -> Vec<(super::legend::Act, &'static str)> {
         use super::legend::Act as L;
+        if self.tour.quit.is_some() {
+            return vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Cancel")];
+        }
         if self.tour.ask.is_some() {
             return vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Back, "Back")];
         }
@@ -972,6 +1041,9 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
             m.tour.cup = Some(c);
             if screen == "tour-ask" {
                 m.tour.ask = m.tour.cup.as_ref().and_then(Cup::next);
+            }
+            if screen == "tour-quit" {
+                m.tour.quit = Some(1);
             }
             m.tour.table = screen == "tour-table";
             if screen == "tour-pick" && let Some((at, _)) = m.tour_next() {
@@ -1185,7 +1257,42 @@ mod tests {
         m.step(Dev::Keys, press(|p| p.back = true));
         assert_eq!((m.screen, m.tour.page, m.tour.table), (Screen::Tournament, Page::Standings, false));
         m.step(Dev::Keys, press(|p| p.back = true));
+        assert_eq!((m.screen, m.tour.quit), (Screen::Tournament, Some(0)), "Back asks first (F60)");
+        m.step(Dev::Keys, press(|p| p.ok = true));
         assert_eq!(m.screen, Screen::Main);
+    }
+
+    /// F60: Save & quit on the Standings opens the quit pop-up; Cancel goes back, Save and Quit keeps the saved cup,
+    /// Quit without Saving deletes it (Continue no longer lists it).
+    #[test]
+    fn quit_without_saving_removes_the_saved_cup() {
+        let back = press(|p| p.back = true);
+        let (mut m, _, _) = dads_match();
+        save(&m);
+        assert!(saved_cup().is_some());
+        // Back: the pop-up, the count waiting under it; Back again (Cancel) puts it away, the count going again
+        m.tour.start_at = Some(Instant::now());
+        m.step(Dev::Keys, back);
+        assert_eq!(m.tour.quit, Some(0));
+        assert!(!m.tour_frame(&mut vec![]) && m.tour.pick.is_none(), "no match starts under the pop-up");
+        assert!(m.tour_legend().iter().any(|l| l.1 == "Cancel"));
+        m.step(Dev::Keys, back);
+        assert_eq!((m.screen, m.tour.quit), (Screen::Tournament, None));
+        assert!(m.tour.start_at.is_some_and(|t| t > Instant::now()), "the count starts again");
+        // Save and Quit: home, the cup kept
+        m.step(Dev::Keys, back);
+        let out = m.step(Dev::Keys, press(|p| p.ok = true));
+        assert!(!out.contains(&Effect::TourSave));
+        assert!(m.screen == Screen::Main && m.tour.cup.is_some() && saved_cup().is_some());
+        // Quit without Saving: home, the cup and its save gone
+        (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
+        m.step(Dev::Keys, back);
+        m.step(Dev::Keys, press(|p| p.down = true));
+        let out = m.step(Dev::Keys, press(|p| p.ok = true));
+        assert!(out.contains(&Effect::TourSave), "{out:?}");
+        save(&m);
+        assert!(m.screen == Screen::Main && m.tour.cup.is_none());
+        assert!(saved_cup().is_none() && save_game::cup::read().is_none() && resume_line().is_none());
     }
 
     /// The final's result shows on the Standings too; Enter (or the count) then opens the champion's page.

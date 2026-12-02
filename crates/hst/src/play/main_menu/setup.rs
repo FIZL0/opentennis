@@ -168,7 +168,7 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         "addmods" | "browsemods" | "uploadmods" | "mymods" | "signinmods" | "phonemods" | "phonemods-ask" => Screen::Mods,
         "extras" => Screen::Extras,
         // F8: Tournament mode's pages
-        "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" | "tour-table" | "tour-big" => Screen::Tournament,
+        "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" | "tour-table" | "tour-big" | "tour-quit" => Screen::Tournament,
         // F28: Gauntlet's pages with a run's rules set (`gauntlet-…-rules`, `-rules-box`)
         s if s.starts_with("gauntlet-roster") && s.contains("-rules") => Screen::Chars,
         s if s.starts_with("gauntlet-") && s.contains("-rules") => Screen::Gauntlet,
