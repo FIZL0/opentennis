@@ -1990,7 +1990,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Icons>()
         .init_resource::<names::NameArt>()
         .init_resource::<slide::Slide>()
-        .add_systems(Update, ((fit_grid, step.run_if(|| std::env::var_os("HST_STRESS").is_none()), flame::tick, splash::tick, draw, ticker_text).chain(), bgm, cursor::tick))
+        .add_systems(Update, ((fit_grid, step.run_if(|| std::env::var_os("HST_STRESS").is_none()), flame::tick, splash::tick, draw, ticker_text).chain(), bgm, (cursor::follow_page, cursor::tick).chain()))
         .add_systems(Startup, (splash::load, roster::load_grades, backdrop::load))
         .add_systems(Last, cursor::show);
     // M14: the button legend

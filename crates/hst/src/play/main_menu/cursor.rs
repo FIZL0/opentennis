@@ -7,8 +7,9 @@
 use bevy::app::Propagate;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget, ScalingMode};
+use bevy::asset::RenderAssetUsages;
 use bevy::mesh::morph::MorphWeights;
-use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
 use hst_data::{iso::Iso, xb::Archive};
 use hst_sim::effect::Effect;
@@ -39,6 +40,29 @@ pub(in crate::play) struct Cursor {
     acc: f32,
     /// Where the hand quads were last frame: a change is a cursor move.
     at: Vec<(Val, Val)>,
+    /// B830: the entity turning the hand to face the camera, and each material as `setup` left it: the hand's look,
+    /// put back whenever a page opens ([`restore`]).
+    root: Entity,
+    looks: Vec<StandardMaterial>,
+    /// B830: the menu's page last seen (its screen and whether the Daily page is open over it; none in a match's pause
+    /// menu), and whether the hand's look is due to be put back: a fresh hand, one that was off screen, a new page.
+    page: Option<(super::Screen, bool)>,
+    away: bool,
+}
+
+/// The hand's turn: game space (y down) → Bevy, seen from the side the original shows: fingertip right, back of the
+/// hand front.
+fn turn() -> Transform {
+    Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::PI))
+}
+
+/// The hand's material as the menus light it, over the model's own (unlit, blended).
+fn light(m: &mut StandardMaterial) {
+    m.unlit = false;
+    m.perceptual_roughness = 0.8;
+    // a solid hand: blended (no depth write) its palm and curled fingers showed through the back in draw order
+    m.alpha_mode = AlphaMode::Opaque;
+    m.depth_bias = 0.0;
 }
 
 pub(in crate::play) fn setup(
@@ -54,21 +78,18 @@ pub(in crate::play) fn setup(
     let layers = RenderLayers::layer(LAYER);
     // P137: its wag loops forever: the menus still count as still while only the hand moves
     hst_base::calm::ambient_layer(LAYER);
-    // game space (y down) → Bevy, seen from the side the original shows: fingertip right, back of the hand front
-    let root = commands.spawn((Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::PI)), Visibility::default(), Propagate(layers.clone()))).id();
+    let root = commands.spawn((turn(), Visibility::default(), Propagate(layers.clone()))).id();
     let Ok((mut effect, shown)) = crate::effects::model(&arc, "menu/3d/cursor", &mut commands, root, &mut meshes, &mut materials, &mut images, &mut bindposes) else {
         commands.entity(root).despawn();
         return;
     };
     // the original lights it (VU1): lit here by its own light from the front and above, mid-grey with darker edges
     // and a lighter back as the original's (Options screen, context/b135/orig)
+    let mut looks = Vec::new();
     for m in &shown.materials {
         if let Some(mut m) = materials.get_mut(m) {
-            m.unlit = false;
-            m.perceptual_roughness = 0.8;
-            // a solid hand: blended (no depth write) its palm and curled fingers showed through the back in draw order
-            m.alpha_mode = AlphaMode::Opaque;
-            m.depth_bias = 0.0;
+            light(&mut m);
+            looks.push(m.clone());
         }
     }
     commands.spawn((DirectionalLight { illuminance: 800.0, ..default() }, Transform::from_xyz(0.0, 3.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y), layers.clone()));
@@ -92,11 +113,12 @@ pub(in crate::play) fn setup(
     ));
     // B764: the end screen (hst-play) points with the same hand
     commands.insert_resource(crate::play::match_stats::next::Pointer(image.clone()));
-    commands.insert_resource(Cursor { image, effect, shown, acc: 0.0, at: Vec::new() });
+    commands.insert_resource(Cursor { image, effect, shown, acc: 0.0, at: Vec::new(), root, looks, page: None, away: true });
 }
 
 /// The clip at 60 Hz, from its start again at its end. As the original, every cursor move restarts `cursor.ani` at
 /// frame 0: it opens with a still second, so a moving hand holds still and only wags once it has sat for ~1 s.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::play) fn tick(
     cursor: Option<ResMut<Cursor>>,
     time: Res<Time>,
@@ -105,6 +127,9 @@ pub(in crate::play) fn tick(
     mut joints: Query<&mut Transform>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut cam: Query<&mut Camera, With<CursorCamera>>,
+    mut parts: Query<(&mut SkinnedMesh, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let Some(mut cursor) = cursor else { return };
     let c = &mut *cursor;
@@ -121,6 +146,14 @@ pub(in crate::play) fn tick(
         c.effect.start();
         c.acc = 0.0;
     }
+    // B830: a page opens (another screen or the Daily page over it: `follow_page`, the hand back after a match or
+    // anything that hid it): the hand's whole look goes back to how `setup` made it
+    if c.at.is_empty() {
+        c.away = true;
+    } else if c.away {
+        c.away = false;
+        restore(c, &mut joints, &mut materials, &mut parts, &mut meshes, &mut images);
+    }
     // P39: nothing to wag (a match in play): the hand's joints and morphs stay as they are; it starts over on showing
     if c.at.is_empty() {
         return;
@@ -136,6 +169,58 @@ pub(in crate::play) fn tick(
     crate::effects::pose(&c.effect, &c.shown, &mut q, &mut joints, &mut materials);
 }
 
+/// B830: the menu's page (its screen, and whether the Daily page is open over it) changed: the hand's look is put back
+/// on its next frame on screen (`tick`). The main menu's only: the match's pause menu has no pages of its own.
+pub(super) fn follow_page(menu: Option<Res<super::Menu>>, cursor: Option<ResMut<Cursor>>) {
+    let (Some(menu), Some(mut c)) = (menu, cursor) else { return };
+    let page = Some((menu.screen, menu.net.daily.open));
+    if c.page != page {
+        c.page = page;
+        c.away = true;
+    }
+}
+
+/// B830: the hand back as `setup` made it, so nothing a match or another page left behind can bend or tint it (the user
+/// saw it as a stretched pink sliver on the Daily page after leaving a match during its intro): its wag from frame 0
+/// (posed by `tick` right after), its turn, each material as `setup` set it, its skins rebuilt by the renderer from
+/// the joints as they stand, and its meshes and textures uploaded again where their data is still at hand.
+fn restore(
+    c: &mut Cursor,
+    transforms: &mut Query<&mut Transform>,
+    materials: &mut Assets<StandardMaterial>,
+    parts: &mut Query<(&mut SkinnedMesh, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
+    meshes: &mut Assets<Mesh>,
+    images: &mut Assets<Image>,
+) {
+    c.effect.start();
+    c.acc = 0.0;
+    if let Ok(mut t) = transforms.get_mut(c.root) {
+        *t = turn();
+    }
+    for (h, look) in c.shown.materials.iter().zip(&c.looks) {
+        if let Some(mut m) = materials.get_mut(h) {
+            *m = look.clone();
+        }
+        if let Some(tex) = &look.base_color_texture
+            && images.get(tex).is_some_and(|i| i.asset_usage.contains(RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD) && i.data.is_some())
+            && let Some(mut i) = images.get_mut(tex)
+        {
+            let _: &mut Image = &mut i;
+        }
+    }
+    for (mut skin, mesh, material) in parts.iter_mut() {
+        if !c.shown.materials.contains(&material.0) {
+            continue;
+        }
+        skin.set_changed();
+        if meshes.get(&mesh.0).is_some_and(|m| m.asset_usage.contains(RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD))
+            && let Some(mut m) = meshes.get_mut(&mesh.0)
+        {
+            let _: &mut Mesh = &mut m;
+        }
+    }
+}
+
 /// The hand's camera back on the frame a hand quad shows (after visibility is propagated, before the frame is
 /// drawn), so a menu opening never shows a stale image. Only ever turns it on: `tick` turns it off, a frame later,
 /// and the loading screen's pipeline warm-up can still turn it on to compile the hand's pipelines.
@@ -148,3 +233,7 @@ pub(in crate::play) fn show(cursor: Option<Res<Cursor>>, hands: Query<(&ImageNod
         cam.is_active = true;
     }
 }
+
+#[cfg(test)]
+#[path = "cursor_tests.rs"]
+mod tests;
