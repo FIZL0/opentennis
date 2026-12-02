@@ -1,6 +1,6 @@
 //! F53 (concept K10, option 1, approved 2026-12-01): the Clubhouse is the one play menu, offline and online. The
 //! who's-playing switch (`switch.rs`: Just me / Friends here / Online) sits over five mode tiles, Match, Tournament,
-//! Challenge, Gauntlet and Daily, two across and centred (B816c: Match top left, Rematch after it and Continue the last tile while there's one); Mods,
+//! Challenge, Gauntlet and Daily, two across and centred (B816c: Match top left and Continue the last tile while there's one; B821: no Rematch tile, the last match is Continue's first card); Mods,
 //! Settings, Extras and Quit are pills top right; no player card. Online adds Find a lobby and Join by code under the
 //! tiles. What a tile opens follows the switch (`club_open`).
 //!
@@ -83,14 +83,11 @@ pub(super) struct Club {
     away: bool,
 }
 
-/// F53: the Clubhouse's rows: Match (Rematch beside it while there's one), the other four mode tiles, the update
+/// F53: the Clubhouse's rows: Match, the other four mode tiles, the update
 /// tiles, Continue while there's one (B816c: last, bottom right), online's pills (with Online on the switch), the switch, then Mods, Settings, Extras and Quit.
 pub(super) fn rows(m: &Menu) -> Vec<Row> {
     // B816c: Match first (top left), Continue the last tile (bottom right); the rest in their old order
     let mut v = vec![Row::Local];
-    if m.rematch {
-        v.push(Row::Rematch);
-    }
     v.extend([Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily]);
     if super::mods_screen::updating(m).0 > 0 {
         v.push(Row::ModUpdates);
@@ -372,7 +369,7 @@ impl Menu {
 
     /// B815: after each step and each frame: back home from a page a tile or pill opened (`club_chose`), the cursor on
     /// that tile, whichever row the page itself chose; the splash forgets it (arriving from it, the first tile). Not
-    /// for Continue and Rematch: back from their match is Match's (B440).
+    /// for Continue (B821: its last match too): back from their match is Match's (B440).
     pub(super) fn club_return(&mut self) {
         let Some(r) = self.club.opener.filter(|_| on()) else { return };
         match self.screen {
@@ -382,7 +379,7 @@ impl Menu {
                 let rows = self.main_rows();
                 if self.club.away {
                     self.club.opener = None;
-                    if let Some(i) = rows.iter().position(|&x| x == r).filter(|_| !matches!(r, Row::Continue | Row::Rematch)) {
+                    if let Some(i) = rows.iter().position(|&x| x == r).filter(|_| r != Row::Continue) {
                         self.sel = i;
                     }
                 } else if rows.get(self.sel) != Some(&r) {

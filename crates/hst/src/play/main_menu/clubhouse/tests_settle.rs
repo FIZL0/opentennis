@@ -86,12 +86,12 @@ fn deeper_mode_pages_wear_the_chip() {
 }
 
 /// The header's lines sit inside the view, over its foot (the legend strip), and under every tile and pill, on every
-/// view; with every row up (Continue, Rematch, online's pills) up to Menu Size 1.25 (at 1.5 on 4:3 the tiles are at
+/// view; with every row up (the update tile, Continue, online's pills) up to Menu Size 1.25 (at 1.5 on 4:3 the tiles are at
 /// their smallest and the online pills reach a few units into the header's room).
 #[test]
 fn the_header_keeps_to_the_view_foot() {
     let common = vec![Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily, Row::Switch, Row::Mods, Row::Settings, Row::Extras, Row::Quit];
-    let every = [&[Row::Continue, Row::Rematch][..], &common[..5], &[Row::FindLobby, Row::JoinCode][..], &common[5..]].concat();
+    let every = [&common[..5], &[Row::Update, Row::Continue][..], &[Row::FindLobby, Row::JoinCode][..], &common[5..]].concat();
     for aspect in [16.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0, 3.2, 9.0 / 19.5, 9.0 / 16.0] {
         for k in [1.0, 1.25, 1.5] {
             let view = super::super::Grid::fit_at(aspect, k).view;

@@ -51,6 +51,7 @@ mod child;
 mod confirm;
 /// M195: the main menu's Continue card's saves and the Continue screen.
 mod continue_cup;
+mod continue_rematch;
 mod continue_screen;
 /// F22: Challenge and Gauntlet pick on the normal character select.
 mod contest;

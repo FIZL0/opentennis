@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B821** Main menu: remove the Rematch tile; the last match played this session shows instead as the first entry on the Continue page (Rematch: singles/doubles, court, the players), which replays it with the same setup as the tile did. Continue's tile line counts it with the saved games. Check: tests that the main menu has no Rematch row and Continue lists the last match first and starts it; shots of the main menu and Continue page at 16:9 and 4:3. | files: crates/hst/src/play/main_menu/clubhouse/tiles.rs, crates/hst/src/play/main_menu/clubhouse.rs, crates/hst/src/play/main_menu/home.rs, crates/hst/src/play/main_menu/continue_screen.rs | after: B817
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

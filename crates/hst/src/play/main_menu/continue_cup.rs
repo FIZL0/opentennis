@@ -12,14 +12,14 @@ use crate::play::tournament::{Cup, Side};
 const BAND: [f32; 3] = [128.0, 105.0, 31.0];
 
 impl Menu {
-    /// The Continue screen's cards: the saved matches, then the saved tournament.
+    /// The Continue screen's cards: B821: the last match played, then the saved matches, then the saved tournament.
     pub(super) fn continue_len(&self) -> usize {
-        self.saved.list.len() + usize::from(self.saved.cup.is_some())
+        self.rematch_len() + self.saved.list.len() + usize::from(self.saved.cup.is_some())
     }
 
     /// Whether Continue card `i` is the saved tournament's.
     pub(super) fn cup_at(&self, i: usize) -> bool {
-        self.saved.cup.is_some() && i == self.saved.list.len()
+        self.saved.cup.is_some() && i == self.rematch_len() + self.saved.list.len()
     }
 
     /// The tournament's card chosen: its Standings, at the match it's up to.

@@ -99,7 +99,7 @@ fn a_live_press_waits_for_its_squash() {
     assert_eq!(m.screen, Screen::Mode, "{fx:?}");
 }
 
-/// On every view (wide, 4:3, a phone held up, Menu Size up to 1.5), with or without Continue, Rematch and online's
+/// On every view (wide, 4:3, a phone held up, Menu Size up to 1.5), with or without Continue, the update tiles and online's
 /// pills, the tab, the pills, the switch and the tiles stay in it and clear of each other, the tiles under the switch.
 #[test]
 fn the_layout_fits_every_view() {
@@ -111,7 +111,7 @@ fn the_layout_fits_every_view() {
     let online = [Row::FindLobby, Row::JoinCode];
     let sets: Vec<Vec<Row>> = vec![
         [&five[..], &tail[..]].concat(),
-        [&[Row::Continue, Row::Rematch][..], &five[..], &[Row::Update][..], &online[..], &tail[..]].concat(),
+        [&five[..], &[Row::ModUpdates, Row::Update, Row::Continue][..], &online[..], &tail[..]].concat(),
         [&[Row::Continue][..], &five[..], &online[..], &tail[..]].concat(),
     ];
     for aspect in [16.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0, 19.5 / 9.0, 9.0 / 19.5] {

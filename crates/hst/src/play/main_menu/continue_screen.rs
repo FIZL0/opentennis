@@ -96,7 +96,7 @@ impl Menu {
     /// The main list's Continue card chosen: one save resumes, several open the screen.
     pub(super) fn continue_chosen(&mut self, dev: Dev, out: &mut Vec<Effect>) {
         let n = self.continue_len();
-        if n == 1 && (self.cup_at(0) || self.saved.list[0].refusal.is_none()) {
+        if n == 1 && (self.cup_at(0) || self.rematch_at(0) || self.save_at(0).is_some_and(|c| c.refusal.is_none())) {
             self.resume(0, dev, out);
         } else if n > 0 {
             // one that can't be resumed opens too: its card says why and it can be deleted
@@ -108,10 +108,15 @@ impl Menu {
     /// Resume save `i`: a local one starts its match from its own setup (the players at today's devices), an online
     /// one goes to Online with Host chosen (it's hosted again from the lobby).
     fn resume(&mut self, i: usize, dev: Dev, out: &mut Vec<Effect>) {
+        // B821: the last match's card plays it again
+        if self.rematch_at(i) {
+            return self.rematch_go(out);
+        }
         if self.cup_at(i) {
             return self.resume_cup(out);
         }
-        let Some(c) = self.saved.list.get(i) else { return };
+        let Some(i) = self.save_index(i) else { return };
+        let c = &self.saved.list[i];
         if c.refusal.is_some() {
             out.push(Effect::Sound(1));
             return;
@@ -188,7 +193,10 @@ impl Menu {
             self.sel = (self.sel.min(n - 1) as i32 + d).rem_euclid(n as i32) as usize;
             out.push(Effect::Sound(0));
         }
-        if k.card {
+        if k.card && self.rematch_at(self.sel.min(n - 1)) {
+            // B821: the last match is no save: nothing to delete
+            out.push(Effect::Sound(1));
+        } else if k.card {
             self.saved.ask = Some(1);
             out.push(Effect::Sound(2));
         } else if k.ok {
@@ -208,8 +216,8 @@ impl Menu {
         self.saved.ask = None;
         if self.cup_at(i) {
             self.delete_cup();
-        } else if i < self.saved.list.len() {
-            let c = self.saved.list.remove(i);
+        } else if let Some(k) = self.save_index(i) {
+            let c = self.saved.list.remove(k);
             if !cfg!(test) {
                 Saves::user().delete(&c.path);
             }
@@ -452,7 +460,13 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     let n = m.continue_len();
     let sel = m.sel.min(n.saturating_sub(1));
     let (l, r) = (-e + 16.0, 640.0 + e - 16.0);
-    let sub = format!("{n} saved · newest first · keeps {}", save_game::KEEP);
+    // B821: the last match played heads the list
+    let saves = n - m.rematch_len();
+    let sub = if m.rematch {
+        format!("Last match · {saves} saved · newest first · keeps {}", save_game::KEEP)
+    } else {
+        format!("{n} saved · newest first · keeps {}", save_game::KEEP)
+    };
     d.outlined(|d| frame::dotted(d, &sub, l + 4.0, top - 4.0, 14.0, r - l - 8.0, WHITE, false));
     // the foot: the navy bar and Resume (Resume alone across on a narrow view, the bar over it)
     // B750: up to a 4:3 view's width, so the bar's court and length aren't cut short
@@ -471,7 +485,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     for i in 0..n {
         let at = [x0 + (i % cols) as f32 * (CARD_W * s + GAP), y0 + (i / cols) as f32 * (ch * s + GAP)];
         let mark = d.mark();
-        match (m.saved.list.get(i), m.saved.cup.as_ref()) {
+        match (m.save_at(i), m.saved.cup.as_ref()) {
+            _ if m.rematch_at(i) => super::continue_rematch::card(d, m, text, i == sel, [at[0], at[1], ch]),
             (Some(c), _) => card(d, m, text, c, i == sel, [at[0], at[1], ch]),
             (None, Some(cup)) => super::continue_cup::card(d, cup, i == sel, [at[0], at[1], ch]),
             (None, None) => {}
@@ -484,7 +499,9 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
             hand = [at[0] - 56.0, at[1] + ch * s / 2.0 - 16.0];
         }
     }
-    if let Some(c) = m.saved.list.get(sel) {
+    if m.rematch_at(sel) {
+        super::continue_rematch::foot_bar(d, m, text, sel, bar, start);
+    } else if let Some(c) = m.save_at(sel) {
         foot_bar(d, m, text, c, sel, bar, start);
     } else if let Some(cup) = m.saved.cup.as_ref().filter(|_| m.cup_at(sel)) {
         super::continue_cup::foot_bar(d, m, cup, sel, bar, start);
@@ -640,7 +657,7 @@ fn ask_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let cup = m.saved.cup.as_ref().filter(|_| m.cup_at(m.sel));
     let who = match cup {
         Some(c) => c.resume_line(),
-        None => m.saved.list.get(m.sel).map(|c| m.save_players(&c.head)).unwrap_or_default(),
+        None => m.save_at(m.sel).map(|c| m.save_players(&c.head)).unwrap_or_default(),
     };
     let ask = if cup.is_some() { "Delete this saved tournament?" } else { "Delete this saved match?" };
     d.outlined(|d| d.label(ask, 320.0, top + 12.0, 22.0, 288.0, WHITE));
@@ -656,7 +673,7 @@ fn ask_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [116.0 + 148.0 * a as f32 + hand_x, top + 84.0, 64.0, 32.0], WHITE, 128.0);
 }
 
-/// `HST_MENU` shots: `continue` the main list with three saves (and a Rematch), `continue-one` one save,
+/// `HST_MENU` shots: `continue` the main list with three saves (and a match played), `continue-one` one save,
 /// `continue-screen` the Continue screen open, `continue-delete` its delete confirm, `continue-dead` its chosen save
 /// unable to load.
 pub(super) fn sample(m: &mut Menu, screen: &str) {
@@ -692,14 +709,15 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     m.saved.loaded = true;
     // B803: the disc's saved tournament stays out of the shots
     (m.saved.cup, m.saved.cup_read) = (None, Some(super::tour::saved_version()));
-    if screen == "continue" {
+    // B821: `continue-screen-rematch` the screen open with a match played this session (its card first, chosen)
+    if screen == "continue" || screen == "continue-screen-rematch" {
         (m.rematch, m.seats[0]) = (true, Some(Dev::Keys));
         m.players[1].cursor = 9;
     }
     if screen == "continue-dead" {
         m.saved.list[0].refusal = Some("Mods changed".into());
     }
-    m.saved.open = matches!(screen, "continue-screen" | "continue-screen-one" | "continue-screen-five" | "continue-delete" | "continue-dead" | "continue-screen-cup");
+    m.saved.open = matches!(screen, "continue-screen" | "continue-screen-rematch" | "continue-screen-one" | "continue-screen-five" | "continue-delete" | "continue-dead" | "continue-screen-cup");
     m.saved.ask = (screen == "continue-delete").then_some(1);
     m.sel = 0;
     if screen.ends_with("-cup") {

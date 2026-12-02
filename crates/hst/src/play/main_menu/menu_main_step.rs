@@ -51,12 +51,6 @@ impl Menu {
                 // F53: the switch, the new tiles and pills, and every mode tile online
                 r if self.club_opens(r) => self.club_open(dev, r, out),
                 Row::Continue => self.continue_chosen(dev, out),
-                Row::Rematch => {
-                    // the same setup; a random court or umpire is drawn again, as Start does
-                    self.roll = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8);
-                    out.extend([Sound(2), Launch]);
-                    self.screen = Screen::Playing;
-                }
                 // B516: whoever chose it, 1P is the splash's
                 // F8: Local's mode list (Singles, Doubles, Tournament)
                 Row::Local => self.go(Screen::Mode, out),
