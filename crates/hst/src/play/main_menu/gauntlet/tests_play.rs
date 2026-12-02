@@ -55,7 +55,7 @@ fn start_presses_play_from_any_row() {
     for sel in 0..n {
         let mut m = setup();
         m.sel = sel;
-        let (doubles, start, rules) = (m.gauntlet.doubles, m.gauntlet.start, m.gauntlet.rules.clone());
+        let (doubles, start, rules) = (m.gauntlet.doubles, m.gauntlet.start, m.gauntlet.rules);
         m.step(Dev::Keys, press(|p| (p.ok, p.name) = (true, true)));
         assert_eq!(m.screen, Screen::Chars, "row {sel}");
         assert_eq!((m.gauntlet.doubles, m.gauntlet.start, m.gauntlet.rules == rules), (doubles, start, true), "row {sel}");
