@@ -3,7 +3,7 @@
 ## What was recorded and how
 
 Recorded on the real game over PINE (US disc, doubles, slot-2 route). The match is started by
-`scripts/b853_start.py`, which runs under `tools/pcsx2.sh`. It drives the slot-2 route to the confirm screen, applies
+`research/tools/b853_start.py`, which runs under `tools/pcsx2.sh`. It drives the slot-2 route to the confirm screen, applies
 any court steps, starts the match, and saves the intro's first ticks to scratch slot 8. The confirm screen's default
 court varies between runs, so the court is read back from the saved state.
 
@@ -11,7 +11,7 @@ The per-tick recording is then made with:
 
     HST_GM=1 tools/pcsx2.sh python3 tools/record_npc.py 8 <frames> <out>
 
-`scripts/b853_show.py <recording>` prints a recording as one line per change: the vsync, the match phase, the gallery's
+`research/tools/b853_show.py <recording>` prints a recording as one line per change: the vsync, the match phase, the gallery's
 mark count and kind, the manager's tick counter, and each walker's animation, frame, mode and stagger counter.
 
 Runs are kept in `context/b853/`:
