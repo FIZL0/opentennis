@@ -752,6 +752,30 @@ fn preview_entities(cam: Entity, cams: &Query<&Preview>, parents: &Query<&ChildO
     space.into_iter().chain([cam]).collect()
 }
 
+/// B814: the page's quads as the screen draws them (`render.rs`): with its title tab's label and its who's-playing chip,
+/// which a page opened from a home tile and the pages after it show, so each 3D card's node takes the draw order its
+/// box has on screen (else it lands under the box's fill and the card shows empty).
+fn shown_layout(menu: &Menu, text: &super::Text, bind: &Bindings, slide: &super::slide::Slide) -> Vec<super::Quad> {
+    let label = slide.label(super::slide::Page::of(menu));
+    let chip = menu.page_chip(label);
+    super::title_bar::labelled(label, || super::title_bar::chipped(chip, || layout(menu, text, bind, &[], 0.0).0))
+}
+
+/// B814: a zoom's frame with the 3D cards still under half their alpha taken out of it (a card doesn't fade: it shows
+/// whole once its panel is mostly there), every other quad kept at its place in the draw order.
+fn zoomed_cards(frame: &[super::Quad]) -> Vec<super::Quad> {
+    frame
+        .iter()
+        .map(|q| match q.tex {
+            Tex::Preview(_) if q.alpha < CARD_SHOWN_ALPHA => super::Quad { tex: Tex::Solid, ..*q },
+            _ => *q,
+        })
+        .collect()
+}
+
+/// B814: the alpha a zoom's 3D card shows from (half a card's drawn alpha, 128).
+const CARD_SHOWN_ALPHA: f32 = 64.0;
+
 fn sync(
     mut commands: Commands,
     menu: Res<Menu>,
@@ -775,17 +799,23 @@ fn sync(
     let mut quads = match slide.incoming() {
         // B192: and the confirm screen's players
         // B370: and the lobby's seat cards; the Controllers screen's
-        Some(_) if matches!(menu.screen, Screen::Chars | Screen::Confirm | Screen::Lobby | Screen::Assign) => layout(&menu, &art.2, &bind, &[], 0.0).0,
+        Some(_) if matches!(menu.screen, Screen::Chars | Screen::Confirm | Screen::Lobby | Screen::Assign) => shown_layout(&menu, &art.2, &bind, &slide),
         // F22: the Clubhouse main menu's player card
-        Some(_) if super::clubhouse::card_shown(&menu) => layout(&menu, &art.2, &bind, &[], 0.0).0,
+        Some(_) if super::clubhouse::card_shown(&menu) => shown_layout(&menu, &art.2, &bind, &slide),
         // F25: Challenge's and Gauntlet's match cards
-        Some(_) if matches!(menu.screen, Screen::Challenge | Screen::Gauntlet) => layout(&menu, &art.2, &bind, &[], 0.0).0,
+        Some(_) if matches!(menu.screen, Screen::Challenge | Screen::Gauntlet) => shown_layout(&menu, &art.2, &bind, &slide),
         // F47: out of a Clubhouse tile, the home's player card rides the home screen out (already moved)
-        None => slide.leaving(),
+        // B814: only while the home draws its card (the zoom's frame also holds the coming page's cards)
+        None if super::clubhouse::card_shown(&menu) => slide.leaving(),
         _ => Vec::new(),
     };
     let leaving = slide.incoming().is_none() && !quads.is_empty();
-    let dx = slide.incoming().map_or(0.0, |s| s.0);
+    let mut dx = slide.incoming().map_or(0.0, |s| s.0);
+    // B814: a page a home tile opens: its cards where the zoom draws them, each shown once its panel is half faded in
+    if let Some(frame) = slide.zoom_cards().filter(|_| !quads.is_empty() && !leaving) {
+        quads = zoomed_cards(frame);
+        dx = 0.0;
+    }
     quads.iter_mut().for_each(|q| q.dst[0] += dx);
     let mut root = None;
     for (Slot(i), parent, mut z) in &mut slots {
@@ -1760,6 +1790,30 @@ fn shots(dir: String, from: u32) -> impl FnMut(Commands, Local<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B814: a page a home tile opened says who's playing on its title band (F53): Challenge's opponent card's live node
+    /// takes its box's draw order with that chip drawn, as the screen draws it (laid out without it, the node went
+    /// under the box's fill and the card showed empty).
+    #[test]
+    fn a_card_takes_its_boxs_draw_order_under_the_title_chip() {
+        use hst_data::challenge::{Match, Opponent};
+        let t = super::super::pointer::tests::text_with_mods(0);
+        let foe = Opponent { ai_row: 2, formation: 0, costume: Some(1), handicap: None, weak_row: None };
+        let table = vec![Match { id: 0, rank: 0, wins_needed: 2, needs: [None, None], doubles: false, court: None, sets: 1, games: 4, grade: None, handicap: None, reward: None, fixed_camera: false, markers_off: false, opponents: vec![foe] }];
+        let mut m = Menu::default();
+        m.challenge.progress = Some(crate::play::challenge::Progress::new(&table));
+        m.challenge.table = Arc::new(table);
+        let mut slide = super::super::slide::Slide::default();
+        let tile = super::super::slide::Tile { rect: [20.0, 100.0, 178.0, 68.0], hue: [60.0; 3], name: [32.0, 110.0], size: 22.0, label: "Challenge" };
+        slide.flow(super::super::slide::Page::of(&m), Some(tile), Vec::new(), 1.0);
+        m.screen = Screen::Challenge;
+        slide.flow(super::super::slide::Page::of(&m), None, Vec::new(), 1.0);
+        assert!(m.page_chip(slide.label(super::super::slide::Page::of(&m))).is_some(), "the page shows a chip");
+        let at = |quads: &[super::super::Quad]| quads.iter().position(|q| q.tex == Tex::Preview(0)).expect("an opponent card");
+        let bare = at(&layout(&m, &t, &Bindings::default(), &[], 0.0).0);
+        let shown = at(&shown_layout(&m, &t, &Bindings::default(), &slide));
+        assert!(shown > bare, "the chip's quads come before the card: {shown} vs {bare}");
+    }
 
     /// A mod's broken costume is reported before anyone hovers it, and its verdict is cached: a second start reads
     /// the cache, not the file (here a file that no longer opens but keeps its size and time stays as cached).

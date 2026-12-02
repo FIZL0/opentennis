@@ -192,6 +192,13 @@ impl Slide {
         if self.zoom.as_ref().is_some_and(|z| z.leaving(self.t)) { self.cards.clone() } else { Vec::new() }
     }
 
+    /// B814: while a zoom opens a page from a tile, its frame up to the coming page's last 3D card (`Tex::Preview`): each
+    /// card where and as faded as the zoom draws it this frame (its panel slides in late and staggered, not with
+    /// [`Self::incoming`]'s shift), in draw order; `None` with no zoom opening a page.
+    pub(super) fn zoom_cards(&self) -> Option<&[Quad]> {
+        self.zoom.as_ref().filter(|z| self.t < z.len() && !z.homeward()).map(|_| self.cards.as_slice())
+    }
+
     /// The new screen's x shift and alpha factor, or `None` while the old one is still leaving.
     pub(super) fn incoming(&self) -> Option<(f32, f32)> {
         if let Some(z) = &self.zoom {

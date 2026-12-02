@@ -468,6 +468,7 @@ impl Menu {
     /// Every frame (`after_result`): back from a Challenge match, its result taken: a win or a loss counted and the
     /// result page; a match left before its end counts nothing (back to the list). `true`: it was a Challenge match.
     pub(super) fn challenge_frame(&mut self, out: &mut Vec<Effect>) -> bool {
+        self.challenge_follow_row();
         if !self.challenge.playing || matches!(self.screen, Screen::Playing | Screen::Challenge) {
             return false;
         }
@@ -487,6 +488,20 @@ impl Menu {
         });
         self.challenge_record(r, out);
         true
+    }
+
+    /// B814: the list page's highlighted match (its conditions panel, its 3D card) follows the highlighted row, whatever
+    /// moved it: a pointer's hover moves the row only. A team-up guest's comes from the host.
+    pub(super) fn challenge_follow_row(&mut self) {
+        let c = &self.challenge;
+        if self.screen != Screen::Challenge || c.page != Page::List || c.guest {
+            return;
+        }
+        if let Some(&id) = c.rows(c.class).get(self.sel)
+            && id != c.at
+        {
+            self.challenge.at = id;
+        }
     }
 
     /// The Challenge match ended: `r` its winning side (0: yours) and each set's games, or `None` (left unfinished).
@@ -1236,6 +1251,21 @@ mod tests {
         assert_eq!([m.players[0].char(), m.players[1].char()], [0, 2]);
         let a = m.challenge_flags(m.args(&[]));
         assert!(a.contains(&"--singles".to_string()));
+    }
+
+    /// B814: a pointer hovering a list row (it moves the row only) brings that match's conditions panel and card along.
+    #[test]
+    fn challenge_screen_panel_follows_a_hovered_row() {
+        let mut m = menu();
+        m.sel = m.main_at(home::Row::Challenge);
+        m.step(Dev::Keys, press(|p| p.ok = true));
+        assert_eq!(m.challenge.at, 0);
+        let mut out = Vec::new();
+        out.extend(m.point(Dev::Keys, super::super::pointer::Act::Row(1, super::super::pointer::OK), false));
+        assert_eq!(m.sel, 1);
+        m.after_result(&mut out);
+        assert_eq!(m.challenge.at, 1);
+        assert_eq!(m.big_picks().first().map(|w| w.0), Some(super::super::Who::Disc(3)), "the card shows match 1's opponent");
     }
 
     /// Wins: the first is "1 more win" and the court reward; the second raises the class and opens class 2's match;
