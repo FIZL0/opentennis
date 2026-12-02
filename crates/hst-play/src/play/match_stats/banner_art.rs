@@ -293,17 +293,11 @@ pub(super) fn on() -> bool {
 /// F52: the disc pictures our banners stand in for, as texture packs key them (key, PCSX2 names): the end screen's
 /// banner (`i_gameset_00`'s texture) and the rows sheet (`result_gameset05`). Unknown until the screen's setup reads
 /// them.
-/// F51: the third, the 3D banner's white glow layer (`i_gameset_00`'s second texture).
-static PACK_KEYS: Mutex<[Option<(String, Vec<String>)>; 3]> = Mutex::new([None, None, None]);
+static PACK_KEYS: Mutex<[Option<(String, Vec<String>)>; 2]> = Mutex::new([None, None]);
 
 /// F52: the end screen's banner as the disc's texture `t` is keyed.
 pub(super) fn know_banner(t: &mtl::Texture) {
     know(0, t);
-}
-
-/// F51: the 3D banner's glow layer as the disc's texture `t` is keyed.
-pub(super) fn know_glow(t: &mtl::Texture) {
-    know(2, t);
 }
 
 /// Known disc picture `i` is the disc's texture `t`.
@@ -428,15 +422,14 @@ impl Model {
     }
 }
 
-/// F51: the 3D banner wears our banner and its glow while the end screen's banner is ours ([`banner_ours`]), else
-/// the disc's (or a texture pack's) pictures; its layers and their alpha animation stay the model's. Touched again
+/// F51: the 3D banner wears our banner and its glow unless `--original` (B845: even with a texture pack installed,
+/// so it matches the results board's letters), else the disc's (or a texture pack's) pictures; its layers and their alpha animation stay the model's. Touched again
 /// after each redraw, so the materials see the new size.
 pub(super) fn dress(model: Option<ResMut<Model>>, crisp: Option<Res<Crisp>>, mut materials: ResMut<Assets<OnTop>>) {
     let (Some(mut model), Some(crisp)) = (model, crisp) else {
         return;
     };
-    // a pack for either of the model's pictures: the model wears the pack's (and the disc's) throughout
-    let want = (banner_ours() && !packed(2), crisp.scale);
+    let want = (on(), crisp.scale);
     if want.1 == 0.0 || model.dressed == Some(want) {
         return;
     }
