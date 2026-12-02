@@ -86,6 +86,9 @@ impl Menu {
         if !self.gauntlet.team {
             return self.gauntlet_local_setup_step(k, out);
         }
+        if k.name {
+            return self.gauntlet_play(out);
+        }
         super::super::step_rows(k, self.gauntlet_setup_rows().len(), &mut self.sel, out);
         if k.back {
             return self.gauntlet_home(out, 1);
@@ -120,6 +123,9 @@ impl Menu {
         }
         if k.hand {
             return self.gauntlet_rules_open(out);
+        }
+        if k.name {
+            return self.gauntlet_play(out);
         }
         let rows = self.gauntlet_setup_rows();
         let row = self.gauntlet_setup_row();
@@ -157,6 +163,15 @@ impl Menu {
             }
             _ => {}
         }
+    }
+
+    /// B832b: the Setup page's Play button pressed (✕ on it, a tap, or Start anywhere on the page): on to the
+    /// player pick, with Play focused.
+    fn gauntlet_play(&mut self, out: &mut Vec<Effect>) {
+        if let Some(i) = self.gauntlet_setup_rows().iter().position(|r| r.0 == SetupRow::Go) {
+            self.sel = i;
+        }
+        self.contest_gauntlet(out);
     }
 
     /// F28: the Offbeat Rules box up over the Setup page, on its first rule.

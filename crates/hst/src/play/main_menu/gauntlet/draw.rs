@@ -145,20 +145,31 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
     // F37: four rows (Format on top) closer together than three, so the page keeps its height
     let pitch = if rows.len() > 3 { 40.0 } else { 44.0 };
     // F28: a local run's strip along the bottom, over the best line; the list's rows step over its cells
-    let strip_top = if rows.iter().any(|r| r.0.in_strip()) { Some(strip(d, m, &rows, [x, y + 216.0, w, h - 216.0 - 24.0])) } else { None };
+    // B832b: Play bottom right, beside the strip's last line (under it where the page is narrow)
+    let mut play = play_rect(m, [x, y, w, h]);
+    // beside it only where the strip's cells keep their room on two lines (as `strip` wants them), else under it
+    let cells = rows.iter().filter(|r| r.0.in_strip()).count();
+    let need = if cells > 5 { 150.0 } else { 124.0 };
+    let beside = cells > 0 && (play[0] - 8.0 - x) / cells.div_ceil(2) as f32 >= need;
+    let under = cells > 0 && !beside;
+    if under {
+        // down in the best line's band (the line keeps left of it), the strip over it from just under the rows
+        play[1] = y + h - play[3];
+    }
+    let room = if beside { [x, y + 216.0, play[0] - 8.0 - x, h - 216.0 - 24.0] } else { [x, y + 170.0, w, play[1] - 6.0 - y - 170.0] };
+    let strip_top = if rows.iter().any(|r| r.0.in_strip()) { Some(strip(d, m, &rows, room)) } else { None };
+    if let Some(i) = rows.iter().position(|r| r.0 == SetupRow::Go) {
+        play_button(d, m, play, i);
+    }
     let mut line = 0.0;
     for (i, &(row, name)) in rows.iter().enumerate() {
-        if row.in_strip() {
+        if row.in_strip() || row == SetupRow::Go {
             continue;
         }
         let on = i == m.sel;
         let ry = y + 84.0 + pitch * line;
         line += 1.0;
         let rect = [lx, ry, lw, 36.0];
-        if row == SetupRow::Go {
-            pill(d, [lx, ry + 8.0, lw, 40.0], "Choose your player  >", on, i, hand_x);
-            continue;
-        }
         d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
         fit_text(d, &name.to_uppercase(), lx + 16.0, ry + 10.0, 13.0, lw * 0.4, if on { INK } else { [100.0; 3] });
         let v = format!("<  {}  >", row_value(m, l, row));
@@ -169,16 +180,37 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [lx - 60.0 + hand_x, ry + 2.0, 64.0, 32.0], WHITE, 128.0);
         }
     }
-    d.outlined(|d| fit_text(d, &best_line(m.gauntlet.best.as_ref()), lx, y + h - 18.0, 13.0, lw, GOLD));
+    let bw = if under { lw.min(play[0] - 8.0 - lx) } else { lw };
+    d.outlined(|d| fit_text(d, &best_line(m.gauntlet.best.as_ref()), lx, y + h - 18.0, 13.0, bw, GOLD));
     if wide {
         let px = lx + lw + 40.0;
         let pw = (x + w - px).min(260.0);
         if pw >= 140.0 {
             d.outlined(|d| d.text("The ladder", px, y, 18.0, WHITE));
-            let bottom = strip_top.map_or(y + h, |t| t - 10.0);
+            let bottom = strip_top.unwrap_or(y + h).min(play[1]) - 10.0;
             rungs_drawn(d, l, m.gauntlet.start.min(l.len().saturating_sub(1)), None, &[], [px, y + 28.0, pw, bottom - y - 28.0]);
         }
     }
+}
+
+/// B832b: where the Setup page's Play button goes in `[x, y, w, h]`: the bottom right corner, over the best line, as
+/// tall as a strip cell and as wide as the lobby's Start allows (the page's width bounds it where it's narrow).
+pub(in crate::play::main_menu) fn play_rect(m: &Menu, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    let mut g = m.confirm_geo();
+    g.k = 1.2;
+    let (bw, bh) = ((w * 0.34).clamp(g.x(130.0), g.x(200.0)).min(w), g.y(64.0));
+    [x + w - bw, y + h - 24.0 - bh, bw, bh]
+}
+
+/// B832b: the Setup page's Play button, the online lobby's Start in look: Play and a play mark over "Choose your
+/// player", ringed when focused (Setup row `i`); a tap presses it.
+fn play_button(d: &mut Draw, m: &Menu, rect: [f32; 4], i: usize) {
+    let mut g = m.confirm_geo();
+    g.k = 1.2;
+    g.start = rect;
+    let on = i == m.sel && m.rules.is_none() && m.gauntlet.quit.is_none();
+    super::super::frame::start(d, &g, "Play", "Choose your player", true, on);
+    d.hit(rect, pointer::Act::Row(i, pointer::OK));
 }
 
 /// F28: a Setup strip cell's caption (the confirm strip's are capitals).
