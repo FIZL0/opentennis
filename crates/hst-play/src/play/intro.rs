@@ -142,7 +142,8 @@ pub fn plugin(app: &mut App) {
         .add_systems(PostUpdate, hide_hud.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(RunFixedMainLoop, hold.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop))
         .add_systems(Update, show.after(crate::character::animate)) // after the match camera, as the ceremony (B246)
-        .add_systems(Update, (draw_banner, pose_banner, uncull));
+        .add_systems(Update, (draw_banner, pose_banner, uncull))
+        .add_systems(Update, super::match_stats::banner_art::dress_start);
 }
 
 /// The intro is still running (the match held, its pads unread).
@@ -219,6 +220,15 @@ fn start(
     let (mut effect, shown) = crate::effects::model(&arc, "azuma/inpane/courtpreview/i_gamestart_00", &mut commands, root, &mut meshes, &mut materials, &mut images, &mut bindposes)
         .expect("i_gamestart_00 in INPANE");
     effect.hold = true;
+    // B835: the model's words drawn crisp in the end banner's look (`banner_art::dress_start`); `effects::model` makes
+    // its materials in the MTL's order
+    let get = |n: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(n)).and_then(|e| arc.read(e).ok());
+    if let Some(mtl) = get("i_gamestart_00.mtl").and_then(|m| hst_data::mtl::parse(&m, get("i_gamestart_00.mti").as_deref()).ok())
+        && let Some(t) = mtl.textures.first()
+    {
+        let layers = shown.materials.iter().zip(&mtl.materials).filter(|(_, m)| m.texture == Some(0)).map(|(h, _)| (h.clone(), materials.get(h).and_then(|x| x.base_color_texture.clone()))).collect();
+        commands.insert_resource(super::match_stats::banner_art::StartWords::new(&mut images, layers, t));
+    }
     // the screen point at the model's distance, on the call camera's 4:3 picture
     let half = CALL_DISTANCE * CALL_FOV_DEG.to_radians().tan();
     let at = Vec3::new((BANNER_AT[0] - 320.0) / 320.0 * half, (BANNER_AT[1] - 224.0) / 224.0 * half * SHOWN_ASPECT, CALL_DISTANCE);
@@ -332,6 +342,7 @@ fn hold(w: &mut World) {
         if let Some(intro) = w.remove_resource::<Intro>() {
             w.entity_mut(intro.banner.root).despawn();
             w.entity_mut(intro.banner.ui).despawn();
+            w.remove_resource::<super::match_stats::banner_art::StartWords>();
         }
     } else {
         fixed.set_timestep(Duration::from_secs(1 << 20));
