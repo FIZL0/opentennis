@@ -41,9 +41,15 @@ impl Menu {
         }
     }
 
-    /// Whether the player changed First serve from its default (a rule on).
+    /// What the default shows (an index into [`CHOICES`]): Random with a person on each side, else 1P.
+    fn first_serve_default(&self) -> u8 {
+        if self.people_on_both_sides() { 0 } else { 1 }
+    }
+
+    /// Whether First serve differs from its default now (a rule on): a pick the seats have since made the default
+    /// (1P after 2P went to the computer, Random after a person took the other side) isn't one.
     pub(super) fn first_serve_set(&self) -> bool {
-        self.first_serve_choice() != 0
+        self.first_serve_choice() != 0 && self.first_serve_shown() != self.first_serve_default()
     }
 
     /// The menu player (0-3) who serves first, and whether the rule chose them (else the default: Random's draw or the
@@ -61,9 +67,8 @@ impl Menu {
     /// landing on the default puts it back to the default.
     pub(super) fn cycle_first_serve(&mut self) {
         let next = (self.first_serve_shown() + 1) % (self.players() as u8 + 1);
-        let default = if self.people_on_both_sides() { 0 } else { 1 };
         self.first_serve = match next {
-            n if n == default => 0,
+            n if n == self.first_serve_default() => 0,
             0 => RANDOM,
             n => n,
         };
@@ -126,5 +131,10 @@ mod tests {
         assert_eq!((m.first_serve, m.first_server()), (2, (1, true)), "Random → 1P → 2P");
         m.cycle_first_serve();
         assert_eq!(m.first_serve, 0, "→ Random, the default");
+        // a pick the seats turn into the default is no rule
+        m.cycle_first_serve();
+        assert_eq!((m.first_serve, m.first_serve_set()), (1, true), "1P picked with a person each side");
+        m.seats[1] = None;
+        assert_eq!((m.first_serve_set(), m.first_server_note(), m.rules_label()), (false, None, Some("Rules")), "2P now the computer: 1P is the default");
     }
 }
