@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B814** (follow-up, high) Pressing Challenge on the home menu shows a 3D model of Carol floating over the Daily tile during the change of page, and on the Challenge page the opponent card's preview box (Match conditions panel, left of the stats) stays empty light blue with no model. The opponent's 3D preview should show in that box, sized to it, and never on the home menu. Check: shot of the home menu as Challenge is pressed (no model) and of the Challenge page (the highlighted match's opponent in the box), at 16:9 and 4:3. Also check that the Match conditions panel follows the highlighted row (shot showed the cursor on No. 2 vs Jun while the panel showed No. 1 Ashley). | files: crates/hst/src/play/main_menu/previews.rs, crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/challenge_cards.rs, crates/hst/src/play/main_menu/home.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
