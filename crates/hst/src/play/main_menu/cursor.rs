@@ -43,7 +43,7 @@ pub(in crate::play) struct Cursor {
     /// B830: the entity turning the hand to face the camera, and each material as `setup` left it: the hand's look,
     /// put back whenever a page opens ([`restore`]).
     root: Entity,
-    looks: Vec<StandardMaterial>,
+    looks: Vec<(Handle<StandardMaterial>, StandardMaterial)>,
     /// B830: the menu's page last seen (its screen and whether the Daily page is open over it; none in a match's pause
     /// menu), and whether the hand's look is due to be put back: a fresh hand, one that was off screen, a new page.
     page: Option<(super::Screen, bool)>,
@@ -86,10 +86,10 @@ pub(in crate::play) fn setup(
     // the original lights it (VU1): lit here by its own light from the front and above, mid-grey with darker edges
     // and a lighter back as the original's (Options screen, context/b135/orig)
     let mut looks = Vec::new();
-    for m in &shown.materials {
-        if let Some(mut m) = materials.get_mut(m) {
+    for h in &shown.materials {
+        if let Some(mut m) = materials.get_mut(h) {
             light(&mut m);
-            looks.push(m.clone());
+            looks.push((h.clone(), m.clone()));
         }
     }
     commands.spawn((DirectionalLight { illuminance: 800.0, ..default() }, Transform::from_xyz(0.0, 3.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y), layers.clone()));
@@ -197,7 +197,8 @@ fn restore(
     if let Ok(mut t) = transforms.get_mut(c.root) {
         *t = turn();
     }
-    for (h, look) in c.shown.materials.iter().zip(&c.looks) {
+    // a mutable borrow of an asset (`AssetMut`'s DerefMut) marks it changed, so the renderer uploads it again
+    for (h, look) in &c.looks {
         if let Some(mut m) = materials.get_mut(h) {
             *m = look.clone();
         }

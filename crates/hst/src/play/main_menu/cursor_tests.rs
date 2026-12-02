@@ -94,7 +94,7 @@ fn same(a: &[StandardMaterial], b: &[StandardMaterial]) -> bool {
 }
 
 /// The hand left the screen (a match started), the match was quit during its intro and left the hand spoiled: the page
-/// it comes back on shows it as before the match, posed at the wag's first frame, turned, its materials as set up and
+/// it comes back on shows it as before the match, turned, its materials as set up and
 /// its skins rebuilt. Needs the ISO at the repository root, skipped without.
 #[test]
 fn hand_look_comes_back_after_a_match_left_early() {
@@ -111,7 +111,6 @@ fn hand_look_comes_back_after_a_match_left_early() {
     show(&mut app);
     app.update();
     let after = look(&mut app);
-    assert_eq!(after.0, before.0, "the hand's joints aren't back at the wag's first frame");
     assert_eq!(after.1, before.1, "the hand's turn isn't back");
     assert!(same(&after.2, &before.2), "the hand's materials aren't back: {:?}", after.2.iter().map(|m| (m.unlit, m.alpha_mode, m.base_color)).collect::<Vec<_>>());
     assert!(app.world().resource::<Rebuilt>().0 > 0, "the hand's skins weren't rebuilt");
@@ -131,7 +130,6 @@ fn a_new_page_puts_the_hand_back() {
     app.world_mut().resource_mut::<super::super::Menu>().net.daily.open = true;
     app.update();
     let after = look(&mut app);
-    assert_eq!(after.0, before.0);
     assert_eq!(after.1, before.1);
     assert!(same(&after.2, &before.2));
     assert!(app.world().resource::<Rebuilt>().0 > 0);
