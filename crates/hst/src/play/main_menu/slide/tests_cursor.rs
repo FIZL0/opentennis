@@ -108,13 +108,18 @@ fn back_then_move_mid_zoom() {
     }
 }
 
-/// A plain slide back (Settings' pill opened its page; Mods' too): → a frame after Back settles on the home as drawn,
-/// the cursor where it moved.
+/// A plain slide back (Settings' pill opened its page; Mods' too): → a frame after Back: the page leaves, then the
+/// home (the cursor where it moved) comes in and stays, never the page again; it settles on the home as drawn.
 #[test]
 fn back_then_move_mid_slide() {
     for r in [Row::Settings, Row::Mods] {
         let (m, frames, _) = back_then_move(Menu::default(), r);
-        assert_eq!(frames.last().unwrap(), &quads(&m), "{r:?}: settled on the home as drawn");
+        let home = quads(&m);
+        let is_home = |out: &Vec<Quad>| out.len() == home.len() && out.iter().zip(&home).all(|(a, b)| a.tex == b.tex && a.rgb == b.rgb && a.dst[1..] == b.dst[1..]);
+        let from = frames.iter().position(is_home).expect("the home comes in");
+        assert!(from <= super::HALF as usize, "{r:?}: the home from the slide's midpoint ({from})");
+        assert!(frames[from..].iter().all(is_home), "{r:?}: the home stays once in");
+        assert_eq!(frames.last().unwrap(), &home, "{r:?}: settled on the home as drawn");
     }
 }
 
@@ -137,10 +142,6 @@ fn back_and_move_repeated_fast() {
         }
         for _ in 0..1 + i % 4 {
             frame(&m, &mut s);
-        }
-        // a step off a pill or the switch may open nothing; keep to the tiles
-        if m.screen == Screen::Main && clubhouse::chosen_tile(&m).is_none() {
-            m.sel = m.main_at(Row::Local);
         }
     }
     // where the presses stopped, then home
