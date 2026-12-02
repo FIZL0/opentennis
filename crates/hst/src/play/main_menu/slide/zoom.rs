@@ -82,12 +82,15 @@ pub(in super::super) struct Zoom {
     /// B809: where on its own clock it starts, and whether it plays backwards from there (turned round mid-way).
     pub start: f32,
     pub turned: bool,
+    /// B841: whether its tile is still the chosen one (drawn in its gold border); the cursor can leave it while the
+    /// zoom heads home.
+    pub lit: bool,
 }
 
 impl Zoom {
     /// A zoom from its start: out of `tile`, or `back` into it.
     pub(in super::super) fn new(tile: Tile, back: bool) -> Self {
-        Zoom { tile, back, start: 0.0, turned: false }
+        Zoom { tile, back, start: 0.0, turned: false, lit: true }
     }
 
     /// Frames it takes, played whole.
@@ -138,7 +141,7 @@ impl Zoom {
         let (from, by, len) = open::IN;
         // B813: the tile is the tab: the page's own tab, layer by layer where the page draws it, morphed from the tile
         let p = t / open::MORPH;
-        let morph = tab.filter(|_| !landed).map(|tab| Morph::new(tile, centred(tab, origin), spring(p.min(1.0), OPEN_SPRING), p, old, origin));
+        let morph = tab.filter(|_| !landed).map(|tab| Morph::new(tile, self.lit, centred(tab, origin), spring(p.min(1.0), OPEN_SPRING), p, old, origin));
         let mut title = Title::new(&parts, morph.as_ref());
         for &(part, q) in &parts {
             match part {
@@ -167,7 +170,7 @@ impl Zoom {
         let window = 640.0 - 2.0 * origin[0];
         let wipe = 1.0 - ease_in(t / close::WIPE);
         let p = t / close::MORPH;
-        let morph = tab.filter(|_| !landed).map(|tab| Morph::new(tile, centred(tab, origin), 1.0 - spring(p.min(1.0), CLOSE_SPRING), 1.0 - p, &new, origin));
+        let morph = tab.filter(|_| !landed).map(|tab| Morph::new(tile, self.lit, centred(tab, origin), 1.0 - spring(p.min(1.0), CLOSE_SPRING), 1.0 - p, &new, origin));
         let mut title = Title::new(&parts, morph.as_ref());
         let mut bar = Vec::new();
         for &(part, q) in &parts {
@@ -227,6 +230,21 @@ impl Zoom {
     /// the live one, breathing.
     pub(in super::super) fn homeward(&self) -> bool {
         self.back != self.turned
+    }
+
+    /// B809: a zoom heading home lands on its tile as it breathes now (`now` the home's chosen tile this frame,
+    /// `home` its quads). B841: once the cursor has moved off that tile mid-zoom, on the tile as the home now draws it,
+    /// not chosen: its plain box (no breathing, a white ring, no gold), never on the tile the cursor moved to.
+    pub(in super::super) fn follow(&mut self, now: Option<Tile>, home: &[Quad]) {
+        if let Some(now) = now.filter(|now| now.label == self.tile.label) {
+            (self.tile, self.lit) = (Tile { hue: self.tile.hue, ..now }, true);
+            return;
+        }
+        self.lit = false;
+        // the plain tile's outer band is its box (`pill::box_layers`' first)
+        if let Some(q) = home.iter().find(|q| q.tex == Tex::Solid && q.rgb == INK && q.round != [0.0; 4] && on_tile(q, &self.tile)) {
+            self.tile.rect = q.dst;
+        }
     }
 }
 
@@ -349,6 +367,8 @@ impl<'a> Title<'a> {
 /// exactly the tab as the page draws it. The tile's other quads (its gold rim, its line) ride the box and fade.
 struct Morph<'a> {
     tile: &'a Tile,
+    /// B841: the tile end chosen (its ring gold), else plain (white).
+    lit: bool,
     /// The tab's box on the centred screen.
     tab: [f32; 4],
     s: f32,
@@ -360,14 +380,14 @@ struct Morph<'a> {
 }
 
 impl<'a> Morph<'a> {
-    fn new(tile: &'a Tile, tab: [f32; 4], s: f32, p: f32, home: &[Quad], origin: [f32; 2]) -> Self {
+    fn new(tile: &'a Tile, lit: bool, tab: [f32; 4], s: f32, p: f32, home: &[Quad], origin: [f32; 2]) -> Self {
         let mine: Vec<&Quad> = home.iter().filter(|q| on_tile(q, tile)).collect();
         let boxed = |q: &Quad| q.tex == Tex::Solid && q.alpha >= 128.0 && q.round != [0.0; 4];
         let first = mine.iter().position(|q| boxed(q)).unwrap_or(0);
         let keep = |q: &&&Quad| !boxed(q) && !named(q, tile);
         let under = mine[..first].iter().filter(keep).map(|q| **q).collect();
         let over = mine[first..].iter().filter(keep).map(|q| **q).collect();
-        Morph { tile, tab, s, p: p.clamp(0.0, 1.0), origin, under, over }
+        Morph { tile, lit, tab, s, p: p.clamp(0.0, 1.0), origin, under, over }
     }
 
     fn rect(&self) -> [f32; 4] {
@@ -388,7 +408,7 @@ impl<'a> Morph<'a> {
         let follow = |qs: &[Quad]| qs.iter().map(|q| follow(*q, self.tile.rect, self.rect(), a)).collect::<Vec<_>>();
         match l {
             Layer::Dark => follow(&self.under).into_iter().chain(shape.quads(EDGE, round, INK, Anchor::Centre)).collect(),
-            Layer::Ring => shape.quads(RING, round, lerp3(GOLD, WHITE, self.s.clamp(0.0, 1.0)), Anchor::Centre),
+            Layer::Ring => shape.quads(RING, round, lerp3(if self.lit { GOLD } else { WHITE }, WHITE, self.s.clamp(0.0, 1.0)), Anchor::Centre),
             Layer::Fill => shape.quads(0.0, round, self.tile.hue, Anchor::Centre),
             Layer::Rows => self.rows(page, shape, round),
             Layer::Words => self.words(page).into_iter().chain(follow(&self.over)).collect(),
