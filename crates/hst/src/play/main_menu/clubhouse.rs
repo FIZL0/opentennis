@@ -141,6 +141,10 @@ impl Menu {
         if card_shown(self) && p == 0 {
             return (self.card_who().0, 0);
         }
+        // F58: the Daily challenge page's computer players
+        if self.daily_page_up() {
+            return self.daily_big_picks().get(p).copied().unwrap_or_else(|| self.pick(p));
+        }
         match self.big_picks().get(p) {
             Some(&w) if matches!(self.screen, Screen::Challenge | Screen::Gauntlet) => w,
             _ => self.pick(p),

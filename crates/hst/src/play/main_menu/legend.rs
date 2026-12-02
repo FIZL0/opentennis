@@ -361,6 +361,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             v.push((Act::Back, "Back"));
         }
         // F55: no Online menu (○ goes home)
+        // F58: the Daily challenge's page
+        Screen::Online if m.net.daily.open => v.extend(m.daily_legend()),
         Screen::Online => v.push((Act::Back, "Back")),
         Screen::Lobbies => {
             let n = m.net.list.len();
@@ -397,6 +399,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             moves(&mut v, (true, true));
             v.extend([(Act::Ok, if m.target_seat() == Some(from) { "Put Back" } else { "Drop" }), (Act::Back, "Cancel")]);
         }
+        // F58: the host's team Daily challenge page over the lobby
+        Screen::Lobby if m.net.daily.team => v.extend(m.daily_legend()),
         Screen::Lobby => {
             moves(&mut v, m.pill_axes());
             if m.lobby_bot() {

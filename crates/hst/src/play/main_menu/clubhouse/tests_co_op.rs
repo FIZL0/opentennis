@@ -96,30 +96,31 @@ fn gauntlet_co_op_opens_doubles() {
     assert!(!m.gauntlet.doubles);
 }
 
-/// Daily with Friends here: the day's team run; player 2's ✕ seats them, their ←→ pick their character, and Play
-/// launches the tier as doubles against its computer pair with player 2 on the partner's seat.
+/// Daily with Friends here: F58 the Doubles daily; player 2's ✕ on the page seats them as the partner, Play opens
+/// the roster with them on the partner's card, and once both are ready the tier launches as doubles against its
+/// computer pair with player 2 on the partner's seat, into the Doubles daily's run.
 #[test]
 fn daily_co_op_team_run() {
     let mut m = friends();
     m.sel = m.main_at(Row::Daily);
     m.step(Dev::Keys, ok());
     assert!(m.net.daily.open && m.net.daily.duo);
-    // today's own run already over: the team run still starts
+    // today's own run already over: the Doubles daily still starts
     m.net.daily.saved.run = Some(crate::play::main_menu::daily_challenge::Run { over: true, ..Default::default() });
     assert_eq!(m.sel, 0);
     m.step(pad(), ok());
-    assert_eq!(m.co_op_mate(), Some(pad()));
-    let before = m.daily_mate();
-    m.step(pad(), Press { right: true, ..Default::default() });
-    assert_ne!(m.daily_mate(), before);
-    let mate = m.daily_mate();
-    m.sel = 1;
-    let out = m.step(Dev::Keys, ok());
+    assert_eq!((m.co_op_mate(), m.net.daily.mate_dev), (Some(pad()), Some(pad())));
+    (m.net.daily.you, m.net.daily.mate) = (Some((Who::Disc(3), 0)), Some((Who::Disc(4), 0)));
+    m.step(Dev::Keys, ok());
+    assert_eq!((m.screen, m.doubles, m.seats[1]), (Screen::Chars, true, Some(pad())));
+    m.step(Dev::Keys, ok());
+    let out = m.step(pad(), ok());
     assert!(out.contains(&Effect::Launch), "{out:?}");
     assert_eq!((m.screen, m.doubles, m.seats[1]), (Screen::Playing, true, Some(pad())));
-    assert_eq!(m.players[1].char(), mate);
-    let run = m.net.daily.saved.team.clone().unwrap();
-    assert_eq!(run.partner, Some(mate));
+    assert_eq!((m.players[0].char(), m.players[1].char()), (3, 4));
+    let run = m.net.daily.saved.doubles.clone().unwrap();
+    assert_eq!((run.you, run.partner), (3, Some(4)));
+    assert!(m.net.daily.saved.team.is_none(), "not a Team up lobby's run");
     assert!(m.net.daily.saved.run.as_ref().is_some_and(|r| r.over && r.cleared == 0), "your own run untouched");
     // Just me: your own singles run
     let mut m = friends();

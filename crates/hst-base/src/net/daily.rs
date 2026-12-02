@@ -4,6 +4,9 @@
 //! id picks it), replacing their own older one; a full slot keeps its best entries.
 //!
 //! The day is the UTC date, so two machines anywhere read the same board and play the same challenge.
+//!
+//! F58: each day has two boards, Singles and Doubles, on records of their own: a doubles run's entry (one with a
+//! partner: a local Doubles daily's or a Team up lobby's) goes on the Doubles board.
 
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +35,10 @@ pub struct Entry {
     /// F43: a team's entry: the teammate's character (the name holds both players').
     #[serde(rename = "p", default, skip_serializing_if = "Option::is_none")]
     pub partner: Option<u8>,
+    /// F58: the players' characters as the board shows them, when one is a mod character (the numbers above are
+    /// only disc characters'); `None`: the numbers' names.
+    #[serde(rename = "w", default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<String>,
     /// Tiers cleared.
     #[serde(rename = "t")]
     pub tiers: u8,
@@ -77,9 +84,10 @@ fn slot_text(v: &[Entry]) -> String {
     serde_json::to_string(v).unwrap_or_default()
 }
 
-/// Day `day`'s (YYYYMMDD) slot `i`'s record name (a short code's key seed: 15 characters at most); the tests' own.
-fn record(day: &str, i: usize) -> String {
-    format!("{}dc1{day}{i}", if cfg!(test) { "t" } else { "" })
+/// Day `day`'s (YYYYMMDD) slot `i`'s record name on the Singles board, or (`doubles`, F58) the Doubles board (a short
+/// code's key seed: 15 characters at most); the tests' own.
+fn record(day: &str, i: usize, doubles: bool) -> String {
+    format!("{}{}{day}{i}", if cfg!(test) { "t" } else { "" }, if doubles { "dd1" } else { "dc1" })
 }
 
 /// Today's UTC date as YYYYMMDD.
@@ -103,19 +111,20 @@ pub fn day_of(secs: i64) -> String {
 }
 
 /// One slot's entries and when it was written (Ok(None): nobody wrote it today).
-async fn read(day: &str, i: usize) -> Result<Option<(Vec<Entry>, i64)>, String> {
-    let r = n0_future::time::timeout(std::time::Duration::from_secs(20), super::relay_get(&record(day, i))).await;
+async fn read(day: &str, i: usize, doubles: bool) -> Result<Option<(Vec<Entry>, i64)>, String> {
+    let r = n0_future::time::timeout(std::time::Duration::from_secs(20), super::relay_get(&record(day, i, doubles))).await;
     let r = r.unwrap_or_else(|_| Err("the leaderboard didn't answer in 20 s".into()))?;
     Ok(r.and_then(|(t, seq)| Some((serde_json::from_str(&t).ok()?, seq))))
 }
 
-async fn write(day: &str, i: usize, v: &[Entry]) -> Result<(), String> {
-    super::relay_put(&record(day, i), &slot_text(v)).await
+async fn write(day: &str, i: usize, doubles: bool, v: &[Entry]) -> Result<(), String> {
+    super::relay_put(&record(day, i, doubles), &slot_text(v)).await
 }
 
-/// Day `day`'s whole board in its order; Err only when no slot could be read.
-pub async fn board(day: &str) -> Result<Vec<Entry>, String> {
-    let all = n0_future::join_all((0..SLOTS).map(|i| read(day, i))).await;
+/// Day `day`'s whole Singles board (or, `doubles`, its Doubles board) in its order; Err only when no slot could be
+/// read.
+pub async fn board(day: &str, doubles: bool) -> Result<Vec<Entry>, String> {
+    let all = n0_future::join_all((0..SLOTS).map(|i| read(day, i, doubles))).await;
     let why = all.iter().find_map(|r| r.as_ref().err().cloned());
     if all.iter().all(Result::is_err) {
         return Err(why.unwrap_or_default());
@@ -125,20 +134,30 @@ pub async fn board(day: &str) -> Result<Vec<Entry>, String> {
     let now = super::unix_micros();
     let stale = all.iter().enumerate().filter_map(|(i, r)| Some((i, r.as_ref().ok()?.as_ref()?))).filter(|(_, (_, seq))| now - seq > REFRESH_MICROS).min_by_key(|(_, (_, seq))| *seq);
     if let Some((i, (v, _))) = stale
-        && let Err(e) = write(day, i, v).await
+        && let Err(e) = write(day, i, doubles, v).await
     {
         bevy::log::info!("daily board slot {i}: {e}");
     }
     Ok(ranked(all.into_iter().filter_map(|r| r.ok().flatten()).flat_map(|(v, _)| v).collect()))
 }
 
-/// Puts `e` on day `day`'s board (in its player's slot), then reads the whole board back.
+/// Puts `e` on day `day`'s board (in its player's slot; a Doubles daily run's, [`on_doubles`], on the Doubles board), then
+/// reads that whole board back.
 // ponytail: two players writing one slot at the same moment: the later write wins and the other's entry is lost
 pub async fn post(day: &str, e: Entry) -> Result<Vec<Entry>, String> {
-    let i = slot_of(&e.id);
-    let slot = read(day, i).await?.map(|(v, _)| v).unwrap_or_default();
-    write(day, i, &merged(slot, e)).await?;
-    board(day).await
+    let (i, doubles) = (slot_of(&e.id), on_doubles(&e));
+    let slot = read(day, i, doubles).await?.map(|(v, _)| v).unwrap_or_default();
+    write(day, i, doubles, &merged(slot, e)).await?;
+    board(day, doubles).await
+}
+
+/// F58: the end of a Doubles daily run's entry id (beside the player's Singles one); a Team up run keeps posting to
+/// the Singles board, as before.
+pub const PAIR: char = 'p';
+
+/// F58: whether an entry goes on the Doubles board: a Doubles daily run.
+pub fn on_doubles(e: &Entry) -> bool {
+    e.partner.is_some() && e.id.ends_with(PAIR)
 }
 
 /// Runs `f` off the app's thread (the tokio runtime natively, the page's event loop in the browser).
@@ -157,7 +176,7 @@ mod tests {
     use super::*;
 
     fn e(name: &str, tiers: u8, games: [u16; 2]) -> Entry {
-        Entry { name: name.into(), id: format!("id-{name}"), character: 0, partner: None, tiers, games, rating: None }
+        Entry { name: name.into(), id: format!("id-{name}"), character: 0, partner: None, names: None, tiers, games, rating: None }
     }
 
     /// A finished run posted to today's (test) board shows up there, read back by a second reader as by the poster.
@@ -166,14 +185,16 @@ mod tests {
     #[ignore = "writes the pkarr relays"]
     fn daily_board_live_post_and_read_back() {
         let day = today();
-        let e = Entry { name: "F41 TEST".into(), id: format!("{:016x}", crate::net::unix_micros()), character: 9, partner: None, tiers: 3, games: [11, 7], rating: Some(77) };
+        let e = Entry { name: "F41 TEST".into(), id: format!("{:016x}", crate::net::unix_micros()), character: 9, partner: None, names: None, tiers: 3, games: [11, 7], rating: Some(77) };
         let posted = crate::runtime().block_on(post(&day, e.clone())).unwrap();
         assert!(posted.contains(&e), "{posted:?}");
         // F43: a team's entry (its teammate's character on it) beside it
         let t = Entry { name: "F43 A & B".into(), id: format!("{}t", e.id), partner: Some(4), ..e.clone() };
         crate::runtime().block_on(post(&day, t.clone())).unwrap();
-        let read = crate::runtime().block_on(board(&day)).unwrap();
-        assert!(read.contains(&e) && read.contains(&t), "{read:?}");
+        let read = crate::runtime().block_on(board(&day, false)).unwrap();
+        assert!(read.contains(&e) && !read.contains(&t), "{read:?}");
+        let read = crate::runtime().block_on(board(&day, true)).unwrap();
+        assert!(read.contains(&t), "F58: a team's entry on the Doubles board: {read:?}");
     }
 
     /// The UTC date of a unix time, both sides of midnight and a leap day.
@@ -199,22 +220,26 @@ mod tests {
     fn daily_board_slot_fits_a_record() {
         let mut slot = Vec::new();
         for k in 0..40u8 {
-            slot = merged(slot, Entry { name: format!("PLAYER NAME {k:02}"), id: format!("{k:016x}"), character: k % 14, partner: None, tiers: k % 6, games: [k as u16, 3], rating: Some(80) });
+            slot = merged(slot, Entry { name: format!("PLAYER NAME {k:02}"), id: format!("{k:016x}"), character: k % 14, partner: None, names: None, tiers: k % 6, games: [k as u16, 3], rating: Some(80) });
         }
         assert!(slot_text(&slot).len() <= SLOT_BYTES && slot.len() >= 5, "{} entries", slot.len());
         assert!(slot.iter().all(|e| e.tiers >= 4), "the best kept");
         assert_eq!(slot_of("abcdef0123456789"), slot_of("abcdef0123456789"));
-        assert!(record("20261201", SLOTS - 1).len() <= 15);
+        assert!(record("20261201", SLOTS - 1, true).len() <= 15);
+        assert_ne!(record("20261201", 0, true), record("20261201", 0, false), "F58: the Doubles board's own records");
     }
 
     /// F43: a team's entry keeps its teammate's character through a record; a player's own carries none.
     #[test]
     fn daily_board_team_entry_round_trip() {
-        let t = Entry { name: "Ana & Bo".into(), id: "abc t".into(), character: 2, partner: Some(7), tiers: 3, games: [9, 4], rating: None };
+        let t = Entry { name: "Ana & Bo".into(), id: "abc t".into(), character: 2, partner: Some(7), names: Some("Ana & Zed".into()), tiers: 3, games: [9, 4], rating: None };
         let v = merged(vec![e("A", 1, [3, 0])], t.clone());
         let back: Vec<Entry> = serde_json::from_str(&slot_text(&v)).unwrap();
         assert_eq!(back[0], t);
         assert_eq!(back[1].partner, None);
         assert!(!slot_text(&[e("A", 1, [3, 0])]).contains("\"p\""));
+        assert!(!slot_text(&[e("A", 1, [3, 0])]).contains("\"w\""), "F58: no names unless a mod character played");
+        let pair = Entry { id: "abcp".into(), ..t.clone() };
+        assert!(on_doubles(&pair) && !on_doubles(&t) && !on_doubles(&e("A", 1, [3, 0])), "F58: a team run stays on the Singles board");
     }
 }
