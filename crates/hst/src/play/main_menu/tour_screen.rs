@@ -59,6 +59,14 @@ pub(super) fn list_row(m: &Menu) -> usize {
     if m.tour.typing.as_ref().is_some_and(|t| t.2) { m.tour.row_back } else { m.sel }
 }
 
+/// B829: a rule the host set, on a guest's Who's playing?: its name and value, nothing to step or tap.
+fn shown_row(d: &mut Draw, rect @ [x, y, w, h]: [f32; 4], label: &str, value: &str) {
+    d.box3(rect, 8.0, [Some(INK), Some([70.0; 3]), Some(OFF)], 128.0);
+    let vw = d.width(value, 14.0).min(w * 0.5);
+    d.text(label, x + 12.0, y + (h - 16.0) / 2.0, 16.0, WHITE);
+    fit_text(d, value, x + w - vw - 12.0, y + (h - 14.0) / 2.0, 14.0, vw, MUTED);
+}
+
 /// A rule's line (drawn as a Settings row), not a name, + Add name, a saved name or Draw.
 fn rule(l: Line) -> bool {
     !matches!(l, Line::Name(_) | Line::Add | Line::Saved(_) | Line::Draw)
@@ -74,6 +82,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
     d.outlined(|d| d.text("Who's playing?", lx, y, 24.0, WHITE));
     // B825: online, the lobby's code and how its relay goes, top right (over the panel when wide)
     let guest = m.tour.online && !m.net.hosting;
+    // B829: a guest also sees the host's Draw Size and Courts, read-only
+    let lines = if guest { lines.into_iter().chain([Line::Size, Line::Courts]).collect() } else { lines };
     if m.tour.online {
         let right = if wide { lx + lw + 30.0 + (x + w - lx - lw - 30.0).min(300.0) } else { x + w };
         super::online::corner(d, m, right, y - 2.0, 28.0, lx + d.width("Who's playing?", 24.0) + 16.0);
@@ -122,6 +132,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
                 d.pill_at(rect, [INK, if on { WHITE } else { [90.0; 3] }, if ready { if on { ON } else { [96.0, 80.0, 30.0] } } else { [50.0; 3] }], 128.0);
                 d.label("Draw  >", lx + lw / 2.0, ry + 8.0, 22.0, lw - 20.0, if on { INK } else { WHITE });
             }
+            l @ (Line::Size | Line::Courts) if guest => shown_row(d, rect, if l == Line::Size { "Draw Size" } else { "Courts" }, &value(m, text, l)),
             l => {
                 // B801b: a Settings page's row: its label, the ‹ value › stepper (and its own pointer hits)
                 let name = match l {
@@ -155,7 +166,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
         d.text(&format!("{}-player cup", e.size), px + 16.0, y + 48.0, 24.0, INK);
         para(d, &m.cup_page_line(), px + 16.0, y + 84.0, pw - 32.0, 13.0, 3, INK);
         let words = if guest {
-            "This is the host's list: everyone in the lobby is on it. Each match, its players pick their characters on their own machines while the others watch."
+            "This is the host's list and rules, as they set them. Each match, its players pick their characters on their own machines while the others watch."
         } else {
             "Each friend shows up under their lobby name. Type more names to play on this machine; the lines past the last name are computer players."
         };
