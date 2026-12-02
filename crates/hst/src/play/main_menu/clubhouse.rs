@@ -30,6 +30,8 @@ mod tests;
 mod tests_settle;
 #[cfg(test)]
 mod tests_back;
+#[cfg(test)]
+mod tests_hover;
 mod tiles;
 
 use self::backdrop::*;
