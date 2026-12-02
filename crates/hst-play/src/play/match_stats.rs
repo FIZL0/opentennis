@@ -482,6 +482,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, legend.after(step))
         .add_systems(Update, banner_art::redraw.before(draw))
         .add_systems(Update, banner_art::dress.after(banner_art::redraw))
+        .add_systems(Update, banner_art::sweep.after(banner_art::redraw).before(draw))
         .add_systems(Update, ceremony::pose.after(crate::character::animate).after(crate::character::uv_offsets).before(crate::character::texture_faces))
         .add_systems(PostUpdate, ceremony::hide.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         // in Update after the match camera: written in PostUpdate the fov never reached the camera's clip matrix (B246)
