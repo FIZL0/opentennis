@@ -18,6 +18,8 @@ impl Menu {
             Screen::Confirm if self.rules.is_some() => super::super::offbeat::choose(self, i),
             // F28: the box over the Gauntlet Setup page
             Screen::Gauntlet if self.rules.is_some() => super::super::offbeat::choose(self, i),
+            // B832a: the Quit the run? pop-up over the Ladder
+            Screen::Gauntlet if self.gauntlet.quit.is_some() => self.gauntlet_quit_cursor().map(|q| std::mem::replace(q, i)),
             _ if self.mod_asking() || self.lobby_popup() => Some(std::mem::replace(&mut self.net.ask_row, i)),
             Screen::Mode if !self.online() => Some(std::mem::replace(&mut self.sel, i)),
             Screen::Mode => Some(std::mem::replace(&mut self.doubles, i == 1) as usize),

@@ -689,6 +689,12 @@ fn ask(d: &mut Draw, m: &Menu, hand_x: f32) {
 /// F60: the Quit the cup? pop-up, laid out as the in-match quit's (`menu.rs`): its question over a column of pills in
 /// the pause dialog's colours, the chosen one's note under them; centred on the view at any aspect.
 fn quit(d: &mut Draw, sel: usize, hand_x: f32) {
+    quit_popup(d, sel, hand_x, "Quit the cup?", ["Keep this cup to continue later", "End this cup and delete its save", "Back to the standings"]);
+}
+
+/// The quit pop-up with its question and each choice's note ([`QUIT_CHOICES`] order): the cup's, and the Gauntlet's
+/// (B832a).
+pub(super) fn quit_popup(d: &mut Draw, sel: usize, hand_x: f32, title: &str, notes: [&str; 3]) {
     use crate::play::menu::{CHOSEN, PANEL, UNCHOSEN};
     d.popup(Some(pointer::press(|k| k.back = true)));
     d.anchor = super::Anchor::Span;
@@ -700,7 +706,7 @@ fn quit(d: &mut Draw, sel: usize, hand_x: f32) {
     let bh = end + 6.0 + note_h + 20.0;
     let (bx, by) = (320.0 - bw / 2.0, 224.0 - bh / 2.0);
     d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(WHITE), Some(PANEL)], 128.0);
-    d.label("Quit the cup?", 320.0, by + 14.0, 20.0, bw - 32.0, WHITE);
+    d.label(title, 320.0, by + 14.0, 20.0, bw - 32.0, WHITE);
     let sel = sel.min(QUIT_CHOICES.len() - 1);
     for (i, c) in QUIT_CHOICES.iter().enumerate() {
         let rect = [bx + 16.0, by + first + step * i as f32, 288.0, ph];
@@ -717,10 +723,6 @@ fn quit(d: &mut Draw, sel: usize, hand_x: f32) {
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rect[0] - 48.0 + hand_x, rect[1] + 8.0, 64.0, 32.0], WHITE, 128.0);
         }
     }
-    let note = match QUIT_CHOICES[sel] {
-        QuitChoice::Save => "Keep this cup to continue later",
-        QuitChoice::Drop => "End this cup and delete its save",
-        QuitChoice::Cancel => "Back to the standings",
-    };
+    let note = notes[sel];
     d.label(note, 320.0, by + end + 6.0, 12.0, bw - 32.0, UNCHOSEN.map(|c| c + 24.0));
 }
