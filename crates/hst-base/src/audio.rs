@@ -358,9 +358,23 @@ struct Tags {
     on: bool,
     held: bool,
     ids: std::collections::HashSet<u64>,
+    /// B846: each play `hold_followed` stilled, with its voices' pitches (in order) and its key-ons' play speed
+    /// from before, given back when the pause closes.
+    stilled: Vec<(u64, Vec<u16>, Option<u32>)>,
 }
 
 impl Mix {
+    /// B846: the pause closed: every play `hold_followed` stilled and nothing has re-pitched since gets its pitch
+    /// and play speed back (a play only re-panned, like the flyover's engine, would otherwise stay silent).
+    fn unstill(&mut self) {
+        for (id, pitches, scale) in std::mem::take(&mut self.tags.stilled) {
+            self.voices.iter_mut().filter(|v| v.2 == id).zip(pitches).for_each(|(v, p)| v.0.pitch = p);
+            if let Some(scale) = scale {
+                self.playing.iter_mut().filter(|q| q.id == id).for_each(|q| q.scale = scale);
+            }
+        }
+    }
+
     fn follow(&mut self, id: u64) {
         if !self.followed.contains(&id) {
             self.followed.push(id);
@@ -600,6 +614,7 @@ impl Sound {
         let scale = sound::speed_word(p.speed);
         let m = &mut *m;
         m.follow(id);
+        m.tags.stilled.retain(|s| s.0 != id);
         for q in m.playing.iter_mut().filter(|q| q.id == id) {
             (q.level.seq, q.scale) = (seq, scale);
         }
@@ -618,7 +633,11 @@ impl Sound {
     /// The pause screen opened (`true`) or closed: the match's sounds freeze where they are, or go on. Sounds
     /// started while held (the pause screen's) aren't the match's.
     pub fn hold(&self, held: bool) {
-        self.0.lock().unwrap().tags.held = held;
+        let mut m = self.0.lock().unwrap();
+        m.tags.held = held;
+        if !held {
+            m.unstill();
+        }
     }
 
     /// The match is left (any exit: quit, match end, disconnect): all its sounds cut, nothing tagged from here.
@@ -761,8 +780,15 @@ impl Sound {
     /// it resumes picks it up again. Every other voice (one-shots, the crowd, the BGM) plays on, as there.
     pub fn hold_followed(&self) {
         let mut m = self.0.lock().unwrap();
-        let Mix { voices, playing, followed, .. } = &mut *m;
+        let Mix { voices, playing, followed, tags, .. } = &mut *m;
         followed.retain(|id| voices.iter().any(|v| v.2 == *id) || playing.iter().any(|q| q.id == *id));
+        for &id in followed.iter() {
+            if tags.stilled.iter().any(|s| s.0 == id) {
+                continue;
+            }
+            let pitches = voices.iter().filter(|v| v.2 == id).map(|v| v.0.pitch).collect();
+            tags.stilled.push((id, pitches, playing.iter().find(|q| q.id == id).map(|q| q.scale)));
+        }
         playing.iter_mut().filter(|q| followed.contains(&q.id)).for_each(|q| q.scale = 0);
         voices.iter_mut().filter(|v| followed.contains(&v.2)).for_each(|v| v.0.pitch = 0);
     }
@@ -1290,6 +1316,60 @@ mod tests {
         assert!(peak(30) < 0.001 && sound.playing(id));
         sound.turn(id, 100, 90);
         assert!(peak(60) > 0.01);
+    }
+
+    /// B846: paused mid-flyover, the plane's engine (re-panned each tick, never re-pitched) stops where it is,
+    /// silent, and the pause closing gives it its pitch back: the flyover's next re-level is heard again.
+    #[test]
+    fn engine_goes_on_after_a_pause() {
+        let Ok(mut iso) = hst_data::fixture::iso() else {
+            return;
+        };
+        let sound = Sound(Arc::new(Mutex::new(mix(&mut iso))));
+        let court = court_bank(&mut iso, 2).0.unwrap();
+        let engine = sound::Play { slot: 0, program: 7, key: 30, volume: 77, speed: 1.0 };
+        sound.begin_match();
+        let id = sound.play_toward(&court, engine, 0);
+        // the largest step between neighbouring samples of one side
+        let render = |frames: usize| {
+            let mut out = Vec::new();
+            for _ in 0..frames {
+                sound.0.lock().unwrap().render(&mut out);
+            }
+            out.windows(3).map(|w| (w[2] - w[0]).abs()).fold(0f32, f32::max)
+        };
+        let pitches = || sound.0.lock().unwrap().voices.iter().filter(|v| v.2 == id).map(|v| v.0.pitch).collect::<Vec<_>>();
+        sound.turn(id, 127, 180);
+        assert!(render(60) > 0.01, "the engine sounds");
+        let before = pitches();
+        assert!(!before.is_empty() && before.iter().all(|&p| p > 0));
+        sound.hold(true);
+        sound.hold_followed();
+        sound.turn(id, 127, 180);
+        let held = render(120);
+        assert!(held < 1e-4 && sound.playing(id), "held: steps of {held}");
+        assert!(pitches().iter().all(|&p| p == 0), "held at pitch 0");
+        sound.hold(false);
+        assert_eq!(pitches(), before, "its pitch given back");
+        sound.turn(id, 127, 180);
+        assert!(render(20) > 0.01, "the engine goes on");
+    }
+
+    /// B846: a play stilled twice in one pause (both pause paths) gets back its play speed from before the first.
+    #[test]
+    fn unstill_gives_back_the_first_pitch() {
+        let sound = Sound::bare();
+        sound.begin_match();
+        let id = sound.endless();
+        let scale = || sound.0.lock().unwrap().playing.iter().find(|q| q.id == id).map(|q| q.scale);
+        let was = scale();
+        sound.0.lock().unwrap().follow(id);
+        sound.hold(true);
+        sound.hold_followed();
+        sound.hold_followed();
+        assert_eq!(scale(), Some(0));
+        sound.hold(false);
+        assert_eq!(scale(), was);
     }
     /// The first system sound renders: the voice keys on, sounds, and ends.
     #[test]
