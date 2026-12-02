@@ -20,6 +20,8 @@ use crate::play::challenge::{self, Outcome, Progress, Setup, State, grade_allows
 use crate::play::save_game;
 use crate::play::tournament::Dice;
 
+mod next;
+
 /// The class the ladder ends on (its matches only unlock costumes).
 const LAST_CLASS: u8 = 6;
 /// The menu's message list: each match's help line is this message plus the match's number.
@@ -289,6 +291,13 @@ impl Menu {
     }
 
     pub(super) fn challenge_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        // B837: a team-up host's Next Match after a win: the team's next match
+        let c = &self.challenge;
+        if c.team && !c.guest && c.page == Page::Result && k.ok && self.sel == 0
+            && let Some(id) = c.done.as_ref().filter(|d| d.won).map(|d| d.id)
+        {
+            self.challenge.at = self.challenge_next_id(id);
+        }
         // F34: a team-up lobby's pages: the host's ✕ starts the match for the whole team
         if self.challenge.team && self.team_challenge_step(k, out) {
             return;
@@ -305,9 +314,8 @@ impl Menu {
                     self.sel = self.challenge_row();
                     out.push(Effect::Sound(if k.ok { 2 } else { 1 }));
                 } else if k.ok {
-                    // Play again: the same match with the same picks
-                    self.challenge.done = None;
-                    self.challenge_start(out);
+                    // B837: Next Match after a win, Try Again after a loss, the same picks
+                    self.challenge_go_on(out);
                 }
             }
         }
@@ -442,6 +450,9 @@ impl Menu {
 
     /// At the launch: a Challenge match starts with no earlier result waiting and its own rules flags.
     pub(super) fn challenge_flags(&self, a: Vec<String>) -> Vec<String> {
+        // B837: an offline Challenge match ends on Next Match / Try Again and Return to the Menu (a team-up's keeps the
+        // online pills)
+        crate::play::match_stats::next::set_challenge(self.challenge.setup.is_some() && self.challenge.playing && !self.challenge.team);
         match (&self.challenge.setup, self.challenge.playing) {
             (Some(s), true) => {
                 save_game::clear_result();
@@ -473,8 +484,8 @@ impl Menu {
             return false;
         }
         self.challenge.playing = false;
-        // the result screen's choice: Challenge goes on from its own pages whatever it was
-        crate::play::match_stats::next::take();
+        crate::play::match_stats::next::set_challenge(false);
+        let pick = crate::play::match_stats::next::take();
         let result = save_game::take_result();
         // F24: your side's Match Rating kept as the match's best
         if let (Some(id), Some(r)) = (self.challenge.setup.as_ref().map(|s| s.entry.id), result.and_then(|r| r.rating))
@@ -487,6 +498,8 @@ impl Menu {
             (r.winner, (0..played).map(|i| [r.games[0][i], r.games[1][i]]).collect())
         });
         self.challenge_record(r, out);
+        // B837: the end-of-match menu's Next Match, Try Again or Return to the Menu
+        self.challenge_after_menu(pick, out);
         true
     }
 
@@ -1115,7 +1128,7 @@ fn pick_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
 }
 
 /// Back from a match: won or lost and the score, the class-up or "n more wins" message, what was unlocked, a lost
-/// match's eased next try; Play again or the Match list.
+/// match's eased next try; Next Match (a win) or Try Again (a loss), or the Match list.
 fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let c = &m.challenge;
     let Some(r) = c.done.as_ref() else { return };
@@ -1168,11 +1181,17 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         ly += size + 8.0;
     }
     let pw = (bw - 48.0) / 2.0;
-    // F34: a team-up guest goes back to the lobby; its host plays again or picks another match for the team
-    let rows: &[&str] = if c.team && c.guest { &["Lobby"] } else { &["Play again", "Match list"] };
+    // F34: a team-up guest goes back to the lobby; B837: everyone else plays on (Next Match / Try Again) or picks
+    // another match
+    let rows: &[&str] = if c.team && c.guest { &["Lobby"] } else { result_rows(r.won) };
     for (i, &words) in rows.iter().enumerate() {
         pill(d, [bx + 16.0 + (pw + 16.0) * i as f32, by + bh - 50.0, pw, 32.0], words, i == m.sel, i, hand_x);
     }
+}
+
+/// B837: the result page's buttons after a win (`won`) or a loss (not a team-up guest's).
+pub(super) fn result_rows(won: bool) -> &'static [&'static str] {
+    if won { &["Next Match", "Match list"] } else { &["Try Again", "Match list"] }
 }
 
 #[cfg(test)]
@@ -1191,7 +1210,7 @@ mod tests {
 
     /// A small ladder: class 0's matches 0 and 1 open, 2 (doubles) needs both; two wins raise the class; class 1's
     /// match 3 is beginners only with markers off; class 6's match 4 waits on 3.
-    fn table() -> Vec<Match> {
+    pub(super) fn table() -> Vec<Match> {
         let mut t = vec![
             row(0, 0, 2, [None, None], Some(Item::Court(1))),
             row(1, 0, 2, [None, None], Some(Item::Character(2))),
@@ -1205,7 +1224,7 @@ mod tests {
         t
     }
 
-    fn menu() -> Menu {
+    pub(super) fn menu() -> Menu {
         let t = table();
         let mut m = Menu::default();
         m.challenge.progress = Some(Progress::new(&t));
@@ -1286,7 +1305,7 @@ mod tests {
         let r = m.challenge.done.clone().unwrap();
         assert_eq!((r.won, r.losses, m.challenge.page), (false, 1, Page::Result));
         // won: one more to class up, the court owned
-        m.step(Dev::Keys, press(|p| p.ok = true)); // Play again
+        m.step(Dev::Keys, press(|p| p.ok = true)); // Try Again
         assert!(m.challenge.playing);
         m.challenge_record(Some((0, vec![[4, 1]])), &mut out);
         let r = m.challenge.done.clone().unwrap();

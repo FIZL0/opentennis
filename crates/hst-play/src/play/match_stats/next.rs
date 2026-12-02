@@ -4,7 +4,8 @@
 //! or tap on a pill picks it.
 //!
 //! The pick goes to the front-end the match goes back to ([`take`]): the match itself only fades out as Continue
-//! did. B834: a Gauntlet run's match ([`set_run`]) has only Next Match and Return to the Menu. Presentation only: nothing here reads or moves the sim, its RNG or the match's clock.
+//! did. B834: a Gauntlet run's match ([`set_run`]) has only Next Match and Return to the Menu. B837: a Challenge
+//! match ([`set_challenge`]) Next Match and Return to the Menu after a win, Try Again and Return to the Menu after a loss. Presentation only: nothing here reads or moves the sim, its RNG or the match's clock.
 
 use super::{Quad, Tex, WHITE};
 use bevy::prelude::*;
@@ -23,11 +24,33 @@ pub enum Next {
     Lobby,
     /// B834: a Gauntlet run's match: on with the run (its Ladder, or the Run over page after a loss).
     NextMatch,
+    /// B837: a lost Challenge match: the same match again, the same picks.
+    TryAgain,
 }
 
 static NEXT: Mutex<Option<Next>> = Mutex::new(None);
 /// B834: the match being played is a Gauntlet run's (offline), set by the front-end at its launch.
 static RUN: AtomicBool = AtomicBool::new(false);
+/// B837: the match being played is a Challenge match (offline), set by the front-end at its launch.
+static CHALLENGE: AtomicBool = AtomicBool::new(false);
+
+/// B837: whether the match about to start is a Challenge match (its result screen then offers Next Match or Try Again,
+/// and Return to the Menu).
+pub fn set_challenge(on: bool) {
+    CHALLENGE.store(on, Relaxed);
+}
+
+/// A Challenge match's outcome for the menu: `Some(won)` in a Challenge match ([`set_challenge`], your side 0 winning
+/// by the match's result), or `HST_RESULT_CHALLENGE=won|lost` (a `--shot` of the menu); `None`: not one.
+fn challenge() -> Option<bool> {
+    static ENV: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let env = *ENV.get_or_init(|| match std::env::var("HST_RESULT_CHALLENGE").as_deref() {
+        Ok("won") => Some(true),
+        Ok("lost") => Some(false),
+        _ => None,
+    });
+    env.or_else(|| CHALLENGE.load(Relaxed).then(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)))
+}
 
 /// B834: whether the match about to start is a Gauntlet run's (its result screen then offers Next Match and Return to
 /// the Menu only).
@@ -52,7 +75,15 @@ pub fn choose(n: Next) {
 
 /// The pills, top to bottom.
 pub(super) fn pills(online: bool) -> &'static [Next] {
-    pills_for(online, run())
+    match challenge() {
+        Some(won) if !online => challenge_pills(won),
+        _ => pills_for(online, run()),
+    }
+}
+
+/// B837: an offline Challenge match's pills after a win (`won`) or a loss.
+pub fn challenge_pills(won: bool) -> &'static [Next] {
+    if won { &[Next::NextMatch, Next::Menu] } else { &[Next::TryAgain, Next::Menu] }
 }
 
 /// The pills for an online match or not, a Gauntlet run's (`run`, offline only) or not.
@@ -66,8 +97,8 @@ pub fn pills_for(online: bool, run: bool) -> &'static [Next] {
 
 /// The words on the pills and the notes, in [`label`]'s order: a pill's own (local, online Rematch differs only in its
 /// note).
-pub(super) const LABELS: [&str; 5] = ["Rematch", "New Match", "Return to the Menu", "Back to Lobby", "Next Match"];
-pub(super) const NOTES: [&str; 7] = [
+pub(super) const LABELS: [&str; 6] = ["Rematch", "New Match", "Return to the Menu", "Back to Lobby", "Next Match", "Try Again"];
+pub(super) const NOTES: [&str; 9] = [
     "Same players, court and rules",
     "Change picks, court or rules",
     "Back to the main menu",
@@ -75,6 +106,8 @@ pub(super) const NOTES: [&str; 7] = [
     "Back to the lobby",
     "On with the run",
     "Back to the main menu, the run kept",
+    "The next match on the list, same picks",
+    "Same match, same picks",
 ];
 /// The notes' sheets are this wide (the pills' are 256).
 pub(super) const NOTE_W: usize = 448;
@@ -86,7 +119,8 @@ fn words(n: Next, online: bool) -> (usize, usize) {
         Next::NewMatch => (1, 1),
         Next::Menu => (2, if run() && !online { 6 } else { 2 }),
         Next::Lobby => (3, 4),
-        Next::NextMatch => (4, 5),
+        Next::NextMatch => (4, if challenge().is_some() && !online { 7 } else { 5 }),
+        Next::TryAgain => (5, 8),
     }
 }
 
@@ -244,6 +278,16 @@ mod tests {
         assert_eq!(LABELS[words(Next::NextMatch, false).0], "Next Match");
         assert_eq!(LABELS[words(Next::Menu, false).0], "Return to the Menu");
         assert!(words(Next::NextMatch, false).1 < NOTES.len());
+    }
+
+    /// B837: a Challenge match lists Next Match and Return to the Menu after a win, Try Again and Return to the Menu
+    /// after a loss, each with its own words.
+    #[test]
+    fn challenge_pills_after_a_win_and_a_loss() {
+        assert_eq!(challenge_pills(true), [Next::NextMatch, Next::Menu]);
+        assert_eq!(challenge_pills(false), [Next::TryAgain, Next::Menu]);
+        assert_eq!(LABELS[words(Next::TryAgain, false).0], "Try Again");
+        assert_eq!(NOTES[words(Next::TryAgain, false).1], "Same match, same picks");
     }
 
     /// The pills stacked in the box, the hand at the chosen one, the note under them inside the box; fitted with a
