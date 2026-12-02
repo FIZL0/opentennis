@@ -362,6 +362,37 @@ impl Menu {
         true
     }
 
+    /// B849: back from a team-up Challenge match, its result counted (the result page up): the end-of-match menu's
+    /// `pick`. The host's Next Match (a win: the list's next match) or Try Again (a loss: the same one) lines it up for
+    /// the team, the list showing if it can't be played; Back to Lobby takes the host to the lobby, the run closed as
+    /// ○ on the list does, and a guest to the lobby. `false`: nothing done here.
+    pub(in super::super) fn team_after_menu(&mut self, pick: Option<crate::play::match_stats::next::Next>, out: &mut Vec<Effect>) -> bool {
+        use crate::play::match_stats::next::Next;
+        match pick {
+            Some(Next::NextMatch | Next::TryAgain) if !self.challenge.guest => {
+                let Some(done) = self.challenge.done.take() else { return true };
+                if done.won {
+                    self.challenge.at = self.challenge_next_id(done.id);
+                }
+                if self.challenge.playable(self.challenge.at) {
+                    self.team_challenge_pick(out);
+                } else {
+                    self.challenge_back_to_list();
+                }
+            }
+            Some(Next::Lobby) if self.challenge.guest => {
+                self.challenge.done = None;
+                (self.screen, self.sel) = (Screen::Lobby, 0);
+            }
+            Some(Next::Lobby) => {
+                self.challenge.done = None;
+                self.team_to_lobby(out);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// The host's ✕ on a team-up match list: a doubles match open on its save starts for the team (its setup built,
     /// the save written); a singles one is for playing alone.
     pub(in super::super) fn team_challenge_pick(&mut self, out: &mut Vec<Effect>) {
@@ -624,6 +655,8 @@ impl Menu {
     /// Gauntlet run takes its result; Challenge's result goes to this machine's own save by its rules), no earlier
     /// result waiting, and a Challenge match's rules in the flags.
     pub(super) fn team_kept(&mut self, room: &Room, flags: Vec<String>) -> Vec<String> {
+        // B849: the end-of-match menu of a Challenge team-up's match only (set below)
+        crate::play::match_stats::next::set_team_challenge(None);
         if room.team == 0 || room.run.is_empty() {
             return flags;
         }
@@ -662,6 +695,7 @@ impl Menu {
             c.setup = Some(s);
         }
         c.playing = true;
+        crate::play::match_stats::next::set_team_challenge(Some(self.net.hosting));
         flags
     }
 }

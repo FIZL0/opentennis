@@ -10,7 +10,7 @@
 use super::{Quad, Tex, WHITE};
 use bevy::prelude::*;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 
 /// What the result screen chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +33,37 @@ static NEXT: Mutex<Option<Next>> = Mutex::new(None);
 static RUN: AtomicBool = AtomicBool::new(false);
 /// B837: the match being played is a Challenge match (offline), set by the front-end at its launch.
 static CHALLENGE: AtomicBool = AtomicBool::new(false);
+
+/// B849: the online match being played is a Challenge team-up's: 0 not one, 1 on its host, 2 on a guest.
+static TEAM: AtomicU8 = AtomicU8::new(0);
+
+/// B849: whether the online match about to start is a Challenge team-up's, and on its host (`Some(true)`) or a guest:
+/// the host's result screen then offers Next Match or Try Again, and Back to Lobby; a guest's Back to Lobby only.
+pub fn set_team_challenge(host: Option<bool>) {
+    TEAM.store(match host {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    }, Relaxed);
+}
+
+/// B849: `Some(host)` in a Challenge team-up's online match ([`set_team_challenge`]).
+fn team() -> Option<bool> {
+    match TEAM.load(Relaxed) {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+/// B849: a Challenge team-up's pills online: the host's after a win (`won`) or a loss, a guest's.
+pub fn team_challenge_pills(host: bool, won: bool) -> &'static [Next] {
+    match (host, won) {
+        (true, true) => &[Next::NextMatch, Next::Lobby],
+        (true, false) => &[Next::TryAgain, Next::Lobby],
+        (false, _) => &[Next::Lobby],
+    }
+}
 
 /// B837: whether the match about to start is a Challenge match (its result screen then offers Next Match or Try Again,
 /// and Return to the Menu).
@@ -75,6 +106,11 @@ pub fn choose(n: Next) {
 
 /// The pills, top to bottom.
 pub(super) fn pills(online: bool) -> &'static [Next] {
+    // B849: a Challenge team-up's online match: your side 0 won or lost, as offline
+    if let Some(host) = team().filter(|_| online) {
+        let env = std::env::var("HST_RESULT_CHALLENGE").ok().map(|v| v == "won");
+        return team_challenge_pills(host, env.unwrap_or_else(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)));
+    }
     match challenge() {
         Some(won) if !online => challenge_pills(won),
         _ => pills_for(online, run()),
@@ -119,7 +155,7 @@ fn words(n: Next, online: bool) -> (usize, usize) {
         Next::NewMatch => (1, 1),
         Next::Menu => (2, if run() && !online { 6 } else { 2 }),
         Next::Lobby => (3, 4),
-        Next::NextMatch => (4, if challenge().is_some() && !online { 7 } else { 5 }),
+        Next::NextMatch => (4, if (challenge().is_some() && !online) || (online && team().is_some()) { 7 } else { 5 }),
         Next::TryAgain => (5, 8),
     }
 }
@@ -288,6 +324,17 @@ mod tests {
         assert_eq!(challenge_pills(false), [Next::TryAgain, Next::Menu]);
         assert_eq!(LABELS[words(Next::TryAgain, false).0], "Try Again");
         assert_eq!(NOTES[words(Next::TryAgain, false).1], "Same match, same picks");
+    }
+
+    /// B849: a Challenge team-up online: the host's menu Next Match or Try Again and Back to Lobby, never Rematch; a
+    /// guest's Back to Lobby only.
+    #[test]
+    fn challenge_team_pills_host_and_guest() {
+        assert_eq!(team_challenge_pills(true, true), [Next::NextMatch, Next::Lobby]);
+        assert_eq!(team_challenge_pills(true, false), [Next::TryAgain, Next::Lobby]);
+        for won in [true, false] {
+            assert_eq!(team_challenge_pills(false, won), [Next::Lobby]);
+        }
     }
 
     /// The pills stacked in the box, the hand at the chosen one, the note under them inside the box; fitted with a

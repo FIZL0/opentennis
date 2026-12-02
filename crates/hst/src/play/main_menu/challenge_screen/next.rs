@@ -39,6 +39,10 @@ impl Menu {
         if self.challenge.page != Page::Result || self.challenge.done.is_none() {
             return;
         }
+        // B849: a team-up's online match: the host's Next Match / Try Again for the team, Back to Lobby
+        if self.challenge.team && self.team_after_menu(pick, out) {
+            return;
+        }
         match pick {
             Some(Next::NextMatch | Next::TryAgain) => self.challenge_go_on(out),
             Some(Next::Menu) => {
