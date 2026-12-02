@@ -26,8 +26,10 @@ the timer and the path from what it shows.
 - The Jump motion adds the arc on top of this movement.
 
 ## When and how often
-- Seven leaps, from three recordings (about 5 min of rallying, then 4 min more).
-- Gaps between leaps: 54.2, 59.4, 88.1, 62.8, 61.1 and 57.0 s. Most fall between 57 and 63 s.
+- Nine leaps (six gaps between them) from three recordings: about 2 min, then 5 min of rallying, then 4 min more.
+- Gaps between leaps, each inside one unbroken recording (no gap spans a break): 54.2 s (first, 2 leaps);
+  59.4, 88.1 and 62.8 s (second, 4 leaps, so 88.1 s is a real gap, not a missed leap); 61.1 and 57.0 s (third,
+  3 leaps). Most fall between 57 and 63 s.
 - No leap happened in 90 s of idling without serving.
 - In the watched run, screenshots at each leap's start showed the point had just ended ("Service Ace!" banner).
   So the leap is set off as a point ends, about once a minute.
@@ -57,7 +59,7 @@ the timer and the path from what it shows.
   point ends, about once a minute". Real leap times vary from about 54 to 88 s, so a fixed loop will drift from
   the game.
 - The rule that picks which point end sets the leap off was not found (no code was read). The 60 s interval comes
-  from only seven samples.
+  from only six gaps.
 - The court was reached through a RAM patch on a story-start save, in Exhibition singles only. Doubles and story
   matches were not checked.
 - No HST `--shot` of the new leap was taken, and no Get a Grip screenshot of the fish mid-leap was compared side by
