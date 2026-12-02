@@ -48,7 +48,7 @@ fn play_is_last_in_the_focus_order() {
     assert_eq!(m.sel, go);
 }
 
-/// A pad's Start (✕ and Start at once) on any Setup row is Play: the player pick, nothing on the row changed.
+/// A pad's Start (✕ and Start at once), or Start alone, on any Setup row is Play: the player pick, nothing on the row changed.
 #[test]
 fn start_presses_play_from_any_row() {
     let n = setup().gauntlet_setup_rows().len();
@@ -59,6 +59,11 @@ fn start_presses_play_from_any_row() {
         m.step(Dev::Keys, press(|p| (p.ok, p.name) = (true, true)));
         assert_eq!(m.screen, Screen::Chars, "row {sel}");
         assert_eq!((m.gauntlet.doubles, m.gauntlet.start, m.gauntlet.rules == rules), (doubles, start, true), "row {sel}");
+        // Start alone (the keyboard's N) too
+        let mut m = setup();
+        m.sel = sel;
+        m.step(Dev::Keys, press(|p| p.name = true));
+        assert_eq!(m.screen, Screen::Chars, "row {sel}, Start alone");
     }
 }
 

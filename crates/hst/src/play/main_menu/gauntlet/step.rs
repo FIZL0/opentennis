@@ -486,7 +486,7 @@ impl Menu {
                 vec![(L::Move, "Move"), (L::Ok, ok), (L::Hand, "Rules"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")]
             }
             Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
-            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
+            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Play"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Ladder if self.gauntlet.team && self.net.team.own => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
             Page::Ladder if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Give up")],
             Page::Over if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
