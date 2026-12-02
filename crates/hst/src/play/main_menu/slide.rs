@@ -6,6 +6,8 @@
 //! screen rather than a screen of its own, moves as one too.
 
 mod zoom;
+#[cfg(test)]
+mod tests_splash;
 
 use bevy::prelude::*;
 
@@ -101,7 +103,7 @@ impl Slide {
             self.dir = if screen as u8 > from_screen as u8 || (screen == from_screen && page.saved) { 1.0 } else { -1.0 };
             self.old = std::mem::take(&mut self.last);
             self.zoom = None;
-            if !still {
+            if !still && !splash_trip(from, page) {
                 if let Some(t) = self.tile.filter(|_| from.home()) {
                     // out of the chosen tile
                     self.zoom = Some(Zoom::new(t, false));
@@ -209,6 +211,12 @@ impl Slide {
             (self.dir * TRAVEL * (1.0 - e), e)
         })
     }
+}
+
+/// B843: to or from the title screen (the splash) the menus slide, no zoom: the splash has no title tab for the
+/// chosen tile to morph into (or out of), so the zoom would take the tile off the main menu while it moves.
+fn splash_trip(from: Page, to: Page) -> bool {
+    from.screen == Screen::Press || to.screen == Screen::Press
 }
 
 /// F47: `HST_SLIDE_SLOW=8` plays the slides and zooms 8 times slower (for shots of them mid-way).
