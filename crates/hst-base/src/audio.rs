@@ -1256,6 +1256,41 @@ mod tests {
         assert_eq!(Group::of_play(&sound::Play { slot: 6, ..court(7) }), Group::Sfx, "the gallery's program 7 is the crowd");
     }
 
+    /// B836: court 2's flyover engine (program 7, key 30) is heard: started at its start volume from its bearing,
+    /// it sounds and keeps sounding; re-levelled to 0 (out past ±550) it goes quiet, and back up it sounds again.
+    #[test]
+    fn flyover_engine_is_heard() {
+        let Ok(mut iso) = hst_data::fixture::iso() else {
+            return;
+        };
+        let base = mix(&mut iso);
+        let court = court_bank(&mut iso, 2).0.unwrap();
+        let sound = Sound(Arc::new(Mutex::new(mix_clone(&base))));
+        let engine = sound::Play { slot: 0, program: 7, key: 30, volume: 77, speed: 1.0 };
+        // the volume group it is heard in: the Ambience slider's (half by default), not Sound Effects'
+        assert_eq!(Group::of_play(&engine), Group::Ambience);
+        let id = sound.play_toward(&court, engine, 0);
+        assert_ne!(id, 0, "the court bank has the engine's sequence");
+        // the loudest sample over `frames` frames
+        let peak = |frames: usize| {
+            let mut out = Vec::new();
+            for _ in 0..frames {
+                sound.0.lock().unwrap().render(&mut out);
+            }
+            out.iter().fold(0f32, |a, x| a.max(x.abs()))
+        };
+        let start = peak(60);
+        assert!(start > 0.01, "engine at its start volume: peak {start}");
+        // as the flyover re-levels it each tick: overhead, then gone past ±550, then back
+        sound.turn(id, 127, 180);
+        let overhead = peak(60);
+        assert!(overhead > start && sound.playing(id), "overhead {overhead} vs start {start}");
+        sound.turn(id, 0, 180);
+        peak(30);
+        assert!(peak(30) < 0.001 && sound.playing(id));
+        sound.turn(id, 100, 90);
+        assert!(peak(60) > 0.01);
+    }
     /// The first system sound renders: the voice keys on, sounds, and ends.
     #[test]
     fn plays_a_system_sound() {
