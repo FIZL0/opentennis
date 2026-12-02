@@ -368,6 +368,10 @@ pub struct Room {
     /// nobody else joins.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cup: String,
+    /// B829: the host's Who's playing? before its draw (the menu's own text; empty: none), so a guest sees the names
+    /// the host typed and its rules. Unlike `cup`, it keeps the lobby open to joins.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub setup: String,
     /// F34: the lobby teams up against the computer (the host's Team up): 0 not, [`TEAM_GAUNTLET`] or
     /// [`TEAM_CHALLENGE`]. Its people play doubles on one side, sharing one run.
     #[serde(default, skip_serializing_if = "team_off")]
@@ -624,6 +628,7 @@ impl Room {
         self.set_doubles(on);
         if !on {
             self.cup.clear();
+            self.setup.clear();
         }
         self.ver += 1;
         true
@@ -640,6 +645,7 @@ impl Room {
         if mode != 0 {
             self.tour = false;
             self.cup.clear();
+            self.setup.clear();
         }
         self.set_doubles(mode != 0);
         self.ver += 1;
@@ -680,6 +686,15 @@ impl Room {
             self.picking.clear();
         }
         self.cup = text;
+        true
+    }
+
+    /// B829: the host's Who's playing? text before the draw (empty: none); false if unchanged or not a tournament.
+    fn set_setup(&mut self, text: &str) -> bool {
+        if !self.tour || text == self.setup {
+            return false;
+        }
+        self.setup = text.to_string();
         true
     }
 
@@ -1353,6 +1368,9 @@ pub enum Cmd {
     Tour(bool),
     /// F9: the host's drawn cup as text (empty: none), sent to every machine; from then on nobody else joins.
     Cup(String),
+    /// B829: the host's Who's playing? before the draw as text (empty: none), sent to every machine; the lobby stays
+    /// open to joins.
+    CupSetup(String),
     /// F9: the host's line-up for the cup's next match: singles or doubles, and the seats (a machine with no seat
     /// watches the match).
     Lineup(bool, Vec<Option<Seat>>),
@@ -2891,6 +2909,12 @@ impl Hosted {
                     cx.say(Event::Room(self.room.clone()));
                     self.dirty = true;
                 }
+            }
+            // B829: the host's setup shown to the guests, the lobby's ready and line-up as they were
+            Some(Cmd::CupSetup(text)) if self.starting.is_none() && self.room.set_setup(&text) => {
+                broadcast(&self.joined, &Msg::Room(self.room.clone()));
+                cx.say(Event::Room(self.room.clone()));
+                self.dirty = true;
             }
             Some(Cmd::Vanilla(v)) if self.starting.is_none() && self.room.set_vanilla(v) => {
                 self.ready.clear();
@@ -4630,6 +4654,17 @@ mod tests {
         assert_eq!(r.watchers(), ["g", "w"]);
         r.cup = "drawn".into();
         assert!(r.set_tour(false) && r.cup.is_empty() && !r.tour);
+    }
+
+    /// B829: the host's Who's playing? text rides on a Tournament lobby only, and goes with it.
+    #[test]
+    fn cup_setup_rides_on_a_tournament_lobby() {
+        let mut r = Room { seats: vec![None; 2], ..Default::default() };
+        assert!(!r.set_setup("names"), "not a tournament");
+        assert!(r.set_tour(true) && r.set_setup("names") && !r.set_setup("names"));
+        assert!(r.cup.is_empty(), "the lobby stays open to joins");
+        assert!(r.set_tour(false) && r.setup.is_empty());
+        assert!(r.set_tour(true) && r.set_setup("names") && r.set_team(TEAM_GAUNTLET) && r.setup.is_empty());
     }
 
     /// B321: Host chosen while the Online screen's search still runs (its LAN wait alone is 3 s) opens the lobby at

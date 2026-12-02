@@ -32,7 +32,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B829** (follow-up, normal) Online Tournament page: guests see the host's typed extra names and the Draw Size / Courts rows read-only before the draw (B825 shows only lobby people; needs a lobby field for the host's setup that keeps the lobby joinable) | files: crates/hst-base/src/net.rs, crates/hst/src/play/main_menu/online/cup.rs, crates/hst/src/play/main_menu/tour_screen.rs | after: B825
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

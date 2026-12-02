@@ -29,6 +29,20 @@ fn lobby_people(r: &Room) -> Vec<(String, String)> {
     people
 }
 
+/// B829: the host's Who's playing? read back from the lobby's text (`None`: none, or not one this build reads): a
+/// draw size the page offers, no more lines than it, the names as the page would keep them.
+fn setup_entry(text: &str) -> Option<Entry> {
+    let mut e: Entry = serde_json::from_str(text).ok()?;
+    if !crate::play::tournament::SIZES.contains(&e.size) || e.entrants.len() > e.size {
+        return None;
+    }
+    for x in &mut e.entrants {
+        x.name = clean(&x.name);
+    }
+    e.fill();
+    Some(e)
+}
+
 impl Menu {
     /// The host's mode pill (□ or ✕ on it): Singles → Doubles → Tournament → Singles.
     pub(super) fn mode_cmd(r: &Room) -> Cmd {
@@ -236,6 +250,9 @@ impl Menu {
         self.cup_page_follow();
         if let Some(c) = self.cup_wire() {
             net.send(Cmd::Cup(c));
+        }
+        if let Some(t) = self.cup_setup_wire() {
+            net.send(Cmd::CupSetup(t));
         }
         self.cup_follow();
         if self.cup_here() {
@@ -466,14 +483,29 @@ impl Menu {
             }
             return false;
         }
-        let rules = self.tour.entry.rules;
-        self.tour.entry = Entry::online(&lobby_people(r));
-        self.tour.entry.rules = rules;
+        // B829: the host's page as it sent it (its typed names, its draw size and courts), else the lobby's people
+        match setup_entry(&r.setup) {
+            Some(e) => self.tour.entry = e,
+            None => {
+                let rules = self.tour.entry.rules;
+                self.tour.entry = Entry::online(&lobby_people(r));
+                self.tour.entry.rules = rules;
+            }
+        }
         (self.tour.online, self.tour.cup, self.tour.page, self.tour.typing) = (true, None, Page::Setup, None);
         if matches!(self.screen, Screen::Lobby | Screen::Chars | Screen::Confirm) && !self.lobby_asking() && !self.tour.picking {
             (self.screen, self.sel) = (Screen::Tournament, 0);
         }
         true
+    }
+
+    /// B829: the host's Who's playing? for the lobby (`Room::setup`) when it differs from the lobby's copy: the entry
+    /// while the page stands for the lobby, nothing (cleared) once it doesn't, so a guest joining later never sees a
+    /// stale one. Sent again until the lobby has it (the host's own lobby echoes it a frame or two later).
+    fn cup_setup_wire(&self) -> Option<String> {
+        let r = self.net.room.as_ref().filter(|r| self.net.hosting && r.tour && !self.net.started)?;
+        let want = if self.cup_page() { serde_json::to_string(&self.tour.entry).unwrap_or_default() } else { String::new() };
+        (want != r.setup).then_some(want)
     }
 
     /// B825: `--shot` samples `tour-online` (the host's Who's playing? opened on the Tournament tile, two guests
@@ -491,6 +523,10 @@ impl Menu {
         self.cup_page_follow();
         self.tour.entry.add("Grandpa");
         if guest {
+            // B829: the host's page as the lobby carries it
+            if let Some(t) = self.cup_setup_wire() {
+                self.net.room.as_mut().unwrap().setup = t;
+            }
             (self.net.hosting, self.net.me, self.net.go) = (false, "k51qzi5uqu5d".into(), Some(super::Go::Code));
             self.cup_follow();
         }
@@ -892,6 +928,45 @@ mod tests {
         g.net.room.as_mut().unwrap().tour = false;
         g.cup_follow();
         assert_eq!((g.screen, g.tour.online), (Screen::Lobby, false));
+    }
+
+    /// B829: the host's typed names, draw size and courts reach a guest's page before the draw (the lobby still open
+    /// to joins); the lobby's copy is cleared once the page no longer stands for it, and a copy this build can't read
+    /// falls back to the lobby's people.
+    #[test]
+    fn guests_see_the_hosts_setup_before_the_draw() {
+        let (mut m, _) = host_from_tile();
+        opened(&mut m, &[("p2", "Bo")]);
+        m.cup_page_follow();
+        assert_eq!(m.cup_setup_wire(), Some(serde_json::to_string(&m.tour.entry).unwrap()));
+        m.tour.typing = Some((super::super::super::tour::NEW, "Cy".into(), false));
+        m.tour_commit(false, &mut vec![]);
+        m.tour_step(Dev::Keys, Press { page: true, ..Default::default() }, &mut vec![]);
+        m.tour.entry.rules.court = Some(2);
+        let size = m.tour.entry.size;
+        let sent = m.cup_setup_wire().expect("the host's page goes out");
+        m.net.room.as_mut().unwrap().setup = sent;
+        assert!(m.cup_setup_wire().is_none(), "not sent again once the lobby has it");
+        assert!(m.net.room.as_ref().unwrap().cup.is_empty(), "joins stay open");
+        let g = guest_joins(m.net.room.as_ref().unwrap());
+        assert_eq!((g.screen, g.tour.page), (Screen::Tournament, Page::Setup));
+        assert_eq!(&shown(&g)[..3], ["Ann", "Bo", "Cy"]);
+        assert_eq!((g.tour.entry.size, g.tour.entry.rules.court), (size, Some(2)));
+        let t = super::super::super::pointer::tests::text_with_mods(0);
+        for view in [[0.0, 0.0, 640.0, 448.0], [-107.0, 0.0, 747.0, 448.0]] {
+            let mut g = guest_joins(m.net.room.as_ref().unwrap());
+            g.grid.view = view;
+            super::super::super::drawn(&g, &t, &Default::default(), &[], 0, 0.0);
+        }
+        // a copy this build can't read: the lobby's people instead
+        let mut r = m.net.room.clone().unwrap();
+        r.setup = "{not an entry".into();
+        assert_eq!(&shown(&guest_joins(&r))[..2], ["Ann", "Bo"]);
+        assert!(setup_entry(r#"{"entrants":[],"size":5,"rules":{"sets":1,"games":4,"court":null,"final_court":null,"cpu":"Ask"}}"#).is_none());
+        // drawn: the page no longer stands for the lobby, so its copy is cleared
+        m.tour_step(Dev::Keys, Press { name: true, ..Default::default() }, &mut vec![]);
+        assert!(m.tour.cup.is_some());
+        assert_eq!(m.cup_setup_wire(), Some(String::new()));
     }
 
     /// B825: the host's Draw starts the cup as ever; the guest follows onto the same Standings, and End cup later puts
