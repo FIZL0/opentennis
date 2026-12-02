@@ -115,6 +115,8 @@ impl Menu {
                     out.push(Effect::Sound(0));
                 }
             }
+            // B828b: a click or tap on an open "✕ Add CPU" card is ✕ on it
+            Act::Grid(p) if tap => self.add_com_tap(dev, p, &mut out),
             Act::Grid(_) => {}
             // B423: a page is the lines on view (the first cut one comes to the top)
             Act::Page(p, d) if tap => {
@@ -216,5 +218,17 @@ impl Menu {
             Act::Reload => {}
         }
         out
+    }
+}
+
+impl Menu {
+    /// B828b: a click or tap from `dev` on slot `p`'s card: an open "✕ Add CPU" card takes a computer player whose pick
+    /// opens for 1P, as 1P's ✕ up on it does. Another seated player's pointer can't (1P's or a seatless mouse can).
+    fn add_com_tap(&mut self, dev: Dev, p: usize, out: &mut Vec<Effect>) {
+        let seat = self.seats[..self.players()].iter().position(|s| *s == Some(dev));
+        let Some(lead) = self.lead().filter(|_| seat.is_none_or(|q| q == self.first_seat())) else { return };
+        if self.select_cards(lead) && self.carry.is_none() && self.add_com_slot(p) {
+            self.add_com_at(p, lead, out);
+        }
     }
 }

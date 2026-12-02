@@ -245,6 +245,8 @@ pub(super) fn join_bar(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4
 /// "<✕> Add CPU" under it in 1P's button art, the press that adds a computer player there once 1P is up on the cards.
 pub(super) fn add_com_card(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize) {
     open_seat(d, s, card, p, true);
+    // B828b: a click or tap on the open card adds the computer (`Menu::add_com_tap`)
+    d.hit(card, pointer::Act::Grid(p));
     let [x, y, w, h] = card;
     let style = legend::dev_style(if let Some(Dev::Pad(e)) = m.lead() { Some(e) } else { None });
     let size = 22.0 * PY;
