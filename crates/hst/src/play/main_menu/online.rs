@@ -3160,6 +3160,21 @@ fn rejoin_seat(menu: &Menu, c: &Cmd) -> Option<u8> {
     menu.net.rejoin.filter(|_| matches!(c, Cmd::Join(code, _) if *code == menu.net.paste))
 }
 
+/// B823: the network this frame already started gets `c` (after the courts and seat, as a running one does for a
+/// host or join); with none yet, one starts with `cfg` and gets all three.
+fn start_or_send(w: &mut World, cfg: Online, [courts, seat, c]: [Cmd; 3]) {
+    let started = w.get_resource::<Net>().is_none();
+    if started {
+        w.insert_resource(Net::start(cfg));
+    }
+    let n = w.resource::<Net>();
+    if started || matches!(c, Cmd::Host(_) | Cmd::Join(..) | Cmd::Quick(_)) {
+        n.send(courts);
+        n.send(seat);
+    }
+    n.send(c);
+}
+
 /// An Online effect (from `Menu::step`).
 /// Returns the sounds to play.
 pub(super) fn apply(fx: Fx, menu: &mut Menu, commands: &mut Commands, net: Option<&Net>, clipboard: &mut bevy::clipboard::Clipboard, iso: &str) -> Vec<u8> {
@@ -3189,11 +3204,10 @@ pub(super) fn apply(fx: Fx, menu: &mut Menu, commands: &mut Commands, net: Optio
                 if matches!(&c, Cmd::Join(code, _) if crate::net::rtc::is_offer(code)) {
                     cfg.relay = Relay::Off;
                 }
-                let n = Net::start(cfg);
-                n.send(Cmd::Courts(menu.court_mod_ids()));
-                n.send(Cmd::Seat(rejoin_seat(menu, &c)));
-                n.send(c);
-                commands.insert_resource(n);
+                let (courts, seat) = (Cmd::Courts(menu.court_mod_ids()), Cmd::Seat(rejoin_seat(menu, &c)));
+                // B823: the resource lands only when the commands run, so several network effects in one frame would
+                // each start a network of their own; the first starts it, the rest of the frame's go to that one
+                commands.queue(move |w: &mut World| start_or_send(w, cfg, [courts, seat, c]));
             }
         },
         Fx::Off => commands.remove_resource::<Net>(),
@@ -3297,6 +3311,29 @@ pub(super) fn apply(fx: Fx, menu: &mut Menu, commands: &mut Commands, net: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B823: two network effects in one frame (Host, then a court change) start one network, and the lobby comes back
+    /// on the one kept (with a network each, the kept one was the last and never heard Host).
+    #[test]
+    fn one_frames_network_effects_start_one_network() {
+        let cfg = Online { relay: Relay::Off, ..default() };
+        let mut cmds = bevy::ecs::world::CommandQueue::default();
+        let mut w = World::new();
+        for c in [Cmd::Host(Menu::default().room()), Cmd::Courts(vec![])] {
+            let (cfg, courts) = (cfg.clone(), Cmd::Courts(vec![]));
+            Commands::new(&mut cmds, &w).queue(move |w: &mut World| start_or_send(w, cfg, [courts, Cmd::Seat(None), c]));
+        }
+        cmds.apply(&mut w);
+        let n = w.resource::<Net>();
+        let t = std::time::Instant::now();
+        while t.elapsed() < std::time::Duration::from_secs(5) {
+            if n.poll().into_iter().any(|e| matches!(e, crate::net::Event::Room(_))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the kept network never got Host");
+    }
 
     /// B269: a computer player the host adds opens on the cell the last pick readied on (Random here).
     #[test]
