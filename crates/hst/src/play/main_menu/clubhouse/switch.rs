@@ -80,24 +80,25 @@ impl Menu {
 }
 
 /// The switch: three parts, the chosen one yellow in a gold ring, the others muted; the L1 / R1 keys either side where
-/// they fit; a gold rim round it all while the hover is on it.
-pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, t: f32) {
-    if focused {
-        let [x, y, w, h] = lay.switch_box();
-        let pad = 5.0;
-        d.box3(
-            [x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad],
-            h / 2.0 + pad,
-            [None, None, Some(GOLD)],
-            70.0 + 30.0 * (t * 3.0).sin().abs(),
-        );
-    }
+/// they fit. B816b: while the hover is on it, the chosen part itself stands out (no band behind the strip): lifted, in
+/// a wider white-edged gold ring, a brighter yellow; the ring stays inside the gap to the next part.
+pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, _t: f32) {
     for (k, (&rect @ [x, y, w, h], p)) in lay.switch.iter().zip(Party::ALL).enumerate() {
         let on = p == m.club.party;
-        if on {
+        let lift = if on && focused { LIFT } else { 0.0 };
+        let y = y - lift;
+        if on && focused {
+            let pad = 4.5;
+            d.pill_at([x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad], [WHITE, GOLD, GOLD], 128.0);
+        } else if on {
             d.pill_at([x - 3.0, y - 3.0, w + 6.0, h + 6.0], [GOLD, GOLD, GOLD], 128.0);
         }
-        d.pill_at(rect, [INK, WHITE, if on { YELLOW } else { MUTED }], 128.0);
+        let fill = match (on, focused) {
+            (true, true) => BRIGHT,
+            (true, false) => YELLOW,
+            _ => MUTED,
+        };
+        d.pill_at([x, y, w, h], [INK, WHITE, fill], 128.0);
         d.label(p.words(), x + w / 2.0, y + (h - 16.0) / 2.0, 16.0, w - 16.0, if on { INK } else { WHITE });
         d.hit(rect, pointer::Act::Tab(k));
     }
@@ -111,6 +112,9 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, t: f32) {
 
 const YELLOW: [f32; 3] = [128.0, 108.0, 37.0];
 const MUTED: [f32; 3] = [70.0, 67.0, 80.0];
+/// B816b: the chosen part while the hover is on the switch: brighter, and lifted this far.
+const BRIGHT: [f32; 3] = [128.0, 124.0, 72.0];
+const LIFT: f32 = 4.0;
 
 #[cfg(test)]
 mod tests {

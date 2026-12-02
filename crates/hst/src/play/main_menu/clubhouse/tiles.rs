@@ -113,8 +113,8 @@ pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::
     let k = shown.iter().position(|&(i, _)| i == sel)?;
     let lay = lay(m.grid.view, &rows);
     let [x0, y0, w0, h0] = *lay.tiles.get(k)?;
-    // grown as the chosen one is (`tiles`), and B809: breathing about its centre as drawn this frame
-    let grow = 8.0;
+    // its size as drawn chosen (`tiles`; B816b: not grown), and B809: breathing about its centre as drawn this frame
+    let grow = 0.0;
     let b = breath(m.add.clock());
     let (w, h) = ((w0 + grow) * b, (h0 + grow) * b);
     let (cx, cy) = (x0 + w0 / 2.0, y0 + h0 / 2.0);
@@ -159,6 +159,26 @@ pub(super) fn pills(d: &mut Draw, rows: &[Row], sel: usize, lay: &Lay) {
     }
 }
 
+/// B816b: the chosen tile's border round `[x, y, w, h]` (`r`-unit corners): a white edge, then gold over the tile's
+/// edge ([`INSET`] in; the fill goes inside it). Its reach out, breathing included, stays inside the gap between tiles.
+fn rim(d: &mut Draw, [x, y, w, h]: [f32; 4], r: f32) {
+    const PAD: f32 = 4.5;
+    const EDGE: f32 = 1.5;
+    let out = [x - PAD, y - PAD, w + 2.0 * PAD, h + 2.0 * PAD];
+    solid(d, out, r + PAD, WHITE);
+    let [ox, oy, ow, oh] = out;
+    solid(d, [ox + EDGE, oy + EDGE, ow - 2.0 * EDGE, oh - 2.0 * EDGE], r + PAD - EDGE, GOLD);
+}
+
+/// B816b: how far the chosen tile's gold border reaches over its own edge.
+const INSET: f32 = 2.0;
+
+/// One filled rounded quad.
+fn solid(d: &mut Draw, rect: [f32; 4], r: f32, rgb: [f32; 3]) {
+    d.q(Tex::Solid, [0.0; 4], rect, rgb, 128.0);
+    d.out.last_mut().unwrap().round = [r; 4];
+}
+
 /// The tiles: the chosen one grows a little inside a gold rim of its own rounded shape; a press squashes it. The words
 /// stay put on the tile's resting box whatever it does (F25).
 pub(super) fn tiles(
@@ -176,7 +196,8 @@ pub(super) fn tiles(
     const R: f32 = 14.0;
     for (&(i, row), &[x0, y0, w0, h0]) in shown.iter().zip(rects) {
         let on = i == sel;
-        let grow = if on { 8.0 } else { 0.0 };
+        // B816b: the chosen tile keeps its size (its border marks it, inside the gap)
+        let grow = 0.0;
         // a press squashes the tile (wider, lower) and lets it spring back
         let squash = press
             .filter(|p| p.0 == i)
@@ -185,26 +206,13 @@ pub(super) fn tiles(
         let [x, y, w, h] = [x0 - sw / 2.0, y0 - sh / 2.0, w0 + sw, h0 + sh];
         let drawn = d.mark();
         if on {
-            // the rim: the tile's own corner, grown by the rim's width, so it follows the shape all round. B815: solid
-            // gold inside a white edge, so it shows on every tile (Tournament's gold too) from the first frame
-            let pad = 7.0;
-            d.box3(
-                [x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad],
-                R + pad,
-                [Some(INK), Some(WHITE), Some(GOLD)],
-                128.0,
-            );
+            // B816b: the chosen tile: one clean border, a white edge round a gold band, and the tile's fill inside it,
+            // each one filled shape (no thin outlines between them to shimmer as the tile breathes)
+            rim(d, [x, y, w, h], R);
+            solid(d, [x + INSET, y + INSET, w - 2.0 * INSET, h - 2.0 * INSET], R - INSET, hue(row));
+        } else {
+            d.box3([x, y, w, h], R, [Some(INK), Some(WHITE), Some(hue(row))], 128.0);
         }
-        d.box3(
-            [x, y, w, h],
-            R,
-            [
-                Some(INK),
-                Some(if on { GOLD } else { WHITE }),
-                Some(hue(row)),
-            ],
-            128.0,
-        );
         // B806: the chosen tile and its rim breathe about the tile's centre (the words stay put, F25)
         if on {
             d.scale_since(drawn, [x + w / 2.0, y + h / 2.0], breath(t));
