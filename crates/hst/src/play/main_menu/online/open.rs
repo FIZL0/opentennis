@@ -5,12 +5,17 @@
 //! singles match are played as doubles: the rung's second computer player is another of that rung, a singles match's
 //! computer player plays twice. Nobody joined when the host plays: the lobby is left and the match is played alone,
 //! as before. Leaving the lobby goes back to the page it was opened from.
+//!
+//! B838 (user 2026-12-02): a Gauntlet lobby opened to online seats the next rung's two computer players in 3P and 4P
+//! (their characters and costumes as the match plays them), so only 2P is open: one buddy joins, and the lobby is full.
+//! Nobody takes 3P or 4P: a guest's Swap team and the host's edits there are turned away, and a person carried there
+//! goes back to 2P.
 
 use super::super::gauntlet::{Char, Page, Run, Rung};
 use super::super::{COSTUMES, Dev, Effect, Menu, Press, Screen};
 use super::team::Team;
 use super::{Fx, Go};
-use crate::net::{Cmd, Pick, TEAM_CHALLENGE, TEAM_GAUNTLET};
+use crate::net::{Cmd, Pick, Room, Seat, TEAM_CHALLENGE, TEAM_GAUNTLET};
 use crate::play::challenge::{Cpu, Setup};
 use crate::play::tournament::Dice;
 
@@ -107,6 +112,106 @@ impl Menu {
         }
         true
     }
+}
+
+impl Menu {
+    /// B838: the computer players a Gauntlet lobby opened to online (the host's) seats in 3P and 4P: the run's next
+    /// match's two, as the lobby's Start will play them (a mod character drawn again from the rung's disc characters,
+    /// a singles run's second one of the same rung). No run yet: the Setup page's start rung, drawn as a run from it
+    /// would be (the run's own draw replaces them once it starts).
+    pub(super) fn open_foes(&self) -> Option<[Pick; 2]> {
+        if !(self.net.hosting && self.net.team.own) || self.net.room.as_ref().is_none_or(|r| r.team != TEAM_GAUNTLET) {
+            return None;
+        }
+        let l = self.gauntlet_open_ladder();
+        let g = &self.gauntlet;
+        let mut r = match g.run.clone() {
+            Some(r) => r,
+            None => {
+                let you = g.you.and_then(|w| self.gauntlet_char(w));
+                if g.doubles { Run::doubles(&l, g.start, you, None, 4, 0) } else { Run::new(&l, g.start, you, 4, 0) }
+            }
+        };
+        if r.foe.0.disc().is_none() || r.pair.as_ref().is_some_and(|p| p.0.disc().is_none()) {
+            r.draw_foe(&l);
+        }
+        let disc = |p: &(Char, usize)| Pick::disc(p.0.disc().unwrap_or(0), p.1);
+        Some([disc(&r.foe), r.pair.as_ref().map_or_else(|| disc(&second_foe(&l, &r)), disc)])
+    }
+
+    /// B838: 3P or 4P of the host's Gauntlet lobby opened to online, held by the computer: nobody edits or takes it.
+    pub(super) fn open_held(&self, i: usize) -> bool {
+        i >= 2 && self.open_foes().is_some()
+    }
+
+    /// B838, every frame on the host while the lobby is up: 3P and 4P on the next rung's computer players, sent again
+    /// when the run moves on or someone changed them; a person carried into one goes back to 2P.
+    pub(super) fn open_seat_foes(&mut self, out: &mut Vec<Effect>) {
+        if self.net.team.lined.is_some() {
+            return;
+        }
+        let Some(foes) = self.open_foes() else { return };
+        let Some(r) = self.net.room.as_ref() else { return };
+        if r.seats.len() != 4 || self.net.team.seated.is_some_and(|v| r.ver <= v) {
+            return;
+        }
+        let mut cmds = Vec::new();
+        let person = |i: usize| r.seats[i].as_ref().is_some_and(Seat::human);
+        if let Some(i) = (2..4).find(|&i| person(i)).filter(|&i| !person(1) && r.can_swap(i, 1)) {
+            cmds.push(Cmd::Swap(i, 1));
+        } else {
+            for (i, f) in (2..4).zip(foes) {
+                let same = r.seats[i].as_ref().is_some_and(|s| {
+                    !s.human() && (s.pick.char, s.pick.costume) == (f.char, f.costume) && s.pick.r#mod.is_none() && !s.pick.random
+                });
+                if !same && !person(i) {
+                    cmds.push(Cmd::Bot(i, Some(f)));
+                }
+            }
+        }
+        if !cmds.is_empty() {
+            self.net.team.seated = Some(r.ver);
+            out.extend(cmds.into_iter().map(|c| Effect::Online(Fx::Net(c))));
+        }
+    }
+}
+
+/// B838: the lobby's word for a Gauntlet lobby whose 3P and 4P are the computer's (a run opened to online): full once
+/// a buddy has 2P, else the one seat it has open.
+pub(super) fn gauntlet_seats_word(r: &Room) -> Option<&'static str> {
+    let cpu = |i: usize| r.seats.get(i).is_some_and(|s| s.as_ref().is_some_and(|s| !s.human()));
+    if r.team != TEAM_GAUNTLET || r.seats.len() != 4 || !(cpu(2) && cpu(3)) {
+        return None;
+    }
+    Some(match &r.seats[1] {
+        Some(s) if s.human() => "Lobby full",
+        None => "1 seat open",
+        _ => return None,
+    })
+}
+
+/// B838: `HST_MENU=lobby-gauntlet` (`online::sample`'s lobby): opened to online from a Gauntlet run, Sunny Day in 2P,
+/// 3P and 4P seated as the host seats them.
+pub(super) fn sample(m: &mut Menu) {
+    let Some(r) = m.net.room.as_mut() else { return };
+    r.team = TEAM_GAUNTLET;
+    r.picking.clear();
+    let gone: Vec<String> = r.seats[2..].iter().flatten().map(|s| s.peer.clone()).collect();
+    for p in gone {
+        r.names.remove(&p);
+    }
+    (r.seats[2], r.seats[3]) = (None, None);
+    m.net.team = Team { open: TEAM_GAUNTLET, own: true, ..Team::default() };
+    m.gauntlet.run = Some(Run::new(&m.gauntlet_open_ladder(), 2, Some(Char::Disc(6)), 4, 7));
+    let mut out = Vec::new();
+    m.open_seat_foes(&mut out);
+    let r = m.net.room.as_mut().unwrap();
+    for e in out {
+        if let Effect::Online(Fx::Net(Cmd::Bot(i, Some(pick)))) = e {
+            r.seats[i] = Some(Seat { peer: crate::net::CPU.into(), pick });
+        }
+    }
+    m.align();
 }
 
 /// A singles run's rung played as doubles: the second computer player, another character of the run's rung (yours and

@@ -159,3 +159,102 @@ fn second_foe_from_the_rung() {
     assert!(f.0 != r.foe.0 && l.iter().find(|x| x.rank == r.rank).unwrap().picks.contains(&f), "{f:?} vs {:?}", r.foe);
     assert_eq!(second_foe(&l, &r), f);
 }
+
+/// B838: the room as the relay keeps it after the host's seat commands.
+fn apply(r: &mut Room, fx: &[Effect]) {
+    for c in cmds(fx) {
+        match c {
+            Cmd::Bot(i, p) => r.seats[i] = p.map(|pick| Seat { peer: CPU.into(), pick }),
+            Cmd::Swap(a, b) => r.seats.swap(a, b),
+            c => panic!("{c:?}"),
+        }
+        r.ver += 1;
+    }
+}
+
+/// B838: a Gauntlet lobby opened to online seats the next rung's two computer players in 3P and 4P (the run's foe and
+/// its second, as the match plays them), so only 2P is open: the buddy takes it, the lobby is full and a second joiner
+/// finds no seat. Nobody takes 3P or 4P: the guest's Swap team, the host's edits, a person carried there.
+#[test]
+fn gauntlet_lobby_seats_the_next_rung() {
+    let mut m = opened(TEAM_GAUNTLET, true, false);
+    m.net.team.own = true;
+    let l = m.gauntlet_open_ladder();
+    let run = Run::new(&l, 1, Some(Char::Disc(3)), 4, 7);
+    m.gauntlet.run = Some(run.clone());
+    let mut out = Vec::new();
+    m.open_seat_foes(&mut out);
+    apply(m.net.room.as_mut().unwrap(), &out);
+    let r = m.net.room.clone().unwrap();
+    let look = |i: usize| r.seats[i].as_ref().map(|s| (s.peer.clone(), s.pick.char, s.pick.costume));
+    let second = second_foe(&l, &run);
+    assert_eq!(look(2), Some((CPU.into(), run.foe.0.disc().unwrap(), run.foe.1)), "3P: the rung's computer player");
+    assert_eq!(look(3), Some((CPU.into(), second.0.disc().unwrap(), second.1)), "4P: its second");
+    assert!(look(2) != look(3));
+    assert_eq!((r.open(), r.seats[1].is_none()), (1, true), "only 2P open");
+    assert_eq!(gauntlet_seats_word(&r), Some("1 seat open"));
+    out.clear();
+    m.open_seat_foes(&mut out);
+    assert!(out.is_empty(), "seated once: {out:?}");
+
+    // the buddy joins into 2P: full, a second joiner (one pick) has no seat to take
+    let r = m.net.room.as_mut().unwrap();
+    r.names.insert("g".into(), "Bo".into());
+    r.seats[1] = Some(Seat { peer: "g".into(), pick: Pick::disc(5, 0) });
+    r.ver += 1;
+    assert_eq!(r.open(), 0, "a second joiner is turned away: not enough open seats");
+    assert_eq!(gauntlet_seats_word(r), Some("Lobby full"));
+
+    // the guest's Swap team never lands on the computer's seats (an ordinary lobby's would)
+    let mut guest = opened(TEAM_GAUNTLET, false, true);
+    guest.net.room = m.net.room.clone();
+    assert_eq!(guest.team_target(1), None);
+    guest.net.room.as_mut().unwrap().team = 0;
+    assert_eq!(guest.team_target(1), Some(2), "the check is the Gauntlet's");
+
+    // the host's △ / ✕ / L1 on 3P: turned away, no seat command
+    for k in [Press { card: true, ..Press::default() }, Press { ok: true, ..Press::default() }, Press { next: true, ..Press::default() }, Press { kind_next: true, ..Press::default() }, Press { ok: true, right: true, ..Press::default() }] {
+        m.screen = Screen::Lobby;
+        m.sel = m.items().iter().position(|it| *it == super::super::Item::Seat(2)).expect("3P's card");
+        out.clear();
+        m.lobby_step(k, &mut out);
+        assert!(cmds(&out).is_empty() && out.contains(&Effect::Sound(1)), "{k:?}: {out:?}");
+    }
+
+    // carried into 4P, the buddy goes back to 2P and 4P gets its computer player again
+    let r = m.net.room.as_mut().unwrap();
+    r.seats.swap(1, 3);
+    r.ver += 1;
+    out.clear();
+    m.open_seat_foes(&mut out);
+    assert_eq!(cmds(&out), [Cmd::Swap(3, 1)]);
+    apply(m.net.room.as_mut().unwrap(), &out);
+    let r = m.net.room.as_ref().unwrap();
+    assert_eq!((r.seats[1].as_ref().unwrap().peer.as_str(), r.seats[3].as_ref().unwrap().peer.as_str()), ("g", CPU));
+
+    // the host's ladder moves on: 3P and 4P follow the next rung
+    let mut next = run.clone();
+    next.won(&l, [4, 0]);
+    m.gauntlet.run = Some(next.clone());
+    out.clear();
+    m.open_seat_foes(&mut out);
+    apply(m.net.room.as_mut().unwrap(), &out);
+    let r = m.net.room.as_ref().unwrap();
+    assert_eq!((r.seats[2].as_ref().unwrap().pick.char, r.seats[2].as_ref().unwrap().pick.costume), (next.foe.0.disc().unwrap(), next.foe.1));
+}
+
+/// B838: no run yet (opened from Setup): 3P and 4P are the start rung's, two looks; a Challenge lobby is left open.
+#[test]
+fn gauntlet_setup_lobby_seats_the_start_rung() {
+    let mut m = opened(TEAM_GAUNTLET, true, false);
+    m.net.team.own = true;
+    let mut out = Vec::new();
+    m.open_seat_foes(&mut out);
+    let c = cmds(&out);
+    assert!(matches!(c.as_slice(), [Cmd::Bot(2, Some(a)), Cmd::Bot(3, Some(b))] if (a.char, a.costume) != (b.char, b.costume)), "{c:?}");
+    let mut m = opened(TEAM_CHALLENGE, true, false);
+    m.net.team.own = true;
+    out.clear();
+    m.open_seat_foes(&mut out);
+    assert!(out.is_empty());
+}

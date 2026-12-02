@@ -77,3 +77,11 @@ impl Menu {
         g.partner_dev = self.seats[1];
     }
 }
+
+impl Menu {
+    /// B838: the ladder a run opened to online climbs once its lobby starts (its own format's, disc characters only),
+    /// for the lobby to show the next rung's computer players before the pages are up.
+    pub(in crate::play::main_menu) fn gauntlet_open_ladder(&self) -> Vec<Rung> {
+        ladder_with(&RANKS.lock().unwrap_or_else(|e| e.into_inner()), &[], self.gauntlet.doubles)
+    }
+}
