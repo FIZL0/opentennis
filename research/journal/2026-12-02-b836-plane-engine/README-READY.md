@@ -34,7 +34,7 @@ Decision needed from the human (see the end). Everything else is checked.
 - Our flyover plays in the Ambience volume group. Court bank program 7 holds creature and emitter sounds (M111),
   and that group defaults to 5/10, i.e. half amplitude.
 - The crowd applause that starts with the plane is in Sound Effects at 10/10.
-- In the original the engine is one of the game's sound effects at the same level as the crowd.
+- In the original there is no separate ambience volume: the engine is mixed by the game like its other sound effects. Its level against the applause was not measured (the recording isn't a clean isolation), so the masking explanation is likely, not proven.
 - With the user's own settings (master 4, Ambience 5), the engine comes out at about a fifth of full scale, under
   the post-game applause.
 - Moving it to the Sound Effects group would contradict M111's definition of that group, so this is asked rather
@@ -48,12 +48,12 @@ Decision needed from the human (see the end). Everything else is checked.
   77, is audible (peak > 0.01). It gets louder when re-levelled to 127, goes silent at 0 while still playing, and is
   audible again once turned back up.
 
-Both tests are uncommitted in the worktree (`crates/hst-sim/tests/npc.rs` and `crates/hst-base/src/audio.rs`
-show as modified in git status).
+`flyover_engine_is_heard` also pins that the flyover's play (court bank slot 0, program 7) is in the Ambience group.
+The tests do not run the real `npcs.rs` path; that path was checked with a temporary debug log (removed).
 
 ## Scripts
 
-Under `research/journal/2026-12-02-b836-plane-engine/scripts/` (not committed with this entry):
+Under `research/journal/2026-12-02-b836-plane-engine/scripts/` (committed with this entry):
 
 - `b836_plane.py`: `setup` / `watch [zero]` against the original over PINE.
 - `envelope.py`: RMS per step around a moment in a recording.

@@ -1266,7 +1266,10 @@ mod tests {
         let base = mix(&mut iso);
         let court = court_bank(&mut iso, 2).0.unwrap();
         let sound = Sound(Arc::new(Mutex::new(mix_clone(&base))));
-        let id = sound.play_toward(&court, sound::Play { slot: 0, program: 7, key: 30, volume: 77, speed: 1.0 }, 0);
+        let engine = sound::Play { slot: 0, program: 7, key: 30, volume: 77, speed: 1.0 };
+        // the volume group it is heard in: the Ambience slider's (half by default), not Sound Effects'
+        assert_eq!(Group::of_play(&engine), Group::Ambience);
+        let id = sound.play_toward(&court, engine, 0);
         assert_ne!(id, 0, "the court bank has the engine's sequence");
         // the loudest sample over `frames` frames
         let peak = |frames: usize| {
