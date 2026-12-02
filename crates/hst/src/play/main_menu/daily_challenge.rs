@@ -26,6 +26,8 @@ mod store_foes;
 mod tests_pick;
 #[cfg(test)]
 mod tests_store;
+#[cfg(test)]
+mod tests_cursor;
 
 use std::sync::{Arc, Mutex};
 
