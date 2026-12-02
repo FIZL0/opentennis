@@ -91,6 +91,9 @@ pub(super) struct Tour {
     pub table: bool,
     /// F60: the Quit the cup? pop-up is up with this choice chosen ([`QUIT_CHOICES`]).
     pub quit: Option<usize>,
+    /// B825: Who's playing? stands for the online lobby until its first draw: the host opened it on the Tournament
+    /// tile (Back leaves the lobby), or a guest joined a Tournament lobby and sees the page read-only.
+    pub lobby_page: bool,
 }
 
 /// F60: the Quit the cup? pop-up's choices, as the in-match quit's: keep the cup for Continue, end it and delete its
@@ -228,6 +231,10 @@ impl Menu {
     pub(super) fn tour_lines(&self) -> Vec<Line> {
         let e = &self.tour.entry;
         let mut v: Vec<Line> = (0..e.entrants.len()).map(Line::Name).collect();
+        // B825: a guest watches the host's names (the rules are the host's to set)
+        if self.tour.online && !self.net.hosting {
+            return v;
+        }
         if e.people() < crate::play::tournament::SIZES[2] {
             v.extend((0..self.tour_saved().len()).map(Line::Saved));
             v.push(Line::Add);
@@ -341,6 +348,8 @@ impl Menu {
         self.sel = self.sel.min(lines.len() - 1);
         let line = lines[self.sel];
         let d = k.right as i32 - k.left as i32;
+        // B825: Who's playing? standing for an online lobby, and a guest's line on it
+        let (lobby_page, guest_line) = (self.cup_page(), matches!(line, Line::Name(i) if self.cup_guest_line(i)));
         let e = &mut self.tour.entry;
         if k.page {
             // □ / Tab: the draw size up, round from the biggest to the smallest everyone fits
@@ -352,6 +361,9 @@ impl Menu {
         }
         if k.name {
             return self.tour_draw(out);
+        }
+        if k.back && lobby_page {
+            return self.cup_leave(out);
         }
         if k.back && self.tour.online {
             return self.cup_end(out);
@@ -376,6 +388,7 @@ impl Menu {
             (i > 0).then(|| i as usize - 1)
         };
         match line {
+            Line::Name(_) if (k.ok || k.card) && guest_line => out.push(Sound(3)),
             Line::Name(i) if k.ok => {
                 let name = if e.entrants[i].human() { e.entrants[i].name.clone() } else { String::new() };
                 let at = if e.entrants[i].human() { i } else { NEW };
@@ -469,6 +482,7 @@ impl Menu {
             out.push(Effect::Sound(3));
             return;
         }
+        self.cup_drawn();
         self.tour.cup = Some(Cup::draw(self.tour.entry.clone(), dice()));
         self.tour.page = Page::Standings;
         let now = Instant::now();
@@ -1015,6 +1029,8 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
             m.tour.typing = Some((NEW, "Mo".into(), keys));
         }
         "tour-setup" => {}
+        // B825: the online Who's playing?, the host's and a guest's
+        "tour-online" | "tour-online-guest" => m.cup_sample(screen == "tour-online-guest"),
         _ => {
             let mut c = Cup::draw(e, 7);
             // the first round played but its last match, Dad's next
