@@ -1216,7 +1216,7 @@ impl Finish {
     /// The scoreboard's record of the last shot and the one before: hitter, branch (5 none yet this point) and
     /// counter flag.
     pub fn record(&self) -> [(usize, u8, bool); 2] {
-        [(self.prev.0, self.last.0, self.last.1), (self.before.0, self.branches[1], self.before.1)]
+        [(self.prev.0, self.branches[0], self.last.1), (self.before.0, self.branches[1], self.before.1)]
     }
 
     /// The ball's first bounce off the court in a flight, at `at` moving at `vel` after it: the mark runs from the
@@ -1270,6 +1270,8 @@ impl Finish {
         self.mark = [[0.0; 2]; 2];
         self.marking = true;
         self.branches = [5; 2];
+        // the scoreboard's record starts afresh: no counter yet this point
+        (self.last.1, self.before) = (false, (0, false));
         match (0..2).find_map(|t| set_point(score, rules, t)) {
             None | Some(0) => self.armed = true,
             Some(r) => {
