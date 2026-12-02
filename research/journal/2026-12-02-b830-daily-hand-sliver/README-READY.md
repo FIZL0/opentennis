@@ -47,3 +47,4 @@ Tip for later daily repros: use such a no-network wrapper and a fresh `HST_DATA`
 ## Not verified / not 1:1
 
 The fix itself: not done, because the bug did not reproduce. The hand's look after a match was only checked on this machine's `--shot` runs.
+- Other menu pages after a quit: not checked — the bug never showed on the Daily page itself here, so there was nothing to compare against.

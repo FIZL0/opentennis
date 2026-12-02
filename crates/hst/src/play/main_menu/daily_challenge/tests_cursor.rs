@@ -20,8 +20,9 @@ fn hands(m: &mut Menu, sel: usize, text: &super::super::Text) -> Vec<([f32; 4], 
     super::super::drawn(m, text, &Bindings::default(), &[], 0, 0.0).out.iter().filter(|q| q.tex == Tex::Cursor).map(|q| (q.src, q.dst)).collect()
 }
 
-/// A Doubles daily's tier played and quit (a loss, the run over): back on its page, each tier row still has one hand
-/// quad, the whole 64×32 hand at 64×32, where it was by that row before the match.
+/// A Doubles daily's tier played and quit (leaving a match is a loss: the run is over): back on its page, each tier row
+/// still has one hand quad, the whole 64×32 hand at 64×32 (the layout's size; `render` widens it to the hand image's
+/// `cursor::PAD` box), where it was by that row before the match. Only the layout: the hand's 3D image isn't drawn here.
 #[test]
 fn daily_hand_keeps_its_shape_after_a_match() {
     let text = super::super::pointer::tests::text_with_mods(0);
@@ -40,7 +41,7 @@ fn daily_hand_keeps_its_shape_after_a_match() {
     m.step(Dev::Keys, k(|p| p.ok = true));
     m.put(1, Some(Who::Disc(5)));
     assert!(m.step(Dev::Keys, k(|p| p.ok = true)).contains(&Effect::Launch));
-    // quit from the pause menu: the match left unfinished
+    // quit from the pause menu: the match left unfinished; the menu comes back on Main and `daily_record` reopens the page
     m.screen = Screen::Main;
     m.daily_record(None);
     assert!(m.net.daily.open && m.net.daily.shown().is_some_and(|r| r.over));
