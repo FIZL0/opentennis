@@ -86,6 +86,9 @@ impl Menu {
         if !self.gauntlet.team {
             return self.gauntlet_local_setup_step(k, out);
         }
+        if k.name {
+            return self.gauntlet_play(out);
+        }
         super::super::step_rows(k, self.gauntlet_setup_rows().len(), &mut self.sel, out);
         if k.back {
             return self.gauntlet_home(out, 1);
@@ -120,6 +123,9 @@ impl Menu {
         }
         if k.hand {
             return self.gauntlet_rules_open(out);
+        }
+        if k.name {
+            return self.gauntlet_play(out);
         }
         let rows = self.gauntlet_setup_rows();
         let row = self.gauntlet_setup_row();
@@ -157,6 +163,15 @@ impl Menu {
             }
             _ => {}
         }
+    }
+
+    /// B832b: the Setup page's Play button pressed (✕ on it, a tap, or Start anywhere on the page): on to the
+    /// player pick, with Play focused.
+    fn gauntlet_play(&mut self, out: &mut Vec<Effect>) {
+        if let Some(i) = self.gauntlet_setup_rows().iter().position(|r| r.0 == SetupRow::Go) {
+            self.sel = i;
+        }
+        self.contest_gauntlet(out);
     }
 
     /// F28: the Offbeat Rules box up over the Setup page, on its first rule.
@@ -471,7 +486,7 @@ impl Menu {
                 vec![(L::Move, "Move"), (L::Ok, ok), (L::Hand, "Rules"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")]
             }
             Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
-            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
+            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Play"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Ladder if self.gauntlet.team && self.net.team.own => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
             Page::Ladder if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Give up")],
             Page::Over if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
