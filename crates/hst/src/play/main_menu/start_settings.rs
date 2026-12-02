@@ -1,8 +1,12 @@
-//! B817: Start on the main menu (a pad's Start, the keyboard's Enter; the legend shows it) opens Settings, and back
-//! from Settings comes home on the tile that was highlighted. On the keyboard Enter is Start there, so the bound ✕
+//! B817: Start on the main menu (a pad's Start, the keyboard's Enter or N (B842); the legend shows it) opens
+//! Settings, and back from Settings comes home on the tile that was highlighted. On the keyboard Enter is Start there, so the bound ✕
 //! key (J) and Space choose the tile, as on the Controllers screen.
 
 use super::{Effect, Menu, Press, Screen};
+
+/// B842: the keyboard's Start on the main menu: N (Start everywhere else) and Enter.
+pub(super) const START_KEYS: [bevy::prelude::KeyCode; 3] =
+    [bevy::prelude::KeyCode::KeyN, bevy::prelude::KeyCode::Enter, bevy::prelude::KeyCode::NumpadEnter];
 
 impl Menu {
     /// Whether Start opens Settings now: on the main menu with nothing open over it (the Continue screen, a popup).
@@ -71,6 +75,27 @@ mod tests {
         assert!(acts.contains(&(super::super::legend::Act::Go, "Settings".into())), "{acts:?}");
         assert_eq!(super::super::clubhouse::tile_name(Row::Extras), "Donate");
         assert_eq!(super::super::TITLES[10].0, "Donate");
+    }
+
+    /// B842: Start opens Settings from every row of the main menu (a pad's Start, which is ✕ too, and the
+    /// keyboard's N / Enter).
+    #[test]
+    fn start_settings_every_row() {
+        use bevy::prelude::KeyCode;
+        assert!(START_KEYS.contains(&KeyCode::KeyN) && START_KEYS.contains(&KeyCode::Enter));
+        let rows = Menu { screen: Screen::Main, ..Default::default() }.main_rows();
+        assert!(rows.len() > 4, "{rows:?}");
+        for (dev, start) in [
+            (Dev::Pad(bevy::prelude::Entity::PLACEHOLDER), press(|p| (p.name, p.ok) = (true, true))),
+            (Dev::Keys, press(|p| p.name = true)),
+        ] {
+            for (i, r) in rows.iter().enumerate() {
+                let mut m = Menu { screen: Screen::Main, sel: i, ..Default::default() };
+                m.step(dev, start);
+                m.club_return();
+                assert_eq!(m.screen, Screen::Display, "{dev:?} on {r:?}");
+            }
+        }
     }
 
     /// Not while the Continue screen is open over the main menu: Start is its ✕ there.
