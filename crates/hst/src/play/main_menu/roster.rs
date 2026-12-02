@@ -18,6 +18,8 @@ mod stats;
 mod band;
 mod pills;
 mod card;
+// B854: a doubles cup's team names over their pairs
+pub(super) mod teams;
 pub(super) use draw::*;
 pub(super) use stats::*;
 pub(super) use band::*;
@@ -387,6 +389,7 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         d.hit([mx, my, mw, 30.0 * PY], pointer::press(|k| k.page = true));
     }
     let c = player_columns(d, m, text, bind, pads);
+    teams::draw(d, m, &c);
     // F31b: 1P's cursor up on a player card
     super::card_carry::hover_ring(d, m);
     super::confirm::local_foot(d, m, text, bind);

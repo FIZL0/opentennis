@@ -253,6 +253,8 @@ impl Menu {
         // B519: online, the relay's notice band over the top bar pushes the columns down
         let [l, t, r, b] = self.grid.view;
         let band = online::band_h(self, r - l - 2.0 * roster::MARGIN * roster::PX);
+        // B854: a doubles cup's team names over the cards
+        let band = band + roster::teams::team_line_h(self);
         // M121: online, the lobby's strip and bottom row under them; local, the strip too, also while the match
         // starts (the confirm screen stays up under the switch's zoom-out as `Playing`)
         let b = match self.online() || matches!(self.screen, Screen::Chars | Screen::Confirm | Screen::Playing) {

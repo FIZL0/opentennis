@@ -12,6 +12,7 @@ mod roster_mods;
 mod hands_pads;
 mod osk_done;
 mod tour_setup;
+mod tour_teams;
 mod carry_select;
 mod card_remove;
 mod com_join;

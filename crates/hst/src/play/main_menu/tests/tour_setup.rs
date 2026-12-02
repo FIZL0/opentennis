@@ -112,7 +112,12 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     assert_eq!((m.screen, m.doubles, m.tour.pick), (Screen::Chars, true, Some(at)));
     let (sl, sp, jl, jp) = (2 * smiths, 2 * smiths + 1, 2 * (1 - smiths), 2 * (1 - smiths) + 1);
     assert_eq!((m.seats[sl], m.seats[sp], m.seats[jl], m.seats[jp]), (Some(Dev::Open), None, Some(Dev::Open), None));
-    assert_eq!((m.player_name(sl), m.player_name(jl)), (Some("Smiths".into()), Some("Joneses".into())));
+    // B854: the cards say 1P–4P, each team's name over its pair
+    let mut teams = ["Smiths".to_string(), "Joneses".to_string()];
+    if smiths == 1 {
+        teams.reverse();
+    }
+    assert_eq!((m.player_name(sl), m.player_name(jl), m.tour_team_names()), (None, None, Some(teams)));
     let pad = |k: u32| Dev::Pad(Entity::from_raw_u32(k).unwrap());
     // the Smiths' person, then the Joneses' two (the second onto their partner seat)
     for d in [pad(1), pad(2), pad(3)] {

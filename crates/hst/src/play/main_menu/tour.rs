@@ -736,11 +736,29 @@ impl Menu {
     pub(super) fn tour_card_name(&self, p: usize) -> Option<Option<String>> {
         let at = self.tour.pick.filter(|_| !self.tour.online && matches!(self.screen, Screen::Chars | Screen::Confirm))?;
         let c = self.tour.cup.as_ref()?;
+        // B854: a doubles cup's cards say 1P–4P; each team's name is over its pair instead (`tour_team_names`)
+        if self.doubles {
+            return Some(None);
+        }
         let e = match c.side(at.0, at.1, self.tour_side(p).min(1)) {
             Side::In(e) if p < self.players() => e,
             _ => return Some(None),
         };
         Some(c.entry.entrants[e].human().then(|| c.entry.entrants[e].name.clone()))
+    }
+
+    /// B854: a doubles cup's select's two team names: the first side's (over 1P and 2P), then the other's (3P and 4P).
+    pub(super) fn tour_team_names(&self) -> Option<[String; 2]> {
+        // the select stays up under the match's zoom-out (`Playing`, the match chosen): the names stay with it
+        let at = match self.screen {
+            Screen::Chars | Screen::Confirm => self.tour.pick,
+            Screen::Playing => self.tour.playing,
+            _ => None,
+        };
+        let at = at.filter(|_| self.doubles && !self.tour.online)?;
+        let c = self.tour.cup.as_ref()?;
+        let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { return None };
+        Some([c.name(a), c.name(b)])
     }
 
     /// F10: a press on the cup's select (`true`: taken). Its two seats only: any controller's ✕ takes a person's seat
