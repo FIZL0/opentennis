@@ -44,8 +44,8 @@ Done. The human decided (2026-12-02) that the engine plays under the Sound Effec
 
 - hst-sim `tests/npc.rs` `beach_plane_flies_over`: the flyover's play starts at a non-zero volume (> 64). The
   formula gives about 77 at its start position (z ≈ 344).
-- hst-base `audio.rs` `flyover_engine_is_heard`: court 2's program 7, key 30, started with `play_toward` at volume
-  77, is audible (peak > 0.01). It gets louder when re-levelled to 127, goes silent at 0 while still playing, and is
+- hst-base `audio.rs` `flyover_engine_is_heard`: court 2's program 7, key 30, started with `play_toward_as` under Sound Effects at
+  volume 77 (Ambience slider at 0), is audible (peak > 0.01). It gets louder when re-levelled to 127, goes silent at 0 while still playing, and is
   audible again once turned back up.
 
 `flyover_engine_is_heard` also pins that program 7 is in the Ambience group by default, while the flyover plays it under Sound Effects.
