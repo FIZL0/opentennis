@@ -28,7 +28,7 @@ fn play_rung(m: &mut Menu) -> Vec<String> {
 }
 
 /// On Setup: ↓↓ into the strip on Sets, ✕ to 3 sets; → Games, → your handicap ✕ (1 weight); → the computer's ✕✕
-/// (2 weights); → Offbeat Rules ✕ opens the box: Irregular bounce on, ↓ ×8 First serve to 2P, ○ closes it. A mod
+/// (2 weights); → Offbeat Rules ✕ opens the box: Irregular bounce on, ↓ ×8 First serve from 1P to 2P, ○ closes it. A mod
 /// character picked, the run starts with them all; its match, and the next rung's after a win, gets them; the run
 /// saved and read back (a resumed run) still does, and Play's own rules stay as they were.
 #[test]
@@ -63,7 +63,7 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     for _ in 0..8 {
         m.step(Dev::Keys, press(|p| p.down = true));
     }
-    m.step(Dev::Keys, press(|p| p.ok = true));
+    assert_eq!(m.gauntlet.rules.serve(2), 1, "B826: First serve shows 1P, the default against the computer");
     m.step(Dev::Keys, press(|p| p.ok = true));
     m.step(Dev::Keys, press(|p| p.back = true));
     assert_eq!((m.rules, m.screen), (None, Screen::Gauntlet), "○ closes the box, the page stays");
@@ -125,4 +125,47 @@ fn a_run_saved_before_rules_reads_as_none() {
     assert!(!text.contains("rules"), "{text}");
     let back: Run = serde_json::from_str(&text).unwrap();
     assert_eq!(back.rules, RunRules::kept(), "F29: and meets mod characters, as it did");
+}
+
+/// B826: Setup's First serve shows 1P by default (the run is against the computer) and lists no rule; ✕ steps 1P → 2P
+/// → Random → 1P (the default again). Random picked is a rule, and the rung's match really draws among every player on
+/// court, the computer's too (all four in doubles); the default leaves the original's start, 1P serving.
+#[test]
+fn first_serve_shows_1p_and_random_draws_the_court() {
+    let mut r = RunRules::default();
+    assert_eq!((r.serve(2), r.rules_list(2), r.is_default()), (1, "Off".to_string(), true));
+    r.cycle_serve(2);
+    assert_eq!((r.first_serve, r.serve(2), r.rules_list(2)), (2, 2, "2P serves".to_string()));
+    r.cycle_serve(2);
+    assert_eq!((r.serve(2), r.rules_list(2), r.is_default()), (0, "Random serve".to_string(), false));
+    r.cycle_serve(2);
+    assert_eq!((r.first_serve, r.serve(2)), (0, 1), "Random → 1P: the default again");
+    // doubles: 1P → 2P → 3P → 4P → Random; 3P picked, then singles: the default
+    for want in [2, 3, 4, 0, 1] {
+        r.cycle_serve(4);
+        assert_eq!(r.serve(4), want);
+    }
+    r.first_serve = 3;
+    assert_eq!((r.serve(2), r.rules_list(2)), (1, "Off".to_string()), "3P isn't on court in singles");
+
+    let mut m = Menu { seats: [Some(Dev::Keys), None, None, None], ..default() };
+    m.first_serve = 0;
+    m.gauntlet.run = Some(Run::new(&ladder(&super::tests::ranks()), 0, Some(Char::Disc(1)), 4, 3));
+    m.gauntlet_rules_apply();
+    assert_eq!((m.first_serve_shown(), m.first_server()), (1, (0, false)), "the default: 1P, the original's start");
+    m.gauntlet_rules_restore();
+    if let Some(run) = m.gauntlet.run.as_mut() {
+        run.rules.cycle_serve(2);
+        run.rules.cycle_serve(2);
+    }
+    m.gauntlet_rules_apply();
+    assert_eq!((m.first_serve_shown(), m.first_serve_set()), (0, true), "Random picked reaches the match");
+    let drawn: std::collections::BTreeSet<_> = (0..32u64).map(|d| { m.serve_dice = d << 24; m.first_server().0 }).collect();
+    assert_eq!(drawn, [0, 1].into(), "the computer player can be drawn");
+    m.gauntlet_rules_restore();
+    assert_eq!(m.first_serve, 0, "Play's First serve put back");
+    m.doubles = true;
+    m.gauntlet_rules_apply();
+    let drawn: std::collections::BTreeSet<_> = (0..32u64).map(|d| { m.serve_dice = d << 24; m.first_server().0 }).collect();
+    assert_eq!(drawn, [0, 1, 2, 3].into(), "doubles: all four");
 }
