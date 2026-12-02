@@ -53,7 +53,7 @@ impl Menu {
     pub(super) fn ask_kick(&mut self, i: usize, out: &mut Vec<Effect>) {
         self.net.kick = Some((i, self.sel));
         self.net.grab = None;
-        self.sel = 1;
+        self.net.ask_row = 1;
         out.push(Effect::Sound(2));
     }
 
@@ -75,14 +75,14 @@ impl Menu {
     pub(super) fn kick_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         let Some((i, back)) = self.net.kick else { return };
         if k.up || k.down {
-            self.sel = 1 - self.sel.min(1);
+            self.net.ask_row = 1 - self.net.ask_row.min(1);
             return out.push(Effect::Sound(0));
         }
         if !k.ok && !k.back {
             return;
         }
         let peer = self.net.room.as_ref().and_then(|r| r.seats.get(i)?.as_ref()).filter(|s| s.human() && s.peer != "host").map(|s| s.peer.clone());
-        let kick = k.ok && self.sel == 0;
+        let kick = k.ok && self.net.ask_row == 0;
         (self.net.kick, self.sel) = (None, back);
         match peer.filter(|_| kick) {
             Some(peer) => {
@@ -105,7 +105,11 @@ impl Menu {
         if !self.others_here() {
             return false;
         }
-        (self.net.leave, self.sel) = (Some(if self.screen == Screen::Lobby { self.sel } else { 0 }), 1);
+        // B831: the prompt's own cursor on Cancel; the lobby's stays put under it (from the select: its first item)
+        if self.screen != Screen::Lobby {
+            self.sel = 0;
+        }
+        (self.net.leave, self.net.ask_row) = (Some(self.sel), 1);
         self.screen = Screen::Lobby;
         out.push(Effect::Sound(2));
         true
@@ -115,13 +119,13 @@ impl Menu {
     pub(super) fn leave_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         let Some(back) = self.net.leave else { return };
         if k.up || k.down {
-            self.sel = 1 - self.sel.min(1);
+            self.net.ask_row = 1 - self.net.ask_row.min(1);
             return out.push(Effect::Sound(0));
         }
         if !k.ok && !k.back {
             return;
         }
-        let leave = k.ok && self.sel == 0;
+        let leave = k.ok && self.net.ask_row == 0;
         (self.net.leave, self.sel) = (None, back);
         if leave {
             self.chars_back(out);

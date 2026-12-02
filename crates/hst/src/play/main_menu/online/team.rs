@@ -148,7 +148,11 @@ impl Menu {
     /// The host's mode pill on a team-up lobby: the Team up menu over the lobby.
     pub(super) fn team_ask(&mut self, out: &mut Vec<Effect>) {
         self.net.team.from = (self.screen != Screen::Lobby).then_some((self.screen, self.sel));
-        (self.net.team.ask, self.sel, self.screen) = (true, 0, Screen::Lobby);
+        // B831: the menu's own cursor; the lobby's stays put under it (from another screen: its first item)
+        if self.screen != Screen::Lobby {
+            self.sel = 0;
+        }
+        (self.net.team.ask, self.net.ask_row, self.screen) = (true, 0, Screen::Lobby);
         out.push(Effect::Sound(2));
     }
 
@@ -161,7 +165,7 @@ impl Menu {
             let tour = r.tour;
             self.team_ask(out);
             if tour {
-                self.sel = SINGLES_ROW;
+                self.net.ask_row = SINGLES_ROW;
             }
             return;
         }
@@ -176,22 +180,24 @@ impl Menu {
             return;
         }
         let rows = LOBBY_ROWS.len();
-        step_rows(k, rows, &mut self.sel, out);
+        step_rows(k, rows, &mut self.net.ask_row, out);
         if !k.ok && !k.back {
             return;
         }
         self.net.team.ask = false;
         // back where it was opened: the lobby, or (F42) the online character select
-        let back = |m: &mut Self| match m.net.team.from.take() {
-            Some((screen, sel)) => (m.screen, m.sel) = (screen, sel),
-            None => m.sel = 0,
+        let back = |m: &mut Self| {
+            if let Some((screen, sel)) = m.net.team.from.take() {
+                (m.screen, m.sel) = (screen, sel);
+            }
         };
-        if k.back || self.sel + 1 == rows {
+        let row = self.net.ask_row.min(rows - 1);
+        if k.back || row + 1 == rows {
             back(self);
             return out.push(Effect::Sound(1));
         }
         let tour = self.net.room.as_ref().is_some_and(|r| r.tour);
-        let cmd = match self.sel {
+        let cmd = match row {
             0 => Cmd::TeamUp(TEAM_GAUNTLET),
             1 => Cmd::TeamUp(TEAM_CHALLENGE),
             2 => Cmd::TeamUp(TEAM_DAILY),
@@ -223,7 +229,7 @@ impl Menu {
         if !m.net.team.ask {
             return false;
         }
-        super::rows_popup(d, "Team up", &LOBBY_ROWS, "Everyone stays in the lobby.", m.sel, Some(Act::Press(Press { back: true, ..Default::default() })));
+        super::rows_popup(d, "Team up", &LOBBY_ROWS, "Everyone stays in the lobby.", m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
         true
     }
 
@@ -699,7 +705,7 @@ mod tests {
         m.net.room.as_mut().unwrap().tour = true;
         out.clear();
         m.mode_next(2, &mut out);
-        assert_eq!((m.net.team.ask, m.sel, net(&out).len()), (true, SINGLES_ROW, 0), "Tournament: the Team up menu, on Singles");
+        assert_eq!((m.net.team.ask, m.net.ask_row, net(&out).len()), (true, SINGLES_ROW, 0), "Tournament: the Team up menu, on Singles");
         m.team_ask_step(Press { ok: true, ..Default::default() }, &mut out);
         assert_eq!((m.net.team.ask, net(&out)), (false, vec![Cmd::Tour(false)]), "✕: back to Singles as before");
         m.net.room.as_mut().unwrap().tour = false;
@@ -776,7 +782,8 @@ mod tests {
         m.screen = Screen::Lobby;
         m.mode_next(0, &mut out);
         m.team_ask_step(back, &mut out);
-        assert_eq!((m.screen, m.sel, m.net.team.from), (Screen::Lobby, 0, None));
+        // B831: from the lobby, its focus where it was
+        assert_eq!((m.screen, m.sel, m.net.team.from), (Screen::Lobby, 5, None));
     }
 
     /// F42: a machine's second local player joins the team in a seat no other machine's player takes: the host's two
