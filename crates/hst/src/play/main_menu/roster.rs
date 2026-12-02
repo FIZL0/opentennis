@@ -495,7 +495,11 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         let f = super::online::Facts { owner, ping: None, path: None, state: "Ready", rank, device, fetching: None };
         return compact_card(d, m, text, &s, at.card, p, f, mine);
     }
-    let active = is_active(m, n, p);
+    // B828a: an open slot on the local select: "✕ Add CPU"; a computer player 1P added is up from the start
+    if m.add_com_slot(p) {
+        return add_com_card(d, m, &s, at.card, p);
+    }
+    let active = is_active(m, n, p) || m.com_added(p);
     let human = matches!(m.seats[p], Some(Dev::Keys | Dev::Pad(_))) || m.remote(p).is_some_and(|s| s.human());
     // an unjoined seat: an empty card, dashed and dim, its number and the join prompt in the middle; B434: a seat held
     // open for a device and an online seat waiting for a player too: no figure in either, it reads as an open seat

@@ -14,19 +14,22 @@ fn an_open_seat_is_a_com_card() {
     assert_eq!(m.driven(Dev::Keys), Some(0));
     m.step(Dev::Keys, press(|p| &mut p.right)); // from Random onto Ashley
     m.step(Dev::Keys, ok);
+    // B828a: 1P stays on its own card until it adds 2P's computer player
+    assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(0)));
+    add_next_com(&mut m, Dev::Keys);
     assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(1)));
     assert!(!m.players[1].ready);
     assert_eq!((m.players[1].char(), m.players[1].costume), (0, 1));
-    // 1P moves the COM's cursor (B799: its card stays), then backs out: 1P's own pick is undone, the COM's stays
-    // open (B355)
+    // 1P moves the COM's cursor (B799: its card stays), then backs out: B828a: the computer player is off again,
+    // 1P's own pick stays in
     m.step(Dev::Keys, press(|p| &mut p.right));
     assert_eq!((m.players[1].char(), m.players[1].costume), (0, 1));
     assert_ne!(m.grid_cell(1), m.cell(1));
     m.step(Dev::Keys, back);
     assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(0)));
-    assert!(!m.players[0].ready && !m.players[1].ready && m.open(1));
-    // 1P readies again; this time 1P picks the COM's character: ✕ on the face sets it (B799)
-    m.step(Dev::Keys, ok);
+    assert!(m.players[0].ready && !m.players[1].ready && m.open(1));
+    // 1P adds it again; this time 1P picks the COM's character: ✕ on the face sets it (B799)
+    add_next_com(&mut m, Dev::Keys);
     m.step(Dev::Keys, press(|p| &mut p.right));
     let c = m.grid_cell(1);
     m.step(Dev::Keys, ok);
@@ -36,15 +39,14 @@ fn an_open_seat_is_a_com_card() {
     let pad = Dev::Pad(Entity::from_raw_u32(9).unwrap());
     let mut m = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), Some(pad), None, None], ..default() };
     m.step(Dev::Keys, ok);
+    add_next_com(&mut m, Dev::Keys);
     assert_eq!((m.driven(Dev::Keys), m.driven(pad)), (Some(2), Some(1)), "B572: 1P on 3P's computer while 2P picks");
+    // B828a: 2P, ready, stays on its own card; the computer 1P added is 1P's to pick
     m.step(pad, ok);
-    assert_eq!((m.driven(Dev::Keys), m.driven(pad)), (Some(2), Some(2)));
-    m.step(pad, ok);
-    assert_eq!(m.driven(Dev::Keys), Some(3));
-    // ○ on 4P's card: back to 3P's, not a pick for the computer (B355)
-    m.step(Dev::Keys, back);
-    assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(2)));
-    assert!(!m.players[2].ready && !m.players[3].ready);
+    assert_eq!((m.driven(Dev::Keys), m.driven(pad)), (Some(2), Some(1)));
+    m.step(Dev::Keys, ok);
+    assert_eq!(m.driven(Dev::Keys), Some(0));
+    assert!(m.players[2].ready && m.add_com_slot(3));
 }
 
 /// B355: on a phone (touch only, the keyboard's device) the title tab's Back after 1P's pick undoes it, never
@@ -56,7 +58,7 @@ fn touch_back_after_1p_picks_undoes_it() {
     m.step(Dev::Keys, press(|p| &mut p.ok)); // F8: Singles on Local's mode list
     m.step(Dev::Keys, press(|p| &mut p.right));
     m.step(Dev::Keys, press(|p| &mut p.ok));
-    assert!(m.players[0].ready && m.driven(Dev::Keys) == Some(1));
+    assert!(m.players[0].ready && m.driven(Dev::Keys) == Some(0));
     let tab = pointer::press(|k| k.back = true);
     assert!(pointer::tests::hits(&m).0.iter().any(|h| h.act == tab), "the title tab is drawn");
     m.point(Dev::Keys, tab, true);
@@ -78,7 +80,7 @@ fn pad_back_after_1p_picks_undoes_it() {
     assert_eq!((m.screen, m.seats), (Screen::Chars, [Some(pad), None, None, None]));
     m.step(pad, press(|p| &mut p.right));
     m.step(pad, press(|p| &mut p.ok));
-    assert!(m.players[0].ready && m.driven(pad) == Some(1));
+    assert!(m.players[0].ready && m.driven(pad) == Some(0));
     m.step(pad, press(|p| &mut p.back));
     assert_eq!((m.screen, m.driven(pad)), (Screen::Chars, Some(0)));
     assert!(!m.players[0].ready && !m.players[1].ready);
@@ -160,7 +162,9 @@ fn locked_costumes_and_match_order() {
     m.players[2].cursor = GRID.iter().position(|g| g.0 == 2).unwrap();
     m.step(Dev::Keys, press(|p| &mut p.left));
     m.step(Dev::Keys, ok);
-    // B258: then the open 4P's COM card
+    // B828a: then 1P adds the open 4P's computer player
+    assert_eq!(m.driven(Dev::Keys), Some(0));
+    add_next_com(&mut m, Dev::Keys);
     assert_eq!(m.driven(Dev::Keys), Some(3));
     m.step(Dev::Keys, ok);
     assert_eq!(m.screen, Screen::Confirm);
@@ -290,7 +294,8 @@ fn the_next_com_starts_on_the_last_pick() {
 /// pick (doubles' partner → singles' opponent, and back).
 #[test]
 fn swap_keeps_the_computer_pick_being_made() {
-    let mut m = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), None, None, None], ..default() };
+    // B828a: 2P a computer player added (not an open slot)
+    let mut m = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, false, false], ..default() };
     m.players[0].ready = true;
     m.players[1] = Player { cursor: 4, costume: 1, ..Player::fresh() };
     m.players[1].random = false;
@@ -321,22 +326,16 @@ fn bots_pick_while_another_human_chooses() {
     assert!(!m.players[0].ready && !m.players[1].ready);
     m.step(Dev::Keys, ok);
     m.step(Dev::Keys, press(|p| &mut p.right));
-    let cursor = m.players[2].cursor;
     m.step(Dev::Keys, ok);
     assert!(m.players[2].ready, "3P's computer ready before 2P picked");
     assert_eq!(m.driven(Dev::Keys), Some(3));
     m.step(Dev::Keys, press(|p| &mut p.right));
     let four = m.players[3];
-    // 2P readies: 4P's card (1P's, mid-pick) stays as it is, 2P picks for it too
+    // 2P readies: 4P's card (1P's, mid-pick) stays as it is; B828a: 2P stays on its own card
     m.step(pad, ok);
     assert_eq!(m.screen, Screen::Chars);
     assert_eq!((m.players[3].cursor, m.players[3].random, m.players[3].costume), (four.cursor, four.random, four.costume));
-    assert_eq!(m.driven(pad), Some(3));
-    // ○ from 2P: the computer's pick (3P), not 1P's or 2P's
-    m.step(pad, back);
-    assert!(m.players[0].ready && m.players[1].ready && !m.players[2].ready);
-    assert_eq!(m.players[2].cursor, cursor);
-    m.step(pad, ok);
+    assert_eq!(m.driven(pad), Some(1));
     m.step(Dev::Keys, ok);
     assert_eq!(m.screen, Screen::Confirm);
 }
@@ -358,7 +357,10 @@ fn select_opens_on_random_and_coms_keep_the_character() {
     let ch = m.players[0].char();
     m.step(Dev::Keys, ok);
     for q in 1..4 {
-        assert!(m.open(q) && m.driven(Dev::Keys) == Some(q));
+        // B828a: 1P adds each one on its open card
+        assert!(m.open(q) && m.driven(Dev::Keys) == Some(0));
+        add_next_com(&mut m, Dev::Keys);
+        assert_eq!(m.driven(Dev::Keys), Some(q));
         assert_eq!((m.players[q].char(), m.players[q].random, m.players[q].costume), (ch, false, q), "COM {q}");
         m.step(Dev::Keys, ok);
     }
@@ -444,16 +446,20 @@ fn a_join_carries_the_pick_to_the_next_computer() {
     m.players[0].random = true;
     let ok = press(|p| &mut p.ok);
     m.step(Dev::Keys, ok);
+    add_next_com(&mut m, Dev::Keys);
     assert!(m.driven(Dev::Keys) == Some(1) && m.players[1].random);
     m.step(pad, ok);
     assert_eq!(m.seats[1], Some(pad));
     assert!(m.players[1].random, "the pad keeps the computer's Random");
+    // B828a: 1P back on its own card; the next computer it adds starts on Random too
+    assert_eq!((m.driven(Dev::Keys), m.bots[1]), (Some(0), false));
+    add_next_com(&mut m, Dev::Keys);
     assert_eq!(m.driven(Dev::Keys), Some(2));
     assert!(m.players[2].random, "1P's next computer is on Random");
 }
 
 /// 1P and a pad that joined both ready, then 1P readies the first computer player on Random: the next one starts
-/// on Random too, though the pad moved on to it at the same press (it was not picking for it before).
+/// on Random too (B828a: each added on its open card by 1P).
 #[test]
 fn both_ready_the_next_computer_keeps_the_last_pick() {
     let pad = Dev::Pad(Entity::from_raw_u32(9).unwrap());
@@ -461,11 +467,16 @@ fn both_ready_the_next_computer_keeps_the_last_pick() {
     let ok = press(|p| &mut p.ok);
     m.step(pad, ok);
     m.players[0].random = true;
-    m.step(Dev::Keys, ok);
+    // B828a: the pad readies first, 1P's Random is the last pick readied
     m.step(pad, ok);
+    m.step(Dev::Keys, ok);
+    // B828a: both stay on their own cards until 1P adds a computer player
+    assert_eq!((m.driven(Dev::Keys), m.driven(pad)), (Some(0), Some(1)));
+    add_next_com(&mut m, Dev::Keys);
     let q = m.driven(Dev::Keys).unwrap();
     assert!(m.seats[q].is_none() && m.players[q].random, "1P's computer starts on its Random");
     m.step(Dev::Keys, ok);
+    add_next_com(&mut m, Dev::Keys);
     let r = m.driven(Dev::Keys).unwrap();
     assert!(r != q && m.seats[r].is_none());
     assert!(m.players[r].random, "the next computer is on Random, not its automatic pick");
@@ -506,6 +517,7 @@ fn moving_over_faces_leaves_the_com_card() {
     m.step(Dev::Keys, ok); // Singles on Local's mode list
     m.step(Dev::Keys, right);
     m.step(Dev::Keys, ok);
+    add_next_com(&mut m, Dev::Keys);
     assert!(m.players[0].ready && m.driven(Dev::Keys) == Some(1));
     let card = m.players[1];
     for k in [right, right, down, right] {
@@ -528,6 +540,7 @@ fn moving_over_faces_leaves_the_com_card() {
     m.step(Dev::Keys, ok);
     m.step(Dev::Keys, right);
     m.step(Dev::Keys, ok);
+    add_next_com(&mut m, Dev::Keys);
     let card = m.players[1];
     let secs = m.sections();
     let picks: Vec<usize> = (0..secs.iter().map(|s| s.cells.len()).sum()).filter(|&k| {
@@ -549,6 +562,7 @@ fn moving_over_faces_leaves_the_com_card() {
     m.step(Dev::Keys, ok);
     m.step(Dev::Keys, right);
     m.step(Dev::Keys, ok);
+    add_next_com(&mut m, Dev::Keys);
     let card = m.players[1];
     assert!(!card.random);
     let secs = m.sections();

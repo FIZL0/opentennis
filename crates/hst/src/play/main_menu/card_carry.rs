@@ -49,7 +49,8 @@ impl Menu {
     /// where ↑ did nothing), and some card there could move.
     pub(super) fn up_to_cards(&self, dev: Dev) -> bool {
         let Some(p) = self.driven(dev).filter(|_| self.select_cards(dev) && self.card_hover.is_none()) else { return false };
-        if !(0..self.players()).any(|q| self.card_carriable(q)) {
+        // B828a: or an open card takes a computer player
+        if !(0..self.players()).any(|q| self.card_carriable(q) || self.add_com_slot(q)) {
             return false;
         }
         let secs = self.sections();

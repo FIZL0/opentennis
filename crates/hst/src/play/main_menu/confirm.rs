@@ -130,8 +130,10 @@ pub(super) fn local_foot(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings) {
     if confirm {
         d.hit(g.cells[5], pointer::Act::Row(m.rules_row(), pointer::OK));
     }
-    let all = ready == n;
-    let note = if all { "Everyone ready".to_string() } else { format!("{ready} of {n} ready") };
+    // B828a: every person in, the open computer slots fill at Start
+    let fills = ready < n && m.coms_fill_at_start();
+    let all = ready == n || fills;
+    let note = if ready == n { "Everyone ready".to_string() } else if fills { "CPU fills the rest".to_string() } else { format!("{ready} of {n} ready") };
     if m.screen == super::Screen::Playing {
         // the launch waits on the picks' faces: Back (or a tap here) calls it off
         frame::start(d, &g, "Starting…", "Back to cancel", false, true);

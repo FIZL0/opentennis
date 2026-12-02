@@ -57,8 +57,8 @@ fn p1_moves_4p_onto_2p_on_the_select() {
     assert_eq!(m.seats, [Some(pa), Some(pc), None, Some(pb)]);
     assert_eq!([m.players[1], m.players[3]], [picks[3], picks[1]]);
     assert!(m.players[1].ready && !m.players[3].ready);
-    // 2P picks on in 4P's slot; 4P, ready, picks for the computer player as before (B572)
-    assert_eq!((m.driven(pc), m.driven(pb)), (Some(2), Some(3)));
+    // 2P picks on in 4P's slot; 4P, ready, stays on its own card (B828a: no computer pick it didn't ask for)
+    assert_eq!((m.driven(pc), m.driven(pb)), (Some(1), Some(3)));
     assert_eq!((m.players[0], m.players[2]), (picks[0], picks[2]));
     // ○ puts a carried card back where it was
     m.step(pa, key(|p| &mut p.ok));

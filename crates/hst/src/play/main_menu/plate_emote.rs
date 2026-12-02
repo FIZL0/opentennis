@@ -339,7 +339,8 @@ mod tests {
     fn a_driven_computers_card_emotes() {
         let mut app = App::new();
         app.init_resource::<Plates>().init_resource::<ButtonInput<KeyCode>>().init_resource::<Bindings>().init_resource::<Time>();
-        let mut m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], ..default() };
+        // B828a: a computer player added (it isn't an open slot's)
+        let mut m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, false, false], ..default() };
         m.players[0].ready = true;
         app.insert_resource(m);
         app.add_systems(Update, input);

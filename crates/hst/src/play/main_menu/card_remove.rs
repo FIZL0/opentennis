@@ -52,8 +52,10 @@ impl Menu {
             }
         } else {
             self.unready(p);
+            // B828a: the slot open again ("Add CPU"), filled at Start
+            self.bots[p] = false;
         }
-        if self.screen == Screen::Confirm && !(0..self.players()).all(|q| self.players[q].ready) {
+        if self.screen == Screen::Confirm && !(0..self.players()).all(|q| self.players[q].ready) && !self.coms_fill_at_start() {
             self.sel = 0;
             self.screen = Screen::Chars;
         }

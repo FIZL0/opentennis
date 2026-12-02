@@ -76,6 +76,10 @@ impl Menu {
         if self.remove_step(dev, k, out) {
             return;
         }
+        // B828a: 1P's ✕ on an open slot's plate adds a computer player there
+        if self.confirm_add_com(dev, k, out) {
+            return;
+        }
         // F31: 1P picks up a player card and carries it to another slot
         if self.card_carry_step(dev, k, out) {
             return;
@@ -83,7 +87,8 @@ impl Menu {
         // B449: the arrows go about the screen as its parts lie; ✕ on Start starts once every card is ready
         let k = Press { ok: k.ok && !k.name, ..k };
         let all = (0..self.players()).all(|q| self.players[q].ready);
-        let start = k.ok && self.sel == 0 && (all || self.online());
+        // B828a: the computer slots not picked yet fill at Start
+        let start = k.ok && self.sel == 0 && (all || self.online() || self.coms_fill_at_start());
         if k.ok && self.sel == 0 && !start {
             out.push(Sound(1));
             return;
@@ -111,6 +116,7 @@ impl Menu {
         if start && self.online() {
             self.online_host(out);
         } else if start {
+            self.fill_coms();
             out.extend([Sound(2), Launch]);
             self.screen = Screen::Playing;
             self.rematch = true;

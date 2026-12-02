@@ -269,6 +269,13 @@ impl Menu {
             if self.online() {
                 return self.online_driven(dev, p);
             }
+            // B828a: the computer player it added and picks for; else its own card, ready or not
+            if let Some(q) = self.com_picked_by(dev) {
+                return Some(q);
+            }
+            if self.adds_coms() {
+                return Some(p);
+            }
             // B258: any human (not only 1P); B572: as soon as it is ready, while others still pick
             if !self.players[p].ready {
                 return Some(p);
@@ -351,7 +358,10 @@ impl Menu {
         if self.contest_done(out) {
             return;
         }
-        self.preset_coms();
+        // B828a: on a free local select the open slots stay open (they fill at Start)
+        if !self.adds_coms() {
+            self.preset_coms();
+        }
         // concept: the strip under the cards takes 1P's presses, the screen stays (no slide)
         if (0..self.players()).all(|q| self.players[q].ready) && self.screen != Screen::Confirm {
             (self.screen, self.sel) = (Screen::Confirm, 0);

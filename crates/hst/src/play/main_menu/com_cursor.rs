@@ -12,6 +12,8 @@ pub(super) struct ComCursor {
     at: [Option<Player>; 4],
     /// The seat whose cursor sits in `Menu::players` for a press now.
     live: Option<usize>,
+    /// B828a: the device that added seat `q`'s computer player and picks for it (`com_join.rs`).
+    pub(super) by: [Option<Dev>; 4],
 }
 
 impl Menu {
@@ -59,6 +61,7 @@ impl Menu {
     /// F31b: seats `p` and `q` trade players on the select: the cursors picking for them go with them.
     pub(super) fn swap_com_cursors(&mut self, p: usize, q: usize) {
         self.com_cursor.at.swap(p, q);
+        self.com_cursor.by.swap(p, q);
     }
 
     /// The cursors of computer players nobody picks for any more (or readied, or taken by a device) go.

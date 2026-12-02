@@ -35,6 +35,7 @@ impl Menu {
         // B238: a device not seated takes the first seat held open for one
         if k.ok && !self.seats.contains(&Some(dev)) && let Some(p) = self.join_seat() {
             self.seats[p] = Some(dev);
+            self.com_seat_taken(p);
             if p == 0 && self.local_roster() {
                 // concept: whoever takes 1P's open seat drives the menus from here
                 self.p1 = Some(dev);
@@ -155,6 +156,9 @@ impl Menu {
                 // B216: the host leaves its computer player as it was in the lobby
                 self.bot_to_lobby(p, out);
                 out.push(Sound(1));
+            } else if self.adds_for(p, dev) {
+                // B828a: ○ while picking for the computer player it added takes that computer off again
+                self.drop_added_com(p, out);
             } else if self.seats[p].is_none() {
                 // player 1 driving a computer player (one added or an open seat's COM card): back to the last
                 // one readied, never a pick for the computer (B355); B572: a computer's, else the driver's
@@ -212,6 +216,8 @@ impl Menu {
         };
         let to = super::online::pill_step(&self.card_rects(), at, k);
         match self.carry {
+            // B828a: ✕ on an open card adds a computer player there and opens its pick
+            None if ok && self.add_com_slot(at) => self.add_com_at(at, dev, out),
             None if ok && self.card_carriable(at) => {
                 self.carry = Some(at);
                 out.push(Sound(2));
