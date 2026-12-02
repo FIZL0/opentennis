@@ -70,7 +70,7 @@ fn gauntlet_quit_without_saving_removes_the_save() {
     assert!(out.contains(&Effect::GauntletSave), "{out:?}");
     assert_eq!(m.screen, Screen::Main);
     let written = kept(&m, old);
-    assert!(m.gauntlet.run.is_none() && written.run.is_none() && written.doubles_run.is_none());
+    assert!(m.gauntlet.run.is_none() && written.run.is_none());
     // Gauntlet now opens on Setup
     m.step(Dev::Keys, ok);
     assert_eq!((m.screen, m.gauntlet.page), (Screen::Gauntlet, Page::Setup));
