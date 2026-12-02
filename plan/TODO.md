@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B851** Match intro: the 'Start the Match!' banner shows a texture pack's picture (the HD pack's disc art) instead of our sharp banner (B835's dress_start lets a pack win). Make ours win unless --original, as B845 did for the Game, Set, Match! zoom-in. Check: match_stats/intro tests pass. | files: crates/hst-play/src/play/match_stats/banner_art.rs, crates/hst-play/src/play/intro.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
