@@ -57,6 +57,7 @@ pub(super) fn build(
     colours: Option<Res<Colours>>,
     board_art: Option<Res<popups::Art>>,
     words: Res<super::plate::Words>,
+    (balloons, sweet_ours): (Option<Res<super::super::BalloonArt>>, Option<Res<super::SweetOurs>>),
 ) {
     board.quads.clear();
     if !board.open {
@@ -100,6 +101,10 @@ pub(super) fn build(
             },
             Tex::Chara(p) => match &words.chara[p] {
                 Some(w) => w.0.clone(),
+                None => continue,
+            },
+            Tex::Sweet => match super::sweet_image(balloons.as_deref(), sweet_ours.as_deref()) {
+                Some(h) => h,
                 None => continue,
             },
             Tex::Hand => continue,
