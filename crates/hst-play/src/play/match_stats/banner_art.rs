@@ -576,32 +576,27 @@ pub(super) fn dress(model: Option<ResMut<Model>>, crisp: Option<Res<Crisp>>, mut
 }
 
 /// B835: the intro banner's model (`i_gamestart_00`, [`crate::play::intro`]): the materials drawing its words with
-/// the disc's picture they had (its only one: no glow layer), our crisp words, the disc picture's texture-pack key,
+/// the disc's picture they had (its only one: no glow layer, the picture a texture pack may replace), our crisp words,
 /// and what it was last dressed as (ours or not, at what scale).
 #[derive(Resource)]
 pub(in crate::play) struct StartWords {
     layers: Vec<(Handle<StandardMaterial>, Option<Handle<Image>>)>,
     image: Handle<Image>,
-    key: Option<(String, Vec<String>)>,
     dressed: Option<(bool, f32)>,
     /// The scale our words were last drawn at (0: not yet).
     drawn: f32,
 }
 
 impl StartWords {
-    /// The model's materials `layers` that draw its words, whose disc picture is `t`.
-    pub(in crate::play) fn new(images: &mut Assets<Image>, layers: Vec<(Handle<StandardMaterial>, Option<Handle<Image>>)>, t: &mtl::Texture) -> Self {
-        let key = (!t.levels.is_empty()).then(|| {
-            let g = t.gs();
-            (g.key(), g.pcsx2_names(t.width, texhash::TEXA))
-        });
-        StartWords { layers, image: images.add(image(Pixmap::new(1, 1).expect("pixmap"))), key, dressed: None, drawn: 0.0 }
+    /// The model's materials `layers` that draw its words.
+    pub(in crate::play) fn new(images: &mut Assets<Image>, layers: Vec<(Handle<StandardMaterial>, Option<Handle<Image>>)>) -> Self {
+        StartWords { layers, image: images.add(image(Pixmap::new(1, 1).expect("pixmap"))), dressed: None, drawn: 0.0 }
     }
 }
 
 /// B835: the intro banner wears our "Start the Match!", drawn again whenever the window's scale changes, unless
-/// `--original` or a texture pack has its own picture of the disc's (then the disc's or the pack's); the model's
-/// alpha animation stays its own.
+/// `--original` (then the disc's picture, or a texture pack's); B851: ours wins over a texture pack, as the end
+/// banner's 3D model does (B845). The model's alpha animation stays its own.
 pub(in crate::play) fn dress_start(
     words: Option<ResMut<StartWords>>,
     window: Query<&Window, With<PrimaryWindow>>,
@@ -611,8 +606,7 @@ pub(in crate::play) fn dress_start(
     let (Some(mut words), Ok(w)) = (words, window.single()) else {
         return;
     };
-    let packed = crate::textures::replacing() && words.key.as_ref().is_some_and(|(k, n)| crate::textures::has(k, n));
-    let want = (on() && !packed, scale_for(w));
+    let want = (on(), scale_for(w));
     if words.dressed == Some(want) {
         return;
     }

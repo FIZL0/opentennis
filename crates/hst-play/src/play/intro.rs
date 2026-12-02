@@ -224,10 +224,10 @@ fn start(
     // its materials in the MTL's order
     let get = |n: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(n)).and_then(|e| arc.read(e).ok());
     if let Some(mtl) = get("i_gamestart_00.mtl").and_then(|m| hst_data::mtl::parse(&m, get("i_gamestart_00.mti").as_deref()).ok())
-        && let Some(t) = mtl.textures.first()
+        && !mtl.textures.is_empty()
     {
         let layers = shown.materials.iter().zip(&mtl.materials).filter(|(_, m)| m.texture == Some(0)).map(|(h, _)| (h.clone(), materials.get(h).and_then(|x| x.base_color_texture.clone()))).collect();
-        commands.insert_resource(super::match_stats::banner_art::StartWords::new(&mut images, layers, t));
+        commands.insert_resource(super::match_stats::banner_art::StartWords::new(&mut images, layers));
     }
     // the screen point at the model's distance, on the call camera's 4:3 picture
     let half = CALL_DISTANCE * CALL_FOV_DEG.to_radians().tan();
