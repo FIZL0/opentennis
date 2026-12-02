@@ -7,6 +7,9 @@
 //!
 //! F58: each day has two boards, Singles and Doubles, on records of their own: a doubles run's entry (one with a
 //! partner: a local Doubles daily's or a Team up lobby's) goes on the Doubles board.
+//!
+//! F59: an entry names a mod character by its id ([`CharId`]) beside a disc character's number, which stays for games
+//! from before (they read the slot whole, and would otherwise drop it on their next write).
 
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +42,12 @@ pub struct Entry {
     /// only disc characters'); `None`: the numbers' names.
     #[serde(rename = "w", default, skip_serializing_if = "Option::is_none")]
     pub names: Option<String>,
+    /// F59: the player's and the partner's mod character ids, when they played one (`character` / `partner` then hold
+    /// a disc character's number as a stand-in, so a game from before reads the slot whole). Absent in older entries.
+    #[serde(rename = "k", default, skip_serializing_if = "Option::is_none")]
+    pub mod_id: Option<String>,
+    #[serde(rename = "q", default, skip_serializing_if = "Option::is_none")]
+    pub partner_mod: Option<String>,
     /// Tiers cleared.
     #[serde(rename = "t")]
     pub tiers: u8,
@@ -50,7 +59,38 @@ pub struct Entry {
     pub rating: Option<u16>,
 }
 
+/// F59: a character as a board entry names it: a disc character by its number, or a mod character by its id.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum CharId {
+    Disc(u8),
+    Mod(String),
+}
+
 impl Entry {
+    /// F59: the character the player played.
+    pub fn char_id(&self) -> CharId {
+        self.mod_id.clone().map_or(CharId::Disc(self.character), CharId::Mod)
+    }
+
+    /// F59: the partner's character, on a team's entry.
+    pub fn partner_id(&self) -> Option<CharId> {
+        self.partner_mod.clone().map(CharId::Mod).or(self.partner.map(CharId::Disc))
+    }
+
+    /// F59: `who` (and the partner `mate`, on a team's entry) on the entry: a mod character by its id, its number a disc
+    /// character's stand-in (the first).
+    pub fn set_chars(&mut self, who: CharId, mate: Option<CharId>) {
+        let split = |c: CharId| match c {
+            CharId::Disc(n) => (n, None),
+            CharId::Mod(id) => (0, Some(id)),
+        };
+        (self.character, self.mod_id) = split(who);
+        match mate.map(split) {
+            Some((n, id)) => (self.partner, self.partner_mod) = (Some(n), id),
+            None => (self.partner, self.partner_mod) = (None, None),
+        }
+    }
+
     /// Its place's order: furthest first, then the better game difference, more games won, the better rating.
     fn order(&self) -> impl Ord + '_ {
         let diff = self.games[0] as i32 - self.games[1] as i32;
@@ -176,7 +216,7 @@ mod tests {
     use super::*;
 
     fn e(name: &str, tiers: u8, games: [u16; 2]) -> Entry {
-        Entry { name: name.into(), id: format!("id-{name}"), character: 0, partner: None, names: None, tiers, games, rating: None }
+        Entry { name: name.into(), id: format!("id-{name}"), character: 0, partner: None, names: None, mod_id: None, partner_mod: None, tiers, games, rating: None }
     }
 
     /// A finished run posted to today's (test) board shows up there, read back by a second reader as by the poster.
@@ -185,7 +225,7 @@ mod tests {
     #[ignore = "writes the pkarr relays"]
     fn daily_board_live_post_and_read_back() {
         let day = today();
-        let e = Entry { name: "F41 TEST".into(), id: format!("{:016x}", crate::net::unix_micros()), character: 9, partner: None, names: None, tiers: 3, games: [11, 7], rating: Some(77) };
+        let e = Entry { name: "F41 TEST".into(), id: format!("{:016x}", crate::net::unix_micros()), character: 9, partner: None, names: None, mod_id: None, partner_mod: None, tiers: 3, games: [11, 7], rating: Some(77) };
         let posted = crate::runtime().block_on(post(&day, e.clone())).unwrap();
         assert!(posted.contains(&e), "{posted:?}");
         // F43: a team's entry (its teammate's character on it) beside it
@@ -220,7 +260,7 @@ mod tests {
     fn daily_board_slot_fits_a_record() {
         let mut slot = Vec::new();
         for k in 0..40u8 {
-            slot = merged(slot, Entry { name: format!("PLAYER NAME {k:02}"), id: format!("{k:016x}"), character: k % 14, partner: None, names: None, tiers: k % 6, games: [k as u16, 3], rating: Some(80) });
+            slot = merged(slot, Entry { name: format!("PLAYER NAME {k:02}"), id: format!("{k:016x}"), character: k % 14, partner: None, names: None, mod_id: None, partner_mod: None, tiers: k % 6, games: [k as u16, 3], rating: Some(80) });
         }
         assert!(slot_text(&slot).len() <= SLOT_BYTES && slot.len() >= 5, "{} entries", slot.len());
         assert!(slot.iter().all(|e| e.tiers >= 4), "the best kept");
@@ -232,7 +272,7 @@ mod tests {
     /// F43: a team's entry keeps its teammate's character through a record; a player's own carries none.
     #[test]
     fn daily_board_team_entry_round_trip() {
-        let t = Entry { name: "Ana & Bo".into(), id: "abc t".into(), character: 2, partner: Some(7), names: Some("Ana & Zed".into()), tiers: 3, games: [9, 4], rating: None };
+        let t = Entry { name: "Ana & Bo".into(), id: "abc t".into(), character: 2, partner: Some(7), names: Some("Ana & Zed".into()), mod_id: None, partner_mod: None, tiers: 3, games: [9, 4], rating: None };
         let v = merged(vec![e("A", 1, [3, 0])], t.clone());
         let back: Vec<Entry> = serde_json::from_str(&slot_text(&v)).unwrap();
         assert_eq!(back[0], t);
@@ -241,5 +281,30 @@ mod tests {
         assert!(!slot_text(&[e("A", 1, [3, 0])]).contains("\"w\""), "F58: no names unless a mod character played");
         let pair = Entry { id: "abcp".into(), ..t.clone() };
         assert!(on_doubles(&pair) && !on_doubles(&t) && !on_doubles(&e("A", 1, [3, 0])), "F58: a team run stays on the Singles board");
+    }
+
+    /// F59: an entry from before mod character ids still reads (its characters disc ones); one with a mod character
+    /// round-trips by id, and a game from before (no `k`/`q`) still reads the new one whole, its stand-in numbers.
+    #[test]
+    fn daily_board_old_entries_still_read() {
+        let old = r#"[{"n":"Ana","i":"abc","c":3,"t":2,"g":[7,4],"r":81},{"n":"Ana & Bo","i":"abct","c":2,"p":7,"t":3,"g":[9,4]}]"#;
+        let v: Vec<Entry> = serde_json::from_str(old).unwrap();
+        assert_eq!((v[0].char_id(), v[0].partner_id()), (CharId::Disc(3), None));
+        assert_eq!((v[1].char_id(), v[1].partner_id()), (CharId::Disc(2), Some(CharId::Disc(7))));
+        let mut m = e("M", 4, [12, 5]);
+        m.set_chars(CharId::Mod("hsg_ace".into()), Some(CharId::Disc(5)));
+        let text = slot_text(&[m.clone()]);
+        let back: Vec<Entry> = serde_json::from_str(&text).unwrap();
+        assert_eq!((back[0].char_id(), back[0].partner_id()), (CharId::Mod("hsg_ace".into()), Some(CharId::Disc(5))));
+        #[derive(Deserialize)]
+        struct Before {
+            #[serde(rename = "c")]
+            character: u8,
+            #[serde(rename = "p")]
+            partner: Option<u8>,
+        }
+        let before: Vec<Before> = serde_json::from_str(&text).unwrap();
+        assert_eq!((before[0].character, before[0].partner), (0, Some(5)));
+        assert!(!slot_text(&[e("A", 1, [3, 0])]).contains("\"k\""), "no ids for disc characters");
     }
 }

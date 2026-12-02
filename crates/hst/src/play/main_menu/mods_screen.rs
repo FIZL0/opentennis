@@ -30,6 +30,7 @@ use super::{CARD_FILL, Draw, Effect, GOLD, INK, Menu, Press, Screen, Tex, WHITE}
 use crate::modstore::{self, Entry, Event, Kind, Up};
 use crate::mods::Mod;
 
+mod daily_store;
 pub(super) mod grid;
 mod live;
 mod packs;
@@ -37,6 +38,7 @@ mod transfers;
 #[cfg(test)]
 mod osk_done;
 
+pub(super) use daily_store::{store_job, store_job_words, store_list, store_reading, store_reloading};
 pub(super) use transfers::{button as reload_shown, layout as transfers_layout, play_ask, sample as transfers_sample};
 
 /// B471: which of L1 / R1 (the Show tabs) do nothing on `v`: the legend dims their hint.

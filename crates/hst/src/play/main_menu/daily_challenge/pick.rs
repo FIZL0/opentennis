@@ -13,7 +13,11 @@ impl Menu {
     /// players locked.
     pub(in crate::play::main_menu) fn daily_pick(&mut self, out: &mut Vec<Effect>) {
         self.daily_today();
-        let Some(s) = self.net.daily.next_setup() else { return out.push(Effect::Sound(1)) };
+        // F59: the tier's mod characters not here yet: downloaded first (the page says so), the roster opened after
+        if self.daily_fetch_start(out) {
+            return out.push(Effect::Sound(2));
+        }
+        let Some(s) = self.daily_next_setup() else { return out.push(Effect::Sound(1)) };
         let d = &self.net.daily;
         let you = d.you.or_else(|| d.shown().and_then(|r| Some((self.gauntlet_who(&r.you_char())?, r.costume))));
         let mate = d.mate.or_else(|| d.shown().and_then(|r| Some((self.gauntlet_who(&r.partner_char()?)?, 0))));
@@ -33,6 +37,7 @@ impl Menu {
                 self.contest_put(first + q, (c.character as usize, c.costume.map_or(0, usize::from)), true);
             }
         }
+        self.daily_seat_store_foes(first);
         self.contest = Some(super::super::contest::Contest::Daily);
         self.go(Screen::Chars, out);
         out.push(Effect::Sound(2));
@@ -114,7 +119,7 @@ impl Menu {
     /// The picks on the roster's seats: the shown run started (its first tier) or carried on with them, the tier's
     /// match launched with them, each human clear of the computer players' looks and of each other's.
     fn daily_launch(&mut self, out: &mut Vec<Effect>) {
-        let Some(s) = self.net.daily.next_setup() else { return out.push(Effect::Sound(1)) };
+        let Some(s) = self.daily_next_setup() else { return out.push(Effect::Sound(1)) };
         let human = if s.doubles { 2 } else { 1 };
         let picks: Vec<(Who, usize, bool)> = (0..human).map(|p| (self.who(p), self.players[p].costume, self.players[p].swap)).collect();
         let chars: Vec<Option<Char>> = picks.iter().map(|&(w, ..)| self.gauntlet_char(w)).collect();
@@ -150,6 +155,7 @@ impl Menu {
         };
         let (a, b) = (disc_pick(&picks[0]), picks.get(1).map_or(disc_pick(&picks[0]), disc_pick));
         self.challenge_launch(&s, a, b, out);
+        self.daily_seat_store_foes(human);
         for (p, &(w, k, swap)) in picks.iter().enumerate() {
             self.players[p] = Player { ready: true, ..Player::default() };
             self.put(p, Some(w));
@@ -198,7 +204,7 @@ impl Menu {
     /// The conditions strip under the cards: the next tier's.
     pub(in crate::play::main_menu) fn daily_strip_rows(&self, text: &Text) -> Vec<(&'static str, String)> {
         let d = &self.net.daily;
-        let (Some(t), Some(s)) = (d.next_tier(), d.next_setup()) else { return vec![] };
+        let (Some(t), Some(s)) = (d.next_tier(), self.daily_next_setup()) else { return vec![] };
         tier_rows(self, text, t, &s)
     }
 }
