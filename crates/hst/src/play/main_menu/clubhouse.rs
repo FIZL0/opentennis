@@ -28,6 +28,8 @@ mod switch;
 mod tests;
 #[cfg(test)]
 mod tests_settle;
+#[cfg(test)]
+mod tests_back;
 mod tiles;
 
 use self::backdrop::*;
@@ -71,6 +73,10 @@ pub(super) struct Club {
     /// F56: the mode tile the pages up now were opened from (`club_settle`), so its deeper pages (the select, the
     /// confirm, the lobby) wear the who's-playing chip too.
     mode: Option<Row>,
+    /// B815: the tile or pill ✕ last opened a page from (`main_step`), and whether the menu has left home since: back
+    /// home, the cursor lands on it again (`club_return`).
+    opener: Option<Row>,
+    away: bool,
 }
 
 /// F53: the Clubhouse's rows: Continue and Rematch while there's one, the five mode tiles, the update tiles, online's
@@ -344,9 +350,39 @@ impl Menu {
         Some(if self.online() { Party::Online.words() } else { self.club.party.words() })
     }
 
+    /// B815: ✕ on home row `r`: the page it opens comes back to it (`club_return`).
+    pub(super) fn club_chose(&mut self, r: Row) {
+        (self.club.opener, self.club.away) = (Some(r), false);
+    }
+
+    /// B815: after each step and each frame: back home from a page a tile or pill opened (`club_chose`), the cursor on
+    /// that tile, whichever row the page itself chose; the splash forgets it (arriving from it, the first tile). Not
+    /// for Continue and Rematch: back from their match is Match's (B440).
+    pub(super) fn club_return(&mut self) {
+        let Some(r) = self.club.opener.filter(|_| on()) else { return };
+        match self.screen {
+            Screen::Press => self.club.opener = None,
+            Screen::Main if self.saved.open => {}
+            Screen::Main => {
+                let rows = self.main_rows();
+                if self.club.away {
+                    self.club.opener = None;
+                    if let Some(i) = rows.iter().position(|&x| x == r).filter(|_| !matches!(r, Row::Continue | Row::Rematch)) {
+                        self.sel = i;
+                    }
+                } else if rows.get(self.sel) != Some(&r) {
+                    // moved on without leaving (a popup over home, a ✕ that opens nothing)
+                    self.club.opener = None;
+                }
+            }
+            _ => self.club.away = true,
+        }
+    }
+
     /// Each frame (the live menu): a pressed tile's ✕, due once its squash has played.
     pub(super) fn club_due(&mut self, dt: f32) -> Option<(Dev, Press)> {
         self.club.live = true;
+        self.club_return();
         self.club_settle();
         let (dev, row, t) = self.club.press?;
         if self.screen != Screen::Main {
@@ -402,8 +438,6 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     backdrop(d, m, lay.view, t, top, low, wash);
     tiles(d, m, text, &rows, sel, &lay, t);
     switch::draw(d, m, &lay, rows[sel] == Row::Switch, t);
-    // the tab, top left (the original's yellow Main Menu); Back for the pointer, as the other screens' title tabs
-    tab(d, lay.tab);
     pills(d, &rows, sel, &lay);
     header(d, m, pads);
 }

@@ -393,7 +393,8 @@ mod tests {
         assert_eq!(m.p1, Some(b));
         m.screen = Screen::Main;
         let tab = super::super::pointer::press(|k| k.back = true);
-        assert!(super::super::pointer::tests::hits(&m).0.iter().any(|h| h.act == tab), "the title tab is drawn");
+        // B815: no title tab on the main menu; the pointer's Back (the right button) still leads to the title
+        assert!(!super::super::pointer::tests::hits(&m).0.iter().any(|h| h.act == tab), "no title tab");
         m.point(Dev::Keys, tab, true);
         assert_eq!((m.screen, m.p1), (Screen::Press, None));
     }

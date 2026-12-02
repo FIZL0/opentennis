@@ -185,13 +185,14 @@ pub(super) fn tiles(
         let [x, y, w, h] = [x0 - sw / 2.0, y0 - sh / 2.0, w0 + sw, h0 + sh];
         let drawn = d.mark();
         if on {
-            // the rim: the tile's own corner, grown by the rim's width, so it follows the shape all round
-            let pad = 5.0;
+            // the rim: the tile's own corner, grown by the rim's width, so it follows the shape all round. B815: solid
+            // gold inside a white edge, so it shows on every tile (Tournament's gold too) from the first frame
+            let pad = 7.0;
             d.box3(
                 [x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad],
                 R + pad,
-                [None, None, Some(GOLD)],
-                70.0 + 30.0 * (t * 3.0).sin().abs(),
+                [Some(INK), Some(WHITE), Some(GOLD)],
+                128.0,
             );
         }
         d.box3(

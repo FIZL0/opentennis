@@ -193,6 +193,8 @@ pub(super) fn step(
         if k != Press::default() {
             fx.extend(menu.step(dev, k));
         }
+        // B815: back home from a tile's page, on that tile from this frame on
+        menu.club_return();
         for e in fx {
             match e {
                 Effect::Sound(s) => play(s),

@@ -1,8 +1,9 @@
-//! The Clubhouse's layout: where the tab, the pills, the who's-playing switch and the tiles go on a view, and the clip.
+//! The Clubhouse's layout: where the pills, the who's-playing switch and the tiles go on a view, and the clip.
 
 use super::*;
 
-/// The pills' height and the gap between them; the room the back tab takes before the pills (it grows to its words).
+/// The pills' height and the gap between them; the room kept clear before the pills, top left (B815: the back tab that
+/// stood there is gone; the pills keep their place).
 pub(super) const PILL_H: f32 = 26.0;
 const PILL_GAP: f32 = 6.0;
 const TAB_ROOM: f32 = 170.0;
@@ -21,7 +22,6 @@ const FOOT_ROOM: f32 = 30.0;
 pub(super) struct Lay {
     /// The view's edges (left, top, right, foot).
     pub(super) view: [f32; 4],
-    pub(super) tab: [f32; 4],
     /// Each shown tile's box, in `shown` order: row by row, two across where they fit (an odd last one spans both).
     pub(super) tiles: Vec<[f32; 4]>,
     /// Each pill (Mods, Settings, Extras, Quit; online's Find a lobby, Join by code, Name & Relay): its row in
@@ -90,8 +90,7 @@ fn line(pills: &[(usize, f32)], x: f32, right: f32, y: f32, centred: bool) -> Ve
         .collect()
 }
 
-/// The layout for `rows` (`main_rows`) on `view` (`Grid::view`): the back tab top left with Mods, Settings, Extras
-/// and Quit as pills beside it on the right (on a line of their own under it where they don't fit), the switch
+/// The layout for `rows` (`main_rows`) on `view` (`Grid::view`): Mods, Settings, Extras and Quit as pills top right (on a line of their own under it where they don't fit), the switch
 /// centred under them, then the tiles in two columns where they fit across (else one), centred, online's pills under
 /// them, the header along the foot. A short view takes the tiles' taglines first; the words keep their size
 /// throughout.
@@ -99,7 +98,6 @@ pub(super) fn lay(view: [f32; 4], rows: &[Row]) -> Lay {
     let [l0, t0, r0, b0] = view;
     let (l, r, b) = (l0 + 12.0, r0 - 12.0, b0 + 8.0);
     let w = r - l;
-    let tab = [l, t0 + 10.0, 150.0, 34.0];
     // the pills top right: Mods, Settings, Extras, Quit
     let top_pills: Vec<(usize, f32)> = rows
         .iter()
@@ -161,7 +159,7 @@ pub(super) fn lay(view: [f32; 4], rows: &[Row]) -> Lay {
     if !online.is_empty() {
         pills.extend(line(&online, l, r, y0 + height + GAP, true));
     }
-    Lay { view: [l0, t0, r0, b0 + 16.0], tab, tiles, pills, switch, keys }
+    Lay { view: [l0, t0, r0, b0 + 16.0], tiles, pills, switch, keys }
 }
 
 /// Cuts the quads drawn since `from` to `rect` (pictures and words keep their place: the source is cut alike), dropping
