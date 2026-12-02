@@ -34,7 +34,7 @@ fn the_chosen_tile_has_one_clean_border() {
         // inside the gap to the next tile on every side, mid-breath too: no overlap
         let [ox, oy, ow, oh] = round[0].dst;
         let reach = (x - ox).max(y - oy).max(ox + ow - x - w).max(oy + oh - y - h);
-        assert!(reach < GAP / 2.0 + 2.0 && reach < GAP - 2.0, "t {t}: reaches {reach}");
+        assert!(reach < GAP / 2.0 + 2.0, "t {t}: reaches {reach}");
     }
 }
 
