@@ -1,7 +1,9 @@
 # B853 spec: the court's figures tick through the court intro
 
 Clean-room spec for the port session. Behaviour only: inputs, outputs, rules, the order things happen in, and the
-quirks the game shows. Everything below was recorded on the real game (US disc, doubles, the slot-2 route).
+quirks the game shows. Recorded on the real game (US disc, doubles) on courts 4 (walkers, marks) and 5 (stadium marks,
+creature crowd). The rain and one-player rules are the match's own walker/manager tick rules (already ported and proved
+for the match), not recorded in the intro.
 
 ## Setup before the intro
 
@@ -32,7 +34,8 @@ Order within one tick, as in the match:
   frames were 3.441, 4.899, 5.667 and 7.735, which is each walker's starting frame plus 2. Walkers advance once per
   intro tick; the shown frame trails the next one by one, as in the match.
 - Walkers stay in the cheer, in idle mode, for all 394 ticks. They do not react to anything.
-- Walkers show no cheer marks during the intro on court 4: their mark count stays 0 the whole time.
+- Walkers show no cheer marks during the intro on court 4: their mark count stays 0 the whole time. (court 4
+  recorded; on court 5 there are no walkers)
 
 ### Gallery manager
 
@@ -45,18 +48,25 @@ Order within one tick, as in the match:
 ### Court 5's marks
 
 - The 93 stadium marks stay set for the whole intro.
-- Every 5th tick they jump to a random offset from their base. The base stays fixed; only the offsets move. Seen live
-  at ticks 12 to 44: positions change between samples while the base does not.
-- Each jump draws the same way the match's marks step does.
+- Jump rule: each mark waits out its delay (court 5's marks: 3 ticks). After that its own tick count runs, and on
+  every 5th count (not the 0th) its position becomes its base plus, per axis, one of six offsets: 0.05, 0.2, 0.1,
+  −0.04, −0.21, −0.1. Each axis takes one random draw, and the draw's 15-bit value modulo 6 picks the offset. The axes
+  are drawn x, then y, then z. Marks are stepped in order. This is the same rule as the match's.
+- The base stays fixed; only the offsets move. Seen live at ticks 12 to 44: positions change between samples while the
+  base does not.
 
 ### Court 5's creature crowd
 
 - Its tick runs every frame. It stood up at the intro's enter message (more than one player).
-- On even ticks its level ping-pongs between 1 and 3, so it waves through the intro.
+- Recorded on court 5 (doubles): all 8 creatures are sampled every tick through the 446-tick intro. All 8 stay stood
+  up (on) for the whole intro. Their level changes every second tick, ping-ponging between 1 and 3 as in the match, so
+  they wave through the intro.
+- At the first point after the intro all 8 are seated again (off, level 0).
 
 ### Rain
 
-- With rain (weather 2 or 3) the walkers' tick does nothing and the gallery manager is silent, as in the match.
+- With rain (weather 2 or 3) the walkers' tick does nothing and the gallery manager is silent, as in the match. This
+  follows the match's own tick (unchanged rule); it is not recorded in the intro.
 
 ## End of the intro
 
@@ -83,7 +93,8 @@ Order within one tick, as in the match:
   the original's order: the gallery cheer, then the marks' step, on each tick.
 - The sim's own generators and match timing stay untouched.
 - Solo mode only: with one player on court the walkers start in their idle loop with the stagger running, and they do
-  draw during the intro. The same tick rule applies, drawn from the same intro copy.
+  draw during the intro. The same tick rule applies, drawn from the same intro copy. This follows the match's own tick
+  (unchanged rule); it is not recorded in the intro.
 
 ## Drawing
 
@@ -102,10 +113,9 @@ Order within one tick, as in the match:
   the phase changes from the intro value. The sample layout is documented in `tools/record_npc.py` (run with
   `HST_GM=1`); the existing `walkers_animate_like_the_game` test in `crates/hst-sim/tests/npc.rs` shows the parsing.
 - Visual check: a side-by-side against `tools/screenshot.sh` during the intro, on a court with walkers (court 4).
+  An original screenshot at intro tick 319 on court 4 (match camera, walkers visible) is in
+  `context/b853/orig_intro_c.png` (scaled copy `context/b853/orig_intro_c_s.png`) for the side-by-side.
 
 ## Open questions
 
-- Court 5's creature crowd waving through the intro follows from its tick running every frame and the gallery
-  manager's tick counter running through the intro. It was not recorded on its own. The port should confirm this by
-  eye.
-- Otherwise: none.
+none

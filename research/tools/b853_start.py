@@ -12,7 +12,7 @@ p = Pine()
 p.load_state(2); time.sleep(1.5)
 vpad("sleep 2500", *["press cross 150", "sleep 1200"] * 4, "press start 150", "sleep 3000")
 if sys.argv[1:]:
-    n = int(sys.argv[1])
+    n = int(sys.argv[1])  # 0 shows the default court (8 or 4, it alternates); from 8, 6 steps reach court 5
     vpad("press down 150", "sleep 600", "press cross 150", "sleep 1500", *["press right 150", "sleep 700"] * n,
          "press cross 150", "sleep 1500", "press up 150", "sleep 600")
 old = p.read32(0x422f80)
