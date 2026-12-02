@@ -6,8 +6,8 @@
 use super::*;
 use crate::play::offbeat::Offbeat;
 
-/// The rules a run keeps (all default: one set, no handicaps, no Offbeat Rules, First serve Random; a run saved before
-/// them reads as that).
+/// The rules a run keeps (all default: one set, no handicaps, no Offbeat Rules, First serve the default, 1P as against
+/// the computer in Play; a run saved before them reads as that).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::play::main_menu) struct RunRules {
     /// The sets' index in `SETS`.
@@ -18,7 +18,9 @@ pub(in crate::play::main_menu) struct RunRules {
     pub handicap: [u8; 2],
     #[serde(default)]
     pub offbeat: Offbeat,
-    /// First serve: 0 Random, else that player (1P..4P in the match's order: you, [partner,] the computer players).
+    /// First serve: 0 the default (1P: a run is always against the computer), 1-4 that player (in the match's order:
+    /// you, [partner,] the computer players), [`SERVE_RANDOM`] Random picked (draws any player on court). A run saved
+    /// before B826 kept 0 for "Random", which served 1P against the computer: the same start.
     #[serde(default)]
     pub first_serve: u8,
     /// F29: mod characters meet you on the ladder too, at the rungs their AI skill fits (off: disc characters only).
@@ -30,6 +32,10 @@ pub(in crate::play::main_menu) struct RunRules {
 fn on() -> bool {
     true
 }
+
+/// B826: First serve's Random, picked: the value Play's own First serve keeps for it (`first_serve.rs`), so a run's
+/// rules hand it over as is.
+const SERVE_RANDOM: u8 = 5;
 
 impl RunRules {
     /// F29: the rules a saved run with none written reads as: the defaults, Mod opponents on.
@@ -47,19 +53,43 @@ impl RunRules {
         RunRules { mods: false, ..*self } == RunRules::default()
     }
 
-    /// First serve in force with `players` on court (a player past them: Random).
+    /// First serve in force with `players` on court: 0 the default, 1-4 a player, [`SERVE_RANDOM`] (a player past
+    /// them: the default). Play's own First serve takes it as it is.
+    fn serve_choice(&self, players: usize) -> u8 {
+        match self.first_serve {
+            SERVE_RANDOM => SERVE_RANDOM,
+            c if c as usize > players => 0,
+            c => c,
+        }
+    }
+
+    /// What the box shows on First serve with `players` on court (0 Random, else the player): the default shows 1P.
     pub(in crate::play::main_menu) fn serve(&self, players: usize) -> u8 {
-        if self.first_serve as usize > players { 0 } else { self.first_serve }
+        match self.serve_choice(players) {
+            SERVE_RANDOM => 0,
+            0 => 1,
+            c => c,
+        }
     }
 
-    /// The box's press on First serve: the next player on court, past them back to Random.
+    /// The box's press on First serve: what it shows steps 1P → … → the last player on court → Random → 1P; landing on
+    /// 1P puts it back to the default.
     pub(in crate::play::main_menu) fn cycle_serve(&mut self, players: usize) {
-        self.first_serve = (self.serve(players) + 1) % (players as u8 + 1);
+        self.first_serve = match (self.serve(players) + 1) % (players as u8 + 1) {
+            1 => 0,
+            0 => SERVE_RANDOM,
+            n => n,
+        };
     }
 
-    /// The rules on by their chips' names, First serve's pick first ("1P serves, Bounce, Turbo"); none: "Off".
+    /// The rules on by their chips' names, First serve's pick first ("2P serves", "Random serve", then "Bounce,
+    /// Turbo"); none: "Off". The default (1P serves) is no rule.
     pub(in crate::play::main_menu) fn rules_list(&self, players: usize) -> String {
-        let serve = (self.serve(players) > 0).then(|| format!("{}P serves", self.serve(players)));
+        let serve = match self.serve_choice(players) {
+            0 => None,
+            SERVE_RANDOM => Some("Random serve".to_string()),
+            c => Some(format!("{c}P serves")),
+        };
         let v: Vec<String> = serve.into_iter().chain(super::super::offbeat::chips(&self.offbeat).into_iter().map(String::from)).collect();
         if v.is_empty() { "Off".into() } else { v.join(", ") }
     }
@@ -112,7 +142,11 @@ impl Menu {
         }
         self.offbeat = r.offbeat;
         self.gauntlet.play_serve.get_or_insert(self.first_serve);
-        self.first_serve = r.serve(n);
+        self.first_serve = r.serve_choice(n);
+        if self.first_serve == SERVE_RANDOM {
+            // B826: a fresh draw for each rung's match (Play's throws as its setup reaches the confirm screen)
+            self.throw_serve_dice();
+        }
     }
 
     /// Back from a run's match: Play's First serve as it was.

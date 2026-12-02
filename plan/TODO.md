@@ -35,7 +35,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [ ] **B827** (follow-up, normal) Fields Club court: check in Get a Grip (PPSSPP, court 06) when and how often the salmon leaps out of the river and whether it travels along its route; set the court export's leap interval (now 12 s, a guess from B820) and path to match, re-export, bump the mod's version | files: ../opentennis-mods/tools/psp2gltf/export_getagrip_courts.py, research/journal/** | after: B820
-- [ ] **B826** (follow-up, normal) Gauntlet Setup's Offbeat Rules: First serve shows Random by default though 1P serves against the computer (every run); show 1P as the default and let Random really draw among the players on court, as Play's First serve does since B818 | files: crates/hst/src/play/main_menu/gauntlet/run_rules.rs, crates/hst/src/play/main_menu/gauntlet/tests_rules.rs
 - [ ] **B829** (follow-up, normal) Online Tournament page: guests see the host's typed extra names and the Draw Size / Courts rows read-only before the draw (B825 shows only lobby people; needs a lobby field for the host's setup that keeps the lobby joinable) | files: crates/hst-base/src/net.rs, crates/hst/src/play/main_menu/online/cup.rs, crates/hst/src/play/main_menu/tour_screen.rs | after: B825
 ### Stretch
 
