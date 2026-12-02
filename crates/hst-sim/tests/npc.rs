@@ -1292,6 +1292,8 @@ fn beach_plane_flies_over() {
     assert!(t.message(&row, 7, &mut near, &mut || 0).is_empty(), "an unnamed point leaves it home");
     near.named = true;
     assert_eq!(t.message(&row, 7, &mut near, &mut || 0), [30]);
+    // B836: its engine starts heard: the volume of where it starts (z ≈ 344, (1 − (z/550)²)·128 ≈ 77), not silence
+    assert!(t.volume > 64, "the flyover's engine starts at volume {}", t.volume);
     let (mut z, mut loudest) = (t.world[3][2], 0);
     for _ in 0..180 {
         t.step_near(&row, &mut near, &mut || 0);
