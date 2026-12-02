@@ -4,11 +4,12 @@
 //! or tap on a pill picks it.
 //!
 //! The pick goes to the front-end the match goes back to ([`take`]): the match itself only fades out as Continue
-//! did. Presentation only: nothing here reads or moves the sim, its RNG or the match's clock.
+//! did. B834: a Gauntlet run's match ([`set_run`]) has only Next Match and Return to the Menu. Presentation only: nothing here reads or moves the sim, its RNG or the match's clock.
 
 use super::{Quad, Tex, WHITE};
 use bevy::prelude::*;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// What the result screen chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,9 +21,25 @@ pub enum Next {
     Menu,
     /// Online: the lobby, as it was.
     Lobby,
+    /// B834: a Gauntlet run's match: on with the run (its Ladder, or the Run over page after a loss).
+    NextMatch,
 }
 
 static NEXT: Mutex<Option<Next>> = Mutex::new(None);
+/// B834: the match being played is a Gauntlet run's (offline), set by the front-end at its launch.
+static RUN: AtomicBool = AtomicBool::new(false);
+
+/// B834: whether the match about to start is a Gauntlet run's (its result screen then offers Next Match and Return to
+/// the Menu only).
+pub fn set_run(on: bool) {
+    RUN.store(on, Relaxed);
+}
+
+/// A Gauntlet run's match: [`set_run`], or `HST_RESULT_RUN=1` (a `--shot` of the run's result menu).
+fn run() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    RUN.load(Relaxed) || *ENV.get_or_init(|| std::env::var("HST_RESULT_RUN").is_ok_and(|v| v == "1"))
+}
 
 /// The result screen's choice, once (the front-end takes it when the match has come back).
 pub fn take() -> Option<Next> {
@@ -35,14 +52,30 @@ pub fn choose(n: Next) {
 
 /// The pills, top to bottom.
 pub(super) fn pills(online: bool) -> &'static [Next] {
-    if online { &[Next::Rematch, Next::Lobby] } else { &[Next::Rematch, Next::NewMatch, Next::Menu] }
+    pills_for(online, run())
+}
+
+/// The pills for an online match or not, a Gauntlet run's (`run`, offline only) or not.
+pub fn pills_for(online: bool, run: bool) -> &'static [Next] {
+    match (online, run) {
+        (true, _) => &[Next::Rematch, Next::Lobby],
+        (false, true) => &[Next::NextMatch, Next::Menu],
+        (false, false) => &[Next::Rematch, Next::NewMatch, Next::Menu],
+    }
 }
 
 /// The words on the pills and the notes, in [`label`]'s order: a pill's own (local, online Rematch differs only in its
 /// note).
-pub(super) const LABELS: [&str; 4] = ["Rematch", "New Match", "Return to the Menu", "Back to Lobby"];
-pub(super) const NOTES: [&str; 5] =
-    ["Same players, court and rules", "Change picks, court or rules", "Back to the main menu", "Starts when everyone is ready", "Back to the lobby"];
+pub(super) const LABELS: [&str; 5] = ["Rematch", "New Match", "Return to the Menu", "Back to Lobby", "Next Match"];
+pub(super) const NOTES: [&str; 7] = [
+    "Same players, court and rules",
+    "Change picks, court or rules",
+    "Back to the main menu",
+    "Starts when everyone is ready",
+    "Back to the lobby",
+    "On with the run",
+    "Back to the main menu, the run kept",
+];
 /// The notes' sheets are this wide (the pills' are 256).
 pub(super) const NOTE_W: usize = 448;
 
@@ -51,8 +84,9 @@ fn words(n: Next, online: bool) -> (usize, usize) {
     match n {
         Next::Rematch => (0, if online { 3 } else { 0 }),
         Next::NewMatch => (1, 1),
-        Next::Menu => (2, 2),
+        Next::Menu => (2, if run() && !online { 6 } else { 2 }),
         Next::Lobby => (3, 4),
+        Next::NextMatch => (4, 5),
     }
 }
 
@@ -199,6 +233,18 @@ pub(super) fn updown(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>, la
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B834: a Gauntlet run's match lists Next Match and Return to the Menu only, other matches their own pills, an
+    /// online one its own whatever it is; every pill has its own words and note.
+    #[test]
+    fn gauntlet_pills() {
+        assert_eq!(pills_for(false, true), [Next::NextMatch, Next::Menu]);
+        assert_eq!(pills_for(false, false), [Next::Rematch, Next::NewMatch, Next::Menu]);
+        assert_eq!(pills_for(true, true), [Next::Rematch, Next::Lobby]);
+        assert_eq!(LABELS[words(Next::NextMatch, false).0], "Next Match");
+        assert_eq!(LABELS[words(Next::Menu, false).0], "Return to the Menu");
+        assert!(words(Next::NextMatch, false).1 < NOTES.len());
+    }
 
     /// The pills stacked in the box, the hand at the chosen one, the note under them inside the box; fitted with a
     /// board-sized block at 16:9, 4:3 and 21:9, all of it on the screen at one scale, the box left of the board, and a

@@ -407,6 +407,8 @@ impl Menu {
 
     /// At the launch: a run's match starts with no earlier result waiting.
     pub(in crate::play::main_menu) fn gauntlet_flags(&self, a: Vec<String>) -> Vec<String> {
+        // B834: an offline run's match ends on Next Match / Return to the Menu (a team-up's keeps the online pills)
+        crate::play::match_stats::next::set_run(self.gauntlet.playing && !self.gauntlet.team);
         if self.gauntlet.playing {
             save_game::clear_result();
         }
@@ -421,15 +423,26 @@ impl Menu {
             return false;
         }
         self.gauntlet.playing = false;
+        crate::play::match_stats::next::set_run(false);
+        let pick = crate::play::match_stats::next::take();
+        let result = save_game::take_result().map(|r| (r.winner, [r.games[0].iter().sum(), r.games[1].iter().sum()]));
+        self.gauntlet_back(pick, result, out);
+        true
+    }
+
+    /// B834: back from a run's match with the result screen's `pick` and the match's `result` (winner, each side's
+    /// games; none: left before its end): the result goes into the run (saved) as before, then Next Match (or anything
+    /// else) goes on to the Ladder or the Run over page, Return to the Menu home with the run left as it is.
+    pub(in crate::play::main_menu) fn gauntlet_back(&mut self, pick: Option<crate::play::match_stats::next::Next>, result: Option<(usize, [i32; 2])>, out: &mut Vec<Effect>) {
         self.gauntlet_rules_restore();
-        // the result screen's choice: the run goes on from its own pages whatever it was
-        crate::play::match_stats::next::take();
         (self.screen, self.gauntlet.page, self.sel) = (Screen::Gauntlet, Page::Ladder, 0);
-        match save_game::take_result() {
-            Some(r) => self.gauntlet_record(r.winner, [r.games[0].iter().sum(), r.games[1].iter().sum()], out),
+        match result {
+            Some((winner, games)) => self.gauntlet_record(winner, games, out),
             None => self.gauntlet_end(None, out),
         }
-        true
+        if pick == Some(crate::play::match_stats::next::Next::Menu) {
+            self.gauntlet_home(out, 2);
+        }
     }
 
     /// A run's match ended: side `winner` won (0: yours), by `games` (each side's).

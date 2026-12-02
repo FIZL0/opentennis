@@ -622,6 +622,8 @@ mod tests_quit;
 mod tests_mod_foes;
 #[cfg(test)]
 mod tests_rules;
+#[cfg(test)]
+mod tests_next;
 
 pub(super) use draw::{layout, picture};
 pub(super) use run_rules::RunRules;
