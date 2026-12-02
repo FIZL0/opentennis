@@ -333,7 +333,7 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     let t = t + super::online::band_h(m, r - l - 2.0 * MARGIN * PX);
     // the background over the whole window
     super::look::backdrop(d);
-    // the top bar: the title (Back for the pointer, after the "<" `drawn` puts over it), the players and the mode
+    // the top bar: the back pill and the title, the players and the mode
     let size = 30.0 * PY;
     // M121: online, the select is the lobby
     let contest = m.contest_title();
@@ -342,7 +342,6 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     // left before the top bar's buttons
     let right = if m.online() { m.lobby_title_right() } else { r - MARGIN * PX - if contest.is_some() { 0.0 } else { 200.0 * PX } };
     let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
-    d.hit([tx, t, d.width(title, size) + 8.0, TOP_BAR * PY], pointer::press(|k| k.back = true));
     if m.online() {
         return online_chars(d, m, text, bind, pads);
     }
