@@ -76,7 +76,7 @@ pub(super) fn setup_geo(m: &Menu, rows: &[(SetupRow, &'static str)], [x, y, w, h
     let mut play = play_rect(m, [x, y, w, h]);
     // beside it only where the strip's cells keep their room on two lines (as `strip` wants them), else under it
     let cells: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].0.in_strip()).collect();
-    let need = if cells.len() > 5 { 150.0 } else { 124.0 };
+    let need = 124.0;
     let beside = !cells.is_empty() && (play[0] - 8.0 - x) / cells.len().div_ceil(2) as f32 >= need;
     let under = !cells.is_empty() && !beside;
     if under {

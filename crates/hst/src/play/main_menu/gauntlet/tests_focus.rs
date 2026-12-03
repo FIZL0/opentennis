@@ -52,12 +52,14 @@ fn reach(a: f32, from: usize) -> std::collections::BTreeSet<usize> {
 
 #[test]
 fn the_dpad_reaches_every_strip_cell_and_play_at_any_width() {
-    for (a, lines) in [(16.0 / 9.0, 1), (9.0 / 16.0, 2)] {
+    for (a, lines) in [(16.0 / 9.0, Some(1)), (9.0 / 16.0, Some(2)), (4.0 / 3.0, None)] {
         let m = setup(a);
         let rows = m.gauntlet_setup_rows();
         assert_eq!(rows.iter().filter(|r| r.0.in_strip()).count(), 4, "Sets, Games, Offbeat Rules, Mod opponents");
         let geo = m.gauntlet_setup_geo();
-        assert_eq!(geo.panels.len(), lines, "{a}: the strip's lines");
+        if let Some(n) = lines {
+            assert_eq!(geo.panels.len(), n, "{a}: the strip's lines");
+        }
         let first = rows.iter().position(|r| r.0 == SetupRow::Sets).expect("Sets");
         let all: std::collections::BTreeSet<usize> = (0..rows.len()).collect();
         assert_eq!(reach(a, first), all, "{a}: every row from Sets");
