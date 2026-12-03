@@ -316,7 +316,7 @@ impl Menu {
                     self.sel = self.challenge_row();
                     out.push(Effect::Sound(if k.ok { 2 } else { 1 }));
                 } else if k.ok {
-                    // B837: Next Match after a win, Try Again after a loss, the same picks
+                    // B837: Next Match after a win, Try Again after a loss: B865: the roster for it
                     self.challenge_go_on(out);
                 }
             }
@@ -1309,8 +1309,10 @@ mod tests {
         let r = m.challenge.done.clone().unwrap();
         assert_eq!((r.won, r.losses, m.challenge.page), (false, 1, Page::Result));
         // won: one more to class up, the court owned
-        m.step(Dev::Keys, press(|p| p.ok = true)); // Try Again
-        assert!(m.challenge.playing);
+        m.step(Dev::Keys, press(|p| p.ok = true)); // Try Again: the roster (B865)
+        assert_eq!(m.screen, Screen::Chars);
+        m.step(Dev::Keys, press(|p| p.ok = true)); // Ready
+        assert_eq!((m.screen, m.challenge.playing), (Screen::Playing, true));
         m.challenge_record(Some((0, vec![[4, 1]])), &mut out);
         let r = m.challenge.done.clone().unwrap();
         assert_eq!((r.outcome.wins_to_go, r.outcome.unlocked.clone()), (Some(1), vec![Item::Court(1)]));
