@@ -9,7 +9,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Next (user priorities, in order)
 
 - [ ] **F66** (follow-up, high) Turn off the between-point dissolve (F63) for now: the cut to the player close-up and back is a hard cut again. Unhook cutaway_dissolve::plugin in play.rs (keep the module and dissolve.rs for later, with a comment saying it's parked); make sure court_share/shot_share give 1.0 with no Dissolve resource so the panel and pop-ups show at full alpha. Check: a match's point-to-close-up cut is instant and the HUD panel doesn't fade. | files: crates/hst-play/src/play.rs, crates/hst-play/src/play/cutaway_dissolve.rs, crates/hst-play/src/play/panel.rs, crates/hst-play/src/play/popups.rs, crates/hst/src/main.rs
-- [ ] **F64** Tournament setup: Right on the people list (left column) jumps the cursor to the right-hand panel (count, Singles/Doubles, cup size, rules, Draw), Left jumps back, keeping the row nearest in height. Today the panel is only reachable by scrolling down past the names. Wide layout only; narrow stays one list. Check: a test in tests/tour_setup.rs presses Right on a name row and lands on a panel row, Left returns. | files: crates/hst/src/play/main_menu/tour.rs, crates/hst/src/play/main_menu/tour_screen.rs, crates/hst/src/play/main_menu/tests/tour_setup.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
