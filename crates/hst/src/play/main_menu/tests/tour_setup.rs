@@ -32,19 +32,19 @@ fn typing_leaves_the_scroll() {
     }
 }
 
-/// ← → step the rule under the cursor, unopened; F67: a tap on its row picks it and opens its dropdown.
+/// B877: ← → leave the rule under the cursor as it is; F67: a tap on its row picks it and opens its dropdown.
 #[test]
-fn left_right_step_a_rule() {
+fn left_right_leave_a_rule() {
     let mut m = Menu::default();
     super::tour::sample(&mut m, "tour-setup");
     m.screen = Screen::Tournament;
     let sets = m.tour_lines().iter().position(|l| *l == Line::Sets).unwrap();
     m.sel = sets;
     let was = m.tour.entry.rules.sets;
-    m.step(Dev::Keys, press(|p| &mut p.right));
-    assert_ne!(m.tour.entry.rules.sets, was, "→ steps Sets");
-    m.step(Dev::Keys, press(|p| &mut p.left));
-    assert_eq!((m.tour.entry.rules.sets, m.listing), (was, None), "← steps it back, the list shut");
+    for k in [press(|p| &mut p.right), press(|p| &mut p.left)] {
+        m.step(Dev::Keys, k);
+        assert_eq!((m.tour.entry.rules.sets, m.listing), (was, None), "← → change nothing");
+    }
     // the pointer: the row takes ✕ only (no stepper halves)
     let row: Vec<_> = pointer::tests::hits(&m).0.into_iter().filter(|h| matches!(h.act, pointer::Act::Row(r, _) if r == sets)).collect();
     assert!(!row.is_empty() && row.iter().all(|h| matches!(h.act, pointer::Act::Row(_, k) if k == pointer::OK)));
@@ -116,8 +116,10 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     assert_eq!((m.screen, m.tour.page), (Screen::Tournament, super::tour::Page::Setup));
     let line = |m: &Menu, l: Line| m.tour_lines().iter().position(|x| *x == l).unwrap();
     m.sel = line(&m, Line::Format);
-    m.step(Dev::Keys, press(|p| &mut p.right));
-    assert!(m.tour.entry.rules.doubles, "→ on Matches: Doubles");
+    for k in [press(|p| &mut p.ok), press(|p| &mut p.down), press(|p| &mut p.ok)] {
+        m.step(Dev::Keys, k);
+    }
+    assert!(m.tour.entry.rules.doubles, "Matches: Doubles from its list");
     m.sel = line(&m, Line::Add);
     m.step(Dev::Keys, pointer::OK);
     for name in ["Ann", "Bo", "Cy"] {
@@ -332,16 +334,18 @@ fn the_people_list_adds_and_removes() {
     assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 8-player cup · 2 byes");
     // doubles: the same six, three teams
     m.sel = line(&m, Line::Format);
-    m.step(Dev::Keys, press(|p| &mut p.right));
+    for k in [press(|p| &mut p.ok), press(|p| &mut p.down), press(|p| &mut p.ok)] {
+        m.step(Dev::Keys, k);
+    }
     assert!(m.tour.entry.rules.doubles);
     assert_eq!(m.tour.entry.people_names().len(), 6, "the list stays");
     assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 3 teams · 4-team cup · 1 bye");
     // □ on a person: off the list (in doubles the rest close up)
     m.sel = line(&m, Line::Name(1));
-    m.step(Dev::Keys, press(|p| &mut p.card));
+    m.step(Dev::Keys, press(|p| &mut p.page));
     assert_eq!(m.tour.entry.people_names(), ["Ann", "Cy", "Di", "Ed", recent.as_str()]);
     // the line's x: one tap
-    let x = pointer::tests::hits(&m).0.into_iter().find(|h| matches!(h.act, pointer::Act::Row(r, k) if r == line(&m, Line::Name(0)) && k.card)).expect("the x on a person's line");
+    let x = pointer::tests::hits(&m).0.into_iter().find(|h| matches!(h.act, pointer::Act::Row(r, k) if r == line(&m, Line::Name(0)) && k.page)).expect("the x on a person's line");
     m.point(Dev::Keys, x.act, true);
     assert_eq!(m.tour.entry.people_names(), ["Cy", "Di", "Ed", recent.as_str()]);
 }
@@ -397,10 +401,10 @@ fn an_online_friend_on_a_doubles_line_survives_a_removal_above() {
     // the typed names on the host's machine pair up; Bo, on p2, keeps their own line
     assert_eq!(e.people_names(), ["Cy", "Ed", "Fay", "Gus", "Bo", "Di"]);
     let line = |m: &Menu, l: Line| m.tour_lines().iter().position(|x| *x == l).unwrap();
-    let x_on = |m: &Menu, k: usize| pointer::tests::hits(m).0.into_iter().any(|h| matches!(h.act, pointer::Act::Row(r, p) if r == line(m, Line::Name(k)) && p.card));
+    let x_on = |m: &Menu, k: usize| pointer::tests::hits(m).0.into_iter().any(|h| matches!(h.act, pointer::Act::Row(r, p) if r == line(m, Line::Name(k)) && p.page));
     // Cy, above the friend, taken off: the typed names close up around Bo, who stays on p2
     m.sel = line(&m, Line::Name(0));
-    m.step(Dev::Keys, press(|p| &mut p.card));
+    m.step(Dev::Keys, press(|p| &mut p.page));
     let e = &m.tour.entry;
     assert_eq!(e.people_names(), ["Ed", "Fay", "Gus", "Di", "Bo"]);
     let teams: Vec<_> = e.entrants.iter().filter(|x| x.human()).map(|x| (x.name.as_str(), x.peer.as_str(), x.mate.as_str())).collect();
@@ -409,7 +413,7 @@ fn an_online_friend_on_a_doubles_line_survives_a_removal_above() {
     assert!(!x_on(&m, 4), "the lobby person has no x");
     assert!((0..4).all(|k| x_on(&m, k)), "typed people have one");
     m.sel = line(&m, Line::Name(4));
-    m.step(Dev::Keys, press(|p| &mut p.card));
+    m.step(Dev::Keys, press(|p| &mut p.page));
     assert_eq!(m.tour.entry.people_names(), ["Ed", "Fay", "Gus", "Di", "Bo"], "□ doesn't take a lobby person off");
     // a rename and singles ↔ doubles keep the machine too
     assert!(m.tour.entry.rename_person(3, "Dee"));
@@ -422,8 +426,8 @@ fn an_online_friend_on_a_doubles_line_survives_a_removal_above() {
 }
 
 /// F64: wide, → on a person moves the cursor across to the panel's row nearest its height, and ← on Draw back to the
-/// people list's line nearest Draw's (the hand lands at the height nearest where it was); a rule keeps ← → for its
-/// value; narrow, ← → on a person leave the cursor where it is.
+/// people list's line nearest Draw's (the hand lands at the height nearest where it was); B885: ← on a rule goes back
+/// too; narrow, ← → on a person leave the cursor where it is.
 #[test]
 fn right_crosses_to_the_panel_and_left_back() {
     let t = pointer::tests::text_with_mods(0);
@@ -466,13 +470,14 @@ fn right_crosses_to_the_panel_and_left_back() {
             m.step(Dev::Keys, press(|p| &mut p.right));
             assert_eq!(m.sel, draw, "→ returns to Draw");
         }
-        // a rule's ← → still step it
-        let sets = lines.iter().position(|l| *l == Line::Sets).unwrap();
-        m.sel = sets;
+        // B885: ← on every rule goes back to the list too; B877: without stepping it
         let was = m.tour.entry.rules.sets;
-        m.step(Dev::Keys, press(|p| &mut p.left));
-        assert_eq!(m.sel, sets);
-        assert_ne!(m.tour.entry.rules.sets, was, "← steps Sets");
+        for rule in panel.iter().copied().filter(|&i| i != draw) {
+            m.sel = rule;
+            m.step(Dev::Keys, press(|p| &mut p.left));
+            assert!(list.contains(&m.sel), "{sample}: ← on {:?} lands on the people list, not {:?}", lines[rule], lines[m.sel]);
+        }
+        assert_eq!(m.tour.entry.rules.sets, was, "← doesn't step Sets");
     }
     // narrow: one list, → on a person stays on it
     let mut m = Menu::default();

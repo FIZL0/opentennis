@@ -36,6 +36,8 @@ mod tests_store;
 mod tests_cursor;
 #[cfg(test)]
 mod tests_kinds;
+#[cfg(test)]
+mod tests_next;
 
 use std::sync::{Arc, Mutex};
 
@@ -623,6 +625,8 @@ impl Menu {
     /// At the launch: a Daily challenge match's rules in the flags (its computer player's override), no earlier result
     /// waiting.
     pub(super) fn daily_flags(&self, a: Vec<String>) -> Vec<String> {
+        // B894: an offline Daily tier ends on Next Match (a win, tiers left) and Return to the Menu
+        crate::play::match_stats::next::set_daily(self.daily_end_menu());
         match (&self.net.daily.setup, self.net.daily.playing) {
             (Some(s), true) => {
                 save_game::clear_result();
@@ -640,11 +644,38 @@ impl Menu {
         if !self.net.daily.playing || self.screen == Screen::Playing {
             return false;
         }
-        crate::play::match_stats::next::take();
+        crate::play::match_stats::next::set_daily(None);
+        let pick = crate::play::match_stats::next::take();
         let r = save_game::take_result().map(|r| (r.winner == 0, [r.games[0][0].max(0) as u16, r.games[1][0].max(0) as u16], r.rating.map(|x| x[0].max(0) as u16)));
+        let team = self.net.daily.team;
         self.daily_record(r);
         out.push(Effect::Sound(2));
+        if !team {
+            self.daily_after_menu(pick, out);
+        }
         true
+    }
+
+    /// B894: the launched match's end-of-match menu: `Some(last)` for an offline Daily tier (`last`: the day's last
+    /// tier, no Next Match after it), `None` for anything else (a Team up run's tier has the lobby's).
+    pub(super) fn daily_end_menu(&self) -> Option<bool> {
+        let d = &self.net.daily;
+        (d.setup.is_some() && d.playing && !d.team).then(|| d.next_tier().is_none_or(|t| t + 1 >= TIERS))
+    }
+
+    /// B894: back from an offline Daily tier with its result in the run, the end-of-match menu's `pick` done: Next
+    /// Match (the run going on) opens the next tier's player pick as Play on the page does, Return to the Menu goes
+    /// home as ○ on the page does; anything else (none, Next Match with the run over) leaves the page up.
+    fn daily_after_menu(&mut self, pick: Option<crate::play::match_stats::next::Next>, out: &mut Vec<Effect>) {
+        use crate::play::match_stats::next::Next;
+        match pick {
+            Some(Next::NextMatch) if self.net.daily.next_tier().is_some() => self.daily_pick(out),
+            Some(Next::Menu) => {
+                self.net.daily.open = false;
+                self.online_home(out);
+            }
+            _ => {}
+        }
     }
 
     /// The match's result into the run: won, its games (yours first) and your Match Rating; `None`: left unfinished.

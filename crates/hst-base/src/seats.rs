@@ -67,7 +67,18 @@ static IGNORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 /// `ButtonInput` itself, after this) still drives it.
 pub fn ignore_input(app: &mut App) {
     IGNORE.store(true, std::sync::atomic::Ordering::Relaxed);
-    app.add_systems(PreUpdate, drop_keys.before(bevy::input::InputSystems));
+    app.add_systems(PreUpdate, drop_keys.in_set(DropKeys).before(bevy::input::InputSystems));
+}
+
+/// T35: where the real keys are dropped (by `ignore_input` and `drop_real_keys`, either or both), for a replay's keys
+/// to go in after.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DropKeys;
+
+/// T35: a bug recording's replay (`bug_record`) reads no real key either, only the recording's; the pads it reads
+/// are the recording's because no pad backend starts.
+pub fn drop_real_keys(app: &mut App) {
+    app.add_systems(PreUpdate, drop_keys.in_set(DropKeys).before(bevy::input::InputSystems));
 }
 
 /// The window's key presses, dropped before the input systems turn them into `ButtonInput`/text.

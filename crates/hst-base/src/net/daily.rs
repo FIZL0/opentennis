@@ -132,7 +132,8 @@ fn record(day: &str, i: usize, doubles: bool) -> String {
 
 /// Today's UTC date as YYYYMMDD.
 pub fn today() -> String {
-    day_of(super::unix_micros() / 1_000_000)
+    // T35: the bug recording's clock (a replay plays the recorded day)
+    day_of(crate::bug_record::unix_micros() / 1_000_000)
 }
 
 /// The UTC date of unix time `secs` as YYYYMMDD.

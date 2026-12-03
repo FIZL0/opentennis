@@ -40,13 +40,13 @@ impl Menu {
         r.seats.get(i)?.as_ref().filter(|s| s.human() && s.peer != "host").map(|_| i)
     }
 
-    /// F33: a tap on the host's Remove / Kick pill on seat `p`'s card: that card's △.
+    /// F33: a tap on the host's Remove / Kick pill on seat `p`'s card: that card's □ (B880).
     pub(in super::super) fn lobby_remove_tap(&mut self, dev: super::super::Dev, p: usize) -> Option<Vec<Effect>> {
         if self.screen != Screen::Lobby || !self.net.hosting {
             return None;
         }
         self.sel = self.items().iter().position(|&it| it == Item::Seat(p))?;
-        Some(self.step(dev, Press { card: true, ..Default::default() }))
+        Some(self.step(dev, Press { page: true, ..Default::default() }))
     }
 
     /// The prompt to kick seat `i`'s player (the lobby's cursor kept for after).
@@ -266,21 +266,21 @@ mod tests {
         assert!(m.net.status.contains("order"), "{}", m.net.status);
         m.step(dev, back);
         m.net.room.as_mut().unwrap().seats[1] = None;
-        // △ on a guest: asked first (on Cancel); ○ or Cancel keeps them, Kick takes them out
+        // □ (B880) on a guest: asked first (on Cancel); ○ or Cancel keeps them, Kick takes them out
         to(&mut m, Item::Seat(3));
-        assert_eq!((net(&m.step(dev, Press { card: true, ..default() })), m.lobby_asking()), (None, true));
+        assert_eq!((net(&m.step(dev, Press { page: true, ..default() })), m.lobby_asking()), (None, true));
         assert_eq!(m.kick_words().unwrap().0, "Kick ACE-42?");
         assert_eq!((net(&m.step(dev, back)), m.net.kick, m.items()[m.sel]), (None, None, Item::Seat(3)));
-        m.step(dev, Press { card: true, ..default() });
+        m.step(dev, Press { page: true, ..default() });
         assert_eq!(net(&m.step(dev, ok)), None, "Cancel");
-        m.step(dev, Press { card: true, ..default() });
+        m.step(dev, Press { page: true, ..default() });
         m.step(dev, Press { down: true, ..default() });
         assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Kick("r8mxw2pa0c1e".into())));
-        // a computer's card isn't picked up: ✕ picks its character (as on the roster), △ takes it off at once (B216)
+        // a computer's card isn't picked up: ✕ picks its character (as on the roster), □ takes it off at once (B216, B880)
         m.net.room.as_mut().unwrap().seats[3] = Some(Seat { peer: CPU.into(), pick: Pick::disc(9, 4) });
         to(&mut m, Item::Seat(3));
         assert!(!m.movable(3) && m.kickable().is_none() && m.lobby_ok() == Some("Pick") && says(&m, "Remove"));
-        assert_eq!(net(&m.step(dev, Press { card: true, ..default() })), Some(Cmd::Bot(3, None)));
+        assert_eq!(net(&m.step(dev, Press { page: true, ..default() })), Some(Cmd::Bot(3, None)));
         m.net.room.as_mut().unwrap().seats[3] = Some(Seat { peer: CPU.into(), pick: Pick::disc(9, 4) });
         m.step(dev, ok);
         assert_eq!((m.screen, m.net.edit, m.net.grab), (Screen::Chars, Some(3), None));
@@ -304,7 +304,7 @@ mod tests {
         g.align();
         to(&mut g, Item::Seat(1));
         assert!((0..4).all(|i| !g.movable(i)) && g.kickable().is_none() && !says(&g, "Kick"));
-        let fx = g.step(dev, Press { card: true, ..default() });
+        let fx = g.step(dev, Press { page: true, ..default() });
         assert!(net(&fx).is_none() && g.net.kick.is_none() && g.net.grab.is_none());
     }
 }

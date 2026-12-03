@@ -373,10 +373,9 @@ impl Menu {
         super::step_rows(k, lines.len(), &mut self.sel, out);
         self.sel = self.sel.min(lines.len() - 1);
         let line = lines[self.sel];
-        let d = k.right as i32 - k.left as i32;
         // B825: Who's playing? standing for an online lobby, and a guest's line on it
         let (lobby_page, guest_line) = (self.cup_page(), matches!(line, Line::Name(i) if self.cup_guest_person(i)));
-        // F67: ✕ on a rule opens its dropdown on the value it has (← → still step it unopened)
+        // F67: ✕ on a rule opens its dropdown on the value it has (B877: ← → don't step it)
         if k.ok && let Some((now, _)) = self.tour_rule_at(line) {
             self.listing = Some(now);
             out.push(Sound(2));
@@ -402,54 +401,18 @@ impl Menu {
             out.push(Sound(1));
             return;
         }
-        let step = if k.ok { 1 } else { d };
-        let r = &mut e.rules;
-        let cycle = |v: Option<usize>, d: i32| -> Option<usize> {
-            // Random, then each court
-            let i = v.map_or(0, |c| c + 1) as i32;
-            let n = COURTS as i32 + 1;
-            let i = (i + d).rem_euclid(n);
-            (i > 0).then(|| i as usize - 1)
-        };
         match line {
-            Line::Name(_) if (k.ok || k.card) && guest_line => out.push(Sound(3)),
+            Line::Name(_) if (k.ok || k.page) && guest_line => out.push(Sound(3)),
             Line::Name(i) if k.ok => {
                 let name = e.people_names().get(i).cloned().unwrap_or_default();
                 self.tour_type(dev, i, name, out);
             }
-            Line::Name(i) if k.card => {
+            Line::Name(i) if k.page => {
                 out.push(Sound(if e.remove_person(i) { 1 } else { 3 }));
                 self.sel = self.sel.min(self.tour_lines().len() - 1);
             }
             Line::Add if k.ok => self.tour_type(dev, NEW, String::new(), out),
             Line::Saved(j) if k.ok => self.tour_pick_saved(j, out),
-            Line::Format if step != 0 => {
-                // B859a: the people list stays; they're paired into teams at the draw
-                out.push(Sound(if e.toggle_doubles() { 0 } else { 3 }));
-            }
-            Line::Courts if step != 0 => {
-                r.court = cycle(r.court, step);
-                out.push(Sound(0));
-            }
-            Line::Final if step != 0 => {
-                r.final_court = cycle(r.final_court, step);
-                out.push(Sound(0));
-            }
-            Line::Sets if step != 0 => {
-                let i = SETS.iter().position(|&s| s == r.sets).unwrap_or(0) as i32;
-                r.sets = SETS[(i + step).rem_euclid(SETS.len() as i32) as usize];
-                out.push(Sound(0));
-            }
-            Line::Games if step != 0 => {
-                let i = GAMES.iter().position(|&g| g == r.games).unwrap_or(1) as i32;
-                r.games = GAMES[(i + step).rem_euclid(GAMES.len() as i32) as usize];
-                out.push(Sound(0));
-            }
-            Line::Cpu if step != 0 => {
-                let i = CpuMatches::ALL.iter().position(|&c| c == r.cpu).unwrap_or(0) as i32;
-                r.cpu = CpuMatches::ALL[(i + step).rem_euclid(3) as usize];
-                out.push(Sound(0));
-            }
             Line::Draw if k.ok => self.tour_draw(out),
             _ => {}
         }
@@ -626,7 +589,7 @@ impl Menu {
         self.cup_drawn();
         self.tour.cup = Some(cup);
         self.tour.page = Page::Standings;
-        let now = Instant::now();
+        let now = crate::bug_record::instant();
         self.tour.revealed = Some(now);
         self.tour.start_at = Some(now + self.reveal_len() + COUNT);
         self.sel = 0;
@@ -690,7 +653,7 @@ impl Menu {
         match choice {
             QuitChoice::Cancel => {
                 if self.tour.start_at.is_some() {
-                    self.tour.start_at = Some(Instant::now() + COUNT);
+                    self.tour.start_at = Some(crate::bug_record::instant() + COUNT);
                 }
                 out.push(Effect::Sound(1));
             }
@@ -1086,7 +1049,7 @@ impl Menu {
         c.record(at, Score { winner, won, bye: false, games: total });
         // the Standings after every match, the final's too: the champion's page follows on the count or Enter
         self.tour.page = Page::Standings;
-        self.tour.start_at = Some(Instant::now() + COUNT);
+        self.tour.start_at = Some(crate::bug_record::instant() + COUNT);
         self.sel = 0;
         out.push(Effect::TourSave);
     }
@@ -1094,7 +1057,7 @@ impl Menu {
     /// Every frame (`after_result`): back from a cup's match, its result recorded and the Standings up (a match quit
     /// before its end isn't: it's played again); the count's end starts the next match. `true`: it was a cup's match.
     pub(super) fn tour_frame(&mut self, out: &mut Vec<Effect>) -> bool {
-        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.quit.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| Instant::now() >= t) {
+        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.quit.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| crate::bug_record::instant() >= t) {
             self.tour_play(out);
         }
         if self.tour.playing.is_none() || matches!(self.screen, Screen::Playing | Screen::Tournament) {
@@ -1131,7 +1094,7 @@ impl Menu {
             Page::Setup if self.tour.typing.is_some() => vec![(L::Type, "Type name"), (L::Ok, "Next name"), (L::Back, "Cancel")],
             Page::Setup if self.listing.is_some() => vec![(L::UpDown, "Move"), (L::Ok, "Select"), (L::Back, "Close")],
             Page::Setup if self.tour.preview.is_some() => vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Name, "Re-draw"), (L::Back, "Change players")],
-            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Name, "Draw"), (L::Back, "Back")],
+            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Page, "Remove"), (L::Name, "Draw"), (L::Back, "Back")],
             Page::Standings if self.tour.skipping.is_some() => vec![(L::Page, "Standings"), (L::Back, "Quit")],
             Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Standings"), (L::Back, "Quit")],
             Page::Champion => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
@@ -1354,7 +1317,7 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
                 m.tour.page = Page::Champion;
             } else {
                 m.tour.page = Page::Standings;
-                m.tour.start_at = Some(Instant::now() + COUNT);
+                m.tour.start_at = Some(crate::bug_record::instant() + COUNT);
             }
             m.tour.cup = Some(c);
             if screen == "tour-ask" {

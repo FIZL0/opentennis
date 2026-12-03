@@ -442,6 +442,14 @@ pub(super) fn page_glyph(m: &Menu, p: Option<usize>) -> Option<super::legend::St
 /// the host's □ / a tap switches; `team`: an online guest's, Swap team instead).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bar(d: &mut Draw, g: &Geo, title: &str, doubles: bool, team: bool, glyph: Option<super::legend::Style>, page: bool, sel: bool) {
+    let tap = page.then(|| super::pointer::press(|k| k.page = true));
+    bar_on(d, g, title, doubles, team, glyph.map(|s| (s, super::roster::MODE_GLYPH)), tap, sel);
+}
+
+/// [`bar`] with the button's art `glyph` (its style and the legend's glyph) and `tap` (none: no tap): B880's online
+/// lobby switches with △, the select with □.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bar_on(d: &mut Draw, g: &Geo, title: &str, doubles: bool, team: bool, glyph: Option<(super::legend::Style, u8)>, tap: Option<super::pointer::Act>, sel: bool) {
     let [tx, ty, tw, th] = g.title;
     let size = g.y(30.0);
     let _ = tw;
@@ -459,17 +467,17 @@ pub(super) fn bar(d: &mut Draw, g: &Geo, title: &str, doubles: bool, team: bool,
     // the device's own □ / X / Tab, as the legend draws it
     let gh = g.y(24.0);
     let lx = match glyph {
-        Some(style) => {
-            let gw = gh * super::legend::glyph_aspect(style, super::roster::MODE_GLYPH);
-            d.q(Tex::Glyph(style, super::roster::MODE_GLYPH), [0.0; 4], [mx + g.x(10.0), my + (mh - gh) / 2.0, gw, gh], WHITE, 128.0);
+        Some((style, n)) => {
+            let gw = gh * super::legend::glyph_aspect(style, n);
+            d.q(Tex::Glyph(style, n), [0.0; 4], [mx + g.x(10.0), my + (mh - gh) / 2.0, gw, gh], WHITE, 128.0);
             mx + g.x(20.0) + gw
         }
         None => mx + g.x(16.0),
     };
     let ws = g.y(20.0);
     super::left(d, words, lx, my + (mh - ws) / 2.0, ws, mx + mw - g.x(16.0) - lx, WHITE);
-    if page {
-        d.hit(g.mode, super::pointer::press(|k| k.page = true));
+    if let Some(act) = tap {
+        d.hit(g.mode, act);
     }
 }
 

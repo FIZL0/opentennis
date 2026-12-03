@@ -277,7 +277,9 @@ fn hold(w: &mut World) {
             (s.shot, s.serve) = (None, false);
         }
     }
-    let paused = super::front_end::paused(w);
+    // B888: nor under the loading screen: a machine's load takes its own time, and the intro's clock running behind
+    // it would start the match on a frame of that machine's own (a bug recording's replay then goes its own way)
+    let paused = super::front_end::paused(w) || crate::mode::covered(w);
     let keys = w.resource::<ButtonInput<KeyCode>>();
     let mut skip = keys.any_just_pressed([KeyCode::Enter, KeyCode::Space, KeyCode::KeyJ]);
     let mut q = w.query::<&Gamepad>();

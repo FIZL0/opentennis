@@ -212,8 +212,8 @@ fn gauntlet_lobby_seats_the_next_rung() {
     guest.net.room.as_mut().unwrap().team = 0;
     assert_eq!(guest.team_target(1), Some(2), "the check is the Gauntlet's");
 
-    // the host's △ / ✕ / L1 on 3P: turned away, no seat command
-    for k in [Press { card: true, ..Press::default() }, Press { ok: true, ..Press::default() }, Press { next: true, ..Press::default() }, Press { kind_next: true, ..Press::default() }, Press { ok: true, right: true, ..Press::default() }] {
+    // the host's □ / ✕ / L1 on 3P: turned away, no seat command
+    for k in [Press { page: true, ..Press::default() }, Press { ok: true, ..Press::default() }, Press { next: true, ..Press::default() }, Press { kind_next: true, ..Press::default() }, Press { ok: true, right: true, ..Press::default() }] {
         m.screen = Screen::Lobby;
         m.sel = m.items().iter().position(|it| *it == super::super::Item::Seat(2)).expect("3P's card");
         out.clear();
@@ -306,7 +306,7 @@ fn challenge_lobby_seats_the_match() {
     let mut guest = opened(TEAM_CHALLENGE, false, true);
     guest.net.room = m.net.room.clone();
     assert_eq!(guest.team_target(1), None, "the guest's Swap team never lands on 3P or 4P");
-    for k in [Press { card: true, ..Press::default() }, Press { ok: true, ..Press::default() }, Press { next: true, ..Press::default() }] {
+    for k in [Press { page: true, ..Press::default() }, Press { ok: true, ..Press::default() }, Press { next: true, ..Press::default() }] {
         m.sel = m.items().iter().position(|it| *it == super::super::Item::Seat(3)).expect("4P's card");
         out.clear();
         m.lobby_step(k, &mut out);

@@ -320,7 +320,8 @@ pub(super) fn ago(saved: u64, now: u64) -> String {
 
 /// The clock now (seconds since 1970; M198: the browser's too, it has saves now).
 pub(super) fn now() -> u64 {
-    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    // T35: the bug recording's clock
+    (crate::bug_record::unix_micros() / 1_000_000).max(0) as u64
 }
 
 /// The match's flags when a save is being resumed: its own setup's, with `--pads` given to today's devices (the menu's

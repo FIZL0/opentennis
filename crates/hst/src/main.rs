@@ -364,14 +364,17 @@ fn main() {
     // B374: where the game's file is, before an update swaps it; a Windows update's leftover opentennis.exe.old goes
     update::cleanup();
     disc::resolve(&mut argv);
+    // T35: `HST_REPLAY`: a bug recording played again, in a scratch data folder with the recording's files
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    bug_record::replay_setup(&mut argv);
     // M143: settings, mods and the rest in the per-user folder, the ones beside the disc brought over once
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     store::init(&argv[0]);
     // hst-log.txt beside settings.txt when nobody reads the output, as on the phones (`logfile.rs`)
     #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-    logfile::unwatched_to(&disc::data_dir());
+    logfile::unwatched_to(&log_dir(&argv[0]));
     #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-    steam_log_to(&disc::data_dir());
+    steam_log_to(&log_dir(&argv[0]));
     start(argv);
 }
 
@@ -403,6 +406,9 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
 
 /// The app for `argv` = disc, flags (see the module doc).
 fn start(argv: Vec<String>) {
+    // T35: the bug recording from launch (the session's seed and clock, the frames' keys and pads)
+    #[cfg(not(target_arch = "wasm32"))]
+    bug_record::begin(bug_record::Start { build: BUILD_ID, utc_offset: chrono::Local::now().offset().local_minus_utc(), args: &argv, data: store::dir(argv.first().map_or("", String::as_str)) });
     let start_flags = play::save_game::StartFlags(match_flags(&argv));
     let challenge = play::challenge_setup::Flags::from_args(&argv);
     let first_server = play::first_server::FirstServer::from_args(&argv);
@@ -525,7 +531,7 @@ fn start(argv: Vec<String>) {
     }
     // B788: the desktops' controllers through SDL; a `--shot`/`HST_MENU` run starts no pad input at all
     #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-    if !quiet {
+    if !quiet && !bug_record::replaying() {
         app.add_plugins(hst_base::sdl_pad::plugin);
     }
     // B787: the window moved to X11 for Steam, in the log
@@ -577,6 +583,8 @@ fn start(argv: Vec<String>) {
     app.add_plugins(graphics::plugin::<play::Game>).insert_resource(gfx);
     app.add_plugins((noise::plugin, mash::plugin, spring::plugin, chat::plugin, vertex_patch::plugin));
     app.add_plugins(device::plugin);
+    // B870: the disc characters' back hair kept outside the body
+    app.add_plugins(hst_base::hair_chain::plugin);
     // M91a1: the iPhone's on-screen pad, kept through mode switches
     app.add_plugins(play::touch_pad::plugin);
     // B748: no splash to tap first
@@ -601,8 +609,9 @@ fn start(argv: Vec<String>) {
         app.add_systems(Last, web::heap_growth);
     }
     if std::env::var_os("HST_KEYS").is_some() {
-        app.add_systems(PreUpdate, scripted_keys.after(bevy::input::InputSystems));
+        app.add_systems(PreUpdate, scripted_keys.after(bevy::input::InputSystems).before(bug_record::Keys));
     }
+    bug_record_systems(&mut app);
     if menu {
         // `hst net … --play`: this machine's players on the keyboard, then pads 0, 1
         let first = match play::netplay::PENDING.lock().unwrap().take() {
@@ -622,6 +631,8 @@ fn start(argv: Vec<String>) {
             None if disc::WAITING.load(std::sync::atomic::Ordering::Relaxed) => mode::Mode::new(no_disc_mode),
             None => mode::Mode::new(menu_mode),
         };
+        // B890: `HST_REPLAY=FILE --match N`: that match straight away
+        let first = bug_record::replay_match().map_or(first, |flags| match_mode(&args.iso, &flags, mode::Mode::new(menu_mode)));
         app.add_plugins((mode::plugin, inspect::render)).insert_resource(mode::Next(Some(first)));
     } else if args.play {
         // a mode too, so its quit (the pause menu's Return to the Menu, the result screen) lands in the main menu
@@ -784,6 +795,7 @@ fn match_flags(argv: &[String]) -> Vec<String> {
 /// The menu's match in this app: `flags` read as on the command line (the settings' `--no-upscale` and
 /// graphics flags take effect here); its quit comes back to `back`.
 pub fn match_mode(iso: &str, flags: &[String], back: mode::Mode) -> mode::Mode {
+    bug_record::match_started(flags);
     let Cli { mut args, gfx, upscale, viewer_mod, mod_slot, slot_mods, swap_hands, names, handicaps, offbeat, umpire_mod, court_mod, .. } = parse(std::iter::once(iso.to_string()).chain(flags.iter().cloned()));
     textures::set(iso, upscale);
     let cover = loading::cover(args.iso.clone(), args.court, court_mod.as_ref().and_then(|c| c.loading_picture()));
@@ -967,6 +979,8 @@ fn load_court(
     // the game loads every in-season sky but draws only the first; its colour also clears the screen
     let mut sky = None;
     let (mut shade_frame, mut shade_casters) = (None, Vec::new());
+    // B893: the hole model the players cast their own shadows on, for a court with no shade map (court 7)
+    let (mut ground_hole, mut players_ground) = (None, false);
     for e in list.iter().filter(|e| matches!(e.dir.as_str(), "hole" | "bg")).filter(this_hole).filter(|e| layout::in_season(&e.stem, season)) {
         if e.stem.contains("_sky") {
             if sky.is_some() {
@@ -975,6 +989,9 @@ fn load_court(
             sky = sky_colour.get(&e.stem).copied();
         }
         // the sun-shade map frames the hole model (court 7 has none)
+        if e.dir == "hole" && hole_box.contains_key(&e.stem) {
+            ground_hole = Some(e.stem.clone());
+        }
         if let Some(&(lo, hi)) = hole_box.get(&e.stem).filter(|_| e.dir == "hole" && n != 7) {
             shade_frame = Some((hst_sim::shade::Frame::new(lo, hi, 1.0, [0.0; 3]), e.stem.clone()));
         }
@@ -1037,6 +1054,7 @@ fn load_court(
         .with_scale(Vec3::splat(s));
         let shape = model_shapes.get(&e.stem).cloned().unwrap_or_default();
         let near = matches!(e.dir.as_str(), "tree" | "prop");
+        let whole = matches!(e.dir.as_str(), "structure" | "billboard");
         let cast = p.code[3] != b'0' && (17..=19).contains(&p.category);
         let own = posed.remove(&k).zip(raw_models.get(stem)).zip(anims.get(stem)).and_then(|((motion, (model, _)), (anim, tags))| {
             spawn_posed(commands, root, t, motion, model, |mi, pi| anim.uv_track(mi, pi), tags, parts, meshes)
@@ -1055,6 +1073,13 @@ fn load_court(
             let (lo, hi) = placed_box(parts, meshes, &t);
             if lo.cmple(hi).all() {
                 commands.entity(e).insert(play::net_hide::NearBox { lo, hi });
+            }
+        }
+        // B887: structures and billboards too (Alpine Heights' umpire chair at the net post), in cut-aways only
+        if whole && !play::net_hide::picked(p.category, p.pos) {
+            let (lo, hi) = placed_box(parts, meshes, &t);
+            if lo.cmple(hi).all() {
+                commands.entity(e).insert((play::net_hide::NearBox { lo, hi }, play::net_hide::CutawayOnly));
             }
         }
         if play::net_hide::picked(p.category, p.pos) {
@@ -1104,10 +1129,18 @@ fn load_court(
         // B605: a court whose collision can't be read gets no shade map (the match says why, `court_load`)
         // G2: Shadows Original draws the props' shadows the game's way
         shadow::projected::spawn(commands, root, &shade_casters, model, mats);
+        players_ground = true;
         match world {
             Ok(world) => commands.insert_resource(shade::build(frame, &shade_casters, model, mats, world)),
             Err(e) => error!("court {n} shade map: {e}"),
         }
+    }
+    // B893: a court with no shade map (court 7) still has its players cast their own sharp shadows on its hole, along
+    // its sun
+    if let (false, Some(hole), Some(_)) = (players_ground, ground_hole, sun)
+        && let Some((model, Some(mats))) = raw_models.get(&hole)
+    {
+        shadow::players::spawn_ground(commands, root, model, mats);
     }
     // clouds: singles only (the game makes them in doubles too but neither moves nor draws them)
     if args.singles {
@@ -1224,17 +1257,19 @@ fn match_weather(commands: &mut Commands, iso: &mut Iso, args: &Args, exe: &hst_
     // every frame it's up from P1's pick (`main_menu::flame`); a match started without the menus takes a
     // clock-picked count of draws instead
     // online, the host's seed (`handshake::MatchSeed`, or `hst net`'s room seed) is taken as is
-    let seed = seed.unwrap_or_else(|| {
+    // B890: a replay of one match takes its recorded seed
+    let seed = seed.or_else(bug_record::replay_seed).unwrap_or_else(|| {
         std::env::var("HST_WEATHER_SEED").ok().and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok()).or_else(play::netplay::seed).map_or_else(
             || {
                 play::main_menu::flame::rand().map_or_else(
-                    || hst_sim::rng::Seed::after(web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.subsec_micros() % 65536)),
+                    || hst_sim::rng::Seed::after((bug_record::dice() % 65536) as u32),
                     |mut rand| hst_sim::rng::Seed { shared: rand.next(), rand },
                 )
             },
             hst_sim::rng::Seed::shared,
         )
     });
+    bug_record::note_seed(&seed);
     let r = seed.rand;
     let mut mt = hst_sim::weather::Mt::new(seed.shared);
     let schedule = hst_sim::weather::schedule(&odds, &wind, args.games, args.sets, players, || mt.next());
@@ -1753,6 +1788,13 @@ fn follow(mut camera: Query<&mut Transform, With<Orbit>>, rigs: Query<(&characte
     *t = Transform::from_translation(focus + Vec3::new(v[1].sin(), 0.25, v[1].cos()) * v[0]).looking_at(focus, Vec3::Y);
 }
 
+/// B892: the folder hst-log.txt goes in: the player's data folder, or a replay's scratch one (its `HST_DATA`, which
+/// [`disc::data_dir`] doesn't follow), so a replay doesn't rotate the player's own log away. Call after `store::init`.
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+fn log_dir(iso: &str) -> std::path::PathBuf {
+    if bug_record::replaying() { store::dir(iso) } else { disc::data_dir() }
+}
+
 /// B758: under Steam (`SteamDeck=1`, or stderr a pipe or socket, which Steam hands to journald) stderr, where the log
 /// lines go, goes on where it went and into `dir/hst-log.txt` too (the launch before's kept as
 /// `hst-log-previous.txt`; stdout stays as it is), with the frame-rate log on, so a Deck has the fps, stall and slow-frame lines as a file. Call before the app's threads start,
@@ -1965,6 +2007,23 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
     keys.press(key);
     *pressed_at = time.elapsed_secs();
     *hold = secs;
+}
+
+/// T35: the bug recording's part of the app: its keys taken before the loading screen's hush drops a frame's presses, the
+/// loading screen's state at each frame's end, and a replay's end quits.
+fn bug_record_systems(app: &mut App) {
+    app.add_plugins(bug_record::plugin);
+    app.configure_sets(PreUpdate, bug_record::Keys.before(mode::hush));
+    app.add_systems(Last, (|w: &mut World| bug_record::set_covered(mode::covered(w))).in_set(bug_record::Covered));
+    if bug_record::replaying() {
+        app.add_systems(Last, |mut commands: Commands, mut exit: MessageWriter<AppExit>, mut told: Local<bool>| {
+            if bug_record::replay_done() && !std::mem::replace(&mut *told, true) {
+                info!("HST_REPLAY: done");
+                commands.insert_resource(mode::Quit);
+                exit.write(AppExit::Success);
+            }
+        });
+    }
 }
 
 fn auto_shot(mut commands: Commands, args: Res<Args>, time: Res<Time>, mut taken: Local<bool>, mut clip: Local<usize>, mut exit: MessageWriter<AppExit>) {

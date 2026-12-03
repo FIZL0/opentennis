@@ -132,14 +132,16 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             } else {
                 v.push((Act::UpDown, "Option"));
                 if listed {
-                    // B498: ◀ ▶ change a dropdown's row unopened
-                    v.extend([(Act::LeftRight, "Change"), (Act::Ok, "Open list")]);
+                    // B498: ✕ opens a dropdown; B877: ◀ ▶ do nothing
+                    v.push((Act::Ok, "Open list"));
                 } else if open {
                     // B411: Graphics' Advanced row opens its page
                     v.push((Act::Ok, match options::page(m.screen).get(s) {
                         Some(&options::Opt::Advanced) => "Open",
                         // M165: Add Voices opens the file picker
                         Some(&options::Opt::AddVoices) => "Add disc",
+                        // T35: Save Bug Report writes the file
+                        Some(&options::Opt::SaveBugReport) => "Save",
                         _ => "Change",
                     }));
                 }
@@ -218,7 +220,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if let Some(v) = m.name_acts(np, dev) {
                 return v.into_iter().map(|(a, l)| (a, l.to_string())).collect();
             }
-            if m.online_can_swap(dev) {
+            if m.added_com_target(dev).is_some() {
+                // B881: □ takes off the computer player it just added (Remove is □ on every screen)
+                v.push((Act::Page, "Remove"));
+            } else if m.online_can_swap(dev) {
                 // B792: online the host's □ cycles Singles, Doubles, Tournament as the lobby's (`Mode`)
                 v.push((Act::Page, "Mode"));
             } else if m.can_swap(dev) {
@@ -265,8 +270,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if me.ready {
                 v.push((Act::Back, "Cancel"));
             } else if m.adds_for(p, dev) {
-                // B828a: off goes the computer player it added
-                v.push((Act::Back, "Remove"));
+                // B828a: ○ backs out of adding the computer player (B881: Remove is its □, above)
+                v.push((Act::Back, "Back"));
             } else if m.online() && m.net.edit == Some(p) || m.seats[p].is_none() && m.players.iter().take(m.players()).any(|q| q.ready) {
                 v.push((Act::Back, "Back"));
             } else if m.seats[p] == Some(dev) && m.droppable(p) {
@@ -406,10 +411,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Lobby => {
             moves(&mut v, m.pill_axes());
             if m.lobby_bot() {
-                v.extend([(Act::Costume, "Costume"), (Act::Card, "Remove")]);
+                v.extend([(Act::Costume, "Costume"), (Act::Page, "Remove")]);
             }
             if m.kickable().is_some() {
-                v.push((Act::Card, "Kick"));
+                v.push((Act::Page, "Kick"));
             }
             // B396: this machine's own card: its costume and hand right there
             if m.lobby_own() {
@@ -422,12 +427,12 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if let Some(ok) = m.lobby_ok() {
                 v.push((Act::Ok, ok));
             }
-            // B449: the host's □ and Start, from anywhere
+            // B449: the host's △ (B880: □ is Remove, as on every screen) and Start, from anywhere
             if m.lobby_mode() {
-                v.push((Act::Page, "Mode"));
+                v.push((Act::Card, "Mode"));
             }
             if m.lobby_team().is_some() {
-                v.push((Act::Page, "Swap team"));
+                v.push((Act::Card, "Swap team"));
             }
             if m.net.hosting && m.net.room.is_some() && m.counting() == 0 {
                 v.push((Act::Name, "Start"));
@@ -655,7 +660,7 @@ mod tests {
         for s in [Screen::Display, Screen::Graphics, Screen::Advanced, Screen::Sound, Screen::ModSettings] {
             // (M165: nor Add Voices, which opens the file picker)
             // (F55: nor Name and Relay, which open the keys or their list)
-            for sel in (0..options::page(s).len()).filter(|&i| !matches!(options::page(s)[i], options::Opt::Advanced | options::Opt::AddVoices | options::Opt::Name | options::Opt::Relay)) {
+            for sel in (0..options::page(s).len()).filter(|&i| !matches!(options::page(s)[i], options::Opt::Advanced | options::Opt::AddVoices | options::Opt::SaveBugReport | options::Opt::Name | options::Opt::Relay)) {
                 let mut m = base(s);
                 (m.sel, m.editing) = (sel, Some(m.settings));
                 starts.push((m.clone(), Dev::Keys));

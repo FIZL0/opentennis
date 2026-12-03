@@ -12,7 +12,8 @@
 //! - `gpu_preprocess = on | off` (B706): GPU mesh preprocessing even on a driver Bevy keeps it off for (Adreno 730
 //!   and earlier, Mali drivers before 48), or CPU preprocessing on any GPU (as `HST_CPU_PREPROCESS=1`).
 //! - `uniform_skins = on | off` (B706): skins and morph weights in uniform buffers (WebGL2's layout) or in storage
-//!   buffers; by default uniform buffers exactly where preprocessing runs on the CPU for the driver's sake.
+//!   buffers; by default uniform buffers on every Adreno (B895) and where preprocessing runs on the CPU for the
+//!   driver's sake.
 //!
 //! The log says which switches were read, each mod costume as loaded (its size and a hash, to compare with another
 //! device's copy), each part as built, and per rig each part's state as drawn.

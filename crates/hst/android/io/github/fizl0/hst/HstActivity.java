@@ -2,8 +2,10 @@ package io.github.fizl0.hst;
 
 import android.app.NativeActivity;
 import android.app.PendingIntent;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -12,6 +14,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -218,6 +221,33 @@ public class HstActivity extends NativeActivity {
     @SuppressWarnings("deprecation")
     private static Intent intentBefore33(Intent i) {
         return i.getParcelableExtra(Intent.EXTRA_INTENT);
+    }
+
+    /** B874: the system's share sheet for `path`, one of the game's files (Settings → Save Bug Report's zip), as `mime`;
+     *  the app the player picks reads it through `Files`, for this share only. False when the file can't be shared. */
+    public boolean share(final String path, final String mime) {
+        final Uri uri;
+        try {
+            uri = Files.address(this, new File(path));
+        } catch (Exception e) {
+            return false;
+        }
+        if (uri == null) return false;
+        runOnUiThread(new Runnable() {
+            public void run() {
+                Intent send = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                // the grant reaches the picked app through the clip (Android 10's chooser preview reads it too)
+                send.setClipData(ClipData.newRawUri(new File(path).getName(), uri));
+                Intent chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(chooser);
+                } catch (Exception e) {
+                    // no app takes it: nothing opens, the side panel still says where the file is
+                }
+            }
+        });
+        return true;
     }
 
     /** A fresh process for the game: the native side's window can only be made once per process. */

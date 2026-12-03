@@ -152,9 +152,9 @@ const GRID: [(usize, f32, f32); CHARS] = [
     (11, 435.0, 360.0),
 ];
 
-/// B217: the dice for a Random pick (std's per-call hasher keys, never the match's RNG).
+/// B217: the dice for a Random pick (never the match's RNG); T35: the bug recording's, on the session's seed.
 fn dice() -> u64 {
-    std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8)
+    crate::bug_record::dice()
 }
 
 /// B296 / B368: the menus' layout on the window's view, in the centred 640×448 space reaching past it on the sides

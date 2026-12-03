@@ -75,7 +75,9 @@ fn four_names_make_two_teams() {
     m.tour_open(&mut vec![]);
     let line = |m: &Menu, l: Line| m.tour_lines().iter().position(|x| *x == l).unwrap();
     m.sel = line(&m, Line::Format);
-    m.step(Dev::Keys, press(|p| &mut p.right));
+    for k in [press(|p| &mut p.ok), press(|p| &mut p.down), press(|p| &mut p.ok)] {
+        m.step(Dev::Keys, k);
+    }
     assert!(m.tour.entry.rules.doubles);
     m.sel = line(&m, Line::Add);
     m.step(Dev::Keys, pointer::OK);

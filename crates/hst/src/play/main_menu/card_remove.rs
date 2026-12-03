@@ -64,12 +64,28 @@ impl Menu {
         true
     }
 
-    /// 1P's □ on the card it's on (`true`: taken).
+    /// 1P's □ on the card it's on, or (B881) while it picks for the computer player it just added (`true`: taken).
     pub(super) fn remove_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
-        match self.remove_target(dev).filter(|_| k.page) {
+        if !k.page {
+            return false;
+        }
+        if let Some(p) = self.added_com_target(dev) {
+            self.drop_added_com(p, out);
+            return true;
+        }
+        match self.remove_target(dev) {
             Some(p) => self.remove_card(p, out),
             None => false,
         }
+    }
+
+    /// B881: the computer player `dev` added on the select and still picks for, which its □ takes off again (Remove
+    /// is □ on every screen; ○ still backs out of the add too).
+    pub(super) fn added_com_target(&self, dev: Dev) -> Option<usize> {
+        if self.screen != Screen::Chars || self.card_hover.is_some() || self.carry.is_some() {
+            return None;
+        }
+        self.driven(dev).filter(|&p| self.adds_for(p, dev))
     }
 
     /// A tap on slot `p`'s Remove pill (`dev`: the pointer's): the keyboard's mouse or 1P's own device, not another
@@ -84,11 +100,12 @@ impl Menu {
 }
 
 /// The remove hint on seat `p`'s band (the words and the button in the driver's art), shared by the online host's
-/// lobby (△: a computer's Remove, a guest's Kick, on the focused card) and the local select (□ Remove, F33).
+/// lobby (□: a computer's Remove, a guest's Kick, on the focused card; B880: □ is Remove on every screen) and the local
+/// select (□ Remove, F33).
 pub(super) fn hint(m: &Menu, p: usize, com: bool) -> Option<(&'static str, Option<(legend::Style, u8)>)> {
     let style = m.lead().map(|d| legend::dev_style(if let Dev::Pad(e) = d { Some(e) } else { None }));
     if m.screen == Screen::Lobby && m.net.hosting && m.lobby_focus() == Some(p) {
-        return Some((if com { "Remove" } else { "Kick" }, style.map(|s| (s, 3))));
+        return Some((if com { "Remove" } else { "Kick" }, style.map(|s| (s, super::roster::MODE_GLYPH))));
     }
     (m.hovered_card() == Some(p) && m.card_removable(p)).then(|| ("Remove", style.map(|s| (s, super::roster::MODE_GLYPH))))
 }

@@ -105,14 +105,14 @@ pub(super) fn sides(m: &Menu) -> Option<[Vec<(usize, f32)>; 2]> {
 }
 
 /// F64: → on a person (or a recent name, or + Add name) moves the cursor across to the panel's row nearest its height;
-/// ← on Draw moves it back to the people list's line nearest Draw's (the rules keep ← → for their values). The line
-/// it lands on, if the press moves across.
+/// ← on any panel row (a rule or Draw) moves it back to the people list's line nearest that row's height (B885). The
+/// line it lands on, if the press moves across.
 pub(super) fn across(m: &Menu, right: bool) -> Option<usize> {
     let [left, panel] = sides(m)?;
     let line = *m.tour_lines().get(m.sel)?;
     let (from, to) = if right && people_line(line) {
         (&left, &panel)
-    } else if !right && line == Line::Draw {
+    } else if !right && !people_line(line) {
         (&panel, &left)
     } else {
         return None;
@@ -264,7 +264,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
                     // one tap takes the person off the list
                     let xr = [rx + rw - 30.0, ry + 3.0, 24.0, rh - 6.0];
                     d.label("x", xr[0] + 12.0, ry + 4.0, 16.0, 20.0, if on { INK } else { MUTED });
-                    d.hit(xr, pointer::Act::Row(i, super::Press { card: true, ..Default::default() }));
+                    d.hit(xr, pointer::Act::Row(i, super::Press { page: true, ..Default::default() }));
                 }
             }
             Line::Add => {
@@ -318,9 +318,12 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     if names.is_empty() && !m.tour.online {
         // the empty list says what to do
         let under = rects.iter().filter(|(i, _)| people_line(lines[*i])).map(|(_, r)| r[1] + r[3]).fold(y + 34.0, f32::max);
-        d.outlined(|d| {
-            para(d, "Add everyone who's playing, one name each. Draw pairs them into teams (doubles) and puts everyone in a random place in the cup.", lx, under + 10.0, lw, 13.0, 4, WHITE);
-        });
+        // B877: one short line, only where it fits above the bottom
+        if under + 10.0 + 13.0 <= y + h {
+            d.outlined(|d| {
+                para(d, "Add a name for everyone playing.", lx, under + 10.0, lw, 13.0, 1, WHITE);
+            });
+        }
     }
     if !wide {
         // B825: narrow, the lobby's line takes the count's place
@@ -614,7 +617,7 @@ fn draw_bracket(d: &mut Draw, m: &Menu, c: &Cup, area: [f32; 4], next: Option<(u
     let p = places(c, area);
     let rounds = c.rounds();
     let rh = row_h(&p);
-    let reveal = m.tour.revealed.map_or(f32::MAX, |t| Instant::now().duration_since(t).as_secs_f32());
+    let reveal = m.tour.revealed.map_or(f32::MAX, |t| crate::bug_record::instant().duration_since(t).as_secs_f32());
     let won = |r: usize, i: usize| c.results[r][i].is_some_and(|s| !s.bye);
     // the lines: the plain ones first, the gold over them
     for gold in [false, true] {
@@ -695,7 +698,7 @@ fn vs_bar(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], 
                 "Playing it out...".to_string()
             } else {
                 let start = match m.tour.start_at {
-                    Some(t) => format!("Starts in {}", t.saturating_duration_since(Instant::now()).as_secs() + 1),
+                    Some(t) => format!("Starts in {}", t.saturating_duration_since(crate::bug_record::instant()).as_secs() + 1),
                     None => "Play when ready".into(),
                 };
                 let two = if r.doubles { "two computer teams" } else { "two computer players" };

@@ -171,6 +171,8 @@ fn setup(
         }
     }
     kept.fog = c.light.as_ref().map(|l| l.fog.as_ref().map_or((NO_FOG, Vec4::ONE), |f| (Vec4::new(255.0 * (1.0 - f.amount[0]), 255.0 * (1.0 - f.amount[1]), f.near, f.far), f.colour.extend(1.0))));
+    // the players' own shadows fall on the mod's ground, not the hidden layout court's
+    crate::shadow::players::spawn_ground_tris(&mut commands, root, ground(c, args.singles));
     // the layout court's ball and figure shading comes from its own (unseen) casters: none here
     commands.remove_resource::<crate::shade::Shade>();
     // the shadows fall from the manifest's sun (raised to at least 50°, as the game's)
@@ -357,6 +359,40 @@ fn seat(doc: &gltf::Document, singles: bool) -> Option<[f32; 3]> {
 /// match of this kind at rest, leaving out the light pools and rays (`@add` / `@sub` materials) and other primitives
 /// than triangle lists. Empty when the file can't be read.
 pub fn solid(c: &Court, singles: bool) -> Vec<[Vec3; 3]> {
+    triangles(c, singles).into_iter().map(|(t, _)| t).collect()
+}
+
+/// B879: the ground of `court.glb` the players' own shadows fall on, as triangles in the layout court's game space:
+/// [`solid`]'s triangles, less the blended ones lying on opaque ground (a decal or painted line over the court surface:
+/// a shadow drawn on both would darken twice). A blended floor with nothing under it stays (Get a Grip's Shadows
+/// court has its baselines' ground only so).
+pub fn ground(c: &Court, singles: bool) -> Vec<[Vec3; 3]> {
+    let tris = triangles(c, singles);
+    let opaque: Vec<[Vec3; 3]> = tris.iter().filter(|(t, blend)| !blend && flat(t)).map(|(t, _)| *t).collect();
+    tris.into_iter().filter(|(t, blend)| !blend || !opaque.iter().any(|o| lies_on(t, o))).map(|(t, _)| t).collect()
+}
+
+/// A triangle lying flat (game up −y, either winding: normal at least 45° up).
+fn flat(t: &[Vec3; 3]) -> bool {
+    (t[1] - t[0]).cross(t[2] - t[0]).try_normalize().is_some_and(|n| n.y.abs() >= std::f32::consts::FRAC_1_SQRT_2)
+}
+
+/// Whether `t`'s middle lies on the flat triangle `o`: inside it seen from above, within 5 cm of its plane.
+fn lies_on(t: &[Vec3; 3], o: &[Vec3; 3]) -> bool {
+    let p = (t[0] + t[1] + t[2]) / 3.0;
+    let side = |a: Vec3, b: Vec3| (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+    let s = [side(o[0], o[1]), side(o[1], o[2]), side(o[2], o[0])];
+    if !(s.iter().all(|&s| s >= 0.0) || s.iter().all(|&s| s <= 0.0)) {
+        return false;
+    }
+    let n = (o[1] - o[0]).cross(o[2] - o[0]);
+    // the plane's height under p: n·(q − o0) = 0 solved for q.y
+    let y = o[0].y - (n.x * (p.x - o[0].x) + n.z * (p.z - o[0].z)) / n.y;
+    (p.y - y).abs() < 0.05
+}
+
+/// [`solid`]'s triangles, each with whether its material is blended.
+fn triangles(c: &Court, singles: bool) -> Vec<([Vec3; 3], bool)> {
     let Ok((doc, blob)) = crate::mods::open(&c.dir.join("court.glb")).inspect_err(|e| warn!("court mod {}: {e}", c.id)) else { return Vec::new() };
     let worlds = worlds(&doc);
     let space = doc.nodes().find(|n| n.name() == Some("game_space")).map_or(Mat4::IDENTITY, |n| worlds[n.index()]);
@@ -380,7 +416,8 @@ pub fn solid(c: &Court, singles: bool) -> Vec<[Vec3; 3]> {
             let Some(pos) = r.read_positions() else { continue };
             let pos: Vec<Vec3> = pos.map(|v| m.transform_point3(Vec3::from(v))).collect();
             let idx: Vec<u32> = r.read_indices().map_or_else(|| (0..pos.len() as u32).collect(), |i| i.into_u32().collect());
-            out.extend(idx.as_chunks::<3>().0.iter().filter_map(|t| Some([*pos.get(t[0] as usize)?, *pos.get(t[1] as usize)?, *pos.get(t[2] as usize)?])));
+            let blend = p.material().alpha_mode() == gltf::material::AlphaMode::Blend;
+            out.extend(idx.as_chunks::<3>().0.iter().filter_map(|t| Some(([*pos.get(t[0] as usize)?, *pos.get(t[1] as usize)?, *pos.get(t[2] as usize)?], blend))));
         }
     }
     out
@@ -912,6 +949,25 @@ mod tests {
             }
         }
         eprintln!("{} court mods seat the umpire", courts.len());
+    }
+
+    /// B879: every court mod under `$HST_MODS` has ground for the players' own shadows under the middle of the court
+    /// and both baselines (a flat triangle there on the court's level), and no blended piece of it lies on opaque ground.
+    #[test]
+    fn every_court_mod_has_ground_for_the_player_shadows() {
+        let Ok(root) = std::env::var("HST_MODS") else { return eprintln!("no HST_MODS, skipped") };
+        let courts = crate::mods_court::list(std::path::Path::new(&root));
+        for c in &courts {
+            let (tris, all) = (ground(c, false), triangles(c, false));
+            for z in [-11.885, 0.0, 11.885] {
+                let p = Vec3::new(0.0, 0.0, z);
+                assert!(tris.iter().any(|t| flat(t) && lies_on(&[p; 3], t)), "{}: no ground at z {z}", c.id);
+            }
+            let opaque: Vec<_> = all.iter().filter(|(t, b)| !b && flat(t)).map(|(t, _)| t).collect();
+            let decals = all.iter().filter(|(t, b)| *b && opaque.iter().any(|o| lies_on(t, o))).count();
+            assert_eq!(tris.len() + decals, all.len(), "{}", c.id);
+        }
+        eprintln!("{} court mods have ground for the player shadows", courts.len());
     }
 
     /// B510: Dubno's helicopter (`$HST_MODS`, the mods repo's `out/mods`) is one placed piece whose boxes over 0.5 m up
