@@ -11,15 +11,11 @@ mod tests {
     const ISO: &str = hst_data::fixture::ISO_PATH;
 
     fn set_up(chars: Vec<usize>, court: usize, human: bool) -> App {
-        set_up_seats(chars, court, [human, false, false, false])
-    }
-
-    fn set_up_seats(chars: Vec<usize>, court: usize, seats: [bool; 4]) -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
         app.insert_resource(Args { iso: ISO.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court, stage: None, play: true, singles: false, chars, outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 6, pads: None });
-        app.insert_resource(Pads { seats: Some(seats), autoplay: false, ..default() });
+        app.insert_resource(Pads { seats: Some([human, false, false, false]), autoplay: false, ..default() });
         app.insert_resource(Replay(Default::default()));
         app.init_resource::<TickPads>();
         app.world_mut().spawn((GameSpace, Transform::default(), Visibility::default()));
@@ -32,8 +28,6 @@ mod tests {
     /// A human player 0 that runs at the other team's ball once it is on its half and presses ○ near it.
     #[derive(Default)]
     struct Driver {
-        /// The player it drives.
-        me: usize,
         /// Its rally shots are lobs (△).
         lobs: bool,
         /// B869: it stands still on every other ball coming at its team, leaving it to its partner.
@@ -47,11 +41,11 @@ mod tests {
 
     impl Driver {
         fn pad(&mut self, g: &Game) -> Pad {
-            let me = g.players[self.me].pos;
+            let me = g.players[0].pos;
             let [bx, _, bz] = g.flight.ball.pos;
             let side = if me[2] > 0.0 { 1.0 } else { -1.0 };
             let coming = g.flight.ball.vel[2] * side > 0.0;
-            let serving = g.phase == Phase::Serve && g.score.server == self.me as i32;
+            let serving = g.phase == Phase::Serve && g.score.server == 0;
             let stand = self.lazy && g.shots % 4 >= 2;
             let (tx, tz) = if serving || stand { (me[0], me[2]) } else if coming && bz * side > 0.0 { (bx, bz) } else { (me[0], me[2]) };
             let (dx, dz) = (tx - me[0], tz - me[2]);
@@ -238,7 +232,7 @@ mod tests {
     /// B869: a doubles match of human player 0 (`Driver`, standing on every other ball) beside computer player 2,
     /// against computer players 1 and 3 whose rally shots are all lobs, over `ticks`: each lob at team 0.
     fn human_team_lobs(chars: Vec<usize>, court: usize, ticks: usize, verbose: bool) -> Vec<HumanTeamLob> {
-        let mut app = set_up_seats(chars, court, [true, false, false, false]);
+        let mut app = set_up(chars, court, true);
         let mut drive = Driver { lazy: true, at_ball: true, ..default() };
         let run = |r: &Shot| ((r.vec[0] - r.pos[0]).powi(2) + (r.vec[2] - r.pos[2]).powi(2)).sqrt();
         let mut lobs = vec![];
@@ -312,6 +306,7 @@ mod tests {
             for l in human_team_lobs(chars.clone(), court, ticks, false) {
                 lobs += 1;
                 gave_way += (l.gave_way > 0) as i32;
+                assert!(l.both < 2 || !l.keeps.is_empty(), "chars {chars:?} court {court} lob at tick {}: both lock on with no keep", l.tick);
                 for k in &l.keeps {
                     let at = format!("chars {chars:?} court {court} lob at tick {}: {k:.2?}", l.tick);
                     if k.nearer_net() {
