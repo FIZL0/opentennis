@@ -660,7 +660,8 @@ pub(super) fn warm(
 
 /// B864: nothing culled or hidden by the eye while the ceremony and the result page show (`crate::cull::Off`): the
 /// page's camera circles the winner and swept past background meshes that popped in and out. Held from the
-/// ceremony's start until it is gone (the page closed); in-match culling as before either side of it.
+/// ceremony's first frame (after `begin`) while it is in the world: the page closes by ending the app, and should the
+/// ceremony ever go before that, the hold goes with it and in-match culling is as before.
 pub(super) fn uncull(mut commands: Commands, cer: Option<Res<Ceremony>>, mut held: Local<bool>) {
     crate::cull::hold(&mut commands, cer.is_some(), &mut held);
 }
