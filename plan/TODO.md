@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **F64** Tournament setup: Right on the people list (left column) jumps the cursor to the right-hand panel (count, Singles/Doubles, cup size, rules, Draw), Left jumps back, keeping the row nearest in height. Today the panel is only reachable by scrolling down past the names. Wide layout only; narrow stays one list. Check: a test in tests/tour_setup.rs presses Right on a name row and lands on a panel row, Left returns. | files: crates/hst/src/play/main_menu/tour.rs, crates/hst/src/play/main_menu/tour_screen.rs, crates/hst/src/play/main_menu/tests/tour_setup.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
