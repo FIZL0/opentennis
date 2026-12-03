@@ -124,6 +124,13 @@ impl Score {
         let late = self.games[0].max(self.games[1]) >= 5;
         (p * if late { 1.0 } else { 0.8 }).min(1.0)
     }
+
+    /// How much the head weighs the risk of missing, against its usual: more on a big point (`pressure`), less
+    /// with a lead in games to play with (a break up or more swings freer), more when behind.
+    pub fn caution(&self) -> f32 {
+        let lead = (f32::from(self.games[0]) - f32::from(self.games[1])).clamp(-2.0, 2.0);
+        (1.0 + self.pressure()) * (1.0 - 0.15 * lead)
+    }
 }
 
 /// What the bot has learnt of the opponent's habits this match, seen from the bot's end (`frame`): where the
@@ -276,7 +283,7 @@ impl Head {
         let them = expected(s, shot);
         let late = (late_by(c.at, them, shot, target) / Self::LATE).tanh();
         let risk = risk(s, c, shot, target, f);
-        let mut v = Self::W_OPEN * late - Self::W_RISK * (1.0 + s.score.pressure()) * risk;
+        let mut v = Self::W_OPEN * late - Self::W_RISK * s.score.caution() * risk;
         v += fit(s, c, shot, target, f);
         if self.depth == TacticsDepth::NextBall {
             v += Self::W_NEXT * next_ball(s, target, f);
@@ -334,6 +341,8 @@ pub fn contact(me: V3, s: &Sight, delay: u32) -> Option<Contact> {
     }
     let bounced_first = s.bounce.filter(|b| b.at[1] * me[2] > 0.0 && (line - b.at[1]) / vz > 0.0);
     if let Some(b) = bounced_first {
+        // the eyes count the bounce's ticks from the bot's now already; the out-of-the-air path below counts from
+        // the seen ball, `delay` ticks back
         let ticks = b.ticks as f32 + (line - b.at[1]).abs() / vz.abs();
         let x = b.at[0] + s.ball_vel[0] / vz * (line - b.at[1]);
         return Some(Contact { at: [x, line], height: Head::BOUNCED_HEIGHT, volley: false, ticks });
@@ -401,7 +410,8 @@ fn risk(s: &Situation, c: &Contact, shot: Shot, target: [f32; 2], f: f32) -> f32
 
 /// How well `shot` suits the ball and the opponent's place (beyond the open court).
 fn fit(s: &Situation, c: &Contact, shot: Shot, target: [f32; 2], f: f32) -> f32 {
-    let them_depth = s.them[2] * f;
+    // where the bot expects them as the ball arrives (their habit, else where they stand)
+    let them_depth = expected(s, shot)[1] * f;
     let my_depth = -c.at[1] * f;
     match shot {
         // the deeper the bot stands, the more an overhead can go wrong

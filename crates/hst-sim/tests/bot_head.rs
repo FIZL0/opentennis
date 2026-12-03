@@ -145,23 +145,30 @@ fn it_plays_safer_on_a_big_point() {
     let big = at(Score { points: [2, 3], games: [5, 5], serving: true });
     let margin = |c: Choice| (4.115 - c.target[0].abs()).min(11.885 - c.target[1]);
     assert!(margin(big) > margin(calm), "{calm:?} {big:?}");
+    // a lead to play with swings freer than a deficit, at the same point
+    let ahead = at(Score { points: [1, 1], games: [4, 1], serving: false });
+    let behind = at(Score { points: [1, 1], games: [1, 4], serving: false });
+    assert!(Score { games: [4, 1], ..Score::default() }.caution() < Score { games: [1, 4], ..Score::default() }.caution());
+    assert!(margin(ahead) <= margin(behind), "{ahead:?} {behind:?}");
 }
 
 #[test]
 fn the_hands_point_the_stick_at_the_heads_target_as_they_press() {
     let head = Head::default();
     let none = Habits::default();
-    for (them_x, want) in [(3.5f32, -1.0f32), (-3.5, 1.0)] {
-        let me = [0.0, 0.0, -11.5];
+    // from the −z end, and from the +z end with the camera looking from there (the stick turned through the screen)
+    for (end, them_x, want) in [(1.0f32, 3.5f32, -1.0f32), (1.0, -3.5, 1.0), (-1.0, 3.5, -1.0), (-1.0, -3.5, 1.0)] {
+        let me = [0.0, 0.0, -11.5 * end];
+        let flipped = end < 0.0;
         let mut hands = Hands::exact(7);
         let mut pad = VirtualPad::default();
         let mut pressed = None;
         // a flat volley-height ball straight down the middle; the bot's eyes read it perfectly
         for t in 0..80u32 {
-            let ball = [0.0, -1.0, 6.0 - 0.3 * t as f32];
-            let sight = Sight { ball, ball_vel: [0.0, 0.0, -0.3], bounce: None };
-            let choice = pick(&head, me, [them_x, 0.0, 11.0], &sight, &none);
-            let v = View { tick: t, moment: Moment::Rally, serving: false, me, ball, ball_vel: sight.ball_vel, flipped: false };
+            let ball = [0.0, -1.0, (6.0 - 0.3 * t as f32) * end];
+            let sight = Sight { ball, ball_vel: [0.0, 0.0, -0.3 * end], bounce: None };
+            let choice = pick(&head, me, [them_x, 0.0, 11.0 * end], &sight, &none);
+            let v = View { tick: t, moment: Moment::Rally, serving: false, me, ball, ball_vel: sight.ball_vel, flipped };
             hands.tick(&v, Some(&sight), 0, &choice.plan(), &mut pad);
             let out = pad.send();
             if out.buttons != 0 {
@@ -173,7 +180,13 @@ fn the_hands_point_the_stick_at_the_heads_target_as_they_press() {
         assert_eq!(out.buttons, choice.shot.button());
         // the stick leans the way the target lies: away from the opponent
         assert!(choice.target[0] * want > 0.0 && choice.aim[0] * want > 0.0, "{choice:?}");
-        assert!((out.lx as f32 - 128.0) * want > 20.0, "{out:?} {choice:?}");
+        // through the screen: seen from the +z end, court +x is stick left
+        let screen = if flipped { -want } else { want };
+        assert!((out.lx as f32 - 128.0) * screen > 20.0, "{out:?} {choice:?}");
+        // and the stick's along-court part points the way the ball goes (toward their end: stick up on screen)
+        if choice.aim[1].abs() > 0.2 {
+            assert_eq!(out.ly < 0x80, choice.aim[1] * end > 0.0, "{out:?} {choice:?}");
+        }
     }
 }
 
