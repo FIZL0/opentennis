@@ -63,9 +63,9 @@ fn the_dpad_reaches_every_strip_cell_and_play_at_any_width() {
         let first = rows.iter().position(|r| r.0 == SetupRow::Sets).expect("Sets");
         let all: std::collections::BTreeSet<usize> = (0..rows.len()).collect();
         assert_eq!(reach(a, first), all, "{a}: every row from Sets");
-        for i in 0..rows.len() {
-            assert!(reach(a, i).contains(&first), "{a}: back to Sets from {:?}", rows[i].0);
-            assert!(moves(a, i).iter().any(|&j| j != i), "{a}: {:?} can be left", rows[i].0);
+        for (i, row) in rows.iter().enumerate() {
+            assert!(reach(a, i).contains(&first), "{a}: back to Sets from {:?}", row.0);
+            assert!(moves(a, i).iter().any(|&j| j != i), "{a}: {:?} can be left", row.0);
         }
         // ↓ from Start rank enters the strip on its first cell; ←→ keep to a line as drawn
         let start = rows.iter().position(|r| r.0 == SetupRow::Start).expect("Start rank");

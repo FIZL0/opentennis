@@ -303,7 +303,7 @@ fn play_button(d: &mut Draw, m: &Menu, rect: [f32; 4], i: usize) {
 }
 
 /// F28: a Setup strip cell's caption (the confirm strip's are capitals).
-fn caption(m: &Menu, row: SetupRow) -> &'static str {
+fn caption(row: SetupRow) -> &'static str {
     match row {
         SetupRow::Sets => "SETS",
         SetupRow::Games => "GAMES",
@@ -335,7 +335,7 @@ fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], geo: &SetupG
                 _ => gr.rules_list(n),
             };
             let arrows = row != SetupRow::Rules;
-            super::super::frame::Cell { label: caption(m, row), value, arrows, sel: m.rules.is_none() && i == m.sel, thumb: super::super::frame::Thumb::None }
+            super::super::frame::Cell { label: caption(row), value, arrows, sel: m.rules.is_none() && i == m.sel, thumb: super::super::frame::Thumb::None }
         })
         .collect();
     super::super::frame::strip(d, m, &g, &shown);
