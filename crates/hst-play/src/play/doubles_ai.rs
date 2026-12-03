@@ -589,6 +589,12 @@ pub(super) fn struck(g: &mut Game) {
 }
 
 impl Shared {
+    /// Tests: player `i`'s rally routine state and its shot record.
+    #[cfg(test)]
+    pub(super) fn probe(&self, i: usize) -> (&Rally, Shot) {
+        (&self.me[i].rally, self.records[i])
+    }
+
     /// Player `i`'s swing turned into its miss motion (a cancelled lock at its contact, a press that found nothing
     /// at its pose): its next step writes its own shot record as missed, so a partner following it takes over.
     pub(super) fn missed(&mut self, i: usize) {

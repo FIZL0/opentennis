@@ -128,6 +128,7 @@ mod court_load;
 mod carts;
 mod serve_retime;
 mod fifty_hz;
+mod doubles_lob;
 pub mod save_game;
 /// F8: a computer-only match played out unseen (the tournament's Skip to result).
 pub mod play_out;
