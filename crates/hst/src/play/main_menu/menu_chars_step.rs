@@ -142,6 +142,8 @@ impl Menu {
                 } else {
                     self.chars_done(out);
                     self.carry_pick(dev, &before);
+                    // B857: 1P's cursor on to the next player card
+                    self.card_after_pick(p, dev);
                 }
             }
         } else if k.back {
@@ -223,6 +225,11 @@ impl Menu {
                 out.push(Sound(2));
             }
             None if ok => out.push(Sound(1)),
+            // B857: 1P's pick in, nothing left to pick on its grid: ○ / ↓ off the cards do what they do there
+            None if (k.back || k.down) && self.driven(dev).is_some_and(|q| self.players[q].ready) => {
+                self.card_hover = None;
+                return false;
+            }
             None if k.back || k.down => {
                 self.card_hover = None;
                 out.push(Sound(if k.back { 1 } else { 0 }));

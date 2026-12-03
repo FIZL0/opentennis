@@ -15,10 +15,7 @@ fn p1_adds_a_computer_on_an_open_card() {
     assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(0)), "the cursor stays on 1P's own card");
     assert!((1..4).all(|q| m.add_com_slot(q) && !m.players[q].ready && m.players[q] == open[q]));
     assert!(m.held_coms().is_empty(), "no computer pick started");
-    // ↑ onto the player cards, → to 2P's open card: ✕ there adds a computer player
-    m.step(Dev::Keys, key(|p| &mut p.up));
-    assert_eq!(m.card_hover, Some(0));
-    m.step(Dev::Keys, key(|p| &mut p.right));
+    // B857: 1P's cursor is up on the next player card, 2P's open one: ✕ there adds a computer player
     assert_eq!(m.card_hover, Some(1));
     assert!(legend::acts(&m, Dev::Keys).contains(&(legend::Act::Ok, "Add CPU".into())));
     m.step(Dev::Keys, key(|p| &mut p.ok));
@@ -31,17 +28,14 @@ fn p1_adds_a_computer_on_an_open_card() {
     m.step(Dev::Keys, key(|p| &mut p.ok));
     assert!(m.players[1].ready && m.cell(1) == c);
     assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(0)));
-    // 3P: added, then ○ takes it off again, open as before
-    m.step(Dev::Keys, key(|p| &mut p.up));
-    m.step(Dev::Keys, key(|p| &mut p.right));
-    m.step(Dev::Keys, key(|p| &mut p.right));
+    // B857: and up on the next card, 3P's: added, then ○ takes it off again, open as before, the cursor still on it
     assert_eq!(m.card_hover, Some(2));
     m.step(Dev::Keys, key(|p| &mut p.ok));
-    assert_eq!(m.driven(Dev::Keys), Some(2));
+    assert_eq!((m.driven(Dev::Keys), m.card_hover), (Some(2), None));
     m.step(Dev::Keys, key(|p| &mut p.back));
     assert!(m.add_com_slot(2) && !m.bots[2]);
-    assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(0)));
-    // ↓ to the strip, Start: 3P and 4P fill with their automatic picks
+    assert_eq!((m.screen, m.driven(Dev::Keys), m.card_hover), (Screen::Chars, Some(0), Some(2)));
+    // ↓ (1P's pick in: off the cards, as from its grid) to the strip, Start: 3P and 4P fill with their automatic picks
     m.step(Dev::Keys, key(|p| &mut p.down));
     assert_eq!(m.screen, Screen::Confirm);
     m.sel = 0;
@@ -64,9 +58,42 @@ fn ready_people_stay_on_their_own_cards() {
     m.step(Dev::Keys, press(|p| &mut p.ok));
     assert_eq!((m.screen, m.driven(pad), m.driven(Dev::Keys)), (Screen::Chars, Some(1), Some(0)));
     assert!(m.add_com_slot(2) && m.add_com_slot(3));
-    // 2P's ↑ never goes up onto the cards (1P's alone)
+    // B857: 1P's pick sent its cursor up onto the next card, 2P's; 2P's ↑ never moves it (1P's alone)
+    assert_eq!(m.card_hover, Some(1));
     for _ in 0..30 {
         m.step(pad, press(|p| &mut p.up));
     }
-    assert_eq!(m.card_hover, None);
+    assert_eq!(m.card_hover, Some(1));
+}
+
+/// B857: the cursor after a pick. Singles, 1P alone: its pick goes up onto 2P's open card; ✕ adds a computer there
+/// (its pick open), ○ takes it off again and the cursor stays on that card; added again and picked, the cursor wraps
+/// on to the next card, 1P's own; ○ there undoes 1P's own pick, as on its grid.
+#[test]
+fn picks_move_the_cursor_on_and_back_keeps_it() {
+    let mut m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], ..default() };
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!((m.players[0].ready, m.card_hover), (true, Some(1)));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!((m.bots[1], m.driven(Dev::Keys), m.card_hover), (true, Some(1), None));
+    m.step(Dev::Keys, press(|p| &mut p.back));
+    assert_eq!((m.bots[1], m.card_hover), (false, Some(1)), "back after adding: still on 2P's card");
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    // both picks in: Ready to play?, nothing up on the cards
+    assert!(m.players[1].ready && m.screen == Screen::Confirm && m.card_hover.is_none());
+    // doubles: 4P's pick (the last card) wraps to the first
+    let mut m = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), None, None, None], ..default() };
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    m.card_hover = Some(3);
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!((m.players[3].ready, m.screen, m.card_hover), (true, Screen::Chars, Some(0)));
+    // ○ on the cards, 1P's pick in: undoes it, as on its grid
+    m.step(Dev::Keys, press(|p| &mut p.back));
+    assert_eq!((m.card_hover, m.players[0].ready), (None, false));
 }
