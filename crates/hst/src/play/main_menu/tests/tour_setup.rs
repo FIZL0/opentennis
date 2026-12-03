@@ -20,8 +20,8 @@ fn typing_leaves_the_scroll() {
     super::tour::sample(&mut m, "tour-big");
     (m.screen, m.tour.page, m.tour.cup) = (Screen::Tournament, super::tour::Page::Setup, None);
     // a line near the foot (the list scrolled to it), its name being typed on the keys (as a pad or touch opens them)
-    let row = m.tour_lines().iter().position(|l| *l == Line::Name(15)).unwrap();
-    (m.tour.row_back, m.sel, m.tour.typing) = (row, osk::START, Some((15, String::new(), true)));
+    let row = m.tour_lines().iter().position(|l| *l == Line::Name(10)).unwrap();
+    (m.tour.row_back, m.sel, m.tour.typing) = (row, osk::START, Some((10, String::new(), true)));
     assert_eq!(super::tour_screen::list_row(&m), row);
     let before = page_under_keys(&m);
     for k in [press(|p| &mut p.down), press(|p| &mut p.down), press(|p| &mut p.down), press(|p| &mut p.right), pointer::OK, press(|p| &mut p.up), pointer::OK, press(|p| &mut p.page)] {
@@ -58,12 +58,12 @@ fn left_right_step_a_rule() {
     assert_eq!(m.tour.entry.rules.sets, was);
 }
 
-/// F61: Tournament → Matches: Doubles → two teams named, the draw size down to 4 → Draw: the bracket names the teams
-/// (and computer teams) with both of a team's faces. The two teams' match opens a four-seat select: the Smiths' one
-/// person picks both their characters (never the other team's), the Joneses' two people one each (the second moving
-/// onto their team's seat with □); Start plays it as
-/// doubles with all four seats picked and the team names over the people. The cup keeps both of each team's
-/// characters and reads back as doubles.
+/// F61: Tournament → Matches: Doubles → three people named (B859: one name each), the draw size down to 4 → Draw, the
+/// drawn cup shown (B859a), Start: two teams of people (one of them a person with a computer partner) and two computer
+/// teams, the bracket with both of a team's faces. The two teams' match opens a four-seat select: the lone person
+/// picks both their characters (never the other team's), the pair one each (the second moving onto their team's seat
+/// with □); Start plays it as doubles with all four seats picked and the team names over the people. The cup keeps
+/// both of each team's characters and reads back as doubles.
 #[test]
 fn a_doubles_cup_from_setup_to_its_first_match() {
     let mut m = Menu::default();
@@ -73,26 +73,35 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     m.sel = line(&m, Line::Format);
     m.step(Dev::Keys, press(|p| &mut p.right));
     assert!(m.tour.entry.rules.doubles, "→ on Matches: Doubles");
-    for team in ["Smiths", "Joneses"] {
-        m.sel = line(&m, Line::Add);
+    m.sel = line(&m, Line::Add);
+    m.step(Dev::Keys, pointer::OK);
+    for name in ["Ann", "Bo", "Cy"] {
+        m.tour.typing.as_mut().expect("typing").1 = name.into();
         m.step(Dev::Keys, pointer::OK);
-        m.tour.typing.as_mut().expect("typing").1 = team.into();
-        m.step(Dev::Keys, pointer::OK);
-        m.step(Dev::Keys, press(|p| &mut p.back));
     }
+    m.step(Dev::Keys, press(|p| &mut p.back));
+    assert_eq!(m.tour.entry.people_names(), ["Ann", "Bo", "Cy"], "one line per person");
     m.sel = line(&m, Line::Size);
     m.step(Dev::Keys, press(|p| &mut p.left));
     assert_eq!((m.tour.entry.people(), m.tour.entry.size), (2, 4));
-    let out = m.step(Dev::Keys, press(|p| &mut p.name));
+    m.step(Dev::Keys, press(|p| &mut p.name));
+    assert!(m.tour.preview.is_some(), "the drawn cup shown before it starts");
+    let out = m.step(Dev::Keys, pointer::OK);
     assert!(out.contains(&Effect::TourSave));
     let c = m.tour.cup.clone().expect("drawn");
     assert!(c.doubles());
-    let names: Vec<String> = (0..4).map(|e| c.name(e)).collect();
-    assert_eq!(names, ["Smiths", "Joneses", "Computer Team 1", "Computer Team 2"]);
-    // the same entry drawn so the two teams meet first (the menu's own seed is random)
-    let c = (0..200).map(|seed| Cup::draw(c.entry.clone(), seed)).find(|c| c.next().is_some_and(|(r, i)| matches!(c.sides(r, i), [Side::In(0), Side::In(1)] | [Side::In(1), Side::In(0)]))).expect("a draw where they meet");
+    let mut people = c.entry.people_names();
+    people.sort();
+    assert_eq!(people, ["Ann", "Bo", "Cy"], "everyone on a team once");
+    assert_eq!((c.name(2), c.name(3)), ("Computer Team 1".into(), "Computer Team 2".into()));
+    // the team of one (a computer partner) and the pair
+    let lone = (0..2).find(|&e| c.entry.entrants[e].mate.is_empty()).expect("the odd one out");
+    let (lone_name, pair) = (c.entry.entrants[lone].name.clone(), c.entry.entrants[1 - lone].clone());
+    // the same entry drawn so the two teams meet first, the lone person's team on the upper line (the menu's own seed
+    // is random)
+    let c = (0..200).map(|seed| Cup::draw(c.entry.clone(), seed)).find(|c| c.next().is_some_and(|(r, i)| c.sides(r, i) == [Side::In(lone), Side::In(1 - lone)])).expect("a draw where they meet");
     let at = c.next().unwrap();
-    let smiths = (0..2).find(|&s| c.side(at.0, at.1, s) == Side::In(0)).unwrap();
+    let smiths = (0..2).find(|&s| c.side(at.0, at.1, s) == Side::In(lone)).unwrap();
     // the bracket: each team's two faces (eight characters played, all eight shown)
     let mut shown = c.clone();
     for e in 0..4 {
@@ -112,14 +121,13 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     assert_eq!((m.screen, m.doubles, m.tour.pick), (Screen::Chars, true, Some(at)));
     let (sl, sp, jl, jp) = (2 * smiths, 2 * smiths + 1, 2 * (1 - smiths), 2 * (1 - smiths) + 1);
     assert_eq!((m.seats[sl], m.seats[sp], m.seats[jl], m.seats[jp]), (Some(Dev::Open), None, Some(Dev::Open), None));
-    // B854: each team's label over its pair; B856: each first seat's card has its person's name (the second people
-    // were never named: blank)
+    // B854: each team's label over its pair; B856: each card has its person's name (the computer partner's blank)
     let mut teams = ["Team 1".to_string(), "Team 2".to_string()];
-    if smiths == 1 {
+    if (smiths == 1) != (lone == 1) {
         teams.reverse();
     }
     let named = |m: &Menu, p: usize| m.player_name(p);
-    assert_eq!((named(&m, sl), named(&m, jl), named(&m, sp), named(&m, jp)), (Some("Smiths".into()), Some("Joneses".into()), None, None));
+    assert_eq!((named(&m, sl), named(&m, jl), named(&m, sp), named(&m, jp)), (Some(lone_name.clone()), Some(pair.name.clone()), None, Some(pair.mate.clone())));
     assert_eq!(m.tour_team_names(), Some(teams));
     let pad = |k: u32| Dev::Pad(Entity::from_raw_u32(k).unwrap());
     // the Smiths' person, then the Joneses' two (the second onto their partner seat)
@@ -171,13 +179,13 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     assert_eq!(flag("--chars").split(',').count(), 4);
     let mut names = vec![String::new(); 4];
     for (p, &mp) in [0, 2, 1, 3].iter().enumerate() {
-        names[mp] = if p == sl { "Smiths".into() } else if p == jl { "Joneses".into() } else { String::new() };
+        names[mp] = if p == sl { lone_name.clone() } else if p == jl { pair.name.clone() } else if p == jp { pair.mate.clone() } else { String::new() };
     }
-    assert_eq!(flag("--names"), names.join(","), "each seat's own person's name; the unnamed second people blank");
+    assert_eq!(flag("--names"), names.join(","), "each seat's own person's name; the computer partner's blank");
     // the cup keeps both of each team's characters, and reads back as doubles
     let c = m.tour.cup.as_ref().unwrap();
-    assert_eq!(c.faces(0), [picks[sl], picks[sp]]);
-    assert_eq!(c.faces(1), [picks[jl], picks[jp]]);
+    assert_eq!(c.faces(lone), [picks[sl], picks[sp]]);
+    assert_eq!(c.faces(1 - lone), [picks[jl], picks[jp]]);
     let back = Cup::from_text(&c.to_text()).expect("the saved cup reads back");
     assert!(back.doubles() && back.faces(0) == c.faces(0) && back.faces(1) == c.faces(1));
     // a saved doubles cup resumed from Continue stays doubles
@@ -253,4 +261,82 @@ fn a_doubles_teams_people_stay_partners() {
     let out = m.step(lead, pointer::OK);
     assert!(out.contains(&Effect::Launch), "{out:?}");
     assert_eq!(m.seats, before);
+}
+
+/// B859a: Who's playing? is a people list: one line per person (no computer lines), a recent name picked with Enter, a
+/// person taken off with □ or the line's x; the count says players, cup size and computer players.
+#[test]
+fn the_people_list_adds_and_removes() {
+    let mut m = Menu::default();
+    super::tour::sample(&mut m, "tour-empty");
+    m.screen = Screen::Tournament;
+    assert!(m.tour_lines().iter().all(|l| !matches!(l, Line::Name(_))), "nobody listed yet");
+    let line = |m: &Menu, l: Line| m.tour_lines().iter().position(|x| *x == l).unwrap();
+    m.sel = line(&m, Line::Add);
+    m.step(Dev::Keys, pointer::OK);
+    for name in ["Ann", "Bo", "Cy", "Di", "Ed"] {
+        m.tour.typing.as_mut().expect("typing").1 = name.into();
+        m.step(Dev::Keys, pointer::OK);
+    }
+    m.step(Dev::Keys, press(|p| &mut p.back));
+    // a recent name
+    m.sel = line(&m, Line::Saved(0));
+    let recent = m.tour_saved()[0].clone();
+    m.step(Dev::Keys, pointer::OK);
+    let e = &m.tour.entry;
+    assert_eq!(e.people_names().len(), 6);
+    assert!(e.people_names().contains(&recent));
+    assert_eq!(m.tour_lines().iter().filter(|l| matches!(l, Line::Name(_))).count(), 6, "one line per person");
+    m.tour.entry.size = 16;
+    m.tour.entry.fill();
+    assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 16-player cup · 10 computer");
+    // doubles: the same six, three teams
+    m.sel = line(&m, Line::Format);
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    assert!(m.tour.entry.rules.doubles);
+    assert_eq!(m.tour.entry.people_names().len(), 6, "the list stays");
+    assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 3 teams · 16-team cup · 13 computer teams");
+    // □ on a person: off the list (in doubles the rest close up)
+    m.sel = line(&m, Line::Name(1));
+    m.step(Dev::Keys, press(|p| &mut p.card));
+    assert_eq!(m.tour.entry.people_names(), ["Ann", "Cy", "Di", "Ed", recent.as_str()]);
+    // the line's x: one tap
+    let x = pointer::tests::hits(&m).0.into_iter().find(|h| matches!(h.act, pointer::Act::Row(r, k) if r == line(&m, Line::Name(0)) && k.card)).expect("the x on a person's line");
+    m.point(Dev::Keys, x.act, true);
+    assert_eq!(m.tour.entry.people_names(), ["Cy", "Di", "Ed", recent.as_str()]);
+}
+
+/// B859a: Draw shows the drawn cup (teams and first matches) before it starts: △ / Re-draw draws again, ○ / Change
+/// players goes back to the list as it was, Start begins the cup.
+#[test]
+fn the_drawn_cup_redraws_and_starts() {
+    let mut m = Menu::default();
+    super::tour::sample(&mut m, "tour-doubles-six");
+    m.screen = Screen::Tournament;
+    let before = m.tour.entry.clone();
+    m.sel = m.tour_lines().iter().position(|l| *l == Line::Draw).unwrap();
+    m.step(Dev::Keys, pointer::OK);
+    assert!(m.tour.preview.is_some() && m.tour.cup.is_none());
+    assert_eq!(m.tour_legend().iter().map(|l| l.1).collect::<Vec<_>>(), ["Move", "Choose", "Re-draw", "Change players"]);
+    let drawn = |m: &Menu| m.tour.preview.as_ref().map(|c| (c.lines.clone(), c.entry.clone()));
+    let first = drawn(&m);
+    let mut redrawn = false;
+    for _ in 0..20 {
+        m.step(Dev::Keys, press(|p| &mut p.name));
+        redrawn |= drawn(&m) != first;
+    }
+    assert!(redrawn, "△ draws again");
+    m.step(Dev::Keys, press(|p| &mut p.back));
+    assert!(m.tour.preview.is_none() && m.tour.page == super::tour::Page::Setup);
+    assert_eq!(m.tour.entry, before, "the list as it was");
+    assert_eq!(m.tour_lines()[m.sel], Line::Draw);
+    m.step(Dev::Keys, pointer::OK);
+    // → Re-draw → Change players → round to Start
+    for want in [1, 2, 0] {
+        m.step(Dev::Keys, press(|p| &mut p.right));
+        assert_eq!(m.sel, want);
+    }
+    let out = m.step(Dev::Keys, pointer::OK);
+    assert!(out.contains(&Effect::TourSave));
+    assert!(m.tour.preview.is_none() && m.tour.cup.is_some() && m.tour.page == super::tour::Page::Standings);
 }

@@ -66,8 +66,7 @@ fn first_pair_partners_in_the_match() {
     assert_eq!(flag("--names"), format!("{},{},{},{}", x.name, y.name, x.mate, y.mate), "each person's name on their own character");
 }
 
-/// B856: Who's playing? in a doubles cup takes four names in pairs (Enter on a team's first name goes on to its
-/// second); the cup names the teams "Ana & Bo" and "Cy & Di"; their match's select has "Team 1" and "Team 2" over the
+/// B856: Who's playing? in a doubles cup takes four names (B859a: one per person, Enter goes on to the next); the cup names the teams "Ana & Bo" and "Cy & Di"; their match's select has "Team 1" and "Team 2" over the
 /// pairs and each person's name on their card; the match gets all four names, each on its person's character.
 #[test]
 fn four_names_make_two_teams() {
@@ -93,6 +92,8 @@ fn four_names_make_two_teams() {
     m.sel = line(&m, Line::Size);
     m.step(Dev::Keys, press(|p| &mut p.left));
     m.step(Dev::Keys, press(|p| &mut p.name));
+    // B859a: the drawn cup shown first; Start
+    m.step(Dev::Keys, pointer::OK);
     let c = m.tour.cup.clone().expect("drawn");
     let names: Vec<String> = (0..4).map(|e| c.name(e)).collect();
     assert_eq!(names, ["Ana & Bo", "Cy & Di", "Computer Team 1", "Computer Team 2"], "the draw, Standings and bracket names");

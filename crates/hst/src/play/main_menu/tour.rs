@@ -11,7 +11,7 @@ use web_time::{Duration, Instant};
 
 use super::{CONFIRM_ROWS, COURTS, Dev, Effect, GAMES, GRID, LEAVE_SOUND, Menu, Player, Press, SETS, Screen, UMPIRES, dice, osk};
 use crate::play::save_game;
-use crate::play::tournament::{CpuMatches, Cup, Entrant, Entry, NAME_MAX, Score, Side};
+use crate::play::tournament::{CpuMatches, Cup, Entry, NAME_MAX, Score, Side};
 
 /// The Standings' count before the next match starts on its own.
 pub(super) const COUNT: Duration = Duration::from_secs(10);
@@ -31,7 +31,7 @@ pub(super) enum Page {
 /// A line of the Who's playing? page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Line {
-    /// Entrant `i`'s line (a person's name, or Computer).
+    /// Person `i` of the people list (B859a: one per person, in singles and doubles alike).
     Name(usize),
     Add,
     /// The `i`th saved name not in the cup yet ([`Menu::tour_saved`]), picked with Enter.
@@ -98,9 +98,9 @@ pub(super) struct Tour {
     pub lobby_page: bool,
     /// B855: a doubles cup's teams' people, seated together on their team's side from its second match on.
     pub pairs: super::roster::pairs::Pairs,
-    /// B856: the name being typed is its doubles team's second person's (`Some(true)`: a team just added, so the next
-    /// team's first name follows it).
-    pub mate: Option<bool>,
+    /// B859a: the cup just drawn, shown with its teams and first matches before it starts (Start, Re-draw, or back to
+    /// the people list); the page stays Who's playing? under it.
+    pub preview: Option<Cup>,
 }
 
 /// F60: the Quit the cup? pop-up's choices, as the in-match quit's: keep the cup for Continue, end it and delete its
@@ -230,19 +230,20 @@ impl Menu {
             self.tour.cup = saved().filter(|c| c.champion().is_none());
         }
         self.tour.page = if self.tour.cup.is_some() { Page::Standings } else { Page::Setup };
-        (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed) = (None, None, None, None);
+        (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed, self.tour.preview) = (None, None, None, None, None);
         self.go(Screen::Tournament, out);
     }
 
     /// The Who's playing? page's lines.
     pub(super) fn tour_lines(&self) -> Vec<Line> {
         let e = &self.tour.entry;
-        let mut v: Vec<Line> = (0..e.entrants.len()).map(Line::Name).collect();
+        // B859a: one line per person (the computer players aren't listed: the count says how many)
+        let mut v: Vec<Line> = (0..e.people_names().len()).map(Line::Name).collect();
         // B825: a guest watches the host's names (the rules are the host's to set)
         if self.tour.online && !self.net.hosting {
             return v;
         }
-        if e.people() < crate::play::tournament::SIZES[2] {
+        if e.room() {
             v.extend((0..self.tour_saved().len()).map(Line::Saved));
             v.push(Line::Add);
         }
@@ -321,6 +322,9 @@ impl Menu {
 
     fn tour_setup_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
         use Effect::Sound;
+        if self.tour.preview.is_some() {
+            return self.tour_preview_step(k, out);
+        }
         if let Some((_, _, true)) = self.tour.typing {
             let mut at = self.sel;
             let did = osk::step(&mut at, k, out);
@@ -401,19 +405,18 @@ impl Menu {
         match line {
             Line::Name(_) if (k.ok || k.card) && guest_line => out.push(Sound(3)),
             Line::Name(i) if k.ok => {
-                let name = if e.entrants[i].human() { e.entrants[i].name.clone() } else { String::new() };
-                let at = if e.entrants[i].human() { i } else { NEW };
-                self.tour_type(dev, at, name, out);
+                let name = e.people_names().get(i).cloned().unwrap_or_default();
+                self.tour_type(dev, i, name, out);
             }
             Line::Name(i) if k.card => {
-                out.push(Sound(if e.remove(i) { 1 } else { 3 }));
+                out.push(Sound(if e.remove_person(i) { 1 } else { 3 }));
                 self.sel = self.sel.min(self.tour_lines().len() - 1);
             }
             Line::Add if k.ok => self.tour_type(dev, NEW, String::new(), out),
             Line::Saved(j) if k.ok => self.tour_pick_saved(j, out),
             Line::Format if step != 0 => {
-                r.doubles = !r.doubles;
-                out.push(Sound(0));
+                // B859a: the people list stays; they're paired into teams at the draw
+                out.push(Sound(if e.toggle_doubles() { 0 } else { 3 }));
             }
             Line::Size if step != 0 => {
                 out.push(Sound(if e.step_size(step > 0) { 0 } else { 3 }));
@@ -450,7 +453,6 @@ impl Menu {
     fn tour_type(&mut self, dev: Dev, at: usize, text: String, out: &mut Vec<Effect>) {
         let keys = matches!(dev, Dev::Pad(_)) || super::touch_page();
         self.tour.typing = Some((at, text, keys));
-        self.tour.mate = None;
         if keys {
             self.tour.row_back = self.sel;
             self.sel = osk::START;
@@ -458,61 +460,27 @@ impl Menu {
         out.push(Effect::Sound(2));
     }
 
-    /// The name typed kept: renames its person, or adds one (onto the first Computer line). `next`: and the next name
-    /// starts at once, on the same keys.
+    /// The name typed kept: renames its person, or adds one to the people list (B859a: one name per person, in singles
+    /// and doubles alike; the draw pairs them). `next`: and the next name starts at once, on the same keys.
     pub(super) fn tour_commit(&mut self, next: bool, out: &mut Vec<Effect>) {
         let Some((at, text, keys)) = self.tour.typing.take() else { return };
-        let mate = self.tour.mate.take();
         if keys {
             self.sel = self.tour.row_back;
         }
         let name = clean(&text);
         let e = &mut self.tour.entry;
-        if let Some(added) = mate {
-            // B856: the team's second person (left blank: still unnamed)
-            if let Some(t) = e.entrants.get_mut(at).filter(|t| t.human()) {
-                t.mate = name.clone();
-            }
-            if name.is_empty() {
-                out.push(Effect::Sound(1));
-                return;
-            }
-            self.names.remember(&name);
-            out.push(Effect::Sound(0));
-            return self.tour_type_next(next && added, keys);
-        }
         if name.is_empty() {
             out.push(Effect::Sound(1));
             return;
         }
-        let team = if at != NEW && e.entrants.get(at).is_some_and(Entrant::human) {
-            e.entrants[at].name = name.clone();
-            at
-        } else if e.add(&name) {
-            e.people() - 1
-        } else {
+        let kept = if at != NEW && at < e.people_names().len() { e.rename_person(at, &name) } else { e.add_person(&name).is_some() };
+        if !kept {
             out.push(Effect::Sound(3));
             return;
-        };
+        }
         self.names.remember(&name);
         out.push(Effect::Sound(0));
-        if next && self.tour.entry.rules.doubles {
-            // B856: a team takes two names: its second person's next, on the same line
-            return self.tour_type_mate(team, at == NEW, keys);
-        }
         self.tour_type_next(next && at == NEW, keys);
-    }
-
-    /// B856: the doubles team on line `team` gets its second person's name typed next (`added`: a team just added).
-    fn tour_type_mate(&mut self, team: usize, added: bool, keys: bool) {
-        let Some(i) = self.tour_lines().iter().position(|l| *l == Line::Name(team)) else { return };
-        if keys {
-            (self.tour.row_back, self.sel) = (i, osk::START);
-        } else {
-            self.sel = i;
-        }
-        self.tour.typing = Some((team, self.tour.entry.entrants[team].mate.clone(), keys));
-        self.tour.mate = Some(added);
     }
 
     /// After a name is kept: the next new one typed at once (`next`), else the cursor back on the page.
@@ -530,14 +498,61 @@ impl Menu {
         }
     }
 
-    /// Draw ▶: the cup drawn with a seed of its own, the reveal, then the first match after the count.
+    /// Draw ▶: the cup drawn with a seed of its own (the menu's dice, never a match's); offline (B859a) it's shown
+    /// first, for Start or Re-draw ([`Menu::tour_preview_step`]); online it starts at once.
     fn tour_draw(&mut self, out: &mut Vec<Effect>) {
         if !self.tour.entry.ready() {
             out.push(Effect::Sound(3));
             return;
         }
+        let cup = self.tour_drawn_cup();
+        if !self.tour.online {
+            (self.tour.preview, self.sel) = (Some(cup), 0);
+            out.push(Effect::Sound(2));
+            return;
+        }
+        self.tour_start(cup, out);
+    }
+
+    /// B859a: the people list drawn into a cup with the menu's dice.
+    fn tour_drawn_cup(&self) -> Cup {
+        Cup::draw(self.tour.entry.clone(), dice())
+    }
+
+    /// B859a: the drawn cup's buttons, left to right.
+    pub(super) const PREVIEW: [&'static str; 3] = ["Start", "Re-draw", "Change players"];
+
+    /// B859a: a press on the drawn cup: ← → (↑ ↓) choose Start, Re-draw or Change players; Start (or △, Draw again)
+    /// as chosen; ○ back to the people list, the draw dropped.
+    pub(super) fn tour_preview_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        let n = Self::PREVIEW.len();
+        if k.left || k.up || k.right || k.down {
+            self.sel = if k.right || k.down { (self.sel + 1) % n } else { (self.sel + n - 1) % n };
+            out.push(Effect::Sound(0));
+            return;
+        }
+        let choice = if k.name { 1 } else if k.back { 2 } else if k.ok { self.sel.min(n - 1) } else { return };
+        match choice {
+            0 => {
+                let cup = self.tour.preview.take().expect("checked");
+                self.tour_start(cup, out);
+            }
+            1 => {
+                self.tour.preview = Some(self.tour_drawn_cup());
+                out.push(Effect::Sound(2));
+            }
+            _ => {
+                self.tour.preview = None;
+                self.sel = self.tour_lines().iter().position(|l| *l == Line::Draw).unwrap_or(0);
+                out.push(Effect::Sound(1));
+            }
+        }
+    }
+
+    /// The drawn cup starts: the reveal, then the first match after the count.
+    fn tour_start(&mut self, cup: Cup, out: &mut Vec<Effect>) {
         self.cup_drawn();
-        self.tour.cup = Some(Cup::draw(self.tour.entry.clone(), dice()));
+        self.tour.cup = Some(cup);
         self.tour.page = Page::Standings;
         let now = Instant::now();
         self.tour.revealed = Some(now);
@@ -1042,7 +1057,8 @@ impl Menu {
         match self.tour.page {
             Page::Setup if self.tour.typing.as_ref().is_some_and(|t| t.2) => osk::legend(self.sel, Some("Next name")),
             Page::Setup if self.tour.typing.is_some() => vec![(L::Type, "Type name"), (L::Ok, "Next name"), (L::Back, "Cancel")],
-            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Page, "Draw size"), (L::Name, "Draw"), (L::Back, "Back")],
+            Page::Setup if self.tour.preview.is_some() => vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Name, "Re-draw"), (L::Back, "Change players")],
+            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Page, "Cup size"), (L::Name, "Draw"), (L::Back, "Back")],
             Page::Standings if self.tour.skipping.is_some() => vec![(L::Page, "Standings"), (L::Back, "Quit")],
             Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Standings"), (L::Back, "Quit")],
             Page::Champion => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
@@ -1062,8 +1078,8 @@ pub(super) fn typing(mut menu: ResMut<Menu>, mut keys: ResMut<ButtonInput<KeyCod
     if menu.tour.typing.is_none() {
         if keys.just_pressed(KeyCode::Delete) {
             let lines = menu.tour_lines();
-            if let Some(Line::Name(i)) = lines.get(menu.sel).copied() {
-                menu.tour.entry.remove(i);
+            if let Some(Line::Name(i)) = lines.get(menu.sel).copied().filter(|_| menu.tour.preview.is_none()) {
+                menu.tour.entry.remove_person(i);
                 let n = menu.tour_lines().len();
                 menu.sel = menu.sel.min(n - 1);
             }
@@ -1188,11 +1204,22 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     let screen = owned.as_str();
     let mut e = Entry::default();
     e.rules.doubles = doubles;
-    for n in ["Dad", "Sam", "Ana", "Grandpa", "Lee"] {
-        e.add(n);
+    // B859a: the people list empty, six people, and those six drawn (`tour-doubles-drawn`: paired into teams)
+    let list = matches!(screen, "tour-empty" | "tour-six" | "tour-drawn");
+    let people: &[&str] = match screen {
+        "tour-empty" => &[],
+        "tour-six" | "tour-drawn" => &["Dad", "Mum", "Sam", "Ana", "Grandpa", "Kim"],
+        _ => &["Dad", "Sam", "Ana", "Grandpa", "Lee"],
+    };
+    for n in people {
+        if list {
+            e.add_person(n);
+        } else {
+            e.add(n);
+        }
     }
     // B856: a doubles cup's teams are two people each
-    if doubles {
+    if doubles && !list {
         for (t, mate) in e.entrants.iter_mut().zip(["Mum", "Kim", "Bo", "Nana", "Max"]) {
             t.mate = mate.into();
         }
@@ -1217,7 +1244,11 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
             }
             m.tour.typing = Some((NEW, "Mo".into(), keys));
         }
-        "tour-setup" => {}
+        "tour-setup" | "tour-empty" | "tour-six" => {}
+        "tour-drawn" => {
+            m.tour.preview = Some(Cup::draw(e, 7));
+            m.sel = 0;
+        }
         // B825: the online Who's playing?, the host's and a guest's
         "tour-online" | "tour-online-guest" => m.cup_sample(screen == "tour-online-guest"),
         _ => {
@@ -1310,7 +1341,10 @@ mod tests {
         // □: the draw size up; Start: draw
         m.step(Dev::Keys, press(|p| p.page = true));
         assert_eq!(m.tour.entry.size, 16);
+        // B859a: the drawn cup shown first (nothing saved yet); Start begins it
         let out = m.step(Dev::Keys, press(|p| p.name = true));
+        assert!(m.tour.preview.is_some() && m.tour.cup.is_none() && !out.contains(&Effect::TourSave));
+        let out = m.step(Dev::Keys, ok);
         assert!(out.contains(&Effect::TourSave));
         let c = m.tour.cup.as_ref().unwrap();
         assert_eq!((m.tour.page, c.lines.len(), c.entry.people()), (Page::Standings, 16, 2));
