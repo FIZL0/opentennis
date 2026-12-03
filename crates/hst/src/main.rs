@@ -976,8 +976,8 @@ fn load_court(
     // the game loads every in-season sky but draws only the first; its colour also clears the screen
     let mut sky = None;
     let (mut shade_frame, mut shade_casters) = (None, Vec::new());
-    // B893: the hole model court 7's players cast their own shadows on (it has no shade map)
-    let mut ground_hole = None;
+    // B893: the hole model the players cast their own shadows on, for a court with no shade map (court 7)
+    let (mut ground_hole, mut players_ground) = (None, false);
     for e in list.iter().filter(|e| matches!(e.dir.as_str(), "hole" | "bg")).filter(this_hole).filter(|e| layout::in_season(&e.stem, season)) {
         if e.stem.contains("_sky") {
             if sky.is_some() {
@@ -986,7 +986,7 @@ fn load_court(
             sky = sky_colour.get(&e.stem).copied();
         }
         // the sun-shade map frames the hole model (court 7 has none)
-        if e.dir == "hole" && n == 7 && hole_box.contains_key(&e.stem) {
+        if e.dir == "hole" && hole_box.contains_key(&e.stem) {
             ground_hole = Some(e.stem.clone());
         }
         if let Some(&(lo, hi)) = hole_box.get(&e.stem).filter(|_| e.dir == "hole" && n != 7) {
@@ -1126,13 +1126,15 @@ fn load_court(
         // B605: a court whose collision can't be read gets no shade map (the match says why, `court_load`)
         // G2: Shadows Original draws the props' shadows the game's way
         shadow::projected::spawn(commands, root, &shade_casters, model, mats);
+        players_ground = true;
         match world {
             Ok(world) => commands.insert_resource(shade::build(frame, &shade_casters, model, mats, world)),
             Err(e) => error!("court {n} shade map: {e}"),
         }
     }
-    // B893: court 7 has no shade map, but its players still cast their own sharp shadows on its hole, along its sun
-    if let (Some(hole), Some(_)) = (ground_hole, sun)
+    // B893: a court with no shade map (court 7) still has its players cast their own sharp shadows on its hole, along
+    // its sun
+    if let (false, Some(hole), Some(_)) = (players_ground, ground_hole, sun)
         && let Some((model, Some(mats))) = raw_models.get(&hole)
     {
         shadow::players::spawn_ground(commands, root, model, mats);

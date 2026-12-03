@@ -23,6 +23,15 @@ User report (2026-12-03): on court 7 (indoor), with Shadows High or Original, th
 - High: the player near the net has a hard-edged shadow, racket strings visible in it.
 - Low: the soft blob, as before.
 
-## Not verified / not 1:1
+## Against the original
 
-- Not compared against the original on court 7 in PCSX2. No save state is on court 7, and there is no established way to reach it (that means driving the original's menus to the court select). Direction and darkness come from the same sun and hole data the other courts use, which B871 compared there.
+PCSX2 (copy 1, slot 1 → ○×3 → Fun Time Tennis → Singles → Ashley vs COM → Confirm Settings → Select Court → three
+right of Miyabi = Grand Palais Indoor Court → Start the match!; shots in context/b893/orig/, not committed): the
+original draws a compact, dark per-player shadow on court 7, under the feet and a little to the left, like other
+courts' and like ours on High (same side, similar darkness).
+
+## Not verified / not 1:1
+- Court 7's shadow compared by eye at the PS2's 448-line output only: the original's shadow is a few pixels across
+  there, so its exact length and darkness aren't matched beyond "looks the same" (rendering rule).
+- The main.rs fallback now covers any court with a sun but no shade map, not only court 7; on the disc only court 7
+  is such a court, so the others take the unchanged shade-map path.
