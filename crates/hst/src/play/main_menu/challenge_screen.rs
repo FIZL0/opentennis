@@ -316,7 +316,7 @@ impl Menu {
                     self.sel = self.challenge_row();
                     out.push(Effect::Sound(if k.ok { 2 } else { 1 }));
                 } else if k.ok {
-                    // B837: Next Match after a win, Try Again after a loss, the same picks
+                    // B837: Next Match after a win, Try Again after a loss: B865: the roster for it
                     self.challenge_go_on(out);
                 }
             }

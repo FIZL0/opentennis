@@ -39,7 +39,7 @@ impl Menu {
     }
 
     /// Back from a Challenge match with its result counted (the result page up): the end-of-match menu's `pick` done:
-    /// Next Match / Try Again launch, Return to the Menu goes home on the Challenge tile; anything else (an online
+    /// Next Match / Try Again open the roster, Return to the Menu goes home on the Challenge tile; anything else (an online
     /// team's picks, none) leaves the result page.
     pub(in crate::play::main_menu) fn challenge_after_menu(&mut self, pick: Option<Next>, out: &mut Vec<Effect>) {
         if self.challenge.page != Page::Result || self.challenge.done.is_none() {
