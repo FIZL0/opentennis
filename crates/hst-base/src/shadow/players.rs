@@ -526,4 +526,34 @@ mod tests {
         assert_eq!(kept, [flat, flipped, reaching, step].concat());
         assert!(ground_mesh_of(&[wall, far]).is_none());
     }
+    /// B879: under a court mod the mod's ground takes the place of the hidden layout court's: the players' cameras
+    /// draw and the players leave the sun's map.
+    #[test]
+    fn a_court_mod_ground_replaces_the_hidden_layout_court() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<PlayerShadowMaterial>>()
+            .init_resource::<Assets<crate::gs::GsMaterial>>()
+            .insert_resource(Graphics::HIGH)
+            .add_systems(Update, (lamps, bodies).chain());
+        let world = app.world_mut();
+        let space = world.spawn((Transform::default(), InheritedVisibility::VISIBLE)).id();
+        let disc = world.spawn((Transform::default(), InheritedVisibility::HIDDEN)).id();
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(Plane3d::default().mesh().size(40.0, 40.0));
+        world.insert_resource(Ground { root: disc, mesh });
+        let figure = world.spawn(OwnShadow).id();
+        let part = world.spawn((Mesh3d(Handle::default()), ChildOf(figure))).id();
+        app.update();
+        app.update();
+        assert!(!app.world().entity(part).contains::<Lifted>(), "the hidden layout court's ground takes no shadow");
+        let flat = [Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 0.0, -1.0), Vec3::new(0.0, 0.0, 1.0)];
+        let mut commands = app.world_mut().commands();
+        spawn_ground_tris(&mut commands, space, vec![flat]);
+        app.world_mut().flush();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Ground>().root, space);
+        assert!(app.world().entity(part).contains::<Lifted>(), "the players out of the sun's map");
+    }
 }
