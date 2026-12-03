@@ -323,6 +323,10 @@ mod tests {
         let chair = (Vec3::new(6.092, -2.186, -0.439), Vec3::new(7.358, 0.001, 0.307));
         let post = view([6.285, -1.187, 0.219], [-0.747, -0.013, -0.665], 60.0);
         assert!(hit(&post, chair) && !hit(&view([0.0, -11.89, -39.238], [0.0, 0.292, 0.956], 20.0), chair));
+        // a walking spectator behind the far baseline (her joints' box) 0.4 m ahead of a cut-away lens fills it
+        let walker = (Vec3::new(1.936, -1.888, 20.394), Vec3::new(2.62, 0.0, 20.967));
+        let behind = view([1.95, -1.0, 21.3], [0.0, 0.05, -0.9987], 2.0 * 0.4363f32.atan().to_degrees());
+        assert!(hit(&behind, walker) && !hit(&view([0.0, -11.89, -39.238], [0.0, 0.292, 0.956], 20.0), walker));
         assert!(near_tested(true, true) && !near_tested(true, false) && near_tested(false, false));
     }
 
