@@ -66,7 +66,19 @@ impl Menu {
         self.bots[p] = false;
         self.com_cursor.by[p] = None;
         self.players[p] = Player::fresh();
+        // B857: 1P's cursor stays up on that (open again) card
+        self.card_hover = Some(p);
         out.push(Effect::Sound(super::LEAVE_SOUND));
+    }
+
+    /// B857: a pick 1P's `dev` just readied for slot `p` (its own or a computer player's) moves its cursor up onto the
+    /// next player card, still on the select, for the next one to add, pick or move. Not while another pick waits
+    /// for `dev` (a computer player's that opened for it at once).
+    pub(super) fn card_after_pick(&mut self, p: usize, dev: Dev) {
+        let picks_on = self.driven(dev).is_some_and(|q| !self.players[q].ready);
+        if self.select_cards(dev) && self.card_hover.is_none() && !picks_on && p < self.players() {
+            self.card_hover = Some((p + 1) % self.players());
+        }
     }
 
     /// A device takes seat `p` (a join): no computer player is added there any more.
