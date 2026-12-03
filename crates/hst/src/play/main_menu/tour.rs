@@ -514,9 +514,9 @@ impl Menu {
         self.tour_start(cup, out);
     }
 
-    /// B859a: the people list drawn into a cup with the menu's dice.
+    /// B859a: the people list drawn into a cup with the menu's dice; B859b: in doubles paired into teams at random first.
     fn tour_drawn_cup(&self) -> Cup {
-        Cup::draw(self.tour.entry.clone(), dice())
+        Cup::draw(self.tour.entry.paired(dice()), dice())
     }
 
     /// B859a: the drawn cup's buttons, left to right.

@@ -297,6 +297,20 @@ impl Entry {
         false
     }
 
+    /// B859b: the entry with its doubles teams made at random: the people list shuffled with `seed` (the menu's dice,
+    /// never a match's) and paired in that order, an odd one out with a computer partner. Singles, or an online cup
+    /// (its people tied to their machines), as it is.
+    pub fn paired(&self, seed: u64) -> Entry {
+        let mut e = self.clone();
+        if !e.rules.doubles || e.entrants.iter().any(|x| !x.peer.is_empty()) {
+            return e;
+        }
+        let mut names = e.people_names();
+        Dice::new(seed).shuffle(&mut names);
+        e.set_people(&names);
+        e
+    }
+
     /// The lines with nobody on them.
     pub fn byes(&self) -> usize {
         self.size - self.entrants.len()

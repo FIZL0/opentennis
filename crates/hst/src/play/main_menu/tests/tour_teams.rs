@@ -66,7 +66,8 @@ fn first_pair_partners_in_the_match() {
     assert_eq!(flag("--names"), format!("{},{},{},{}", x.name, y.name, x.mate, y.mate), "each person's name on their own character");
 }
 
-/// B856: Who's playing? in a doubles cup takes four names (B859a: one per person, Enter goes on to the next); the cup names the teams "Ana & Bo" and "Cy & Di"; their match's select has "Team 1" and "Team 2" over the
+/// B856: Who's playing? in a doubles cup takes four names (B859a: one per person, Enter goes on to the next); the cup
+/// names its two teams (B859b: paired at random) "Ana & Bo" style; their match's select has "Team 1" and "Team 2" over the
 /// pairs and each person's name on their card; the match gets all four names, each on its person's character.
 #[test]
 fn four_names_make_two_teams() {
@@ -94,9 +95,15 @@ fn four_names_make_two_teams() {
     m.step(Dev::Keys, press(|p| &mut p.name));
     // B859a: the drawn cup shown first; Start
     m.step(Dev::Keys, pointer::OK);
+    // B859b: the teams paired at random from the four
     let c = m.tour.cup.clone().expect("drawn");
+    let team = |e: usize| [c.entry.entrants[e].name.clone(), c.entry.entrants[e].mate.clone()];
+    let (t0, t1) = (team(0), team(1));
+    let mut all = [t0.clone(), t1.clone()].concat();
+    all.sort();
+    assert_eq!(all, ["Ana", "Bo", "Cy", "Di"], "each person on one team");
     let names: Vec<String> = (0..4).map(|e| c.name(e)).collect();
-    assert_eq!(names, ["Ana & Bo", "Cy & Di", "Computer Team 1", "Computer Team 2"], "the draw, Standings and bracket names");
+    assert_eq!(names, [t0.join(" & "), t1.join(" & "), "Computer Team 1".into(), "Computer Team 2".into()], "the draw, Standings and bracket names");
     let c = (0..200).map(|seed| Cup::draw(c.entry.clone(), seed)).find(|c| c.next().is_some_and(|(r, i)| matches!(c.sides(r, i), [Side::In(0), Side::In(1)] | [Side::In(1), Side::In(0)]))).expect("a draw where they meet");
     let at = c.next().unwrap();
     let first = match c.side(at.0, at.1, 0) {
@@ -106,14 +113,14 @@ fn four_names_make_two_teams() {
     (m.tour.cup, m.tour.revealed) = (Some(c), None);
     m.step(Dev::Keys, pointer::OK);
     assert_eq!((m.screen, m.doubles, m.tour.pick), (Screen::Chars, true, Some(at)));
-    let (mut labels, mut people) = (["Team 1", "Team 2"].map(String::from), ["Ana", "Bo", "Cy", "Di"]);
+    let (mut labels, mut people) = (["Team 1", "Team 2"].map(String::from), [&t0[..], &t1[..]].concat());
     if first == 1 {
         labels.reverse();
-        people = ["Cy", "Di", "Ana", "Bo"];
+        people = [&t1[..], &t0[..]].concat();
     }
     assert_eq!(m.tour_team_names(), Some(labels), "each team's label over its pair");
-    for (p, person) in people.into_iter().enumerate() {
-        assert_eq!(m.player_name(p).as_deref(), Some(person), "card {p}");
+    for (p, person) in people.iter().enumerate() {
+        assert_eq!(m.player_name(p).as_deref(), Some(person.as_str()), "card {p}");
     }
     // four people seated, all picked, Start: the match's names in match order (a side's first players, then partners)
     let pads = [1, 2, 3].map(|k| Entity::from_raw_u32(k).unwrap());
@@ -128,7 +135,7 @@ fn four_names_make_two_teams() {
     assert!(out.contains(&Effect::Launch), "{out:?}");
     let a = m.tour_flags(m.args(&pads));
     let names = &a[a.iter().position(|x| x == "--names").unwrap() + 1];
-    assert_eq!(*names, [people[0], people[2], people[1], people[3]].join(","));
+    assert_eq!(*names, [&people[0], &people[2], &people[1], &people[3]].map(String::as_str).join(","));
 }
 
 /// B856: a cup saved with one name per team still loads: the name is the team's first person's, the second blank.
@@ -143,4 +150,45 @@ fn a_one_name_team_save_loads() {
     v["entry"]["entrants"][0].as_object_mut().unwrap().remove("mate");
     let c = Cup::from_text(&v.to_string()).expect("an older save");
     assert_eq!((c.entry.entrants[0].name.as_str(), c.entry.entrants[0].mate.as_str(), c.name(0)), ("Smiths", "", "Smiths".to_string()));
+}
+
+/// B859b: Draw pairs a doubles cup's people at random: six people make three teams of two, each person once, the list
+/// itself untouched; different seeds give different pairings and brackets; an odd one out gets a computer partner;
+/// singles is left as it is.
+#[test]
+fn draw_pairs_people_at_random() {
+    use crate::play::tournament::Entry;
+    let six = ["Ann", "Bo", "Cy", "Di", "Ed", "Flo"];
+    let mut e = Entry::with_names(&six, 8);
+    e.toggle_doubles();
+    assert!(e.rules.doubles);
+    let list = e.people_names();
+    let teams = |p: &Entry| -> Vec<[String; 2]> { p.entrants.iter().filter(|x| x.human()).map(|x| [x.name.clone(), x.mate.clone()]).collect() };
+    let mut pairings = std::collections::HashSet::new();
+    let mut brackets = std::collections::HashSet::new();
+    for seed in 0..20 {
+        let p = e.paired(seed);
+        let t = teams(&p);
+        assert_eq!(t.len(), 3, "three teams");
+        let mut used: Vec<String> = t.concat();
+        assert!(used.iter().all(|n| !n.is_empty()), "teams of two");
+        used.sort();
+        assert_eq!(used, six, "each person used once");
+        assert_eq!((p.size, p.entrants.len()), (e.size, e.size));
+        assert_eq!(e.people_names(), list, "the list itself unchanged");
+        let mut key: Vec<[String; 2]> = t.iter().map(|[a, b]| if a < b { [a.clone(), b.clone()] } else { [b.clone(), a.clone()] }).collect();
+        key.sort();
+        pairings.insert(key);
+        let c = Cup::draw(p, seed.wrapping_mul(31) + 1);
+        brackets.insert(c.lines.iter().map(|l| l.map(|i| c.name(i))).collect::<Vec<_>>());
+    }
+    assert!(pairings.len() > 1, "seeds pair differently");
+    assert!(brackets.len() > 1, "seeds draw differently");
+    let mut odd = e.clone();
+    odd.remove_person(5);
+    let t = teams(&odd.paired(3));
+    assert_eq!(t.len(), 3);
+    assert_eq!(t.iter().filter(|[_, b]| b.is_empty()).count(), 1, "the odd one out with a computer partner");
+    let singles = Entry::with_names(&six, 8);
+    assert_eq!(singles.paired(5), singles, "singles as it is");
 }
