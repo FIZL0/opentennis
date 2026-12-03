@@ -1125,20 +1125,22 @@ fn balloon_art(iso: &mut Iso, images: &mut Assets<Image>) -> [Handle<Image>; 4] 
             })
             .expect("balloon texture");
         let bytes = arc.read(e).expect("balloon bytes");
-        let pic = tim2::decode(&bytes)
+        let mut pic = tim2::decode(&bytes)
             .expect("TIM2")
             .remove(0);
-        let h = images.add(Image::new(
+        let img = Image::new(
             Extent3d {
                 width: pic.width,
                 height: pic.height,
                 depth_or_array_layers: 1,
             },
             TextureDimension::D2,
-            pic.rgba,
+            std::mem::take(&mut pic.rgba),
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
-        ));
+        );
+        // through the texture-replacement lookup, so an HD pack's balloon stands in
+        let h = crate::textures::add_tim2(images, img, &pic);
         crate::asset_use::source(h.id(), &bytes, b.texture());
         h
     })

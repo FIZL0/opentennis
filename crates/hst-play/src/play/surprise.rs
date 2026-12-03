@@ -77,14 +77,16 @@ fn setup(
             return super::release_art::blank(&mut images);
         };
         let bytes = arc.read(e).expect("pop-up bytes");
-        let pic = tim2::decode(&bytes).expect("TIM2").remove(0);
-        let h = images.add(Image::new(
+        let mut pic = tim2::decode(&bytes).expect("TIM2").remove(0);
+        let img = Image::new(
             Extent3d { width: pic.width, height: pic.height, depth_or_array_layers: 1 },
             TextureDimension::D2,
-            pic.rgba,
+            std::mem::take(&mut pic.rgba),
             TextureFormat::Rgba8UnormSrgb,
             RenderAssetUsages::RENDER_WORLD,
-        ));
+        );
+        // through the texture-replacement lookup, so an HD pack's pop-up stands in
+        let h = crate::textures::add_tim2(&mut *images, img, &pic);
         crate::asset_use::source(h.id(), &bytes, &name);
         h
     });
