@@ -1520,9 +1520,27 @@ pub fn open(what: &str) {
     } else {
         std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
     };
-    if let Err(e) = c.arg(what).spawn() {
+    if let Err(e) = detach(c.arg(what)).spawn() {
         bevy::log::warn!("opening {what}: {e}");
     }
+}
+
+/// B889: cuts a launched helper (browser, file manager) loose from the game: no stdin/stdout/stderr of ours, so its
+/// log spam never lands in the terminal the game was started from, and on Linux/macOS its own session (`setsid`), so
+/// the terminal neither waits on it after the game quits nor sends it the game's Ctrl+C or hang-up.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn detach(c: &mut std::process::Command) -> &mut std::process::Command {
+    use std::process::Stdio;
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: setsid is async-signal-safe and touches no memory, as pre_exec requires.
+        unsafe {
+            c.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+        }
+    }
+    c
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1532,6 +1550,22 @@ pub fn open(what: &str) {
 
 #[cfg(test)]
 mod tests {
+    /// B889: the opener's helper runs with null stdio and in a session of its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn opener_is_detached() {
+        let out = std::env::temp_dir().join(format!("hst-detach-{}", std::process::id()));
+        let script = r#"x=$(readlink /proc/$$/fd/0 /proc/$$/fd/1 /proc/$$/fd/2; cut -d' ' -f6 /proc/$$/stat; echo $$); echo "$x" > "$1""#;
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", script, "sh"]).arg(&out);
+        assert!(super::detach(&mut c).status().unwrap().success());
+        let got = std::fs::read_to_string(&out).unwrap();
+        let _ = std::fs::remove_file(&out);
+        let l: Vec<&str> = got.lines().collect();
+        assert_eq!(l[..3], ["/dev/null"; 3], "stdio not null: {got}");
+        assert_eq!(l[3], l[4], "not its own session: {got}");
+    }
+
     /// B603: the token file is owner-only from creation, and one an older build left world-readable is tightened
     /// before the token is written into it.
     #[cfg(unix)]
