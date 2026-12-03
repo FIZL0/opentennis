@@ -107,16 +107,18 @@ pub(super) const START_THE_MATCH: Design = Design {
 pub(super) const ROWS: [Design; 6] = [
     row(
         &[word("DOMINATION", 15.0, 244.0, 15.0, 63.0)],
+        // B863: warm metallic gold: a cream highlight, bright gold, amber, a deep bronze band low down, lighter
+        // bronze at the foot; a warm dark-brown outline.
         &stops([
-            [195, 194, 198],
-            [198, 187, 137],
-            [211, 195, 59],
-            [220, 196, 19],
-            [195, 173, 20],
-            [155, 138, 21],
-            [148, 132, 49],
+            [255, 244, 206],
+            [255, 218, 104],
+            [246, 184, 44],
+            [226, 146, 26],
+            [184, 104, 18],
+            [132, 70, 14],
+            [186, 118, 38],
         ]),
-        [30, 30, 30],
+        [58, 30, 8],
     ),
     row(
         &[word("ANNIHILATION", 11.0, 246.0, 18.0, 62.0)],
@@ -742,6 +744,19 @@ mod tests {
         let mid = m.x[0] + 4.0;
         let (hi, lo) = (at(mid, m.y[0] + 3.0), at(mid, m.y[1] - 4.0));
         assert!(hi.green() > lo.green() + 60, "top {hi:?} bottom {lo:?}");
+    }
+
+    /// B863: DOMINATION's fill is warm gold (red over green over blue all the way down, never yellow-green), light at
+    /// the top and a deep bronze low down; its outline warm too.
+    #[test]
+    fn domination_is_warm_gold() {
+        let d = &ROWS[0];
+        for &(_, [r, g, b]) in d.fill {
+            assert!(r >= g && g > b && r as i32 - b as i32 > 45, "{r},{g},{b}");
+        }
+        let luma = |c: [u8; 3]| c[0] as u32 * 3 + c[1] as u32 * 6 + c[2] as u32;
+        assert!(luma(d.fill[0].1) > luma(d.fill[5].1) * 2);
+        assert!(d.edge[0] > d.edge[1] && d.edge[1] > d.edge[2]);
     }
 
     /// F62: the gloss lights the letters' upward edges: "Match!"'s M is near white just under its top, its own
