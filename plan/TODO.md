@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **F67** Tournament setup (Who's playing?): the right-hand settings (Matches, Courts, Final On, Sets, Games, Computer Matches) become dropdowns like the Settings screen's (reuse its dropdown from options.rs/setup.rs, not a copy): select opens a list, pick closes it, cursor stays on that row. Cup Size goes (F-task below sizes the cup by itself). Also check on current main that Right on the people list reaches the panel (F64) and keep it working. User 2026-12-03, screenshot context/notes/uploads/20261203-101953-image.png. Check: menu test opens each dropdown, picks a value, asserts it applied and the cursor stayed; --shot with a dropdown open at 16:9 and 4:3. | files: crates/hst/src/play/main_menu/tour_screen.rs, crates/hst/src/play/main_menu/tour.rs, crates/hst/src/play/main_menu/options.rs, crates/hst/src/play/main_menu/tests/tour_setup.rs | test: tour_setup
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
