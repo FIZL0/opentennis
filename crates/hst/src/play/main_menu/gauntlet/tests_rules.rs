@@ -1,4 +1,4 @@
-//! F28: a run's rules (sets, handicaps, Offbeat Rules and First serve) set on the Setup page, kept for every rung's
+//! F28: a run's rules (sets, Offbeat Rules and First serve) set on the Setup page, kept for every rung's
 //! match and saved with the run.
 
 use super::*;
@@ -26,13 +26,15 @@ fn play_rung(m: &mut Menu) -> Vec<String> {
     m.args(&[])
 }
 
-/// On Setup: ↓↓ into the strip on Sets, ✕ to 3 sets; → Games, → your handicap ✕ (1 weight); → the computer's ✕✕
-/// (2 weights); → Offbeat Rules ✕ opens the box: Irregular bounce on, ↓ ×8 First serve from 1P to 2P, ○ closes it. A mod
+/// On Setup: ↓↓ into the strip on Sets, ✕ to 3 sets; → Games, → Offbeat Rules ✕ opens the box: Irregular bounce on, ↓ ×8 First serve from 1P to 2P, ○ closes it. A mod
 /// character picked, the run starts with them all; its match, and the next rung's after a win, gets them; the run
-/// saved and read back (a resumed run) still does, and Play's own rules stay as they were.
+/// saved and read back (a resumed run) still does, and Play's own rules stay as they were. B858: no handicap cells, and
+/// the matches play with no handicap (one picked on Play's select is put back to none).
 #[test]
 fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     let mut m = menu_with_mods();
+    // B858: a wide view, the strip on one line (on two, → stops at a line's end)
+    m.grid = super::super::Grid::fit(16.0 / 9.0);
     m.first_serve = 0;
     m.sel = m.main_at(home::Row::Gauntlet);
     m.step(Dev::Keys, press(|p| p.ok = true));
@@ -44,16 +46,14 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     m.step(Dev::Keys, press(|p| p.right = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Games);
     m.step(Dev::Keys, press(|p| p.right = true));
-    m.step(Dev::Keys, press(|p| p.ok = true));
-    m.step(Dev::Keys, press(|p| p.right = true));
-    m.step(Dev::Keys, press(|p| p.ok = true));
-    m.step(Dev::Keys, press(|p| p.ok = true));
-    m.step(Dev::Keys, press(|p| p.right = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Rules);
-    // F29: → Mod opponents (a mod character installed), the strip's end: stays; ← back
-    m.step(Dev::Keys, press(|p| p.right = true));
+    // F29: → Mod opponents (a mod character installed); B858: → Play beside the strip's line, the line's end: stays; ←← back
     m.step(Dev::Keys, press(|p| p.right = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Mods);
+    m.step(Dev::Keys, press(|p| p.right = true));
+    m.step(Dev::Keys, press(|p| p.right = true));
+    assert_eq!(m.gauntlet_setup_row(), SetupRow::Go);
+    m.step(Dev::Keys, press(|p| p.left = true));
     m.step(Dev::Keys, press(|p| p.left = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Rules);
     m.step(Dev::Keys, press(|p| p.ok = true));
@@ -66,10 +66,10 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     m.step(Dev::Keys, press(|p| p.ok = true));
     m.step(Dev::Keys, press(|p| p.back = true));
     assert_eq!((m.rules, m.screen), (None, Screen::Gauntlet), "○ closes the box, the page stays");
-    let want = RunRules { sets: 1, handicap: [1, 2], offbeat: Offbeat { irregular: true, ..default() }, first_serve: 2, mods: true };
+    let want = RunRules { sets: 1, offbeat: Offbeat { irregular: true, ..default() }, first_serve: 2, mods: true };
     assert_eq!(m.gauntlet.rules, want);
     assert_eq!((m.offbeat, m.first_serve), (Offbeat::default(), 0), "Play's own rules untouched");
-    assert_eq!(m.gauntlet_strip_rows()[2..], [("SETS", "3".to_string()), ("GAMES", "4".into()), ("HANDICAP", "You 1 weight, COM 2 weights".into()), ("OFFBEAT RULES", "2P serves, Bounce".into())]);
+    assert_eq!(m.gauntlet_strip_rows()[2..], [("SETS", "3".to_string()), ("GAMES", "4".into()), ("OFFBEAT RULES", "2P serves, Bounce".into())]);
     // ↓ to Start, ✕: the select; 1P on the mod character, ready: the run starts with the rules
     m.step(Dev::Keys, press(|p| p.down = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Go);
@@ -82,11 +82,11 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     let check = |a: &[String], m: &Menu| {
         assert_eq!(flag(a, "--sets").as_deref(), Some("2"), "best of 3: {a:?}");
         assert_eq!(flag(a, "--offbeat").as_deref(), Some("irregular"), "{a:?}");
-        assert!(flag(a, "--handicap").is_some(), "{a:?}");
-        assert_eq!((m.players[0].handicap, m.players[1].handicap), (1, 2));
+        assert_eq!((m.players[0].handicap, m.players[1].handicap), (0, 0), "{a:?}");
         assert_eq!(m.first_server(), (1, true), "2P (the computer player) serves first");
         assert!(a.windows(3).any(|w| w[0] == "--slot-mod" && w[2] == "mods/hst_m"), "the mod character plays: {a:?}");
     };
+    m.players[0].handicap = 2;
     let a = play_rung(&mut m);
     check(&a, &m);
     // back from the match won (Play's rules back as they were); the next rung's match the same
@@ -124,6 +124,22 @@ fn a_run_saved_before_rules_reads_as_none() {
     assert!(!text.contains("rules"), "{text}");
     let back: Run = serde_json::from_str(&text).unwrap();
     assert_eq!(back.rules, RunRules::kept(), "F29: and meets mod characters, as it did");
+}
+
+/// B858: a run saved with handicaps set (before they were taken out) still loads, and its matches play with none.
+#[test]
+fn a_run_saved_with_handicaps_plays_with_none() {
+    let l = ladder(&super::tests::ranks());
+    let r = Run::new(&l, 0, Some(Char::Disc(1)), 4, 3);
+    let mut v = serde_json::to_value(&r).unwrap();
+    v["rules"] = serde_json::json!({ "sets": 1, "handicap": [1, 2], "mods": true });
+    let back: Run = serde_json::from_value(v).expect("loads");
+    assert_eq!(back.rules, RunRules { sets: 1, mods: true, ..default() });
+    let mut m = Menu { seats: [Some(Dev::Keys), None, None, None], ..default() };
+    m.players[1].handicap = 1;
+    m.gauntlet.run = Some(back);
+    m.gauntlet_rules_apply();
+    assert_eq!((m.players[0].handicap, m.players[1].handicap), (0, 0));
 }
 
 /// B826: Setup's First serve shows 1P by default (the run is against the computer) and lists no rule; ✕ steps 1P → 2P

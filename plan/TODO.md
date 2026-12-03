@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B858** Gauntlet Setup page: with a controller the bottom settings row (COM handicap, Offbeat Rules, Mod opponents) can't be reached. Make the d-pad/stick focus order follow the layout as drawn, at any width: left/right along a row, up/down between the two strip rows and to Play, so every cell and Play can be reached and left in both directions. Also remove both handicap cells (Your/Your team handicap and COM handicap) from the Gauntlet setup and its summary line; runs play with no handicap (a saved run with a handicap set plays with none). Check: a test walks the strip with d-pad presses from the first cell and reaches every cell and Play, at a wide and a narrow (two-row) layout; existing gauntlet tests pass. | files: crates/hst/src/play/main_menu/gauntlet.rs, crates/hst/src/play/main_menu/gauntlet/**, crates/hst/src/play/main_menu/menu_impl.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

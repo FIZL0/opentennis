@@ -129,23 +129,14 @@ impl Menu {
         if k.name {
             return self.gauntlet_play(out);
         }
-        let rows = self.gauntlet_setup_rows();
         let row = self.gauntlet_setup_row();
-        if row.in_strip() && (k.left || k.right) {
-            let to = if k.left { self.sel.checked_sub(1) } else { Some(self.sel + 1) };
-            if let Some(to) = to.filter(|&t| rows.get(t).is_some_and(|r| r.0.in_strip())) {
+        let along = row.in_strip() || row == SetupRow::Go;
+        if (k.up || k.down) || along && (k.left || k.right) {
+            // B858: the focus follows the page as drawn at this width
+            if let Some(to) = self.gauntlet_setup_focus(k).filter(|&t| t != self.sel) {
                 self.sel = to;
                 out.push(Effect::Sound(0));
             }
-            return;
-        }
-        if k.up || k.down {
-            // the strip is one line: in from above or below on its first cell
-            let lines: Vec<usize> = (0..rows.len()).filter(|&i| i == 0 || !(rows[i].0.in_strip() && rows[i - 1].0.in_strip())).collect();
-            let at = lines.iter().rposition(|&i| i <= self.sel).unwrap_or(0);
-            let n = lines.len();
-            self.sel = lines[if k.up { (at + n - 1) % n } else { (at + 1) % n }];
-            out.push(Effect::Sound(0));
             return;
         }
         match row {
@@ -165,6 +156,45 @@ impl Menu {
             }
             _ => {}
         }
+    }
+
+    /// B858: where ←→↑↓ take the local Setup page's focus, by its lines as drawn (`draw::setup_geo`): ←→ along a line
+    /// (the strip's, Play's at its end where it stands beside it), stopping at its ends; ↑↓ to the line above or below
+    /// (round from the last to the first, or from the top to Play), onto the cell nearest across, or the strip's first
+    /// cell from the list's rows above it. `None`: no move.
+    pub(super) fn gauntlet_setup_focus(&self, k: Press) -> Option<usize> {
+        let geo = self.gauntlet_setup_geo();
+        let sel = self.sel.min(geo.rects.len().checked_sub(1)?);
+        let at = geo.lines.iter().position(|l| l.contains(&sel))?;
+        let line = &geo.lines[at];
+        let col = line.iter().position(|&i| i == sel)?;
+        if k.left || k.right {
+            let to = if k.left { col.checked_sub(1)? } else { col + 1 };
+            return line.get(to).copied();
+        }
+        if !(k.up || k.down) {
+            return None;
+        }
+        let rows = self.gauntlet_setup_rows();
+        let go = rows.iter().position(|r| r.0 == SetupRow::Go);
+        if k.down && sel != go? && line.contains(&go?) {
+            // the strip's last line with Play beside it: ↓ goes on to Play, the page's last stop
+            return go;
+        }
+        let n = geo.lines.len();
+        let next = &geo.lines[if k.up { (at + n - 1) % n } else { (at + 1) % n }];
+        let listed = rows.get(sel).is_some_and(|r| !r.0.in_strip() && r.0 != SetupRow::Go);
+        if listed && k.down {
+            // down from the list's rows: onto the strip's first cell
+            return next.first().copied();
+        }
+        if at == 0 && k.up {
+            // up from the top: round to the bottom right, Play
+            return next.last().copied();
+        }
+        let mid = |i: usize| geo.rects[i][0] + geo.rects[i][2] / 2.0;
+        let from = mid(sel);
+        next.iter().copied().min_by(|&a, &b| (mid(a) - from).abs().total_cmp(&(mid(b) - from).abs()))
     }
 
     /// B832b: the Setup page's Play button pressed (✕ on it, a tap, or Start anywhere on the page): on to the
@@ -288,7 +318,6 @@ impl Menu {
                 ("START RANK", value(self, &l, 0)),
                 ("SETS", SETS[r.sets.min(SETS.len() - 1)].to_string()),
                 ("GAMES", value(self, &l, 1)),
-                ("HANDICAP", r.handicap_words(self.gauntlet_doubles_run())),
                 ("OFFBEAT RULES", r.rules_list(n)),
             ];
         }
@@ -524,7 +553,7 @@ pub(in crate::play::main_menu) fn faces(m: &Menu) -> Vec<Who> {
 /// `HST_MENU=gauntlet-…` shots: `-setup`, `-ladder` (three wins in), `-over` (lost the fourth, a new best); F30:
 /// `-roster-mods` (1P on the first mod character) and `-ladder-mods` (the next computer player a mod character); F37:
 /// `-setup-doubles`, `-roster-doubles`, `-ladder-doubles` and `-over-doubles`, a doubles run's (partner Kaito); F28:
-/// `-rules` after any of them, the run with rules set (3 sets, your handicap 1 weight, Bounce and Turbo), on Setup the
+/// `-rules` after any of them, the run with rules set (3 sets, Bounce and Turbo), on Setup the
 /// Offbeat Rules cell chosen, and `-rules-box` its box up.
 pub(in crate::play::main_menu) fn sample(m: &mut Menu, screen: &str) {
     let rules = screen.contains("-rules");
@@ -532,7 +561,7 @@ pub(in crate::play::main_menu) fn sample(m: &mut Menu, screen: &str) {
     let screen = &*screen.replace("-rules-box", "").replace("-rules", "");
     if rules {
         let offbeat = crate::play::offbeat::Offbeat { irregular: true, turbo: true, ..default() };
-        m.gauntlet.rules = RunRules { sets: 1, handicap: [1, 0], offbeat, first_serve: 0, mods: true };
+        m.gauntlet.rules = RunRules { sets: 1, offbeat, first_serve: 0, mods: true };
     }
     sample_page(m, screen);
     if rules && m.gauntlet.page == Page::Setup && m.contest.is_none() {

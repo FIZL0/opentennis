@@ -7,16 +7,14 @@ const DONE: [f32; 3] = [70.0, 100.0, 70.0];
 
 pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     super::super::arena::over_wall(d, m.grid.view, 0.0, &super::super::arena::DUSK, |d| d.frame(12, super::super::WALL));
-    let (top, foot) = home::span(&m.grid);
-    let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     let l = m.gauntlet_ladder();
+    let area = page_area(m, &l);
     // F25: the ladder as medals up the right edge under the trophy, the rung you're on in gold
-    if area[2] > 480.0 && !l.is_empty() {
+    if medals_on(m, &l) {
         let g = &m.gauntlet;
         let at = g.run.as_ref().and_then(|r| l.iter().position(|x| x.rank == r.rank)).unwrap_or(g.start).min(l.len() - 1);
         let labels: Vec<String> = (1..=l.len()).map(|k| k.to_string()).collect();
-        super::super::arena::medals(d, [area[0] + area[2] - 52.0, area[1] + 4.0, 52.0, area[3] - 8.0], "LADDER", &labels, at, at);
-        area[2] -= 66.0;
+        super::super::arena::medals(d, [area[0] + area[2] + 14.0, area[1] + 4.0, 52.0, area[3] - 8.0], "LADDER", &labels, at, at);
     }
     match m.gauntlet.page {
         Page::Setup => setup(d, m, &l, area, hand_x),
@@ -29,6 +27,112 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     }
     // B832a: the Quit the run? pop-up over the Ladder
     super::quit::draw(d, m, hand_x);
+}
+
+/// The view's room for the Gauntlet's pages, without the medals' column (F25) where they're up.
+fn full_area(m: &Menu) -> [f32; 4] {
+    let (top, foot) = home::span(&m.grid);
+    [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top]
+}
+
+fn medals_on(m: &Menu, l: &[Rung]) -> bool {
+    full_area(m)[2] > 480.0 && !l.is_empty()
+}
+
+/// The pages' room: the view's, less the medals' column up the right edge where they show.
+fn page_area(m: &Menu, l: &[Rung]) -> [f32; 4] {
+    let mut area = full_area(m);
+    if medals_on(m, l) {
+        area[2] -= 66.0;
+    }
+    area
+}
+
+/// B858: a local run's Setup page as laid out in `[x, y, w, h]`: the list's column, Play, the strip's lines and each
+/// row's rect (by Setup row; the list's rows, the strip's cells and Play), and the strip's lines top to bottom, Play in
+/// the last one where it stands beside it, else on a line of its own under it.
+pub(super) struct SetupGeo {
+    pub wide: bool,
+    pub lx: f32,
+    pub lw: f32,
+    pub play: [f32; 4],
+    pub under: bool,
+    /// The strip's panels (one per line) and its top; none without a strip (a team-up run's page).
+    pub panels: Vec<[f32; 4]>,
+    pub strip_top: Option<f32>,
+    pub rects: Vec<[f32; 4]>,
+    /// The focus lines top to bottom: rows (by Setup row index) side by side, left to right.
+    pub lines: Vec<Vec<usize>>,
+}
+
+pub(super) fn setup_geo(m: &Menu, rows: &[(SetupRow, &'static str)], [x, y, w, h]: [f32; 4]) -> SetupGeo {
+    let wide = w >= 520.0;
+    let lw = if wide { (w * 0.5).min(340.0) } else { w.min(400.0) };
+    let lx = if wide { x + 50.0 } else { x + (w - lw) / 2.0 };
+    // F37: four rows (Format on top) closer together than three, so the page keeps its height
+    let pitch = if rows.len() > 3 { 40.0 } else { 44.0 };
+    // F28: a local run's strip along the bottom, over the best line; the list's rows step over its cells
+    // B832b: Play bottom right, beside the strip's last line (under it where the page is narrow)
+    let mut play = play_rect(m, [x, y, w, h]);
+    // beside it only where the strip's cells keep their room on two lines (as `strip` wants them), else under it
+    let cells: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].0.in_strip()).collect();
+    let need = 124.0;
+    let beside = !cells.is_empty() && (play[0] - 8.0 - x) / cells.len().div_ceil(2) as f32 >= need;
+    let under = !cells.is_empty() && !beside;
+    if under {
+        // down in the best line's band (the line keeps left of it), the strip over it from just under the rows
+        play[1] = y + h - play[3];
+    }
+    let mut rects = vec![[0.0; 4]; rows.len()];
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut at = 0.0;
+    for (i, &(row, _)) in rows.iter().enumerate() {
+        if !row.in_strip() && row != SetupRow::Go {
+            rects[i] = [lx, y + 84.0 + pitch * at, lw, 36.0];
+            at += 1.0;
+            lines.push(vec![i]);
+        }
+    }
+    let (mut panels, mut strip_top) = (Vec::new(), None);
+    if !cells.is_empty() {
+        // the strip at the bottom of its room on one line, or two where the page is narrow (each cell kept wide
+        // enough for its words: never squeezed)
+        let [sx, top, sw, room] = if beside { [x, y + 216.0, play[0] - 8.0 - x, h - 216.0 - 24.0] } else { [x, y + 170.0, w, play[1] - 6.0 - y - 170.0] };
+        let mut g = m.confirm_geo();
+        g.k = 1.2;
+        let (ch, gap) = (g.y(64.0), 6.0);
+        let cols = if sw / cells.len() as f32 >= need { cells.len() } else { cells.len().div_ceil(2) };
+        let n_lines = cells.len().div_ceil(cols);
+        let sy = top + (room - (ch + gap) * n_lines as f32 + gap).max(0.0);
+        panels = (0..n_lines).map(|k| [sx, sy + (ch + gap) * k as f32, sw, ch]).collect();
+        for (j, &i) in cells.iter().enumerate() {
+            let (k, col) = (j / cols, j % cols);
+            let n = cols.min(cells.len() - k * cols);
+            let cw = sw / n as f32;
+            rects[i] = [sx + cw * col as f32, sy + (ch + gap) * k as f32, cw, ch];
+            if col == 0 {
+                lines.push(Vec::new());
+            }
+            lines.last_mut().expect("a line").push(i);
+        }
+        strip_top = Some(sy);
+    }
+    if let Some(i) = rows.iter().position(|r| r.0 == SetupRow::Go) {
+        rects[i] = play;
+        match lines.last_mut() {
+            Some(l) if !cells.is_empty() && !under => l.push(i),
+            _ => lines.push(vec![i]),
+        }
+    }
+    SetupGeo { wide, lx, lw, play, under, panels, strip_top, rects, lines }
+}
+
+impl Menu {
+    /// B858: a local run's Setup page as drawn on this view (for the d-pad's focus moves).
+    pub(super) fn gauntlet_setup_geo(&self) -> SetupGeo {
+        let l = self.gauntlet_ladder();
+        setup_geo(self, &self.gauntlet_setup_rows(), page_area(self, &l))
+    }
 }
 
 /// The main menu's Gauntlet picture: a staircase of ranks climbing to the right, the lowest to the highest.
@@ -131,9 +235,9 @@ fn rungs_drawn(d: &mut Draw, l: &[Rung], mark: usize, from: Option<u8>, beaten: 
 
 /// The start-rank pick: Start rank, Character, Games, Start; beside them the ladder with the start glowing.
 fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32) {
-    let wide = w >= 520.0;
-    let lw = if wide { (w * 0.5).min(340.0) } else { w.min(400.0) };
-    let lx = if wide { x + 50.0 } else { x + (w - lw) / 2.0 };
+    let rows = m.gauntlet_setup_rows();
+    let geo = setup_geo(m, &rows, [x, y, w, h]);
+    let (wide, lx, lw) = (geo.wide, geo.lx, geo.lw);
     d.outlined(|d| d.text("Gauntlet", lx, y, 24.0, WHITE));
     let words = if m.gauntlet.doubles && !m.gauntlet.team {
         "You and a partner against computer pairs one after another, each win a rank up the ladder. One loss ends the run."
@@ -141,35 +245,20 @@ fn setup(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32
         "Computer players one after another, each win a rank up the ladder. One loss ends the run."
     };
     para(d, words, lx, y + 32.0, lw, 13.0, 3, WHITE);
-    let rows = m.gauntlet_setup_rows();
-    // F37: four rows (Format on top) closer together than three, so the page keeps its height
-    let pitch = if rows.len() > 3 { 40.0 } else { 44.0 };
-    // F28: a local run's strip along the bottom, over the best line; the list's rows step over its cells
-    // B832b: Play bottom right, beside the strip's last line (under it where the page is narrow)
-    let mut play = play_rect(m, [x, y, w, h]);
-    // beside it only where the strip's cells keep their room on two lines (as `strip` wants them), else under it
-    let cells = rows.iter().filter(|r| r.0.in_strip()).count();
-    let need = if cells > 5 { 150.0 } else { 124.0 };
-    let beside = cells > 0 && (play[0] - 8.0 - x) / cells.div_ceil(2) as f32 >= need;
-    let under = cells > 0 && !beside;
-    if under {
-        // down in the best line's band (the line keeps left of it), the strip over it from just under the rows
-        play[1] = y + h - play[3];
+    let (play, under, strip_top) = (geo.play, geo.under, geo.strip_top);
+    if strip_top.is_some() {
+        strip(d, m, &rows, &geo);
     }
-    let room = if beside { [x, y + 216.0, play[0] - 8.0 - x, h - 216.0 - 24.0] } else { [x, y + 170.0, w, play[1] - 6.0 - y - 170.0] };
-    let strip_top = if rows.iter().any(|r| r.0.in_strip()) { Some(strip(d, m, &rows, room)) } else { None };
     if let Some(i) = rows.iter().position(|r| r.0 == SetupRow::Go) {
         play_button(d, m, play, i);
     }
-    let mut line = 0.0;
     for (i, &(row, name)) in rows.iter().enumerate() {
         if row.in_strip() || row == SetupRow::Go {
             continue;
         }
         let on = i == m.sel;
-        let ry = y + 84.0 + pitch * line;
-        line += 1.0;
-        let rect = [lx, ry, lw, 36.0];
+        let rect = geo.rects[i];
+        let ry = rect[1];
         d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
         fit_text(d, &name.to_uppercase(), lx + 16.0, ry + 10.0, 13.0, lw * 0.4, if on { INK } else { [100.0; 3] });
         let v = format!("<  {}  >", row_value(m, l, row));
@@ -218,34 +307,21 @@ fn caption(m: &Menu, row: SetupRow) -> &'static str {
     match row {
         SetupRow::Sets => "SETS",
         SetupRow::Games => "GAMES",
-        SetupRow::YourHandicap if m.gauntlet.doubles => "YOUR TEAM HANDICAP",
-        SetupRow::YourHandicap => "YOUR HANDICAP",
-        SetupRow::ComHandicap => "COM HANDICAP",
         SetupRow::Mods => "MOD OPPONENTS",
         _ => "OFFBEAT RULES",
     }
 }
 
-/// F28: a local run's Setup strip, Play's confirm strip (`frame::strip`) less Court and Umpire: Sets, Games, the two
-/// handicaps and Offbeat Rules, at the bottom of `[x, top, w, room]` on one line, or two where the page is narrow (each
-/// cell kept wide enough for its words: never squeezed). Its top.
-fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], [x, top, w, room]: [f32; 4]) -> f32 {
+/// F28: a local run's Setup strip, Play's confirm strip (`frame::strip`) less Court and Umpire: Sets, Games, Offbeat
+/// Rules (and Mod opponents), where `geo` lays them out.
+fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], geo: &SetupGeo) {
     let cells: Vec<(usize, SetupRow)> = rows.iter().enumerate().filter(|r| r.1.0.in_strip()).map(|(i, r)| (i, r.0)).collect();
     let mut g = m.confirm_geo();
     g.k = 1.2;
-    let (ch, gap) = (g.y(64.0), 6.0);
-    // F29: six cells (Mod opponents too) want more room each, or "No handicap" is cut short
-    let need = if cells.len() > 5 { 150.0 } else { 124.0 };
-    let cols = if w / cells.len() as f32 >= need { cells.len() } else { cells.len().div_ceil(2) };
-    let lines = cells.len().div_ceil(cols);
-    let sy = top + (room - (ch + gap) * lines as f32 + gap).max(0.0);
-    g.panels = (0..lines).map(|k| [x, sy + (ch + gap) * k as f32, w, ch]).collect();
+    g.panels = geo.panels.clone();
     g.cells = [[0.0; 4]; 6];
-    for (j, _) in cells.iter().enumerate().take(6) {
-        let (k, col) = (j / cols, j % cols);
-        let n = cols.min(cells.len() - k * cols);
-        let cw = w / n as f32;
-        g.cells[j] = [x + cw * col as f32, sy + (ch + gap) * k as f32, cw, ch];
+    for (j, &(i, _)) in cells.iter().enumerate().take(6) {
+        g.cells[j] = geo.rects[i];
     }
     let gr = &m.gauntlet.rules;
     let n = m.gauntlet_court_players();
@@ -255,8 +331,6 @@ fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], [x, top, w, 
             let value = match row {
                 SetupRow::Sets => SETS[gr.sets.min(SETS.len() - 1)].to_string(),
                 SetupRow::Games => GAMES[m.gauntlet.games.min(GAMES.len() - 1)].to_string(),
-                SetupRow::YourHandicap => super::super::handicap::label(gr.handicap[0]).to_string(),
-                SetupRow::ComHandicap => super::super::handicap::label(gr.handicap[1]).to_string(),
                 SetupRow::Mods => if gr.mods { "On" } else { "Off" }.to_string(),
                 _ => gr.rules_list(n),
             };
@@ -268,7 +342,6 @@ fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], [x, top, w, 
     for (j, &(i, _)) in cells.iter().enumerate() {
         d.hit(g.cells[j], pointer::Act::Row(i, pointer::OK));
     }
-    sy
 }
 
 /// Between matches: the ladder (the run's start up to the top, the won rungs, the next glowing) beside the next match
@@ -320,7 +393,7 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     // F28: the run's rules, while any is set
     if !r.rules.is_default() && !m.gauntlet.team {
         let n = m.gauntlet_court_players();
-        line(d, &format!("{} set{} · Handicap: {} · Rules: {}", SETS[r.rules.sets.min(SETS.len() - 1)], if r.rules.sets == 0 { "" } else { "s" }, r.rules.handicap_words(r.mate.is_some()), r.rules.rules_list(n)), MUTED);
+        line(d, &format!("{} set{} · Rules: {}", SETS[r.rules.sets.min(SETS.len() - 1)], if r.rules.sets == 0 { "" } else { "s" }, r.rules.rules_list(n)), MUTED);
     }
     if let Some(b) = r.beaten.last() {
         line(d, &format!("Last: beat {} ({}) {}-{}", foes_named(m, &b.foe, b.pair.as_ref()), rank_name(b.rank), b.games[0], b.games[1]), MUTED);
