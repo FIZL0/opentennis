@@ -416,6 +416,11 @@ fn save_bug_report() {
             }
             #[cfg(target_os = "android")]
             BUG_REPORT_SHARED.store(crate::android::share(p, "application/zip"), std::sync::atomic::Ordering::Relaxed);
+            #[cfg(target_os = "ios")]
+            {
+                crate::ios::share(p);
+                BUG_REPORT_SHARED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         Err(e) => bevy::log::warn!("bug report: {e}"),
     }

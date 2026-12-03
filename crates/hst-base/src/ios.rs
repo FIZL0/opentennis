@@ -465,6 +465,83 @@ extern "C" fn open_on_main(ctx: *mut std::ffi::c_void) {
     }
 }
 
+/// B873: opens the share sheet (`UIActivityViewController`) with `file`, one of the game's files (Settings → Save Bug
+/// Report's zip): Mail, Messages, AirDrop, Save to Files. On the main thread, over whatever the game's window shows.
+pub fn share(file: &std::path::Path) {
+    let ctx = Box::into_raw(Box::new(file.to_string_lossy().into_owned())).cast();
+    // SAFETY: the main queue lives for the process; `share_on_main` takes the box back
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, ctx, share_on_main) };
+}
+
+/// UIKit's `CGRect` (origin, size).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Rect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+extern "C" fn share_on_main(ctx: *mut std::ffi::c_void) {
+    type Id = *mut std::ffi::c_void;
+    // SAFETY: `ctx` is the `Box<String>` `share` leaked; on the main thread (dispatched there); objc_msgSend cast to
+    // each message's signature as UIKit/Foundation declare them (arm64: no _stret for the CGRect return)
+    unsafe {
+        let path = Box::from_raw(ctx.cast::<String>());
+        let obj: extern "C" fn(Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let with: extern "C" fn(Id, Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let with2: extern "C" fn(Id, Id, Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let at: extern "C" fn(Id, Id, usize) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let count: extern "C" fn(Id, Id) -> usize = std::mem::transmute(objc_msgSend as *const ());
+        let is: extern "C" fn(Id, Id) -> bool = std::mem::transmute(objc_msgSend as *const ());
+        let set: extern "C" fn(Id, Id, Id) = std::mem::transmute(objc_msgSend as *const ());
+        let set_uint: extern "C" fn(Id, Id, usize) = std::mem::transmute(objc_msgSend as *const ());
+        let rect: extern "C" fn(Id, Id) -> Rect = std::mem::transmute(objc_msgSend as *const ());
+        let set_rect: extern "C" fn(Id, Id, Rect) = std::mem::transmute(objc_msgSend as *const ());
+        let present: extern "C" fn(Id, Id, Id, bool, Id) = std::mem::transmute(objc_msgSend as *const ());
+        let sel = |n: &std::ffi::CStr| sel_registerName(n.as_ptr());
+        let class = |n: &std::ffi::CStr| objc_getClass(n.as_ptr());
+        // the view controller in front: the key window's root, then whatever it presents on top
+        let app = obj(class(c"UIApplication"), sel(c"sharedApplication"));
+        let windows = if app.is_null() { std::ptr::null_mut() } else { obj(app, sel(c"windows")) };
+        let n = if windows.is_null() { 0 } else { count(windows, sel(c"count")) };
+        let all: Vec<Id> = (0..n).map(|i| at(windows, sel(c"objectAtIndex:"), i)).collect();
+        let window = all.iter().copied().find(|&w| is(w, sel(c"isKeyWindow"))).or(all.first().copied());
+        let mut top = window.map_or(std::ptr::null_mut(), |w| obj(w, sel(c"rootViewController")));
+        if top.is_null() {
+            return bevy::log::warn!("sharing {path}: no view controller to show the share sheet on");
+        }
+        loop {
+            let on_top = obj(top, sel(c"presentedViewController"));
+            if on_top.is_null() {
+                break;
+            }
+            top = on_top;
+        }
+        let s = objc2_foundation::NSString::from_str(&path);
+        let url = with(class(c"NSURL"), sel(c"fileURLWithPath:"), objc2::rc::Retained::as_ptr(&s) as Id);
+        let items = with(class(c"NSArray"), sel(c"arrayWithObject:"), url);
+        let sheet = obj(class(c"UIActivityViewController"), sel(c"alloc"));
+        let sheet = with2(sheet, sel(c"initWithActivityItems:applicationActivities:"), items, std::ptr::null_mut());
+        if sheet.is_null() {
+            return bevy::log::warn!("sharing {path}: no share sheet");
+        }
+        // iPad: the sheet is a popover, which must point somewhere or UIKit throws: the screen's middle, no arrow
+        let popover = obj(sheet, sel(c"popoverPresentationController"));
+        if !popover.is_null() {
+            let view = obj(top, sel(c"view"));
+            set(popover, sel(c"setSourceView:"), view);
+            let b = rect(view, sel(c"bounds"));
+            set_rect(popover, sel(c"setSourceRect:"), Rect { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0, w: 0.0, h: 0.0 });
+            set_uint(popover, sel(c"setPermittedArrowDirections:"), 0);
+        }
+        present(top, sel(c"presentViewController:animated:completion:"), sheet, true, std::ptr::null_mut());
+        // alloc/init's reference: the presentation holds its own
+        obj(sheet, sel(c"release"));
+    }
+}
+
 /// UIKit's `UIEdgeInsets`.
 #[repr(C)]
 #[derive(Clone, Copy)]
