@@ -14,7 +14,9 @@
 //! - Weather scales S (`hst_sim::weather::shadow`, applied by `weather`); in rain the players also get a blob.
 //!
 //! - G2, Shadows Original (and Original Mode): the props' shadows are the game's own per-caster textures projected
-//!   on the ground ([`projected`]), so they leave the shadow map; the players stay in it.
+//!   on the ground ([`projected`]), so they leave the shadow map.
+//! - B871, Shadows High and Original: each player's shadow is its own picture along the sun projected on the ground
+//!   ([`players`]), so the players leave the shadow map too; Low keeps them in it.
 //!
 //! ponytail: time of day 0 and hour 1; add them with the match settings that pick them (P17e).
 
@@ -22,6 +24,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use hst_data::{iso::Iso, xb::Archive};
 
+pub mod players;
 pub mod projected;
 
 /// Placed props that cast shadows (on the plant record's spawned root).
@@ -78,6 +81,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, (casters, low.after(casters), aim, sun_layers));
     app.add_systems(PostUpdate, eye_layers.after(EyePasses).before(bevy::camera::visibility::VisibilitySystems::CheckVisibility));
     projected::plugin(app);
+    players::plugin(app);
 }
 
 /// B683: the render layer a model hidden by the eye is moved to: no camera draws it, the sun's shadow map does.
