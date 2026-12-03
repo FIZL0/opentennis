@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B859** Tournament draw is random (user 2026-12-02): the setup takes a LIST OF PEOPLE (one name per person, in singles and doubles alike), not team names. On start the game shuffles them: in doubles it pairs the people into random teams of two (an odd one out partners a computer player), then places every entrant (people's teams/players and computer fill-ins) into random bracket slots, so who plays whom is random. The teams then stay together for the whole cup (B855 keeps the partners seated together). Use the game's menu RNG, never the match sim RNG. Replaces typing 'ass & Maui' as one team line. Check: test that a 6-person doubles cup makes 3 teams of 2 from those 6 names, every name used once, and two seeds give different pairings/brackets. | files: crates/hst/src/play/tournament.rs, crates/hst/src/play/main_menu/tour.rs, crates/hst/src/play/main_menu/tests/tour_setup.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
