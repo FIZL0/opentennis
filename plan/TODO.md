@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **T34** (follow-up, critical) make the test `play::main_menu::tests::tour_setup::right_crosses_to_the_panel_and_left_back` robust: it failed under load in F64's merge gate and passed alone. Find what it races (wall-clock time, shared ports or files, other processes) and remove that, rather than widening a timeout (filed 2026-12-03) | test: play::main_menu::tests::tour_setup::right_crosses_to_the_panel_and_left_back
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
