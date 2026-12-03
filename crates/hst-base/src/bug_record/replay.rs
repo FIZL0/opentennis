@@ -14,6 +14,26 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 static ON: AtomicBool = AtomicBool::new(false);
 static DONE: AtomicBool = AtomicBool::new(false);
 static LOADED: Mutex<Option<(Header, Vec<Frame>)>> = Mutex::new(None);
+/// B890: `--match N`: the match's flags (until the app takes them) and its seed.
+static MATCH_FLAGS: Mutex<Option<Vec<String>>> = Mutex::new(None);
+static MATCH_SEED: Mutex<Option<hst_sim::rng::Seed>> = Mutex::new(None);
+
+pub(super) fn match_seed() -> Option<hst_sim::rng::Seed> {
+    // (once: the match the replay starts)
+    MATCH_SEED.lock().unwrap().take()
+}
+
+pub(super) fn take_match() -> Option<Vec<String>> {
+    MATCH_FLAGS.lock().unwrap().take()
+}
+
+/// `--match N` taken out of `argv`: N.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn match_arg(argv: &mut Vec<String>) -> Option<String> {
+    let i = argv.iter().position(|a| a == "--match")?;
+    argv.remove(i);
+    (i < argv.len()).then(|| argv.remove(i))
+}
 
 pub(super) fn on() -> bool {
     ON.load(Relaxed)
@@ -49,15 +69,16 @@ pub(super) fn load(path: &Path, n: usize) -> Result<(Header, Vec<Frame>), String
 
 /// (desktops only: the browser and phones have no environment to set it in)
 #[cfg(target_arch = "wasm32")]
-pub(super) fn setup() -> bool {
+pub(super) fn setup(_argv: &mut Vec<String>) -> bool {
     false
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn setup() -> bool {
+pub(super) fn setup(argv: &mut Vec<String>) -> bool {
     let Some(spec) = std::env::var("HST_REPLAY").ok().filter(|s| !s.is_empty()) else { return false };
+    let one_match = match_arg(argv);
     let (path, n) = split(&spec);
-    let (header, frames) = match load(Path::new(path), n) {
+    let (header, mut frames) = match load(Path::new(path), n) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("HST_REPLAY: {e}");
@@ -76,8 +97,21 @@ pub(super) fn setup() -> bool {
     if header.build != crate::handshake::build() {
         eprintln!("HST_REPLAY: recorded on build {}, this is {}: it may go its own way", header.build, crate::handshake::build());
     }
+    // B890: one match: its frames only, its mods found or fetched at their versions (the session's list doesn't matter)
+    let mut start = None;
+    if let Some(m) = one_match {
+        let (s, f) = match one(&frames, &m, &real, &scratch) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("HST_REPLAY: {e}");
+                std::process::exit(2);
+            }
+        };
+        frames = f;
+        start = Some(s);
+    }
     let here = file::mods(&real.join("mods"));
-    for m in &header.mods {
+    for m in header.mods.iter().filter(|_| start.is_none()) {
         match here.iter().find(|h| h.dir == m.dir) {
             None => eprintln!("HST_REPLAY: mod {} ({} {}) isn't installed here", m.dir, m.kind, m.version),
             Some(h) if h.version != m.version => eprintln!("HST_REPLAY: mod {} is version {} here, {} in the recording", m.dir, h.version, m.version),
@@ -85,11 +119,44 @@ pub(super) fn setup() -> bool {
         }
     }
     // SAFETY: start-up, before any other thread exists (as `dev_env`)
-    unsafe { std::env::set_var("HST_DATA", &scratch) };
+    // (a store fetch for `--match` set it already, and its threads may still be about)
+    if std::env::var_os("HST_DATA").as_deref() != Some(scratch.as_os_str()) {
+        unsafe { std::env::set_var("HST_DATA", &scratch) };
+    }
     super::open(header.seed, header.unix_micros, header.utc_offset);
+    if let Some((draws, live)) = start {
+        super::DRAWS.store(draws, Relaxed);
+        super::LIVE.store(live, Relaxed);
+    }
     ON.store(true, Relaxed);
     *LOADED.lock().unwrap() = Some((header, frames));
     true
+}
+
+/// B890: the recording's match `n` (from 1): its frames, and its flags and seed set for the app (the front end's dice
+/// and clock at its start returned), its mods found under `real`'s or fetched into `scratch`'s.
+#[cfg(not(target_arch = "wasm32"))]
+fn one(frames: &[Frame], n: &str, real: &Path, scratch: &Path) -> Result<((u64, u64), Vec<Frame>), String> {
+    use super::match_start;
+    let starts = match_start::starts(frames);
+    let at = n.parse::<usize>().ok().filter(|&k| k >= 1).and_then(|k| starts.get(k - 1).copied());
+    let Some(at) = at else { return Err(format!("--match {n}: the recording has {} match(es) (from 1)", starts.len())) };
+    let (start, seed, cut) = match_start::cut(frames, at).expect("a start");
+    let Some(seed) = seed else { return Err(format!("match {n} was cut short before its setup (no seed recorded)")) };
+    let store = scratch.join("replay-mods");
+    let flags = start.resolve(&real.join("mods"), &mut |m| {
+        // (the store's cache file in the replay's data folder, not the working folder or the player's)
+        // SAFETY: start-up, before the first fetch's threads (a second fetch finds it set)
+        if std::env::var_os("HST_DATA").as_deref() != Some(scratch.as_os_str()) {
+            unsafe { std::env::set_var("HST_DATA", scratch) };
+        }
+        crate::store::init("");
+        match_start::from_store(m, &store)
+    })?;
+    eprintln!("HST_REPLAY: match {n}: {} frames, {}", cut.len(), flags.join(" "));
+    *MATCH_FLAGS.lock().unwrap() = Some(flags);
+    *MATCH_SEED.lock().unwrap() = Some((&seed).into());
+    Ok(((start.draws, start.live), cut))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

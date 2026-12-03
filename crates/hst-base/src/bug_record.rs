@@ -17,6 +17,10 @@
 //!
 //! Not recorded: the mouse and touches, and window focus. A replay plays on this machine's own disc and mods (the
 //! recording names the mods and versions it had; a difference is logged).
+//!
+//! B890: each match's setup (its flags, its mods' ids and versions, its seed) goes in the recording too, so
+//! `HST_REPLAY=FILE --match N` starts the N-th match straight away and plays only its frames, its mods found at the
+//! recorded versions or fetched from the mod store ([`match_start`]).
 
 use bevy::input::ButtonInput;
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent, RawGamepadEvent};
@@ -27,6 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 pub mod file;
+pub mod match_start;
 pub mod report;
 mod replay;
 #[cfg(test)]
@@ -284,6 +289,12 @@ fn capture(
     mut was_covered: Local<bool>,
 ) {
     let mut f = Frame { d: time.delta().as_nanos() as u64, c: covered(), ..default() };
+    // B890: a match started since the last frame, or its setup took its seed
+    {
+        let mut pending = PENDING_MATCH.lock().unwrap();
+        f.m = pending.0.take().map(Box::new);
+        f.ms = pending.1.take();
+    }
     // out from under a loading screen: the fixed clock's part-tick then (each run's loading leaves its own)
     if std::mem::replace(&mut *was_covered, f.c) && !f.c {
         f.o = Some(fixed.overstep().as_nanos() as u64);
@@ -370,12 +381,44 @@ pub(crate) fn write_pad(world: &mut World, gamepad: Entity, e: &PadEvent) {
     }
 }
 
+/// B890: what the next recorded frame tells of a match: its start, its seed.
+static PENDING_MATCH: Mutex<(Option<match_start::MatchStart>, Option<match_start::MatchSeed>)> = Mutex::new((None, None));
+
+/// B890: the menus start a match with `flags` (as on the command line, without the disc): its setup goes in the
+/// recording.
+pub fn match_started(flags: &[String]) {
+    if RECORDER.lock().unwrap().is_none() {
+        return;
+    }
+    let mods = DATA.get().map(|d| d.join("mods")).unwrap_or_default();
+    PENDING_MATCH.lock().unwrap().0 = Some(match_start::MatchStart::of(flags, &mods, DRAWS.load(Relaxed), LIVE.load(Relaxed)));
+}
+
+/// B890: the match's setup took `seed`: it goes in the recording.
+pub fn note_seed(seed: &hst_sim::rng::Seed) {
+    if RECORDER.lock().unwrap().is_some() {
+        PENDING_MATCH.lock().unwrap().1 = Some(seed.into());
+    }
+}
+
+/// B890: a replay of one match (`--match N`): its recorded seed, which its setup takes instead of drawing one.
+pub fn replay_seed() -> Option<hst_sim::rng::Seed> {
+    replay::match_seed()
+}
+
+/// B890: a replay of one match (`--match N`): the flags to start it with, mods pointed at this machine's copies (once:
+/// the app starts that match instead of the menus).
+pub fn replay_match() -> Option<Vec<String>> {
+    replay::take_match()
+}
+
 /// Desktop start-up, before the data folder is set: `HST_REPLAY=FILE[#N]` (a recording, or a bug report and its N-th
 /// recording, newest first, default 0) plays that session again. Its data folder's files go in a scratch folder the
 /// replay runs in (`HST_DATA`), the mods and other folders linked from this machine's, and the session starts from
-/// the recording's seed and clock. Returns whether a replay is set up.
-pub fn replay_setup() -> bool {
-    replay::setup()
+/// the recording's seed and clock. B890: `--match N` (taken out of `argv`) plays only the recording's N-th match (from
+/// 1), started directly ([`replay_match`]). Returns whether a replay is set up.
+pub fn replay_setup(argv: &mut Vec<String>) -> bool {
+    replay::setup(argv)
 }
 
 /// A replay runs (`HST_REPLAY`): no pad backend starts and nothing is recorded.
