@@ -426,8 +426,8 @@ fn an_online_friend_on_a_doubles_line_survives_a_removal_above() {
 }
 
 /// F64: wide, → on a person moves the cursor across to the panel's row nearest its height, and ← on Draw back to the
-/// people list's line nearest Draw's (the hand lands at the height nearest where it was); a rule keeps ← → for its
-/// value; narrow, ← → on a person leave the cursor where it is.
+/// people list's line nearest Draw's (the hand lands at the height nearest where it was); B885: ← on a rule goes back
+/// too; narrow, ← → on a person leave the cursor where it is.
 #[test]
 fn right_crosses_to_the_panel_and_left_back() {
     let t = pointer::tests::text_with_mods(0);
@@ -470,12 +470,13 @@ fn right_crosses_to_the_panel_and_left_back() {
             m.step(Dev::Keys, press(|p| &mut p.right));
             assert_eq!(m.sel, draw, "→ returns to Draw");
         }
-        // B877: a rule's ← → don't step it
-        let sets = lines.iter().position(|l| *l == Line::Sets).unwrap();
-        m.sel = sets;
+        // B885: ← on every rule goes back to the list too; B877: without stepping it
         let was = m.tour.entry.rules.sets;
-        m.step(Dev::Keys, press(|p| &mut p.left));
-        assert_eq!(m.sel, sets);
+        for rule in panel.iter().copied().filter(|&i| i != draw) {
+            m.sel = rule;
+            m.step(Dev::Keys, press(|p| &mut p.left));
+            assert!(list.contains(&m.sel), "{sample}: ← on {:?} lands on the people list, not {:?}", lines[rule], lines[m.sel]);
+        }
         assert_eq!(m.tour.entry.rules.sets, was, "← doesn't step Sets");
     }
     // narrow: one list, → on a person stays on it
