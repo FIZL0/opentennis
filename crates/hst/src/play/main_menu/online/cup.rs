@@ -17,14 +17,14 @@ use crate::play::tournament::{Cup, Entry, Rules, Side};
 /// The lobby's name for the host's machine (and the peer an entrant typed on it plays on).
 const HOST: &str = "host";
 
-/// The lobby's people as a cup's entrants (name, machine): the host first (on its own machine: no peer), then the
-/// guests by their lobby names, one with none as "Player N".
+/// The lobby's people as a cup's entrants (name, machine): the host first (on the host's machine, by its lobby name, as
+/// every path that adds a lobby person has it), then the guests by their lobby names, one with none as "Player N".
 fn lobby_people(r: &Room) -> Vec<(String, String)> {
     let mut people: Vec<(String, String)> = Vec::new();
     for (peer, name) in r.names.iter().filter(|(p, _)| *p == HOST).chain(r.names.iter().filter(|(p, _)| *p != HOST)) {
         let name = clean(name);
         let name = if name.is_empty() { format!("Player {}", people.len() + 1) } else { name };
-        people.push((name, if peer == HOST { String::new() } else { peer.clone() }));
+        people.push((name, peer.clone()));
     }
     people
 }
@@ -457,7 +457,6 @@ impl Menu {
             }
         }
         for (name, peer) in lobby_people(r) {
-            let peer = if peer.is_empty() { HOST.to_string() } else { peer };
             match e.entrants.iter_mut().find(|x| x.peer == peer) {
                 Some(x) => x.name = name,
                 None => _ = e.add_entrant(crate::play::tournament::Entrant::on(&name, &peer)),
@@ -623,7 +622,7 @@ mod tests {
         assert_eq!((m.screen, m.tour.page, m.tour.online), (Screen::Tournament, Page::Setup, true));
         let e = &m.tour.entry.entrants;
         assert_eq!(e.len(), 4);
-        assert_eq!((e[0].name.as_str(), e[0].peer.as_str()), ("Ann", ""));
+        assert_eq!((e[0].name.as_str(), e[0].peer.as_str()), ("Ann", HOST));
         assert_eq!((e[1].name.as_str(), e[1].peer.as_str()), ("Bo", "p2"));
         assert_eq!((e[2].name.as_str(), e[2].peer.as_str()), ("Player 3", "p3"));
         assert!(!e[3].human());
@@ -631,6 +630,24 @@ mod tests {
         let mut s = lobby(&[("host", "Ann")]);
         s.net.room.as_mut().unwrap().tour = false;
         assert!(!s.cup_setup(&mut out));
+    }
+
+    /// B868: the host's own lobby person is on the host's machine whichever path put them on Who's playing? (Start's
+    /// page, the guest's copy, or the page following the lobby), so their line never has a remove x.
+    #[test]
+    fn the_hosts_lobby_person_is_on_the_hosts_machine_on_every_path() {
+        let mut m = lobby(&[("host", "Ann"), ("p2", "Bo")]);
+        assert!(m.cup_setup(&mut vec![]));
+        assert_eq!(m.tour.entry.entrants[0].peer, HOST, "Start's page");
+        assert!(m.cup_guest_line(0));
+        let g = guest_joins(m.net.room.as_ref().unwrap());
+        assert_eq!(g.tour.entry.entrants[0].peer, HOST, "a guest's copy");
+        let (mut f, _) = host_from_tile();
+        opened(&mut f, &[("p2", "Bo")]);
+        f.cup_page_follow();
+        let hosts: Vec<_> = f.tour.entry.entrants.iter().filter(|x| x.name == "Ann").map(|x| x.peer.as_str()).collect();
+        assert_eq!(hosts, [HOST], "the follow: once, on the host's machine");
+        assert!(f.cup_guest_line(0));
     }
 
     /// A match's line-up: each entrant on their own machine, a typed name on the host's, the computer for a computer
