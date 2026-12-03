@@ -84,6 +84,7 @@ there. It never names `hst`: hooks the top fills in go through statics/generics 
   bones · `occlusion.rs` Character Shading (baked vertex AO) · `inspect.rs` 3D character preview · `hud_gamma.rs` GS-style HUD blend · `mips.rs` menu art mips ·
   `asset_use.rs` drawn-texture log (Z2) · `scene_census.rs` `stall.rs` `HST_SCENE_CENSUS`/`HST_FPS` diagnostics
 - `net/daily.rs` F41 Daily challenge leaderboard on pkarr records: slots per day, post, read, refresh; F58 a Singles and a Doubles board per day (Doubles daily runs on the Doubles one, team runs still on the Singles one), mod names on entries
+- `bug_record.rs` `bug_record/` T35 bug recorder: session recordings in `bugrec/` (`HST_REPLAY` playback, Save Bug Report zip)
 - test helpers `hst`'s tests use are `#[cfg(any(test, feature = "testing"))]` (hst's dev-dependency turns `testing` on)
 
 
