@@ -19,8 +19,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     } else {
         d.frame(11, super::WALL);
     }
-    let (top, foot) = home::span(&m.grid);
-    let area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
+    let area = page_area(m);
     match m.tour.page {
         Page::Setup => setup(d, m, text, area, hand_x),
         Page::Standings => standings(d, m, text, area),
@@ -35,6 +34,91 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     if let Some((_, t, true)) = &m.tour.typing {
         osk::draw(d, t, m.sel, hand_x, osk::Look { title: Some(osk_title(m)), space: "Space", done: "Next name", full: t.chars().count() >= crate::play::tournament::NAME_MAX });
     }
+}
+
+/// The page's area under its title bar, inside the frame.
+fn page_area(m: &Menu) -> [f32; 4] {
+    let (top, foot) = home::span(&m.grid);
+    [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top]
+}
+
+/// F64: Who's playing?'s columns on `[x, w]`: whether it's wide (the people list on the left, the panel on the right),
+/// the people list's x and width, the panel's x and width.
+fn columns(x: f32, w: f32) -> (bool, f32, f32, f32, f32) {
+    let wide = w >= 520.0;
+    let lw = if wide { (w * 0.5).min(340.0) } else { w.min(420.0) };
+    let lx = if wide { x + 40.0 } else { x + (w - lw) / 2.0 };
+    let (px, pw) = (lx + lw + 30.0, (x + w - lx - lw - 30.0).min(320.0));
+    (wide && pw >= 200.0, lx, lw, px, pw)
+}
+
+/// F64: a line's height in the people list (with the gap under it).
+fn list_h(l: Line) -> f32 {
+    match l {
+        Line::Saved(0) => 46.0,
+        Line::Name(_) | Line::Add | Line::Saved(_) => 30.0,
+        Line::Draw => 44.0,
+        _ => 32.0,
+    }
+}
+
+/// F64: the panel's rows under the count (`lines`' rules and Draw, by their index), from `top` (the panel's top) in a
+/// page `h` tall: each one's top and height, shrunk to fit.
+fn panel_rows(lines: &[Line], top: f32, h: f32) -> Vec<(usize, f32, f32)> {
+    let rows: Vec<usize> = (0..lines.len()).filter(|&i| !people_line(lines[i])).collect();
+    let free = h - 34.0 - 66.0 - 48.0;
+    let rh = (free / (rows.len().max(2) - 1) as f32).clamp(22.0, 32.0);
+    let mut ry = top + 66.0;
+    rows.into_iter()
+        .map(|i| {
+            let tall = if lines[i] == Line::Draw { 44.0 } else { rh };
+            ry += tall;
+            (i, ry - tall, tall)
+        })
+        .collect()
+}
+
+/// F64: wide, the two columns of Who's playing?: the people list's lines and the panel's rows, each by its index in
+/// [`Menu::tour_lines`] with the height of its middle when the cursor is on it (the list scrolls to keep the cursor's
+/// line in view; the panel stands still). `None` narrow (all one list) or on a guest's page (no panel to move to).
+pub(super) fn sides(m: &Menu) -> Option<[Vec<(usize, f32)>; 2]> {
+    let [x, y, w, h] = page_area(m);
+    let (wide, ..) = columns(x, w);
+    if !wide || m.tour.online && !m.net.hosting || m.tour.preview.is_some() {
+        return None;
+    }
+    let lines = m.tour_lines();
+    let listed: Vec<usize> = (0..lines.len()).filter(|&i| people_line(lines[i])).collect();
+    let hs: Vec<f32> = listed.iter().map(|&i| list_h(lines[i])).collect();
+    // where `home::scrolled` puts the list for the cursor on line `k` (centred when it doesn't fit)
+    let room = h - 34.0;
+    let fits = hs.iter().sum::<f32>() <= room + 0.5;
+    let mut start = 0.0;
+    let mut left = Vec::new();
+    for (k, (&i, &rh)) in listed.iter().zip(&hs).enumerate() {
+        let shift = if fits { 0.0 } else { home::list_shift(&hs, k, room, None) };
+        left.push((i, y + 34.0 + start - shift + (rh - 4.0) / 2.0));
+        start += rh;
+    }
+    let right = panel_rows(&lines, y + 34.0, h).into_iter().map(|(i, ry, tall)| (i, ry + (tall - 4.0) / 2.0)).collect();
+    Some([left, right])
+}
+
+/// F64: → on a person (or a recent name, or + Add name) moves the cursor across to the panel's row nearest its height;
+/// ← on Draw moves it back to the people list's line nearest Draw's (the rules keep ← → for their values). The line
+/// it lands on, if the press moves across.
+pub(super) fn across(m: &Menu, right: bool) -> Option<usize> {
+    let [left, panel] = sides(m)?;
+    let line = *m.tour_lines().get(m.sel)?;
+    let (from, to) = if right && people_line(line) {
+        (&left, &panel)
+    } else if !right && line == Line::Draw {
+        (&panel, &left)
+    } else {
+        return None;
+    };
+    let at = from.iter().find(|r| r.0 == m.sel)?.1;
+    to.iter().min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs())).map(|r| r.0)
 }
 
 /// The on-screen keys' title: whose name is typed.
@@ -117,11 +201,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     }
     let e = &m.tour.entry;
     let lines = m.tour_lines();
-    let wide = w >= 520.0;
-    let lw = if wide { (w * 0.5).min(340.0) } else { w.min(420.0) };
-    let lx = if wide { x + 40.0 } else { x + (w - lw) / 2.0 };
-    let (px, pw) = (lx + lw + 30.0, (x + w - lx - lw - 30.0).min(320.0));
-    let wide = wide && pw >= 200.0;
+    let (wide, lx, lw, px, pw) = columns(x, w);
     d.outlined(|d| d.text("Who's playing?", lx, y, 24.0, WHITE));
     // B825: online, the lobby's code and how its relay goes, top right (over the panel when wide)
     let guest = m.tour.online && !m.net.hosting;
@@ -137,12 +217,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     let typing = m.tour.typing.as_ref();
     // the people list scrolls on the left; wide, the rest is the panel's (fixed rows)
     let listed: Vec<usize> = (0..lines.len()).filter(|&i| !wide || people_line(lines[i]) || guest).collect();
-    let row_h = |l: Line| match l {
-        Line::Saved(0) => 46.0,
-        Line::Name(_) | Line::Add | Line::Saved(_) => 30.0,
-        Line::Draw => 44.0,
-        _ => 32.0,
-    };
+    let row_h = list_h;
     let hs: Vec<f32> = listed.iter().map(|&i| row_h(lines[i])).collect();
     let at_sel = listed.iter().position(|&i| i == list_row(m)).unwrap_or(0);
     let room = h - 34.0 - if wide { 0.0 } else { 22.0 };
@@ -150,7 +225,6 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     let mut rects: Vec<(usize, [f32; 4])> = listed.iter().zip(&tops).filter_map(|(&i, t)| t.map(|ty| (i, [lx, ty, lw, row_h(lines[i]) - 4.0]))).collect();
     if wide && !guest {
         // the panel: the count over the rules and Draw, its rows shrunk to fit any height
-        let rows: Vec<usize> = (0..lines.len()).filter(|&i| !people_line(lines[i])).collect();
         let top = y + 34.0;
         d.box3([px, top, pw, 58.0], 12.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
         // the players big, the rest of the count under them
@@ -158,13 +232,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
         let (head, rest) = count.split_once(" · ").unwrap_or((&count, ""));
         d.text(head, px + 14.0, top + 6.0, 20.0, INK);
         super::frame::dotted(d, rest, px + 14.0, top + 34.0, 13.0, pw - 28.0, MUTED, false);
-        let free = h - 34.0 - 66.0 - 48.0;
-        let rh = (free / (rows.len().max(2) - 1) as f32).clamp(22.0, 32.0);
-        let mut ry = top + 66.0;
-        for &i in &rows {
-            let tall = if lines[i] == Line::Draw { 44.0 } else { rh };
+        for (i, ry, tall) in panel_rows(&lines, top, h) {
             rects.push((i, [px, ry, pw, tall - 4.0]));
-            ry += tall;
         }
     }
     for &(i, rect @ [rx, ry, rw, rh]) in &rects {

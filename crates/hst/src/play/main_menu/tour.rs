@@ -359,6 +359,12 @@ impl Menu {
             }
             return;
         }
+        // F64: wide, → from the people list to the panel and ← from Draw back, to the row nearest in height
+        if (k.left || k.right) && !(k.up || k.down) && let Some(to) = super::tour_screen::across(self, k.right) {
+            self.sel = to;
+            out.push(Sound(0));
+            return;
+        }
         super::step_rows(k, lines.len(), &mut self.sel, out);
         self.sel = self.sel.min(lines.len() - 1);
         let line = lines[self.sel];
