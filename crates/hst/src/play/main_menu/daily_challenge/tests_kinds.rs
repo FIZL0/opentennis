@@ -139,8 +139,7 @@ fn daily_kinds_runs_and_boards_apart() {
     assert!(md.stock(Kind::Team) && !md.stock(Kind::Singles) && d.stock(Kind::Singles));
 
     // a save from before the two kinds: its runs are the Modded daily's
-    let mut old = Daily::default();
-    old.saved = Saved { id: "x".into(), day: "20261201".into(), run: Some(Run { you: 4, over: true, ..Run::default() }), ..Saved::default() };
+    let mut old = Daily { saved: Saved { id: "x".into(), day: "20261201".into(), run: Some(Run { you: 4, over: true, ..Run::default() }), ..Saved::default() }, ..Daily::default() };
     let left = old.today("20261202");
     assert!(old.saved.kinds && old.saved.run.is_none());
     assert_eq!(left.iter().map(|(day, k, modded, r)| (day.as_str(), *k, *modded, r.you)).collect::<Vec<_>>(), [("20261201", Kind::Singles, true, 4)]);
