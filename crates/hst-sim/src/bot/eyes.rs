@@ -165,7 +165,7 @@ fn len3(v: V3) -> f32 {
 
 /// The eyes' own generator (splitmix64): never the sim's.
 #[derive(Clone, Debug)]
-struct Seed(u64);
+pub(super) struct Seed(pub(super) u64);
 
 impl Seed {
     fn next(&mut self) -> u64 {
@@ -179,6 +179,11 @@ impl Seed {
     /// −1..1.
     fn unit(&mut self) -> f32 {
         (self.next() >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+    }
+
+    /// −1..1, more often near 0 (a triangle: the sum of two halves).
+    pub(super) fn spread(&mut self) -> f32 {
+        0.5 * (self.unit() + self.unit())
     }
 
     /// A point in the unit disc, more often near the middle (people are mostly close, sometimes way off).
