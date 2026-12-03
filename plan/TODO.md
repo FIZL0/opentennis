@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **F65** Tournament: the drawn-cup page shown after Draw (before Start) lists teams and first-round matches as plain text cards. Replace it with a real bracket: reuse the in-cup bracket renderer (places/draw_bracket: faces, name plates, link lines, rounds closing on the cup) with every later round empty, keep Start / Re-draw / Change players below it. Doubles shows each team's pair of faces in its plate. Any aspect ratio, uniform scale. Check: --shot of the drawn page at 4, 8 and 16 entrants, 16:9 and 4:3. | files: crates/hst/src/play/main_menu/tour_screen.rs, crates/hst/src/play/main_menu/tour.rs
 - [ ] **F64** Tournament setup: Right on the people list (left column) jumps the cursor to the right-hand panel (count, Singles/Doubles, cup size, rules, Draw), Left jumps back, keeping the row nearest in height. Today the panel is only reachable by scrolling down past the names. Wide layout only; narrow stays one list. Check: a test in tests/tour_setup.rs presses Right on a name row and lands on a panel row, Left returns. | files: crates/hst/src/play/main_menu/tour.rs, crates/hst/src/play/main_menu/tour_screen.rs, crates/hst/src/play/main_menu/tests/tour_setup.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
