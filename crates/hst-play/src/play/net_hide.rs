@@ -18,6 +18,11 @@
 //! B303: a cut-away follows a player who ended the point off court into the props behind it (Alpine Heights' tables,
 //! fences and carved horses), which the test above doesn't hide (thin, partly in front, or no collision mesh), so a
 //! tree or prop whose box comes right up in front of the lens is hidden too (`in_front`).
+//!
+//! B887: in a cut-away only, the court's structures and billboards and its people (umpire, walking spectators) too:
+//! a cut-away following a player off court on Alpine Heights can stand in a spectator or a lattice panel there, and
+//! the shot from beside the net post stands in the umpire chair. From the match camera a whole building would pop
+//! (Grand Palais' stands inside an end house), so they're left alone there.
 
 use bevy::prelude::*;
 use hst_sim::camera::View;
@@ -48,7 +53,18 @@ pub struct NearBox {
     pub hi: Vec3,
 }
 
+/// B887: a `NearBox` model (a structure, billboard or one of the court's people) tested only while a cut-away is on
+/// screen: hiding a whole building would pop in the match camera (Grand Palais' stands inside an end house, B185).
+#[derive(Component)]
+pub struct CutawayOnly;
+
+/// Whether a `NearBox` model is tested now: always, or only in a cut-away when it's `CutawayOnly`.
+fn near_tested(cutaway_only: bool, cutaway: bool) -> bool {
+    !cutaway_only || cutaway
+}
+
 pub fn plugin(app: &mut App) {
+    app.add_systems(PostUpdate, figure_boxes.in_set(EyePasses).before(hide_around_eye));
     app.add_systems(Update, hide.after(super::camera).in_set(EyePasses))
         .add_systems(PostUpdate, (hide_around_eye, hide_near_pieces).in_set(EyePasses).before(bevy::transform::TransformSystems::Propagate));
 }
@@ -144,19 +160,20 @@ fn hide(g: Res<Game>, own: Option<Res<super::own_camera::OwnCam>>, d: Option<Res
 /// B634: while the split view is on, a prop that buries either half's eye is hidden (from both).
 #[allow(clippy::type_complexity)]
 /// M157: skipped while the drawn view, the split view and `cull::Off` stay as they were and no prop was added (the
-/// props don't move): each prop's test sweeps its mesh three times per view.
-fn hide_around_eye(g: Option<Res<Game>>, off: Option<Res<crate::cull::Off>>, camera: Query<(&Transform, &Projection), With<crate::Orbit>>, window: Query<&Window>, second: Option<Res<crate::twin_view::SecondEye>>, mut last: Local<Option<(View, bool, bool)>>, mut q: Query<(Option<&mut HideAroundEye>, Option<Ref<NearBox>>, &mut EyeHidden), Or<(With<HideAroundEye>, With<NearBox>)>>) {
+/// props don't move; a figure's box moves only in cut-aways): each prop's test sweeps its mesh three times per view.
+fn hide_around_eye(g: Option<Res<Game>>, off: Option<Res<crate::cull::Off>>, camera: Query<(&Transform, &Projection), With<crate::Orbit>>, window: Query<&Window>, second: Option<Res<crate::twin_view::SecondEye>>, d: Option<Res<super::cutaway::Director>>, mut last: Local<Option<(View, bool, bool, bool)>>, mut q: Query<(Option<&mut HideAroundEye>, Option<Ref<NearBox>>, Has<CutawayOnly>, &mut EyeHidden), Or<(With<HideAroundEye>, With<NearBox>)>>) {
     let (Some(g), Ok((t, proj))) = (g, camera.single()) else { return };
     let Some(view) = drawn_view(t, proj, &window) else { return };
-    let key = (view, off.is_some(), second.is_some());
-    let added = q.iter_mut().any(|(h, n, _)| h.is_some_and(|h| h.is_added()) || n.is_some_and(|n| n.is_added()));
+    let cutaway = d.is_some_and(|d| d.on_screen());
+    let key = (view, off.is_some(), second.is_some(), cutaway);
+    let added = q.iter_mut().any(|(h, n, _, _)| h.is_some_and(|h| h.is_added()) || n.is_some_and(|n| n.is_changed()));
     if !added && !second.as_ref().is_some_and(|s| s.is_changed()) && last.as_ref() == Some(&key) {
         return;
     }
     *last = Some(key);
     let views: Vec<(View, f32)> = std::iter::once(view).chain(second_view(second.as_deref())).map(|v| { let r = reach(&v); (v, r) }).collect();
     let world = &g.world.0;
-    for (h, near, mut v) in &mut q {
+    for (h, near, cutaway_only, mut v) in &mut q {
         let buried = off.is_none() && h.is_some_and(|mut h| {
             let pos = h.pos;
             // the prop whose placement takes the plant's ground position to its model origin (looked up once; read
@@ -169,9 +186,31 @@ fn hide_around_eye(g: Option<Res<Game>>, off: Option<Res<crate::cull::Off>>, cam
             }) };
             prop.is_some_and(|i| views.iter().any(|(v, r)| buried_at(v, *r, &world.models, &world.props[i])))
         });
-        let in_front = off.is_none() && near.is_some_and(|b| views.iter().any(|(v, r)| in_front_at(v, *r, b.lo, b.hi)));
+        let in_front = off.is_none() && near_tested(cutaway_only, cutaway) && near.is_some_and(|b| views.iter().any(|(v, r)| in_front_at(v, *r, b.lo, b.hi)));
         EyeHidden::set(&mut v, EyeHidden::BURIED, buried);
         EyeHidden::set(&mut v, EyeHidden::IN_FRONT, in_front);
+    }
+}
+
+/// B887: the `NearBox` of each of the court's people (`Npcs::people`; cut-aways only), kept on its pose while a
+/// cut-away is on screen: the box of its rig's joints last frame in game space (the test's r/2 reach covers the body
+/// around them). Not stepped out of cut-aways, so the walkers don't rerun every prop's test each frame there (M157).
+#[allow(clippy::type_complexity)]
+fn figure_boxes(mut commands: Commands, npcs: Option<Res<super::npcs::Npcs>>, d: Option<Res<super::cutaway::Director>>, children: Query<&Children>, at: Query<&GlobalTransform>, mut boxes: Query<&mut NearBox>) {
+    let Some(npcs) = npcs.filter(|_| d.is_some_and(|d| d.on_screen())) else { return };
+    for rig in npcs.people() {
+        let (lo, hi) = children.iter_descendants(rig).filter_map(|e| at.get(e).ok()).map(|t| t.translation() * Vec3::new(1.0, -1.0, -1.0)).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        if !lo.cmple(hi).all() {
+            continue;
+        }
+        match boxes.get_mut(rig) {
+            Ok(mut b) => {
+                if b.lo != lo || b.hi != hi {
+                    *b = NearBox { lo, hi };
+                }
+            }
+            Err(_) => _ = commands.entity(rig).try_insert((NearBox { lo, hi }, CutawayOnly)),
+        }
     }
 }
 
@@ -279,6 +318,16 @@ mod tests {
         assert!(hit(&cut, table(1.5, 0.0)) && hit(&cut, table(2.0, 0.6)));
         assert!(!hit(&cut, table(5.0, 0.0)) && !hit(&cut, table(1.5, 2.0)) && !hit(&cut, table(-1.0, 0.0)));
         assert!(hit(&view([0.0, -1.0, 0.0], [0.0, 0.0, 1.0], 20.0), table(5.0, 0.0)));
+        // B887: Alpine Heights' umpire chair (its placed box) around the cut-away from beside the right net post
+        // (B654's logged view): hidden, while a cut-away is on screen only; the match camera is nowhere near it
+        let chair = (Vec3::new(6.092, -2.186, -0.439), Vec3::new(7.358, 0.001, 0.307));
+        let post = view([6.285, -1.187, 0.219], [-0.747, -0.013, -0.665], 60.0);
+        assert!(hit(&post, chair) && !hit(&view([0.0, -11.89, -39.238], [0.0, 0.292, 0.956], 20.0), chair));
+        // a walking spectator behind the far baseline (her joints' box) 0.4 m ahead of a cut-away lens fills it
+        let walker = (Vec3::new(1.936, -1.888, 20.394), Vec3::new(2.62, 0.0, 20.967));
+        let behind = view([1.95, -1.0, 21.3], [0.0, 0.05, -0.9987], 2.0 * 0.4363f32.atan().to_degrees());
+        assert!(hit(&behind, walker) && !hit(&view([0.0, -11.89, -39.238], [0.0, 0.292, 0.956], 20.0), walker));
+        assert!(near_tested(true, true) && !near_tested(true, false) && near_tested(false, false));
     }
 
     /// B510: the gimmick test at the widest lens' reach (`hide_near_pieces`): Dubno's helicopter cabin (its box at rest)
