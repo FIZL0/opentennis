@@ -414,10 +414,25 @@ fn save_bug_report() {
             if let Some(dir) = p.parent() {
                 crate::modstore::open(&dir.to_string_lossy());
             }
+            #[cfg(target_os = "android")]
+            BUG_REPORT_SHARED.store(crate::android::share(p, "application/zip"), std::sync::atomic::Ordering::Relaxed);
+            #[cfg(target_os = "ios")]
+            crate::ios::share(p);
         }
         Err(e) => bevy::log::warn!("bug report: {e}"),
     }
     *BUG_REPORT.lock().unwrap() = Some(r);
+}
+
+/// B874/B873: whether the last bug report went to the phone's share sheet (mail, chat, a drive: the player picks).
+static BUG_REPORT_SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// B873: whether iOS showed the share sheet (it opens a moment after the save, on the main thread).
+fn ios_shared() -> bool {
+    #[cfg(target_os = "ios")]
+    return crate::ios::shared();
+    #[cfg(not(target_os = "ios"))]
+    false
 }
 
 /// T35: the Save Bug Report row's value: what ✕ does, or how the last one went.
@@ -431,7 +446,13 @@ fn bug_report_value() -> &'static str {
 
 /// T35: the side panel's line under Save Bug Report: where the file is, or why it isn't.
 fn bug_report_note() -> Option<String> {
-    let shown = if cfg!(any(target_os = "ios", target_os = "android")) { "" } else { " (its folder is open)" };
+    let shown = if !cfg!(any(target_os = "ios", target_os = "android")) {
+        " (its folder is open)"
+    } else if BUG_REPORT_SHARED.load(std::sync::atomic::Ordering::Relaxed) || cfg!(target_os = "ios") && ios_shared() {
+        " (the share sheet opened with it)"
+    } else {
+        ""
+    };
     match &*BUG_REPORT.lock().unwrap() {
         None => None,
         Some(Ok(p)) => {
