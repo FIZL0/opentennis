@@ -53,6 +53,12 @@ pub(super) struct Dissolve {
     own: Option<(View, View)>,
     /// A cut-away was on screen last tick.
     was_on: bool,
+    /// The last tick was the post-point phase's.
+    was_post: bool,
+    /// The copying pass is on: a shot on screen through the post-point phase, with no dissolve under way.
+    keep: bool,
+    /// The copying pass has run since the last cut into a shot: there is a frame of it to hold.
+    kept: bool,
     run: Option<Run>,
 }
 
@@ -76,7 +82,7 @@ enum Source {
 impl Run {
     /// The incoming picture's share of the screen at `a` of the way from the last tick to this one.
     fn share(&self, a: f32) -> f32 {
-        ((self.k as f32 + a) / (TICKS + 1) as f32).clamp(0.0, 1.0)
+        ((self.k as f32 + a) / TICKS as f32).clamp(0.0, 1.0)
     }
 }
 
@@ -122,13 +128,16 @@ fn step(g: Res<Game>, d: Res<Director>, mut dis: ResMut<Dissolve>) {
     let dis = &mut *dis;
     let on = d.on_screen();
     let was = std::mem::replace(&mut dis.was_on, on);
+    let was_post = std::mem::replace(&mut dis.was_post, g.phase == Phase::Post);
+    dis.kept |= dis.keep;
+    dis.keep = false;
     if g.instant.replaying {
         dis.run = None;
         return;
     }
     if let Some(r) = &mut dis.run {
         r.k += 1;
-        if r.k > TICKS {
+        if r.k >= TICKS {
             dis.run = None;
         } else if let Source::Court { cam, prev, now } = &mut r.from {
             let next = match cam {
@@ -150,9 +159,15 @@ fn step(g: Res<Game>, d: Res<Director>, mut dis: ResMut<Dissolve>) {
             (None, None) => return,
         };
         dis.run = Some(Run { from, k: 0, to_court: false });
-    } else if !on && was && g.phase == Phase::Serve {
-        dis.run = Some(Run { from: Source::Held, k: 0, to_court: true });
+        dis.kept = false;
+    } else if was && was_post && g.phase == Phase::Serve && dis.run.is_none() {
+        // back to the court from the serve's first tick: the shot may still show it, but the player it shows has gone
+        // to his spot, so the frame held is the post-point phase's last (none kept: a plain cut)
+        if std::mem::take(&mut dis.kept) {
+            dis.run = Some(Run { from: Source::Held, k: 0, to_court: true });
+        }
     }
+    dis.keep = on && g.phase == Phase::Post && dis.run.is_none();
 }
 
 /// The outgoing picture, the camera drawing the court into it, the pass copying the scene into it and the composite.
@@ -251,7 +266,7 @@ fn draw(
     let shown = main.is_some() && (warming || dis.run.is_some() || dis.was_on);
     let on = [
         (rig.source, warming || court.is_some()),
-        (rig.keep, warming || (dis.was_on && dis.run.is_none())),
+        (rig.keep, warming || dis.keep),
         (rig.composite, warming || dis.run.is_some()),
     ];
     for (e, want) in on {
@@ -314,19 +329,19 @@ mod tests {
     }
 
     /// The incoming shot takes over in even steps over the dissolve's ticks, from nothing on the cut's tick to all of
-    /// the screen a tick after the last.
+    /// the screen at the end of the last.
     #[test]
     fn share_runs_over_the_ticks() {
         let d = running(0, false);
         assert_eq!(d.court_share(0.0), 1.0);
         let r = d.run.as_ref().unwrap();
-        assert!((r.share(1.0) - 1.0 / 15.0).abs() < 1e-6);
-        let last = running(TICKS, false);
+        assert!((r.share(1.0) - 1.0 / 14.0).abs() < 1e-6);
+        let last = running(TICKS - 1, false);
         assert!((last.run.as_ref().unwrap().share(1.0) - 1.0).abs() < 1e-6);
         // halfway through each way: the court's share falls going out and rises coming back
-        assert!(running(7, false).court_share(0.5) > running(8, false).court_share(0.0));
-        assert!((running(7, false).court_share(0.5) - 0.5).abs() < 1e-6);
-        assert!((running(7, true).court_share(0.5) - 0.5).abs() < 1e-6);
+        assert!(running(6, false).court_share(0.5) > running(7, false).court_share(0.0));
+        assert!((running(7, false).court_share(0.0) - 0.5).abs() < 1e-6);
+        assert!((running(6, true).court_share(1.0) - 0.5).abs() < 1e-6);
         assert!(running(3, true).court_share(0.0) < running(4, true).court_share(0.0));
     }
 
@@ -335,10 +350,10 @@ mod tests {
     fn court_shows_without_a_dissolve() {
         assert_eq!(Dissolve::default().court_share(0.3), 1.0);
         assert_eq!(court_share(None, None), 1.0);
-        assert_eq!(court_share(Some(&running(0, true)), None), 1.0 / 15.0);
+        assert_eq!(court_share(Some(&running(0, true)), None), 1.0 / 14.0);
         assert_eq!(Dissolve::default().shot_share(0.3), 1.0);
         assert_eq!(shot_share(None, None), 1.0);
-        assert!((running(7, true).shot_share(0.5) - 0.5).abs() < 1e-6);
+        assert!((running(7, true).shot_share(0.0) - 0.5).abs() < 1e-6);
         assert!(running(3, false).shot_share(0.0) < running(4, false).shot_share(0.0));
     }
 }
