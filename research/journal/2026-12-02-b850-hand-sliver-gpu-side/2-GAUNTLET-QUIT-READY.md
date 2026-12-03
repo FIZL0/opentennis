@@ -30,8 +30,10 @@ Status: blocked until the sliver can be reproduced. Needs the user's answers bel
    Gauntlet page: hand normal. Then Gauntlet with Sonia vs Jun (stock court), about 80 s with rallies, quit without
    saving: hand normal on the Run over page.
 4. run4: `--play --singles --pads -,-,-,-` with Sonia in slot 0, the Wonderland court mod and the Xavier umpire mod
-   (the user's exact court and umpire), 90 s of CPU rallies, quit without saving, then the Gauntlet page frame by
-   frame: hand normal. (A `--play` quit returns to the title, not straight into the Gauntlet result page.)
+   (the user's court and umpire, but not the user's path), 90 s of CPU rallies, quit without saving, then the Gauntlet
+   page frame by frame: hand normal. A `--play` quit returns to the title, so this never reached the Gauntlet "Run
+   over" page straight from the quit. The full combination (Gauntlet, Sonia vs Alex, Wonderland, quit into Run over)
+   was not run: the Gauntlet picks each rung's opponent and court itself.
 
 ## Code read this session (no change)
 
@@ -51,6 +53,7 @@ Status: blocked until the sliver can be reproduced. Needs the user's answers bel
 
 ## What unblocks
 
+- Still worth a try here: the Gauntlet path until a rung lands on Wonderland or Alex, then quit into Run over.
 - The user: does it happen every time on that path, or only sometimes? What was played earlier in that session?
 - Right after it shows, save the game log (`hst-log.txt`) before restarting the game.
 - With a reliable repro: capture per frame from the quit and dump the hand's render data.
