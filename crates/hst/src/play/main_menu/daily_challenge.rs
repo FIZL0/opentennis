@@ -18,8 +18,14 @@
 //!
 //! F59: the day's computer players on the Singles and Doubles daily come from the mod store's characters too, drawn
 //! by the date (`store_foes`); one not on this machine is downloaded before its tier.
+//!
+//! F70: two kinds of daily, Stock and Modded (△ swaps, Stock first). The Stock daily's computer players and your
+//! pick come from the stock roster only; the Modded daily is F59's (store characters among the day's players, any
+//! character picked). Each kind has its own runs and its own Singles and Doubles boards, so a Modded run never counts
+//! on a Stock board. A Team up lobby's team run is stock (its lineup and its board).
 
 mod draw;
+mod kinds;
 mod pick;
 mod store_foes;
 #[cfg(test)]
@@ -28,6 +34,8 @@ mod tests_pick;
 mod tests_store;
 #[cfg(test)]
 mod tests_cursor;
+#[cfg(test)]
+mod tests_kinds;
 
 use std::sync::{Arc, Mutex};
 
@@ -193,9 +201,25 @@ pub(super) struct Saved {
     /// F58: the day's Doubles daily run on this machine (you and a computer partner or a second human).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doubles: Option<Run>,
-    /// F59: the day's computer players as drawn (kept once a run of the day has started).
+    /// F59: the day's computer players as drawn (kept once a run of the day has started); F70: the Modded daily's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lineup: Option<store_foes::Lineup>,
+    /// F70: the Modded daily's runs (`run` and `doubles` above are the Stock daily's).
+    #[serde(default)]
+    pub modded: Runs,
+    /// F70: saved since the two kinds split (a save from before keeps its runs, which drew from the store, as the
+    /// Modded daily's).
+    #[serde(default)]
+    pub kinds: bool,
+}
+
+/// F70: one kind of daily's runs of the day: Singles and Doubles.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Runs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doubles: Option<Run>,
 }
 
 /// The saved run (the tests' own: none, never the player's file).
@@ -216,7 +240,7 @@ fn save(s: &Saved) {
 }
 
 /// One of the day's boards as last read (shared with its read in the background): F58 the Singles board, or the
-/// Doubles board.
+/// Doubles board (F70: of the Stock daily or the Modded daily).
 #[derive(Debug, Default)]
 pub(super) struct Board {
     pub day: String,
@@ -249,9 +273,14 @@ pub struct Daily {
     /// card.
     pub you: Option<(Who, usize)>,
     pub swap: bool,
-    /// The Singles board, and (F58) the Doubles board (the Doubles daily's runs; a Team up run goes on the Singles one).
+    /// The Singles board, and (F58) the Doubles board (the Doubles daily's runs); F70: the Modded daily's.
     pub board: Arc<Mutex<Board>>,
     pub board_pair: Arc<Mutex<Board>>,
+    /// F70: the Stock daily's Singles board (a Team up run goes on it) and Doubles board.
+    pub board_stock: Arc<Mutex<Board>>,
+    pub board_stock_pair: Arc<Mutex<Board>>,
+    /// F70: the page shows the Modded daily (△ swaps; it opens on the Stock daily).
+    pub modded: bool,
     /// F43: the team run's page is up over a Team up lobby (the host's): its matches' results go to the team run.
     pub team: bool,
     /// F58: the page shows the Doubles daily (□ swaps; F54: Friends here opens on it).
@@ -269,26 +298,44 @@ pub struct Daily {
 impl Daily {
     /// Today's runs (new ones when the saved runs are another day's): the saved ones brought up to date.
     /// Returns an earlier day's runs not yet on their board (ended, or under way when the game closed: lost), with
-    /// their day and kind, for the caller to post there.
-    fn today(&mut self, today: &str) -> Vec<(String, Kind, Run)> {
+    /// their day and kind and (F70) whether they're the Modded daily's, for the caller to post there.
+    fn today(&mut self, today: &str) -> Vec<(String, Kind, bool, Run)> {
         let s = &mut self.saved;
         if s.id.is_empty() {
             s.id = format!("{:016x}", super::dice());
         }
-        let (posted, posted_pair, posted_team) = {
-            let (b, p) = (self.board.lock().unwrap(), self.board_pair.lock().unwrap());
-            (b.posted.clone(), p.posted.clone(), b.posted_team.clone())
-        };
+        if !s.kinds {
+            // F70: a save from before the two kinds: its runs drew from the store
+            s.modded = Runs { run: s.run.take(), doubles: s.doubles.take() };
+            s.kinds = true;
+        }
+        let posted = |b: &Arc<Mutex<Board>>| b.lock().unwrap().posted.clone();
+        let (posted, posted_pair, stock, stock_pair) = (posted(&self.board), posted(&self.board_pair), posted(&self.board_stock), posted(&self.board_stock_pair));
+        let posted_team = self.board_stock.lock().unwrap().posted_team.clone();
         let mut left = Vec::new();
         if s.day != today {
             let old = std::mem::replace(&mut s.day, today.to_string());
-            for (kind, run, on) in [(Kind::Singles, s.run.take(), &posted), (Kind::Doubles, s.doubles.take(), &posted_pair), (Kind::Team, s.team.take(), &posted_team)] {
+            let runs = [
+                (Kind::Singles, false, s.run.take(), &stock),
+                (Kind::Doubles, false, s.doubles.take(), &stock_pair),
+                (Kind::Team, false, s.team.take(), &posted_team),
+                (Kind::Singles, true, s.modded.run.take(), &posted),
+                (Kind::Doubles, true, s.modded.doubles.take(), &posted_pair),
+            ];
+            for (kind, modded, run, on) in runs {
                 if let Some(r) = run.filter(|r| (r.over || r.playing) && !r.posted && on.as_deref() != Some(old.as_str())) {
-                    left.push((old.clone(), kind, Run { playing: false, over: true, ..r }));
+                    left.push((old.clone(), kind, modded, Run { playing: false, over: true, ..r }));
                 }
             }
         }
-        for (run, on) in [(s.run.as_mut(), &posted), (s.doubles.as_mut(), &posted_pair), (s.team.as_mut(), &posted_team)] {
+        let runs = [
+            (s.run.as_mut(), &stock),
+            (s.doubles.as_mut(), &stock_pair),
+            (s.team.as_mut(), &posted_team),
+            (s.modded.run.as_mut(), &posted),
+            (s.modded.doubles.as_mut(), &posted_pair),
+        ];
+        for (run, on) in runs {
             let Some(r) = run else { continue };
             if r.playing {
                 // a match under way when the game last closed: lost
@@ -304,7 +351,7 @@ impl Daily {
     /// The run's entry on the board.
     #[cfg(test)]
     fn entry(&self, name: &str) -> Option<Entry> {
-        self.saved.run.as_ref().map(|r| self.entry_of(r, Kind::Singles, name))
+        self.run_of(Kind::Singles).map(|r| self.entry_of(r, Kind::Singles, name))
     }
 
     /// A run's entry: a team run (F43) or a Doubles daily's (F58) under the team's names and an id of its own, so
@@ -343,20 +390,37 @@ impl Daily {
         }
     }
 
+    /// A kind of run of the shown daily (F70: the Stock daily's, or the Modded daily's).
     pub(super) fn run_of(&self, kind: Kind) -> Option<&Run> {
+        let s = &self.saved;
         match kind {
-            Kind::Singles => self.saved.run.as_ref(),
-            Kind::Doubles => self.saved.doubles.as_ref(),
-            Kind::Team => self.saved.team.as_ref(),
+            Kind::Singles if self.modded => s.modded.run.as_ref(),
+            Kind::Doubles if self.modded => s.modded.doubles.as_ref(),
+            Kind::Singles => s.run.as_ref(),
+            Kind::Doubles => s.doubles.as_ref(),
+            Kind::Team => s.team.as_ref(),
         }
     }
 
     fn run_mut(&mut self, kind: Kind) -> &mut Option<Run> {
+        let s = &mut self.saved;
         match kind {
-            Kind::Singles => &mut self.saved.run,
-            Kind::Doubles => &mut self.saved.doubles,
-            Kind::Team => &mut self.saved.team,
+            Kind::Singles if self.modded => &mut s.modded.run,
+            Kind::Doubles if self.modded => &mut s.modded.doubles,
+            Kind::Singles => &mut s.run,
+            Kind::Doubles => &mut s.doubles,
+            Kind::Team => &mut s.team,
         }
+    }
+
+    /// F70: whether a kind of run of the shown daily is a Stock one (a Team up run always is).
+    pub(super) fn stock(&self, kind: Kind) -> bool {
+        kind == Kind::Team || !self.modded
+    }
+
+    /// F70: a Modded daily's run of the day has started (its lineup is kept from then on).
+    pub(super) fn modded_started(&self) -> bool {
+        self.saved.modded.run.is_some() || self.saved.modded.doubles.is_some()
     }
 
     /// The run the page shows: the team run on a Team up lobby's page, the Doubles daily's, else your own.
@@ -364,9 +428,15 @@ impl Daily {
         self.run_of(self.kind())
     }
 
-    /// F58: the board a kind of run goes on (a Team up run on the Singles one, as before).
+    /// F58: the board a kind of run goes on (a Team up run on the Singles one, as before); F70: the shown daily's
+    /// (a Team up run on the Stock daily's).
     pub(super) fn board_of(&self, kind: Kind) -> &Arc<Mutex<Board>> {
-        if kind == Kind::Doubles { &self.board_pair } else { &self.board }
+        match (self.stock(kind), kind == Kind::Doubles) {
+            (true, true) => &self.board_stock_pair,
+            (true, false) => &self.board_stock,
+            (false, true) => &self.board_pair,
+            (false, false) => &self.board,
+        }
     }
 
     /// F58: the tier the shown run plays next (`None`: the run is over).
@@ -410,9 +480,15 @@ fn team_name(a: &str, b: &str) -> String {
     format!("{} & {}", short(a), short(b))
 }
 
-/// Reads one of day `day`'s boards (F58: `doubles` the Doubles board), or (`post`) puts the entry on it first, in the
-/// background.
-fn fetch(b: &Arc<Mutex<Board>>, day: &str, doubles: bool, post: Option<Entry>) {
+/// F70: the name day `day`'s boards go by online: the Modded daily's the day's own (as every board was before), the
+/// Stock daily's the day marked as its.
+fn board_day(day: &str, stock: bool) -> String {
+    if stock { format!("{day}s") } else { day.to_string() }
+}
+
+/// Reads one of day `day`'s boards (F58: `doubles` the Doubles board; F70: `stock` the Stock daily's), or (`post`)
+/// puts the entry on it first, in the background.
+fn fetch(b: &Arc<Mutex<Board>>, day: &str, doubles: bool, stock: bool, post: Option<Entry>) {
     // the tests never reach the network
     if cfg!(test) {
         return;
@@ -427,12 +503,12 @@ fn fetch(b: &Arc<Mutex<Board>>, day: &str, doubles: bool, post: Option<Entry>) {
             (s.day, s.list) = (day.to_string(), None);
         }
     }
-    let (b, day) = (b.clone(), day.to_string());
+    let (b, day, online) = (b.clone(), day.to_string(), board_day(day, stock));
     board::spawn(async move {
         let (posting, team) = (post.is_some(), post.as_ref().is_some_and(|e| e.id.ends_with('t')));
         let r = match post {
-            Some(e) => board::post(&day, e).await,
-            None => board::board(&day, doubles).await,
+            Some(e) => board::post(&online, e).await,
+            None => board::board(&online, doubles).await,
         };
         let mut s = b.lock().unwrap();
         s.busy = false;
@@ -460,11 +536,12 @@ impl Menu {
     fn daily_today(&mut self) {
         let name = self.daily_name();
         let d = &mut self.net.daily;
-        for (day, kind, run) in d.today(&board::today()) {
+        for (day, kind, modded, run) in d.today(&board::today()) {
             if cfg!(test) {
                 continue;
             }
             let e = d.entry_of(&run, kind, &name);
+            let day = board_day(&day, kind == Kind::Team || !modded);
             board::spawn(async move {
                 if let Err(e) = board::post(&day, e).await {
                     warn!("daily board {day}: {e}");
@@ -481,6 +558,7 @@ impl Menu {
         let d = &mut self.net.daily;
         save(&d.saved);
         d.duo = false;
+        d.modded = false;
         d.open = true;
         d.drawn = false;
         self.sel = d.first_row();
@@ -494,15 +572,18 @@ impl Menu {
         let d = &self.net.daily;
         let kind = d.kind();
         let post = d.shown().filter(|r| r.over && !r.posted).map(|r| d.entry_of(r, kind, &name));
-        fetch(d.board_of(kind), &d.saved.day, kind == Kind::Doubles, post);
+        fetch(d.board_of(kind), &d.saved.day, kind == Kind::Doubles, d.stock(kind), post);
     }
 
     /// A press on the Daily challenge page: ↑↓ a row (a tier's card, Play, Leaderboard), ✕ on the next tier's card or
     /// Play picks your player for it on the roster (the run over: reads the board again), ✕ on Leaderboard reads it
-    /// again, □ Singles / Doubles, ○ home.
+    /// again, □ Singles / Doubles, △ Stock / Modded (F70), ○ home.
     pub(super) fn daily_step(&mut self, k: Press, out: &mut Vec<Effect>) {
-        if k.page && self.net.daily.fetch.is_some() {
+        if (k.page || k.card) && self.net.daily.fetch.is_some() {
             return out.push(Effect::Sound(1));
+        }
+        if k.card {
+            return self.daily_swap_kind(out);
         }
         if k.page {
             let d = &mut self.net.daily;
@@ -612,6 +693,7 @@ impl Menu {
         v.extend(ok.map(|w| (L::Ok, w)));
         if !d.team {
             v.push((L::Page, "Singles / Doubles"));
+            v.push((L::Card, "Stock / Modded"));
         }
         v.push((L::Back, if d.team { "Lobby" } else { "Back" }));
         v
@@ -736,18 +818,18 @@ impl Menu {
 
 /// `HST_MENU=online-daily`: the page with today's run two tiers in and a sample board (nothing read or written);
 /// F58 `online-daily-doubles` the Doubles daily's (a computer partner), `-board` after either the Leaderboard row
-/// chosen.
+/// chosen; F70 with `HST_DAILY_MODDED=1` the Modded daily's (the Stock daily's without).
 pub(super) fn sample(m: &mut Menu) {
     let menu = std::env::var("HST_MENU").unwrap_or_default();
     let doubles = menu.contains("-doubles");
     let d = &mut m.net.daily;
     let _ = d.today(&board::today());
+    // F70: `HST_DAILY_MODDED` (or `HST_DAILY_STORE`) the Modded daily's page
+    d.modded = ["HST_DAILY_MODDED", "HST_DAILY_STORE"].iter().any(|v| std::env::var_os(v).is_some());
     let run = Run { you: 6, cleared: 2, games: [6, 3], ratings: vec![84, 71], ..Run::default() };
-    if doubles {
-        d.saved.doubles = Some(Run { team: Some(team_name("You", "Computer")), partner: Some(2), ..run });
-    } else {
-        d.saved.run = Some(run);
-    }
+    d.duo = doubles;
+    let kind = d.kind();
+    *d.run_mut(kind) = Some(if doubles { Run { team: Some(team_name("You", "Computer")), partner: Some(2), ..run } } else { run });
     (d.duo, d.you) = (doubles, Some((Who::Disc(6), 0)));
     let names = ["ACE-42", "Sunny Day", "MAYA", "netrusher", "Lobster", "K.O.", "deuce_bigalow", "Pip"];
     let mut list: Vec<Entry> = names
@@ -758,7 +840,6 @@ pub(super) fn sample(m: &mut Menu) {
             Entry { name: n.to_string(), id: format!("sample{i}"), character: (i * 5 % CHARS) as u8, partner, names: None, mod_id: None, partner_mod: None, tiers: (5 - i.min(9) / 2) as u8, games: [20 - i as u16, 4 + i as u16], rating: Some(95 - 3 * i as u16) }
         })
         .collect();
-    let kind = d.kind();
     list.push(d.shown().map(|r| d.entry_of(r, kind, "You")).unwrap());
     *d.board_of(kind).lock().unwrap() = Board { day: d.saved.day.clone(), list: Some(board::ranked(list)), ..Board::default() };
     d.open = true;
@@ -903,7 +984,7 @@ mod tests {
         assert_eq!((e.name.as_str(), e.character, e.partner, e.tiers, e.rating), ("Ann & Bo", 3, Some(5), 1, Some(80)), "the team kept from its first tier");
         assert_eq!(e.id, team_id(&m.net.daily.saved.id));
         assert_ne!(e.id, m.net.daily.saved.id, "beside the player's own entry");
-        m.net.daily.board.lock().unwrap().posted_team = Some("20261201".into());
+        m.net.daily.board_stock.lock().unwrap().posted_team = Some("20261201".into());
         let left = m.net.daily.today("20261202");
         assert!(left.is_empty(), "a posted team run isn't posted again");
         m.net.daily.saved.team = Some(Run { over: true, team: Some("A & B".into()), partner: Some(1), ..Run::default() });
@@ -937,7 +1018,7 @@ mod tests {
         let id = d.saved.id.clone();
         let left = d.today("20261202");
         assert_eq!((d.saved.run.clone(), d.saved.id.clone()), (None, id), "a new day, the same player");
-        assert_eq!(left.into_iter().map(|(day, k, r)| (day, k, r.over, r.you)).collect::<Vec<_>>(), [("20261201".into(), Kind::Singles, true, 1)], "yesterday's run left off its board goes on it");
+        assert_eq!(left.into_iter().map(|(day, k, modded, r)| (day, k, modded, r.over, r.you)).collect::<Vec<_>>(), [("20261201".into(), Kind::Singles, false, true, 1)], "yesterday's run left off its board goes on it");
         d.saved.run = Some(Run { you: 1, over: true, posted: true, ..Run::default() });
         assert_eq!(d.today("20261203"), [], "a posted run isn't posted again");
     }
