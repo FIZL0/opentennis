@@ -340,3 +340,43 @@ fn the_drawn_cup_redraws_and_starts() {
     assert!(out.contains(&Effect::TourSave));
     assert!(m.tour.preview.is_none() && m.tour.cup.is_some() && m.tour.page == super::tour::Page::Standings);
 }
+
+/// B866: an online host's doubles people list keeps each lobby person on their machine through removals, renames and
+/// singles ↔ doubles (a friend on their own machine keeps their own line), and a lobby person's line (by person, not
+/// team) is the one without an x that □ won't take off.
+#[test]
+fn an_online_friend_on_a_doubles_line_survives_a_removal_above() {
+    let mut m = Menu::default();
+    super::tour::sample(&mut m, "tour-empty");
+    m.screen = Screen::Tournament;
+    (m.tour.online, m.net.hosting) = (true, true);
+    let e = &mut m.tour.entry;
+    e.rules.doubles = true;
+    let on = |n: &str, p: &str| (n.to_string(), p.to_string());
+    assert!(e.set_people_on(&[on("Cy", ""), on("Ed", ""), on("Fay", ""), on("Gus", ""), on("Bo", "p2"), on("Di", "")]));
+    // the typed names on the host's machine pair up; Bo, on p2, keeps their own line
+    assert_eq!(e.people_names(), ["Cy", "Ed", "Fay", "Gus", "Bo", "Di"]);
+    let line = |m: &Menu, l: Line| m.tour_lines().iter().position(|x| *x == l).unwrap();
+    let x_on = |m: &Menu, k: usize| pointer::tests::hits(m).0.into_iter().any(|h| matches!(h.act, pointer::Act::Row(r, p) if r == line(m, Line::Name(k)) && p.card));
+    // Cy, above the friend, taken off: the typed names close up around Bo, who stays on p2
+    m.sel = line(&m, Line::Name(0));
+    m.step(Dev::Keys, press(|p| &mut p.card));
+    let e = &m.tour.entry;
+    assert_eq!(e.people_names(), ["Ed", "Fay", "Gus", "Di", "Bo"]);
+    let teams: Vec<_> = e.entrants.iter().filter(|x| x.human()).map(|x| (x.name.as_str(), x.peer.as_str(), x.mate.as_str())).collect();
+    assert_eq!(teams, [("Ed", "", "Fay"), ("Gus", "", "Di"), ("Bo", "p2", "")], "Bo keeps their machine");
+    // Bo is person 4 on team 2: the x goes by person (an entrant index would hide Gus's and show Bo's)
+    assert!(!x_on(&m, 4), "the lobby person has no x");
+    assert!((0..4).all(|k| x_on(&m, k)), "typed people have one");
+    m.sel = line(&m, Line::Name(4));
+    m.step(Dev::Keys, press(|p| &mut p.card));
+    assert_eq!(m.tour.entry.people_names(), ["Ed", "Fay", "Gus", "Di", "Bo"], "□ doesn't take a lobby person off");
+    // a rename and singles ↔ doubles keep the machine too
+    assert!(m.tour.entry.rename_person(3, "Dee"));
+    assert!(m.tour.entry.toggle_doubles() && m.tour.entry.toggle_doubles());
+    assert_eq!(m.tour.entry.people_on(), [on("Ed", ""), on("Fay", ""), on("Gus", ""), on("Dee", ""), on("Bo", "p2")]);
+    // the host's own lobby person (on the host's machine) leads a team with a typed name
+    assert!(m.tour.entry.set_people_on(&[on("Cy", ""), on("Ann", "host")]));
+    let ann = &m.tour.entry.entrants[0];
+    assert_eq!((ann.name.as_str(), ann.peer.as_str(), ann.mate.as_str()), ("Ann", "host", "Cy"));
+}

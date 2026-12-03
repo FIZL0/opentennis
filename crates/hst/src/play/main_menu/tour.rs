@@ -364,7 +364,7 @@ impl Menu {
         let line = lines[self.sel];
         let d = k.right as i32 - k.left as i32;
         // B825: Who's playing? standing for an online lobby, and a guest's line on it
-        let (lobby_page, guest_line) = (self.cup_page(), matches!(line, Line::Name(i) if self.cup_guest_line(i)));
+        let (lobby_page, guest_line) = (self.cup_page(), matches!(line, Line::Name(i) if self.cup_guest_person(i)));
         let e = &mut self.tour.entry;
         if k.page {
             // □ / Tab: the draw size up, round from the biggest to the smallest everyone fits
@@ -1078,7 +1078,7 @@ pub(super) fn typing(mut menu: ResMut<Menu>, mut keys: ResMut<ButtonInput<KeyCod
     if menu.tour.typing.is_none() {
         if keys.just_pressed(KeyCode::Delete) {
             let lines = menu.tour_lines();
-            if let Some(Line::Name(i)) = lines.get(menu.sel).copied().filter(|_| menu.tour.preview.is_none()) {
+            if let Some(Line::Name(i)) = lines.get(menu.sel).copied().filter(|l| menu.tour.preview.is_none() && !matches!(*l, Line::Name(i) if menu.cup_guest_person(i))) {
                 menu.tour.entry.remove_person(i);
                 let n = menu.tour_lines().len();
                 menu.sel = menu.sel.min(n - 1);
@@ -1298,6 +1298,14 @@ pub(super) fn plugin(app: &mut App) {
     app.insert_non_send(Skipper::default());
     app.add_systems(Startup, load);
     app.add_systems(Update, (typing.before(super::step), skip.after(super::step)));
+}
+
+impl Menu {
+    /// B866: person `k` of the people list is a lobby person on the host's Who's playing? (their line's first; a typed
+    /// partner on it is the host's to edit).
+    pub(super) fn cup_guest_person(&self, k: usize) -> bool {
+        self.tour.entry.person_line(k).is_some_and(|(i, mate)| !mate && self.cup_guest_line(i))
+    }
 }
 
 #[cfg(test)]
