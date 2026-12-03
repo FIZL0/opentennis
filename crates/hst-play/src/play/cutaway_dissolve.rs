@@ -1,3 +1,6 @@
+//! Parked (F66): not added to the app for now, so the cut to the close-up and back is a hard cut; with no
+//! [`Dissolve`] resource [`court_share`] and [`shot_share`] give 1, so the panel and pop-ups show in full.
+//!
 //! K14: the post-point cut-away dissolves in and out as the original's does: when the shot of the player who decided
 //! the point takes over, and when the next serve cuts back to the court, the outgoing picture stays on screen and
 //! fades out over [`TICKS`] ticks (about a quarter of a second) on top of the incoming one. A plain blend: no blur, no
@@ -326,6 +329,13 @@ mod tests {
 
     fn running(k: u32, to_court: bool) -> Dissolve {
         Dissolve { run: Some(Run { from: Source::Court { cam: None, prev: view(), now: view() }, k, to_court }), ..default() }
+    }
+
+    /// Parked (F66): with no dissolve resource the panel and the pop-ups show in full.
+    #[test]
+    fn parked_overlays_full() {
+        assert_eq!(court_share(None, None), 1.0);
+        assert_eq!(shot_share(None, None), 1.0);
     }
 
     /// The incoming shot takes over in even steps over the dissolve's ticks, from nothing on the cut's tick to all of

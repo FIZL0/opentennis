@@ -64,6 +64,9 @@ pub mod challenge_setup;
 pub mod cpu_override;
 pub mod controls;
 mod cutaway;
+// parked (F66): the between-point dissolve is off for now, the cut to the close-up and back is a hard cut; kept,
+// with `hst_base::dissolve`, to turn back on later. The panel and pop-ups show in full without its resource.
+#[allow(dead_code)]
 mod cutaway_dissolve;
 mod foot_fx;
 mod heard;
@@ -685,7 +688,8 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(look::plugin);
     app.add_plugins(controls::plugin);
     app.add_plugins(cutaway::plugin);
-    app.add_plugins(cutaway_dissolve::plugin);
+    // F66: the between-point dissolve is parked (see `mod cutaway_dissolve`)
+    // app.add_plugins(cutaway_dissolve::plugin);
     app.add_plugins(change_ends::plugin);
     app.add_plugins(ball_shadow::plugin);
     app.add_plugins(ball_spin::plugin);
