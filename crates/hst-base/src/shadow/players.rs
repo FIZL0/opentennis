@@ -281,7 +281,7 @@ fn gone(mut commands: Commands, cams: Query<(Entity, &LampOf)>, figures: Query<&
     for (cam, of) in &cams {
         match figures.get(of.0) {
             Ok(lamp) => kept.extend(lamp.draw.map(|(_, d)| d)),
-            Err(_) => _ = commands.entity(cam).try_despawn(),
+            Err(_) => commands.entity(cam).try_despawn(),
         }
     }
     for d in &all {
