@@ -81,9 +81,8 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     }
     m.step(Dev::Keys, press(|p| &mut p.back));
     assert_eq!(m.tour.entry.people_names(), ["Ann", "Bo", "Cy"], "one line per person");
-    m.sel = line(&m, Line::Size);
-    m.step(Dev::Keys, press(|p| &mut p.left));
-    assert_eq!((m.tour.entry.people(), m.tour.entry.size), (2, 4));
+    // F68: two teams make just a final, no computer teams
+    assert_eq!((m.tour.entry.people(), m.tour.entry.size, m.tour.entry.computers()), (2, 2, 0));
     m.step(Dev::Keys, press(|p| &mut p.name));
     assert!(m.tour.preview.is_some(), "the drawn cup shown before it starts");
     let out = m.step(Dev::Keys, pointer::OK);
@@ -93,7 +92,6 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     let mut people = c.entry.people_names();
     people.sort();
     assert_eq!(people, ["Ann", "Bo", "Cy"], "everyone on a team once");
-    assert_eq!((c.name(2), c.name(3)), ("Computer Team 1".into(), "Computer Team 2".into()));
     // the team of one (a computer partner) and the pair
     let lone = (0..2).find(|&e| c.entry.entrants[e].mate.is_empty()).expect("the odd one out");
     let (lone_name, pair) = (c.entry.entrants[lone].name.clone(), c.entry.entrants[1 - lone].clone());
@@ -102,9 +100,9 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     let c = (0..200).map(|seed| Cup::draw(c.entry.clone(), seed)).find(|c| c.next().is_some_and(|(r, i)| c.sides(r, i) == [Side::In(lone), Side::In(1 - lone)])).expect("a draw where they meet");
     let at = c.next().unwrap();
     let smiths = (0..2).find(|&s| c.side(at.0, at.1, s) == Side::In(lone)).unwrap();
-    // the bracket: each team's two faces (eight characters played, all eight shown)
+    // the bracket: each team's two faces (four characters played, all four shown)
     let mut shown = c.clone();
-    for e in 0..4 {
+    for e in 0..2 {
         shown.set_played(e, (2 * e, 0));
         shown.set_partner(e, (2 * e + 1, 0));
     }
@@ -112,7 +110,7 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     m.tour.revealed = None;
     let t = pointer::tests::text_with_mods(0);
     let quads = drawn(&m, &t, &Bindings::default(), &[], 0, 0.0).out;
-    for ch in 0..8 {
+    for ch in 0..4 {
         assert!(quads.iter().any(|q| q.tex == Tex::Face(Who::Disc(ch))), "character {ch}'s face in the bracket");
     }
     m.tour.cup = Some(c);
@@ -203,7 +201,6 @@ fn a_doubles_teams_people_stay_partners() {
     for team in ["Smiths", "Joneses", "Browns", "Greens"] {
         e.add(team);
     }
-    e.step_size(false);
     e.rules.doubles = true;
     assert_eq!((e.people(), e.size), (4, 4));
     let mut m = Menu::default();
@@ -287,15 +284,13 @@ fn the_people_list_adds_and_removes() {
     assert_eq!(e.people_names().len(), 6);
     assert!(e.people_names().contains(&recent));
     assert_eq!(m.tour_lines().iter().filter(|l| matches!(l, Line::Name(_))).count(), 6, "one line per person");
-    m.tour.entry.size = 16;
-    m.tour.entry.fill();
-    assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 16-player cup · 10 computer");
+    assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 8-player cup · 2 byes");
     // doubles: the same six, three teams
     m.sel = line(&m, Line::Format);
     m.step(Dev::Keys, press(|p| &mut p.right));
     assert!(m.tour.entry.rules.doubles);
     assert_eq!(m.tour.entry.people_names().len(), 6, "the list stays");
-    assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 3 teams · 16-team cup · 13 computer teams");
+    assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 3 teams · 4-team cup · 1 bye");
     // □ on a person: off the list (in doubles the rest close up)
     m.sel = line(&m, Line::Name(1));
     m.step(Dev::Keys, press(|p| &mut p.card));
