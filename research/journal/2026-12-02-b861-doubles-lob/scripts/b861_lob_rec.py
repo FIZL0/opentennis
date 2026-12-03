@@ -2,7 +2,7 @@
 """B861: who of a doubles team goes for a lob. Loads save slot <slot> and logs, for every frame it sees (PCSX2 may run
 faster than 1x: frames it misses are skipped), one text line: vsync, match phase gm+0x55, rally shot count, last
 hitter, the live ball's position, and per player its position (+0x3d70), contact branch (+0x3ec1), countdown
-(+0x3ec4) and framed flag (+0x3f06). One PINE batch per frame. Usage: b861_lob_rec.py <slot> <seconds> [seed] > log; a seed overwrites one word of the AI generator's state after
+(+0x3ec4) and framed flag (+0x3f06). One PINE batch per frame (--lob adds a read and a write per swinging player). Usage: b861_lob_rec.py <slot> <seconds> [seed] > log; a seed overwrites one word of the AI generator's state after
 the load, so the match plays out differently (a new sample of rallies).
 Read by b861_lob_scan.py --text.
 B861a flags: --human drives player 0 (a human in slots 3 and 4) through the virtual pad (tools/vpad.py, the server

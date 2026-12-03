@@ -62,7 +62,7 @@ while k < n - 1:
         both_press += all(pressed)
         framed = any(f[3][hitter][3] for f in seg[:3])
         deaths += framed
-        contact = [next((f[5] + f[3][t][2] for f in seg if f[3][t][2] > 0), None) for t in (team, team + 2)]
+        contact = [next((f[5] + f[3][t][2] for f in seg if f[3][t][2] >= 0), None) for t in (team, team + 2)]
         tie = None not in contact and contact[0] == contact[1]
         ties += tie
         print(f"frame {k}..{end} {'DEATH ' if framed else ''}shot {shots} by P{hitter} apex {-min(f[2][1] for f in seg):.1f} ball end {land[0]:.1f},{land[2]:.1f}"
