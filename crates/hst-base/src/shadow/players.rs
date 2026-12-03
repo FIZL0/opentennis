@@ -144,6 +144,13 @@ fn own(g: Option<&Graphics>) -> bool {
     g.is_some_and(|g| matches!(g.shadows_drawn(), Shadows::High | Shadows::Original))
 }
 
+/// B878: whether the ground the player shadows fall on is drawn: there is one and its court is shown. Under a court
+/// mod the layout court is kept but hidden (`court_mod::DiscCourt`): its ground takes no shadow, so the players stay
+/// in the sun's map there, as on a court with no ground.
+fn ground_drawn(ground: Option<&Ground>, shown: &Query<&InheritedVisibility>) -> bool {
+    ground.is_some_and(|g| shown.get(g.root).is_ok_and(|v| v.get()))
+}
+
 /// The hole's ground around the court (game space): its receiver triangles inside [`GROUND`], the props' receiver
 /// pass ([`shade::receiver_tris`]) with a box for the shadow volume. `None` when the hole has none there.
 fn ground_mesh(hole: &hst_data::mdl::Model, mats: &hst_data::mtl::Mtl) -> Option<Mesh> {
@@ -212,9 +219,11 @@ fn bodies(
     figures: Query<(Entity, &Lamp)>,
     children: Query<&Children>,
     meshes: Query<(Option<&RenderLayers>, Has<Body>, Has<NotShadowCaster>, Has<Lifted>), With<Mesh3d>>,
+    shown: Query<&InheritedVisibility>,
 ) {
-    // a court with no ground for the draws (no shade frame or sun) keeps the players in the sun's map
-    let lift = own(g.as_deref()) && ground.is_some();
+    // a court with no ground for the draws (no shade frame or sun, or a court mod's hidden layout court) keeps the
+    // players in the sun's map
+    let lift = own(g.as_deref()) && ground_drawn(ground.as_deref(), &shown);
     for (figure, lamp) in &figures {
         for e in std::iter::once(figure).chain(children.iter_descendants(figure)) {
             let Ok((layers, body, unlit, lifted)) = meshes.get(e) else { continue };
@@ -338,8 +347,9 @@ fn fit(
     mut cams: Query<(&mut Camera, &mut Transform, &mut GlobalTransform), With<LampOf>>,
     draws: Query<&MeshMaterial3d<PlayerShadowMaterial>>,
     mut materials: ResMut<Assets<PlayerShadowMaterial>>,
+    court: Query<&InheritedVisibility>,
 ) {
-    let rot = sun.as_deref().and_then(light_rotation).filter(|_| own(g.as_deref()) && ground.is_some());
+    let rot = sun.as_deref().and_then(light_rotation).filter(|_| own(g.as_deref()) && ground_drawn(ground.as_deref(), &court));
     for (figure, lamp, rig, shown) in &figures {
         let Ok((mut cam, mut t, mut gt)) = cams.get_mut(lamp.cam) else { continue };
         let fitted = rot.filter(|_| shown.get()).and_then(|rot| {
@@ -380,6 +390,63 @@ mod tests {
         app.world_mut().spawn(OwnShadow);
         app.update();
         app.update();
+    }
+
+    /// B878: on High a player's shadow is drawn: its camera is on and framed on the player (every joint inside the
+    /// picture, so the picture has the player's coverage), the player's meshes are on that camera's layer and out of
+    /// the sun's map, and its ground draw is spawned under the court and shown, at the hole's darkening. Under a court
+    /// mod (the layout court hidden) the players fall back into the sun's map and the camera stays off.
+    #[test]
+    fn on_high_a_player_shadow_is_drawn() {
+        use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
+        let Ok(mut iso) = hst_data::fixture::iso() else { return };
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<PlayerShadowMaterial>>()
+            .init_resource::<Assets<crate::gs::GsMaterial>>()
+            .insert_resource(Graphics::HIGH)
+            .insert_resource(super::super::Sun { dir: Vec3::new(-0.5877856, 0.7694209, 0.2499991), light: Vec3::ZERO, strength: 0.18, axes: [[0.0; 4]; 3] })
+            .add_systems(Update, (lamps, bodies, draws, fit).chain());
+        let (mut t, mut i, mut b) = (Assets::<StandardMaterial>::default(), Assets::<Image>::default(), Assets::<SkinnedMeshInverseBindposes>::default());
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        let Ok(data) = crate::character::load_disc_with(&mut iso, 0, 0, &mut *meshes, &mut t, &mut i, &mut b, Some(&[])) else { return };
+        let (body, ground) = (meshes.add(Cuboid::default()), meshes.add(Plane3d::default().mesh().size(40.0, 40.0)));
+        let world = app.world_mut();
+        let court = world.spawn((Transform::default(), InheritedVisibility::VISIBLE)).id();
+        world.insert_resource(Ground { root: court, mesh: ground });
+        // a standing player: feet, hips and head joints, and one mesh
+        let joints: Vec<Entity> = [0.0, 0.9, 1.7].map(|y| world.spawn(GlobalTransform::from_translation(Vec3::new(2.0, y, 9.0))).id()).into();
+        let figure = world.spawn((OwnShadow, crate::character::Rig { data: std::sync::Arc::new(data), joints: joints.clone() }, InheritedVisibility::VISIBLE)).id();
+        let part = world.spawn((Mesh3d(body), Transform::default(), ChildOf(figure))).id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let lamp = world.get::<Lamp>(figure).expect("a camera for the player");
+        let (cam, layer, (root, draw)) = (lamp.cam, lamp.layer, lamp.draw.expect("its ground draw spawned"));
+        assert_eq!((root, world.get::<ChildOf>(draw).map(|c| c.parent())), (court, Some(court)), "drawn under the court");
+        assert_eq!(world.get::<Visibility>(draw), Some(&Visibility::Inherited), "the ground draw shown");
+        assert!(world.get::<Camera>(cam).unwrap().is_active, "the player's camera draws");
+        let e = world.entity(part);
+        assert!(e.get::<RenderLayers>().is_some_and(|l| l.intersects(&RenderLayers::layer(layer))), "the player on its camera's layer");
+        assert!(e.contains::<NotShadowCaster>() && e.contains::<Lifted>(), "the player out of the sun's map");
+        // the picture covers the player: every joint lands inside it, and the camera's view is the material's
+        let mat = world.get::<MeshMaterial3d<PlayerShadowMaterial>>(draw).unwrap().0.clone();
+        let uv = world.resource::<Assets<PlayerShadowMaterial>>().get(&mat).unwrap().uv_from_world;
+        let view = world.get::<GlobalTransform>(cam).unwrap().to_matrix().inverse();
+        for j in &joints {
+            let p = world.get::<GlobalTransform>(*j).unwrap().translation();
+            let (at, v) = (uv * p.extend(1.0), view.transform_point3(p));
+            assert!(at.x > 0.0 && at.x < 1.0 && at.y > 0.0 && at.y < 1.0 && v.z < 0.0 && v.z > -DEPTH, "{at} {v}");
+        }
+        // a court mod: the layout court hidden, its ground takes no shadow
+        world.entity_mut(court).insert(InheritedVisibility::HIDDEN);
+        app.update();
+        let world = app.world();
+        assert!(!world.get::<Camera>(cam).unwrap().is_active, "the camera off");
+        let e = world.entity(part);
+        assert!(!e.contains::<NotShadowCaster>() && !e.contains::<Lifted>(), "the player back in the sun's map");
     }
 
     /// The ground draw's (u, v) lands where the camera draws the point: the camera's unit square after its transform,
