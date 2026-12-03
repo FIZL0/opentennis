@@ -2236,6 +2236,7 @@ fn strike(
     g.flight = Flight::struck(Ball { pos: at, vel, spin }, launched.frame, last.contact);
     g.flight = last.relaunch(g.flight);
     g.flight.irregular = irregular;
+    tick_input::trace(format_args!("strike {who} class {class} kind {kind} at {at:?} vel {vel:?} spin {spin:?}"));
     ai_heard_hit(g, who, branch, vel);
     // ponytail: practice's (one player) side pick between candidates and its red-marker timeout aren't ported
     g.marks.red = (g.rules.players == 1 || g.shots > 1).then_some([target[0], target[2]]);
@@ -4283,6 +4284,9 @@ fn simulate(mut g: ResMut<Game>, hits: Option<Res<bodyhit::Hits>>, posed: Option
         "point: {who} ({why}) after {} frames, {event:?} {:?}",
         g.since_hit, g.score
     );
+    // B891: what a bug-report replay is checked by besides the score (the stats screen's fastest serve)
+    let fastest: Vec<f32> = g.match_stats.players.iter().map(|p| p.fastest_kmh).collect();
+    info!("serves: fastest km/h {fastest:?}");
     let mut post = PostPoint::called(
         Some(event.expect("match in progress")),
         verdict.call,

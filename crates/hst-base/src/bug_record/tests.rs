@@ -473,3 +473,110 @@ fn one_match_replays_with_other_mods() {
     let toy = replay.world().resource::<Toy>();
     assert_eq!((toy.score, toy.ticks), want);
 }
+
+/// B891: a stand-in for the match intro: the loading screen lifts partway through a frame (after the replay has picked
+/// the frame it plays), after as many frames as this machine takes; then an intro clock (the real clock's frame
+/// times, as `play::intro`'s) runs a few 60 Hz ticks, paused as the intro is, and from its end each frame's ✕ press
+/// and hold go in the trace.
+mod intro_toy {
+    use super::super::{Keys, file::Frame, file::PadEvent};
+    use bevy::input::gamepad::{Gamepad, GamepadButton};
+    use bevy::prelude::*;
+
+    const TICKS: u32 = 3;
+
+    #[derive(Resource, Default)]
+    pub struct Toy {
+        left: u32,
+        acc: f32,
+        ticks: u32,
+        pub trace: Vec<(u32, bool, bool)>,
+        since: u32,
+    }
+
+    fn lift(mut toy: ResMut<Toy>) {
+        toy.left = toy.left.saturating_sub(1);
+    }
+
+    fn intro(mut toy: ResMut<Toy>, time: Res<Time<Real>>, pads: Query<&Gamepad>) {
+        let tick = 1.0 / 60.0;
+        if toy.ticks < TICKS {
+            // the intro's pause: under the loading screen now or as the frame began
+            let paused = toy.left > 0 || super::super::covered();
+            if !paused {
+                toy.acc += time.delta_secs();
+                while toy.acc >= tick && toy.ticks < TICKS {
+                    toy.acc -= tick;
+                    toy.ticks += 1;
+                }
+            }
+            return;
+        }
+        let Some(g) = pads.iter().next() else { return };
+        let at = toy.since;
+        toy.since += 1;
+        toy.trace.push((at, g.just_pressed(GamepadButton::South), g.pressed(GamepadButton::South)));
+    }
+
+    pub fn app(cover: u32) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+        app.insert_resource(Toy { left: cover, ..default() });
+        app.configure_sets(PreUpdate, Keys.after(bevy::input::InputSystems));
+        app.add_systems(Update, (lift, intro).chain());
+        app.add_systems(Last, |toy: Res<Toy>| super::super::set_covered(toy.left > 0));
+        super::super::set_covered(true);
+        app
+    }
+
+    /// ✕ pressed for a frame or two now and then, from before the intro ends.
+    fn script(frame: usize) -> Vec<PadEvent> {
+        let b = |v| vec![PadEvent::B { pad: 0, b: GamepadButton::South, v }];
+        match frame {
+            0 => vec![PadEvent::On { pad: 0, name: "Pad".into(), vendor: None, product: None }],
+            f if f >= 18 && f % 3 == 0 => b(1.0),
+            f if f >= 18 && f % 3 == 1 => b(0.0),
+            _ => vec![],
+        }
+    }
+
+    /// The played run, its frames uneven (so which frame's time the intro counts shows), recorded as `capture` does.
+    pub fn record(app: &mut App, frames: usize) -> Vec<Frame> {
+        let pad = app.world_mut().spawn_empty().id();
+        let mut out = Vec::new();
+        for n in 0..frames {
+            let d = if n % 2 == 0 { 4_000_000 } else { 13_000_000 };
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_nanos(d)));
+            let f = Frame { d, c: super::super::covered(), p: script(n), ..default() };
+            for e in &f.p {
+                super::super::write_pad(app.world_mut(), pad, e);
+            }
+            out.push(f);
+            app.update();
+        }
+        out
+    }
+}
+
+/// B891: the intro after a loading screen counts the same frames in a replay whose loading screen lifts sooner or later
+/// (a frame of the machine's own: counted, it started the match a tick off and every press after landed on another
+/// tick), so the match after it sees the same presses on the same frames.
+#[test]
+fn intro_after_the_loading_screen_counts_the_same_frames() {
+    let _one = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut live = intro_toy::app(10);
+    let frames = intro_toy::record(&mut live, 60);
+    let want = std::mem::take(&mut live.world_mut().resource_mut::<intro_toy::Toy>().trace);
+    assert!(want.iter().any(|t| t.1), "{want:?}");
+    for cover in [4, 7, 10, 13] {
+        let mut replay = intro_toy::app(cover);
+        super::replay::plugin_for_test(&mut replay, frames.clone());
+        for _ in 0..90 {
+            replay.update();
+        }
+        let got = &replay.world().resource::<intro_toy::Toy>().trace;
+        let n = want.len();
+        assert!(got.len() >= n, "cover {cover}: {} frames played, {n} recorded", got.len());
+        assert_eq!(&got[..n], &want[..], "cover {cover}");
+    }
+}

@@ -97,6 +97,13 @@ pub(super) fn setup(argv: &mut Vec<String>) -> bool {
     if header.build != crate::handshake::build() {
         eprintln!("HST_REPLAY: recorded on build {}, this is {}: it may go its own way", header.build, crate::handshake::build());
     }
+    // B891: the court intro as the recording had it (a windowed run plays it, holding the match still, a `--shot` run
+    // skips it): a replay is a `--shot` run more often than not, and without the intro every press lands ticks later
+    if std::env::var_os("HST_INTRO").is_none() {
+        let intro = if header.args.iter().any(|a| a == "--shot") { "0" } else { "1" };
+        // SAFETY: start-up, before any other thread exists (as `dev_env`)
+        unsafe { std::env::set_var("HST_INTRO", intro) };
+    }
     // B890: one match: its frames only, its mods found or fetched at their versions (the session's list doesn't matter)
     let mut start = None;
     if let Some(m) = one_match {

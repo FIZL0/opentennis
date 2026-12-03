@@ -42,6 +42,8 @@ impl TickPads {
     /// The next tick's pads, seats 1P..4P.
     pub fn push(&mut self, pads: [Pad; 4]) {
         self.last = std::mem::replace(&mut self.now, pads);
+        let words = pads.map(|p| format!("{:04x} {:02x}{:02x}", p.buttons, p.lx, p.ly));
+        write_trace(true, format_args!("pads {}", words.join(" ")));
     }
 
     /// This tick's pads, seats 1P..4P.
@@ -251,4 +253,28 @@ mod replay_tests {
         assert!(played != idle && moved > 0, "the recording's pads didn't reach 1P ({moved} ticks moved)");
         eprintln!("1P moved on {moved} of {} ticks", pads.len());
     }
+}
+
+/// B891: with `HST_TICK_TRACE=FILE`, one line per match tick (its number and the four seats' pads as `control` reads
+/// them: buttons, then the left stick's bytes), a line per strike and one per frame of the court intro (its tick,
+/// clock and the frame's time), so a run and its bug-report replay can be diffed to the first tick they part at.
+/// `what` goes in under the current tick.
+pub fn trace(what: std::fmt::Arguments) {
+    write_trace(false, what);
+}
+
+fn write_trace(next_tick: bool, what: std::fmt::Arguments) {
+    use std::io::Write;
+    static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    static OUT: std::sync::Mutex<Option<(u64, std::io::BufWriter<std::fs::File>)>> = std::sync::Mutex::new(None);
+    let Some(path) = PATH.get_or_init(|| std::env::var("HST_TICK_TRACE").ok().filter(|p| !p.is_empty())) else { return };
+    let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
+    if out.is_none() {
+        let Ok(f) = std::fs::File::create(path) else { return };
+        *out = Some((0, std::io::BufWriter::new(f)));
+    }
+    let (tick, w) = out.as_mut().expect("opened");
+    *tick += u64::from(next_tick);
+    let _ = writeln!(w, "{tick} {what}");
+    let _ = w.flush();
 }

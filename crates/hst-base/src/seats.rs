@@ -40,7 +40,8 @@ impl Seat {
 /// Which pads exist is the pad backend's call (B788: SDL on the desktops, which follows Steam's ignore list and skips
 /// Steam's mirrors of real pads by itself).
 pub fn readable(_: &Gamepad) -> bool {
-    !IGNORE.load(std::sync::atomic::Ordering::Relaxed)
+    // B891: a bug-report replay's pads are the recording's (it starts no pad backend), read in a `--shot` run too
+    !IGNORE.load(std::sync::atomic::Ordering::Relaxed) || crate::bug_record::replaying()
 }
 
 /// B656: the on-screen pad (`touch_pad.rs`, `web/touch.js`) holds a seat: it pressed Start on the splash or sits in
