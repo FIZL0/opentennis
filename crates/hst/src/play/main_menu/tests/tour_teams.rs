@@ -89,9 +89,8 @@ fn four_names_make_two_teams() {
     assert_eq!(e.people(), 2, "four names, two teams");
     assert_eq!([&e.entrants[0].name, &e.entrants[0].mate, &e.entrants[1].name, &e.entrants[1].mate], ["Ana", "Bo", "Cy", "Di"]);
     assert!(!m.tour_saved().iter().any(|n| n == "Bo" || n == "Di"), "a second person isn't offered again");
-    // draw (size 4), then the draw where the two teams meet first
-    m.sel = line(&m, Line::Size);
-    m.step(Dev::Keys, press(|p| &mut p.left));
+    // F68: two teams make a cup of 2 (just the final), no computer teams; draw
+    assert_eq!((e.size, e.computers()), (2, 0));
     m.step(Dev::Keys, press(|p| &mut p.name));
     // B859a: the drawn cup shown first; Start
     m.step(Dev::Keys, pointer::OK);
@@ -102,8 +101,8 @@ fn four_names_make_two_teams() {
     let mut all = [t0.clone(), t1.clone()].concat();
     all.sort();
     assert_eq!(all, ["Ana", "Bo", "Cy", "Di"], "each person on one team");
-    let names: Vec<String> = (0..4).map(|e| c.name(e)).collect();
-    assert_eq!(names, [t0.join(" & "), t1.join(" & "), "Computer Team 1".into(), "Computer Team 2".into()], "the draw, Standings and bracket names");
+    let names: Vec<String> = (0..2).map(|e| c.name(e)).collect();
+    assert_eq!(names, [t0.join(" & "), t1.join(" & ")], "the draw, Standings and bracket names");
     let c = (0..200).map(|seed| Cup::draw(c.entry.clone(), seed)).find(|c| c.next().is_some_and(|(r, i)| matches!(c.sides(r, i), [Side::In(0), Side::In(1)] | [Side::In(1), Side::In(0)]))).expect("a draw where they meet");
     let at = c.next().unwrap();
     let first = match c.side(at.0, at.1, 0) {
@@ -159,9 +158,9 @@ fn a_one_name_team_save_loads() {
 fn draw_pairs_people_at_random() {
     use crate::play::tournament::Entry;
     let six = ["Ann", "Bo", "Cy", "Di", "Ed", "Flo"];
-    let mut e = Entry::with_names(&six, 8);
+    let mut e = Entry::with_names(&six);
     e.toggle_doubles();
-    assert!(e.rules.doubles);
+    assert!(e.rules.doubles && e.size == 4);
     let list = e.people_names();
     let teams = |p: &Entry| -> Vec<[String; 2]> { p.entrants.iter().filter(|x| x.human()).map(|x| [x.name.clone(), x.mate.clone()]).collect() };
     let mut pairings = std::collections::HashSet::new();
@@ -174,7 +173,7 @@ fn draw_pairs_people_at_random() {
         assert!(used.iter().all(|n| !n.is_empty()), "teams of two");
         used.sort();
         assert_eq!(used, six, "each person used once");
-        assert_eq!((p.size, p.entrants.len()), (e.size, e.size));
+        assert_eq!((p.size, p.entrants.len()), (e.size, 3));
         assert_eq!(e.people_names(), list, "the list itself unchanged");
         let mut key: Vec<[String; 2]> = t.iter().map(|[a, b]| if a < b { [a.clone(), b.clone()] } else { [b.clone(), a.clone()] }).collect();
         key.sort();
@@ -189,7 +188,7 @@ fn draw_pairs_people_at_random() {
     let t = teams(&odd.paired(3));
     assert_eq!(t.len(), 3);
     assert_eq!(t.iter().filter(|[_, b]| b.is_empty()).count(), 1, "the odd one out with a computer partner");
-    let singles = Entry::with_names(&six, 8);
+    let singles = Entry::with_names(&six);
     assert_eq!(singles.paired(5), singles, "singles as it is");
 }
 
@@ -220,4 +219,38 @@ fn online_draw_pairs_people_on_their_machines() {
         pairings.insert(teams);
     }
     assert!(pairings.len() > 1, "seeds pair differently");
+}
+
+/// F68: the cup sizes itself to the people in it, with no Cup Size line: 2, 3, 4 and 5 players make cups of 2, 4, 4
+/// and 8, and 9 people in doubles (5 teams, the odd one out with a computer partner) a cup of 8; the lines left over
+/// are byes, never computer players, and each bye's team goes straight to the next round.
+#[test]
+fn the_cup_sizes_itself_with_byes_and_no_computers() {
+    use crate::play::tournament::Entry;
+    let names = ["Ann", "Bo", "Cy", "Di", "Ed", "Flo", "Gus", "Hal", "Ivy"];
+    for (people, doubles, lines, size) in [(2, false, 2, 2), (3, false, 3, 4), (4, false, 4, 4), (5, false, 5, 8), (9, true, 5, 8)] {
+        let mut m = Menu::default();
+        m.tour_open(&mut vec![]);
+        if doubles {
+            m.tour.entry.toggle_doubles();
+        }
+        for n in &names[..people] {
+            assert!(m.tour.entry.add_person(n).is_some());
+        }
+        let e: &Entry = &m.tour.entry;
+        assert_eq!((e.entrants.len(), e.size, e.computers(), e.byes()), (lines, size, 0, size - lines), "{people} people");
+        // Draw, Start: everyone on a line, the rest byes, each bye's team through to round 2
+        m.step(Dev::Keys, press(|p| &mut p.name));
+        m.step(Dev::Keys, pointer::OK);
+        let c = m.tour.cup.clone().expect("drawn");
+        assert_eq!((c.lines.len(), c.lines.iter().flatten().count()), (size, lines));
+        assert!(c.entry.entrants.iter().all(|x| x.human()), "no computer entrants");
+        for i in 0..size / 2 {
+            if let Some(sc) = c.results[0][i].filter(|s| s.bye) {
+                let Side::In(t) = c.side(0, i, sc.winner) else { panic!("a bye is against someone") };
+                assert_eq!(c.side(1, i / 2, i % 2), Side::In(t), "the bye's team goes through");
+            }
+        }
+        assert_eq!(c.results[0].iter().filter(|r| r.is_some_and(|s| s.bye)).count(), size - lines);
+    }
 }

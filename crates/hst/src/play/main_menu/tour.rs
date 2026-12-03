@@ -38,7 +38,6 @@ pub(super) enum Line {
     Saved(usize),
     /// F61: Singles or Doubles (each entrant a team of two).
     Format,
-    Size,
     Courts,
     Final,
     Sets,
@@ -251,7 +250,7 @@ impl Menu {
         if !self.tour.online {
             v.push(Line::Format);
         }
-        v.extend([Line::Size, Line::Courts, Line::Final, Line::Sets, Line::Games, Line::Cpu, Line::Draw]);
+        v.extend([Line::Courts, Line::Final, Line::Sets, Line::Games, Line::Cpu, Line::Draw]);
         v
     }
 
@@ -372,14 +371,6 @@ impl Menu {
         // B825: Who's playing? standing for an online lobby, and a guest's line on it
         let (lobby_page, guest_line) = (self.cup_page(), matches!(line, Line::Name(i) if self.cup_guest_person(i)));
         let e = &mut self.tour.entry;
-        if k.page {
-            // □ / Tab: the draw size up, round from the biggest to the smallest everyone fits
-            if !e.step_size(true) {
-                while e.step_size(false) {}
-            }
-            out.push(Sound(0));
-            return;
-        }
         if k.name {
             return self.tour_draw(out);
         }
@@ -423,9 +414,6 @@ impl Menu {
             Line::Format if step != 0 => {
                 // B859a: the people list stays; they're paired into teams at the draw
                 out.push(Sound(if e.toggle_doubles() { 0 } else { 3 }));
-            }
-            Line::Size if step != 0 => {
-                out.push(Sound(if e.step_size(step > 0) { 0 } else { 3 }));
             }
             Line::Courts if step != 0 => {
                 r.court = cycle(r.court, step);
@@ -1064,7 +1052,7 @@ impl Menu {
             Page::Setup if self.tour.typing.as_ref().is_some_and(|t| t.2) => osk::legend(self.sel, Some("Next name")),
             Page::Setup if self.tour.typing.is_some() => vec![(L::Type, "Type name"), (L::Ok, "Next name"), (L::Back, "Cancel")],
             Page::Setup if self.tour.preview.is_some() => vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Name, "Re-draw"), (L::Back, "Change players")],
-            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Page, "Cup size"), (L::Name, "Draw"), (L::Back, "Back")],
+            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Name, "Draw"), (L::Back, "Back")],
             Page::Standings if self.tour.skipping.is_some() => vec![(L::Page, "Standings"), (L::Back, "Quit")],
             Page::Standings => vec![(L::Ok, "Play"), (L::Card, "Not here?"), (L::Page, "Standings"), (L::Back, "Quit")],
             Page::Champion => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
@@ -1211,13 +1199,14 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     let mut e = Entry::default();
     e.rules.doubles = doubles;
     // B859a: the people list empty, six people, and those six drawn (`tour-doubles-drawn`: paired into teams)
-    // F65: `tour-drawn-4` and `tour-drawn-16`, the drawn page at those cup sizes
+    // F65/F68: `tour-drawn-N`, the drawn page with N people in the cup (2 to 16)
     let drawn_size = screen.strip_prefix("tour-drawn-").and_then(|n| n.parse::<usize>().ok());
     let screen = if drawn_size.is_some() { "tour-drawn" } else { screen };
     let list = matches!(screen, "tour-empty" | "tour-six" | "tour-drawn");
+    const SIXTEEN: [&str; 16] = ["Dad", "Mum", "Sam", "Ana", "Grandpa", "Kim", "Robin", "Jo", "Mo", "Alex", "Pat", "Lee", "Bo", "Nana", "Max", "Ivy"];
     let people: &[&str] = match screen {
         "tour-empty" => &[],
-        "tour-drawn" if drawn_size == Some(4) => &["Dad", "Mum", "Sam", "Ana"],
+        "tour-drawn" if let Some(n) = drawn_size => &SIXTEEN[..n.clamp(2, 16)],
         "tour-six" | "tour-drawn" => &["Dad", "Mum", "Sam", "Ana", "Grandpa", "Kim"],
         _ => &["Dad", "Sam", "Ana", "Grandpa", "Lee"],
     };
@@ -1234,16 +1223,10 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
             t.mate = mate.into();
         }
     }
-    if let Some(n) = drawn_size {
-        e.size = n;
-        e.fill();
-    }
     if screen == "tour-big" {
         for n in ["Kim", "Robin", "Jo", "Mo", "Alex", "Pat"] {
             e.add(n);
         }
-        e.size = 16;
-        e.fill();
     }
     m.tour.entry = e.clone();
     m.tour.page = Page::Setup;
@@ -1358,27 +1341,30 @@ mod tests {
         m.step(Dev::Keys, ok);
         assert!(m.tour.typing.is_none());
         let e = &m.tour.entry;
-        assert_eq!((e.people(), e.computers(), e.size), (2, 6, 8));
+        // F68: the cup sized to the two of them, no computer players: just a final
+        assert_eq!((e.people(), e.computers(), e.size), (2, 0, 2));
         assert_eq!(e.entrants[0].name, "Dad");
-        // □: the draw size up; Start: draw
-        m.step(Dev::Keys, press(|p| p.page = true));
-        assert_eq!(m.tour.entry.size, 16);
         // B859a: the drawn cup shown first (nothing saved yet); Start begins it
         let out = m.step(Dev::Keys, press(|p| p.name = true));
         assert!(m.tour.preview.is_some() && m.tour.cup.is_none() && !out.contains(&Effect::TourSave));
         let out = m.step(Dev::Keys, ok);
         assert!(out.contains(&Effect::TourSave));
         let c = m.tour.cup.as_ref().unwrap();
-        assert_eq!((m.tour.page, c.lines.len(), c.entry.people()), (Page::Standings, 16, 2));
+        assert_eq!((m.tour.page, c.lines.len(), c.entry.people()), (Page::Standings, 2, 2));
         assert!(m.tour.start_at.is_some(), "the first match counts down");
     }
 
-    /// A cup with Dad in it on the Standings, the computer players' matches before his recorded.
+    /// A cup saved before F68: Dad and three computer players.
+    fn dad_and_computers() -> Entry {
+        use crate::play::tournament::Entrant;
+        Entry { entrants: vec![Entrant::person("Dad"), Entrant::computer(), Entrant::computer(), Entrant::computer()], size: 4, rules: Default::default() }
+    }
+
+    /// A cup with Dad in it on the Standings (one saved before F68, with computer players), the computer players'
+    /// matches before his recorded.
     fn dads_match() -> (Menu, (usize, usize), [usize; 2]) {
         let mut m = Menu::default();
-        let mut e = Entry::default();
-        e.add("Dad");
-        e.step_size(false);
+        let mut e = dad_and_computers();
         e.rules.sets = 3;
         e.rules.games = 6;
         m.tour.cup = Some(Cup::draw(e, 42));
@@ -1477,11 +1463,11 @@ mod tests {
         assert!(acts(&m, Dev::Keys).iter().any(|(a, _)| *a == Act::Name), "a plain select keeps it");
     }
 
-    /// Watch: a match of computer players starts at once, both sides on random picks.
+    /// Watch: a match of computer players (a cup saved before F68) starts at once, both sides on random picks.
     #[test]
     fn a_watched_match_starts_at_once() {
         let mut m = Menu::default();
-        let mut e = Entry::default();
+        let mut e = Entry { entrants: vec![crate::play::tournament::Entrant::computer(); 8], size: 8, rules: Default::default() };
         e.rules.cpu = CpuMatches::Watch;
         m.tour.cup = Some(Cup::draw(e, 1));
         (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
@@ -1491,11 +1477,11 @@ mod tests {
         assert!(m.players[0].ready && m.players[1].ready);
     }
 
-    /// Two computer players' match on Skip: played out, never launched.
+    /// Two computer players' match on Skip (a cup saved before F68): played out, never launched.
     #[test]
     fn a_computer_match_on_skip_is_not_launched() {
         let mut m = Menu::default();
-        let mut e = Entry::default();
+        let mut e = Entry { entrants: vec![crate::play::tournament::Entrant::computer(); 8], size: 8, rules: Default::default() };
         e.rules.cpu = CpuMatches::Skip;
         m.tour.cup = Some(Cup::draw(e, 1));
         (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
@@ -1561,10 +1547,7 @@ mod tests {
     #[test]
     fn the_final_goes_through_the_standings() {
         let mut m = Menu::default();
-        let mut e = Entry::default();
-        e.add("Dad");
-        e.step_size(false);
-        m.tour.cup = Some(Cup::draw(e, 3));
+        m.tour.cup = Some(Cup::draw(dad_and_computers(), 3));
         (m.screen, m.tour.page) = (Screen::Tournament, Page::Standings);
         while let Some((at, _)) = m.tour_next() {
             m.tour_record(at, 0, [1, 0], [[4, 0, 0, 0, 0], [2, 0, 0, 0, 0]], &mut vec![]);

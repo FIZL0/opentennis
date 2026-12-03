@@ -1,7 +1,7 @@
 //! F8: Tournament mode's cup (concept K2, option A: a knockout cup). Entrants by name only; F10: the two people in a
 //! match pick their characters on the select before it (a computer player's side is picked at random), and the cup
-//! keeps only what each entrant played last, for its faces. The lines a draw size has left over are computer
-//! players. One shuffle places everyone (its own
+//! keeps only what each entrant played last, for its faces. F68: the cup sizes itself to the people in it (the smallest
+//! draw everyone fits), with no computer players. One shuffle places everyone (its own
 //! seed, never a match's generators); with fewer entrants than the draw has lines, the lines left are byes, each
 //! against a different entrant, so nobody meets nobody. Lose once and you're out. The cup is kept as text between its
 //! matches (`save_game::cup`).
@@ -10,8 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The draw sizes: lines in the first round.
-pub const SIZES: [usize; 3] = [4, 8, 16];
+/// The draw sizes: lines in the first round (F68: 2 is just a final).
+pub const SIZES: [usize; 4] = [2, 4, 8, 16];
 /// The disc characters and the costumes each has.
 pub const CHARS: usize = 14;
 pub const COSTUMES: usize = 10;
@@ -37,6 +37,8 @@ impl Entrant {
         Entrant { name: name.to_string(), peer: String::new(), mate: String::new() }
     }
 
+    /// A computer player (only cups saved before F68 have them).
+    #[cfg(test)]
     pub fn computer() -> Self {
         Entrant { name: String::new(), peer: String::new(), mate: String::new() }
     }
@@ -119,18 +121,17 @@ pub struct Entry {
 
 impl Default for Entry {
     fn default() -> Self {
-        let mut e = Entry { entrants: Vec::new(), size: 8, rules: Rules::default() };
+        let mut e = Entry { entrants: Vec::new(), size: SIZES[0], rules: Rules::default() };
         e.fill();
         e
     }
 }
 
 impl Entry {
-    /// An entry for these names (the first `size` of them), the rest of the draw computer players.
+    /// An entry for these names, in the smallest draw they fit (F68: the lines left over are byes).
     #[cfg(test)]
-    pub fn with_names(names: &[&str], size: usize) -> Self {
-        let mut e = Entry { entrants: names.iter().map(|n| Entrant::person(n)).collect(), size, rules: Rules::default() };
-        e.size = e.size.max(smallest(e.people()));
+    pub fn with_names(names: &[&str]) -> Self {
+        let mut e = Entry { entrants: names.iter().map(|n| Entrant::person(n)).collect(), size: SIZES[0], rules: Rules::default() };
         e.fill();
         e
     }
@@ -143,29 +144,14 @@ impl Entry {
         self.entrants.len() - self.people()
     }
 
-    /// Computer players onto the draw's free lines, or off it past its size (the last ones first).
+    /// F68: the cup sized to the people in it: no computer players, the draw the smallest everyone fits, the lines left
+    /// over byes.
     pub fn fill(&mut self) {
-        while self.entrants.len() < self.size {
-            self.entrants.push(Entrant::computer());
-        }
-        while self.entrants.len() > self.size {
-            let Some(i) = self.entrants.iter().rposition(|e| !e.human()) else { break };
-            self.entrants.remove(i);
-        }
+        self.entrants.retain(Entrant::human);
+        self.size = smallest(self.entrants.len());
     }
 
-    /// The next draw size up or down (`up`), if everyone named still fits; computer players fill it again.
-    pub fn step_size(&mut self, up: bool) -> bool {
-        let at = SIZES.iter().position(|&s| s == self.size).unwrap_or(1);
-        let to = if up { at + 1 } else { at.wrapping_sub(1) };
-        let Some(&size) = SIZES.get(to).filter(|&&s| s >= self.people().max(2)) else { return false };
-        self.size = size;
-        self.fill();
-        true
-    }
-
-    /// F9: an online cup's entry: the lobby's people (name, machine) in order, then computer players up to the smallest
-    /// draw they fit.
+    /// F9: an online cup's entry: the lobby's people (name, machine) in order, in the smallest draw they fit.
     pub fn online(people: &[(String, String)]) -> Self {
         let entrants: Vec<Entrant> = people.iter().take(SIZES[SIZES.len() - 1]).map(|(n, p)| Entrant::on(n, p)).collect();
         let mut e = Entry { size: smallest(entrants.len()), entrants, rules: Rules::default() };
@@ -173,8 +159,7 @@ impl Entry {
         e
     }
 
-    /// A person added: on the first computer player's line, else a new line (the draw grows when it's full). `false`:
-    /// the cup is full of people.
+    /// A person added on a new line (the draw grows when it's full). `false`: the cup is full of people.
     pub fn add(&mut self, name: &str) -> bool {
         if self.people() >= SIZES[SIZES.len() - 1] {
             return false;
@@ -197,36 +182,20 @@ impl Entry {
         if self.people() >= SIZES[SIZES.len() - 1] {
             return false;
         }
-        match self.entrants.iter().position(|e| !e.human()) {
-            Some(i) => {
-                // people first, in the order they were added
-                self.entrants.remove(i);
-                let at = self.people();
-                self.entrants.insert(at, e);
-            }
-            None => {
-                let at = self.people();
-                self.entrants.insert(at, e);
-                self.size = smallest(self.entrants.len()).max(self.size);
-                self.fill();
-            }
-        }
+        // people in the order they were added
+        let at = self.people();
+        self.entrants.insert(at, e);
+        self.fill();
         true
     }
 
-    /// Entrant `i` taken out of the draw. A person's line goes back to a computer player; a computer player's to a bye,
-    /// while more than half the draw is still playing (a bye is always against someone). `false`: kept.
+    /// Entrant `i` taken out of the draw; the cup shrinks to the smallest draw the rest fit. `false`: no such line.
     pub fn remove(&mut self, i: usize) -> bool {
-        let Some(e) = self.entrants.get(i) else { return false };
-        if e.human() {
-            self.entrants.remove(i);
-            self.fill();
-            return true;
-        }
-        if self.entrants.len() - 1 <= self.size / 2 {
+        if i >= self.entrants.len() {
             return false;
         }
         self.entrants.remove(i);
+        self.fill();
         true
     }
 
@@ -246,8 +215,7 @@ impl Entry {
     }
 
     /// B859a: the people list put back on the cup's lines in order: one person to a line in singles, two in doubles (an
-    /// odd one out alone, with a computer partner), then computer players up to the cup size (bigger when they don't
-    /// fit). `false`: more than the biggest cup holds, nothing changed. B866: each person keeps their machine. A line
+    /// odd one out alone, with a computer partner), in the smallest draw they fit (F68). `false`: more than the biggest cup holds, nothing changed. B866: each person keeps their machine. A line
     /// plays on one machine, so in doubles a person joins the team still one short on their own machine (typed names
     /// and the host's own lobby person share the host's), else starts a new one; a lobby person leads their team, so a
     /// friend on another machine keeps a computer partner.
@@ -264,7 +232,6 @@ impl Entry {
         if lines.len() > SIZES[SIZES.len() - 1] {
             return false;
         }
-        self.size = self.size.max(smallest(lines.len()));
         self.entrants = lines;
         self.fill();
         true
@@ -347,9 +314,9 @@ impl Entry {
         self.size - self.entrants.len()
     }
 
-    /// The cup can be drawn: a person named in it, everyone on a line.
+    /// The cup can be drawn: two teams (or players) in it at least, everyone on a line, each bye against someone.
     pub fn ready(&self) -> bool {
-        self.people() >= 1 && self.entrants.len() <= self.size && self.entrants.len() > self.size / 2 - (self.size == 4) as usize
+        self.people() >= 1 && self.entrants.len() >= 2 && self.entrants.len() <= self.size && self.entrants.len() > self.size / 2
     }
 }
 
@@ -749,48 +716,91 @@ pub fn won(sets: i32, won_sets: [i32; 2], games: [[i32; 5]; 2]) -> [i32; 2] {
 mod tests {
     use super::*;
 
-    fn entry(n: usize, size: usize) -> Entry {
+    fn entry(n: usize) -> Entry {
         let names: Vec<String> = (0..n).map(|k| format!("P{k}")).collect();
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut e = Entry::with_names(&refs, size);
-        e.size = size;
-        e.entrants.truncate(n);
-        e
+        Entry::with_names(&refs)
     }
 
+    /// A cup entered before F68: these people, computer players on the rest of a draw of `size`.
+    fn old_entry(names: &[&str], size: usize) -> Entry {
+        let mut entrants: Vec<Entrant> = names.iter().map(|n| Entrant::person(n)).collect();
+        entrants.resize(size, Entrant::computer());
+        Entry { entrants, size, rules: Rules::default() }
+    }
+
+    /// F68: the cup is the smallest draw of 2, 4, 8 or 16 everyone fits, the lines left over byes, never computer
+    /// players; it grows and shrinks as people come and go.
     #[test]
-    fn computer_players_fill_the_draw_and_people_come_first() {
-        let mut e = Entry::with_names(&["Sam", "Ana", "Dad"], 8);
-        assert_eq!((e.entrants.len(), e.people(), e.computers()), (8, 3, 5));
+    fn the_cup_sizes_itself_to_the_people_in_it() {
+        for (n, size) in [(2, 2), (3, 4), (4, 4), (5, 8), (9, 16), (16, 16)] {
+            let e = entry(n);
+            assert_eq!((e.size, e.entrants.len(), e.computers(), e.byes()), (size, n, 0, size - n), "{n} entrants");
+            assert!(e.ready());
+        }
+        let mut e = Entry::with_names(&["Sam", "Ana", "Dad"]);
         assert!(e.add("Mia"));
-        assert_eq!(e.entrants[3].name, "Mia");
-        assert_eq!((e.entrants.len(), e.computers()), (8, 4));
-        assert!(e.step_size(true));
-        assert_eq!((e.size, e.entrants.len()), (16, 16));
-        assert!(e.step_size(false) && e.step_size(false));
-        assert_eq!((e.size, e.entrants.len(), e.people()), (4, 4, 4));
-        // five people don't fit a draw of 4
+        assert_eq!((e.entrants[3].name.as_str(), e.size), ("Mia", 4));
         assert!(e.add("Leo"));
-        assert_eq!((e.size, e.people(), e.entrants.len()), (8, 5, 8));
-        assert!(!e.step_size(false));
+        assert_eq!((e.size, e.byes()), (8, 3));
+        assert!(e.remove(0));
+        assert_eq!((e.size, e.byes(), e.entrants[0].name.as_str()), (4, 0, "Ana"));
+        assert!(e.remove(0) && e.remove(0));
+        assert_eq!((e.size, e.entrants.len()), (2, 2));
+        assert!(e.ready() && e.remove(0));
+        assert_eq!((e.size, e.entrants.len()), (2, 1));
+        assert!(!e.ready(), "one alone is no cup");
+        assert!(!Entry::default().ready() && Entry::default().entrants.is_empty());
     }
 
+    /// F68: a doubles cup of 9 people is 5 teams (the odd one out with a computer partner) in an 8-team cup with 3 byes,
+    /// and no computer team.
     #[test]
-    fn a_computer_player_taken_off_leaves_a_bye_while_more_than_half_play() {
-        let mut e = Entry::with_names(&["A", "B", "C", "D", "E"], 8);
-        assert!(e.remove(7) && e.remove(6));
-        assert_eq!(e.byes(), 2);
-        // 5 of 8 left on: one more would be half the draw
-        assert!(e.remove(5));
-        assert!(!e.remove(0) || e.people() == 4);
+    fn nine_people_in_doubles_are_five_teams_with_three_byes() {
+        let mut e = Entry::default();
+        e.rules.doubles = true;
+        for k in 0..9 {
+            assert!(e.add_person(&format!("P{k}")).is_some());
+        }
+        assert_eq!((e.entrants.len(), e.computers(), e.size, e.byes()), (5, 0, 8, 3));
+        let c = Cup::draw(e.paired(7), 7);
+        assert_eq!(c.played_order().len(), 4);
+    }
+
+    /// F68: byes go straight through, and 2/3/4/5/9 entrants play one match fewer than there are of them, to a champion.
+    #[test]
+    fn byes_advance_to_the_next_round() {
+        for n in [2, 3, 4, 5, 9] {
+            for seed in 0..20 {
+                let mut c = Cup::draw(entry(n), seed);
+                assert_eq!(c.rounds(), c.lines.len().trailing_zeros() as usize);
+                for i in 0..c.results[0].len() {
+                    if let Some(sc) = c.results[0][i].filter(|s| s.bye) {
+                        let Side::In(e) = c.side(0, i, sc.winner) else { panic!("a bye's walkover goes to someone") };
+                        if c.rounds() > 1 {
+                            assert_eq!(c.side(1, i / 2, i % 2), Side::In(e), "n {n} seed {seed}");
+                        }
+                    }
+                }
+                let mut played = 0;
+                while let Some(at) = c.next() {
+                    c.record(at, Score { winner: 0, won: [4, 2], bye: false, games: [0; 2] });
+                    played += 1;
+                }
+                assert_eq!((played, c.champion().is_some()), (n - 1, true), "n {n} seed {seed}");
+            }
+        }
+        // 2 = just the final; 4 = two semis then the final
+        assert_eq!(Cup::draw(entry(2), 0).round_name(0), "Final");
+        assert_eq!(Cup::draw(entry(4), 0).round_name(0), "Semifinals");
     }
 
     #[test]
     fn the_draw_puts_everyone_on_a_line_and_each_bye_against_someone() {
         for n in 2..=16 {
-            let size = smallest(n).max(4);
+            let size = smallest(n);
             for seed in 0..50 {
-                let c = Cup::draw(entry(n, size), seed);
+                let c = Cup::draw(entry(n), seed);
                 let mut seen: Vec<usize> = c.lines.iter().flatten().copied().collect();
                 seen.sort();
                 assert_eq!(seen, (0..n).collect::<Vec<_>>(), "n {n} seed {seed}");
@@ -803,16 +813,16 @@ mod tests {
 
     #[test]
     fn the_same_seed_draws_the_same_cup() {
-        let a = Cup::draw(entry(7, 8), 42);
-        assert_eq!(a, Cup::draw(entry(7, 8), 42));
-        assert!((0..20).any(|s| Cup::draw(entry(7, 8), s).lines != a.lines));
+        let a = Cup::draw(entry(7), 42);
+        assert_eq!(a, Cup::draw(entry(7), 42));
+        assert!((0..20).any(|s| Cup::draw(entry(7), s).lines != a.lines));
     }
 
     #[test]
     fn byes_walk_over_and_go_to_different_entrants_across_seeds() {
         let mut lucky = std::collections::HashSet::new();
         for seed in 0..40 {
-            let c = Cup::draw(entry(7, 8), seed);
+            let c = Cup::draw(entry(7), seed);
             let walk: Vec<_> = (0..4).filter(|&i| c.results[0][i].is_some_and(|s| s.bye)).collect();
             assert_eq!(walk.len(), 1);
             if let Side::In(e) = c.side(1, walk[0] / 2, walk[0] % 2) {
@@ -824,7 +834,7 @@ mod tests {
 
     #[test]
     fn a_cup_of_eight_plays_seven_matches_to_a_champion() {
-        let mut c = Cup::draw(entry(8, 8), 3);
+        let mut c = Cup::draw(entry(8), 3);
         let mut played = 0;
         while let Some(at) = c.next() {
             assert_eq!(c.number(at), (played + 1, 7));
@@ -843,7 +853,7 @@ mod tests {
 
     #[test]
     fn three_entrants_play_two_matches() {
-        let mut c = Cup::draw(entry(3, 4), 9);
+        let mut c = Cup::draw(entry(3), 9);
         assert_eq!(c.played_order().len(), 2);
         let first = c.next().unwrap();
         assert_eq!(first.0, 0);
@@ -855,7 +865,7 @@ mod tests {
 
     #[test]
     fn a_saved_cup_reads_back_and_a_damaged_one_does_not() {
-        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana"], 4), 5);
+        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana"]), 5);
         c.record(c.next().unwrap(), Score { winner: 0, won: [4, 1], bye: false, games: [0; 2] });
         assert_eq!(Cup::from_text(&c.to_text()), Some(c.clone()));
         assert_eq!(Cup::from_text("{}"), None);
@@ -866,8 +876,8 @@ mod tests {
 
     #[test]
     fn no_characters_are_drawn_and_random_picks_never_clash() {
-        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana"], 4), 1);
-        assert_eq!(c.played, vec![None; 4]);
+        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana"]), 1);
+        assert_eq!(c.played, vec![None; 2]);
         c.set_played(1, (6, 2));
         assert_eq!(c.played[1], Some((6, 2)));
         for seed in 0..2000 {
@@ -880,7 +890,7 @@ mod tests {
     /// A cup saved before F10 (each entrant's drawn character in `picks`) still reads back, nobody played yet.
     #[test]
     fn a_cup_saved_with_drawn_picks_still_loads() {
-        let c = Cup::draw(Entry::with_names(&["Sam", "Ana"], 4), 5);
+        let c = Cup::draw(old_entry(&["Sam", "Ana"], 4), 5);
         let mut v: serde_json::Value = serde_json::from_str(&c.to_text()).unwrap();
         let o = v.as_object_mut().unwrap();
         o.remove("played");
@@ -891,7 +901,7 @@ mod tests {
 
     #[test]
     fn round_names_count_back_from_the_final() {
-        let c = Cup::draw(entry(16, 16), 0);
+        let c = Cup::draw(entry(16), 0);
         let names: Vec<String> = (0..4).map(|r| c.round_name(r)).collect();
         assert_eq!(names, ["Round 1", "Quarterfinals", "Semifinals", "Final"]);
         assert_eq!(c.match_name((1, 2)), "Quarterfinal 3");
@@ -901,7 +911,7 @@ mod tests {
     /// result is the match recorded last.
     #[test]
     fn the_table_counts_wins_losses_and_games() {
-        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana", "Mia", "Bo"], 4), 3);
+        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana", "Mia", "Bo"]), 3);
         let at = c.next().unwrap();
         let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { panic!() };
         c.record(at, Score { winner: 1, won: [2, 4], bye: false, games: [2, 4] });
@@ -916,7 +926,7 @@ mod tests {
     /// a singles save (no partners) still loads, singles.
     #[test]
     fn a_doubles_cup_keeps_its_pairs() {
-        let mut e = Entry::with_names(&["Smiths", "Joneses"], 4);
+        let mut e = old_entry(&["Smiths", "Joneses"], 4);
         e.rules.doubles = true;
         let mut c = Cup::draw(e, 5);
         assert_eq!((c.name(0), c.name(2), c.name(3)), ("Smiths".into(), "Computer Team 1".into(), "Computer Team 2".into()));
@@ -925,7 +935,7 @@ mod tests {
         assert_eq!(c.faces(0), [(3, 1), (7, 2)]);
         let back = Cup::from_text(&c.to_text()).expect("reads back");
         assert!(back.doubles() && back.faces(0) == [(3, 1), (7, 2)]);
-        let mut v: serde_json::Value = serde_json::from_str(&Cup::draw(entry(4, 4), 1).to_text()).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&Cup::draw(entry(4), 1).to_text()).unwrap();
         v.as_object_mut().unwrap().remove("partners");
         v["entry"]["rules"].as_object_mut().unwrap().remove("doubles");
         let old = Cup::from_text(&v.to_string()).expect("a singles save from before doubles cups");

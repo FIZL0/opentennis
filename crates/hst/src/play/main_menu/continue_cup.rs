@@ -56,9 +56,14 @@ pub(super) fn next_match(c: &Cup) -> String {
     }
 }
 
-/// "3 of 8".
+/// "3 of 5": still in of everyone drawn (F68: a bye's line isn't anyone).
 pub(super) fn still_in(c: &Cup) -> String {
-    format!("{} of {}", c.still_in(), c.entry.size)
+    format!("{} of {}", c.still_in(), drawn(c))
+}
+
+/// F68: how many are on the cup's lines (fewer than its size when it has byes).
+fn drawn(c: &Cup) -> usize {
+    c.lines.iter().flatten().count()
 }
 
 /// "Round 2 of 3".
@@ -87,7 +92,7 @@ pub(super) fn card(d: &mut Draw, c: &Cup, on: bool, [x, y, ch]: [f32; 3]) {
     let pill = [x + 14.0, cy - 2.0, CARD_W - 28.0, 22.0];
     frame::rounded(d, pill, pill[3] / 2.0, frame::NAVY, 128.0);
     fit_centred(d, &next_match(c), cx, pill[1] + 5.0, 12.0, pill[2] - 12.0, WHITE);
-    fit_centred(d, &format!("{} players", c.entry.size), cx, cy + 28.0, 10.0, CARD_W - 20.0, MUTED);
+    fit_centred(d, &format!("{} {}", drawn(c), if c.doubles() { "teams" } else { "players" }), cx, cy + 28.0, 10.0, CARD_W - 20.0, MUTED);
     let facts = [("ROUND", round_of(c)), ("STILL IN", still_in(c))];
     let fw = (CARD_W - 12.0 - 4.0) / 2.0;
     for (n, (label, value)) in facts.iter().enumerate() {
@@ -132,7 +137,7 @@ mod tests {
 
     /// A drawn cup of four, its first semifinal played.
     fn cup() -> Cup {
-        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana", "Bo", "Jo"], 4), 3);
+        let mut c = Cup::draw(Entry::with_names(&["Sam", "Ana", "Bo", "Jo"]), 3);
         let at = c.next().unwrap();
         c.record(at, Score { winner: 0, won: [1, 0], bye: false, games: [6, 2] });
         c

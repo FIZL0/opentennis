@@ -613,7 +613,7 @@ mod tests {
     }
 
     /// The host's Start: the lobby's people are the entrants (the host first, guests by their lobby name and machine),
-    /// computer players fill the smallest draw.
+    /// in the smallest draw they fit (F68: the line left over a bye, no computer player).
     #[test]
     fn setup_takes_the_lobby() {
         let mut m = lobby(&[("host", "Ann"), ("p2", "Bo"), ("p3", "")]);
@@ -621,11 +621,10 @@ mod tests {
         assert!(m.cup_setup(&mut out));
         assert_eq!((m.screen, m.tour.page, m.tour.online), (Screen::Tournament, Page::Setup, true));
         let e = &m.tour.entry.entrants;
-        assert_eq!(e.len(), 4);
+        assert_eq!((e.len(), m.tour.entry.size), (3, 4));
         assert_eq!((e[0].name.as_str(), e[0].peer.as_str()), ("Ann", HOST));
         assert_eq!((e[1].name.as_str(), e[1].peer.as_str()), ("Bo", "p2"));
         assert_eq!((e[2].name.as_str(), e[2].peer.as_str()), ("Player 3", "p3"));
-        assert!(!e[3].human());
         // not a Tournament lobby: Start as ever
         let mut s = lobby(&[("host", "Ann")]);
         s.net.room.as_mut().unwrap().tour = false;

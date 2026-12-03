@@ -135,7 +135,6 @@ fn value(m: &Menu, text: &Text, l: Line) -> String {
     let r = &e.rules;
     let court = |c: Option<usize>, none: &str| c.map_or(none.to_string(), |c| m.court_short(text, c));
     match l {
-        Line::Size => format!("{}", e.size),
         Line::Courts => court(r.court, "Random each round"),
         Line::Final => court(r.final_court, "Random"),
         Line::Sets => format!("{}", r.sets),
@@ -170,8 +169,8 @@ fn people_line(l: Line) -> bool {
     matches!(l, Line::Name(_) | Line::Add | Line::Saved(_))
 }
 
-/// B859a: the count, "6 players · 16-player cup · 10 computer" (doubles: "6 players · 3 teams · 8-team cup · 5
-/// computer teams"), with any byes.
+/// B859a: the count, "6 players · 8-player cup · 2 byes" (doubles: "6 players · 3 teams · 4-team cup · 1 bye").
+/// F68: no computer players: the lines left over are byes.
 pub(super) fn count_line(e: &crate::play::tournament::Entry) -> String {
     let n = e.people_names().len();
     let s = |k: usize| if k == 1 { "" } else { "s" };
@@ -179,10 +178,8 @@ pub(super) fn count_line(e: &crate::play::tournament::Entry) -> String {
     if e.rules.doubles {
         v.push(format!("{} team{}", e.people(), s(e.people())));
         v.push(format!("{}-team cup", e.size));
-        v.push(format!("{} computer team{}", e.computers(), s(e.computers())));
     } else {
         v.push(format!("{}-player cup", e.size));
-        v.push(format!("{} computer", e.computers()));
     }
     match e.byes() {
         0 => {}
@@ -193,7 +190,7 @@ pub(super) fn count_line(e: &crate::play::tournament::Entry) -> String {
 }
 
 /// Who's playing? (B859a): the people list (one line per person, the recent names to pick, + Add name) on the left;
-/// on the right the count, Singles/Doubles, the cup size, the rules and Draw. Narrow, all one list. After Draw, the
+/// on the right the count, Singles/Doubles, the rules and Draw. Narrow, all one list. After Draw, the
 /// drawn cup ([`drawn`]).
 fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], hand_x: f32) {
     if let Some(c) = m.tour.preview.as_ref() {
@@ -205,9 +202,9 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     d.outlined(|d| d.text("Who's playing?", lx, y, 24.0, WHITE));
     // B825: online, the lobby's code and how its relay goes, top right (over the panel when wide)
     let guest = m.tour.online && !m.net.hosting;
-    // B829: a guest also sees the host's Draw Size and Courts, read-only, above the names (a guest's list never
-    // scrolls: its cursor stays on the first line)
-    let lines: Vec<Line> = if guest { [Line::Size, Line::Courts].into_iter().chain(lines).collect() } else { lines };
+    // B829: a guest also sees the host's Courts, read-only, above the names (a guest's list never scrolls: its cursor
+    // stays on the first line)
+    let lines: Vec<Line> = if guest { [Line::Courts].into_iter().chain(lines).collect() } else { lines };
     if m.tour.online {
         let right = if wide { px + pw } else { x + w };
         super::online::corner(d, m, right, y - 2.0, 28.0, lx + d.width("Who's playing?", 24.0) + 16.0);
@@ -276,11 +273,10 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
                 d.pill_at(rect, [INK, if on { WHITE } else { [90.0; 3] }, if ready { if on { ON } else { [96.0, 80.0, 30.0] } } else { [50.0; 3] }], 128.0);
                 d.label("Draw  >", rx + rw / 2.0, ry + (rh - 22.0) / 2.0, 22.0, rw - 20.0, if on { INK } else { WHITE });
             }
-            l @ (Line::Size | Line::Courts) if guest => shown_row(d, rect, if l == Line::Size { "Draw Size" } else { "Courts" }, &value(m, text, l)),
+            Line::Courts if guest => shown_row(d, rect, "Courts", &value(m, text, Line::Courts)),
             l => {
                 // B801b: a Settings page's row: its label, the ‹ value › stepper (and its own pointer hits)
                 let name = match l {
-                    Line::Size => "Cup Size",
                     Line::Courts => "Courts",
                     Line::Final => "Final On",
                     Line::Sets => "Sets",
