@@ -105,14 +105,14 @@ pub(super) fn sides(m: &Menu) -> Option<[Vec<(usize, f32)>; 2]> {
 }
 
 /// F64: → on a person (or a recent name, or + Add name) moves the cursor across to the panel's row nearest its height;
-/// ← on Draw moves it back to the people list's line nearest Draw's (the rules keep ← → for their values). The line
-/// it lands on, if the press moves across.
+/// ← on any panel row (a rule or Draw) moves it back to the people list's line nearest that row's height (B885). The
+/// line it lands on, if the press moves across.
 pub(super) fn across(m: &Menu, right: bool) -> Option<usize> {
     let [left, panel] = sides(m)?;
     let line = *m.tour_lines().get(m.sel)?;
     let (from, to) = if right && people_line(line) {
         (&left, &panel)
-    } else if !right && line == Line::Draw {
+    } else if !right && !people_line(line) {
         (&panel, &left)
     } else {
         return None;
