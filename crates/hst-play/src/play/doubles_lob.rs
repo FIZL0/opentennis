@@ -128,7 +128,7 @@ mod tests {
         eprintln!("lobs {lobs} both ran {both_ran} both pressed {both_pressed}");
     }
 
-        /// B861: on a lob or a death lob at a doubles team of computer players only one of them goes for it, as in the
+    /// B861: on a lob or a death lob at a doubles team of computer players only one of them goes for it, as in the
     /// original (its four-CPU recordings: on every lob one teammate runs, the other gives way and holds back; journal
     /// 2026-12-02-b861-doubles-lob). Both stay on the ball for more than the tick a find gives way on only when their
     /// shot records tie (the same contact frame, both runs 2.5 m or more: the original's give-way keeps it on both
@@ -156,7 +156,11 @@ mod tests {
                     both = 0;
                 }
                 let Some(a) = team.filter(|_| g.phase == Phase::Rally) else { continue };
+                // a human's rally routine state means nothing: only computer players count
                 let on = |i: usize| {
+                    if human && i == 0 {
+                        return false;
+                    }
                     let (x, r) = g.doubles_ai.probe(i);
                     matches!(x.sub, step::RUN | step::READY | step::SWING) && r.n >= 0
                 };
@@ -168,6 +172,7 @@ mod tests {
                         (r.stamp + r.n, ((r.vec[0] - r.pos[0]).powi(2) + (r.vec[2] - r.pos[2]).powi(2)).sqrt())
                     };
                     let ((fa, ra), (fb, rb)) = (shot(a), shot(a + 2));
+                    // 2.5 m or more as the routine works it out (PS2 rounding): a hair of slack for the plain sqrt here
                     ties += 1;
                     assert!(fa == fb && ra >= 2.49 && rb >= 2.49, "human {human} tick {t}: players {a} and {} both go for the lob (contact {fa} / {fb}, runs {ra} / {rb})", a + 2);
                 }
