@@ -359,6 +359,12 @@ impl Menu {
             }
             return;
         }
+        // F64: wide, → from the people list to the panel and ← from Draw back, to the row nearest in height
+        if (k.left || k.right) && !(k.up || k.down) && let Some(to) = super::tour_screen::across(self, k.right) {
+            self.sel = to;
+            out.push(Sound(0));
+            return;
+        }
         super::step_rows(k, lines.len(), &mut self.sel, out);
         self.sel = self.sel.min(lines.len() - 1);
         let line = lines[self.sel];
@@ -1205,9 +1211,13 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     let mut e = Entry::default();
     e.rules.doubles = doubles;
     // B859a: the people list empty, six people, and those six drawn (`tour-doubles-drawn`: paired into teams)
+    // F65: `tour-drawn-4` and `tour-drawn-16`, the drawn page at those cup sizes
+    let drawn_size = screen.strip_prefix("tour-drawn-").and_then(|n| n.parse::<usize>().ok());
+    let screen = if drawn_size.is_some() { "tour-drawn" } else { screen };
     let list = matches!(screen, "tour-empty" | "tour-six" | "tour-drawn");
     let people: &[&str] = match screen {
         "tour-empty" => &[],
+        "tour-drawn" if drawn_size == Some(4) => &["Dad", "Mum", "Sam", "Ana"],
         "tour-six" | "tour-drawn" => &["Dad", "Mum", "Sam", "Ana", "Grandpa", "Kim"],
         _ => &["Dad", "Sam", "Ana", "Grandpa", "Lee"],
     };
@@ -1223,6 +1233,10 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
         for (t, mate) in e.entrants.iter_mut().zip(["Mum", "Kim", "Bo", "Nana", "Max"]) {
             t.mate = mate.into();
         }
+    }
+    if let Some(n) = drawn_size {
+        e.size = n;
+        e.fill();
     }
     if screen == "tour-big" {
         for n in ["Kim", "Robin", "Jo", "Mo", "Alex", "Pat"] {

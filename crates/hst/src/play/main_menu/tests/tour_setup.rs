@@ -380,3 +380,67 @@ fn an_online_friend_on_a_doubles_line_survives_a_removal_above() {
     let ann = &m.tour.entry.entrants[0];
     assert_eq!((ann.name.as_str(), ann.peer.as_str(), ann.mate.as_str()), ("Ann", "host", "Cy"));
 }
+
+/// F64: wide, → on a person moves the cursor across to the panel's row nearest its height, and ← on Draw back to the
+/// people list's line nearest Draw's (the hand lands at the height nearest where it was); a rule keeps ← → for its
+/// value; narrow, ← → on a person leave the cursor where it is.
+#[test]
+fn right_crosses_to_the_panel_and_left_back() {
+    let t = pointer::tests::text_with_mods(0);
+    let hand = |m: &Menu| drawn(m, &t, &Bindings::default(), &[], 0, 0.0).out.iter().find(|q| q.tex == Tex::Cursor).map(|q| q.dst[1]).expect("the hand");
+    let people = |l: Line| matches!(l, Line::Name(_) | Line::Add | Line::Saved(_));
+    // the line `from`'s hand is nearest of `among`'s
+    let nearest = |m: &mut Menu, to: usize, at: f32, among: &[usize]| {
+        let was = m.sel;
+        m.sel = to;
+        let gap = (hand(m) - at).abs();
+        for &p in among {
+            m.sel = p;
+            assert!(gap <= (hand(m) - at).abs() + 0.01, "line {to} at {gap} from the hand, line {p} nearer");
+        }
+        m.sel = was;
+    };
+    for sample in ["tour-setup", "tour-big"] {
+        let mut m = Menu::default();
+        super::tour::sample(&mut m, sample);
+        (m.screen, m.tour.page, m.tour.cup) = (Screen::Tournament, super::tour::Page::Setup, None);
+        let lines = m.tour_lines();
+        let (list, panel): (Vec<usize>, Vec<usize>) = (0..lines.len()).partition(|&i| people(lines[i]));
+        let draw = lines.iter().position(|l| *l == Line::Draw).unwrap();
+        for name in list.iter().copied().filter(|&i| matches!(lines[i], Line::Name(_))) {
+            m.sel = name;
+            let at = hand(&m);
+            m.step(Dev::Keys, press(|p| &mut p.right));
+            assert!(panel.contains(&m.sel), "{sample}: → on {:?} lands on the panel, not {:?}", lines[name], lines[m.sel]);
+            let to = m.sel;
+            nearest(&mut m, to, at, &panel);
+        }
+        // ← on Draw: back to the list's nearest line, and → from there returns to Draw
+        m.sel = draw;
+        let at = hand(&m);
+        m.step(Dev::Keys, press(|p| &mut p.left));
+        assert!(list.contains(&m.sel), "{sample}: ← on Draw lands on the people list, not {:?}", lines[m.sel]);
+        let back = m.sel;
+        nearest(&mut m, back, at, &list);
+        if sample == "tour-big" {
+            m.step(Dev::Keys, press(|p| &mut p.right));
+            assert_eq!(m.sel, draw, "→ returns to Draw");
+        }
+        // a rule's ← → still step it
+        let sets = lines.iter().position(|l| *l == Line::Sets).unwrap();
+        m.sel = sets;
+        let was = m.tour.entry.rules.sets;
+        m.step(Dev::Keys, press(|p| &mut p.left));
+        assert_eq!(m.sel, sets);
+        assert_ne!(m.tour.entry.rules.sets, was, "← steps Sets");
+    }
+    // narrow: one list, → on a person stays on it
+    let mut m = Menu::default();
+    super::tour::sample(&mut m, "tour-setup");
+    m.screen = Screen::Tournament;
+    m.grid.view = [0.0, 0.0, 400.0, 448.0];
+    assert!(super::tour_screen::sides(&m).is_none(), "narrow is one list");
+    m.sel = 0;
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    assert_eq!(m.sel, 0);
+}
