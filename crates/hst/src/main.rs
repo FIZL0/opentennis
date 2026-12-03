@@ -366,7 +366,7 @@ fn main() {
     disc::resolve(&mut argv);
     // T35: `HST_REPLAY`: a bug recording played again, in a scratch data folder with the recording's files
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    bug_record::replay_setup();
+    bug_record::replay_setup(&mut argv);
     // M143: settings, mods and the rest in the per-user folder, the ones beside the disc brought over once
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     store::init(&argv[0]);
@@ -631,6 +631,8 @@ fn start(argv: Vec<String>) {
             None if disc::WAITING.load(std::sync::atomic::Ordering::Relaxed) => mode::Mode::new(no_disc_mode),
             None => mode::Mode::new(menu_mode),
         };
+        // B890: `HST_REPLAY=FILE --match N`: that match straight away
+        let first = bug_record::replay_match().map_or(first, |flags| match_mode(&args.iso, &flags, mode::Mode::new(menu_mode)));
         app.add_plugins((mode::plugin, inspect::render)).insert_resource(mode::Next(Some(first)));
     } else if args.play {
         // a mode too, so its quit (the pause menu's Return to the Menu, the result screen) lands in the main menu
@@ -793,6 +795,7 @@ fn match_flags(argv: &[String]) -> Vec<String> {
 /// The menu's match in this app: `flags` read as on the command line (the settings' `--no-upscale` and
 /// graphics flags take effect here); its quit comes back to `back`.
 pub fn match_mode(iso: &str, flags: &[String], back: mode::Mode) -> mode::Mode {
+    bug_record::match_started(flags);
     let Cli { mut args, gfx, upscale, viewer_mod, mod_slot, slot_mods, swap_hands, names, handicaps, offbeat, umpire_mod, court_mod, .. } = parse(std::iter::once(iso.to_string()).chain(flags.iter().cloned()));
     textures::set(iso, upscale);
     let cover = loading::cover(args.iso.clone(), args.court, court_mod.as_ref().and_then(|c| c.loading_picture()));
@@ -1241,7 +1244,8 @@ fn match_weather(commands: &mut Commands, iso: &mut Iso, args: &Args, exe: &hst_
     // every frame it's up from P1's pick (`main_menu::flame`); a match started without the menus takes a
     // clock-picked count of draws instead
     // online, the host's seed (`handshake::MatchSeed`, or `hst net`'s room seed) is taken as is
-    let seed = seed.unwrap_or_else(|| {
+    // B890: a replay of one match takes its recorded seed
+    let seed = seed.or_else(bug_record::replay_seed).unwrap_or_else(|| {
         std::env::var("HST_WEATHER_SEED").ok().and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok()).or_else(play::netplay::seed).map_or_else(
             || {
                 play::main_menu::flame::rand().map_or_else(
@@ -1252,6 +1256,7 @@ fn match_weather(commands: &mut Commands, iso: &mut Iso, args: &Args, exe: &hst_
             hst_sim::rng::Seed::shared,
         )
     });
+    bug_record::note_seed(&seed);
     let r = seed.rand;
     let mut mt = hst_sim::weather::Mt::new(seed.shared);
     let schedule = hst_sim::weather::schedule(&odds, &wind, args.games, args.sets, players, || mt.next());

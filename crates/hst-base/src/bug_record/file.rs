@@ -73,6 +73,12 @@ pub struct Frame {
     /// On the first frame after a loading screen: the fixed (match) clock's time past its last tick, nanoseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub o: Option<u64>,
+    /// B890: a match was started (the frame after the menus asked for it): its setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub m: Option<Box<super::match_start::MatchStart>>,
+    /// B890: the match's setup took its seed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ms: Option<super::match_start::MatchSeed>,
 }
 
 /// A keyboard event.
