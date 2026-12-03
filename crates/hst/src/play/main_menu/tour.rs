@@ -96,6 +96,8 @@ pub(super) struct Tour {
     /// B825: Who's playing? stands for the online lobby until its first draw: the host opened it on the Tournament
     /// tile (Back leaves the lobby), or a guest joined a Tournament lobby and sees the page read-only.
     pub lobby_page: bool,
+    /// B855: a doubles cup's teams' people, seated together on their team's side from its second match on.
+    pub pairs: super::roster::pairs::Pairs,
 }
 
 /// F60: the Quit the cup? pop-up's choices, as the in-match quit's: keep the cup for Continue, end it and delete its
@@ -711,6 +713,7 @@ impl Menu {
     /// Match `at` starts on the menu's picks: each entrant's character kept for the cup's pages, every person seated
     /// on the select keeps their controller (`tour_seats` hands one to a seat still open).
     fn tour_go(&mut self, at: (usize, usize), out: &mut Vec<Effect>) {
+        self.tour_keep_pairs(at);
         let pick = |p: usize| (self.players[p].char(), self.players[p].costume);
         let (first, second) = if self.doubles { ([pick(0), pick(2)], Some([pick(1), pick(3)])) } else { ([pick(0), pick(1)], None) };
         if let Some(c) = self.tour.cup.as_mut()
@@ -843,6 +846,7 @@ impl Menu {
         }
         self.seats = [0, 1, 2, 3].map(|p| (human[p / 2] && p % 2 == 0).then_some(Dev::Open));
         self.bots = [0, 1, 2, 3].map(|p| !human[p / 2] || p % 2 == 1);
+        self.tour_seat_pairs(at);
         (self.scroll, self.followed, self.focus, self.foot, self.picking) = ([0; 4], [None; 4], 0, None, None);
         self.tour.pick = Some(at);
         self.go(Screen::Chars, out);

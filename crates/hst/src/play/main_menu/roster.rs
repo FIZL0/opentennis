@@ -20,6 +20,8 @@ mod pills;
 mod card;
 // B854: a doubles cup's team names over their pairs
 pub(super) mod teams;
+// B855: a doubles cup's teams keep their two people
+pub(super) mod pairs;
 pub(super) use draw::*;
 pub(super) use stats::*;
 pub(super) use band::*;

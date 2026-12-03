@@ -183,3 +183,71 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     r.resume_cup(&mut vec![]);
     assert!(r.screen == Screen::Tournament && r.tour.cup.as_ref().is_some_and(Cup::doubles));
 }
+
+/// B855: a doubles cup of four two-person teams: each team's two people join for its first match; in the final the
+/// two winners' people are on their own teams' sides again (1P+2P, 3P+4P) with nobody joining, partners as before.
+#[test]
+fn a_doubles_teams_people_stay_partners() {
+    let mut e = crate::play::tournament::Entry::default();
+    for team in ["Smiths", "Joneses", "Browns", "Greens"] {
+        e.add(team);
+    }
+    e.step_size(false);
+    e.rules.doubles = true;
+    assert_eq!((e.people(), e.size), (4, 4));
+    let mut m = Menu::default();
+    m.tour.cup = Some(Cup::draw(e, 7));
+    (m.screen, m.tour.page) = (Screen::Tournament, super::tour::Page::Standings);
+    let pad = |k: u32| Dev::Pad(Entity::from_raw_u32(k).unwrap());
+    // round 1: each match's four people join (the second of each side moving onto their own team's seat with □),
+    // everyone picks, Start, the first side wins
+    let mut pairs = std::collections::HashMap::new();
+    for first in [1, 5] {
+        let mut out = vec![];
+        m.tour_play(&mut out);
+        let at = m.tour.pick.expect("the select for two teams of people");
+        assert_eq!((m.screen, m.doubles), (Screen::Chars, true));
+        assert_eq!(m.seats, [Some(Dev::Open), None, Some(Dev::Open), None], "a team new to the cup waits for its people");
+        let [a, b, c, d] = [first, first + 1, first + 2, first + 3].map(pad);
+        // a and c take the teams' first seats, b lands on the first team's second seat, d on the other's
+        for dev in [a, c, b, d] {
+            m.step(dev, pointer::OK);
+        }
+        assert_eq!(m.seats, [Some(a), Some(b), Some(c), Some(d)]);
+        for p in 0..4 {
+            m.players[p].ready = true;
+        }
+        m.step(a, press(|p| &mut p.down));
+        assert_eq!(m.screen, Screen::Confirm);
+        m.sel = 0;
+        let out = m.step(a, pointer::OK);
+        assert!(out.contains(&Effect::Launch), "{out:?}");
+        let cup = m.tour.cup.as_ref().unwrap();
+        let [Side::In(x), Side::In(y)] = cup.sides(at.0, at.1) else { panic!("two teams") };
+        pairs.insert(x, [a, b]);
+        pairs.insert(y, [c, d]);
+        m.tour_record(at, 0, [1, 0], [[4, 0, 0, 0, 0], [1, 0, 0, 0, 0]], &mut vec![]);
+    }
+    // the final: both teams' people back on their own side's two seats, nobody joining
+    let mut out = vec![];
+    m.tour_play(&mut out);
+    let at = m.tour.pick.expect("the final's select");
+    let cup = m.tour.cup.as_ref().unwrap();
+    let [Side::In(x), Side::In(y)] = cup.sides(at.0, at.1) else { panic!("two teams") };
+    assert_eq!(m.seats, [Some(pairs[&x][0]), Some(pairs[&x][1]), Some(pairs[&y][0]), Some(pairs[&y][1])], "each team's two people partners on its side");
+    // a controller from a beaten team finds no seat to take, and nobody needs □ to reach their partner
+    let beaten = (0..4).find(|e| *e != x && *e != y).unwrap();
+    let before = m.seats;
+    m.step(pairs[&beaten][0], pointer::OK);
+    assert_eq!(m.seats, before);
+    // they pick and play the final on those seats
+    for p in 0..4 {
+        m.players[p].ready = true;
+    }
+    let lead = pairs[&x][0];
+    m.step(lead, press(|p| &mut p.down));
+    m.sel = 0;
+    let out = m.step(lead, pointer::OK);
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    assert_eq!(m.seats, before);
+}

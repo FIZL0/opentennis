@@ -187,7 +187,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
         d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
         d.text(&format!("{}-player cup", e.size), px + 16.0, y + 48.0, 24.0, INK);
         let words = if e.rules.doubles {
-            "Doubles: each name is a team of two. Before each match a team picks both its characters, one person for both or one each when two play as a team. The lines past the last name are computer teams."
+            "Doubles: each name is a team of two people. They join for its first match, then sit together on its side for the whole cup, picking both characters before each match. The lines past the last name are computer teams."
         } else {
             "Pick a saved name, or type a new one, Enter, then the next. The lines past the last name are computer players. Everyone gets a random character at the draw and keeps it for the cup; the matches then play one after another."
         };
