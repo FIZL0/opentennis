@@ -32,7 +32,7 @@ fn typing_leaves_the_scroll() {
     }
 }
 
-/// ← → step the rule under the cursor; a tap on its stepper's right half steps it on, the left half back.
+/// ← → step the rule under the cursor, unopened; F67: a tap on its row picks it and opens its dropdown.
 #[test]
 fn left_right_step_a_rule() {
     let mut m = Menu::default();
@@ -42,20 +42,65 @@ fn left_right_step_a_rule() {
     m.sel = sets;
     let was = m.tour.entry.rules.sets;
     m.step(Dev::Keys, press(|p| &mut p.right));
-    let next = m.tour.entry.rules.sets;
-    assert_ne!(next, was, "→ steps Sets");
+    assert_ne!(m.tour.entry.rules.sets, was, "→ steps Sets");
     m.step(Dev::Keys, press(|p| &mut p.left));
-    assert_eq!(m.tour.entry.rules.sets, was, "← steps it back");
-    // the pointer: the row's stepper halves
-    let halves: Vec<_> = pointer::tests::hits(&m).0.into_iter().filter(|h| matches!(h.act, pointer::Act::Row(r, k) if r == sets && (k.left || k.right))).collect();
-    assert_eq!(halves.len(), 2, "the stepper's two halves");
-    let right = halves.iter().find(|h| matches!(h.act, pointer::Act::Row(_, k) if k.right)).unwrap();
+    assert_eq!((m.tour.entry.rules.sets, m.listing), (was, None), "← steps it back, the list shut");
+    // the pointer: the row takes ✕ only (no stepper halves)
+    let row: Vec<_> = pointer::tests::hits(&m).0.into_iter().filter(|h| matches!(h.act, pointer::Act::Row(r, _) if r == sets)).collect();
+    assert!(!row.is_empty() && row.iter().all(|h| matches!(h.act, pointer::Act::Row(_, k) if k == pointer::OK)));
     m.sel = 0;
-    m.point(Dev::Keys, right.act, true);
-    assert_eq!((m.sel, m.tour.entry.rules.sets), (sets, next), "a tap on > picks the row and steps it");
-    let left = halves.iter().find(|h| matches!(h.act, pointer::Act::Row(_, k) if k.left)).unwrap();
-    m.point(Dev::Keys, left.act, true);
-    assert_eq!(m.tour.entry.rules.sets, was);
+    m.point(Dev::Keys, row[0].act, true);
+    assert_eq!((m.sel, m.listing.is_some()), (sets, true), "a tap picks the row and opens its list");
+}
+
+/// F67: ✕ on each rule (Matches, Courts, Final On, Sets, Games, Computer Matches) opens its dropdown on the value it
+/// has, drawn at 16:9 and 4:3 inside the view; ↓ and ✕ pick the next choice, applied, the list shut and the cursor
+/// still on the rule; ○ shuts it unchanged; a tap on a choice picks it; ← → stay off the people list while it's open.
+#[test]
+fn tour_setup_rules_are_dropdowns() {
+    for view in [[0.0, 0.0, 448.0 * 16.0 / 9.0, 448.0], [0.0, 0.0, 640.0, 448.0]] {
+        let mut m = Menu::default();
+        super::tour::sample(&mut m, "tour-setup");
+        (m.screen, m.tour.page, m.tour.cup) = (Screen::Tournament, super::tour::Page::Setup, None);
+        m.grid.view = view;
+        let lines = m.tour_lines();
+        for l in [Line::Format, Line::Courts, Line::Final, Line::Sets, Line::Games, Line::Cpu] {
+            let at = lines.iter().position(|x| *x == l).unwrap();
+            m.sel = at;
+            let (now, n) = m.tour_rule_at(l).unwrap();
+            m.step(Dev::Keys, pointer::OK);
+            assert_eq!((m.sel, m.listing), (at, Some(now)), "{l:?}: ✕ opens on its value");
+            // drawn over the page (its hits gone): a row per choice, inside the view
+            let picks: Vec<_> = pointer::tests::hits(&m).0.into_iter().filter_map(|h| match h.act {
+                pointer::Act::Row(k, p) if p == pointer::OK => Some((k, h.rect)),
+                _ => None,
+            }).collect();
+            assert!(picks.len() >= n.min(5) && picks.iter().all(|(k, _)| *k < n), "{l:?}: {picks:?} of {n}");
+            assert!(picks.iter().all(|(_, [_, y, _, h])| *y >= 0.0 && y + h <= view[3] + 0.5), "{l:?}: the list runs off the view");
+            // ← → stay put while it's open
+            m.step(Dev::Keys, press(|p| &mut p.right));
+            assert_eq!((m.sel, m.listing), (at, Some(now)));
+            m.step(Dev::Keys, press(|p| &mut p.down));
+            assert_eq!(m.listing, Some((now + 1) % n));
+            let rules = m.tour.entry.rules.clone();
+            m.step(Dev::Keys, press(|p| &mut p.back));
+            assert_eq!((m.sel, m.listing, &m.tour.entry.rules), (at, None, &rules), "{l:?}: ○ shuts it unchanged");
+            assert_eq!(m.screen, Screen::Tournament);
+            m.step(Dev::Keys, pointer::OK);
+            m.step(Dev::Keys, press(|p| &mut p.down));
+            m.step(Dev::Keys, pointer::OK);
+            assert_eq!((m.sel, m.listing), (at, None), "{l:?}: the pick shuts it, the cursor on its row");
+            assert_eq!(m.tour_rule_at(l), Some(((now + 1) % n, n)), "{l:?}: the next choice applied");
+        }
+        // the pointer: a tap on a choice picks it
+        let sets = lines.iter().position(|x| *x == Line::Sets).unwrap();
+        m.sel = sets;
+        m.step(Dev::Keys, pointer::OK);
+        let (now, n) = m.tour_rule_at(Line::Sets).unwrap();
+        let want = (now + 1) % n;
+        m.point(Dev::Keys, pointer::Act::Row(want, pointer::OK), true);
+        assert_eq!((m.sel, m.listing, m.tour_rule_at(Line::Sets)), (sets, None, Some((want, n))), "a tap on a choice picks it");
+    }
 }
 
 /// F61: Tournament → Matches: Doubles → three people named (B859: one name each), the draw size down to 4 → Draw, the
