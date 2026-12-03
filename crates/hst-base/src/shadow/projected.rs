@@ -131,6 +131,7 @@ fn mesh(c: &Caster, hole: &hst_data::mdl::Model, mats: &hst_data::mtl::Mtl) -> O
 /// Build the court's projected shadows under `root` (game space) from its static `casters` and the `hole` model:
 /// the textures and meshes now, the draws once the commands run.
 pub fn spawn(commands: &mut Commands, root: Entity, casters: &[Caster], hole: &hst_data::mdl::Model, mats: &hst_data::mtl::Mtl) {
+    super::players::spawn_ground(commands, root, hole, mats);
     let draws: Vec<(Mesh, Image)> = casters.iter().filter_map(|c| Some((mesh(c, hole, mats)?, image(c)))).collect();
     commands.queue(move |world: &mut World| {
         if world.get_entity(root).is_err() {
