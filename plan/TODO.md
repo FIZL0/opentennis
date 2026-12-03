@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B856** (follow-up, high) Doubles cup: each team is two named people, not one name. Who's playing? in a doubles cup takes names in pairs (Team 1: two names, Team 2: two names, …; a computer team stays Computer). The select shows the team label over each pair and each person's name on their own card, e.g. over 1P/2P 'Team 1' with cards 'ass' and 'Maui', over 3P/4P 'Team 2' with 'gaming' and 'Gabe' (the user's screenshot context/notes/uploads/20261202-222428-image.png wrongly shows one typed name per team: 'ass' over 1P/2P and 'Maui' over 3P/4P). The draw, Standings and bracket show a team as 'ass & Maui'; the match's --names passes all four names in seat order. Saved cups that have one name per team still load (that name becomes the first person's, the second is blank). Check: tour_teams test types four names, draws, and asserts the select's team lines and the four card names and the --names flag; --shot of the doubles cup select at 16:9 and 9:16. | files: crates/hst/src/play/tournament.rs, crates/hst/src/play/main_menu/tour.rs, crates/hst/src/play/main_menu/tour_screen.rs, crates/hst/src/play/main_menu/roster/teams.rs, crates/hst/src/play/main_menu/roster/pairs.rs, crates/hst/src/play/main_menu/tests/tour_teams.rs, crates/hst/src/play/main_menu/tests/tour_setup.rs | test: tour_teams
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
