@@ -468,10 +468,18 @@ extern "C" fn open_on_main(ctx: *mut std::ffi::c_void) {
 /// B873: opens the share sheet (`UIActivityViewController`) with `file`, one of the game's files (Settings → Save Bug
 /// Report's zip): Mail, Messages, AirDrop, Save to Files. On the main thread, over whatever the game's window shows.
 pub fn share(file: &std::path::Path) {
+    SHARED.store(false, std::sync::atomic::Ordering::Relaxed);
     let ctx = Box::into_raw(Box::new(file.to_string_lossy().into_owned())).cast();
     // SAFETY: the main queue lives for the process; `share_on_main` takes the box back
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, ctx, share_on_main) };
 }
+
+/// Whether the last [`share`]'s sheet is up (or was: set once it's presented, on the main thread a moment later).
+pub fn shared() -> bool {
+    SHARED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// UIKit's `CGRect` (origin, size).
 #[repr(C)]
@@ -519,6 +527,12 @@ extern "C" fn share_on_main(ctx: *mut std::ffi::c_void) {
             }
             top = on_top;
         }
+        // pressed again while a sheet is still up: that one stays
+        let is_kind: extern "C" fn(Id, Id, Id) -> bool = std::mem::transmute(objc_msgSend as *const ());
+        if is_kind(top, sel(c"isKindOfClass:"), class(c"UIActivityViewController")) {
+            SHARED.store(true, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
         let s = objc2_foundation::NSString::from_str(&path);
         let url = with(class(c"NSURL"), sel(c"fileURLWithPath:"), objc2::rc::Retained::as_ptr(&s) as Id);
         let items = with(class(c"NSArray"), sel(c"arrayWithObject:"), url);
@@ -537,6 +551,7 @@ extern "C" fn share_on_main(ctx: *mut std::ffi::c_void) {
             set_uint(popover, sel(c"setPermittedArrowDirections:"), 0);
         }
         present(top, sel(c"presentViewController:animated:completion:"), sheet, true, std::ptr::null_mut());
+        SHARED.store(true, std::sync::atomic::Ordering::Relaxed);
         // alloc/init's reference: the presentation holds its own
         obj(sheet, sel(c"release"));
     }
