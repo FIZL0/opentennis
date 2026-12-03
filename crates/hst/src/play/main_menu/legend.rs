@@ -408,10 +408,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Lobby => {
             moves(&mut v, m.pill_axes());
             if m.lobby_bot() {
-                v.extend([(Act::Costume, "Costume"), (Act::Card, "Remove")]);
+                v.extend([(Act::Costume, "Costume"), (Act::Page, "Remove")]);
             }
             if m.kickable().is_some() {
-                v.push((Act::Card, "Kick"));
+                v.push((Act::Page, "Kick"));
             }
             // B396: this machine's own card: its costume and hand right there
             if m.lobby_own() {
@@ -424,12 +424,12 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if let Some(ok) = m.lobby_ok() {
                 v.push((Act::Ok, ok));
             }
-            // B449: the host's □ and Start, from anywhere
+            // B449: the host's △ (B880: □ is Remove, as on every screen) and Start, from anywhere
             if m.lobby_mode() {
-                v.push((Act::Page, "Mode"));
+                v.push((Act::Card, "Mode"));
             }
             if m.lobby_team().is_some() {
-                v.push((Act::Page, "Swap team"));
+                v.push((Act::Card, "Swap team"));
             }
             if m.net.hosting && m.net.room.is_some() && m.counting() == 0 {
                 v.push((Act::Name, "Start"));

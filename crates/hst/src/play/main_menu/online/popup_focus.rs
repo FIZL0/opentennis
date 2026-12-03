@@ -11,7 +11,7 @@ fn host_lobby() -> (Menu, usize) {
     let mut m = Menu { screen: Screen::Lobby, seats: [Some(Dev::Keys), None, None, None], ..Menu::default() };
     sample(&mut m);
     m.net.hosting = true;
-    // focus on a guest's card (its △ is Kick)
+    // focus on a guest's card (its □ is Kick, B880)
     m.sel = m.items().iter().position(|&it| it == Item::Seat(1)).unwrap();
     let focus = m.sel;
     (m, focus)
@@ -38,9 +38,9 @@ fn moved_then_closed(m: &mut Menu, focus: usize, what: &str, up: fn(&Menu) -> bo
 
 #[test]
 fn lobby_prompts_keep_the_lobby_focus() {
-    // Kick (△ on the guest's card), Cancel
+    // Kick (□ on the guest's card), Cancel
     let (mut m, focus) = host_lobby();
-    m.step(Dev::Keys, Press { card: true, ..OK_NONE });
+    m.step(Dev::Keys, Press { page: true, ..OK_NONE });
     moved_then_closed(&mut m, focus, "Kick", |m| m.net.kick.is_some(), BACK);
 
     // Leave the lobby?, Cancel

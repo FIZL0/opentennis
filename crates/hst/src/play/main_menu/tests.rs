@@ -15,6 +15,7 @@ mod tour_setup;
 mod tour_teams;
 mod carry_select;
 mod card_remove;
+mod remove_square;
 mod com_join;
 
 fn press(f: impl FnOnce(&mut Press) -> &mut bool) -> Press {

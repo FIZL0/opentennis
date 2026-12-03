@@ -2265,10 +2265,10 @@ fn buttons(d: &mut Draw, m: &Menu, b @ [x, y, w, h]: [f32; 4], child: Option<&su
             true,
         )
     } else if v.packs_page() {
-        // M5b: a pack's switch and moves
+        // M5b: a pack's switch, Move up and (B880: □ is Remove on every screen) Remove; Move down is Select and ▼
         let Some(r) = v.pack_at(m.sel) else { return primary[1] };
         let first = if r.on { "Turn off" } else { "Turn on" };
-        ([first.into(), "Move up".into(), "Move down".into()], [Act::Press(OK), press(|p| p.card = true), press(|p| p.page = true)], false)
+        ([first.into(), "Move up".into(), "Remove".into()], [Act::Press(OK), press(|p| p.card = true), press(|p| p.page = true)], false)
     } else {
         let Some(e) = v.hovered(m.sel) else { return primary[1] };
         let mt = &e.meta;
@@ -2577,7 +2577,7 @@ pub(super) fn legend(m: &Menu) -> Vec<(super::super::legend::Act, &'static str)>
         },
         Slot::Tile(_) if v.packs_page() => {
             if let Some(r) = v.pack_at(m.sel) {
-                l.extend([(L::Ok, if r.on { "Turn off" } else { "Turn on" }), (L::Card, "Move up"), (L::Page, "Move down"), (L::Hand, "Remove")]);
+                l.extend([(L::Ok, if r.on { "Turn off" } else { "Turn on" }), (L::Card, "Move up"), (L::Hand, "Move down"), (L::Page, "Remove")]);
             }
         }
         Slot::Tile(_) => {
