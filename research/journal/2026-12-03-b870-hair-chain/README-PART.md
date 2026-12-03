@@ -36,7 +36,7 @@
 
 ## Next
 
-- Port done (see "Port phase" below). Left open: the post-match result phase skip (follow-up task, see below); a side-by-side PCSX2 shot of characters 0, 10, 11 at the same moment.
+- Port done (see "Port phase" below). Left open: the post-match result phase skip (B875); a side-by-side PCSX2 shot of characters 0, 10, 11 at the same moment.
 
 ## Port phase (2026-12-03)
 
@@ -60,7 +60,7 @@
 ### Not verified / not 1:1
 
 - No PCSX2 screenshot at the same moment and camera: compared by eye against the user's PS2 picture of character 2 (same serve stance, similar back view). Characters 0, 10, 11 were only checked for nothing breaking, not against PS2.
-- The "reaction asked for" in the skip rule is taken as the motion the player is playing (our reaction clip choice), not a separately stored number. A team reaction drawn in place of a point reaction may differ from the original there.
-- The post-match result phase skip (characters 0 and 2 keep the clip's hair in any motion) is not wired: hst-base can't see the match phase, and its poses are mostly reactions, which skip alike. Filed as a follow-up.
+- The "reaction asked for" in the skip rule is worked out from the clip playing, not a separately stored number: a doubles team clip counts as the point reaction it stands in for (so characters 0 and 2 keep the clip's hair there), any other clip as itself. A reaction the original asks for under one number but draws as an unrelated clip would differ.
+- The post-match result phase skip (characters 0 and 2 keep the clip's hair in any motion) is not wired: hst-base can't see the match phase, and its poses are mostly reactions, which skip alike. Filed as B875.
 - Orientation precision: host sine/cosine, not the original's approximations (rendering only has to look right).
 - The asin +90° quirk is ported but no shot hit it.

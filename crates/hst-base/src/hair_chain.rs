@@ -85,6 +85,18 @@ pub fn kept(character: usize, motion: usize, asked: usize, after_match: bool) ->
     }
 }
 
+/// The reaction asked for when the clip `motion` plays: a doubles team reaction is only ever drawn in place of a
+/// point's won or lost reaction (`hst_sim::motion::team_reaction`), so it counts as that point reaction; any other
+/// clip is the one asked for.
+pub fn asked(motion: usize) -> usize {
+    const TEAM: std::ops::Range<usize> = OTHER_REACTIONS..OTHER_REACTIONS + 5;
+    if TEAM.contains(&motion) {
+        REACTIONS
+    } else {
+        motion
+    }
+}
+
 pub fn plugin(app: &mut App) {
     app.add_systems(
         Update,
@@ -125,10 +137,9 @@ pub fn bend(
         if crate::character::put_away(minor, shown) {
             continue;
         }
-        // the reaction asked for is the one the clip plays (a point reaction below the team ones)
         let id = motion.map_or(0, |m| m.id);
         // ponytail: the post-match result phase isn't told apart here yet (its poses are reactions, kept alike)
-        if kept(chain.character, id, id, false) {
+        if kept(chain.character, id, asked(id), false) {
             continue;
         }
         locals.clear();
@@ -350,6 +361,10 @@ mod tests {
                 && !kept(10, 0x2c, 0x2c, false)
         );
         assert!(kept(0, 0x30, 0x30, false) && !kept(2, 0x31, 0x31, false));
+        // a team clip drawn for a point's reaction counts as the point reaction
+        assert_eq!(asked(0x33), 0x2c);
+        assert!(kept(2, 0x33, asked(0x33), false) && kept(0, 0x33, asked(0x33), false));
+        assert_eq!(asked(0x2e), 0x2e);
         // after the match both keep it
         assert!(kept(0, 0, 0, true) && kept(2, 0, 0, true) && !kept(11, 0, 0, true));
     }
