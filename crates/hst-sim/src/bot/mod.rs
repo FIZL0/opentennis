@@ -6,6 +6,7 @@
 
 pub mod eyes;
 pub mod hands;
+pub mod head;
 pub mod pad;
 
 use crate::ball::V3;

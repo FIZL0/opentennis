@@ -22,6 +22,9 @@ pub struct Plan {
     pub to: Spot,
     /// The shot button (`pad::CROSS` topspin, `CIRCLE` slice, `TRIANGLE` lob).
     pub shot: u16,
+    /// The stick to hold as it presses (court x, z; length up to 1): where the head aims the shot. `None`: the
+    /// stick stays on the run.
+    pub aim: Option<[f32; 2]>,
 }
 
 /// Where the bot means to stand.
@@ -42,6 +45,7 @@ impl Default for Plan {
         Plan {
             to: Spot::Read,
             shot: pad::CROSS,
+            aim: None,
         }
     }
 }
@@ -174,6 +178,10 @@ impl Hands {
         // pressing when the read says the sweet frame is due, `off` ticks late (early when negative); a read that
         // comes in already past that presses at once, late
         let due = meet.is_some_and(|m| m.ticks <= Self::SWEET as f32 - swing.off as f32 + 0.5);
+        // pressing: the stick goes to the aim, as a person points it where they hit
+        if let (false, true, Some(aim)) = (swing.pressed, due, plan.aim) {
+            pad.run(aim, v.flipped);
+        }
         if !swing.pressed && due && pad.press(plan.shot) {
             self.flight.as_mut().unwrap().pressed = true;
         }
