@@ -236,15 +236,6 @@ impl Entry {
         self.entrants.iter().filter(|e| e.human()).flat_map(|e| std::iter::once(e.name.clone()).chain((!e.mate.is_empty()).then(|| e.mate.clone()))).collect()
     }
 
-    /// B859a: the people list put back on the cup's lines in order: one person to a line in singles, two in doubles (an
-    /// odd one out alone, with a computer partner), then computer players up to the cup size (bigger when they don't
-    /// fit). `false`: more than the biggest cup holds, nothing changed. Everyone on the host's machine (`set_people_on`
-    /// keeps an online person's).
-    pub fn set_people(&mut self, names: &[String]) -> bool {
-        let people: Vec<(String, String)> = names.iter().map(|n| (n.clone(), String::new())).collect();
-        self.set_people_on(&people)
-    }
-
     /// B866: the people list with each person's machine (`peer`; empty: the host's, a typed name), in its order.
     pub fn people_on(&self) -> Vec<(String, String)> {
         self.entrants
@@ -254,13 +245,16 @@ impl Entry {
             .collect()
     }
 
-    /// B866: `set_people` keeping each person's machine. A line plays on one machine, so in doubles a person on one
-    /// (a lobby person) leads their team, ahead of the typed name paired with them, and two of them never share a line:
-    /// the second starts the next one (the first keeps a computer partner).
+    /// B859a: the people list put back on the cup's lines in order: one person to a line in singles, two in doubles (an
+    /// odd one out alone, with a computer partner), then computer players up to the cup size (bigger when they don't
+    /// fit). `false`: more than the biggest cup holds, nothing changed. B866: each person keeps their machine. A line
+    /// plays on one machine, so in doubles a person joins the team still one short on their own machine (typed names
+    /// and the host's own lobby person share the host's), else starts a new one; a lobby person leads their team, so a
+    /// friend on another machine keeps a computer partner.
     pub fn set_people_on(&mut self, people: &[(String, String)]) -> bool {
         let mut lines: Vec<Entrant> = Vec::new();
         for (name, peer) in people {
-            let open = lines.last_mut().filter(|l| self.rules.doubles && l.mate.is_empty() && (l.peer.is_empty() || peer.is_empty()));
+            let open = lines.iter_mut().find(|l| self.rules.doubles && l.mate.is_empty() && same_machine(&l.peer, peer));
             match open {
                 Some(l) if peer.is_empty() => l.mate = name.clone(),
                 Some(l) => *l = Entrant { mate: std::mem::take(&mut l.name), ..Entrant::on(name, peer) },
@@ -334,25 +328,17 @@ impl Entry {
 
     /// B859b: the entry with its doubles teams made at random: the people list shuffled with `seed` (the menu's dice,
     /// never a match's) and paired in that order, an odd one out with a computer partner. B867: online, each person
-    /// keeps their machine: the lobby's people (one to a line) each get a typed name at random while they last, the
-    /// typed names left pair among themselves, lobby people left over keep a computer partner. Singles as it is.
+    /// keeps their machine: the people on the host's (typed names, the host's own lobby person) are shuffled and
+    /// paired, a friend on their own machine keeps a computer partner. Singles as it is.
     pub fn paired(&self, seed: u64) -> Entry {
         let mut e = self.clone();
         if !e.rules.doubles {
             return e;
         }
-        let (mut lobby, mut typed): (Vec<_>, Vec<_>) = e.people_on().into_iter().partition(|(_, peer)| !peer.is_empty());
-        let mut dice = Dice::new(seed);
-        dice.shuffle(&mut typed);
-        dice.shuffle(&mut lobby);
-        let mut people = Vec::with_capacity(lobby.len() + typed.len());
-        let mut typed = typed.into_iter();
-        for p in lobby {
-            people.push(p);
-            people.extend(typed.next());
-        }
-        people.extend(typed);
-        e.set_people_on(&people);
+        let (mut host, away): (Vec<_>, Vec<_>) = e.people_on().into_iter().partition(|(_, peer)| same_machine(peer, ""));
+        Dice::new(seed).shuffle(&mut host);
+        host.extend(away);
+        e.set_people_on(&host);
         e
     }
 
@@ -365,6 +351,13 @@ impl Entry {
     pub fn ready(&self) -> bool {
         self.people() >= 1 && self.entrants.len() <= self.size && self.entrants.len() > self.size / 2 - (self.size == 4) as usize
     }
+}
+
+/// B866: two people's machines (`Entrant::peer`) are the same one: equal, or both the host's (empty, a typed name, or
+/// its lobby name).
+fn same_machine(a: &str, b: &str) -> bool {
+    let host = |p: &str| p.is_empty() || p == "host";
+    a == b || host(a) && host(b)
 }
 
 /// The smallest draw `n` entrants fit.

@@ -193,40 +193,31 @@ fn draw_pairs_people_at_random() {
     assert_eq!(singles.paired(5), singles, "singles as it is");
 }
 
-/// B867: an online doubles cup's Draw pairs at random too, each person kept on their machine: a lobby person leads a
-/// team with a typed name while they last (two lobby people never share a team), the rest of the typed names pair up.
+/// B867: an online doubles cup's Draw pairs at random too, each person kept on their machine: the people on the host's
+/// (typed names and the host's own lobby person) pair up at random, a friend on their own machine keeps a computer
+/// partner.
 #[test]
 fn online_draw_pairs_people_on_their_machines() {
     use crate::play::tournament::Entry;
     let on = |n: &str, p: &str| (n.to_string(), p.to_string());
     let mut e = Entry::online(&[on("Ann", "host"), on("Bo", "p2")]);
     e.rules.doubles = true;
-    let typed = ["Cy", "Di", "Ed", "Flo"];
-    for n in typed {
+    for n in ["Cy", "Di", "Ed"] {
         assert!(e.add_person(n).is_some());
     }
     let mut pairings = std::collections::HashSet::new();
     for seed in 0..20 {
         let p = e.paired(seed);
-        let teams: Vec<_> = p.entrants.iter().filter(|x| x.human()).map(|x| (x.name.clone(), x.peer.clone(), x.mate.clone())).collect();
-        assert_eq!(teams.len(), 3, "three teams of two");
-        assert!(teams.iter().all(|t| !t.2.is_empty()), "nobody with a computer partner");
-        let mut lobby: Vec<_> = teams.iter().filter(|t| !t.1.is_empty()).map(|t| (t.0.as_str(), t.1.as_str())).collect();
-        lobby.sort();
-        assert_eq!(lobby, [("Ann", "host"), ("Bo", "p2")], "each lobby person leads a team on their machine");
-        let mut used: Vec<_> = teams.iter().flat_map(|t| [t.0.clone(), t.2.clone()]).collect();
+        let mut teams: Vec<_> = p.entrants.iter().filter(|x| x.human()).map(|x| (x.name.clone(), x.peer.clone(), x.mate.clone())).collect();
+        assert_eq!(teams.len(), 3, "two teams on the host's machine, Bo's on p2");
+        assert!(teams.contains(&("Bo".into(), "p2".into(), String::new())), "Bo alone on their machine");
+        assert!(teams.iter().filter(|t| t.0 != "Bo").all(|t| t.1.is_empty() || t.0 == "Ann" && t.1 == "host"), "the rest on the host's");
+        assert!(teams.iter().all(|t| t.2 != "Ann"), "Ann leads their team, with her lobby name's machine");
+        let mut used: Vec<_> = teams.iter().flat_map(|t| [t.0.clone(), t.2.clone()]).filter(|n| !n.is_empty()).collect();
         used.sort();
-        assert_eq!(used, ["Ann", "Bo", "Cy", "Di", "Ed", "Flo"], "each person once");
+        assert_eq!(used, ["Ann", "Bo", "Cy", "Di", "Ed"], "each person once");
+        teams.sort();
         pairings.insert(teams);
     }
     assert!(pairings.len() > 1, "seeds pair differently");
-    // more lobby people than typed names: the ones left over keep a computer partner
-    let mut few = Entry::online(&[on("Ann", "host"), on("Bo", "p2"), on("Cy", "p3")]);
-    few.rules.doubles = true;
-    few.add_person("Di");
-    let p = few.paired(7);
-    let humans: Vec<_> = p.entrants.iter().filter(|x| x.human()).collect();
-    assert_eq!(humans.len(), 3);
-    assert!(humans.iter().all(|x| !x.peer.is_empty()), "each on their machine");
-    assert_eq!(humans.iter().filter(|x| x.mate == "Di").count(), 1);
 }
