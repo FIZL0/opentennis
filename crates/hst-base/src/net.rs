@@ -384,6 +384,8 @@ pub struct Room {
 /// F34: a team-up lobby's two modes (`Room::team`).
 pub const TEAM_GAUNTLET: u8 = 1;
 pub const TEAM_CHALLENGE: u8 = 2;
+/// F69: the people a team-up lobby takes (one side of a doubles match).
+pub const TEAM_PEOPLE: usize = 2;
 
 fn team_off(t: &u8) -> bool {
     *t == 0
@@ -541,6 +543,12 @@ impl Room {
 
     pub fn open(&self) -> usize {
         self.seats.iter().filter(|s| s.is_none()).count()
+    }
+
+    /// F69: a team-up room takes two people at most (its other side is the computer's): whether `more` people more
+    /// would pass that.
+    pub fn team_full(&self, more: usize) -> bool {
+        self.team != 0 && self.seats.iter().flatten().filter(|s| s.human()).count() + more > TEAM_PEOPLE
     }
 
     /// B201: seat `i`'s player's live place on the select (its peer's k-th held seat's), if its peer sent one.
@@ -771,7 +779,7 @@ impl Room {
         // concept: one pick more than the seats held: another local player joined the lobby, into the first open seat
         // (the app picks the same one, `Menu::lobby_join_seat`)
         let held = self.seats.iter().flatten().filter(|s| s.peer == peer).count();
-        if held > 0 && picks.len() == held + 1 && let Some(i) = self.seats.iter().position(Option::is_none) {
+        if held > 0 && picks.len() == held + 1 && !self.team_full(1) && let Some(i) = self.seats.iter().position(Option::is_none) {
             self.seats[i] = Some(Seat { peer: peer.into(), pick: Pick { handicap: 0, ..picks[0].clone() } });
         }
         let mut held: Vec<&mut Seat> = self.seats.iter_mut().flatten().filter(|s| s.peer == peer).collect();
@@ -949,8 +957,13 @@ pub struct Listing {
 
 impl Listing {
     fn of(id: EndpointId, room: &Room) -> Listing {
-        let seats = room.seats.len();
-        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken: seats - room.open(), seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone() }
+        let (mut seats, mut taken) = (room.seats.len(), room.seats.len() - room.open());
+        // F69: a team-up lobby lists the people's seats only
+        if room.team != 0 {
+            seats = seats.min(TEAM_PEOPLE);
+            taken = room.seats.iter().flatten().filter(|s| s.human()).count().min(seats);
+        }
+        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone() }
     }
 
     /// M22: hosted by this same build, so joining it can work (else the host refuses at the Hello).
@@ -2582,6 +2595,9 @@ impl Hosted {
                     Some(e)
                 } else if !self.room.cup.is_empty() {
                     Some("the tournament has started".into())
+                } else if self.room.team_full(picks.len()) {
+                    // F69: a team-up lobby's other side is the computer's
+                    Some(format!("the team-up lobby is full ({TEAM_PEOPLE} players)"))
                 } else if self.starting.is_some() || picks.len() > spare || !self.room.take_from(&peer, &picks, &back) {
                     Some(format!("not enough open seats ({} open, you bring {})", self.room.open(), picks.len()))
                 } else {
@@ -4483,6 +4499,23 @@ mod tests {
         // a third local player joins: the first open seat
         assert!(r.repick("g", &[Pick::disc(3, 1), Pick::disc(5, 0), Pick::disc(7, 0)]));
         assert_eq!(r.seats.iter().map(|s| s.as_ref().map(|s| (s.peer.as_str(), s.pick.char))).collect::<Vec<_>>(), [Some(("host", 0)), Some(("g", 3)), Some(("g", 5)), Some(("g", 7))]);
+    }
+
+    /// F69: a team-up room takes two people: a second local player past them doesn't join, and the list shows two seats.
+    #[test]
+    fn team_up_takes_two_people() {
+        let mut r = room(true);
+        r.team = TEAM_GAUNTLET;
+        assert!(r.take("host", &[Pick::disc(0, 0)]));
+        assert!(!r.team_full(1) && r.team_full(2));
+        assert!(r.take("g", &[Pick::disc(3, 0)]));
+        assert!(r.team_full(1), "a third person is turned away");
+        assert!(!r.repick("g", &[Pick::disc(3, 0), Pick::disc(5, 0)]), "a second local player past two doesn't join");
+        assert_eq!(r.seats.iter().flatten().count(), 2);
+        let l = Listing::of(iroh::SecretKey::generate().public(), &r);
+        assert_eq!((l.taken, l.seats, l.open()), (2, 2, 0));
+        r.team = 0;
+        assert!(!r.team_full(2), "versus: the seats are the limit");
     }
 
     /// B40g3: the host's handicaps stay on their seats through a peer's new picks, a computer's new pick, a trade of
