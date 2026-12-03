@@ -92,7 +92,7 @@ pub(super) fn card(d: &mut Draw, c: &Cup, on: bool, [x, y, ch]: [f32; 3]) {
     let pill = [x + 14.0, cy - 2.0, CARD_W - 28.0, 22.0];
     frame::rounded(d, pill, pill[3] / 2.0, frame::NAVY, 128.0);
     fit_centred(d, &next_match(c), cx, pill[1] + 5.0, 12.0, pill[2] - 12.0, WHITE);
-    fit_centred(d, &format!("{} {}", drawn(c), if c.doubles() { "teams" } else { "players" }), cx, cy + 28.0, 10.0, CARD_W - 20.0, MUTED);
+    fit_centred(d, &format!("{} players", drawn(c)), cx, cy + 28.0, 10.0, CARD_W - 20.0, MUTED);
     let facts = [("ROUND", round_of(c)), ("STILL IN", still_in(c))];
     let fw = (CARD_W - 12.0 - 4.0) / 2.0;
     for (n, (label, value)) in facts.iter().enumerate() {

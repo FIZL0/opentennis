@@ -307,6 +307,8 @@ impl Menu {
                     // same names, new draw: back to the names with everyone kept
                     if let Some(c) = self.tour.cup.take() {
                         self.tour.entry = c.entry;
+                        // F68: a cup saved with computer players comes back sized to its people
+                        self.tour.entry.fill();
                     }
                     self.tour.page = Page::Setup;
                     self.go(Screen::Tournament, out);

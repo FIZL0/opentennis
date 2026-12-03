@@ -753,6 +753,23 @@ mod tests {
         assert!(!Entry::default().ready() && Entry::default().entrants.is_empty());
     }
 
+    /// F68: a cup saved before F68 (computer players on its spare lines) reads back as it was and plays to a champion;
+    /// its people entered again make a cup of their own size, no computer players.
+    #[test]
+    fn an_old_cup_with_computer_players_still_loads() {
+        let mut c = Cup::draw(old_entry(&["Sam", "Ana", "Bo"], 8), 4);
+        let back = Cup::from_text(&c.to_text()).expect("an old cup reads back");
+        assert_eq!((back.entry.computers(), back.lines.len()), (5, 8));
+        assert_eq!(back, c);
+        while let Some(at) = c.next() {
+            c.record(at, Score { winner: 0, won: [4, 2], bye: false, games: [0; 2] });
+        }
+        assert!(c.champion().is_some());
+        let mut again = c.entry.clone();
+        again.fill();
+        assert_eq!((again.entrants.len(), again.computers(), again.size), (3, 0, 4));
+    }
+
     /// F68: a doubles cup of 9 people is 5 teams (the odd one out with a computer partner) in an 8-team cup with 3 byes,
     /// and no computer team.
     #[test]
