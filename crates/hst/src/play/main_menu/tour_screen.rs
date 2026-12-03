@@ -14,7 +14,7 @@ use crate::play::tournament::{Cup, CpuMatches, Side};
 const FADED: [f32; 3] = [80.0, 76.0, 86.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
-    if m.tour.page == Page::Standings {
+    if m.tour.page == Page::Standings || m.tour.page == Page::Setup && m.tour.preview.is_some() {
         night_frame(d, m.grid.view);
     } else {
         d.frame(11, super::WALL);
@@ -249,42 +249,14 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     }
 }
 
-/// B859a: the drawn cup before it starts: in doubles the teams the draw made, then the first round's matches (who
-/// plays whom), and Start / Re-draw / Change players.
+/// B859a: the drawn cup before it starts, and Start / Re-draw / Change players. F65: shown as the cup's own bracket
+/// (faces, name plates, the lines closing on the cup), the first round filled in and every later round still open.
 fn drawn(d: &mut Draw, m: &Menu, c: &Cup, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let lx = x + 20.0;
     let lw = w - 40.0;
-    d.outlined(|d| d.text("The draw", lx, y, 24.0, WHITE));
-    d.outlined(|d| super::frame::dotted(d, &count_line(&c.entry), lx + d.width("The draw", 24.0) + 20.0, y + 8.0, 13.0, lw - 160.0, WHITE, false));
+    d.outlined(|d| d.label("The draw", x + w / 2.0, y, 22.0, w * 0.5, WHITE));
     let bh = 40.0;
-    let body = [lx, y + 36.0, lw, h - 36.0 - bh - 12.0];
-    let teams: Vec<String> = if c.doubles() {
-        (0..c.entry.entrants.len())
-            .filter(|&e| c.entry.entrants[e].human())
-            .map(|e| {
-                let t = &c.entry.entrants[e];
-                if t.mate.is_empty() { format!("{}:  {} + a computer partner", c.team(e), t.name) } else { format!("{}:  {}", c.team(e), t.pair()) }
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let side = |s: Option<usize>| s.map_or("Bye".to_string(), |e| c.name(e));
-    let matches: Vec<String> = c.lines.chunks(2).enumerate().map(|(i, p)| format!("{}.  {}  v  {}", i + 1, side(p[0]), side(p[1]))).collect();
-    // doubles: the teams on the left, the matches on the right (one over the other when narrow)
-    let (tb, mb) = if teams.is_empty() {
-        (None, body)
-    } else if lw >= 520.0 {
-        let tw = (lw * 0.4).min(300.0);
-        (Some([body[0], body[1], tw, body[3]]), [body[0] + tw + 20.0, body[1], lw - tw - 20.0, body[3]])
-    } else {
-        let th = (body[3] * 0.4).min(24.0 * teams.len() as f32 + 22.0);
-        (Some([body[0], body[1], lw, th]), [body[0], body[1] + th + 8.0, lw, body[3] - th - 8.0])
-    };
-    if let Some(r) = tb {
-        cards(d, r, "Teams", &teams);
-    }
-    cards(d, mb, "First round", &matches);
+    draw_bracket(d, m, c, [x, y + 32.0, w, h - 32.0 - bh - 22.0], None);
     // the buttons
     let n = super::Menu::PREVIEW.len() as f32;
     let bw = ((lw - 20.0 * (n - 1.0)) / n).min(200.0);
@@ -300,27 +272,6 @@ fn drawn(d: &mut Draw, m: &Menu, c: &Cup, [x, y, w, h]: [f32; 4], hand_x: f32) {
         if on {
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [r[0] - 56.0 + hand_x, by + (bh - 4.0) / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
         }
-    }
-}
-
-/// B859a: a heading over a box of lines, in as many columns as they need to fit `r`'s height (each line clipped to its
-/// column).
-fn cards(d: &mut Draw, [x, y, w, h]: [f32; 4], title: &str, lines: &[String]) {
-    d.outlined(|d| d.text(title, x + 4.0, y, 15.0, WHITE));
-    let mut b = [x, y + 20.0, w, h - 20.0];
-    let row = 24.0f32;
-    let per = (((b[3] - 12.0) / row).floor() as usize).max(1);
-    let cols = lines.len().div_ceil(per).max(1);
-    let per = lines.len().div_ceil(cols).max(1);
-    let size = if per as f32 * row > b[3] - 12.0 { 12.0 } else { 15.0 };
-    let row = ((b[3] - 12.0) / per as f32).min(row);
-    // as tall as its lines need
-    b[3] = b[3].min(per as f32 * row + 14.0);
-    d.box3(b, 10.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
-    let cw = (b[2] - 16.0) / cols as f32;
-    for (k, s) in lines.iter().enumerate() {
-        let (c, r) = (k / per, k % per);
-        fit_text(d, s, b[0] + 10.0 + c as f32 * cw, b[1] + 8.0 + r as f32 * row, size, cw - 12.0, INK);
     }
 }
 

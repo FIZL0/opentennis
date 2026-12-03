@@ -175,6 +175,8 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         "tour-setup" | "tour-type" | "tour-keys" | "tour-standings" | "tour-ask" | "tour-champion" | "tour-pick" | "tour-table" | "tour-big" | "tour-quit" | "tour-empty" | "tour-six" | "tour-drawn" => Screen::Tournament,
         // F61: a doubles cup's pages (`tour-doubles-setup`, `-standings`, `-pick`, …)
         s if s.starts_with("tour-doubles-") => Screen::Tournament,
+        // F65: the drawn page at other cup sizes (`tour-drawn-4`, `tour-drawn-16`)
+        s if s.starts_with("tour-drawn-") => Screen::Tournament,
         // F28: Gauntlet's pages with a run's rules set (`gauntlet-…-rules`, `-rules-box`)
         s if s.starts_with("gauntlet-roster") && s.contains("-rules") => Screen::Chars,
         s if s.starts_with("gauntlet-") && s.contains("-rules") => Screen::Gauntlet,
