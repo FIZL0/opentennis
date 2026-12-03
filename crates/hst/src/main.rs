@@ -372,9 +372,9 @@ fn main() {
     store::init(&argv[0]);
     // hst-log.txt beside settings.txt when nobody reads the output, as on the phones (`logfile.rs`)
     #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-    logfile::unwatched_to(&disc::data_dir());
+    logfile::unwatched_to(&log_dir(&argv[0]));
     #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-    steam_log_to(&disc::data_dir());
+    steam_log_to(&log_dir(&argv[0]));
     start(argv);
 }
 
@@ -1786,6 +1786,13 @@ fn follow(mut camera: Query<&mut Transform, With<Orbit>>, rigs: Query<(&characte
     let Ok(mut t) = camera.single_mut() else { return };
     let focus = at.translation() + Vec3::Y * v[2];
     *t = Transform::from_translation(focus + Vec3::new(v[1].sin(), 0.25, v[1].cos()) * v[0]).looking_at(focus, Vec3::Y);
+}
+
+/// B892: the folder hst-log.txt goes in: the player's data folder, or a replay's scratch one (its `HST_DATA`, which
+/// [`disc::data_dir`] doesn't follow), so a replay doesn't rotate the player's own log away. Call after `store::init`.
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+fn log_dir(iso: &str) -> std::path::PathBuf {
+    if bug_record::replaying() { store::dir(iso) } else { disc::data_dir() }
 }
 
 /// B758: under Steam (`SteamDeck=1`, or stderr a pipe or socket, which Steam hands to journald) stderr, where the log
