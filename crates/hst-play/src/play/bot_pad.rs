@@ -1,0 +1,151 @@
+//! Pad bots in the match (`hst_sim::bot`): a seat played by a bot that works a pad instead of a person. Each fixed
+//! tick, before the input source reads the seats, `drive` shows every pad bot its `View` of the match and puts the
+//! pad it sent into its seat as a local pad (`Pads::slots`), latched presses included; from there it goes the way a
+//! person's pad goes (`tick_input`, `control`). The seat counts as human, so `control` plays its player from the pad
+//! like any human's; nothing here touches a player or the ball.
+//!
+//! With no `PadBots` resource nothing runs: the stock match is untouched. `HST_PAD_BOT=2` (seat numbers 1..4,
+//! comma-separated) puts the test bot (`Chaser`) in those seats, to try it.
+
+use super::{Game, Pads, Phase, tick_input};
+use bevy::prelude::*;
+use hst_sim::bot::{Bot, Chaser, Moment, View, VirtualPad};
+use hst_sim::replay::Pad;
+
+/// The seats (1P..4P) a pad bot plays, each with the pad it holds.
+#[derive(Resource, Default)]
+pub struct PadBots {
+    seats: [Option<(Box<dyn Bot>, VirtualPad)>; 4],
+    tick: u32,
+    /// The pads sent last tick, seats 1P..4P (idle for seats with no bot).
+    sent: [Option<Pad>; 4],
+}
+
+impl PadBots {
+    /// Seat `s` (0 = 1P) played by `bot`.
+    pub fn seat(mut self, s: usize, bot: impl Bot + 'static) -> Self {
+        self.seats[s] = Some((Box::new(bot), VirtualPad::default()));
+        self
+    }
+
+    /// The pad seat `s`'s bot sent this tick.
+    pub fn sent(&self, s: usize) -> Option<Pad> {
+        self.sent[s]
+    }
+
+    /// `HST_PAD_BOT`'s seats (1-based, comma-separated) with the test bot.
+    fn from_env() -> Option<Self> {
+        let v = std::env::var("HST_PAD_BOT").ok()?;
+        let seats: Vec<usize> = v.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).filter(|s| (1..=4).contains(s)).collect();
+        (!seats.is_empty()).then(|| seats.into_iter().fold(PadBots::default(), |b, s| b.seat(s - 1, Chaser::default())))
+    }
+}
+
+/// The player seat `s` plays among `n` (the inverse of `Pads::slot_of`'s seating, which is its own inverse).
+fn player_of(s: usize, n: usize) -> usize {
+    if n == 4 { [0, 2, 1, 3][s] } else { s }
+}
+
+/// What player `i` sees this tick.
+fn view(g: &Game, i: usize, tick: u32) -> View {
+    let moment = match g.phase {
+        Phase::Serve => Moment::Serve,
+        Phase::Rally if super::serve_swinging(g) => Moment::Serve,
+        Phase::Rally => Moment::Rally,
+        Phase::Post | Phase::ChangeEnds(_) => Moment::Between,
+    };
+    View {
+        tick,
+        moment,
+        serving: g.score.server == i as i32,
+        me: g.players[i].pos,
+        ball: g.flight.ball.pos,
+        ball_vel: g.flight.ball.vel,
+        flipped: super::own_camera::flipped(g, i),
+    }
+}
+
+/// Every pad bot looks and sends its pad into its seat; the seat is human from here on.
+fn drive(bots: Option<ResMut<PadBots>>, g: Option<Res<Game>>, mut pads: ResMut<Pads>) {
+    let (Some(mut bots), Some(g)) = (bots, g) else { return };
+    let bots = &mut *bots;
+    let n = g.players.len();
+    let connected = pads.connected;
+    let seats = pads.seats.get_or_insert_with(|| std::array::from_fn(|s| s == 0 || connected > s));
+    for (s, seat) in bots.seats.iter().enumerate() {
+        seats[s] |= seat.is_some() && player_of(s, n) < n;
+    }
+    for s in 0..4 {
+        let Some((bot, pad)) = bots.seats[s].as_mut() else { continue };
+        let i = player_of(s, n);
+        if i >= n {
+            continue;
+        }
+        let last = bots.sent[s].unwrap_or(tick_input::IDLE);
+        bot.tick(&view(&g, i, bots.tick), pad);
+        let out = pad.send();
+        bots.sent[s] = Some(out);
+        // as a local pad, its press latched: the input source sends it the way it sends a person's
+        pads.slots[s] = tick_input::decode(out, last);
+    }
+    bots.tick = bots.tick.wrapping_add(1);
+}
+
+fn from_env(mut commands: Commands) {
+    if let Some(b) = PadBots::from_env() {
+        commands.insert_resource(b);
+    }
+}
+
+pub fn plugin(app: &mut App) {
+    // FixedPreUpdate: before every fixed tick's input source and after the frame's device reads
+    app.add_systems(Startup, from_env).add_systems(FixedPreUpdate, drive.run_if(resource_exists::<PadBots>));
+}
+
+/// One tick of a headless pad-bot match (`headless`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tick {
+    /// The pad the bot sent.
+    pub pad: Pad,
+    pub moment: Moment,
+    /// The bot's player and the ball.
+    pub me: [f32; 3],
+    pub ball: [f32; 3],
+    /// Who struck the ball last (player index, −1 none yet).
+    pub hitter: i32,
+    pub points: [i32; 2],
+    pub games: [i32; 2],
+}
+
+/// A headless singles match on the user's disc (`iso`): 1P the stock computer player, 2P `bot` through its pad;
+/// `ticks` fixed ticks, one `Tick` each. For the end-to-end test (`tests/bot_pad.rs`).
+pub fn headless(iso: &str, chars: [usize; 2], player: impl Bot + 'static, ticks: usize) -> Vec<Tick> {
+    use super::*;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+    app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+    app.insert_resource(crate::Args { iso: iso.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 1, stage: None, play: true, singles: true, chars: chars.to_vec(), outfits: vec![], viewer: None, sound: None, music: false, umpire: 0, sets: 1, games: 4, pads: None });
+    app.insert_resource(Pads { seats: Some([false, false, false, false]), autoplay: false, ..default() });
+    app.insert_resource(PadBots::default().seat(1, player));
+    app.init_resource::<tick_input::TickPads>();
+    app.world_mut().spawn((crate::GameSpace, Transform::default(), Visibility::default()));
+    app.add_systems(Startup, setup);
+    app.add_systems(FixedUpdate, (remember, drive, tick_input::systems(), effects::tick, control, simulate, start_effects, motions, character::tick, swing_after_step::apply, played_out, held_ball, bodyhit::pose, doubles_ai::scratch::after_pose).chain());
+    app.init_resource::<bodyhit::Posed>().init_resource::<bodyhit::Bones>();
+    app.update();
+    (0..ticks)
+        .map(|_| {
+            app.world_mut().run_schedule(FixedUpdate);
+            let (g, b) = (app.world().resource::<Game>(), app.world().resource::<PadBots>());
+            Tick {
+                pad: b.sent(1).unwrap_or(tick_input::IDLE),
+                moment: view(g, 1, 0).moment,
+                me: g.players[1].pos,
+                ball: g.flight.ball.pos,
+                hitter: g.last_hitter,
+                points: g.score.points,
+                games: g.score.games,
+            }
+        })
+        .collect()
+}

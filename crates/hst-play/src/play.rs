@@ -136,6 +136,7 @@ mod doubles_lob;
 pub mod save_game;
 /// F8: a computer-only match played out unseen (the tournament's Skip to result).
 pub mod play_out;
+pub mod bot_pad;
 pub use hst_base::widescreen;
 
 /// The original's default exhibition: one set to 4 games, deuce on.
@@ -717,6 +718,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(surprise::plugin);
     app.add_plugins(rumble::plugin);
     app.add_plugins(tick_input::plugin);
+    app.add_plugins(bot_pad::plugin);
     app.add_plugins(tornado::plugin);
     app.add_plugins(replay_pace::plugin);
     app.add_plugins(offbeat::plugin);
