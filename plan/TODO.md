@@ -10,7 +10,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 - [~] **F63** Build the option a person approves on concept K14's page: Menu scene change: original-style zoom/blur fade between menu screens instead of the slide | files: crates/hst/src/play/main_menu/slide.rs, crates/hst/src/play/main_menu/slide/zoom.rs BLOCKED: waiting for your OK on https://claude.ai/artifact/5A8VJQMxaKjhHmU2wUxfRS (asked 2026-12-03 00:08)
 - [ ] **B862** Match end: a white flash shows for a moment when the match ends (user video 2026-12-02), on the way into the Game, Set, Match board / ceremony. Find what draws it (a fade, a cleared frame, a texture shown before it loads, a camera cut) and remove it so the cut is clean. Check: --shot frames across the match-end moment show no all-white or bright frame. | files: crates/hst-play/src/play/match_stats/**, crates/hst-play/src/play.rs
-- [ ] **B861a** Doubles lobs: record the original with a human and a CPU partner (slot 3 or 4, a vpad human lobbing) and more death lobs, plus a full tie of the two shot records if one turns up. Scan with research/b861_lob_scan.py. Check: one teammate goes each time, both only on a tie. B861 found this from the existing recordings only (journal 2026-12-02-b861-doubles-lob). | files: research/journal/2026-12-02-b861-doubles-lob/scripts/b861_lob_rec.py, research/journal/2026-12-02-b861-doubles-lob/scripts/b861_lob_scan.py — Scripts moved to research/journal/2026-12-02-b861-doubles-lob/scripts/.
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
@@ -30,6 +29,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [~] **B850** (follow-up, normal) Menu hand pink sliver after an early match quit: check the GPU side the mode switch keeps (skin buffers, mesh slabs, uploaded textures). B830a ruled out every main-world cause: the menu builds a new hand after each match. Capture with the renderer on: quit mid court flyover (no start-key skip), then a page change inside the menu frame by frame | files: crates/hst/src/play/main_menu/cursor.rs, crates/hst-play/src/mode.rs | after: B830a BLOCKED: not reproduced: a per-frame capture after a quit about 3 s into a daily and a page walk show a normal hand; quitting mid-flyover not reached (intro ends under the loading cover); a standalone Bevy probe rules out a stale vertex slab. Unblocks with a user capture/screenshot of the sliver plus platform, renderer, settings and the steps (mode, when quit, which page) (asked 2026-12-02 11:29)
+- [ ] **B869** (follow-up, normal) Doubles lobs: app test of a lob at a human + CPU team: the CPU partner gives way to a chasing human, except when it is over 1 m nearer the net with a run under 2.5 m, where both lock on and the CPU hits first (seen twice in the original, journal 2026-12-02-b861-doubles-lob 2-B861A) | files: crates/hst-play/src/play/doubles_lob.rs | after: B861a
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
