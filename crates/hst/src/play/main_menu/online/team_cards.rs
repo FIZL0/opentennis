@@ -124,7 +124,8 @@ mod tests {
                 let [l, _, r, _] = m.grid.view;
                 let last = c.parts(cards - 1).card;
                 let first = c.parts(0).card;
-                if a > 1.0 {
+                // the two cards fill the row in any window (four, in a wide one)
+                if cards == 2 || a > 1.0 {
                     assert!(first[0] - l < 0.1 * (r - l) && r - (last[0] + last[2]) < 0.1 * (r - l), "{team} at {a}: {first:?} {last:?}");
                 }
                 drawn(&m, &t, &Bindings::default(), &[], 0, 0.0);
