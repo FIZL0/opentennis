@@ -660,6 +660,11 @@ impl Material for GsMaterial {
         if k.clear && *CLEAR {
             defs.push("GS_CLEAR".into());
         }
+        // B886: an unblended draw writes alpha 1 past its test: what reads the target's alpha (the player shadow
+        // pictures, the previews) wants coverage, and no blend reads it
+        if k.blend.is_none() {
+            defs.push("GS_OPAQUE".into());
+        }
         // only the previews read the target's alpha (inspect.wesl): a blended draw over their −1 clear leaves 2a − 1,
         // so a part drawn only blended (a mod's BLEND cloth, M1k) still shows; over an opaque draw it stays ≥ 0
         let keep_alpha = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
