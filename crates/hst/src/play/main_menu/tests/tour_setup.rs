@@ -32,19 +32,19 @@ fn typing_leaves_the_scroll() {
     }
 }
 
-/// ← → step the rule under the cursor, unopened; F67: a tap on its row picks it and opens its dropdown.
+/// B877: ← → leave the rule under the cursor as it is; F67: a tap on its row picks it and opens its dropdown.
 #[test]
-fn left_right_step_a_rule() {
+fn left_right_leave_a_rule() {
     let mut m = Menu::default();
     super::tour::sample(&mut m, "tour-setup");
     m.screen = Screen::Tournament;
     let sets = m.tour_lines().iter().position(|l| *l == Line::Sets).unwrap();
     m.sel = sets;
     let was = m.tour.entry.rules.sets;
-    m.step(Dev::Keys, press(|p| &mut p.right));
-    assert_ne!(m.tour.entry.rules.sets, was, "→ steps Sets");
-    m.step(Dev::Keys, press(|p| &mut p.left));
-    assert_eq!((m.tour.entry.rules.sets, m.listing), (was, None), "← steps it back, the list shut");
+    for k in [press(|p| &mut p.right), press(|p| &mut p.left)] {
+        m.step(Dev::Keys, k);
+        assert_eq!((m.tour.entry.rules.sets, m.listing), (was, None), "← → change nothing");
+    }
     // the pointer: the row takes ✕ only (no stepper halves)
     let row: Vec<_> = pointer::tests::hits(&m).0.into_iter().filter(|h| matches!(h.act, pointer::Act::Row(r, _) if r == sets)).collect();
     assert!(!row.is_empty() && row.iter().all(|h| matches!(h.act, pointer::Act::Row(_, k) if k == pointer::OK)));
@@ -116,8 +116,10 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     assert_eq!((m.screen, m.tour.page), (Screen::Tournament, super::tour::Page::Setup));
     let line = |m: &Menu, l: Line| m.tour_lines().iter().position(|x| *x == l).unwrap();
     m.sel = line(&m, Line::Format);
-    m.step(Dev::Keys, press(|p| &mut p.right));
-    assert!(m.tour.entry.rules.doubles, "→ on Matches: Doubles");
+    for k in [press(|p| &mut p.ok), press(|p| &mut p.down), press(|p| &mut p.ok)] {
+        m.step(Dev::Keys, k);
+    }
+    assert!(m.tour.entry.rules.doubles, "Matches: Doubles from its list");
     m.sel = line(&m, Line::Add);
     m.step(Dev::Keys, pointer::OK);
     for name in ["Ann", "Bo", "Cy"] {
@@ -332,7 +334,9 @@ fn the_people_list_adds_and_removes() {
     assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 8-player cup · 2 byes");
     // doubles: the same six, three teams
     m.sel = line(&m, Line::Format);
-    m.step(Dev::Keys, press(|p| &mut p.right));
+    for k in [press(|p| &mut p.ok), press(|p| &mut p.down), press(|p| &mut p.ok)] {
+        m.step(Dev::Keys, k);
+    }
     assert!(m.tour.entry.rules.doubles);
     assert_eq!(m.tour.entry.people_names().len(), 6, "the list stays");
     assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 3 teams · 4-team cup · 1 bye");
@@ -466,13 +470,13 @@ fn right_crosses_to_the_panel_and_left_back() {
             m.step(Dev::Keys, press(|p| &mut p.right));
             assert_eq!(m.sel, draw, "→ returns to Draw");
         }
-        // a rule's ← → still step it
+        // B877: a rule's ← → don't step it
         let sets = lines.iter().position(|l| *l == Line::Sets).unwrap();
         m.sel = sets;
         let was = m.tour.entry.rules.sets;
         m.step(Dev::Keys, press(|p| &mut p.left));
         assert_eq!(m.sel, sets);
-        assert_ne!(m.tour.entry.rules.sets, was, "← steps Sets");
+        assert_eq!(m.tour.entry.rules.sets, was, "← doesn't step Sets");
     }
     // narrow: one list, → on a person stays on it
     let mut m = Menu::default();
