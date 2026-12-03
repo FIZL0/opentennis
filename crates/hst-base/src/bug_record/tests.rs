@@ -251,7 +251,6 @@ mod pad_match {
 /// screen dropped stays dropped (it went in live before, and the replay went its own way).
 #[test]
 fn recorded_pad_match_plays_back_the_same() {
-    use bevy::prelude::*;
     let mut live = pad_match::app(20);
     let frames = pad_match::record(&mut live, 50);
     let want = std::mem::take(&mut live.world_mut().resource_mut::<pad_match::Toy>().trace);
