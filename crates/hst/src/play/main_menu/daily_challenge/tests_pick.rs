@@ -28,7 +28,7 @@ fn page() -> Menu {
 }
 
 /// An installed mod character with `costumes` costumes on body `donor`.
-fn mod_char(id: &str, donor: usize, costumes: usize) -> crate::mods::Mod {
+pub(super) fn mod_char(id: &str, donor: usize, costumes: usize) -> crate::mods::Mod {
     crate::mods::Mod {
         dir: format!("mods/{id}").into(),
         id: id.into(),
@@ -95,7 +95,7 @@ fn daily_doubles_own_run_and_board() {
     assert_eq!((e.character, e.partner), (1, Some(5)));
     assert_eq!(e.id, pair_id(&d.saved.id));
     assert!(e.id != d.saved.id && e.id != team_id(&d.saved.id), "beside your Singles entry and a Team up run's");
-    assert!(board::on_doubles(&e) && Arc::ptr_eq(d.board_of(Kind::Doubles), &d.board_pair));
+    assert!(board::on_doubles(&e) && Arc::ptr_eq(d.board_of(Kind::Doubles), &d.board_stock_pair));
     // back from it won: the next tier on the Doubles daily
     m.screen = Screen::Main;
     m.daily_record(Some((true, [4, 1], Some(88))));
@@ -106,10 +106,12 @@ fn daily_doubles_own_run_and_board() {
 }
 
 /// A mod character in any of its costumes plays the Daily as itself; its name goes on the board; your next pick
-/// starts on it. Another machine's mod character and a costume pack stay closed.
+/// starts on it. Another machine's mod character and a costume pack stay closed. (F70: on the Modded daily.)
 #[test]
 fn daily_pick_plays_a_mod_character() {
     let mut m = page();
+    // F70: the Modded daily's
+    m.net.daily.modded = true;
     let mut pack = mod_char("pack", 4, 1);
     pack.costume_of = Some(4);
     m.mods = vec![mod_char("hst_m", 9, 3), pack];
@@ -120,7 +122,7 @@ fn daily_pick_plays_a_mod_character() {
     let out = m.step(Dev::Keys, ok());
     assert!(out.contains(&Effect::Launch), "{out:?}");
     assert_eq!((m.who(0), m.players[0].costume), (Who::Mod(0), 2));
-    let r = m.net.daily.saved.run.clone().unwrap();
+    let r = m.net.daily.saved.modded.run.clone().unwrap();
     assert_eq!((r.you_mod.as_deref(), r.costume, r.names.as_deref()), (Some("hst_m"), 2, Some("Mod hst_m")));
     assert_eq!(m.net.daily.entry("You").unwrap().names.as_deref(), Some("Mod hst_m"));
     m.screen = Screen::Main;

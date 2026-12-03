@@ -108,25 +108,32 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
     let day = dashed(&dl.saved.day);
     let dw = d.width(&day, 13.0);
     d.outlined(|d| d.text(&day, x + w - dw, y + 6.0, 13.0, GOLD));
-    let about = match kind {
-        Kind::Singles => "The same five tiers for every player today. One loss ends the run; one run a day.",
-        Kind::Doubles => "You and a partner against two computer players a tier. One loss ends the run; one run a day.",
-        Kind::Team => "Your lobby's first two players against two computer players a tier. One team run a day.",
+    let about = match (kind, dl.modded) {
+        (Kind::Singles, false) => "The same five tiers for every player today, stock players only. One loss ends the run.",
+        (Kind::Doubles, false) => "You and a partner against two computer players a tier, stock players only.",
+        (Kind::Singles, true) => "The same five tiers for every player today, mod store players too. One loss ends the run.",
+        (Kind::Doubles, true) => "You and a partner against two computer players a tier, mod store players too.",
+        (Kind::Team, _) => "Your lobby's first two players against two computer players a tier. One team run a day.",
     };
     para(d, about, x, y + 28.0, w, 12.0, 2, WHITE);
-    // Singles / Doubles (□); a Team up lobby's page has its team run only
+    // Singles / Doubles (□) and (F70) Stock / Modded (△); a Team up lobby's page has its team run only
     let ty = y + 62.0;
     if kind == Kind::Team {
         d.outlined(|d| fit_text(d, "Team run", x, ty + 2.0, 14.0, w, GOLD));
     } else {
-        let half = (w - 6.0) / 2.0;
-        for (k, words) in ["Singles", "Doubles"].iter().enumerate() {
-            let on = (k == 1) == dl.duo;
-            let r = [x + (half + 6.0) * k as f32, ty, half, 22.0];
-            d.pill_at(r, [INK, if on { WHITE } else { [70.0; 3] }, if on { GOLD } else { OFF }], 128.0);
-            d.label(words, r[0] + half / 2.0, ty + 4.0, 13.0, half - 10.0, if on { INK } else { WHITE });
-            if !on {
-                d.hit(r, pointer::press(|p| p.page = true));
+        let gap = 12.0;
+        let pill = (w - gap - 8.0) / 4.0;
+        let pairs: [([&str; 2], bool, fn(&mut Press)); 2] = [(["Singles", "Doubles"], dl.duo, |p| p.page = true), (["Stock", "Modded"], dl.modded, |p| p.card = true)];
+        for (g, (words, second, press)) in pairs.into_iter().enumerate() {
+            let gx = x + g as f32 * (2.0 * pill + 4.0 + gap);
+            for (k, word) in words.iter().enumerate() {
+                let on = (k == 1) == second;
+                let r = [gx + (pill + 4.0) * k as f32, ty, pill, 22.0];
+                d.pill_at(r, [INK, if on { WHITE } else { [70.0; 3] }, if on { GOLD } else { OFF }], 128.0);
+                d.label(word, r[0] + pill / 2.0, ty + 4.0, 13.0, pill - 8.0, if on { INK } else { WHITE });
+                if !on {
+                    d.hit(r, pointer::press(press));
+                }
             }
         }
     }
@@ -185,7 +192,8 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
         None if kind == Kind::Team => "Play lines tier 1 up for the lobby's first two players.".into(),
         None if kind == Kind::Doubles && dl.mate_dev.is_some() => "Player 2 is your partner: you both pick on the roster.".into(),
         None if kind == Kind::Doubles => "Player 2: press OK on another controller to be the partner.".into(),
-        None => "Pick any player on the roster before each tier.".into(),
+        None if dl.modded => "Pick any player on the roster before each tier, mod characters too.".into(),
+        None => "Pick any stock player on the roster before each tier.".into(),
     };
     para(d, &status, x, py + 2.0 * 38.0 + 4.0, w, 12.0, 2, WHITE);
 }
@@ -269,7 +277,12 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
     let dl = &m.net.daily;
     let kind = dl.kind();
     let b = dl.board_of(kind).lock().unwrap();
-    let title = if kind == Kind::Doubles { "Doubles leaderboard" } else { "Singles leaderboard" };
+    let title = match (kind, dl.stock(kind)) {
+        (Kind::Doubles, true) => "Stock doubles leaderboard",
+        (Kind::Doubles, false) => "Modded doubles leaderboard",
+        (_, true) => "Stock singles leaderboard",
+        (_, false) => "Modded singles leaderboard",
+    };
     d.label("TODAY", x + w / 2.0, y, 11.0, w, MUTED);
     d.label(title, x + w / 2.0, y + 14.0, 18.0, w, INK);
     let pitch = 20.0;
