@@ -110,8 +110,8 @@ impl Menu {
             out.push(Sound(2));
         }
         if start {
-            // ponytail: std's per-call hasher keys as the dice (not the match's RNG, which this never touches)
-            self.roll = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8);
+            // the bug recording's dice (not the match's RNG, which this never touches)
+            self.roll = crate::bug_record::dice();
         }
         if start && self.online() {
             self.online_host(out);

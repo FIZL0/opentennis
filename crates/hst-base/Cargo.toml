@@ -10,7 +10,7 @@ hst-data = { path = "../hst-data" }
 hst-sim = { path = "../hst-sim" }
 # `debug`: type names, which hst-play's `mode.rs` tells its resources by; `bevy_debug_stepping`: its executor's skip list,
 # which `mode.rs` runs a mode's start a slice a frame with (P50)
-bevy = { workspace = true, features = ["debug", "bevy_debug_stepping"] }
+bevy = { workspace = true, features = ["debug", "bevy_debug_stepping", "serialize"] }
 gltf = { version = "1.4", default-features = false, features = ["extras", "names", "utils"] }
 serde_json = "1"
 # `SystemTime` that also works in the browser (std's panics on wasm32-unknown-unknown)

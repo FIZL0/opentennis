@@ -47,6 +47,8 @@ pub(super) enum Opt {
     VoiceLanguage,
     /// M165: ✕ picks a European or Japanese disc image and reads its voices in (`voices::add_disc`).
     AddVoices,
+    /// T35: ✕ writes a bug report (the last sessions' recordings, settings, mods, build) and shows where it went.
+    SaveBugReport,
     Downloads,
     /// B339: how many store downloads run at once.
     AtOnce,
@@ -129,13 +131,14 @@ const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads,
 /// pad's Vibration (B118, was the Mobile tab's), last since only a touch screen shows it (`gameplay`).
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
 /// M165: Add Disc (the AddVoices row) first, but in the browser (it can't keep another disc).
-const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, Vibration] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, Vibration] };
+/// T35: Save Bug Report before Vibration, but in the browser (it records nothing).
+const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, Vibration] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, SaveBugReport, Vibration] };
 /// M176: Gameplay's rows where 60 Hz is the only speed.
-const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, Vibration] } else { &[AddVoices, Rules, MatchRumble, Vibration] };
+const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, Vibration] } else { &[AddVoices, Rules, MatchRumble, SaveBugReport, Vibration] };
 /// M180: [`GAMEPLAY`] and [`GAMEPLAY_60`] with Base Disc first, where 2+ releases' discs are here (`disc::bases`:
 /// never in the browser).
-const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, Vibration];
-const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, Vibration];
+const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, SaveBugReport, Vibration];
+const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, SaveBugReport, Vibration];
 /// Gameplay's rows on this device: Base Disc only with another release's disc here (M180), Match Speed only with a
 /// choice to make, Vibration only on a touch screen.
 fn gameplay() -> &'static [Opt] {
@@ -194,6 +197,7 @@ fn label(o: Opt) -> &'static str {
         EmoteVoices => "Emote Voices",
         VoiceLanguage => "Voice Language",
         AddVoices => "Add Disc",
+        SaveBugReport => "Save Bug Report",
         Downloads => "Upscaled Downloads",
         AtOnce => "Downloads at Once",
         OnlineMods => "Online Mod Downloads",
@@ -254,6 +258,7 @@ fn about(o: Opt) -> &'static str {
         VoiceLanguage if cfg!(target_arch = "wasm32") => "The players', the umpire's and the crowd's voices in another release's language: the desktop and phone apps can take them from the European or Japanese disc.",
         VoiceLanguage => "The players', the umpire's and the crowd's voices in another release's language, heard at once. Gameplay → Add Disc brings the languages in. Only you hear it: the match plays exactly the same, online too.",
         AddVoices if cfg!(target_os = "ios") => "Copies another release's voices into the game, then they're on Voice Language. In the Files app, put the European (Everybody's Tennis: English, French, Italian, German, Spanish, Japanese) or Japanese (Minna no Tennis) disc image in Hot Shots Tennis → voices, then choose Add Voices here. It takes a few seconds; afterwards the image can go.",
+        SaveBugReport => "Saves one file to send in with a bug report: the last few sessions' button presses (the game records them as you play, nothing else), your settings, your mods and their versions, and the game's version. With it the bug can be played back exactly as it happened.",
         AddVoices => "Choose the European (Everybody's Tennis: English, French, Italian, German, Spanish, Japanese) or Japanese (Minna no Tennis) disc image: the game copies its voices (about 25 MB a language) and they're on Voice Language. It takes a few seconds; afterwards the image can go.",
         Downloads => "Download mods' upscaled textures from the mod store (most of a mod's size).",
         AtOnce => "How many mods the mod store downloads side by side (Download all, or several installs). Auto: 3 on a computer, 2 in a browser, 1 on a phone; a browser keeps each one in memory until it's saved, so it allows fewer.",
@@ -396,6 +401,51 @@ fn add_voices_note() -> Option<String> {
     }
 }
 
+/// T35: the last Save Bug Report's outcome: the file, or why there isn't one.
+static BUG_REPORT: std::sync::Mutex<Option<Result<std::path::PathBuf, String>>> = std::sync::Mutex::new(None);
+
+/// T35: writes the bug report; on a desktop its folder opens for the player to send the file (phones show the path).
+fn save_bug_report() {
+    let r = crate::bug_record::save_report(crate::handshake::build());
+    match &r {
+        Ok(p) => {
+            bevy::log::info!("bug report: {}", p.display());
+            #[cfg(not(any(test, target_os = "ios", target_os = "android")))]
+            if let Some(dir) = p.parent() {
+                crate::modstore::open(&dir.to_string_lossy());
+            }
+        }
+        Err(e) => bevy::log::warn!("bug report: {e}"),
+    }
+    *BUG_REPORT.lock().unwrap() = Some(r);
+}
+
+/// T35: the Save Bug Report row's value: what ✕ does, or how the last one went.
+fn bug_report_value() -> &'static str {
+    match &*BUG_REPORT.lock().unwrap() {
+        None => "Save",
+        Some(Ok(_)) => "Saved",
+        Some(Err(_)) => "Not saved",
+    }
+}
+
+/// T35: the side panel's line under Save Bug Report: where the file is, or why it isn't.
+fn bug_report_note() -> Option<String> {
+    let shown = if cfg!(any(target_os = "ios", target_os = "android")) { "" } else { " (its folder is open)" };
+    match &*BUG_REPORT.lock().unwrap() {
+        None => None,
+        Some(Ok(p)) => {
+            // the name and its folder apart (the side panel breaks lines between words), the home folder as ~
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            let home = std::env::var("HOME").ok().filter(|h| h.len() > 1 && dir.starts_with(h.as_str()));
+            let dir = home.map_or(dir.clone(), |h| format!("~{}", &dir[h.len()..]));
+            Some(format!("Saved as {name} in {dir}{shown}. Attach that file to your bug report."))
+        }
+        Some(Err(e)) => Some(format!("Couldn't save it: {e}")),
+    }
+}
+
 /// A Menu Size value's word (`MENU_SIZES`: 0 Auto, else tenths).
 fn menu_size_name(t: u8) -> String {
     if t == 0 { "Auto".into() } else { format!("{}%", t as u32 * 10) }
@@ -444,7 +494,7 @@ fn choices(o: Opt) -> Vec<String> {
         MatchSpeed => crate::match_speed::available().into_iter().map(|hz| crate::match_speed::name(hz).to_string()).collect(),
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
         Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
-        Advanced | AddVoices | Name => Vec::new(),
+        Advanced | AddVoices | SaveBugReport | Name => Vec::new(),
         _ => words(&["Off", "On"]),
     }
 }
@@ -455,7 +505,7 @@ const LIST: usize = 3;
 
 /// B498: whether `o` opens a dropdown (a slider or a way in never does).
 pub(super) fn listed(o: Opt) -> bool {
-    !locked(o) && !matches!(o, Volume(_) | Advanced | AddVoices) && choices(o).len() >= LIST
+    !locked(o) && !matches!(o, Volume(_) | Advanced | AddVoices | SaveBugReport) && choices(o).len() >= LIST
 }
 
 /// B498: a dropdown choice's short hint (the presets'), so Low and Phone tell apart without the side panel.
@@ -609,7 +659,7 @@ impl Settings {
             Mesh => g.mesh = cycle(&MESHES, g.mesh, d),
             // M180: changes only through its confirm popup (`Menu::switch_step`): the game restarts on the disc
             // F55: Name and Relay are `online.txt`'s (`Menu::online_row_step`)
-            Advanced | AddVoices | BaseDisc | Name | Relay => {}
+            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay => {}
         }
     }
 
@@ -693,6 +743,7 @@ impl Settings {
             // F55: `online.txt`'s, shown by `Menu::row_value`
             Name | Relay => String::new(),
             AddVoices => add_voices_value(),
+            SaveBugReport => bug_report_value().into(),
         }
     }
 }
@@ -706,7 +757,7 @@ impl Menu {
     pub(super) fn step_page(&mut self, k: Press, out: &mut Vec<Effect>) {
         let o = page(self.screen).get(self.sel).copied().filter(|&o| !locked(o));
         // B411: Advanced is never picked (it opens its page); M165: nor Add Voices (it opens the file picker)
-        if matches!(o, Some(Advanced | AddVoices | BaseDisc)) {
+        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc)) {
             self.editing = None;
         }
         // F55: Name and Relay are `online.txt`'s, not `Settings`' (`online::settings`)
@@ -764,6 +815,12 @@ impl Menu {
                 crate::voices::add_disc();
                 out.push(Effect::Sound(2));
             }
+            return;
+        }
+        // T35: Save Bug Report writes the report at once and shows where it went
+        if k.ok && o == Some(SaveBugReport) {
+            save_bug_report();
+            out.push(Effect::Sound(2));
             return;
         }
         // M180: Base Disc asks before it switches (the game restarts on the disc): with two releases ✕ asks for the
@@ -1308,7 +1365,7 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             value = format!("{value} ({running})");
         }
         let editing = on && m.editing.is_some() && !locked(o);
-        if matches!(o, Advanced | Rendering | AddVoices | Name) || o == BaseDisc && !listed(o) {
+        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name) || o == BaseDisc && !listed(o) {
             // (a way in, not a value: no arrows; B707: Rendering's ✕ asks, ◀ ▶ do nothing)
             look::steps(d, vb, false, &value, size, false, [false; 2]);
         } else if listed(o) {
@@ -1359,6 +1416,9 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         // M165: how adding a disc went, in full (the row has room for a word or two)
         let added = if o == AddVoices { add_voices_note() } else { None };
         let note = added.as_deref().unwrap_or(note);
+        // T35: where the bug report went, or why it didn't
+        let report = if o == SaveBugReport { bug_report_note() } else { None };
+        let note = report.as_deref().unwrap_or(note);
         // the other discs' languages, where they aren't all here yet (not the browser: it can't add one)
         let more = !cfg!(target_arch = "wasm32") && o == VoiceLanguage && crate::voices::available().len() < crate::voices::LANGS.len();
         let note = if more { "More languages: add the European or Japanese disc under Gameplay → Add Disc." } else { note };
@@ -2031,7 +2091,7 @@ mod tests {
             }
             // (B707: Rendering asks first: `rendering_asks_first`; M165: Add Voices opens the picker: `add_voices_row`;
             // F55: Name and Relay are online.txt's: `online::settings`' tests)
-            if matches!(o, Rendering | AddVoices | Name | Relay) {
+            if matches!(o, Rendering | AddVoices | SaveBugReport | Name | Relay) {
                 continue;
             }
             // (added3: Voice Language with only the disc's voices has nothing to change to: `voice_language_row`)
@@ -2342,7 +2402,7 @@ mod tests {
     #[test]
     fn choices_are_each_rows_own_values() {
         let all = [DISPLAY, &[Display, Renderer], GRAPHICS, ADVANCED, SOUND, MODS, GAMEPLAY].concat();
-        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | Name | Relay)) {
+        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | Name | Relay)) {
             let mut s = Settings::default();
             let want = choices(o);
             let seen: Vec<_> = (0..want.len()).map(|_| (s.value(o), s.step(o, 1)).0).collect();
@@ -2452,6 +2512,26 @@ mod tests {
         }
         assert_eq!(crate::voices::adding(), crate::voices::Adding::Idle, "nothing picked");
         assert_eq!(m.settings.value(AddVoices), "Choose disc");
+    }
+
+    /// T35: Gameplay's Save Bug Report row (not in the browser): a button, never picked or changed with ◀ ▶, before
+    /// Vibration; ✕ writes the report at once (none in tests: no data folder, so "Not saved" with the reason under it).
+    #[test]
+    fn save_bug_report_row() {
+        let rows = [GAMEPLAY, GAMEPLAY_60, GAMEPLAY_BASE, GAMEPLAY_60_BASE];
+        assert!(rows.iter().all(|r| r[r.len() - 2] == SaveBugReport && r[r.len() - 1] == Vibration));
+        assert!(choices(SaveBugReport).is_empty() && !listed(SaveBugReport) && !fixed(SaveBugReport));
+        let i = page(Screen::Gameplay).iter().position(|&o| o == SaveBugReport).unwrap();
+        let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
+        let was = m.settings;
+        assert_eq!(m.settings.value(SaveBugReport), "Save");
+        for k in [Press { right: true, ..default() }, Press { left: true, ..default() }] {
+            assert!(m.step(Dev::Keys, k).is_empty() && m.settings == was);
+        }
+        let fx = m.step(Dev::Keys, press(|k| &mut k.ok));
+        assert!(m.editing.is_none() && m.settings == was && fx.contains(&Effect::Sound(2)), "{fx:?}");
+        assert_eq!(m.settings.value(SaveBugReport), "Not saved");
+        assert!(bug_report_note().is_some_and(|n| n.contains("no data folder")));
     }
 
     /// added3: the Sound page's Voice Language row: the disc's voices (English) until another release's are added, so ◀ ▶

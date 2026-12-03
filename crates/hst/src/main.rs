@@ -364,6 +364,9 @@ fn main() {
     // B374: where the game's file is, before an update swaps it; a Windows update's leftover opentennis.exe.old goes
     update::cleanup();
     disc::resolve(&mut argv);
+    // T35: `HST_REPLAY`: a bug recording played again, in a scratch data folder with the recording's files
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    bug_record::replay_setup();
     // M143: settings, mods and the rest in the per-user folder, the ones beside the disc brought over once
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     store::init(&argv[0]);
@@ -403,6 +406,9 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
 
 /// The app for `argv` = disc, flags (see the module doc).
 fn start(argv: Vec<String>) {
+    // T35: the bug recording from launch (the session's seed and clock, the frames' keys and pads)
+    #[cfg(not(target_arch = "wasm32"))]
+    bug_record::begin(bug_record::Start { build: BUILD_ID, utc_offset: chrono::Local::now().offset().local_minus_utc(), args: &argv, data: store::dir(argv.first().map_or("", String::as_str)) });
     let start_flags = play::save_game::StartFlags(match_flags(&argv));
     let challenge = play::challenge_setup::Flags::from_args(&argv);
     let first_server = play::first_server::FirstServer::from_args(&argv);
@@ -525,7 +531,7 @@ fn start(argv: Vec<String>) {
     }
     // B788: the desktops' controllers through SDL; a `--shot`/`HST_MENU` run starts no pad input at all
     #[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-    if !quiet {
+    if !quiet && !bug_record::replaying() {
         app.add_plugins(hst_base::sdl_pad::plugin);
     }
     // B787: the window moved to X11 for Steam, in the log
@@ -601,8 +607,9 @@ fn start(argv: Vec<String>) {
         app.add_systems(Last, web::heap_growth);
     }
     if std::env::var_os("HST_KEYS").is_some() {
-        app.add_systems(PreUpdate, scripted_keys.after(bevy::input::InputSystems));
+        app.add_systems(PreUpdate, scripted_keys.after(bevy::input::InputSystems).before(bug_record::Keys));
     }
+    bug_record_systems(&mut app);
     if menu {
         // `hst net … --play`: this machine's players on the keyboard, then pads 0, 1
         let first = match play::netplay::PENDING.lock().unwrap().take() {
@@ -1228,7 +1235,7 @@ fn match_weather(commands: &mut Commands, iso: &mut Iso, args: &Args, exe: &hst_
         std::env::var("HST_WEATHER_SEED").ok().and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok()).or_else(play::netplay::seed).map_or_else(
             || {
                 play::main_menu::flame::rand().map_or_else(
-                    || hst_sim::rng::Seed::after(web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.subsec_micros() % 65536)),
+                    || hst_sim::rng::Seed::after((bug_record::dice() % 65536) as u32),
                     |mut rand| hst_sim::rng::Seed { shared: rand.next(), rand },
                 )
             },
@@ -1965,6 +1972,23 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
     keys.press(key);
     *pressed_at = time.elapsed_secs();
     *hold = secs;
+}
+
+/// T35: the bug recording's part of the app: its keys taken before the loading screen's hush drops a frame's presses, the
+/// loading screen's state at each frame's end, and a replay's end quits.
+fn bug_record_systems(app: &mut App) {
+    app.add_plugins(bug_record::plugin);
+    app.configure_sets(PreUpdate, bug_record::Keys.before(mode::hush));
+    app.add_systems(Last, (|w: &mut World| bug_record::set_covered(mode::covered(w))).in_set(bug_record::Covered));
+    if bug_record::replaying() {
+        app.add_systems(Last, |mut commands: Commands, mut exit: MessageWriter<AppExit>, mut told: Local<bool>| {
+            if bug_record::replay_done() && !std::mem::replace(&mut *told, true) {
+                info!("HST_REPLAY: done");
+                commands.insert_resource(mode::Quit);
+                exit.write(AppExit::Success);
+            }
+        });
+    }
 }
 
 fn auto_shot(mut commands: Commands, args: Res<Args>, time: Res<Time>, mut taken: Local<bool>, mut clip: Local<usize>, mut exit: MessageWriter<AppExit>) {

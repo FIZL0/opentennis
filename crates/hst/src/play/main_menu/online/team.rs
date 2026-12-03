@@ -439,7 +439,7 @@ impl Menu {
     /// people on their lobby picks, the computer for a teammate who left; the run's computer players across the net)
     /// and the run's text, then Start once the lobby has them. Tried again each second while it waits.
     pub(in super::super) fn team_match(&mut self, out: &mut Vec<Effect>) {
-        let again = |m: &mut Self| m.net.team.start_at = Some(Instant::now() + std::time::Duration::from_secs(1));
+        let again = |m: &mut Self| m.net.team.start_at = Some(crate::bug_record::instant() + std::time::Duration::from_secs(1));
         if let Some(ver) = self.net.team.lined {
             let Some(r) = self.net.room.as_ref() else { return };
             if r.ver <= ver || !self.cup_waiting().is_empty() {
@@ -585,7 +585,7 @@ impl Menu {
                 self.net.team.wire = wire.clone();
                 out.push(Effect::Online(Fx::Net(Cmd::TeamRun(wire))));
             }
-            if self.net.team.start_at.is_some_and(|t| Instant::now() >= t) {
+            if self.net.team.start_at.is_some_and(|t| crate::bug_record::instant() >= t) {
                 self.net.team.start_at = None;
                 self.team_match(out);
             }

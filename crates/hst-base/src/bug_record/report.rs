@@ -1,0 +1,121 @@
+//! A bug report (Settings → Save Bug Report): one zip in the data folder's `bug-reports/` with `about.txt` (the build,
+//! the system, settings.txt and the mods with their versions as they are now) and the last few sessions' recordings
+//! (`recordings/*.hstrec`), for a player to send in. `HST_REPLAY=REPORT.zip#N` plays its N-th newest recording.
+
+use std::path::{Path, PathBuf};
+
+/// The folder in the data folder the reports go in.
+pub const DIR: &str = "bug-reports";
+
+/// Writes a report from data folder `data`'s recordings (this session's written out first). Returns its path.
+pub fn save(data: &Path, build: &str) -> Result<PathBuf, String> {
+    super::flush();
+    let secs = super::unix_micros() / 1_000_000;
+    let day = crate::net::daily::day_of(secs);
+    let t = secs.rem_euclid(86_400);
+    let stamp = format!("{day}-{:02}{:02}{:02}", t / 3600, t % 3600 / 60, t % 60);
+    let mut about = format!("Hot Shots Tennis bug report\nbuild: {build}\nsystem: {} {}\nmade: {stamp} UTC\nsession seed: {:016x}\n", std::env::consts::OS, std::env::consts::ARCH, super::seed());
+    about.push_str("\n[mods]\n");
+    for m in super::file::mods(&data.join("mods")) {
+        about.push_str(&format!("{} ({}) version {}\n", m.dir, m.kind, m.version));
+    }
+    about.push_str("\n[settings.txt]\n");
+    about.push_str(&std::fs::read_to_string(data.join("settings.txt")).unwrap_or_default());
+    let mut entries = vec![("about.txt".to_string(), about.into_bytes())];
+    for p in super::file::listed(&data.join(super::DIR)) {
+        if let Ok(b) = std::fs::read(&p) {
+            entries.push((format!("recordings/{}", p.file_name().unwrap_or_default().to_string_lossy()), b));
+        }
+    }
+    let dir = data.join(DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // (shown to the player and opened: a whole path)
+    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let path = dir.join(format!("bug-report-{stamp}.zip"));
+    std::fs::write(&path, zip(&entries)).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Whether `bytes` are a report (a zip).
+pub fn is_report(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
+}
+
+/// A report's recordings, oldest first: (name, bytes).
+pub fn recordings(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    Ok(unzip(bytes)?.into_iter().filter(|(n, _)| n.starts_with("recordings/")).collect())
+}
+
+fn crc32(b: &[u8]) -> u32 {
+    let mut c = !0u32;
+    for &x in b {
+        c ^= u32::from(x);
+        for _ in 0..8 {
+            c = if c & 1 != 0 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 };
+        }
+    }
+    !c
+}
+
+/// A zip of `entries`, stored (the recordings are deflated already).
+pub(super) fn zip(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    let u16le = |v: &mut Vec<u8>, x: u16| v.extend(x.to_le_bytes());
+    let u32le = |v: &mut Vec<u8>, x: u32| v.extend(x.to_le_bytes());
+    for (name, data) in entries {
+        let (crc, size, offset) = (crc32(data), data.len() as u32, out.len() as u32);
+        // local header: version 2.0, no flags, stored, 1980-01-01 00:00
+        u32le(&mut out, 0x0403_4b50);
+        for x in [20, 0, 0, 0, 0x21] {
+            u16le(&mut out, x);
+        }
+        for x in [crc, size, size] {
+            u32le(&mut out, x);
+        }
+        u16le(&mut out, name.len() as u16);
+        u16le(&mut out, 0);
+        out.extend(name.as_bytes());
+        out.extend(data);
+        u32le(&mut central, 0x0201_4b50);
+        for x in [20, 20, 0, 0, 0, 0x21] {
+            u16le(&mut central, x);
+        }
+        for x in [crc, size, size] {
+            u32le(&mut central, x);
+        }
+        for x in [name.len() as u16, 0, 0, 0, 0] {
+            u16le(&mut central, x);
+        }
+        u32le(&mut central, 0);
+        u32le(&mut central, offset);
+        central.extend(name.as_bytes());
+    }
+    let (at, len) = (out.len() as u32, central.len() as u32);
+    out.extend(central);
+    u32le(&mut out, 0x0605_4b50);
+    for x in [0, 0, entries.len() as u16, entries.len() as u16] {
+        u16le(&mut out, x);
+    }
+    u32le(&mut out, len);
+    u32le(&mut out, at);
+    u16le(&mut out, 0);
+    out
+}
+
+/// The stored entries of a zip [`zip`] wrote.
+pub(super) fn unzip(mut b: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let u16at = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]) as usize;
+    let u32at = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) as usize;
+    let mut out = Vec::new();
+    while b.len() >= 30 && b.starts_with(b"PK\x03\x04") {
+        if u16at(b, 8) != 0 {
+            return Err("a compressed zip entry (not a report this game wrote)".into());
+        }
+        let (size, n, extra) = (u32at(b, 18), u16at(b, 26), u16at(b, 28));
+        let start = 30 + n + extra;
+        let data = b.get(start..start + size).ok_or("zip cut short")?;
+        out.push((String::from_utf8_lossy(&b[30..30 + n]).into_owned(), data.to_vec()));
+        b = &b[start + size..];
+    }
+    Ok(out)
+}

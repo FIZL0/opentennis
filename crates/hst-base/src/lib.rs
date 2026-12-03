@@ -8,6 +8,7 @@ pub mod android_pad;
 pub mod sdl_pad;
 pub mod asset_use;
 pub mod audio;
+pub mod bug_record;
 pub mod character;
 pub mod court_anim;
 pub mod cpu_morph;

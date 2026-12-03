@@ -76,7 +76,7 @@ impl Menu {
 
     /// A fresh Random draw for the next match (the confirm screen shows it before Start).
     pub(super) fn throw_serve_dice(&mut self) {
-        self.serve_dice = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 1u8);
+        self.serve_dice = crate::bug_record::dice();
     }
 
     /// The strip's words for the server: "2P serves".
