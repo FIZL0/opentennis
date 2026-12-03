@@ -360,6 +360,10 @@ impl Menu {
             }
             return;
         }
+        // F67: a rule's open dropdown takes every press
+        if let Some(j) = self.listing {
+            return self.tour_list_step(j, k, out);
+        }
         // F64: wide, → from the people list to the panel and ← from Draw back, to the row nearest in height
         if (k.left || k.right) && !(k.up || k.down) && let Some(to) = super::tour_screen::across(self, k.right) {
             self.sel = to;
@@ -372,6 +376,12 @@ impl Menu {
         let d = k.right as i32 - k.left as i32;
         // B825: Who's playing? standing for an online lobby, and a guest's line on it
         let (lobby_page, guest_line) = (self.cup_page(), matches!(line, Line::Name(i) if self.cup_guest_person(i)));
+        // F67: ✕ on a rule opens its dropdown on the value it has (← → still step it unopened)
+        if k.ok && let Some((now, _)) = self.tour_rule_at(line) {
+            self.listing = Some(now);
+            out.push(Sound(2));
+            return;
+        }
         let e = &mut self.tour.entry;
         if k.name {
             return self.tour_draw(out);
@@ -442,6 +452,72 @@ impl Menu {
             }
             Line::Draw if k.ok => self.tour_draw(out),
             _ => {}
+        }
+    }
+
+    /// F67: rule line `l`'s choice now and how many it has, in its dropdown's order (`tour_screen::rule_choices`):
+    /// Courts and Final On Random then each court, Matches Singles then Doubles, Sets, Games, Computer Matches as
+    /// listed. `None` for a line that isn't a rule.
+    pub(super) fn tour_rule_at(&self, l: Line) -> Option<(usize, usize)> {
+        let r = &self.tour.entry.rules;
+        let court = |c: Option<usize>| (c.map_or(0, |c| c + 1), COURTS + 1);
+        Some(match l {
+            Line::Format => (r.doubles as usize, 2),
+            Line::Courts => court(r.court),
+            Line::Final => court(r.final_court),
+            Line::Sets => (SETS.iter().position(|&s| s == r.sets).unwrap_or(0), SETS.len()),
+            Line::Games => (GAMES.iter().position(|&g| g == r.games).unwrap_or(1), GAMES.len()),
+            Line::Cpu => (CpuMatches::ALL.iter().position(|&c| c == r.cpu).unwrap_or(0), CpuMatches::ALL.len()),
+            _ => return None,
+        })
+    }
+
+    /// F67: one press while the cursor's rule has its dropdown open on choice `j`: ↑ ↓ move (wrapping), ✕ picks it
+    /// (applied) and closes the list, ○ closes it unchanged; the cursor stays on the rule's row.
+    fn tour_list_step(&mut self, j: usize, k: Press, out: &mut Vec<Effect>) {
+        use Effect::Sound;
+        let line = self.tour_lines().get(self.sel).copied();
+        let Some((l, (_, n))) = line.and_then(|l| Some((l, self.tour_rule_at(l)?))) else {
+            self.listing = None;
+            return;
+        };
+        if k.up || k.down {
+            self.listing = Some((j + if k.down { 1 } else { n - 1 }) % n);
+            out.push(Sound(0));
+        } else if k.ok {
+            self.listing = None;
+            let j = j.min(n - 1);
+            let r = &mut self.tour.entry.rules;
+            let court = |j: usize| j.checked_sub(1);
+            let ok = match l {
+                // B859a: the people list stays; they're paired into teams at the draw (refused: Doubles won't fit)
+                Line::Format => r.doubles == (j == 1) || self.tour.entry.toggle_doubles(),
+                Line::Courts => {
+                    r.court = court(j);
+                    true
+                }
+                Line::Final => {
+                    r.final_court = court(j);
+                    true
+                }
+                Line::Sets => {
+                    r.sets = SETS[j];
+                    true
+                }
+                Line::Games => {
+                    r.games = GAMES[j];
+                    true
+                }
+                Line::Cpu => {
+                    r.cpu = CpuMatches::ALL[j];
+                    true
+                }
+                _ => true,
+            };
+            out.push(Sound(if ok { 2 } else { 3 }));
+        } else if k.back {
+            self.listing = None;
+            out.push(Sound(1));
         }
     }
 
@@ -1053,6 +1129,7 @@ impl Menu {
         match self.tour.page {
             Page::Setup if self.tour.typing.as_ref().is_some_and(|t| t.2) => osk::legend(self.sel, Some("Next name")),
             Page::Setup if self.tour.typing.is_some() => vec![(L::Type, "Type name"), (L::Ok, "Next name"), (L::Back, "Cancel")],
+            Page::Setup if self.listing.is_some() => vec![(L::UpDown, "Move"), (L::Ok, "Select"), (L::Back, "Close")],
             Page::Setup if self.tour.preview.is_some() => vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Name, "Re-draw"), (L::Back, "Change players")],
             Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Card, "Remove"), (L::Name, "Draw"), (L::Back, "Back")],
             Page::Standings if self.tour.skipping.is_some() => vec![(L::Page, "Standings"), (L::Back, "Quit")],
@@ -1244,6 +1321,11 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
             m.tour.typing = Some((NEW, "Mo".into(), keys));
         }
         "tour-setup" | "tour-empty" | "tour-six" => {}
+        // F67: Courts' dropdown open (`tour-doubles-list`)
+        "tour-list" => {
+            m.sel = m.tour_lines().iter().position(|l| *l == Line::Courts).unwrap_or(0);
+            m.listing = m.tour_rule_at(Line::Courts).map(|(now, _)| now);
+        }
         "tour-drawn" => {
             m.tour.preview = Some(Cup::draw(e, 7));
             m.sel = 0;

@@ -133,7 +133,7 @@ fn osk_title(m: &Menu) -> &'static str {
 fn value(m: &Menu, text: &Text, l: Line) -> String {
     let e = &m.tour.entry;
     let r = &e.rules;
-    let court = |c: Option<usize>, none: &str| c.map_or(none.to_string(), |c| m.court_short(text, c));
+    let court = |c: Option<usize>, none: &str| c.map_or(none.to_string(), |c| m.court_title(text, c));
     match l {
         Line::Courts => court(r.court, "Random each round"),
         Line::Final => court(r.final_court, "Random"),
@@ -142,6 +142,21 @@ fn value(m: &Menu, text: &Text, l: Line) -> String {
         Line::Cpu => r.cpu.word().to_string(),
         Line::Format => (if r.doubles { "Doubles" } else { "Singles" }).to_string(),
         _ => String::new(),
+    }
+}
+
+/// F67: rule `l`'s dropdown choices in words, in [`Menu::tour_rule_at`]'s order.
+fn rule_choices(m: &Menu, text: &Text, l: Line) -> Vec<String> {
+    use super::{COURTS, GAMES, SETS};
+    let courts = |none: &str| std::iter::once(none.to_string()).chain((0..COURTS).map(|c| m.court_title(text, c))).collect();
+    match l {
+        Line::Courts => courts("Random each round"),
+        Line::Final => courts("Random"),
+        Line::Sets => SETS.iter().map(|s| s.to_string()).collect(),
+        Line::Games => GAMES.iter().map(|g| g.to_string()).collect(),
+        Line::Cpu => CpuMatches::ALL.iter().map(|c| c.word().to_string()).collect(),
+        Line::Format => vec!["Singles".into(), "Doubles".into()],
+        _ => Vec::new(),
     }
 }
 
@@ -233,6 +248,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
             rects.push((i, [px, ry, pw, tall - 4.0]));
         }
     }
+    // F67: the rule whose dropdown is open, and its row
+    let mut open = None;
     for &(i, rect @ [rx, ry, rw, rh]) in &rects {
         let l = lines[i];
         let on = i == m.sel && typing.is_none_or(|t| !t.2) && !guest;
@@ -284,7 +301,11 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
                     Line::Format => "Matches",
                     _ => "Computer Matches",
                 };
-                options::stepper_row(d, rect, i, on, name, &value(m, text, l));
+                // F67: a Settings dropdown row: ✕ (or a tap) opens its list
+                let r = options::drop_row(d, rect, i, on, name, &value(m, text, l), on && m.listing.is_some());
+                if on && m.listing.is_some() {
+                    open = Some((l, r));
+                }
             }
         }
         if !rule(l) {
@@ -305,6 +326,12 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
         // B825: narrow, the lobby's line takes the count's place
         let foot = if m.tour.online { m.cup_page_line() } else { count_line(e) };
         d.outlined(|d| super::frame::dotted(d, &foot, lx, y + h - 18.0, 13.0, lw, WHITE, false));
+    }
+    // F67: the open dropdown over everything else on the page, within the page's area
+    if let (Some((l, r)), Some(j)) = (open, m.listing) {
+        let all = rule_choices(m, text, l);
+        let now: Vec<usize> = m.tour_rule_at(l).map(|(c, _)| c).into_iter().collect();
+        options::drop_box(d, &all, r, j, &now, [y, y + h], 250.0 * super::roster::PX, &[], |_| "");
     }
     if wide && guest {
         d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
