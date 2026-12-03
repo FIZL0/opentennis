@@ -208,11 +208,13 @@ fn lamps(mut commands: Commands, new: Query<Entity, (With<OwnShadow>, Without<La
 fn bodies(
     mut commands: Commands,
     g: Option<Res<Graphics>>,
+    ground: Option<Res<Ground>>,
     figures: Query<(Entity, &Lamp)>,
     children: Query<&Children>,
     meshes: Query<(Option<&RenderLayers>, Has<Body>, Has<NotShadowCaster>, Has<Lifted>), With<Mesh3d>>,
 ) {
-    let lift = own(g.as_deref());
+    // a court with no ground for the draws (no shade frame or sun) keeps the players in the sun's map
+    let lift = own(g.as_deref()) && ground.is_some();
     for (figure, lamp) in &figures {
         for e in std::iter::once(figure).chain(children.iter_descendants(figure)) {
             let Ok((layers, body, unlit, lifted)) = meshes.get(e) else { continue };
@@ -328,6 +330,7 @@ fn light_rotation(sun: &super::Sun) -> Option<Quat> {
 fn fit(
     g: Option<Res<Graphics>>,
     sun: Option<Res<super::Sun>>,
+    ground: Option<Res<Ground>>,
     figures: Query<(Entity, &Lamp, &crate::character::Rig, &InheritedVisibility)>,
     children: Query<&Children>,
     rigid: Query<(&GlobalTransform, &bevy::camera::primitives::Aabb, &InheritedVisibility), (With<Body>, Without<SkinnedMesh>, Without<Camera>)>,
@@ -336,7 +339,7 @@ fn fit(
     draws: Query<&MeshMaterial3d<PlayerShadowMaterial>>,
     mut materials: ResMut<Assets<PlayerShadowMaterial>>,
 ) {
-    let rot = sun.as_deref().and_then(light_rotation).filter(|_| own(g.as_deref()));
+    let rot = sun.as_deref().and_then(light_rotation).filter(|_| own(g.as_deref()) && ground.is_some());
     for (figure, lamp, rig, shown) in &figures {
         let Ok((mut cam, mut t, mut gt)) = cams.get_mut(lamp.cam) else { continue };
         let fitted = rot.filter(|_| shown.get()).and_then(|rot| {
