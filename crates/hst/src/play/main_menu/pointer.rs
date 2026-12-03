@@ -135,6 +135,12 @@ static AT: Mutex<Option<(Vec2, f32)>> = Mutex::new(None);
 
 /// Whether the mouse rests or the last tap landed on `rect` (placed as `Draw::q` places it with `anchor`).
 pub(super) fn over(rect: [f32; 4], anchor: Anchor) -> bool {
+    // T34: in unit tests the mouse is never over anything drawn. `AT` is one per process and the tests that drive
+    // `pointer` leave it wherever their mouse last went, while the other tests draw on their own threads at the same
+    // time: a list that holds still under a resting mouse (`home::scrolled`) scrolled or not by which ran first.
+    if cfg!(test) {
+        return false;
+    }
     let Some((p, aspect)) = *AT.lock().unwrap_or_else(|e| e.into_inner()) else { return false };
     hit_at(&[Hit { rect, anchor, act: Act::Wheel(false) }], p, aspect, widescreen::menu_scale(), 0.0).is_some()
 }
