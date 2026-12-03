@@ -658,6 +658,14 @@ pub(super) fn warm(
     commands.insert_resource(ConfettiLook { material, warm });
 }
 
+/// B864: nothing culled or hidden by the eye while the ceremony and the result page show (`crate::cull::Off`): the
+/// page's camera circles the winner and swept past background meshes that popped in and out. Held from the
+/// ceremony's first frame (after `begin`) while it is in the world: the page closes by ending the app, and should the
+/// ceremony ever go before that, the hold goes with it and in-match culling is as before.
+pub(super) fn uncull(mut commands: Commands, cer: Option<Res<Ceremony>>, mut held: Local<bool>) {
+    crate::cull::hold(&mut commands, cer.is_some(), &mut held);
+}
+
 /// [`warm`]'s one flake, in camera space behind the eye (the camera looks down −z): built, never seen.
 fn warm_mesh() -> Mesh {
     confetti_mesh(&[Flake { at: Vec3::new(0.0, 0.0, AHEAD), axis: Vec3::Y, spin: 0.0, phase: 0.0, rgba: [1.0; 4] }])

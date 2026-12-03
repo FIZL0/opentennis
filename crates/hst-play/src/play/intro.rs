@@ -152,13 +152,9 @@ pub(super) fn running(w: &World) -> bool {
 }
 
 /// B583: nothing culled or hidden by the eye while the flyover shows (`crate::cull::Off`); the match camera's hold
-/// and banner after it cull as the match does.
-fn uncull(mut commands: Commands, intro: Option<Res<Intro>>, off: Option<Res<crate::cull::Off>>) {
-    match (intro.is_some_and(|i| i.showing()), off.is_some()) {
-        (true, false) => commands.insert_resource(crate::cull::Off),
-        (false, true) => commands.remove_resource::<crate::cull::Off>(),
-        _ => {}
-    }
+/// and banner after it cull as the match does. B864: its own hold (the result page holds one too).
+fn uncull(mut commands: Commands, intro: Option<Res<Intro>>, mut held: Local<bool>) {
+    crate::cull::hold(&mut commands, intro.is_some_and(|i| i.showing()), &mut held);
 }
 
 /// The system bank for a match without the intro too (the framed hit's clank plays from it).

@@ -486,7 +486,8 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, ceremony::pose.after(crate::character::animate).after(crate::character::uv_offsets).before(crate::character::texture_faces))
         .add_systems(PostUpdate, ceremony::hide.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         // in Update after the match camera: written in PostUpdate the fov never reached the camera's clip matrix (B246)
-        .add_systems(Update, ceremony::show.after(crate::character::animate));
+        .add_systems(Update, ceremony::show.after(crate::character::animate))
+        .add_systems(Update, ceremony::uncull.after(ceremony::begin));
 }
 
 /// M14: the end screen's legend: ↑↓ choose a pill (B764: stacked as the pause menu's), OK from tick 120.
