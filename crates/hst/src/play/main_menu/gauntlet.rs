@@ -155,7 +155,7 @@ pub(super) struct Run {
     pub mate: Option<(Char, usize)>,
     #[serde(default)]
     pub mate_swap: bool,
-    /// F28: the run's rules (sets, handicaps, Offbeat Rules), set before it and kept for every rung.
+    /// F28: the run's rules (sets, Offbeat Rules), set before it and kept for every rung.
     /// F29: a run saved without them (or without Mod opponents) met mod characters: it reads them as on.
     #[serde(default = "RunRules::kept", skip_serializing_if = "RunRules::is_kept")]
     pub rules: RunRules,
@@ -398,11 +398,9 @@ pub(super) const FORMAT: &str = "Format";
 pub(super) enum SetupRow {
     Format,
     Start,
-    /// F28: the strip's cells (a local run's): Sets, Games, your side's and the computer side's handicaps, Offbeat Rules.
+    /// F28: the strip's cells (a local run's): Sets, Games, Offbeat Rules (B858: no handicaps, runs play without).
     Sets,
     Games,
-    YourHandicap,
-    ComHandicap,
     Rules,
     /// F29: the strip's Mod opponents cell (only with mod characters installed): mod characters on the ladder or not.
     Mods,
@@ -412,13 +410,12 @@ pub(super) enum SetupRow {
 impl SetupRow {
     /// F28: a cell of the Setup page's strip (a local run's Games is one; a team-up run's is a row).
     pub(super) fn in_strip(self) -> bool {
-        matches!(self, SetupRow::Sets | SetupRow::Games | SetupRow::YourHandicap | SetupRow::ComHandicap | SetupRow::Rules | SetupRow::Mods)
+        matches!(self, SetupRow::Sets | SetupRow::Games | SetupRow::Rules | SetupRow::Mods)
     }
 }
 
 /// F28: a local run's Setup strip: its cells, in order, with their captions.
-pub(super) const STRIP: [(SetupRow, &str); 5] =
-    [(SetupRow::Sets, "Sets"), (SetupRow::Games, "Games"), (SetupRow::YourHandicap, "Your handicap"), (SetupRow::ComHandicap, "COM handicap"), (SetupRow::Rules, "Offbeat Rules")];
+pub(super) const STRIP: [(SetupRow, &str); 3] = [(SetupRow::Sets, "Sets"), (SetupRow::Games, "Games"), (SetupRow::Rules, "Offbeat Rules")];
 
 /// A finished run, for the Run over page.
 #[derive(Clone, Debug, PartialEq)]
@@ -509,7 +506,7 @@ impl Menu {
     /// F37: the Setup page's rows in order (a team-up run's has no Format row: its lobby plays doubles).
     pub(super) fn gauntlet_setup_rows(&self) -> Vec<(SetupRow, &'static str)> {
         if !self.gauntlet.team {
-            // F28: Format, Start rank, the strip (Sets, Games, the handicaps, Offbeat Rules), Start
+            // F28: Format, Start rank, the strip (Sets, Games, Offbeat Rules), Start
             let head = [(SetupRow::Format, FORMAT), (SetupRow::Start, SETUP_ROWS[0])];
             return head.into_iter().chain(STRIP).chain(self.gauntlet_mods_cell()).chain([(SetupRow::Go, SETUP_ROWS[2])]).collect();
         }
@@ -628,6 +625,8 @@ mod tests_next;
 mod tests_play;
 #[cfg(test)]
 mod tests_rung_play;
+#[cfg(test)]
+mod tests_focus;
 
 pub(super) use draw::{layout, picture};
 pub(super) use run_rules::RunRules;
