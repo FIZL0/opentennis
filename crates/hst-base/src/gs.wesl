@@ -322,6 +322,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     rgb = floor(floor(rgb * 255.0 + 1e-4) * a8 / 128.0) / 255.0;
     }
     }
+    // B886: an unblended draw's alpha is its GS alpha (the texture's or the highlight's), not coverage; past the
+    // test it covers the texel, so the target gets 1 (the player shadow pictures read it, players.wesl)
+    @if(GS_OPAQUE)
+    let out_a = 1.0;
+    @else
+    let out_a = clamp(a, 0.0, 1.0);
     // the scene holds gamma-encoded values, as the GS's frame buffer (hud_gamma.rs)
-    return vec4(rgb, clamp(a, 0.0, 1.0));
+    return vec4(rgb, out_a);
 }
