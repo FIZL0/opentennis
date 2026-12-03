@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B855** Doubles cup: a team is the same two people for the whole cup (user 2026-12-02). B854 put each team's pair on one side of the select (1P+2P, 3P+4P). Now make the pairing stick: when a team first picks, remember which two players (pads) are that team, and from the next match on seat those same two together on that team's side without anyone re-joining or swapping. Remove or change the setup text in tour_screen.rs that says 'one person for both or one each' so it says a team is two people. Check: a test plays two rounds of a two-human-team doubles cup and asserts each team's two pads stay partners on its side in round 2. | files: crates/hst/src/play/tournament.rs, crates/hst/src/play/main_menu/tour.rs, crates/hst/src/play/main_menu/tour_screen.rs, crates/hst/src/play/main_menu/assign.rs, crates/hst/src/play/main_menu/roster/**, crates/hst/src/play/main_menu/tests/tour_setup.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
