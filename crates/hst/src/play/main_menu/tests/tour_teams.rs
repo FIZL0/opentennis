@@ -1,7 +1,9 @@
-//! B854: a doubles cup's select: the cards say 1P–4P, each team's name once over its pair (1P+2P the first side's
-//! team, 3P+4P the other's), and in the match 1P and 2P are partners on one side.
+//! B854: a doubles cup's select: each team's label once over its pair (1P+2P the first side's team, 3P+4P the
+//! other's), and in the match 1P and 2P are partners on one side. B856: a team is two named people: Who's playing?
+//! takes its names in pairs, each card has its own person's name, the cup's pages name a team "Ana & Bo".
+use super::super::tour::Line;
 use super::*;
-use crate::play::tournament::Side;
+use crate::play::tournament::{Cup, Side};
 
 /// The sample cup's next match (two teams of people) on its select.
 fn select() -> Menu {
@@ -11,22 +13,22 @@ fn select() -> Menu {
     m
 }
 
-/// The cards carry no team name (their header says 1P–4P); the two names are the match's sides', first side first,
-/// and the cards sit lower to make room for them over the pairs.
+/// The two labels are the match's sides' team numbers, first side first; each card has its own person's name (1P and
+/// 3P a team's first, 2P and 4P its second); the cards sit lower to make room for the labels over the pairs.
 #[test]
 fn team_names_over_their_pairs() {
     let m = select();
     let c = m.tour.cup.as_ref().unwrap();
     let at = m.tour.pick.unwrap();
     let side = |s: usize| match c.side(at.0, at.1, s) {
-        Side::In(e) => c.name(e),
+        Side::In(e) => e,
         _ => unreachable!(),
     };
-    assert_eq!(m.tour_team_names(), Some([side(0), side(1)]));
+    assert_eq!(m.tour_team_names(), Some([c.team(side(0)), c.team(side(1))]));
     for p in 0..4 {
-        assert_eq!(m.tour_card_name(p), Some(None), "seat {p}: no name on the card");
-        let name = m.player_name(p);
-        assert!(name.as_deref() != Some(side(0).as_str()) && name.as_deref() != Some(side(1).as_str()), "seat {p}: {name:?}");
+        let ent = &c.entry.entrants[side(p / 2)];
+        let person = if p % 2 == 0 { &ent.name } else { &ent.mate };
+        assert_eq!(m.player_name(p).as_deref(), Some(person.as_str()), "seat {p}: its own person's name");
     }
     let mut single = m.clone();
     single.doubles = false;
@@ -57,9 +59,87 @@ fn first_pair_partners_in_the_match() {
     let match_chars: Vec<usize> = flag("--chars").split(',').map(|s| s.parse().unwrap()).collect();
     assert_eq!(match_chars, [chars[0], chars[2], chars[1], chars[3]], "1P and 2P are match players 1 and 3, one side");
     assert_eq!(flag("--pads"), "k,0,1,2", "each seat's controller in its own slot");
-    let [n0, n1] = m.tour.cup.as_ref().map(|c| c.sides(m.tour.playing.unwrap().0, m.tour.playing.unwrap().1)).map(|s| s.map(|x| match x {
-        Side::In(e) => m.tour.cup.as_ref().unwrap().name(e),
-        _ => String::new(),
-    })).unwrap();
-    assert_eq!(flag("--names"), format!("{n0},{n1},{n0},{n1}"), "each team's name over both its people");
+    let c = m.tour.cup.as_ref().unwrap();
+    let at = m.tour.playing.unwrap();
+    let [Side::In(x), Side::In(y)] = c.sides(at.0, at.1) else { panic!("two teams") };
+    let (x, y) = (&c.entry.entrants[x], &c.entry.entrants[y]);
+    assert_eq!(flag("--names"), format!("{},{},{},{}", x.name, y.name, x.mate, y.mate), "each person's name on their own character");
+}
+
+/// B856: Who's playing? in a doubles cup takes four names in pairs (Enter on a team's first name goes on to its
+/// second); the cup names the teams "Ana & Bo" and "Cy & Di"; their match's select has "Team 1" and "Team 2" over the
+/// pairs and each person's name on their card; the match gets all four names, each on its person's character.
+#[test]
+fn four_names_make_two_teams() {
+    let mut m = Menu::default();
+    m.tour_open(&mut vec![]);
+    let line = |m: &Menu, l: Line| m.tour_lines().iter().position(|x| *x == l).unwrap();
+    m.sel = line(&m, Line::Format);
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    assert!(m.tour.entry.rules.doubles);
+    m.sel = line(&m, Line::Add);
+    m.step(Dev::Keys, pointer::OK);
+    for name in ["Ana", "Bo", "Cy", "Di"] {
+        m.tour.typing.as_mut().expect("the next name typing").1 = name.into();
+        m.step(Dev::Keys, pointer::OK);
+    }
+    m.step(Dev::Keys, press(|p| &mut p.back));
+    assert!(m.tour.typing.is_none());
+    let e = &m.tour.entry;
+    assert_eq!(e.people(), 2, "four names, two teams");
+    assert_eq!([&e.entrants[0].name, &e.entrants[0].mate, &e.entrants[1].name, &e.entrants[1].mate], ["Ana", "Bo", "Cy", "Di"]);
+    assert!(!m.tour_saved().iter().any(|n| n == "Bo" || n == "Di"), "a second person isn't offered again");
+    // draw (size 4), then the draw where the two teams meet first
+    m.sel = line(&m, Line::Size);
+    m.step(Dev::Keys, press(|p| &mut p.left));
+    m.step(Dev::Keys, press(|p| &mut p.name));
+    let c = m.tour.cup.clone().expect("drawn");
+    let names: Vec<String> = (0..4).map(|e| c.name(e)).collect();
+    assert_eq!(names, ["Ana & Bo", "Cy & Di", "Computer Team 1", "Computer Team 2"], "the draw, Standings and bracket names");
+    let c = (0..200).map(|seed| Cup::draw(c.entry.clone(), seed)).find(|c| c.next().is_some_and(|(r, i)| matches!(c.sides(r, i), [Side::In(0), Side::In(1)] | [Side::In(1), Side::In(0)]))).expect("a draw where they meet");
+    let at = c.next().unwrap();
+    let first = match c.side(at.0, at.1, 0) {
+        Side::In(e) => e,
+        _ => unreachable!(),
+    };
+    (m.tour.cup, m.tour.revealed) = (Some(c), None);
+    m.step(Dev::Keys, pointer::OK);
+    assert_eq!((m.screen, m.doubles, m.tour.pick), (Screen::Chars, true, Some(at)));
+    let (mut labels, mut people) = (["Team 1", "Team 2"].map(String::from), ["Ana", "Bo", "Cy", "Di"]);
+    if first == 1 {
+        labels.reverse();
+        people = ["Cy", "Di", "Ana", "Bo"];
+    }
+    assert_eq!(m.tour_team_names(), Some(labels), "each team's label over its pair");
+    for (p, person) in people.into_iter().enumerate() {
+        assert_eq!(m.player_name(p).as_deref(), Some(person), "card {p}");
+    }
+    // four people seated, all picked, Start: the match's names in match order (a side's first players, then partners)
+    let pads = [1, 2, 3].map(|k| Entity::from_raw_u32(k).unwrap());
+    m.seats = [Some(Dev::Keys), Some(Dev::Pad(pads[0])), Some(Dev::Pad(pads[1])), Some(Dev::Pad(pads[2]))];
+    m.bots = [false; 4];
+    for p in 0..4 {
+        m.players[p] = Player { cursor: 1 + p, costume: 0, ready: true, ..Player::default() };
+    }
+    m.step(Dev::Keys, press(|p| &mut p.down));
+    m.sel = 0;
+    let out = m.step(Dev::Keys, pointer::OK);
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    let a = m.tour_flags(m.args(&pads));
+    let names = &a[a.iter().position(|x| x == "--names").unwrap() + 1];
+    assert_eq!(*names, [people[0], people[2], people[1], people[3]].join(","));
+}
+
+/// B856: a cup saved with one name per team still loads: the name is the team's first person's, the second blank.
+#[test]
+fn a_one_name_team_save_loads() {
+    let mut e = crate::play::tournament::Entry::default();
+    e.add("Smiths");
+    e.rules.doubles = true;
+    e.entrants[0].mate = "Bo".into();
+    let mut v: serde_json::Value = serde_json::from_str(&Cup::draw(e, 3).to_text()).unwrap();
+    assert_eq!(v["entry"]["entrants"][0]["mate"], "Bo");
+    v["entry"]["entrants"][0].as_object_mut().unwrap().remove("mate");
+    let c = Cup::from_text(&v.to_string()).expect("an older save");
+    assert_eq!((c.entry.entrants[0].name.as_str(), c.entry.entrants[0].mate.as_str(), c.name(0)), ("Smiths", "", "Smiths".to_string()));
 }

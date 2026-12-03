@@ -112,12 +112,15 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     assert_eq!((m.screen, m.doubles, m.tour.pick), (Screen::Chars, true, Some(at)));
     let (sl, sp, jl, jp) = (2 * smiths, 2 * smiths + 1, 2 * (1 - smiths), 2 * (1 - smiths) + 1);
     assert_eq!((m.seats[sl], m.seats[sp], m.seats[jl], m.seats[jp]), (Some(Dev::Open), None, Some(Dev::Open), None));
-    // B854: the cards say 1P–4P, each team's name over its pair
-    let mut teams = ["Smiths".to_string(), "Joneses".to_string()];
+    // B854: each team's label over its pair; B856: each first seat's card has its person's name (the second people
+    // were never named: blank)
+    let mut teams = ["Team 1".to_string(), "Team 2".to_string()];
     if smiths == 1 {
         teams.reverse();
     }
-    assert_eq!((m.player_name(sl), m.player_name(jl), m.tour_team_names()), (None, None, Some(teams)));
+    let named = |m: &Menu, p: usize| m.player_name(p);
+    assert_eq!((named(&m, sl), named(&m, jl), named(&m, sp), named(&m, jp)), (Some("Smiths".into()), Some("Joneses".into()), None, None));
+    assert_eq!(m.tour_team_names(), Some(teams));
     let pad = |k: u32| Dev::Pad(Entity::from_raw_u32(k).unwrap());
     // the Smiths' person, then the Joneses' two (the second onto their partner seat)
     for d in [pad(1), pad(2), pad(3)] {
@@ -168,9 +171,9 @@ fn a_doubles_cup_from_setup_to_its_first_match() {
     assert_eq!(flag("--chars").split(',').count(), 4);
     let mut names = vec![String::new(); 4];
     for (p, &mp) in [0, 2, 1, 3].iter().enumerate() {
-        names[mp] = if p == sp { String::new() } else if p / 2 == smiths { "Smiths".into() } else { "Joneses".into() };
+        names[mp] = if p == sl { "Smiths".into() } else if p == jl { "Joneses".into() } else { String::new() };
     }
-    assert_eq!(flag("--names"), names.join(","), "the team's name over each person, not the Smiths' computer partner");
+    assert_eq!(flag("--names"), names.join(","), "each seat's own person's name; the unnamed second people blank");
     // the cup keeps both of each team's characters, and reads back as doubles
     let c = m.tour.cup.as_ref().unwrap();
     assert_eq!(c.faces(0), [picks[sl], picks[sp]]);
