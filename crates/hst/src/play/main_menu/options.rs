@@ -773,8 +773,8 @@ impl Menu {
     /// An options page (B326, as the confirm screen's Sets and Games): ✕ on a row picks it, ◀ ▶ then change it (applied
     /// and saved at once), ✕ keeps it, ○ puts back what it was; ◀ ▶ on a row not picked do nothing; L1 / R1 and ○ as
     /// [`Self::step_tabs`].
-    /// B498: a row with many choices ([`listed`]) opens a dropdown on ✕ instead ([`Self::step_list`]), and its ◀ ▶
-    /// change it at once, unopened.
+    /// B498: a row with many choices ([`listed`]) opens a dropdown on ✕ instead ([`Self::step_list`]); B877: its ◀ ▶
+    /// do nothing.
     pub(super) fn step_page(&mut self, k: Press, out: &mut Vec<Effect>) {
         let o = page(self.screen).get(self.sel).copied().filter(|&o| !locked(o));
         // B411: Advanced is never picked (it opens its page); M165: nor Add Voices (it opens the file picker)
@@ -863,13 +863,8 @@ impl Menu {
                 out.push(Effect::Sound(2));
                 return;
             }
-            // (the Renderer changes only through its list and the popup: the page reloads)
-            if (k.left || k.right) && o != Renderer {
-                let now = self.settings;
-                self.settings.step(o, if k.left { -1 } else { 1 });
-                if self.settings != now {
-                    out.extend([Effect::Sound(0), Effect::SaveSettings]);
-                }
+            // B877: a dropdown changes only through its list, never ◀ ▶ (user 2026-12-03)
+            if k.left || k.right {
                 return;
             }
         }
@@ -2167,15 +2162,13 @@ mod tests {
         }
     }
 
-    /// B498: [`each_row`]'s checks of a dropdown row `o` (row `m.sel`): ◀ ▶ change it unopened and save (◀ undoing
-    /// ▶); ✕ opens its list on the current choice, ↑ ↓ move it (wrapping) and change nothing, L1 / R1 and ◀ ▶ do
+    /// B498: [`each_row`]'s checks of a dropdown row `o` (row `m.sel`): ◀ ▶ do nothing unopened (B877); ✕ opens its list on the current choice, ↑ ↓ move it (wrapping) and change nothing, L1 / R1 and ◀ ▶ do
     /// nothing, ○ closes it unchanged; ✕ on a choice sets it and saves; every choice is reachable this way.
     fn list_row(m: &mut Menu, o: Opt) {
         let (was, at) = (m.settings, (m.screen, m.sel));
-        let fx = m.step(Dev::Keys, press(|k| &mut k.right));
-        assert!(fx.contains(&Effect::SaveSettings) && m.settings != was && m.editing.is_none(), "{o:?}");
-        m.step(Dev::Keys, press(|k| &mut k.left));
-        assert_eq!(m.settings, was, "{o:?}");
+        for k in [press(|k| &mut k.right), press(|k| &mut k.left)] {
+            assert!(m.step(Dev::Keys, k).is_empty() && m.settings == was && m.editing.is_none(), "{o:?}");
+        }
         let all = choices(o);
         let cur = all.iter().position(|c| *c == m.settings.value(o)).unwrap();
         m.step(Dev::Keys, press(|k| &mut k.ok));
