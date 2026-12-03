@@ -47,7 +47,7 @@ impl Menu {
     fn daily_seat(&mut self, p: usize, pick: Option<(Who, usize)>) {
         let pick = pick.filter(|&(w, _)| match w {
             Who::Disc(ch) => ch < CHARS,
-            Who::Mod(i) => i < self.own_mods() && self.mods[i].costume_of.is_none(),
+            Who::Mod(i) => i < self.own_mods() && !self.daily_barred(Some(w)),
         });
         match pick {
             Some((w, costume)) => {
@@ -60,9 +60,9 @@ impl Menu {
     }
 
     /// Whether roster tile `cell` is closed to your side: another machine's mod character, or a costume pack (it is
-    /// its disc character's costumes).
+    /// its disc character's costumes); F70: on the Stock daily any mod character.
     pub(in crate::play::main_menu) fn daily_barred(&self, cell: Option<Who>) -> bool {
-        matches!(cell, Some(Who::Mod(i)) if i >= self.own_mods() || self.mods[i].costume_of.is_some())
+        matches!(cell, Some(Who::Mod(i)) if !self.net.daily.modded || i >= self.own_mods() || self.mods[i].costume_of.is_some())
     }
 
     /// A press on the Doubles daily's roster that seats or unseats the second human in the partner's seat (true:
@@ -118,10 +118,14 @@ impl Menu {
 
     /// The picks on the roster's seats: the shown run started (its first tier) or carried on with them, the tier's
     /// match launched with them, each human clear of the computer players' looks and of each other's.
-    fn daily_launch(&mut self, out: &mut Vec<Effect>) {
+    pub(super) fn daily_launch(&mut self, out: &mut Vec<Effect>) {
         let Some(s) = self.daily_next_setup() else { return out.push(Effect::Sound(1)) };
         let human = if s.doubles { 2 } else { 1 };
         let picks: Vec<(Who, usize, bool)> = (0..human).map(|p| (self.who(p), self.players[p].costume, self.players[p].swap)).collect();
+        // F70: the Stock daily never starts on a mod character
+        if picks.iter().any(|&(w, ..)| self.daily_barred(Some(w))) {
+            return out.push(Effect::Sound(1));
+        }
         let chars: Vec<Option<Char>> = picks.iter().map(|&(w, ..)| self.gauntlet_char(w)).collect();
         let names: Vec<String> = picks.iter().map(|&(w, ..)| self.daily_char_name(w)).collect();
         let modded = picks.iter().any(|&(w, ..)| matches!(w, Who::Mod(_)));
@@ -197,8 +201,8 @@ impl Menu {
     /// The roster's top bar.
     pub(in crate::play::main_menu) fn daily_pick_title(&self) -> String {
         let t = self.net.daily.next_tier().map_or(TIERS, |t| t + 1);
-        let what = if self.net.daily.duo { "Doubles daily" } else { "Daily challenge" };
-        format!("{what} - tier {t} - pick your player")
+        let what = if self.net.daily.duo { "doubles daily" } else { "daily" };
+        format!("{} {what} - tier {t} - pick your player", self.daily_kind_name())
     }
 
     /// The conditions strip under the cards: the next tier's.

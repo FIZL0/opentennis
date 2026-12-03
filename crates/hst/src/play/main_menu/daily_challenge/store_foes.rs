@@ -154,9 +154,10 @@ pub struct Fetch {
 }
 
 impl Menu {
-    /// Whether the day's draw takes the store's characters: the Singles and Doubles daily's (a Team up run's: stock).
+    /// Whether the day's draw takes the store's characters: the Singles and Doubles daily's (a Team up run's: stock);
+    /// F70: the Modded daily's only.
     fn daily_store_kind(&self) -> bool {
-        self.net.daily.kind() != Kind::Team
+        !self.net.daily.stock(self.net.daily.kind())
     }
 
     /// The lineup the shown run plays: the day's (the stock draw until it's drawn, and on a Team up run's page).
@@ -241,7 +242,7 @@ impl Menu {
     /// draw), unless a run of the day has started on the one kept.
     fn daily_draw_lineup(&mut self) {
         let d = &self.net.daily;
-        let started = d.saved.run.is_some() || d.saved.doubles.is_some();
+        let started = d.modded_started();
         if d.saved.lineup.as_ref().is_some_and(|l| l.day == d.saved.day && (started || d.drawn)) {
             return;
         }
@@ -265,7 +266,7 @@ impl Menu {
         }
         // the store's listing still on its way: the tier waits for the day's draw rather than keep the stock one
         let d = &self.net.daily;
-        let started = d.saved.run.is_some() || d.saved.doubles.is_some();
+        let started = d.modded_started();
         let drawn = d.saved.lineup.as_ref().is_some_and(|l| l.day == d.saved.day && (started || d.drawn));
         if !drawn && super::super::mods_screen::store_reading(self) {
             return true;

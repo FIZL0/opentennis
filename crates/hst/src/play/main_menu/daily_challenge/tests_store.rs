@@ -88,6 +88,7 @@ fn daily_store_page_downloads_before_the_tier() {
     let mut m = Menu::default();
     let mut out = vec![];
     m.daily_open(&mut out);
+    m.net.daily.modded = true;
     let cat = fixed();
     let day = m.net.daily.saved.day.clone();
     let mut l = lineup(&day, &cat);
@@ -117,6 +118,7 @@ fn daily_store_download_then_roster() {
         let mut m = Menu::default();
         let mut out = vec![];
         m.daily_open(&mut out);
+        m.net.daily.modded = true;
         m.store_listed(vec![listed("char_00")]);
         let day = m.net.daily.saved.day.clone();
         let mut l = lineup(&day, &[]);
