@@ -41,6 +41,34 @@ fn added(mut world: bevy::ecs::world::DeferredWorld, ctx: bevy::ecs::lifecycle::
 #[derive(Resource)]
 pub struct Off;
 
+/// B864: how many holders (the intro's flyover, the result page) want [`Off`] now; it stays while any does.
+#[derive(Resource, Default)]
+struct Holders(u32);
+
+/// One holder's say on [`Off`]: `want` it or not, `held` remembering what this holder last said (its `Local`). A
+/// holder letting go doesn't drop it while another still holds it.
+pub fn hold(commands: &mut Commands, want: bool, held: &mut bool) {
+    if want == *held {
+        return;
+    }
+    *held = want;
+    commands.queue(move |w: &mut World| {
+        let mut h = w.get_resource_or_insert_with(Holders::default);
+        h.0 = if want { h.0 + 1 } else { h.0.saturating_sub(1) };
+        match (h.0 > 0, w.contains_resource::<Off>()) {
+            (true, false) => {
+                info!("culling held off");
+                w.insert_resource(Off);
+            }
+            (false, true) => {
+                info!("culling back as set");
+                w.remove_resource::<Off>();
+            }
+            _ => {}
+        }
+    });
+}
+
 /// B664: a rig whose meshes are never culled, whatever the setting (the players): every `Cullable` under it, the
 /// parts spawned with it and those added later (second GS draws, worn handicap pieces, the racket), is drawn wherever
 /// it is. A player's face is morphed; culled out of one shot (the close-up cuts of a celebration), its head layers
@@ -262,6 +290,26 @@ mod tests {
         app.world_mut().remove_resource::<Off>();
         app.update();
         assert!([before, during].iter().all(|&e| !app.world().entity(e).contains::<NoFrustumCulling>()));
+    }
+
+    /// B864: two holders of `Off` (the intro, the result page): it stays while either holds it, goes with the last.
+    #[test]
+    fn off_stays_while_anyone_holds_it() {
+        let mut app = App::new();
+        let (mut a, mut b) = (false, false);
+        let mut say = |app: &mut App, held: &mut bool, want: bool| {
+            let mut q = bevy::ecs::world::CommandQueue::default();
+            hold(&mut Commands::new(&mut q, app.world()), want, held);
+            q.apply(app.world_mut());
+            app.world().contains_resource::<Off>()
+        };
+        assert!(say(&mut app, &mut a, true));
+        assert!(say(&mut app, &mut a, true), "saying it again counts once");
+        assert!(say(&mut app, &mut b, true));
+        assert!(say(&mut app, &mut a, false), "b still holds it");
+        assert!(!say(&mut app, &mut b, false));
+        assert!(!say(&mut app, &mut a, false), "letting go twice doesn't go below none");
+        assert!(say(&mut app, &mut b, true));
     }
 
     /// B664: a `Never` rig's skinned parts, those spawned with it and one added later, are drawn unculled with the
