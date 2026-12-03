@@ -26,20 +26,24 @@ pub struct Entrant {
     /// F9: online, the machine (its lobby peer) a person plays on; empty: the host's (and every name offline).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub peer: String,
+    /// B856: in a doubles cup, the team's second person (`name` is the first's); empty: not named yet. A cup saved
+    /// with one name per team reads back with this blank.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mate: String,
 }
 
 impl Entrant {
     pub fn person(name: &str) -> Self {
-        Entrant { name: name.to_string(), peer: String::new() }
+        Entrant { name: name.to_string(), peer: String::new(), mate: String::new() }
     }
 
     pub fn computer() -> Self {
-        Entrant { name: String::new(), peer: String::new() }
+        Entrant { name: String::new(), peer: String::new(), mate: String::new() }
     }
 
     /// F9: a person in an online cup, who plays on machine `peer`.
     pub fn on(name: &str, peer: &str) -> Self {
-        Entrant { name: name.to_string(), peer: peer.to_string() }
+        Entrant { name: name.to_string(), peer: peer.to_string(), mate: String::new() }
     }
 
     pub fn human(&self) -> bool {
@@ -49,6 +53,17 @@ impl Entrant {
     /// The name shown: the person's, or Computer.
     pub fn shown(&self) -> &str {
         if self.human() { &self.name } else { "Computer" }
+    }
+
+    /// B856: a doubles team's two people as one line, "Ana & Bo" (the first alone while the second is unnamed).
+    pub fn pair(&self) -> String {
+        if self.mate.is_empty() { self.shown().to_string() } else { format!("{} & {}", self.shown(), self.mate) }
+    }
+
+    /// B856: a team's person `i` (0 the first, 1 the second), if named.
+    pub fn person_name(&self, i: usize) -> Option<&str> {
+        let n = if i == 0 { &self.name } else { &self.mate };
+        (self.human() && i < 2 && !n.is_empty()).then_some(n.as_str())
     }
 }
 
@@ -165,6 +180,16 @@ impl Entry {
             return false;
         }
         self.add_entrant(Entrant::person(name))
+    }
+
+    /// B856: a person into a doubles cup: the second of the first team still one short, else a new team (`add`).
+    /// Singles: `add`. `Some(team)`: where they went; `None`: the cup is full.
+    pub fn add_person(&mut self, name: &str) -> Option<usize> {
+        if self.rules.doubles && let Some(i) = self.entrants.iter().position(|e| e.human() && e.mate.is_empty()) {
+            self.entrants[i].mate = name.to_string();
+            return Some(i);
+        }
+        self.add(name).then(|| self.people() - 1)
     }
 
     /// F9: `add` for an entrant who may play on another machine.
@@ -458,12 +483,23 @@ impl Cup {
         let ents = &self.entry.entrants;
         let computer = if self.doubles() { "Computer Team" } else { "Computer" };
         if ents[e].human() {
-            return ents[e].shown().to_string();
+            // B856: a doubles team is its two people
+            return if self.doubles() { ents[e].pair() } else { ents[e].shown().to_string() };
         }
         if self.entry.computers() < 2 {
             return computer.to_string();
         }
         format!("{computer} {}", ents[..=e].iter().filter(|x| !x.human()).count())
+    }
+
+    /// B856: a doubles cup's team `e` by number: Team 1, Team 2, … for teams of people (in the order they were
+    /// named), a computer team's own name (Computer Team 2).
+    pub fn team(&self, e: usize) -> String {
+        let ents = &self.entry.entrants;
+        if !ents[e].human() {
+            return self.name(e);
+        }
+        format!("Team {}", ents[..=e].iter().filter(|x| x.human()).count())
     }
 
     /// F61: a doubles cup (every entrant a team of two).

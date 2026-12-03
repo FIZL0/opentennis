@@ -98,6 +98,9 @@ pub(super) struct Tour {
     pub lobby_page: bool,
     /// B855: a doubles cup's teams' people, seated together on their team's side from its second match on.
     pub pairs: super::roster::pairs::Pairs,
+    /// B856: the name being typed is its doubles team's second person's (`Some(true)`: a team just added, so the next
+    /// team's first name follows it).
+    pub mate: Option<bool>,
 }
 
 /// F60: the Quit the cup? pop-up's choices, as the in-match quit's: keep the cup for Continue, end it and delete its
@@ -253,13 +256,13 @@ impl Menu {
 
     /// The saved names (as on the player card and in Settings) not in the cup yet, listed ready to pick.
     pub(super) fn tour_saved(&self) -> Vec<String> {
-        self.names.unpicked(self.tour.entry.entrants.iter().map(|e| e.name.as_str()))
+        self.names.unpicked(self.tour.entry.entrants.iter().flat_map(|e| [e.name.as_str(), e.mate.as_str()]))
     }
 
     /// A saved name picked into the cup (onto the first Computer line), kept at the top of the saved names.
     fn tour_pick_saved(&mut self, j: usize, out: &mut Vec<Effect>) {
         let Some(name) = self.tour_saved().into_iter().nth(j) else { return };
-        if !self.tour.entry.add(&name) {
+        if self.tour.entry.add_person(&name).is_none() {
             out.push(Effect::Sound(3));
             return;
         }
@@ -447,6 +450,7 @@ impl Menu {
     fn tour_type(&mut self, dev: Dev, at: usize, text: String, out: &mut Vec<Effect>) {
         let keys = matches!(dev, Dev::Pad(_)) || super::touch_page();
         self.tour.typing = Some((at, text, keys));
+        self.tour.mate = None;
         if keys {
             self.tour.row_back = self.sel;
             self.sel = osk::START;
@@ -458,25 +462,63 @@ impl Menu {
     /// starts at once, on the same keys.
     pub(super) fn tour_commit(&mut self, next: bool, out: &mut Vec<Effect>) {
         let Some((at, text, keys)) = self.tour.typing.take() else { return };
+        let mate = self.tour.mate.take();
         if keys {
             self.sel = self.tour.row_back;
         }
         let name = clean(&text);
         let e = &mut self.tour.entry;
+        if let Some(added) = mate {
+            // B856: the team's second person (left blank: still unnamed)
+            if let Some(t) = e.entrants.get_mut(at).filter(|t| t.human()) {
+                t.mate = name.clone();
+            }
+            if name.is_empty() {
+                out.push(Effect::Sound(1));
+                return;
+            }
+            self.names.remember(&name);
+            out.push(Effect::Sound(0));
+            return self.tour_type_next(next && added, keys);
+        }
         if name.is_empty() {
             out.push(Effect::Sound(1));
             return;
         }
-        if at != NEW && e.entrants.get(at).is_some_and(Entrant::human) {
+        let team = if at != NEW && e.entrants.get(at).is_some_and(Entrant::human) {
             e.entrants[at].name = name.clone();
-        } else if !e.add(&name) {
+            at
+        } else if e.add(&name) {
+            e.people() - 1
+        } else {
             out.push(Effect::Sound(3));
             return;
-        }
+        };
         self.names.remember(&name);
         out.push(Effect::Sound(0));
+        if next && self.tour.entry.rules.doubles {
+            // B856: a team takes two names: its second person's next, on the same line
+            return self.tour_type_mate(team, at == NEW, keys);
+        }
+        self.tour_type_next(next && at == NEW, keys);
+    }
+
+    /// B856: the doubles team on line `team` gets its second person's name typed next (`added`: a team just added).
+    fn tour_type_mate(&mut self, team: usize, added: bool, keys: bool) {
+        let Some(i) = self.tour_lines().iter().position(|l| *l == Line::Name(team)) else { return };
+        if keys {
+            (self.tour.row_back, self.sel) = (i, osk::START);
+        } else {
+            self.sel = i;
+        }
+        self.tour.typing = Some((team, self.tour.entry.entrants[team].mate.clone(), keys));
+        self.tour.mate = Some(added);
+    }
+
+    /// After a name is kept: the next new one typed at once (`next`), else the cursor back on the page.
+    fn tour_type_next(&mut self, next: bool, keys: bool) {
         let lines = self.tour_lines();
-        if next && at == NEW && let Some(i) = lines.iter().position(|l| *l == Line::Add) {
+        if next && let Some(i) = lines.iter().position(|l| *l == Line::Add) {
             if keys {
                 (self.tour.row_back, self.sel) = (i, osk::START);
             } else {
@@ -735,22 +777,21 @@ impl Menu {
     }
 
     /// F10: entrant `e`'s name on seat `p`'s card while the cup's select is up (`None`: not a cup's pick; a computer
-    /// player's card gets none).
+    /// player's card gets none). B856: a doubles cup's card has its own person's name (1P and 3P a team's first, 2P
+    /// and 4P its second; the team's label is over the pair, `tour_team_names`).
     pub(super) fn tour_card_name(&self, p: usize) -> Option<Option<String>> {
         let at = self.tour.pick.filter(|_| !self.tour.online && matches!(self.screen, Screen::Chars | Screen::Confirm))?;
         let c = self.tour.cup.as_ref()?;
-        // B854: a doubles cup's cards say 1P–4P; each team's name is over its pair instead (`tour_team_names`)
-        if self.doubles {
-            return Some(None);
-        }
         let e = match c.side(at.0, at.1, self.tour_side(p).min(1)) {
             Side::In(e) if p < self.players() => e,
             _ => return Some(None),
         };
-        Some(c.entry.entrants[e].human().then(|| c.entry.entrants[e].name.clone()))
+        let person = if self.doubles { p % 2 } else { 0 };
+        Some(c.entry.entrants[e].person_name(person).map(str::to_string))
     }
 
-    /// B854: a doubles cup's select's two team names: the first side's (over 1P and 2P), then the other's (3P and 4P).
+    /// B854: a doubles cup's select's two team labels: the first side's (over 1P and 2P), then the other's (3P and 4P).
+    /// B856: a team of people's is its number (Team 1), its people's names being on their cards.
     pub(super) fn tour_team_names(&self) -> Option<[String; 2]> {
         // the select stays up under the match's zoom-out (`Playing`, the match chosen): the names stay with it
         let at = match self.screen {
@@ -761,7 +802,7 @@ impl Menu {
         let at = at.filter(|_| self.doubles && !self.tour.online)?;
         let c = self.tour.cup.as_ref()?;
         let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { return None };
-        Some([c.name(a), c.name(b)])
+        Some([c.team(a), c.team(b)])
     }
 
     /// F10: a press on the cup's select (`true`: taken). Its two seats only: any controller's ✕ takes a person's seat
@@ -936,11 +977,11 @@ impl Menu {
         }
         let name = |e: usize| if c.entry.entrants[e].human() { c.entry.entrants[e].name.clone() } else { String::new() };
         if self.doubles {
-            // F61: match order (a side's first players, then their partners); the team's name over its first player
-            // and over a partner a person plays
+            // F61: match order (a side's first players, then their partners). B856: each seat's own person's name (a
+            // computer team's, or a person not named yet, blank)
             let seat = |p: usize| {
                 let e = if p < 2 { x } else { y };
-                if p.is_multiple_of(2) || matches!(self.seats[p], Some(Dev::Keys | Dev::Pad(_))) { name(e) } else { String::new() }
+                c.entry.entrants[e].person_name(p % 2).unwrap_or_default().to_string()
             };
             a.extend(["--names".into(), [0, 2, 1, 3].map(seat).join(",")]);
         } else {
@@ -1149,6 +1190,12 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     e.rules.doubles = doubles;
     for n in ["Dad", "Sam", "Ana", "Grandpa", "Lee"] {
         e.add(n);
+    }
+    // B856: a doubles cup's teams are two people each
+    if doubles {
+        for (t, mate) in e.entrants.iter_mut().zip(["Mum", "Kim", "Bo", "Nana", "Max"]) {
+            t.mate = mate.into();
+        }
     }
     if screen == "tour-big" {
         for n in ["Kim", "Robin", "Jo", "Mo", "Alex", "Pat"] {

@@ -33,7 +33,28 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
         quit(d, q, hand_x);
     }
     if let Some((_, t, true)) = &m.tour.typing {
-        osk::draw(d, t, m.sel, hand_x, osk::Look { title: Some(if m.tour.entry.rules.doubles { "Team's name" } else { "Player's name" }), space: "Space", done: "Next name", full: t.chars().count() >= crate::play::tournament::NAME_MAX });
+        osk::draw(d, t, m.sel, hand_x, osk::Look { title: Some(osk_title(m)), space: "Space", done: "Next name", full: t.chars().count() >= crate::play::tournament::NAME_MAX });
+    }
+}
+
+/// B856: a doubles team's line while one of its names is typed: "Ana & Bo_" (the second person's) or "An_ & Bo".
+fn typed_line(m: &Menu, ent: &crate::play::tournament::Entrant, text: &str) -> String {
+    if !m.tour.entry.rules.doubles || !ent.human() {
+        return format!("{text}_");
+    }
+    match m.tour.mate {
+        Some(_) => format!("{} & {text}_", ent.name),
+        None if ent.mate.is_empty() => format!("{text}_"),
+        None => format!("{text}_ & {}", ent.mate),
+    }
+}
+
+/// The on-screen keys' title: whose name is typed (B856: a doubles team's first or second person).
+fn osk_title(m: &Menu) -> &'static str {
+    match (m.tour.entry.rules.doubles, m.tour.mate) {
+        (false, _) => "Player's name",
+        (true, None) => "Team: first player",
+        (true, Some(_)) => "Team: second player",
     }
 }
 
@@ -114,7 +135,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
                 d.box3(rect, 8.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(if on { ON } else { OFF })], 128.0);
                 d.text(&format!("{}", k + 1), lx + 10.0, ry + 5.0, 14.0, if on { INK } else { [100.0; 3] });
                 match editing {
-                    Some(t) => fit_text(d, &format!("{}_", t.1), lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
+                    Some(t) => fit_text(d, &typed_line(m, ent, &t.1), lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
+                    None if ent.human() && e.rules.doubles => fit_text(d, &ent.pair(), lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
                     None if ent.human() => fit_text(d, &ent.name, lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
                     None => fit_text(d, if e.rules.doubles { "Computer Team" } else { "Computer" }, lx + 40.0, ry + 5.0, 14.0, lw - 50.0, if on { MUTED } else { [90.0; 3] }),
                 }
@@ -122,7 +144,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
             Line::Add => {
                 let editing = typing.filter(|t| !t.2 && t.0 == super::tour::NEW && e.computers() == 0);
                 d.box3(rect, 8.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(if on { ON } else { [40.0, 40.0, 48.0] })], 110.0);
-                let s = editing.map_or("+ Add name".to_string(), |t| format!("{}_", t.1));
+                let add = if e.rules.doubles { "+ Add team" } else { "+ Add name" };
+                let s = editing.map_or(add.to_string(), |t| format!("{}_", t.1));
                 fit_text(d, &s, lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE });
             }
             Line::Saved(j) => {
@@ -187,7 +210,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
         d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
         d.text(&format!("{}-player cup", e.size), px + 16.0, y + 48.0, 24.0, INK);
         let words = if e.rules.doubles {
-            "Doubles: each name is a team of two people. They join for its first match, then sit together on its side for the whole cup, picking both characters before each match. The lines past the last name are computer teams."
+            "Doubles: each line is a team of two people, named in pairs. They join for its first match, then sit together on its side for the whole cup, picking both characters before each match. The lines past the last team are computer teams."
         } else {
             "Pick a saved name, or type a new one, Enter, then the next. The lines past the last name are computer players. Everyone gets a random character at the draw and keeps it for the cup; the matches then play one after another."
         };
