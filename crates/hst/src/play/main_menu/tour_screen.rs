@@ -254,7 +254,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
 fn drawn(d: &mut Draw, m: &Menu, c: &Cup, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let lx = x + 20.0;
     let lw = w - 40.0;
-    d.outlined(|d| d.label("The draw", x + w / 2.0, y, 22.0, w * 0.5, WHITE));
+    d.outlined(|d| d.text("The draw", lx, y, 24.0, WHITE));
+    d.outlined(|d| super::frame::dotted(d, &count_line(&c.entry), lx + d.width("The draw", 24.0) + 20.0, y + 8.0, 13.0, lw - 160.0, WHITE, false));
     let bh = 40.0;
     draw_bracket(d, m, c, [x, y + 32.0, w, h - 32.0 - bh - 22.0], None);
     // the buttons
