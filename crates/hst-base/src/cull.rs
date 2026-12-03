@@ -297,7 +297,7 @@ mod tests {
     fn off_stays_while_anyone_holds_it() {
         let mut app = App::new();
         let (mut a, mut b) = (false, false);
-        let mut say = |app: &mut App, held: &mut bool, want: bool| {
+        let say = |app: &mut App, held: &mut bool, want: bool| {
             let mut q = bevy::ecs::world::CommandQueue::default();
             hold(&mut Commands::new(&mut q, app.world()), want, held);
             q.apply(app.world_mut());
