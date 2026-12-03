@@ -43,3 +43,9 @@ The replay's scratch data folder linked `bug-reports/` from the real data folder
 
 - The user's recording does not replay to 2-0 for Jun, or to the fastest serve of 76 mph, even with these fixes. It was recorded before them, with about 1.2 s of intro under the cover, and the intro's phase at the first match tick cannot be recovered from the file. Proof waits on a fresh recording (B891).
 - The intro now starting when the loading screen drops is presentation only. The intro draws no sim RNG and its tick count is unchanged. It has not been checked against the original.
+
+## Review notes
+
+- First frame where the replay leaves the recording: recorded frame 5478, the user's ✕ under the match's loading screen. The recording dropped it; the replay applied it on its own first uncovered frame and skipped the intro. Every input after that landed on different match ticks.
+- The intro change (in play/intro.rs, outside the task's file list) affects live play too: the flyover no longer runs hidden under the loading screen. It takes no sim RNG and its tick count is unchanged.
+- The new test is the only one that sets the `LOADED` / covered globals, so it can't race with the other bug_record tests.
