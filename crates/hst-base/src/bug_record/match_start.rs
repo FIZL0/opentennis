@@ -212,7 +212,7 @@ fn standing_pads(frames: &[Frame]) -> Vec<PadEvent> {
         }
     }
     let held = |e: &PadEvent| matches!(e, PadEvent::B { v, .. } | PadEvent::A { v, .. } if *v != 0.0);
-    // (connected in the order they were: the replay makes its pads in that order, as the recording's ids count them)
+    // (by id, which counts them in the order they first connected: the replay makes its pads in that order)
     on.sort_by_key(|(p, _)| *p);
     let mut out: Vec<PadEvent> = on.iter().map(|(_, e)| e.clone()).collect();
     out.extend(state.into_iter().filter(|(p, e)| on.iter().any(|(q, _)| q == p) && held(e)).map(|(_, e)| e));

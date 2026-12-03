@@ -19,7 +19,8 @@ static MATCH_FLAGS: Mutex<Option<Vec<String>>> = Mutex::new(None);
 static MATCH_SEED: Mutex<Option<hst_sim::rng::Seed>> = Mutex::new(None);
 
 pub(super) fn match_seed() -> Option<hst_sim::rng::Seed> {
-    *MATCH_SEED.lock().unwrap()
+    // (once: the match the replay starts)
+    MATCH_SEED.lock().unwrap().take()
 }
 
 pub(super) fn take_match() -> Option<Vec<String>> {
@@ -74,8 +75,8 @@ pub(super) fn setup(_argv: &mut Vec<String>) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn setup(argv: &mut Vec<String>) -> bool {
-    let one_match = match_arg(argv);
     let Some(spec) = std::env::var("HST_REPLAY").ok().filter(|s| !s.is_empty()) else { return false };
+    let one_match = match_arg(argv);
     let (path, n) = split(&spec);
     let (header, mut frames) = match load(Path::new(path), n) {
         Ok(r) => r,
