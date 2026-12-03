@@ -37,24 +37,11 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     }
 }
 
-/// B856: a doubles team's line while one of its names is typed: "Ana & Bo_" (the second person's) or "An_ & Bo".
-fn typed_line(m: &Menu, ent: &crate::play::tournament::Entrant, text: &str) -> String {
-    if !m.tour.entry.rules.doubles || !ent.human() {
-        return format!("{text}_");
-    }
-    match m.tour.mate {
-        Some(_) => format!("{} & {text}_", ent.name),
-        None if ent.mate.is_empty() => format!("{text}_"),
-        None => format!("{text}_ & {}", ent.mate),
-    }
-}
-
-/// The on-screen keys' title: whose name is typed (B856: a doubles team's first or second person).
+/// The on-screen keys' title: whose name is typed.
 fn osk_title(m: &Menu) -> &'static str {
-    match (m.tour.entry.rules.doubles, m.tour.mate) {
-        (false, _) => "Player's name",
-        (true, None) => "Team: first player",
-        (true, Some(_)) => "Team: second player",
+    match m.tour.typing.as_ref() {
+        Some((at, _, _)) if *at != super::tour::NEW => "Rename player",
+        _ => "Add a player",
     }
 }
 
@@ -94,13 +81,47 @@ fn rule(l: Line) -> bool {
     !matches!(l, Line::Name(_) | Line::Add | Line::Saved(_) | Line::Draw)
 }
 
-/// Who's playing?: the names, one to a line (past them, up to the draw size, Computer), + Add name, the rules, Draw.
-fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f32) {
+/// A line of the people list: a person, a recent name or + Add name (B859a: the rules and Draw sit in the panel).
+fn people_line(l: Line) -> bool {
+    matches!(l, Line::Name(_) | Line::Add | Line::Saved(_))
+}
+
+/// B859a: the count, "6 players · 16-player cup · 10 computer" (doubles: "6 players · 3 teams · 8-team cup · 5
+/// computer teams"), with any byes.
+pub(super) fn count_line(e: &crate::play::tournament::Entry) -> String {
+    let n = e.people_names().len();
+    let s = |k: usize| if k == 1 { "" } else { "s" };
+    let mut v = vec![format!("{n} player{}", s(n))];
+    if e.rules.doubles {
+        v.push(format!("{} team{}", e.people(), s(e.people())));
+        v.push(format!("{}-team cup", e.size));
+        v.push(format!("{} computer team{}", e.computers(), s(e.computers())));
+    } else {
+        v.push(format!("{}-player cup", e.size));
+        v.push(format!("{} computer", e.computers()));
+    }
+    match e.byes() {
+        0 => {}
+        1 => v.push("1 bye".into()),
+        b => v.push(format!("{b} byes")),
+    }
+    v.join(" · ")
+}
+
+/// Who's playing? (B859a): the people list (one line per person, the recent names to pick, + Add name) on the left;
+/// on the right the count, Singles/Doubles, the cup size, the rules and Draw. Narrow, all one list. After Draw, the
+/// drawn cup ([`drawn`]).
+fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], hand_x: f32) {
+    if let Some(c) = m.tour.preview.as_ref() {
+        return drawn(d, m, c, area, hand_x);
+    }
     let e = &m.tour.entry;
     let lines = m.tour_lines();
     let wide = w >= 520.0;
-    let lw = if wide { (w * 0.56).min(360.0) } else { w.min(420.0) };
+    let lw = if wide { (w * 0.5).min(340.0) } else { w.min(420.0) };
     let lx = if wide { x + 40.0 } else { x + (w - lw) / 2.0 };
+    let (px, pw) = (lx + lw + 30.0, (x + w - lx - lw - 30.0).min(320.0));
+    let wide = wide && pw >= 200.0;
     d.outlined(|d| d.text("Who's playing?", lx, y, 24.0, WHITE));
     // B825: online, the lobby's code and how its relay goes, top right (over the panel when wide)
     let guest = m.tour.online && !m.net.hosting;
@@ -108,62 +129,89 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
     // scrolls: its cursor stays on the first line)
     let lines: Vec<Line> = if guest { [Line::Size, Line::Courts].into_iter().chain(lines).collect() } else { lines };
     if m.tour.online {
-        let right = if wide { lx + lw + 30.0 + (x + w - lx - lw - 30.0).min(300.0) } else { x + w };
+        let right = if wide { px + pw } else { x + w };
         super::online::corner(d, m, right, y - 2.0, 28.0, lx + d.width("Who's playing?", 24.0) + 16.0);
     }
-    // F61: a doubles cup's entrants are teams
-    let (who, cpu) = if e.rules.doubles { ("team", "computer team") } else { ("name", "computer player") };
-    let foot = format!("{} {who}{} · {} {cpu}{}{}", e.people(), if e.people() == 1 { "" } else { "s" }, e.computers(), if e.computers() == 1 { "" } else { "s" }, match e.byes() {
-        0 => String::new(),
-        1 => " · 1 bye".into(),
-        n => format!(" · {n} byes"),
-    });
-    let room = h - 34.0 - 22.0;
-    let hs: Vec<f32> = lines.iter().map(|l| if matches!(l, Line::Name(_) | Line::Add | Line::Saved(_)) { 28.0 } else if *l == Line::Draw { 44.0 } else { 32.0 }).collect();
-    let tops = home::scrolled(d, &hs, list_row(m), y + 34.0, room, lx + lw + 6.0);
-    let typing = m.tour.typing.as_ref();
+    let names = e.people_names();
     let saved = m.tour_saved();
-    for (i, (l, at)) in lines.iter().zip(&tops).enumerate() {
-        let Some(ry) = *at else { continue };
-        let on = i == m.sel && m.tour.typing.as_ref().is_none_or(|t| !t.2) && !guest;
-        let rh = hs[i] - 4.0;
-        let rect = [lx, ry, lw, rh];
-        match *l {
+    let typing = m.tour.typing.as_ref();
+    // the people list scrolls on the left; wide, the rest is the panel's (fixed rows)
+    let listed: Vec<usize> = (0..lines.len()).filter(|&i| !wide || people_line(lines[i]) || guest).collect();
+    let row_h = |l: Line| match l {
+        Line::Saved(0) => 46.0,
+        Line::Name(_) | Line::Add | Line::Saved(_) => 30.0,
+        Line::Draw => 44.0,
+        _ => 32.0,
+    };
+    let hs: Vec<f32> = listed.iter().map(|&i| row_h(lines[i])).collect();
+    let at_sel = listed.iter().position(|&i| i == list_row(m)).unwrap_or(0);
+    let room = h - 34.0 - if wide { 0.0 } else { 22.0 };
+    let tops = home::scrolled(d, &hs, at_sel, y + 34.0, room, lx + lw + 6.0);
+    let mut rects: Vec<(usize, [f32; 4])> = listed.iter().zip(&tops).filter_map(|(&i, t)| t.map(|ty| (i, [lx, ty, lw, row_h(lines[i]) - 4.0]))).collect();
+    if wide && !guest {
+        // the panel: the count over the rules and Draw, its rows shrunk to fit any height
+        let rows: Vec<usize> = (0..lines.len()).filter(|&i| !people_line(lines[i])).collect();
+        let top = y + 34.0;
+        d.box3([px, top, pw, 58.0], 12.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
+        // the players big, the rest of the count under them
+        let count = count_line(e);
+        let (head, rest) = count.split_once(" · ").unwrap_or((&count, ""));
+        d.text(head, px + 14.0, top + 6.0, 20.0, INK);
+        super::frame::dotted(d, rest, px + 14.0, top + 34.0, 13.0, pw - 28.0, MUTED, false);
+        let free = h - 34.0 - 66.0 - 48.0;
+        let rh = (free / (rows.len().max(2) - 1) as f32).clamp(22.0, 32.0);
+        let mut ry = top + 66.0;
+        for &i in &rows {
+            let tall = if lines[i] == Line::Draw { 44.0 } else { rh };
+            rects.push((i, [px, ry, pw, tall - 4.0]));
+            ry += tall;
+        }
+    }
+    for &(i, rect @ [rx, ry, rw, rh]) in &rects {
+        let l = lines[i];
+        let on = i == m.sel && typing.is_none_or(|t| !t.2) && !guest;
+        match l {
             Line::Name(k) => {
-                let ent = &e.entrants[k];
-                let editing = typing.filter(|t| !t.2 && (t.0 == k || t.0 == super::tour::NEW && !ent.human() && e.entrants.iter().position(|x| !x.human()) == Some(k)));
+                let editing = typing.filter(|t| !t.2 && t.0 == k);
                 d.box3(rect, 8.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(if on { ON } else { OFF })], 128.0);
-                d.text(&format!("{}", k + 1), lx + 10.0, ry + 5.0, 14.0, if on { INK } else { [100.0; 3] });
-                match editing {
-                    Some(t) => fit_text(d, &typed_line(m, ent, &t.1), lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
-                    None if ent.human() && e.rules.doubles => fit_text(d, &ent.pair(), lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
-                    None if ent.human() => fit_text(d, &ent.name, lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE }),
-                    None => fit_text(d, if e.rules.doubles { "Computer Team" } else { "Computer" }, lx + 40.0, ry + 5.0, 14.0, lw - 50.0, if on { MUTED } else { [90.0; 3] }),
+                d.text(&format!("{}", k + 1), rx + 10.0, ry + 6.0, 14.0, if on { INK } else { [100.0; 3] });
+                let s = editing.map_or_else(|| names.get(k).cloned().unwrap_or_default(), |t| format!("{}_", t.1));
+                fit_text(d, &s, rx + 40.0, ry + 5.0, 16.0, rw - 80.0, if on { INK } else { WHITE });
+                if !guest && !m.cup_guest_line(k) {
+                    // one tap takes the person off the list
+                    let xr = [rx + rw - 30.0, ry + 3.0, 24.0, rh - 6.0];
+                    d.label("x", xr[0] + 12.0, ry + 4.0, 16.0, 20.0, if on { INK } else { MUTED });
+                    d.hit(xr, pointer::Act::Row(i, super::Press { card: true, ..Default::default() }));
                 }
             }
             Line::Add => {
-                let editing = typing.filter(|t| !t.2 && t.0 == super::tour::NEW && e.computers() == 0);
+                let editing = typing.filter(|t| !t.2 && t.0 == super::tour::NEW);
                 d.box3(rect, 8.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(if on { ON } else { [40.0, 40.0, 48.0] })], 110.0);
-                let add = if e.rules.doubles { "+ Add team" } else { "+ Add name" };
-                let s = editing.map_or(add.to_string(), |t| format!("{}_", t.1));
-                fit_text(d, &s, lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE });
+                let s = editing.map_or("+ Add name".to_string(), |t| format!("{}_", t.1));
+                fit_text(d, &s, rx + 40.0, ry + 5.0, 16.0, rw - 50.0, if on { INK } else { WHITE });
             }
             Line::Saved(j) => {
-                // a saved name, ready to pick
+                // a recent name, ready to pick (the first under its heading)
+                let r = if j == 0 {
+                    d.outlined(|d| d.text("Recent names", rx + 4.0, ry, 13.0, WHITE));
+                    [rx, ry + 16.0, rw, rh - 16.0]
+                } else {
+                    rect
+                };
                 let name = saved.get(j).map_or("", String::as_str);
-                d.box3(rect, 8.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(if on { ON } else { [40.0, 40.0, 48.0] })], 110.0);
-                fit_text(d, &format!("+ {name}"), lx + 40.0, ry + 4.0, 16.0, lw - 50.0, if on { INK } else { WHITE });
+                d.box3(r, 8.0, [Some(INK), Some(if on { WHITE } else { [70.0; 3] }), Some(if on { ON } else { [40.0, 40.0, 48.0] })], 110.0);
+                fit_text(d, &format!("+ {name}"), rx + 40.0, r[1] + 5.0, 16.0, rw - 50.0, if on { INK } else { WHITE });
             }
             Line::Draw => {
                 let ready = e.ready();
                 d.pill_at(rect, [INK, if on { WHITE } else { [90.0; 3] }, if ready { if on { ON } else { [96.0, 80.0, 30.0] } } else { [50.0; 3] }], 128.0);
-                d.label("Draw  >", lx + lw / 2.0, ry + 8.0, 22.0, lw - 20.0, if on { INK } else { WHITE });
+                d.label("Draw  >", rx + rw / 2.0, ry + (rh - 22.0) / 2.0, 22.0, rw - 20.0, if on { INK } else { WHITE });
             }
             l @ (Line::Size | Line::Courts) if guest => shown_row(d, rect, if l == Line::Size { "Draw Size" } else { "Courts" }, &value(m, text, l)),
             l => {
                 // B801b: a Settings page's row: its label, the ‹ value › stepper (and its own pointer hits)
                 let name = match l {
-                    Line::Size => "Draw Size",
+                    Line::Size => "Cup Size",
                     Line::Courts => "Courts",
                     Line::Final => "Final On",
                     Line::Sets => "Sets",
@@ -174,47 +222,105 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], hand_x: f3
                 options::stepper_row(d, rect, i, on, name, &value(m, text, l));
             }
         }
-        if !rule(*l) {
+        if !rule(l) {
             d.hit(rect, pointer::Act::Row(i, pointer::OK));
         }
         if on {
-            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [lx - 60.0 + hand_x, ry + rh / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
+            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rx - 60.0 + hand_x, ry + rh / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
         }
     }
-    // B825: narrow, the lobby's line takes the foot's place
-    let foot = if m.tour.online && !wide { m.cup_page_line() } else { foot };
-    d.outlined(|d| fit_text(d, &foot, lx, y + h - 18.0, 13.0, lw, WHITE));
-    if wide && m.tour.online {
-        let px = lx + lw + 30.0;
-        let pw = (x + w - px).min(300.0);
-        if pw < 150.0 {
-            return;
-        }
+    if names.is_empty() && !m.tour.online {
+        // the empty list says what to do
+        let under = rects.iter().filter(|(i, _)| people_line(lines[*i])).map(|(_, r)| r[1] + r[3]).fold(y + 34.0, f32::max);
+        d.outlined(|d| {
+            para(d, "Add everyone who's playing, one name each. Draw pairs them into teams (doubles) and puts everyone in a random place in the cup.", lx, under + 10.0, lw, 13.0, 4, WHITE);
+        });
+    }
+    if !wide {
+        // B825: narrow, the lobby's line takes the count's place
+        let foot = if m.tour.online { m.cup_page_line() } else { count_line(e) };
+        d.outlined(|d| super::frame::dotted(d, &foot, lx, y + h - 18.0, 13.0, lw, WHITE, false));
+    }
+    if wide && guest {
         d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
         d.text(&format!("{}-player cup", e.size), px + 16.0, y + 48.0, 24.0, INK);
         para(d, &m.cup_page_line(), px + 16.0, y + 84.0, pw - 32.0, 13.0, 3, INK);
-        let words = if guest {
-            "This is the host's list and rules, as they set them. Each match, its players pick their characters on their own machines while the others watch."
-        } else {
-            "Each friend shows up under their lobby name. Type more names to play on this machine; the lines past the last name are computer players."
-        };
-        para(d, words, px + 16.0, y + 136.0, pw - 32.0, 13.0, 6, MUTED);
-        return;
+        para(d, "This is the host's list and rules, as they set them. Each match, its players pick their characters on their own machines while the others watch.", px + 16.0, y + 136.0, pw - 32.0, 13.0, 6, MUTED);
     }
-    if wide {
-        let px = lx + lw + 30.0;
-        let pw = (x + w - px).min(300.0);
-        if pw < 150.0 {
-            return;
+}
+
+/// B859a: the drawn cup before it starts: in doubles the teams the draw made, then the first round's matches (who
+/// plays whom), and Start / Re-draw / Change players.
+fn drawn(d: &mut Draw, m: &Menu, c: &Cup, [x, y, w, h]: [f32; 4], hand_x: f32) {
+    let lx = x + 20.0;
+    let lw = w - 40.0;
+    d.outlined(|d| d.text("The draw", lx, y, 24.0, WHITE));
+    d.outlined(|d| super::frame::dotted(d, &count_line(&c.entry), lx + d.width("The draw", 24.0) + 20.0, y + 8.0, 13.0, lw - 160.0, WHITE, false));
+    let bh = 40.0;
+    let body = [lx, y + 36.0, lw, h - 36.0 - bh - 12.0];
+    let teams: Vec<String> = if c.doubles() {
+        (0..c.entry.entrants.len())
+            .filter(|&e| c.entry.entrants[e].human())
+            .map(|e| {
+                let t = &c.entry.entrants[e];
+                if t.mate.is_empty() { format!("{}:  {} + a computer partner", c.team(e), t.name) } else { format!("{}:  {}", c.team(e), t.pair()) }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let side = |s: Option<usize>| s.map_or("Bye".to_string(), |e| c.name(e));
+    let matches: Vec<String> = c.lines.chunks(2).enumerate().map(|(i, p)| format!("{}.  {}  v  {}", i + 1, side(p[0]), side(p[1]))).collect();
+    // doubles: the teams on the left, the matches on the right (one over the other when narrow)
+    let (tb, mb) = if teams.is_empty() {
+        (None, body)
+    } else if lw >= 520.0 {
+        let tw = (lw * 0.4).min(300.0);
+        (Some([body[0], body[1], tw, body[3]]), [body[0] + tw + 20.0, body[1], lw - tw - 20.0, body[3]])
+    } else {
+        let th = (body[3] * 0.4).min(24.0 * teams.len() as f32 + 22.0);
+        (Some([body[0], body[1], lw, th]), [body[0], body[1] + th + 8.0, lw, body[3] - th - 8.0])
+    };
+    if let Some(r) = tb {
+        cards(d, r, "Teams", &teams);
+    }
+    cards(d, mb, "First round", &matches);
+    // the buttons
+    let n = super::Menu::PREVIEW.len() as f32;
+    let bw = ((lw - 20.0 * (n - 1.0)) / n).min(200.0);
+    let bx0 = lx + (lw - bw * n - 20.0 * (n - 1.0)) / 2.0;
+    let by = y + h - bh;
+    for (i, s) in super::Menu::PREVIEW.iter().enumerate() {
+        let on = m.sel == i;
+        let r = [bx0 + i as f32 * (bw + 20.0), by, bw, bh - 4.0];
+        let fill = if on { ON } else if i == 0 { [96.0, 80.0, 30.0] } else { OFF };
+        d.pill_at(r, [INK, if on { WHITE } else { [90.0; 3] }, fill], 128.0);
+        d.label(s, r[0] + bw / 2.0, by + 7.0, 20.0, bw - 16.0, if on { INK } else { WHITE });
+        d.hit(r, pointer::Act::Row(i, pointer::OK));
+        if on {
+            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [r[0] - 56.0 + hand_x, by + (bh - 4.0) / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
         }
-        d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
-        d.text(&format!("{}-player cup", e.size), px + 16.0, y + 48.0, 24.0, INK);
-        let words = if e.rules.doubles {
-            "Doubles: each line is a team of two people, named in pairs. They join for its first match, then sit together on its side for the whole cup, picking both characters before each match. The lines past the last team are computer teams."
-        } else {
-            "Pick a saved name, or type a new one, Enter, then the next. The lines past the last name are computer players. Everyone gets a random character at the draw and keeps it for the cup; the matches then play one after another."
-        };
-        para(d, words, px + 16.0, y + 84.0, pw - 32.0, 13.0, 9, MUTED);
+    }
+}
+
+/// B859a: a heading over a box of lines, in as many columns as they need to fit `r`'s height (each line clipped to its
+/// column).
+fn cards(d: &mut Draw, [x, y, w, h]: [f32; 4], title: &str, lines: &[String]) {
+    d.outlined(|d| d.text(title, x + 4.0, y, 15.0, WHITE));
+    let mut b = [x, y + 20.0, w, h - 20.0];
+    let row = 24.0f32;
+    let per = (((b[3] - 12.0) / row).floor() as usize).max(1);
+    let cols = lines.len().div_ceil(per).max(1);
+    let per = lines.len().div_ceil(cols).max(1);
+    let size = if per as f32 * row > b[3] - 12.0 { 12.0 } else { 15.0 };
+    let row = ((b[3] - 12.0) / per as f32).min(row);
+    // as tall as its lines need
+    b[3] = b[3].min(per as f32 * row + 14.0);
+    d.box3(b, 10.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
+    let cw = (b[2] - 16.0) / cols as f32;
+    for (k, s) in lines.iter().enumerate() {
+        let (c, r) = (k / per, k % per);
+        fit_text(d, s, b[0] + 10.0 + c as f32 * cw, b[1] + 8.0 + r as f32 * row, size, cw - 12.0, INK);
     }
 }
 

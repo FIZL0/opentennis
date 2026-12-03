@@ -230,6 +230,73 @@ impl Entry {
         true
     }
 
+    /// B859a: the people list: everyone named, one per person, in the order added (in doubles each team's first person,
+    /// then its second).
+    pub fn people_names(&self) -> Vec<String> {
+        self.entrants.iter().filter(|e| e.human()).flat_map(|e| std::iter::once(e.name.clone()).chain((!e.mate.is_empty()).then(|| e.mate.clone()))).collect()
+    }
+
+    /// B859a: the people list put back on the cup's lines in order: one person to a line in singles, two in doubles (an
+    /// odd one out alone, with a computer partner), then computer players up to the cup size (bigger when they don't
+    /// fit). `false`: more than the biggest cup holds, nothing changed. Online peers aren't kept: offline lists only.
+    pub fn set_people(&mut self, names: &[String]) -> bool {
+        let lines = if self.rules.doubles { names.len().div_ceil(2) } else { names.len() };
+        if lines > SIZES[SIZES.len() - 1] {
+            return false;
+        }
+        self.entrants = if self.rules.doubles {
+            names.chunks(2).map(|c| Entrant { mate: c.get(1).cloned().unwrap_or_default(), ..Entrant::person(&c[0]) }).collect()
+        } else {
+            names.iter().map(|n| Entrant::person(n)).collect()
+        };
+        self.size = self.size.max(smallest(lines));
+        self.fill();
+        true
+    }
+
+    /// B859a: another person still fits (in doubles a team one short takes them, or a new team's line).
+    pub fn room(&self) -> bool {
+        self.people() < SIZES[SIZES.len() - 1] || self.rules.doubles && self.entrants.iter().any(|e| e.human() && e.mate.is_empty())
+    }
+
+    /// B859a: person `j` of the people list renamed.
+    pub fn rename_person(&mut self, j: usize, name: &str) -> bool {
+        if !self.rules.doubles {
+            // singles: the line itself, so an online person keeps their machine
+            let Some(e) = self.entrants.get_mut(j).filter(|e| e.human()) else { return false };
+            e.name = name.to_string();
+            return true;
+        }
+        let mut names = self.people_names();
+        let Some(n) = names.get_mut(j) else { return false };
+        *n = name.to_string();
+        self.set_people(&names)
+    }
+
+    /// B859a: person `j` of the people list taken out (in doubles the people after them close up).
+    pub fn remove_person(&mut self, j: usize) -> bool {
+        if !self.rules.doubles {
+            return j < self.people() && self.remove(j);
+        }
+        let mut names = self.people_names();
+        if j >= names.len() {
+            return false;
+        }
+        names.remove(j);
+        self.set_people(&names)
+    }
+
+    /// B859a: singles ↔ doubles, the people list kept. `false`: they don't fit singles' biggest cup, unchanged.
+    pub fn toggle_doubles(&mut self) -> bool {
+        let names = self.people_names();
+        self.rules.doubles = !self.rules.doubles;
+        if self.set_people(&names) {
+            return true;
+        }
+        self.rules.doubles = !self.rules.doubles;
+        false
+    }
+
     /// The lines with nobody on them.
     pub fn byes(&self) -> usize {
         self.size - self.entrants.len()
