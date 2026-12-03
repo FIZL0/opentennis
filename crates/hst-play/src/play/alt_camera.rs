@@ -313,8 +313,9 @@ fn step(
     }
 }
 
-/// Draws the human see-through by the fade's alpha: every material under their figure (body, face, racket) takes
-/// it as the GS alpha, blended; at 1 they get back what they had.
+/// Draws the human see-through by the fade's alpha: every material under their figure (body, face, eyes, racket)
+/// takes it as the GS alpha, blended; at 1 they get back what they had. B860: what the figure draws is looked up
+/// again each tick, so a part or material that arrives mid-fade (a face or eye draw, a prop) fades too.
 fn fade(
     alt: Option<Res<AltCamera>>,
     g: Option<Res<Game>>,
@@ -325,7 +326,7 @@ fn fade(
     mats: Query<&MeshMaterial3d<crate::gs::GsMaterial>>,
     mut materials: ResMut<Assets<crate::gs::GsMaterial>>,
     loading: Query<&crate::mode::Loading>,
-    mut kept: Local<Vec<(Handle<crate::gs::GsMaterial>, f32, crate::gs::GsKey)>>,
+    mut kept: Local<Vec<Kept>>,
 ) {
     // while the loading screen draws everything (`mode.rs` `warm`) the human is drawn faded at full alpha, so the
     // blended draw's pipelines (and its shadow's) compile behind the cover, not at the first fade mid-rally: in the
@@ -333,23 +334,53 @@ fn fade(
     let warming = loading.iter().any(|l| l.built);
     let a = alt.as_ref().map_or(1.0, |a| a.alpha());
     if a == 1.0 && !warming {
-        for (h, alpha, key) in kept.drain(..) {
-            if let Some(mut m) = materials.get_mut(&h) {
-                m.uniform.color.w = alpha;
-                m.key = unfaded(m.key, key);
-            }
-        }
+        fade_drawn(&mut kept, &[], 1.0, &mut materials);
         return;
     }
     let (Some(g), Some(pads)) = (g, pads) else { return };
     let Some(i) = human(&g, &pads, np.as_deref()) else { return };
-    if kept.is_empty() {
-        let Some((e, _)) = figures.iter().find(|(_, f)| f.0 == i) else { return };
-        *kept = children
-            .iter_descendants(e)
-            .filter_map(|d| mats.get(d).ok())
-            .filter_map(|m| materials.get(&m.0).map(|x| (m.0.clone(), x.uniform.color.w, x.key)))
-            .collect();
+    let Some((e, _)) = figures.iter().find(|(_, f)| f.0 == i) else { return };
+    let drawn = drawn_by(e, &children, &mats);
+    fade_drawn(&mut kept, &drawn, a, &mut materials);
+}
+
+/// A material the fade changed: its handle, and the alpha and key it had before.
+type Kept = (Handle<crate::gs::GsMaterial>, f32, crate::gs::GsKey);
+
+/// Every material drawn under `figure`, each once.
+fn drawn_by(
+    figure: Entity,
+    children: &Query<&Children>,
+    mats: &Query<&MeshMaterial3d<crate::gs::GsMaterial>>,
+) -> Vec<Handle<crate::gs::GsMaterial>> {
+    let mut drawn: Vec<Handle<crate::gs::GsMaterial>> = Vec::new();
+    for m in children.iter_descendants(figure).filter_map(|d| mats.get(d).ok()) {
+        if !drawn.contains(&m.0) {
+            drawn.push(m.0.clone());
+        }
+    }
+    drawn
+}
+
+/// Fades the `drawn` materials to `a` times their own alpha (blended), remembering what each had the first time it
+/// is seen; one in `kept` no longer drawn (swapped out, or all of them when the fade ends) gets back what it had.
+fn fade_drawn(kept: &mut Vec<Kept>, drawn: &[Handle<crate::gs::GsMaterial>], a: f32, materials: &mut Assets<crate::gs::GsMaterial>) {
+    kept.retain(|(h, alpha, key)| {
+        if drawn.contains(h) {
+            return true;
+        }
+        if let Some(mut m) = materials.get_mut(h) {
+            m.uniform.color.w = *alpha;
+            m.key = unfaded(m.key, *key);
+        }
+        false
+    });
+    for h in drawn {
+        if !kept.iter().any(|k| k.0 == *h)
+            && let Some(m) = materials.get(h)
+        {
+            kept.push((h.clone(), m.uniform.color.w, m.key));
+        }
     }
     for (h, alpha, key) in kept.iter() {
         let Some(key) = materials.get(h).map(|m| faded(m.key, key)) else { continue };
@@ -649,5 +680,54 @@ mod tests {
         let faded = super::faded(flipped, &kept);
         assert!(faded.mirror && faded.modulate && faded.blend == Some(hst_data::mtl::Blend::Normal));
         assert_eq!(super::unfaded(faded, kept), crate::gs::GsKey { mirror: true, ..kept });
+    }
+
+    /// B860: a face or eye draw that arrives under the human mid-fade (a swapped material, a part spawned late) fades
+    /// with the rest, the one it replaced gets its own alpha back, and at the fade's end everything is as it was.
+    #[test]
+    fn the_fade_takes_every_draw_the_human_has_now() {
+        use crate::gs::GsMaterial;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<GsMaterial>();
+        let draw = |app: &mut App, alpha: f32| {
+            let mut header = [0; 0x30];
+            header[0x1e] = 5;
+            let m = hst_data::mtl::Material { texture: None, color: [1.0, 1.0, 1.0, alpha], attributes: None, two_sided: false, name: "part".into(), header };
+            let g = GsMaterial::for_batch(&m, 0, None).remove(0);
+            app.world_mut().resource_mut::<Assets<GsMaterial>>().add(g)
+        };
+        let (body, eyes, blinked, prop) = (draw(&mut app, 1.0), draw(&mut app, 1.0), draw(&mut app, 0.75), draw(&mut app, 1.0));
+        let figure = app.world_mut().spawn_empty().id();
+        let head = app.world_mut().spawn(ChildOf(figure)).id();
+        app.world_mut().spawn((MeshMaterial3d(body.clone()), ChildOf(figure)));
+        let eye = app.world_mut().spawn((MeshMaterial3d(eyes.clone()), ChildOf(head))).id();
+        let mut kept: Vec<super::Kept> = Vec::new();
+        let mut step = move |w: &mut bevy::ecs::world::World, a: f32| {
+            let mut state = bevy::ecs::system::SystemState::<(Query<&Children>, Query<&MeshMaterial3d<GsMaterial>>, ResMut<Assets<GsMaterial>>)>::new(w);
+            let (children, mats, mut materials) = state.get_mut(w).unwrap();
+            let drawn = if a == 1.0 { vec![] } else { super::drawn_by(figure, &children, &mats) };
+            super::fade_drawn(&mut kept, &drawn, a, &mut materials);
+        };
+        let look = |w: &bevy::ecs::world::World, h: &Handle<GsMaterial>| {
+            let m = w.resource::<Assets<GsMaterial>>().get(h).unwrap();
+            (m.uniform.color.w, m.key.blend.is_some())
+        };
+        step(app.world_mut(), 0.5);
+        assert_eq!([look(app.world(), &body), look(app.world(), &eyes)], [(0.5, true); 2]);
+        // mid-fade the eyes swap to another draw and a part arrives under the head
+        app.world_mut().entity_mut(eye).insert(MeshMaterial3d(blinked.clone()));
+        app.world_mut().spawn((MeshMaterial3d(prop.clone()), ChildOf(head)));
+        step(app.world_mut(), 0.5);
+        assert_eq!(look(app.world(), &body), (0.5, true));
+        assert_eq!(look(app.world(), &blinked), (0.375, true), "the new eye draw fades by its own alpha");
+        assert_eq!(look(app.world(), &prop), (0.5, true));
+        assert_eq!(look(app.world(), &eyes), (1.0, false), "the draw swapped out is back as it was");
+        // the whole human draws faded: nothing under the figure keeps full alpha
+        let all: Vec<_> = app.world_mut().query::<&MeshMaterial3d<GsMaterial>>().iter(app.world()).map(|m| m.0.clone()).filter(|h| *h != eyes).collect();
+        assert!(all.iter().all(|h| look(app.world(), h).0 < 1.0 && look(app.world(), h).1));
+        step(app.world_mut(), 1.0);
+        for (h, alpha) in [(&body, 1.0), (&blinked, 0.75), (&prop, 1.0), (&eyes, 1.0)] {
+            assert_eq!(look(app.world(), h), (alpha, false), "the fade's end gives back what each had");
+        }
     }
 }
