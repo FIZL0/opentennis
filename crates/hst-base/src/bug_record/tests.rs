@@ -156,3 +156,112 @@ fn dice_follow_the_seed() {
     assert_ne!(run(5), run(6));
     assert!(run(5).windows(2).all(|w| w[0] != w[1]));
 }
+
+/// B888: a stand-in for a match: a pad's ○ puts a loading screen up for `cover` frames (as long as this machine takes),
+/// and from when it goes down, each frame's ✕ press, ✕ held and stick go in the trace. The loading screen drops
+/// presses as `mode::hush` does.
+mod pad_match {
+    use super::super::{Keys, file::Frame, file::PadEvent};
+    use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
+    use bevy::prelude::*;
+
+    #[derive(Resource, Default)]
+    pub struct Toy {
+        pub cover: u32,
+        left: u32,
+        started: bool,
+        pub trace: Vec<(u32, bool, bool, f32)>,
+        since: u32,
+    }
+
+    fn play(mut toy: ResMut<Toy>, pads: Query<&Gamepad>) {
+        let Some(g) = pads.iter().next() else { return };
+        if toy.left > 0 {
+            toy.left -= 1;
+            return;
+        }
+        if !toy.started {
+            if g.just_pressed(GamepadButton::East) {
+                (toy.started, toy.left) = (true, toy.cover);
+            }
+            return;
+        }
+        let at = toy.since;
+        toy.since += 1;
+        toy.trace.push((at, g.just_pressed(GamepadButton::South), g.pressed(GamepadButton::South), g.left_stick().x));
+    }
+
+    fn hush(toy: Res<Toy>, mut pads: Query<&mut Gamepad>) {
+        if toy.left > 0 {
+            for mut g in &mut pads {
+                g.digital_mut().clear();
+            }
+        }
+    }
+
+    pub fn app(cover: u32) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+        app.insert_resource(Toy { cover, ..default() });
+        app.configure_sets(PreUpdate, Keys.after(bevy::input::InputSystems));
+        app.add_systems(PreUpdate, hush.after(Keys));
+        app.add_systems(Update, play);
+        app.add_systems(Last, |toy: Res<Toy>| super::super::set_covered(toy.left > 0));
+        super::super::set_covered(false);
+        app
+    }
+
+    /// The player's pad, frame by frame: ○ starts the match, ✕ is pressed under its loading screen, then the stick and
+    /// ✕ in play.
+    pub fn script(frame: usize) -> Vec<PadEvent> {
+        let b = |b, v| PadEvent::B { pad: 0, b, v };
+        match frame {
+            0 => vec![PadEvent::On { pad: 0, name: "Pad".into(), vendor: None, product: None }],
+            3 => vec![b(GamepadButton::East, 1.0)],
+            4 => vec![b(GamepadButton::East, 0.0)],
+            15 => vec![b(GamepadButton::South, 1.0)],
+            16 => vec![b(GamepadButton::South, 0.0)],
+            20 => vec![b(GamepadButton::South, 1.0)],
+            30 => vec![PadEvent::A { pad: 0, a: GamepadAxis::LeftStickX, v: 0.8 }],
+            32 => vec![b(GamepadButton::South, 0.0)],
+            33 => vec![b(GamepadButton::South, 1.0)],
+            36 => vec![b(GamepadButton::South, 0.0), PadEvent::A { pad: 0, a: GamepadAxis::LeftStickX, v: 0.0 }],
+            _ => vec![],
+        }
+    }
+
+    /// The played run: the script's events as the pad backend writes them, each frame recorded as `capture` does.
+    pub fn record(app: &mut App, frames: usize) -> Vec<Frame> {
+        let pad = app.world_mut().spawn_empty().id();
+        let mut out = Vec::new();
+        for n in 0..frames {
+            let f = Frame { d: 1_000_000_000 / 120, c: super::super::covered(), p: script(n), ..default() };
+            for e in &f.p {
+                super::super::write_pad(app.world_mut(), pad, e);
+            }
+            out.push(f);
+            app.update();
+        }
+        out
+    }
+}
+
+/// B888: a recorded match with pad input plays back the same, though this machine's loading screen is shorter: the
+/// match sees the same presses, holds and stick on the same frames after it, and a press the recording's loading
+/// screen dropped stays dropped (it went in live before, and the replay went its own way).
+#[test]
+fn recorded_pad_match_plays_back_the_same() {
+    let mut live = pad_match::app(20);
+    let frames = pad_match::record(&mut live, 50);
+    let want = std::mem::take(&mut live.world_mut().resource_mut::<pad_match::Toy>().trace);
+    assert!(want.iter().any(|t| t.1) && want.iter().any(|t| t.3 > 0.5), "{want:?}");
+    let mut replay = pad_match::app(8);
+    super::replay::plugin_for_test(&mut replay, frames);
+    for _ in 0..80 {
+        replay.update();
+    }
+    let got = &replay.world().resource::<pad_match::Toy>().trace;
+    let n = want.len();
+    assert!(got.len() >= n, "{} frames played, {n} recorded", got.len());
+    assert_eq!(&got[..n], &want[..]);
+}
