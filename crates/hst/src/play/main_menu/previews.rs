@@ -1650,8 +1650,8 @@ fn picked(menu: Res<Menu>, mut was: Local<[bool; 4]>, (args, sound, mut voices):
     let picking = |p: usize| menu.screen == Screen::Chars || (menu.screen == Screen::Lobby && menu.mine(p));
     for p in (0..4).filter(|&p| picking(p) && ready[p] && !was[p] && !menu.players[p].random) {
         let who = menu.pick(p).0;
-        // ponytail: a fresh hasher per pick is the dice; menu only, never the sim's RNG
-        let roll = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), p) as usize;
+        // the session dice (pinned by a bug recording); menu only, never the sim's RNG
+        let roll = crate::bug_record::dice() as usize;
         let mut lines = pick_voice(who, &menu.mods, &mut voices.banks, Path::new(&args.iso));
         if lines.is_empty() {
             continue;

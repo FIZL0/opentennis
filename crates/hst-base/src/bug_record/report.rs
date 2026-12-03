@@ -10,7 +10,8 @@ pub const DIR: &str = "bug-reports";
 /// Writes a report from data folder `data`'s recordings (this session's written out first). Returns its path.
 pub fn save(data: &Path, build: &str) -> Result<PathBuf, String> {
     super::flush();
-    let secs = super::unix_micros() / 1_000_000;
+    // (the wall clock: the session clock runs behind it by every loading screen)
+    let secs = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let day = crate::net::daily::day_of(secs);
     let t = secs.rem_euclid(86_400);
     let stamp = format!("{day}-{:02}{:02}{:02}", t / 3600, t % 3600 / 60, t % 60);
