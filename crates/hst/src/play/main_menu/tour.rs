@@ -1321,7 +1321,7 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
             m.tour.typing = Some((NEW, "Mo".into(), keys));
         }
         "tour-setup" | "tour-empty" | "tour-six" => {}
-        // F67: Courts' dropdown open (`tour-doubles-list`)
+        // F67: Courts' dropdown open (`HST_MENU=tour-doubles-list`: `setup.rs` takes any `tour-doubles-…`, made `tour-list` above)
         "tour-list" => {
             m.sel = m.tour_lines().iter().position(|l| *l == Line::Courts).unwrap_or(0);
             m.listing = m.tour_rule_at(Line::Courts).map(|(now, _)| now);
