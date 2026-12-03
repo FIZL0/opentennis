@@ -6,6 +6,8 @@ use hst_sim::bot::eyes::Eyes;
 use hst_sim::bot::hands::{Hands, Plan};
 use hst_sim::bot::pad::{self, VirtualPad};
 use hst_sim::bot::{Moment, View};
+use hst_sim::shot::kind;
+use hst_sim::swing::{self, PathPoint, Reach, grade};
 
 const ID: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -51,12 +53,55 @@ fn flight(b: Ball, ticks: usize) -> Vec<[f32; 3]> {
         .collect()
 }
 
-/// The tick the true ball crosses the contact line of a bot at z `me_z`.
-fn crossing(path: &[[f32; 3]], me_z: f32) -> usize {
-    let line = me_z + Hands::AHEAD;
-    path.iter()
-        .position(|p| p[2] <= line)
-        .expect("the ball reaches the bot")
+/// The bounces each tick of the same flight as `flight`.
+fn bounces(b: Ball, ticks: usize) -> Vec<i32> {
+    let (shot, court) = (Shot::default(), COURTS[0]);
+    let mut f = Flight::new(b, rows4(ID), rows4(ID));
+    f.net = false;
+    (0..ticks)
+        .map(|_| {
+            let n = f.bounces;
+            f.step(&shot, &court);
+            n
+        })
+        .collect()
+}
+
+/// A player's reach for the sim's contact search: a made-up character (the real ones come from the disc) whose
+/// stroke contact point is `Hands::AHEAD` in front of it, with the timing tables of `timing([2, 2, 4], [2, 2, 4])`.
+fn reach() -> Reach {
+    Reach {
+        base: 1.0,
+        reach: 1.5,
+        stroke_height: 0.8,
+        volley_height: 1.6,
+        smash_top: 3.2,
+        smash_bottom: 2.5,
+        smash_middle: 2.85,
+        ahead: Hands::AHEAD,
+        smash_ahead: 0.3,
+        body_low: 0.2,
+        body_high: 0.2,
+        grades: swing::timing([2, 2, 4], [2, 2, 4]).0,
+        hand: 1.0,
+        dive_arm: [[[0.0; 4]; 4]; 2],
+    }
+}
+
+/// The sim's own grading of a press on tick `press` by a player at `me` facing +z: the contact search over the
+/// true ball's path from then, and the frame it locks onto (frames from the press) with its timing grade; `None`: the
+/// press finds nothing to hit (a whiff).
+fn graded(b: Ball, path: &[[f32; 3]], me: [f32; 2], press: usize) -> Option<(usize, u8)> {
+    let n = bounces(b, path.len());
+    let ahead: Vec<PathPoint> = (press..path.len())
+        .map(|k| PathPoint {
+            pos: path[k],
+            bounces: n[k],
+        })
+        .collect();
+    let r = reach();
+    let s = swing::search(&r, &ahead, [me[0], 0.0, me[1]], 1.0, kind::TOPSPIN)?;
+    Some((s.frame, r.grades[s.frame]))
 }
 
 /// The bot stands at (`me_x`, `me_z`) and watches the flight with `eyes`, working its pad with `hands`: the ticks it
@@ -103,12 +148,20 @@ fn perfect_eyes() -> Eyes {
     e
 }
 
-/// Ticks from the press to the true crossing, minus the sweet frame: 0 is a press on the sweet frame, negative late.
-fn timing(eyes: &mut Eyes, hands: &mut Hands, b: Ball, me: [f32; 2]) -> i32 {
+/// The press graded by the sim (`graded`): its contact frame minus the sweet frame (0 the sweet frame, negative a
+/// late press), and the grade; a whiff counts as later than any hit.
+fn press(eyes: &mut Eyes, hands: &mut Hands, b: Ball, me: [f32; 2]) -> (i32, u8) {
     let path = flight(b, 160);
     let (presses, _) = play(eyes, hands, &path, me);
     assert_eq!(presses.len(), 1, "one press per coming ball: {presses:?}");
-    crossing(&path, me[1]) as i32 - presses[0] as i32 - Hands::SWEET as i32
+    graded(b, &path, me, presses[0])
+        .map_or((-(Hands::SWEET as i32) - 1, grade::NONE), |(frame, g)| {
+            (frame as i32 - Hands::SWEET as i32, g)
+        })
+}
+
+fn timing(eyes: &mut Eyes, hands: &mut Hands, b: Ball, me: [f32; 2]) -> i32 {
+    press(eyes, hands, b, me).0
 }
 
 /// Ground strokes from the baseline at three paces and with spin, and a volley at the net.
@@ -130,8 +183,12 @@ fn cases() -> Vec<(Ball, [f32; 2])> {
 #[test]
 fn with_no_jitter_and_no_delay_it_presses_on_the_sweet_frame() {
     for (i, (b, me)) in cases().into_iter().enumerate() {
-        let off = timing(&mut perfect_eyes(), &mut Hands::exact(1), b, me);
-        assert!(off.abs() <= 1, "case {i}: {off} ticks off the sweet frame");
+        // the sim's contact search grades the press: sweet, or a clean frame beside it
+        let (off, g) = press(&mut perfect_eyes(), &mut Hands::exact(1), b, me);
+        assert!(
+            grade::clean(g),
+            "case {i}: {off} frames off the sweet frame, grade {g}"
+        );
     }
 }
 
