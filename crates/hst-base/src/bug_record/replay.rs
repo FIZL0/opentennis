@@ -1,0 +1,287 @@
+//! `HST_REPLAY`: a bug recording played again (see the parent module for how the frames line up).
+
+use super::file::{self, Frame, Header};
+use bevy::input::ButtonInput;
+use bevy::input::keyboard::KeyCode;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+static ON: AtomicBool = AtomicBool::new(false);
+static DONE: AtomicBool = AtomicBool::new(false);
+static LOADED: Mutex<Option<(Header, Vec<Frame>)>> = Mutex::new(None);
+
+pub(super) fn on() -> bool {
+    ON.load(Relaxed)
+}
+
+/// The replay has played its last frame.
+pub fn done() -> bool {
+    DONE.load(Relaxed)
+}
+
+/// `FILE#N` → the file and N.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn split(spec: &str) -> (&str, usize) {
+    match spec.rsplit_once('#') {
+        Some((f, n)) if n.parse::<usize>().is_ok() => (f, n.parse().unwrap()),
+        _ => (spec, 0),
+    }
+}
+
+/// A recording, or a bug report's `n`-th newest one.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(super) fn load(path: &Path, n: usize) -> Result<(Header, Vec<Frame>), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if super::report::is_report(&bytes) {
+        let mut recs = super::report::recordings(&bytes)?;
+        recs.reverse();
+        let (name, b) = recs.into_iter().nth(n).ok_or(format!("the report has no recording #{n}"))?;
+        info!("replay: {name} from the report");
+        return file::parse(&b);
+    }
+    file::parse(&bytes)
+}
+
+/// (desktops only: the browser and phones have no environment to set it in)
+#[cfg(target_arch = "wasm32")]
+pub(super) fn setup() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn setup() -> bool {
+    let Some(spec) = std::env::var("HST_REPLAY").ok().filter(|s| !s.is_empty()) else { return false };
+    let (path, n) = split(&spec);
+    let (header, frames) = match load(Path::new(path), n) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("HST_REPLAY: {e}");
+            std::process::exit(2);
+        }
+    };
+    let real: std::path::PathBuf = std::env::var_os("HST_DATA").filter(|d| !d.is_empty()).map_or_else(crate::disc::data_dir, Into::into);
+    // (the links into it must hold from the scratch folder)
+    let real = std::fs::canonicalize(&real).unwrap_or(real);
+    let scratch = std::env::temp_dir().join(format!("hst-replay-{}", std::process::id()));
+    if let Err(e) = fill(&scratch, &real, &header) {
+        eprintln!("HST_REPLAY: {}: {e}", scratch.display());
+        std::process::exit(2);
+    }
+    eprintln!("HST_REPLAY: {} frames of build {} ({}), data folder {}", frames.len(), header.build, header.os, scratch.display());
+    if header.build != crate::handshake::build() {
+        eprintln!("HST_REPLAY: recorded on build {}, this is {}: it may go its own way", header.build, crate::handshake::build());
+    }
+    let here = file::mods(&real.join("mods"));
+    for m in &header.mods {
+        match here.iter().find(|h| h.dir == m.dir) {
+            None => eprintln!("HST_REPLAY: mod {} ({} {}) isn't installed here", m.dir, m.kind, m.version),
+            Some(h) if h.version != m.version => eprintln!("HST_REPLAY: mod {} is version {} here, {} in the recording", m.dir, h.version, m.version),
+            _ => {}
+        }
+    }
+    // SAFETY: start-up, before any other thread exists (as `dev_env`)
+    unsafe { std::env::set_var("HST_DATA", &scratch) };
+    super::open(header.seed, header.unix_micros, header.utc_offset);
+    ON.store(true, Relaxed);
+    *LOADED.lock().unwrap() = Some((header, frames));
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// The scratch data folder: the recording's files, and this machine's other folders (mods, voices, caches) linked in.
+fn fill(scratch: &Path, real: &Path, header: &Header) -> std::io::Result<()> {
+    let _ = std::fs::remove_dir_all(scratch);
+    std::fs::create_dir_all(scratch.join("saves"))?;
+    for (name, bytes) in &header.files {
+        if name.split('/').any(|p| p == ".." || p.is_empty()) {
+            continue;
+        }
+        std::fs::write(scratch.join(name), bytes)?;
+    }
+    #[cfg(unix)]
+    for e in std::fs::read_dir(real).into_iter().flatten().flatten() {
+        let n = e.file_name();
+        let keep = n != "saves" && n != super::DIR && e.file_type().is_ok_and(|t| t.is_dir() || n == "disc.pack");
+        if keep {
+            let _ = std::os::unix::fs::symlink(e.path(), scratch.join(&n));
+        }
+    }
+    Ok(())
+}
+
+/// The recording being played.
+#[derive(Resource)]
+struct Replay {
+    /// The frames left, each with its loading screen's number (see [`episodes`]).
+    frames: VecDeque<(u32, Frame)>,
+    /// This run's loading screens so far, and whether one was up last frame.
+    episode: u32,
+    was_covered: bool,
+    /// Frames in a row with no recorded frame to play as.
+    waited: u32,
+    /// The recorded frames this frame plays (skipped ones under a loading screen, then the one it plays as).
+    pending: Vec<Frame>,
+    /// This frame plays a recorded one (its keys go in).
+    keys_due: bool,
+    held: Vec<KeyCode>,
+    pads: Vec<Option<Entity>>,
+}
+
+pub(super) fn plugin(app: &mut App) {
+    let Some((_, frames)) = LOADED.lock().unwrap().take() else { return };
+    app.insert_resource(Replay { frames: episodes(frames), episode: 0, was_covered: false, waited: 0, pending: Vec::new(), keys_due: false, held: Vec::new(), pads: Vec::new() });
+    crate::seats::drop_real_keys(app);
+    app.add_systems(First, step.before(bevy::time::TimeSystems))
+        .add_systems(PreUpdate, events.after(crate::seats::DropKeys).before(bevy::input::InputSystems))
+        .add_systems(PreUpdate, keys.in_set(super::Keys));
+}
+
+/// Each frame with the number of loading screens begun by then (one coming up counts at its first frame), which a
+/// replay counts the same way for its own.
+fn episodes(frames: Vec<Frame>) -> VecDeque<(u32, Frame)> {
+    let (mut n, mut was) = (0, false);
+    frames
+        .into_iter()
+        .map(|f| {
+            n += u32::from(f.c && !was);
+            was = f.c;
+            (n, f)
+        })
+        .collect()
+}
+
+/// Which recorded frames this frame plays (`pending`: the ones it skips, then the one it plays as), from where both runs
+/// are: loading takes its own time in each, so the frames are matched by loading screen. A recorded frame from a
+/// loading screen ago (the recording reached the next one later) is skipped; one from the next loading screen (it
+/// reached it sooner) waits; and under a loading screen frames pair only with recorded ones under the same one, the
+/// rest skipped if the replay gets out first, waited for if it stays under longer.
+fn step(mut r: ResMut<Replay>, mut strategy: ResMut<bevy::time::TimeUpdateStrategy>) {
+    let r = &mut *r;
+    r.pending.clear();
+    r.keys_due = false;
+    let covered = super::covered();
+    r.episode += u32::from(covered && !r.was_covered);
+    r.was_covered = covered;
+    let now = r.episode;
+    let take = |r: &mut Replay| r.pending.extend(r.frames.pop_front().map(|(_, f)| f));
+    while r.frames.front().is_some_and(|&(e, ref f)| e < now || e == now && f.c && !covered) {
+        take(r);
+    }
+    let skipped = r.pending.len();
+    if r.frames.front().is_some_and(|&(e, ref f)| e == now && f.c == covered) {
+        take(r);
+    }
+    // nothing to play as (the skipped frames' controller and text events still go in, their keys don't): a 60th of a
+    // second's wait, given up after a minute (this run never gets where the recording went)
+    r.keys_due = r.pending.len() > skipped;
+    r.waited = if r.keys_due || r.frames.is_empty() { 0 } else { r.waited + 1 };
+    let d = if r.keys_due { r.pending.last().expect("taken").d } else { 1_000_000_000 / 60 };
+    *strategy = bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_nanos(d));
+    if r.waited == 3600 {
+        warn!("replay: this run went its own way ({} recorded frames left)", r.frames.len());
+    }
+    if r.frames.is_empty() && !r.keys_due || r.waited >= 3600 {
+        DONE.store(true, Relaxed);
+    }
+}
+
+/// The frames' typed keys, controller events and window size, in before the input systems.
+fn events(world: &mut World) {
+    let pending = std::mem::take(&mut world.resource_mut::<Replay>().pending);
+    let window = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next();
+    for f in &pending {
+        if let Some(w) = window {
+            for t in &f.t {
+                world.write_message(t.event(w));
+            }
+            // a resize the player made, as its logical size (the screen's scale is this machine's; a window coming up at
+            // its start size and then the desktop's isn't a resize: it's the same here)
+            if let Some([x, y, s]) = f.w
+                && let Some(mut win) = world.get_mut::<Window>(w)
+                && ((x / s - win.resolution.width()).abs() > 0.5 || (y / s - win.resolution.height()).abs() > 0.5)
+            {
+                win.resolution.set(x / s, y / s);
+            }
+        }
+        for p in &f.p {
+            let i = p.pad() as usize;
+            let mut pads = std::mem::take(&mut world.resource_mut::<Replay>().pads);
+            if pads.len() <= i {
+                pads.resize(i + 1, None);
+            }
+            let e = *pads[i].get_or_insert_with(|| world.spawn(Name::new("replayed pad")).id());
+            world.resource_mut::<Replay>().pads = pads;
+            super::write_pad(world, e, p);
+        }
+    }
+    world.resource_mut::<Replay>().pending = pending;
+}
+
+/// The keys held, pressed and released as recorded (the scripted-key path's: straight into `ButtonInput`).
+/// And the fixed clock's part-tick set as recorded after a loading screen, so the ticks fall on the same frames.
+fn keys(mut r: ResMut<Replay>, mut keys: ResMut<ButtonInput<KeyCode>>, mut fixed: ResMut<Time<Fixed>>) {
+    if !r.keys_due {
+        return;
+    }
+    if let Some(o) = r.pending.last().and_then(|f| f.o) {
+        let now = fixed.overstep();
+        fixed.discard_overstep(now);
+        fixed.accumulate_overstep(std::time::Duration::from_nanos(o));
+    }
+    let r = &mut *r;
+    for f in &r.pending {
+        if let Some(k) = &f.k {
+            r.held = k.clone();
+        }
+    }
+    let last = r.pending.last().expect("keys_due");
+    force(&mut keys, &r.held, &last.jp, &last.jr);
+}
+
+/// `keys` made to hold exactly `held`, with `jp` / `jr` its presses and releases this frame.
+pub(super) fn force(keys: &mut ButtonInput<KeyCode>, held: &[KeyCode], jp: &[KeyCode], jr: &[KeyCode]) {
+    let now: Vec<KeyCode> = keys.get_pressed().copied().collect();
+    for k in now.into_iter().filter(|k| !held.contains(k)) {
+        keys.release(k);
+    }
+    for &k in held {
+        keys.press(k);
+    }
+    let pressed: Vec<KeyCode> = keys.get_just_pressed().copied().collect();
+    for k in pressed.into_iter().filter(|k| !jp.contains(k)) {
+        keys.clear_just_pressed(k);
+    }
+    let released: Vec<KeyCode> = keys.get_just_released().copied().collect();
+    for k in released.into_iter().filter(|k| !jr.contains(k)) {
+        keys.clear_just_released(k);
+    }
+    // a press or release this frame that the state alone doesn't show (pressed and let go within the frame)
+    for &k in jp.iter().chain(jr) {
+        if keys.just_pressed(k) == jp.contains(&k) && keys.just_released(k) == jr.contains(&k) {
+            continue;
+        }
+        let down = keys.pressed(k);
+        if down {
+            keys.release(k);
+            keys.press(k);
+        } else {
+            keys.press(k);
+            keys.release(k);
+        }
+        if !jp.contains(&k) {
+            keys.clear_just_pressed(k);
+        }
+        if !jr.contains(&k) {
+            keys.clear_just_released(k);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn split_for_test(s: &str) -> (&str, usize) {
+    split(s)
+}

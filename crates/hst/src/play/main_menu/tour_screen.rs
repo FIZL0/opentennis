@@ -614,7 +614,7 @@ fn draw_bracket(d: &mut Draw, m: &Menu, c: &Cup, area: [f32; 4], next: Option<(u
     let p = places(c, area);
     let rounds = c.rounds();
     let rh = row_h(&p);
-    let reveal = m.tour.revealed.map_or(f32::MAX, |t| Instant::now().duration_since(t).as_secs_f32());
+    let reveal = m.tour.revealed.map_or(f32::MAX, |t| crate::bug_record::instant().duration_since(t).as_secs_f32());
     let won = |r: usize, i: usize| c.results[r][i].is_some_and(|s| !s.bye);
     // the lines: the plain ones first, the gold over them
     for gold in [false, true] {
@@ -695,7 +695,7 @@ fn vs_bar(d: &mut Draw, m: &Menu, c: &Cup, text: &Text, [x, y, w, h]: [f32; 4], 
                 "Playing it out...".to_string()
             } else {
                 let start = match m.tour.start_at {
-                    Some(t) => format!("Starts in {}", t.saturating_duration_since(Instant::now()).as_secs() + 1),
+                    Some(t) => format!("Starts in {}", t.saturating_duration_since(crate::bug_record::instant()).as_secs() + 1),
                     None => "Play when ready".into(),
                 };
                 let two = if r.doubles { "two computer teams" } else { "two computer players" };

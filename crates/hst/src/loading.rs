@@ -108,8 +108,8 @@ fn next_hint(iso: &str, mode: HintMode) -> usize {
             *s = std::str::from_utf8(b).ok().and_then(|b| u8::from_str_radix(b, 16).ok()).unwrap_or(0);
         }
     }
-    // ponytail: any random source does (front end, not the sim's RNG)
-    let rand = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), 0u8) as u32;
+    // the bug recording's dice (front end, not the sim's RNG)
+    let rand = crate::bug_record::dice() as u32;
     let h = pick(mode, &mut seen, rand);
     let text: String = seen.iter().map(|b| format!("{b:02x}")).collect();
     if let Err(e) = crate::store::write(path(iso), text) {

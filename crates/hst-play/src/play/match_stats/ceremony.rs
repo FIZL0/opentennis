@@ -521,7 +521,7 @@ fn pick(c: i32, kind: u8, n: u8) -> u8 {
     let mut guard = PICKS.lock().unwrap();
     let (x, last) = &mut *guard;
     if *x == 0 {
-        *x = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos()) | 1;
+        *x = crate::bug_record::dice() as u32 | 1;
     }
     // xorshift32
     *x ^= *x << 13;

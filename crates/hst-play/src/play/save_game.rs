@@ -552,7 +552,7 @@ pub fn capture(w: &mut World, mode: Mode, flags: Vec<String>) -> Option<MatchSav
     let summary = Summary { sets: s.sets, games: s.games, points: s.points, tiebreak: s.tiebreak, deuce: s.deuce, advantage: s.advantage, server: s.server, set_games };
     let state = snapshot::encode(w);
     snapshot::restore(w, &now);
-    let saved = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let saved = (hst_base::bug_record::unix_micros() / 1_000_000).max(0) as u64;
     Some(MatchSave { head: Head { build: crate::handshake::build().to_string(), mode, saved, setup, summary }, state })
 }
 

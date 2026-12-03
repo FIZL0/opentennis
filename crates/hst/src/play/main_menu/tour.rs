@@ -626,7 +626,7 @@ impl Menu {
         self.cup_drawn();
         self.tour.cup = Some(cup);
         self.tour.page = Page::Standings;
-        let now = Instant::now();
+        let now = crate::bug_record::instant();
         self.tour.revealed = Some(now);
         self.tour.start_at = Some(now + self.reveal_len() + COUNT);
         self.sel = 0;
@@ -690,7 +690,7 @@ impl Menu {
         match choice {
             QuitChoice::Cancel => {
                 if self.tour.start_at.is_some() {
-                    self.tour.start_at = Some(Instant::now() + COUNT);
+                    self.tour.start_at = Some(crate::bug_record::instant() + COUNT);
                 }
                 out.push(Effect::Sound(1));
             }
@@ -1086,7 +1086,7 @@ impl Menu {
         c.record(at, Score { winner, won, bye: false, games: total });
         // the Standings after every match, the final's too: the champion's page follows on the count or Enter
         self.tour.page = Page::Standings;
-        self.tour.start_at = Some(Instant::now() + COUNT);
+        self.tour.start_at = Some(crate::bug_record::instant() + COUNT);
         self.sel = 0;
         out.push(Effect::TourSave);
     }
@@ -1094,7 +1094,7 @@ impl Menu {
     /// Every frame (`after_result`): back from a cup's match, its result recorded and the Standings up (a match quit
     /// before its end isn't: it's played again); the count's end starts the next match. `true`: it was a cup's match.
     pub(super) fn tour_frame(&mut self, out: &mut Vec<Effect>) -> bool {
-        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.quit.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| Instant::now() >= t) {
+        if self.screen == Screen::Tournament && self.tour.page == Page::Standings && self.tour.ask.is_none() && self.tour.quit.is_none() && self.tour.skipping.is_none() && self.tour.start_at.is_some_and(|t| crate::bug_record::instant() >= t) {
             self.tour_play(out);
         }
         if self.tour.playing.is_none() || matches!(self.screen, Screen::Playing | Screen::Tournament) {
@@ -1354,7 +1354,7 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
                 m.tour.page = Page::Champion;
             } else {
                 m.tour.page = Page::Standings;
-                m.tour.start_at = Some(Instant::now() + COUNT);
+                m.tour.start_at = Some(crate::bug_record::instant() + COUNT);
             }
             m.tour.cup = Some(c);
             if screen == "tour-ask" {

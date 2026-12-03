@@ -1191,8 +1191,8 @@ impl Menu {
         (self.net.first, self.net.joinable, self.net.early) = (true, false, false);
         let cmd = match go {
             Go::Host => {
-                // ponytail: std's per-call hasher keys as the dice for a random court (not the match's RNG)
-                self.roll = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8);
+                // the session dice for a random court (pinned by a bug recording; not the match's RNG)
+                self.roll = crate::bug_record::dice();
                 self.net.hosting = true;
                 self.net.status = "Opening the lobby...".into();
                 Cmd::Host(self.room())

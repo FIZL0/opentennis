@@ -34,7 +34,7 @@ impl Menu {
 
     /// The last match's card chosen: the same setup again; a random court or umpire is drawn again.
     pub(super) fn rematch_go(&mut self, out: &mut Vec<Effect>) {
-        self.roll = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8);
+        self.roll = crate::bug_record::dice();
         self.saved.open = false;
         self.screen = Screen::Playing;
         out.extend([Effect::Sound(2), Effect::Launch]);

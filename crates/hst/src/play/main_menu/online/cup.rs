@@ -6,7 +6,6 @@
 //! machine records the result on its own copy; the host's text stays the cup's truth (a guest takes it whenever it
 //! changes). No one joins once the cup is drawn.
 
-use web_time::Instant;
 
 use super::super::tour::{Page, clean};
 use super::super::{COURTS, Dev, Effect, Menu, Press, SETS, Screen, dice};
@@ -84,7 +83,7 @@ impl Menu {
     /// The host starts the cup's match `at` (every side the computer's with `cpu`): the cup as it stands, the court
     /// and length, the line-up (singles, the two entrants on random characters a person picks again), then Start as any lobby.
     pub(in super::super) fn cup_match(&mut self, at: (usize, usize), cpu: bool, out: &mut Vec<Effect>) {
-        let again = |m: &mut Self| m.tour.start_at = Some(Instant::now() + std::time::Duration::from_secs(1));
+        let again = |m: &mut Self| m.tour.start_at = Some(crate::bug_record::instant() + std::time::Duration::from_secs(1));
         if !self.cup_waiting().is_empty() {
             // tried again each second, so it starts as soon as everyone's back
             return again(self);
@@ -169,7 +168,7 @@ impl Menu {
             return None;
         }
         Some(match self.tour.start_at {
-            Some(t) => format!("Starts in {}", t.saturating_duration_since(Instant::now()).as_secs() + 1),
+            Some(t) => format!("Starts in {}", t.saturating_duration_since(crate::bug_record::instant()).as_secs() + 1),
             None => "Play when ready".into(),
         })
     }
@@ -332,7 +331,7 @@ impl Menu {
             self.tour.wire = r.cup.clone();
             self.tour.page = if c.champion().is_some() { Page::Champion } else { Page::Standings };
             if fresh && c.results.iter().flatten().flatten().all(|s| s.bye) {
-                self.tour.revealed = Some(Instant::now());
+                self.tour.revealed = Some(crate::bug_record::instant());
             }
             (self.tour.cup, self.tour.online, self.tour.ask, self.tour.skipping) = (Some(c), true, None, None);
             // B825: drawn: the page no longer stands for the lobby (once the cup ends, the lobby is)

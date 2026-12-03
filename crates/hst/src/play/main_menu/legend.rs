@@ -140,6 +140,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                         Some(&options::Opt::Advanced) => "Open",
                         // M165: Add Voices opens the file picker
                         Some(&options::Opt::AddVoices) => "Add disc",
+                        // T35: Save Bug Report writes the file
+                        Some(&options::Opt::SaveBugReport) => "Save",
                         _ => "Change",
                     }));
                 }
@@ -655,7 +657,7 @@ mod tests {
         for s in [Screen::Display, Screen::Graphics, Screen::Advanced, Screen::Sound, Screen::ModSettings] {
             // (M165: nor Add Voices, which opens the file picker)
             // (F55: nor Name and Relay, which open the keys or their list)
-            for sel in (0..options::page(s).len()).filter(|&i| !matches!(options::page(s)[i], options::Opt::Advanced | options::Opt::AddVoices | options::Opt::Name | options::Opt::Relay)) {
+            for sel in (0..options::page(s).len()).filter(|&i| !matches!(options::page(s)[i], options::Opt::Advanced | options::Opt::AddVoices | options::Opt::SaveBugReport | options::Opt::Name | options::Opt::Relay)) {
                 let mut m = base(s);
                 (m.sel, m.editing) = (sel, Some(m.settings));
                 starts.push((m.clone(), Dev::Keys));
