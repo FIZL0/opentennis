@@ -15,7 +15,8 @@ fn shot(speed: f32, spin: f32) -> Ball {
     Ball { pos: [1.0, -1.0, 11.0], vel: [-0.1 * speed, vy, -speed], spin }
 }
 
-/// The ball's flight to its bounce, tick by tick, and the true bounce point (x, z).
+/// The ball's flight to its bounce, tick by tick, then on through the ground long enough for the bot's late sight to
+/// reach the bounce (the eyes give no guess for a ball below it); and the true bounce point (x, z).
 fn flight(b: Ball) -> (Vec<Ball>, [f32; 2]) {
     let p = Params::default();
     let mut b = b;
@@ -25,7 +26,12 @@ fn flight(b: Ball) -> (Vec<Ball>, [f32; 2]) {
         b.fly(&p);
         if b.pos[1] >= -RADIUS {
             let s = (-RADIUS - was[1]) / (b.pos[1] - was[1]);
-            return (path, [was[0] + (b.pos[0] - was[0]) * s, was[2] + (b.pos[2] - was[2]) * s]);
+            let truth = [was[0] + (b.pos[0] - was[0]) * s, was[2] + (b.pos[2] - was[2]) * s];
+            for _ in 0..24 {
+                path.push(b);
+                b.fly(&p);
+            }
+            return (path, truth);
         }
         path.push(b);
     }
@@ -33,10 +39,15 @@ fn flight(b: Ball) -> (Vec<Ball>, [f32; 2]) {
 
 /// The bot watches the flight, standing (or running at `run` m/tick along x) at the near baseline.
 fn watch(eyes: &mut Eyes, path: &[Ball], run: f32) -> Vec<Option<Sight>> {
+    watch_from(eyes, path, |t| run * t as f32)
+}
+
+/// The bot watches the flight from x = `at(tick)` on the near baseline.
+fn watch_from(eyes: &mut Eyes, path: &[Ball], at: impl Fn(u32) -> f32) -> Vec<Option<Sight>> {
     path.iter()
         .enumerate()
         .map(|(t, b)| {
-            let me = [run * t as f32, 0.0, -11.0];
+            let me = [at(t as u32), 0.0, -11.0];
             let v = View { tick: t as u32, moment: Moment::Rally, serving: false, me, ball: b.pos, ball_vel: b.vel, flipped: false };
             eyes.look(&v)
         })
@@ -48,13 +59,18 @@ fn miss(s: &Sight, truth: [f32; 2]) -> f32 {
     ((b.at[0] - truth[0]).powi(2) + (b.at[1] - truth[1]).powi(2)).sqrt()
 }
 
-/// Mean miss over 64 seeds, `ticks_out` ticks before the bot's last sight of the flight.
+/// The sights with a bounce guess: the ones of the flight before its bounce.
+fn guesses(s: Vec<Option<Sight>>) -> Vec<Sight> {
+    s.into_iter().flatten().filter(|s| s.bounce.is_some()).collect()
+}
+
+/// Mean miss over 64 seeds, `ticks_out` ticks before the bot's last sight of the ball in the air.
 fn mean_miss(speed: f32, spin: f32, run: f32, ticks_out: usize) -> f32 {
     let (path, truth) = flight(shot(speed, spin));
     let total: f32 = (0..64)
         .map(|seed| {
-            let s = watch(&mut Eyes::new(seed, Eyes::SKILL), &path, run);
-            miss(s[s.len() - 1 - ticks_out].as_ref().unwrap(), truth)
+            let s = guesses(watch(&mut Eyes::new(seed, Eyes::SKILL), &path, run));
+            miss(&s[s.len() - 1 - ticks_out], truth)
         })
         .sum();
     total / 64.0
@@ -79,11 +95,12 @@ fn the_guess_converges_on_the_true_bounce() {
     for seed in 0..32 {
         let (path, truth) = flight(shot(0.35, 0.0));
         let s = watch(&mut Eyes::new(seed, Eyes::SKILL), &path, 0.0);
-        let misses: Vec<f32> = s.iter().flatten().map(|s| miss(s, truth)).collect();
+        let s = guesses(s);
+        let misses: Vec<f32> = s.iter().map(|s| miss(s, truth)).collect();
         let last = *misses.last().unwrap();
         assert!(last < 0.1, "seed {seed}: last guess {last} m off");
         // the allowed error shrinks every tick once the bounce is close
-        let errs: Vec<f32> = s.iter().flatten().map(|s| s.bounce.unwrap().error).collect();
+        let errs: Vec<f32> = s.iter().map(|s| s.bounce.unwrap().error).collect();
         assert!(errs.windows(2).rev().take(20).all(|w| w[1] <= w[0]), "seed {seed}: {errs:?}");
     }
     assert!(mean_miss(0.35, 0.0, 0.0, 30) > 4.0 * mean_miss(0.35, 0.0, 0.0, 0));
@@ -108,4 +125,22 @@ fn same_seed_same_eyes() {
     let c = watch(&mut Eyes::new(8, Eyes::SKILL), &path, 0.05);
     assert_eq!(a, b);
     assert_ne!(a, c);
+}
+
+#[test]
+fn a_bot_changing_direction_misjudges_more() {
+    let (path, truth) = flight(shot(0.2, 0.0));
+    let mean = |at: &dyn Fn(u32) -> f32| {
+        (0..64)
+            .map(|seed| {
+                let s = guesses(watch_from(&mut Eyes::new(seed, Eyes::SKILL), &path, at));
+                miss(&s[s.len() - 21], truth)
+            })
+            .sum::<f32>()
+            / 64.0
+    };
+    let still = mean(&|_| 0.0);
+    // shuffling side to side: slow, but turning every tick
+    let shuffle = mean(&|t| if t % 2 == 0 { 0.0 } else { 0.03 });
+    assert!(shuffle > still * 1.2, "still {still} shuffling {shuffle}");
 }

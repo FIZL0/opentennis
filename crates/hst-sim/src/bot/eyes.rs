@@ -17,6 +17,8 @@ use std::collections::VecDeque;
 const RADIUS: f32 = 0.064;
 /// What the eye expects gravity to do in one tick (m/tick², +y is down).
 const GRAVITY: f32 = 0.002_450;
+/// What the eye expects air drag to take off in one tick, times speed² (a flat ball slows this much).
+const DRAG: f32 = 0.04;
 /// A change of the ball's motion beyond this (m/tick) in one tick is a new flight: a hit or a bounce.
 const KNOCK: f32 = 0.02;
 /// Look-ahead limit: a bounce further off than this many ticks isn't guessed.
@@ -32,8 +34,9 @@ pub struct Eyes {
     seed: Seed,
     /// The ball as it was, newest last, `delay + 2` ticks at most.
     seen: VecDeque<(V3, V3)>,
-    /// The bot's own position the tick before (for its running speed).
+    /// The bot's own position the tick before and its motion then (for how off-balance it is).
     last_me: Option<V3>,
+    last_step: [f32; 2],
     /// The flight the bot is judging: its error direction (unit-ish, drawn once per flight) and its judged size.
     flight: Option<Flight>,
 }
@@ -72,8 +75,10 @@ impl Eyes {
     pub const SPEED: f32 = 0.25;
     /// This much curve per tick (m/tick² beyond gravity) adds the base error once more.
     pub const CURVE: f32 = 0.002;
-    /// Running this fast (m/tick, about 6 m/s) adds the base error once more.
+    /// Off-balance: running this fast (m/tick, about 6 m/s), or changing its run by `TURN` in a tick, adds the base
+    /// error once more (both together at most once).
     pub const RUN: f32 = 0.1;
+    pub const TURN: f32 = 0.02;
 
     /// Eyes at `skill`, their error seeded from `seed` (give each bot of each match its own).
     pub fn new(seed: u64, skill: f32) -> Eyes {
@@ -84,14 +89,18 @@ impl Eyes {
             seed: Seed(seed),
             seen: VecDeque::new(),
             last_me: None,
+            last_step: [0.0; 2],
             flight: None,
         }
     }
 
     /// Takes this tick's view; returns what the bot knows, `None` until it has been watching `delay` ticks.
     pub fn look(&mut self, v: &View) -> Option<Sight> {
-        let run = self.last_me.map_or(0.0, |m| len2([v.me[0] - m[0], v.me[2] - m[2]]));
+        let step = self.last_me.map_or([0.0; 2], |m| [v.me[0] - m[0], v.me[2] - m[2]]);
+        let turn = len2([step[0] - self.last_step[0], step[1] - self.last_step[1]]);
+        let off_balance = (len2(step) / Self::RUN + turn / Self::TURN).min(1.0);
         self.last_me = Some(v.me);
+        self.last_step = step;
         self.seen.push_back((v.ball, v.ball_vel));
         while self.seen.len() > self.delay as usize + 2 {
             self.seen.pop_front();
@@ -102,23 +111,26 @@ impl Eyes {
         }
         let (ball, vel) = self.seen[n - 1 - self.delay as usize];
         let before = (n >= self.delay as usize + 2).then(|| self.seen[n - 2 - self.delay as usize].1);
-        // the curve: how the motion changed beyond what gravity does
+        // the curve: how the motion changed beyond what gravity and drag do to a flat ball (spin shows as this)
         let accel = before.map(|b| [vel[0] - b[0], vel[1] - b[1], vel[2] - b[2]]);
-        let knocked = accel.is_none_or(|a| len3([a[0], a[1] - GRAVITY, a[2]]) > KNOCK);
-        let accel = accel.filter(|_| !knocked).unwrap_or([0.0, GRAVITY, 0.0]);
-        let curve = len3([accel[0], accel[1] - GRAVITY, accel[2]]);
+        let speed = len3(vel);
+        let flat = [-DRAG * speed * vel[0], GRAVITY - DRAG * speed * vel[1], -DRAG * speed * vel[2]];
+        let curve_of = |a: V3| len3([a[0] - flat[0], a[1] - flat[1], a[2] - flat[2]]);
+        let knocked = accel.is_none_or(|a| curve_of(a) > KNOCK);
+        let accel = accel.filter(|_| !knocked).unwrap_or(flat);
+        let curve = curve_of(accel);
         if knocked || self.flight.is_none() {
             // a new flight: the bot draws how it will misjudge it
             self.flight = Some(Flight { dir: self.seed.disc(), size: 0.0 });
         }
         let f = self.flight.as_mut().unwrap();
-        let speed = len3(vel);
-        f.size = self.base_error * (1.0 + speed / Self::SPEED + curve / Self::CURVE + (run / Self::RUN).min(1.0));
+        f.size = self.base_error * (1.0 + speed / Self::SPEED + curve / Self::CURVE + off_balance);
         let flight = *f;
         let bounce = land(ball, vel, accel).map(|(at, behind)| {
-            // ticks from the bot's now: the delay has already eaten into the flight
+            // the guess sharpens with how near the ball the bot sees is to its bounce; the bounce is that much less
+            // the delay ticks from the bot's now
             let ticks = behind.saturating_sub(self.delay);
-            let error = flight.size * (ticks as f32 / Self::SHARP).min(1.0);
+            let error = flight.size * (behind as f32 / Self::SHARP).min(1.0);
             Bounce { at: [at[0] + flight.dir[0] * error, at[1] + flight.dir[1] * error], ticks, error }
         });
         Some(Sight { ball, ball_vel: vel, bounce })
