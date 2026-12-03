@@ -164,6 +164,8 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         "lobby" | "lobby-ios" | "lobby-bot" | "lobby-move" | "lobby-kick" | "lobby-singles" | "lobby-courts" | "lobby-ask" | "lobby-wait" | "lobby-fetching" | "lobby-guest" | "lobby-hosting" | "lobby-joining" | "lobby-failed" | "lobby-relay" | "lobby-gauntlet" => Screen::Lobby,
         // B839: a Challenge match opened to online
         "lobby-challenge" => Screen::Lobby,
+        // F69: a Daily challenge team-up lobby
+        "lobby-daily" => Screen::Lobby,
         // M197: a lobby resuming an unfinished match (and its New match)
         "lobby-resume" | "lobby-resume-new" => Screen::Lobby,
         "code" | "name" | "relay-url" => Screen::Code,

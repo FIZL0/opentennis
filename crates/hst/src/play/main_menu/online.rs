@@ -23,6 +23,8 @@ mod arrange;
 mod cup;
 mod lobby;
 mod team;
+// F69: a team-up lobby's 1P and 2P cards only
+mod team_cards;
 // F55: Settings › Online & Mods' Name and Relay
 mod settings;
 pub(super) use settings::{RELAY_CHOICES, relay_hint};
@@ -326,7 +328,8 @@ impl Menu {
         if let Some(p) = (0..4).find(|&p| self.seats[p] == Some(super::Dev::Open)) {
             return Some(p);
         }
-        self.net.room.as_ref()?.seats.iter().position(Option::is_none).filter(|&i| i < 4)
+        let r = self.net.room.as_ref()?;
+        r.seats.iter().position(Option::is_none).filter(|&i| i < 4 && i < team_cards::shown(r))
     }
 
     /// Concept: `dev` joins the lobby in [`Menu::lobby_join_seat`] and picks on the select.
@@ -475,7 +478,8 @@ impl Menu {
             let (last, rest) = b.split_last().unwrap();
             rest.iter().map(|b| Item::Button(b)).chain(chat).chain([Item::Button(last)]).collect::<Vec<_>>()
         };
-        let n = room.map_or(0, |r| r.seats.len());
+        // F69: a team-up lobby against the computer: 1P's and 2P's only
+        let n = room.map_or(0, team_cards::shown);
         // no room yet ("Creating lobby...", or it failed): only Leave is drawn
         if self.net.hosting && room.is_some() {
             let seats = (0..n).map(Item::Seat);
@@ -1759,7 +1763,8 @@ impl Menu {
         }
         // B838, B839: never onto a Gauntlet run's or Challenge match's computer players (a lobby opened to online)
         let r = self.net.room.as_ref()?;
-        r.team_target(p).filter(|&q| !open::held_mode(r.team) || r.seats[q].as_ref().is_none_or(crate::net::Seat::human))
+        // F69: nor onto a team-up lobby's hidden 3P or 4P
+        r.team_target(p).filter(|&q| q < team_cards::shown(r) && (!open::held_mode(r.team) || r.seats[q].as_ref().is_none_or(crate::net::Seat::human)))
     }
 
     /// B522: the guest's seat its □ / X moves on the online roster (`dev`'s own; the host's is singles / doubles).
@@ -3011,6 +3016,10 @@ pub(super) fn sample(m: &mut Menu) {
     // B839: the same from a Challenge match
     if menu == "lobby-challenge" {
         open::sample(m, crate::net::TEAM_CHALLENGE);
+    }
+    // F69: a Daily challenge team-up lobby: 1P's and 2P's cards only
+    if menu == "lobby-daily" {
+        team_cards::sample(m);
     }
     m.net.short = "K7QX".into();
     // B519: friends can join (but the relay samples, its code still going up)
