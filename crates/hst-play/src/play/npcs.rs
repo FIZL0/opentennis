@@ -142,6 +142,14 @@ pub(super) struct Npcs {
     strike_heard: [u8; 2],
 }
 
+impl Npcs {
+    /// The court's people: the umpire's and the walking spectators' rigs (B887: `net_hide` tests them against a
+    /// cut-away's lens; not the trigger creatures, whose rigs carry joints far off when idle).
+    pub(super) fn people(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.umpire.iter().map(|(e, _)| *e).chain(self.walkers.iter().map(|(e, ..)| *e))
+    }
+}
+
 /// The umpire's animation controller: `frame` shown, `next` the one after.
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Anim {

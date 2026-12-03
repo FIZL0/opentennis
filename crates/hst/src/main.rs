@@ -1046,6 +1046,7 @@ fn load_court(
         .with_scale(Vec3::splat(s));
         let shape = model_shapes.get(&e.stem).cloned().unwrap_or_default();
         let near = matches!(e.dir.as_str(), "tree" | "prop");
+        let whole = matches!(e.dir.as_str(), "structure" | "billboard");
         let cast = p.code[3] != b'0' && (17..=19).contains(&p.category);
         let own = posed.remove(&k).zip(raw_models.get(stem)).zip(anims.get(stem)).and_then(|((motion, (model, _)), (anim, tags))| {
             spawn_posed(commands, root, t, motion, model, |mi, pi| anim.uv_track(mi, pi), tags, parts, meshes)
@@ -1064,6 +1065,13 @@ fn load_court(
             let (lo, hi) = placed_box(parts, meshes, &t);
             if lo.cmple(hi).all() {
                 commands.entity(e).insert(play::net_hide::NearBox { lo, hi });
+            }
+        }
+        // B887: structures and billboards too (Alpine Heights' umpire chair at the net post), in cut-aways only
+        if whole && !play::net_hide::picked(p.category, p.pos) {
+            let (lo, hi) = placed_box(parts, meshes, &t);
+            if lo.cmple(hi).all() {
+                commands.entity(e).insert((play::net_hide::NearBox { lo, hi }, play::net_hide::CutawayOnly));
             }
         }
         if play::net_hide::picked(p.category, p.pos) {
