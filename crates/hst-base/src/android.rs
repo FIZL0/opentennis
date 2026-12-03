@@ -404,6 +404,19 @@ pub fn install_status() -> Option<i32> {
     call("installed", "()I").filter(|&s| s != INSTALLING)
 }
 
+/// B874: opens the system's share sheet with `file`, one of the game's files (Settings → Save Bug Report's zip), as
+/// `mime` (`HstActivity.share`: the picked app reads it through the app's `Files` provider, for that share only). False
+/// when it can't be shared (not in the game's folder, or the call failed); nothing opens then.
+pub fn share(file: &std::path::Path, mime: &str) -> bool {
+    let path = file.to_string_lossy().into_owned();
+    with_env(|env, activity| {
+        let p = env.new_string(&path)?;
+        let m = env.new_string(mime)?;
+        env.call_method(activity, "share", "(Ljava/lang/String;Ljava/lang/String;)Z", &[JValue::Object(&p), JValue::Object(&m)])?.z()
+    })
+    .unwrap_or(false)
+}
+
 /// `HstActivity.installed`'s word for no answer yet.
 const INSTALLING: i32 = -99;
 

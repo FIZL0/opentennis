@@ -90,6 +90,9 @@ cat >"$out/AndroidManifest.xml" <<'EOF'
     </activity>
     <activity android:name="io.github.fizl0.hst.Restart" android:process=":restart" android:exported="false"
         android:theme="@android:style/Theme.NoDisplay"/>
+    <!-- B874: Save Bug Report's share sheet hands the zip to the picked app (Files.java), only the shared file -->
+    <provider android:name="io.github.fizl0.hst.Files" android:authorities="io.github.fizl0.hst.files"
+        android:exported="false" android:grantUriPermissions="true"/>
   </application>
 </manifest>
 EOF
