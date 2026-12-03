@@ -82,7 +82,7 @@ fn tour_setup_rules_are_dropdowns() {
             assert_eq!((m.sel, m.listing), (at, Some(now)));
             m.step(Dev::Keys, press(|p| &mut p.down));
             assert_eq!(m.listing, Some((now + 1) % n));
-            let rules = m.tour.entry.rules.clone();
+            let rules = m.tour.entry.rules;
             m.step(Dev::Keys, press(|p| &mut p.back));
             assert_eq!((m.sel, m.listing, &m.tour.entry.rules), (at, None, &rules), "{l:?}: ○ shuts it unchanged");
             assert_eq!(m.screen, Screen::Tournament);
