@@ -64,6 +64,7 @@ pub mod challenge_setup;
 pub mod cpu_override;
 pub mod controls;
 mod cutaway;
+mod cutaway_dissolve;
 mod foot_fx;
 mod heard;
 #[cfg(test)]
@@ -684,6 +685,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(look::plugin);
     app.add_plugins(controls::plugin);
     app.add_plugins(cutaway::plugin);
+    app.add_plugins(cutaway_dissolve::plugin);
     app.add_plugins(change_ends::plugin);
     app.add_plugins(ball_shadow::plugin);
     app.add_plugins(ball_spin::plugin);

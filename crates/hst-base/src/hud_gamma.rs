@@ -104,6 +104,11 @@ fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 #[derive(Component)]
 pub struct Scene;
 
+/// The scene image (once `setup` has run): the cut-away dissolve keeps a copy of it (`play/cutaway_dissolve.rs`).
+pub fn scene_image(world: &World) -> Option<Handle<Image>> {
+    world.get_resource::<Targets>().map(|t| t.scene.clone())
+}
+
 /// Every 3D camera drawing to the window draws into the scene image instead. No `Hdr` (P34): the main texture is then
 /// the scene image's `Rgba8Unorm`, half `Rgba16Float`'s colour bandwidth, and the upscale copies the encoded values
 /// across unconverted; an LDR view would dither in Bevy's PBR shader, so that's off.

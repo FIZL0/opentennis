@@ -634,7 +634,10 @@ fn draw(
     window: Query<&Window>,
     (names, mut plates): (Option<Res<super::name_tags::Names>>, ResMut<super::name_tags::Plates>),
     mut q: Query<(&Slot, &mut ImageNode, &mut Node, &mut Visibility, &mut super::widescreen::Bleed)>,
+    (dissolve, time): (Option<Res<super::cutaway_dissolve::Dissolve>>, Option<Res<Time<Fixed>>>),
 ) {
+    // K14: it fades in with the court as the cut-away dissolves back to it
+    let shown = super::cutaway_dissolve::court_share(dissolve.as_deref(), time.as_deref());
     let (Some(art), Some(colours)) = (art, colours) else {
         return;
     };
@@ -699,7 +702,7 @@ fn draw(
         // B160: a face is its whole image (INPANE's 64×64, or a baked one's larger square)
         let rect = (!matches!(quad.tex, Tex::Face(_))).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = quad.rgb.map(|c| c / 128.0);
-        crate::ui_pool::paint(&mut img, art.0[tex].clone(), rect, Color::srgba(r, g, b, quad.alpha / 128.0));
+        crate::ui_pool::paint(&mut img, art.0[tex].clone(), rect, Color::srgba(r, g, b, quad.alpha / 128.0 * shown));
         let [left, top, width, height] = room.place(quad.dst);
         super::widescreen::put(&mut node, left, top, width, height);
         bleed.set_if_neq(super::widescreen::Bleed { order: (1 << 19) + *i as i32, on: runs_off(quad) });

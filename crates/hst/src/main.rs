@@ -566,6 +566,8 @@ fn start(argv: Vec<String>) {
     app.add_plugins(MaterialPlugin::<effects::Fx>::default());
     // the umpire's calls' (P33)
     app.add_plugins(MaterialPlugin::<effects::OnTop>::default());
+    // the cut-away dissolve's composite (`play/cutaway_dissolve.rs`)
+    app.add_plugins(dissolve::plugin);
     app.add_systems(PostUpdate, effects::morph_on_cpu);
     app.add_plugins(cpu_morph::plugin);
     app.add_plugins(mod_debug::plugin);

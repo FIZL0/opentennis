@@ -1,0 +1,344 @@
+//! K14: the post-point cut-away dissolves in and out as the original's does: when the shot of the player who decided
+//! the point takes over, and when the next serve cuts back to the court, the outgoing picture stays on screen and
+//! fades out over [`TICKS`] ticks (about a quarter of a second) on top of the incoming one. A plain blend: no blur, no
+//! zoom, no dip to black. The score panel fades with the court (`panel`), the score pop-up with the shot (`popups`).
+//!
+//! The outgoing picture is an image of its own ([`Rig`]) that a full-screen quad lays over the scene
+//! (`hst_base::dissolve`). Out of the court a second camera draws it, from a copy of the match camera stepped on as
+//! the match steps it (the one shown moves on to the cut-away), so the court keeps moving under the incoming shot.
+//! Back to the court it is the shot's last frame, held, as the original's is: while a shot is on screen a pass copies
+//! each frame of the scene into the image, and stops at the cut (by the serve the player shown has gone to his spot,
+//! so the shot can't be drawn on).
+//!
+//! Presentation only: nothing here writes the match, its random numbers or its timing.
+
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
+use bevy::camera::{ImageRenderTarget, RenderTarget};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureFormat};
+use hst_sim::camera::{Camera as MatchCamera, Scene, View};
+
+use super::cutaway::{self, Director};
+use super::own_camera::{self, OwnCam};
+use super::{Game, Phase, SHOWN_ASPECT};
+use crate::Orbit;
+use crate::dissolve::DissolveMaterial;
+
+/// Ticks the outgoing picture takes to fade out: the original's dissolves run about 14 frames.
+pub(super) const TICKS: u32 = 14;
+
+/// The composite quad's render layer and the copying pass's (clear of the scene's, the menus', the split view's,
+/// `shadow::EYE_HIDDEN` and `hud_gamma`'s).
+const COMPOSITE: usize = 26;
+const KEEP: usize = 25;
+
+pub fn plugin(app: &mut App) {
+    // the composite renders through the base app's `MaterialPlugin` (`main.rs`); headless tests only hold it
+    if !app.world().contains_resource::<Assets<DissolveMaterial>>() {
+        app.init_asset::<DissolveMaterial>();
+    }
+    app.init_resource::<Dissolve>()
+        .add_systems(PostStartup, setup)
+        .add_systems(FixedUpdate, (before_cut.after(super::simulate).before(cutaway::step), step.after(super::replay_camera::step)))
+        .add_systems(Update, draw.after(super::camera));
+}
+
+/// The dissolve's state, stepped with the match's ticks.
+#[derive(Resource, Default)]
+pub(super) struct Dissolve {
+    /// The match camera as this tick's step left it and its view the tick before, until a cut-away takes its view.
+    court: Option<(MatchCamera, View)>,
+    /// The views the picture showed the last two ticks, when they weren't the match camera's (this machine's own or
+    /// the alternate camera's): the dissolve out of the court holds them.
+    own: Option<(View, View)>,
+    /// A cut-away was on screen last tick.
+    was_on: bool,
+    run: Option<Run>,
+}
+
+/// A dissolve under way.
+struct Run {
+    /// What the outgoing picture shows.
+    from: Source,
+    /// Ticks since the cut (0 on its tick).
+    k: u32,
+    /// It dissolves back into the court (else out of it).
+    to_court: bool,
+}
+
+enum Source {
+    /// The court, drawn on: its views last tick and this tick, stepped on by the match camera's copy (`None`: held).
+    Court { cam: Option<Box<MatchCamera>>, prev: View, now: View },
+    /// The shot's last frame, held.
+    Held,
+}
+
+impl Run {
+    /// The incoming picture's share of the screen at `a` of the way from the last tick to this one.
+    fn share(&self, a: f32) -> f32 {
+        ((self.k as f32 + a) / (TICKS + 1) as f32).clamp(0.0, 1.0)
+    }
+}
+
+impl Dissolve {
+    /// How much of the court's picture shows at `a` of the way from the last tick to this one (1 without a dissolve):
+    /// the court's own overlays (the score panel) fade with it.
+    pub(super) fn court_share(&self, a: f32) -> f32 {
+        match &self.run {
+            Some(r) if r.to_court => r.share(a),
+            Some(r) => 1.0 - r.share(a),
+            None => 1.0,
+        }
+    }
+
+    /// How much of the cut-away's shot shows (1 without a dissolve): its overlays (the score pop-up) fade with it.
+    pub(super) fn shot_share(&self, a: f32) -> f32 {
+        if self.run.is_some() { 1.0 - self.court_share(a) } else { 1.0 }
+    }
+}
+
+/// [`Dissolve::court_share`] for the overlays' systems (1 outside a match).
+pub(super) fn court_share(d: Option<&Dissolve>, time: Option<&Time<Fixed>>) -> f32 {
+    d.map_or(1.0, |d| d.court_share(time.map_or(1.0, |t| t.overstep_fraction())))
+}
+
+/// [`Dissolve::shot_share`] for the overlays' systems (1 outside a match).
+pub(super) fn shot_share(d: Option<&Dissolve>, time: Option<&Time<Fixed>>) -> f32 {
+    d.map_or(1.0, |d| d.shot_share(time.map_or(1.0, |t| t.overstep_fraction())))
+}
+
+/// After the match's step, before the cut-away's: the match camera as it stands, until a cut-away takes its view.
+fn before_cut(g: Res<Game>, d: Res<Director>, own: Option<Res<OwnCam>>, mut dis: ResMut<Dissolve>) {
+    if d.on_screen() {
+        return;
+    }
+    dis.court = Some((g.cam, g.prev_view));
+    let shown = own_camera::shown(&g, own.as_deref());
+    dis.own = (shown != (g.prev_view, g.cam.view)).then_some(shown);
+}
+
+/// After the cut-away's step: a cut into or out of a shot starts a dissolve; one under way steps its court on.
+fn step(g: Res<Game>, d: Res<Director>, mut dis: ResMut<Dissolve>) {
+    let dis = &mut *dis;
+    let on = d.on_screen();
+    let was = std::mem::replace(&mut dis.was_on, on);
+    if g.instant.replaying {
+        dis.run = None;
+        return;
+    }
+    if let Some(r) = &mut dis.run {
+        r.k += 1;
+        if r.k > TICKS {
+            dis.run = None;
+        } else if let Source::Court { cam, prev, now } = &mut r.from {
+            let next = match cam {
+                Some(c) => {
+                    let players: Vec<_> = g.players.iter().map(|p| p.pos).collect();
+                    c.step(&Scene { players: &players, ball: g.flight.ball.pos });
+                    c.view
+                }
+                None => *now,
+            };
+            *prev = std::mem::replace(now, next);
+        }
+    }
+    if on && !was && g.phase == Phase::Post {
+        // out of the court: its view this tick as the match camera had it before the shot took it
+        let from = match (dis.own, dis.court) {
+            (Some((prev, now)), _) => Source::Court { cam: None, prev, now },
+            (None, Some((c, prev))) => Source::Court { cam: Some(Box::new(c)), prev, now: c.view },
+            (None, None) => return,
+        };
+        dis.run = Some(Run { from, k: 0, to_court: false });
+    } else if !on && was && g.phase == Phase::Serve {
+        dis.run = Some(Run { from: Source::Held, k: 0, to_court: true });
+    }
+}
+
+/// The outgoing picture, the camera drawing the court into it, the pass copying the scene into it and the composite.
+#[derive(Resource)]
+struct Rig {
+    source: Entity,
+    keep: Entity,
+    composite: Entity,
+    picture: Handle<Image>,
+    material: Handle<DissolveMaterial>,
+}
+
+/// The rig's cameras.
+#[derive(Component)]
+struct RigCam;
+
+fn setup(world: &mut World) {
+    let Some(scene) = crate::hud_gamma::scene_image(world) else { return };
+    // raw like the scene image (`hud_gamma`): the composite lays its encoded values over the scene's as they are; no
+    // pixels on the CPU side (the GPU starts it cleared, P57)
+    let picture = world.resource_mut::<Assets<Image>>().add(Image { data: None, copy_on_resize: false, ..Image::new_target_texture(1, 1, TextureFormat::Rgba8Unorm, None) });
+    let quad = world.resource_mut::<Assets<Mesh>>().add(Rectangle::new(2.0, 2.0));
+    let mut materials = world.resource_mut::<Assets<DissolveMaterial>>();
+    let material = materials.add(DissolveMaterial { weight: Vec4::ZERO, picture: picture.clone() });
+    let copy = materials.add(DissolveMaterial { weight: Vec4::ONE, picture: scene });
+    let target = RenderTarget::Image(ImageRenderTarget { handle: picture.clone(), scale_factor: 1.0 });
+    // as the scene cameras (`main.rs`, `hud_gamma::retarget`)
+    let raw = (bevy::core_pipeline::tonemapping::Tonemapping::Linear, bevy::core_pipeline::tonemapping::DebandDither::Disabled);
+    let source = world
+        .spawn((
+            RigCam,
+            Camera3d::default(),
+            // before the match camera (0), whose composite (1) shows its picture
+            Camera { order: -1, is_active: false, ..default() },
+            target.clone(),
+            raw,
+            Projection::Perspective(PerspectiveProjection { far: 20_000.0, ..default() }),
+            Transform::default(),
+        ))
+        .id();
+    // after the match camera: it copies the scene it drew (never on with the composite, which reads the copy)
+    let keep = world
+        .spawn((RigCam, Camera3d::default(), Camera { order: 1, is_active: false, ..default() }, target, raw, Msaa::Off, Transform::default(), RenderLayers::layer(KEEP), bevy::pbr::ReusesShadowMaps))
+        .id();
+    let composite = world
+        .spawn((
+            RigCam,
+            Camera3d::default(),
+            // over the match camera's picture, before the split view's (2) and the calls' (3): the calls go over both
+            Camera { order: 1, is_active: false, clear_color: ClearColorConfig::None, ..default() },
+            bevy::core_pipeline::tonemapping::Tonemapping::Linear,
+            Transform::default(),
+            RenderLayers::layer(COMPOSITE),
+            // it draws one quad, no shadow of its own
+            bevy::pbr::ReusesShadowMaps,
+        ))
+        .id();
+    for (material, layer) in [(material.clone(), COMPOSITE), (copy, KEEP)] {
+        world.spawn((
+            Mesh3d(quad.clone()),
+            MeshMaterial3d(material),
+            Transform::default(),
+            Visibility::default(),
+            RenderLayers::layer(layer),
+            NoFrustumCulling,
+            bevy::light::NotShadowCaster,
+            bevy::light::NotShadowReceiver,
+        ));
+    }
+    world.insert_resource(Rig { source, keep, composite, picture, material });
+}
+
+/// Each frame, after the match camera: the copying pass on while a shot is on screen; in a dissolve the composite at
+/// its weight and, out of the court, the court's camera at its view (between the last two ticks', as the match
+/// camera's). While the loading screen draws everything (`mode.rs` `warm`) they all draw, the composite at weight 0, so
+/// their pipelines compile behind the cover.
+#[allow(clippy::too_many_arguments)]
+fn draw(
+    dis: Res<Dissolve>,
+    rig: Option<Res<Rig>>,
+    time: Res<Time<Fixed>>,
+    window: Query<&Window>,
+    loading: Query<&crate::mode::Loading>,
+    main: Query<(&Camera, &Transform, &Msaa), (With<Orbit>, Without<RigCam>)>,
+    mut cams: Query<(&mut Camera, &mut Transform, &mut Projection, &mut Msaa), With<RigCam>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<DissolveMaterial>>,
+) {
+    let Some(rig) = rig else { return };
+    let warming = loading.iter().any(|l| l.built);
+    let main = main.single().ok().filter(|_| super::split_view::split_shown().is_none());
+    let court = dis.run.as_ref().and_then(|r| match &r.from {
+        Source::Court { prev, now, .. } => Some((*prev, *now)),
+        Source::Held => None,
+    });
+    let shown = main.is_some() && (warming || dis.run.is_some() || dis.was_on);
+    let on = [
+        (rig.source, warming || court.is_some()),
+        (rig.keep, warming || (dis.was_on && dis.run.is_none())),
+        (rig.composite, warming || dis.run.is_some()),
+    ];
+    for (e, want) in on {
+        if let Ok((mut c, ..)) = cams.get_mut(e)
+            && c.is_active != (want && shown)
+        {
+            c.is_active = want && shown;
+        }
+    }
+    let Some((main, main_tf, msaa)) = main.filter(|_| shown) else { return };
+    let a = time.overstep_fraction();
+    let weight = dis.run.as_ref().map_or(0.0, |r| 1.0 - r.share(a));
+    if materials.get(&rig.material).is_some_and(|m| m.weight.x != weight) {
+        materials.get_mut(&rig.material).expect("checked").weight.x = weight;
+    }
+    // the scene's size (the composite's picture fills it)
+    if let Some(size) = main.physical_target_size()
+        && images.get(&rig.picture).is_some_and(|i| i.size() != size)
+    {
+        images.get_mut(&rig.picture).expect("checked").resize(Extent3d { width: size.x.max(1), height: size.y.max(1), depth_or_array_layers: 1 });
+    }
+    let (clear, msaa) = (main.clear_color, *msaa);
+    let Ok((mut c, mut tf, mut proj, mut m)) = cams.get_mut(rig.source) else { return };
+    // the scene cameras' encoded clear colour (`hud_gamma::clear`)
+    let same = match (&c.clear_color, &clear) {
+        (ClearColorConfig::Custom(x), ClearColorConfig::Custom(y)) => x == y,
+        (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+    };
+    if !same {
+        c.clear_color = clear;
+    }
+    m.set_if_neq(msaa);
+    let Some((prev, now)) = court else {
+        *tf = *main_tf;
+        return;
+    };
+    let mix = |x: [f32; 3], y: [f32; 3]| Vec3::from(x).lerp(Vec3::from(y), a).to_array();
+    let (eye, pitch, yaw) = super::orbit_from(mix(prev.eye, now.eye), mix(prev.rot[2], now.rot[2]));
+    let fov = prev.fov + (now.fov - prev.fov) * a;
+    let rot = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+    *tf = Orbit { focus: eye - rot * Vec3::Z * 40.0, radius: 40.0, yaw, pitch }.transform();
+    if let Projection::Perspective(p) = &mut *proj {
+        // as the match camera's (`play::camera`)
+        let aspect = window.single().map_or(4.0 / 3.0, crate::play::widescreen::scene_aspect);
+        p.fov = 2.0 * (fov.tan() * SHOWN_ASPECT.max(1.0 / aspect)).atan();
+        p.near = 0.1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view() -> View {
+        View { rot: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], eye: [0.0; 3], fov: 0.5 }
+    }
+
+    fn running(k: u32, to_court: bool) -> Dissolve {
+        Dissolve { run: Some(Run { from: Source::Court { cam: None, prev: view(), now: view() }, k, to_court }), ..default() }
+    }
+
+    /// The incoming shot takes over in even steps over the dissolve's ticks, from nothing on the cut's tick to all of
+    /// the screen a tick after the last.
+    #[test]
+    fn share_runs_over_the_ticks() {
+        let d = running(0, false);
+        assert_eq!(d.court_share(0.0), 1.0);
+        let r = d.run.as_ref().unwrap();
+        assert!((r.share(1.0) - 1.0 / 15.0).abs() < 1e-6);
+        let last = running(TICKS, false);
+        assert!((last.run.as_ref().unwrap().share(1.0) - 1.0).abs() < 1e-6);
+        // halfway through each way: the court's share falls going out and rises coming back
+        assert!(running(7, false).court_share(0.5) > running(8, false).court_share(0.0));
+        assert!((running(7, false).court_share(0.5) - 0.5).abs() < 1e-6);
+        assert!((running(7, true).court_share(0.5) - 0.5).abs() < 1e-6);
+        assert!(running(3, true).court_share(0.0) < running(4, true).court_share(0.0));
+    }
+
+    /// Without a dissolve, or outside a match, the court's overlays show in full.
+    #[test]
+    fn court_shows_without_a_dissolve() {
+        assert_eq!(Dissolve::default().court_share(0.3), 1.0);
+        assert_eq!(court_share(None, None), 1.0);
+        assert_eq!(court_share(Some(&running(0, true)), None), 1.0 / 15.0);
+        assert_eq!(Dissolve::default().shot_share(0.3), 1.0);
+        assert_eq!(shot_share(None, None), 1.0);
+        assert!((running(7, true).shot_share(0.5) - 0.5).abs() < 1e-6);
+        assert!(running(3, false).shot_share(0.0) < running(4, false).shot_share(0.0));
+    }
+}

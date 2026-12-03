@@ -13,6 +13,7 @@ pub mod court_anim;
 pub mod cpu_morph;
 pub mod calm;
 pub mod cull;
+pub mod dissolve;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod disc;
 #[cfg(target_os = "ios")]
