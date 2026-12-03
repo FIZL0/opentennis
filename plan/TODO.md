@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F63** Build the option a person approves on concept K14's page: Menu scene change: original-style zoom/blur fade between menu screens instead of the slide | files: crates/hst/src/play/main_menu/slide.rs, crates/hst/src/play/main_menu/slide/zoom.rs — approved (https://claude.ai/artifact/5A8VJQMxaKjhHmU2wUxfRS): option A: dissolve like the original. Between points, court view to player close-up and back: a plain ~14-frame alpha blend (about 1/4 s) both ways, both cameras still drawing and animating; the score board and pop-ups fade with the shot they belong to. No blur, no zoom, no dip to black. Presentation only: no sim RNG or match-timing change, replay tests stay exact. The build is the in-match cutaway camera (crates/hst-play/src/play/alt_camera.rs and its renderer), not main_menu/slide.rs. Original frames: context/k-blurfade/orig/point_out, orig/point_in
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

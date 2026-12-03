@@ -755,7 +755,10 @@ fn draw(
     (names, mut plates): (Option<Res<super::name_tags::Names>>, ResMut<super::name_tags::Plates>),
     mut q: Query<(&Slot, &mut ImageNode, &mut Node, &mut Visibility, Option<&ChildOf>)>,
     parents: Query<&ComputedNode>,
+    (dissolve, time): (Option<Res<super::cutaway_dissolve::Dissolve>>, Option<Res<Time<Fixed>>>),
 ) {
+    // K14: it fades with the cut-away's shot as the picture dissolves into or out of it
+    let shown = super::cutaway_dissolve::shot_share(dissolve.as_deref(), time.as_deref());
     let (Some(art), Some(panel_art), Some(colours)) = (art, panel_art, colours) else {
         return;
     };
@@ -827,7 +830,7 @@ fn draw(
         // B160: a face is its whole image (INPANE's 64×64, or a baked one's larger square)
         let rect = (!matches!(quad.tex, Tex::Face(_))).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = quad.rgb.map(|c| c / 128.0);
-        crate::ui_pool::paint(&mut img, handle.clone(), rect, Color::srgba(r, g, b, quad.alpha / 128.0));
+        crate::ui_pool::paint(&mut img, handle.clone(), rect, Color::srgba(r, g, b, quad.alpha / 128.0 * shown));
         let [x, y, w, h] = quad.dst;
         let px = up.and_then(|u| parents.get(u.parent()).ok()).map_or(Vec2::ZERO, ComputedNode::size);
         crate::play::widescreen::put_snapped(&mut node, x / 6.4, y / 4.48, w / 6.4, h / 4.48, px);
