@@ -64,12 +64,28 @@ impl Menu {
         true
     }
 
-    /// 1P's □ on the card it's on (`true`: taken).
+    /// 1P's □ on the card it's on, or (B881) while it picks for the computer player it just added (`true`: taken).
     pub(super) fn remove_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
-        match self.remove_target(dev).filter(|_| k.page) {
+        if !k.page {
+            return false;
+        }
+        if let Some(p) = self.added_com_target(dev) {
+            self.drop_added_com(p, out);
+            return true;
+        }
+        match self.remove_target(dev) {
             Some(p) => self.remove_card(p, out),
             None => false,
         }
+    }
+
+    /// B881: the computer player `dev` added on the select and still picks for, which its □ takes off again (Remove
+    /// is □ on every screen; ○ still backs out of the add too).
+    pub(super) fn added_com_target(&self, dev: Dev) -> Option<usize> {
+        if self.screen != Screen::Chars || self.card_hover.is_some() || self.carry.is_some() {
+            return None;
+        }
+        self.driven(dev).filter(|&p| self.adds_for(p, dev))
     }
 
     /// A tap on slot `p`'s Remove pill (`dev`: the pointer's): the keyboard's mouse or 1P's own device, not another

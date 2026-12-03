@@ -3,7 +3,7 @@ use super::*;
 
 /// Doubles, 1P alone: its ready pick leaves its cursor on its own card, the three other slots open with no computer
 /// pick started; ↑ onto the cards and ✕ on an open one adds a computer player there and opens its pick for 1P (✕ on a
-/// face picks; ○ takes it off again); Start fills the slots still open with their automatic computer picks.
+/// face picks; □ takes it off again, B881); Start fills the slots still open with their automatic computer picks.
 #[test]
 fn p1_adds_a_computer_on_an_open_card() {
     let key = |f: fn(&mut Press) -> &mut bool| press(f);
@@ -21,19 +21,22 @@ fn p1_adds_a_computer_on_an_open_card() {
     m.step(Dev::Keys, key(|p| &mut p.ok));
     assert_eq!((m.bots[1], m.card_hover, m.driven(Dev::Keys)), (true, None, Some(1)));
     assert!(!m.players[1].ready && !m.add_com_slot(1));
-    assert!(legend::acts(&m, Dev::Keys).contains(&(legend::Act::Back, "Remove".into())));
+    // B881: Remove is □, as on every screen (not Singles / Doubles while picking for it); ○ is Back
+    let acts = legend::acts(&m, Dev::Keys);
+    assert!(acts.contains(&(legend::Act::Page, "Remove".into())) && acts.contains(&(legend::Act::Back, "Back".into())), "{acts:?}");
+    assert!(!acts.iter().any(|(a, l)| *a == legend::Act::Page && l != "Remove"), "{acts:?}");
     // the COM cursor moves on its own grid; ✕ on a face picks it, and 1P is back on its own card
     m.step(Dev::Keys, key(|p| &mut p.right));
     let c = m.grid_cell(1);
     m.step(Dev::Keys, key(|p| &mut p.ok));
     assert!(m.players[1].ready && m.cell(1) == c);
     assert_eq!((m.screen, m.driven(Dev::Keys)), (Screen::Chars, Some(0)));
-    // B857: and up on the next card, 3P's: added, then ○ takes it off again, open as before, the cursor still on it
+    // B857: and up on the next card, 3P's: added, then □ (B881) takes it off again, open as before, the cursor still on it
     assert_eq!(m.card_hover, Some(2));
     m.step(Dev::Keys, key(|p| &mut p.ok));
     assert_eq!((m.driven(Dev::Keys), m.card_hover), (Some(2), None));
-    m.step(Dev::Keys, key(|p| &mut p.back));
-    assert!(m.add_com_slot(2) && !m.bots[2]);
+    m.step(Dev::Keys, key(|p| &mut p.page));
+    assert!(m.add_com_slot(2) && !m.bots[2] && m.doubles, "□ removed it, no mode swap");
     assert_eq!((m.screen, m.driven(Dev::Keys), m.card_hover), (Screen::Chars, Some(0), Some(2)));
     // ↓ (1P's pick in: off the cards, as from its grid) to the strip, Start: 3P and 4P fill with their automatic picks
     m.step(Dev::Keys, key(|p| &mut p.down));

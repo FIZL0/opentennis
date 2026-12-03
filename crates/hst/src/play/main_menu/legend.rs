@@ -220,7 +220,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if let Some(v) = m.name_acts(np, dev) {
                 return v.into_iter().map(|(a, l)| (a, l.to_string())).collect();
             }
-            if m.online_can_swap(dev) {
+            if m.added_com_target(dev).is_some() {
+                // B881: □ takes off the computer player it just added (Remove is □ on every screen)
+                v.push((Act::Page, "Remove"));
+            } else if m.online_can_swap(dev) {
                 // B792: online the host's □ cycles Singles, Doubles, Tournament as the lobby's (`Mode`)
                 v.push((Act::Page, "Mode"));
             } else if m.can_swap(dev) {
@@ -267,8 +270,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if me.ready {
                 v.push((Act::Back, "Cancel"));
             } else if m.adds_for(p, dev) {
-                // B828a: off goes the computer player it added
-                v.push((Act::Back, "Remove"));
+                // B828a: ○ backs out of adding the computer player (B881: Remove is its □, above)
+                v.push((Act::Back, "Back"));
             } else if m.online() && m.net.edit == Some(p) || m.seats[p].is_none() && m.players.iter().take(m.players()).any(|q| q.ready) {
                 v.push((Act::Back, "Back"));
             } else if m.seats[p] == Some(dev) && m.droppable(p) {
