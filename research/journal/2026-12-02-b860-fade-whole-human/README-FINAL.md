@@ -21,6 +21,9 @@
 - A remembered material that is no longer drawn under the figure gets its alpha and key back at once.
 - When the fade ends, everything gets back what it had. The B693 rule stays: only modulate and blend are restored;
   the mirror is kept as it is now.
+- Draws "outside the figure": none found. Second draws (TEST 20..29) and seat parts are spawned under the rig,
+  handicap weights under its joints, and split-view twin copies wear the original's material handle, so walking the
+  figure covers them all.
 - Cost: one walk over the figure's descendants per frame, only while faded.
 
 ## Check
