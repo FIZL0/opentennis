@@ -177,7 +177,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
                 d.text(&format!("{}", k + 1), rx + 10.0, ry + 6.0, 14.0, if on { INK } else { [100.0; 3] });
                 let s = editing.map_or_else(|| names.get(k).cloned().unwrap_or_default(), |t| format!("{}_", t.1));
                 fit_text(d, &s, rx + 40.0, ry + 5.0, 16.0, rw - 80.0, if on { INK } else { WHITE });
-                if !guest && !m.cup_guest_line(k) {
+                if !guest && !m.cup_guest_person(k) {
                     // one tap takes the person off the list
                     let xr = [rx + rw - 30.0, ry + 3.0, 24.0, rh - 6.0];
                     d.label("x", xr[0] + 12.0, ry + 4.0, 16.0, 20.0, if on { INK } else { MUTED });
