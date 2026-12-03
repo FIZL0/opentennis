@@ -635,7 +635,8 @@ pub fn storage_buffers_are_unsupported(limits: &WgpuLimits) -> bool {
 
 /// A switch set before the renderer starts: 0 Bevy's choice, 1 on, 2 off.
 pub static GPU_PREPROCESS_SWITCH: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-/// A switch set before the renderer starts: 0 the default (on where [`gpu_preprocessing_blocked`] is), 1 on, 2 off.
+/// A switch set before the renderer starts: 0 the default (on for every Adreno and where
+/// [`gpu_preprocessing_blocked`] is), 1 on, 2 off.
 pub static UNIFORM_SKINS_SWITCH: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 static UNIFORM_SKINS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
@@ -660,8 +661,23 @@ pub fn choose_skin_buffers(adapter_info: &RenderAdapterInfo) -> bool {
     *UNIFORM_SKINS.get_or_init(|| match UNIFORM_SKINS_SWITCH.load(core::sync::atomic::Ordering::Relaxed) {
         1 => true,
         2 => false,
-        _ => gpu_preprocessing_blocked(adapter_info),
+        _ => uniform_skins_by_default(adapter_info),
     })
+}
+
+// HST (B895): an Adreno 740 (Retroid Pocket Nova, Qualcomm driver of 12/27/23), which Bevy leaves on GPU
+// preprocessing, drew no players either until uniform skins were turned on, with GPU preprocessing on or off; so
+// every Adreno takes uniform skins by default, and GPU preprocessing stays Bevy's choice.
+
+/// The skin layout with no `uniform_skins` switch: uniform buffers on every Adreno (Android only, like
+/// [`get_adreno_model`]) and wherever [`gpu_preprocessing_blocked`] is.
+fn uniform_skins_by_default(adapter_info: &RenderAdapterInfo) -> bool {
+    (cfg!(target_os = "android") && is_adreno_name(&adapter_info.name)) || gpu_preprocessing_blocked(adapter_info)
+}
+
+/// True if an adapter name is a Qualcomm Adreno's as its Android driver reports it ("Adreno (TM) 740").
+pub fn is_adreno_name(name: &str) -> bool {
+    name.starts_with("Adreno (TM) ")
 }
 
 /// True if skins and morph weights go in uniform buffers: storage buffers are unsupported, or
