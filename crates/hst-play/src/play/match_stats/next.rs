@@ -5,7 +5,8 @@
 //!
 //! The pick goes to the front-end the match goes back to ([`take`]): the match itself only fades out as Continue
 //! did. B834: a Gauntlet run's match ([`set_run`]) has only Next Match and Return to the Menu. B837: a Challenge
-//! match ([`set_challenge`]) Next Match and Return to the Menu after a win, Try Again and Return to the Menu after a loss. Presentation only: nothing here reads or moves the sim, its RNG or the match's clock.
+//! match ([`set_challenge`]) Next Match and Return to the Menu after a win, Try Again and Return to the Menu after a loss. B894: a Daily challenge match ([`set_daily`]) Next Match and Return to the Menu after a win with tiers
+//! left, Return to the Menu only after a loss or the last tier. Presentation only: nothing here reads or moves the sim, its RNG or the match's clock.
 
 use super::{Quad, Tex, WHITE};
 use bevy::prelude::*;
@@ -33,6 +34,9 @@ static NEXT: Mutex<Option<Next>> = Mutex::new(None);
 static RUN: AtomicBool = AtomicBool::new(false);
 /// B837: the match being played is a Challenge match (offline), set by the front-end at its launch.
 static CHALLENGE: AtomicBool = AtomicBool::new(false);
+
+/// B894: the match being played is an offline Daily challenge tier's: 0 not one, 1 with tiers after it, 2 the last.
+static DAILY: AtomicU8 = AtomicU8::new(0);
 
 /// B849: the online match being played is a Challenge team-up's: 0 not one, 1 on its host, 2 on a guest.
 static TEAM: AtomicU8 = AtomicU8::new(0);
@@ -87,6 +91,31 @@ fn shot_outcome() -> Option<bool> {
     })
 }
 
+/// B894: whether the match about to start is an offline Daily challenge tier's, and `Some(true)` its last tier (its
+/// result screen then offers Next Match after a win with tiers left, and Return to the Menu).
+pub fn set_daily(last: Option<bool>) {
+    DAILY.store(match last {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    }, Relaxed);
+}
+
+/// `Some(last)` in an offline Daily challenge tier's match ([`set_daily`]).
+fn daily() -> Option<bool> {
+    match DAILY.load(Relaxed) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+/// B894: a Daily challenge tier's pills after a win (`won`) or a loss, on its last tier (`last`) or not: the run goes
+/// on only after a win with tiers left; a loss or the last tier ends it (one run a day), so never Rematch or Try Again.
+pub fn daily_pills(won: bool, last: bool) -> &'static [Next] {
+    if won && !last { &[Next::NextMatch, Next::Menu] } else { &[Next::Menu] }
+}
+
 /// B834: whether the match about to start is a Gauntlet run's (its result screen then offers Next Match and Return to
 /// the Menu only).
 pub fn set_run(on: bool) {
@@ -114,6 +143,9 @@ pub(super) fn pills(online: bool) -> &'static [Next] {
     if let Some(host) = team().filter(|_| online) {
         return team_challenge_pills(host, shot_outcome().unwrap_or_else(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)));
     }
+    if let Some(last) = daily().filter(|_| !online) {
+        return daily_pills(shot_outcome().unwrap_or_else(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)), last);
+    }
     match challenge() {
         Some(won) if !online => challenge_pills(won),
         _ => pills_for(online, run()),
@@ -137,7 +169,7 @@ pub fn pills_for(online: bool, run: bool) -> &'static [Next] {
 /// The words on the pills and the notes, in [`label`]'s order: a pill's own (local, online Rematch differs only in its
 /// note).
 pub(super) const LABELS: [&str; 6] = ["Rematch", "New Match", "Return to the Menu", "Back to Lobby", "Next Match", "Try Again"];
-pub(super) const NOTES: [&str; 9] = [
+pub(super) const NOTES: [&str; 10] = [
     "Same players, court and rules",
     "Change picks, court or rules",
     "Back to the main menu",
@@ -147,6 +179,7 @@ pub(super) const NOTES: [&str; 9] = [
     "Back to the main menu, the run kept",
     "The next match on the list, same picks",
     "Same match, same picks",
+    "The next tier: pick your player",
 ];
 /// The notes' sheets are this wide (the pills' are 256).
 pub(super) const NOTE_W: usize = 448;
@@ -158,6 +191,7 @@ fn words(n: Next, online: bool) -> (usize, usize) {
         Next::NewMatch => (1, 1),
         Next::Menu => (2, if run() && !online { 6 } else { 2 }),
         Next::Lobby => (3, 4),
+        Next::NextMatch if daily().is_some() && !online => (4, 9),
         Next::NextMatch => (4, if (challenge().is_some() && !online) || (online && team().is_some()) { 7 } else { 5 }),
         Next::TryAgain => (5, 8),
     }
@@ -327,6 +361,16 @@ mod tests {
         assert_eq!(challenge_pills(false), [Next::TryAgain, Next::Menu]);
         assert_eq!(LABELS[words(Next::TryAgain, false).0], "Try Again");
         assert_eq!(NOTES[words(Next::TryAgain, false).1], "Same match, same picks");
+    }
+
+    /// B894: a Daily challenge tier lists Next Match and Return to the Menu after a win with tiers left, Return to the
+    /// Menu only after a loss or the last tier.
+    #[test]
+    fn daily_pills_after_win_loss_and_last_tier() {
+        assert_eq!(daily_pills(true, false), [Next::NextMatch, Next::Menu]);
+        for (won, last) in [(false, false), (false, true), (true, true)] {
+            assert_eq!(daily_pills(won, last), [Next::Menu], "{won} {last}");
+        }
     }
 
     /// B849: a Challenge team-up online: the host's menu Next Match or Try Again and Back to Lobby, never Rematch; a
