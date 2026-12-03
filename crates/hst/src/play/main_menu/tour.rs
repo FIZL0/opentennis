@@ -373,10 +373,9 @@ impl Menu {
         super::step_rows(k, lines.len(), &mut self.sel, out);
         self.sel = self.sel.min(lines.len() - 1);
         let line = lines[self.sel];
-        let d = k.right as i32 - k.left as i32;
         // B825: Who's playing? standing for an online lobby, and a guest's line on it
         let (lobby_page, guest_line) = (self.cup_page(), matches!(line, Line::Name(i) if self.cup_guest_person(i)));
-        // F67: ✕ on a rule opens its dropdown on the value it has (← → still step it unopened)
+        // F67: ✕ on a rule opens its dropdown on the value it has (B877: ← → don't step it)
         if k.ok && let Some((now, _)) = self.tour_rule_at(line) {
             self.listing = Some(now);
             out.push(Sound(2));
@@ -402,15 +401,6 @@ impl Menu {
             out.push(Sound(1));
             return;
         }
-        let step = if k.ok { 1 } else { d };
-        let r = &mut e.rules;
-        let cycle = |v: Option<usize>, d: i32| -> Option<usize> {
-            // Random, then each court
-            let i = v.map_or(0, |c| c + 1) as i32;
-            let n = COURTS as i32 + 1;
-            let i = (i + d).rem_euclid(n);
-            (i > 0).then(|| i as usize - 1)
-        };
         match line {
             Line::Name(_) if (k.ok || k.page) && guest_line => out.push(Sound(3)),
             Line::Name(i) if k.ok => {
@@ -423,33 +413,6 @@ impl Menu {
             }
             Line::Add if k.ok => self.tour_type(dev, NEW, String::new(), out),
             Line::Saved(j) if k.ok => self.tour_pick_saved(j, out),
-            Line::Format if step != 0 => {
-                // B859a: the people list stays; they're paired into teams at the draw
-                out.push(Sound(if e.toggle_doubles() { 0 } else { 3 }));
-            }
-            Line::Courts if step != 0 => {
-                r.court = cycle(r.court, step);
-                out.push(Sound(0));
-            }
-            Line::Final if step != 0 => {
-                r.final_court = cycle(r.final_court, step);
-                out.push(Sound(0));
-            }
-            Line::Sets if step != 0 => {
-                let i = SETS.iter().position(|&s| s == r.sets).unwrap_or(0) as i32;
-                r.sets = SETS[(i + step).rem_euclid(SETS.len() as i32) as usize];
-                out.push(Sound(0));
-            }
-            Line::Games if step != 0 => {
-                let i = GAMES.iter().position(|&g| g == r.games).unwrap_or(1) as i32;
-                r.games = GAMES[(i + step).rem_euclid(GAMES.len() as i32) as usize];
-                out.push(Sound(0));
-            }
-            Line::Cpu if step != 0 => {
-                let i = CpuMatches::ALL.iter().position(|&c| c == r.cpu).unwrap_or(0) as i32;
-                r.cpu = CpuMatches::ALL[(i + step).rem_euclid(3) as usize];
-                out.push(Sound(0));
-            }
             Line::Draw if k.ok => self.tour_draw(out),
             _ => {}
         }
