@@ -583,6 +583,8 @@ fn start(argv: Vec<String>) {
     app.add_plugins(graphics::plugin::<play::Game>).insert_resource(gfx);
     app.add_plugins((noise::plugin, mash::plugin, spring::plugin, chat::plugin, vertex_patch::plugin));
     app.add_plugins(device::plugin);
+    // B870: the disc characters' back hair kept outside the body
+    app.add_plugins(hst_base::hair_chain::plugin);
     // M91a1: the iPhone's on-screen pad, kept through mode switches
     app.add_plugins(play::touch_pad::plugin);
     // B748: no splash to tap first

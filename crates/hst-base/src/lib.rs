@@ -36,6 +36,7 @@ pub mod fbdev;
 pub mod graphics;
 pub mod device;
 pub mod handshake;
+pub mod hair_chain;
 pub mod grades;
 pub mod gs;
 pub mod modfs;
