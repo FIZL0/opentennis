@@ -97,7 +97,13 @@ pub fn asked(motion: usize) -> usize {
     }
 }
 
+/// Whether the match's post-match result phase is on (set by the match; off outside one), where characters 0 and 2
+/// keep the hair as the clip poses it whatever they play.
+#[derive(Resource, Default)]
+pub struct AfterMatch(pub bool);
+
 pub fn plugin(app: &mut App) {
+    app.init_resource::<AfterMatch>();
     app.add_systems(
         Update,
         (
@@ -132,14 +138,15 @@ pub fn bend(
     )>,
     mut joints: Query<&mut Transform>,
     mut locals: Local<Vec<Transform>>,
+    after_match: Option<Res<AfterMatch>>,
 ) {
+    let after_match = after_match.is_some_and(|a| a.0);
     for (rig, chain, motion, minor, shown) in &rigs {
         if crate::character::put_away(minor, shown) {
             continue;
         }
         let id = motion.map_or(0, |m| m.id);
-        // ponytail: the post-match result phase isn't told apart here yet (its poses are reactions, kept alike)
-        if kept(chain.character, id, asked(id), false) {
+        if kept(chain.character, id, asked(id), after_match) {
             continue;
         }
         locals.clear();

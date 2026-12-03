@@ -728,6 +728,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(umpire_mod::plugin);
     app.add_plugins(no_hud::plugin);
     app.add_plugins(save_game::plugin);
+    app.add_systems(Update, hair_after_match.before(hst_base::hair_chain::bend));
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Last, |g: Option<Res<Game>>| crate::web::in_match(g.is_some()));
     // M176: the match's ticks a second (`--match-hz`: 60, or 50 for the European original)
@@ -4962,3 +4963,14 @@ fn serve_character(iso: &mut Iso, n: usize, aim: hst_sim::shot::AimStats, d: &mu
     d.max_angle = aim.con[2] as f32;
 }
 
+
+/// Tells the back-hair chain when the match's result phase is on: from the umpire's match call on (the players freeze
+/// there until the match is over). Off outside a match.
+// ponytail: the match-over phase itself isn't played (the next match starts once her match call is over)
+fn hair_after_match(g: Option<Res<Game>>, after: Option<ResMut<hst_base::hair_chain::AfterMatch>>) {
+    let Some(mut after) = after else { return };
+    let on = g.is_some_and(|g| g.post.as_ref().is_some_and(|p| p.calling_match));
+    if after.0 != on {
+        after.0 = on;
+    }
+}
