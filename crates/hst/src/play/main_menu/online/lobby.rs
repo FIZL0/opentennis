@@ -48,9 +48,10 @@ pub(in super::super) fn state(r: &Room, i: usize) -> State {
     }
 }
 
-/// The ready seats and all of them, for Start's "n of N ready".
+/// The ready seats and all of them, for Start's "n of N ready" (F69: a team-up room's people's seats only).
 pub(in super::super) fn ready_count(r: &Room) -> (usize, usize) {
-    ((0..r.seats.len()).filter(|&i| state(r, i) == State::Ready).count(), r.seats.len())
+    let seats = || (0..r.seats.len()).filter(|&i| super::team_cards::counted(r, i));
+    (seats().filter(|&i| state(r, i) == State::Ready).count(), seats().count())
 }
 
 /// The title's room in the top bar (mockup px), left of Copy link.
@@ -417,6 +418,22 @@ fn strip(d: &mut Draw, m: &Menu, r: Option<&Room>, g: &frame::Geo, on: &dyn Fn(I
     }
 }
 
+/// The Start button's small line: "n of N ready", then who is still picking, else the mod `fetching` the match waits
+/// for, else the seats a lobby opened to online has, else the computer players filling open seats.
+pub(in super::super) fn ready_line(m: &Menu, r: &Room, fetching: Option<&str>) -> String {
+    let (n, of) = ready_count(r);
+    let picking = (0..r.seats.len()).find(|&i| state(r, i) == State::Picking).and_then(|i| r.seats[i].as_ref().map(|s| super::seat_name(m, r, i, &s.peer)));
+    match (&picking, super::team_cards::open_shown(r)) {
+        (Some(p), _) => format!("{n} of {of} ready · {p} is still picking"),
+        (None, _) if let Some(f) = fetching => format!("{n} of {of} ready · downloading a mod: {f}"),
+        // B838: a Gauntlet run opened to online: one seat for a buddy, then full
+        (None, _) if let Some(w) = super::open::gauntlet_seats_word(r) => format!("{n} of {of} ready · {w}"),
+        (None, 0) if n == of => "Everyone ready".to_string(),
+        (None, 0) => format!("{n} of {of} ready"),
+        (None, open) => format!("{n} of {of} ready · +{open} COM"),
+    }
+}
+
 /// The host's Start ("n of N ready · who is still picking") or a guest's Ready / Not ready; before the lobby is open,
 /// what it waits for (no tap).
 fn start_button(d: &mut Draw, m: &Menu, r: Option<&Room>, g: &frame::Geo, items: &[Item], on: &dyn Fn(Item) -> bool) {
@@ -427,18 +444,9 @@ fn start_button(d: &mut Draw, m: &Menu, r: Option<&Room>, g: &frame::Geo, items:
     };
     let Some(k) = items.iter().position(|it| matches!(it, Item::Button("Start" | "Ready"))) else { return };
     let (n, of) = ready_count(r);
-    let picking = (0..r.seats.len()).find(|&i| state(r, i) == State::Picking).and_then(|i| r.seats[i].as_ref().map(|s| super::seat_name(m, r, i, &s.peer)));
-    // M122: then a player whose mods' looks are still downloading (the match waits for them)
+    // M122: a player whose mods' looks are still downloading (the match waits for them)
     let fetching = super::downloading(m, r);
-    let ready = match (&picking, r.open()) {
-        (Some(p), _) => format!("{n} of {of} ready · {p} is still picking"),
-        (None, _) if let Some(f) = &fetching => format!("{n} of {of} ready · downloading a mod: {f}"),
-        // B838: a Gauntlet run opened to online: one seat for a buddy, then full
-        (None, _) if let Some(w) = super::open::gauntlet_seats_word(r) => format!("{n} of {of} ready · {w}"),
-        (None, 0) if n == of => "Everyone ready".to_string(),
-        (None, 0) => format!("{n} of {of} ready"),
-        (None, open) => format!("{n} of {of} ready · +{open} COM"),
-    };
+    let ready = ready_line(m, r, fetching.as_deref());
     let (big, small, play) = match items[k] {
         _ if m.counting() > 0 => (format!("Cancel ({})", m.counting()), "The match is starting".to_string(), false),
         // M161: the start waits for the downloads (then counts down by itself), or for a choice about a mod

@@ -267,7 +267,7 @@ impl Menu {
         // B616: the local confirm screen's cards carry the handicap stepper
         let stepper = !self.online() && matches!(self.screen, Screen::Confirm | Screen::Playing);
         let compact = std::array::from_fn(|p| self.compact(p));
-        if stepper { roster::columns_stepped([l, t + band, r, b], self.players(), compact, true) } else { roster::columns_mixed([l, t + band, r, b], self.players(), compact) }
+        if stepper { roster::columns_stepped([l, t + band, r, b], self.lobby_cards(), compact, true) } else { roster::columns_mixed([l, t + band, r, b], self.lobby_cards(), compact) }
     }
 
     /// B201: the select of an online room not started yet.
