@@ -368,7 +368,16 @@ impl Record {
         // an asset path (`embedded://…`) through the asset server, which hands the game's own load of it this
         // handle's asset while the pre-warmed pipeline holds it (one only `Assets` holds, it would load anew)
         if path.contains("://") {
-            return Ok(server.get_handle(path.to_string()).unwrap_or_else(|| server.load(path.to_string())));
+            if let Some(handle) = server.get_handle(path.to_string()) {
+                return Ok(handle);
+            }
+            // one a newer build embedded and this one didn't (B876): left out, not loaded (it would log every frame)
+            if let Some(embedded) = path.strip_prefix("embedded://")
+                && !Self::embedded(server, embedded)
+            {
+                return Err(Miss::Gone);
+            }
+            return Ok(server.load(path.to_string()));
         }
         if !ids.contains_key(path) {
             // by path, a path two shaders share left out
@@ -384,6 +393,14 @@ impl Record {
             ids.retain(|p, _| !shared.contains(p));
         }
         ids.get(path).and_then(|&id| shaders.get_strong_handle(id)).ok_or(Miss::Gone)
+    }
+
+    /// Whether this build embeds an asset at `path` (an `embedded://` path without the prefix). The embedded source
+    /// reads from memory, so the read is ready at once.
+    fn embedded(server: &AssetServer, path: &str) -> bool {
+        server
+            .get_source(bevy::asset::io::embedded::EMBEDDED)
+            .is_ok_and(|source| bevy::tasks::block_on(source.reader().read(std::path::Path::new(path))).is_ok())
     }
 
     /// The record to save: the entries a match asked for within [`KEEP`] matches (the newest [`MAX`]), tables rebuilt.
@@ -596,5 +613,33 @@ mod tests {
         let mut shaders = Assets::<Shader>::default();
         shaders.add(wesl("import test::view::a;\n@vertex fn vertex() { let x = a; }".into(), "main"));
         assert_eq!(fed((shaders, Handle::default())), Err(Miss::Changed), "an import not loaded yet");
+    }
+
+    /// A recorded `embedded://` shader this build doesn't embed (written by a newer build) is left out without a load,
+    /// so the asset server never logs it missing; one this build embeds loads through the asset server.
+    #[test]
+    fn a_shader_this_build_never_embedded_is_left_out() {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default())).init_asset::<Shader>();
+        app.world().resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>().insert_asset(
+            "hst_base/here.wesl".into(),
+            std::path::Path::new("hst_base/here.wesl"),
+            b"@vertex fn vertex() {}".as_slice(),
+        );
+        let w = app.world_mut();
+        let server = w.resource::<AssetServer>().clone();
+        let mut shaders = w.remove_resource::<Assets<Shader>>().unwrap();
+        let mut ids = HashMap::new();
+        assert_eq!(Record::shader("embedded://hst_base/nope.wesl", &server, &mut shaders, &mut ids).err(), Some(Miss::Gone));
+        assert!(server.get_handle::<Shader>("embedded://hst_base/nope.wesl").is_none(), "nothing loaded");
+        // a record entry naming it, as a newer build writes one
+        let mut record = Record { version: VERSION, device: "test".into(), ..default() };
+        let shader = shaders.add(Shader::from_wgsl("@vertex fn vertex() {}", "test/pipelines.wgsl"));
+        let p = record.entry(&desc(&shader, "p", 1), &shaders, &mut Hashes::default()).unwrap();
+        record.pipelines.push((p, 0));
+        record.shaders = vec!["embedded://hst_base/nope.wesl".into()];
+        assert_eq!(record.descriptor(&record.pipelines[0].0, &server, &mut shaders, &mut ids, &mut Hashes::default()).err(), Some(Miss::Gone));
+        assert!(server.get_handle::<Shader>("embedded://hst_base/nope.wesl").is_none(), "nothing loaded");
+        assert!(Record::shader("embedded://hst_base/here.wesl", &server, &mut shaders, &mut ids).is_ok(), "an embedded one loads");
     }
 }
