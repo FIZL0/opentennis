@@ -238,20 +238,55 @@ impl Entry {
 
     /// B859a: the people list put back on the cup's lines in order: one person to a line in singles, two in doubles (an
     /// odd one out alone, with a computer partner), then computer players up to the cup size (bigger when they don't
-    /// fit). `false`: more than the biggest cup holds, nothing changed. Online peers aren't kept: offline lists only.
+    /// fit). `false`: more than the biggest cup holds, nothing changed. Everyone on the host's machine (`set_people_on`
+    /// keeps an online person's).
     pub fn set_people(&mut self, names: &[String]) -> bool {
-        let lines = if self.rules.doubles { names.len().div_ceil(2) } else { names.len() };
-        if lines > SIZES[SIZES.len() - 1] {
+        let people: Vec<(String, String)> = names.iter().map(|n| (n.clone(), String::new())).collect();
+        self.set_people_on(&people)
+    }
+
+    /// B866: the people list with each person's machine (`peer`; empty: the host's, a typed name), in its order.
+    pub fn people_on(&self) -> Vec<(String, String)> {
+        self.entrants
+            .iter()
+            .filter(|e| e.human())
+            .flat_map(|e| std::iter::once((e.name.clone(), e.peer.clone())).chain((!e.mate.is_empty()).then(|| (e.mate.clone(), String::new()))))
+            .collect()
+    }
+
+    /// B866: `set_people` keeping each person's machine. A line plays on one machine, so in doubles a person on one
+    /// (a lobby person) leads their team, ahead of the typed name paired with them, and two of them never share a line:
+    /// the second starts the next one (the first keeps a computer partner).
+    pub fn set_people_on(&mut self, people: &[(String, String)]) -> bool {
+        let mut lines: Vec<Entrant> = Vec::new();
+        for (name, peer) in people {
+            let open = lines.last_mut().filter(|l| self.rules.doubles && l.mate.is_empty() && (l.peer.is_empty() || peer.is_empty()));
+            match open {
+                Some(l) if peer.is_empty() => l.mate = name.clone(),
+                Some(l) => *l = Entrant { mate: std::mem::take(&mut l.name), ..Entrant::on(name, peer) },
+                None => lines.push(Entrant::on(name, peer)),
+            }
+        }
+        if lines.len() > SIZES[SIZES.len() - 1] {
             return false;
         }
-        self.entrants = if self.rules.doubles {
-            names.chunks(2).map(|c| Entrant { mate: c.get(1).cloned().unwrap_or_default(), ..Entrant::person(&c[0]) }).collect()
-        } else {
-            names.iter().map(|n| Entrant::person(n)).collect()
-        };
-        self.size = self.size.max(smallest(lines));
+        self.size = self.size.max(smallest(lines.len()));
+        self.entrants = lines;
         self.fill();
         true
+    }
+
+    /// B866: the line person `j` of the people list is on, and whether they're its second (a doubles mate).
+    pub fn person_line(&self, j: usize) -> Option<(usize, bool)> {
+        let mut k = 0;
+        for (i, e) in self.entrants.iter().enumerate().filter(|(_, e)| e.human()) {
+            let n = 1 + !e.mate.is_empty() as usize;
+            if j < k + n {
+                return Some((i, j > k));
+            }
+            k += n;
+        }
+        None
     }
 
     /// B859a: another person still fits (in doubles a team one short takes them, or a new team's line).
@@ -267,10 +302,10 @@ impl Entry {
             e.name = name.to_string();
             return true;
         }
-        let mut names = self.people_names();
-        let Some(n) = names.get_mut(j) else { return false };
-        *n = name.to_string();
-        self.set_people(&names)
+        let mut people = self.people_on();
+        let Some(n) = people.get_mut(j) else { return false };
+        n.0 = name.to_string();
+        self.set_people_on(&people)
     }
 
     /// B859a: person `j` of the people list taken out (in doubles the people after them close up).
@@ -278,19 +313,19 @@ impl Entry {
         if !self.rules.doubles {
             return j < self.people() && self.remove(j);
         }
-        let mut names = self.people_names();
-        if j >= names.len() {
+        let mut people = self.people_on();
+        if j >= people.len() {
             return false;
         }
-        names.remove(j);
-        self.set_people(&names)
+        people.remove(j);
+        self.set_people_on(&people)
     }
 
     /// B859a: singles ↔ doubles, the people list kept. `false`: they don't fit singles' biggest cup, unchanged.
     pub fn toggle_doubles(&mut self) -> bool {
-        let names = self.people_names();
+        let people = self.people_on();
         self.rules.doubles = !self.rules.doubles;
-        if self.set_people(&names) {
+        if self.set_people_on(&people) {
             return true;
         }
         self.rules.doubles = !self.rules.doubles;
@@ -298,16 +333,26 @@ impl Entry {
     }
 
     /// B859b: the entry with its doubles teams made at random: the people list shuffled with `seed` (the menu's dice,
-    /// never a match's) and paired in that order, an odd one out with a computer partner. Singles, or an online cup
-    /// (its people tied to their machines), as it is.
+    /// never a match's) and paired in that order, an odd one out with a computer partner. B867: online, each person
+    /// keeps their machine: the lobby's people (one to a line) each get a typed name at random while they last, the
+    /// typed names left pair among themselves, lobby people left over keep a computer partner. Singles as it is.
     pub fn paired(&self, seed: u64) -> Entry {
         let mut e = self.clone();
-        if !e.rules.doubles || e.entrants.iter().any(|x| !x.peer.is_empty()) {
+        if !e.rules.doubles {
             return e;
         }
-        let mut names = e.people_names();
-        Dice::new(seed).shuffle(&mut names);
-        e.set_people(&names);
+        let (mut lobby, mut typed): (Vec<_>, Vec<_>) = e.people_on().into_iter().partition(|(_, peer)| !peer.is_empty());
+        let mut dice = Dice::new(seed);
+        dice.shuffle(&mut typed);
+        dice.shuffle(&mut lobby);
+        let mut people = Vec::with_capacity(lobby.len() + typed.len());
+        let mut typed = typed.into_iter();
+        for p in lobby {
+            people.push(p);
+            people.extend(typed.next());
+        }
+        people.extend(typed);
+        e.set_people_on(&people);
         e
     }
 
