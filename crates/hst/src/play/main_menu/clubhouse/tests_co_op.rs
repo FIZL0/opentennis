@@ -60,11 +60,14 @@ fn challenge_co_op_seats_player_2() {
     assert_eq!((m.screen, m.doubles, m.seats[1]), (Screen::Playing, true, Some(pad())));
     let s = m.challenge.setup.clone().unwrap();
     assert!(s.doubles && s.cpus.len() == 2);
-    // back on the result page: Play again keeps player 2 on the partner's seat
+    // back on the result page: Try Again opens the roster (B865) with player 2 still on the partner's seat
     m.challenge_record(Some((1, vec![[1, 4]])), &mut Vec::new());
     m.sel = 0;
+    m.step(Dev::Keys, ok());
+    assert_eq!((m.screen, m.seats[1]), (Screen::Chars, Some(pad())));
+    m.step(pad(), ok());
     let out = m.step(Dev::Keys, ok());
-    assert!(out.contains(&Effect::Launch));
+    assert!(out.contains(&Effect::Launch), "{out:?}");
     assert_eq!(m.seats[1], Some(pad()));
 }
 
