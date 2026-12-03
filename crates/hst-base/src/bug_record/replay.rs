@@ -2,6 +2,7 @@
 
 use super::file::{self, Frame, Header};
 use bevy::input::ButtonInput;
+use bevy::input::gamepad::{Gamepad, GamepadButton, GamepadSettings};
 use bevy::input::keyboard::KeyCode;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -105,7 +106,8 @@ fn fill(scratch: &Path, real: &Path, header: &Header) -> std::io::Result<()> {
     #[cfg(unix)]
     for e in std::fs::read_dir(real).into_iter().flatten().flatten() {
         let n = e.file_name();
-        let keep = n != "saves" && n != super::DIR && e.file_type().is_ok_and(|t| t.is_dir() || n == "disc.pack");
+        // (a report saved during the replay stays in the scratch folder, not among the player's own)
+        let keep = n != "saves" && n != super::DIR && n != super::report::DIR && e.file_type().is_ok_and(|t| t.is_dir() || n == "disc.pack");
         if keep {
             let _ = std::os::unix::fs::symlink(e.path(), scratch.join(&n));
         }
@@ -125,6 +127,13 @@ struct Replay {
     waited: u32,
     /// The recorded frames this frame plays (skipped ones under a loading screen, then the one it plays as).
     pending: Vec<Frame>,
+    /// How many of `pending` are skipped ones.
+    skipped: usize,
+    /// The pad buttons the skipped frames pressed or let go: the recording's loading screen hushed those, so they go
+    /// in as held or not, but as this frame's press or release only if the frame it plays as made one.
+    hushed: Vec<(Entity, GamepadButton)>,
+    /// The button values the frame it plays as wrote.
+    own: Vec<(Entity, GamepadButton, f32)>,
     /// This frame plays a recorded one (its keys go in).
     keys_due: bool,
     held: Vec<KeyCode>,
@@ -133,7 +142,7 @@ struct Replay {
 
 pub(super) fn plugin(app: &mut App) {
     let Some((_, frames)) = LOADED.lock().unwrap().take() else { return };
-    app.insert_resource(Replay { frames: episodes(frames), episode: 0, was_covered: false, waited: 0, pending: Vec::new(), keys_due: false, held: Vec::new(), pads: Vec::new() });
+    app.insert_resource(Replay { frames: episodes(frames), episode: 0, was_covered: false, waited: 0, pending: Vec::new(), skipped: 0, hushed: Vec::new(), own: Vec::new(), keys_due: false, held: Vec::new(), pads: Vec::new() });
     crate::seats::drop_real_keys(app);
     app.add_systems(First, step.before(bevy::time::TimeSystems))
         .add_systems(PreUpdate, events.after(crate::seats::DropKeys).before(bevy::input::InputSystems))
@@ -178,6 +187,7 @@ fn step(mut r: ResMut<Replay>, mut strategy: ResMut<bevy::time::TimeUpdateStrate
     // nothing to play as (the skipped frames' controller and text events still go in, their keys don't): a 60th of a
     // second's wait, given up after a minute (this run never gets where the recording went)
     r.keys_due = r.pending.len() > skipped;
+    r.skipped = skipped;
     r.waited = if r.keys_due || r.frames.is_empty() { 0 } else { r.waited + 1 };
     let d = if r.keys_due { r.pending.last().expect("taken").d } else { 1_000_000_000 / 60 };
     *strategy = bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_nanos(d));
@@ -192,8 +202,10 @@ fn step(mut r: ResMut<Replay>, mut strategy: ResMut<bevy::time::TimeUpdateStrate
 /// The frames' typed keys, controller events and window size, in before the input systems.
 fn events(world: &mut World) {
     let pending = std::mem::take(&mut world.resource_mut::<Replay>().pending);
+    let skipped = world.resource::<Replay>().skipped;
+    let (mut hushed, mut own) = (Vec::new(), Vec::new());
     let window = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next();
-    for f in &pending {
+    for (n, f) in pending.iter().enumerate() {
         if let Some(w) = window {
             for t in &f.t {
                 world.write_message(t.event(w));
@@ -216,14 +228,25 @@ fn events(world: &mut World) {
             let e = *pads[i].get_or_insert_with(|| world.spawn(Name::new("replayed pad")).id());
             world.resource_mut::<Replay>().pads = pads;
             super::write_pad(world, e, p);
+            if let file::PadEvent::B { b, v, .. } = p {
+                if n < skipped {
+                    hushed.push((e, *b));
+                } else {
+                    own.push((e, *b, *v));
+                }
+            }
         }
     }
-    world.resource_mut::<Replay>().pending = pending;
+    let mut r = world.resource_mut::<Replay>();
+    r.pending = pending;
+    r.hushed = hushed;
+    r.own = own;
 }
 
 /// The keys held, pressed and released as recorded (the scripted-key path's: straight into `ButtonInput`).
 /// And the fixed clock's part-tick set as recorded after a loading screen, so the ticks fall on the same frames.
-fn keys(mut r: ResMut<Replay>, mut keys: ResMut<ButtonInput<KeyCode>>, mut fixed: ResMut<Time<Fixed>>) {
+fn keys(mut r: ResMut<Replay>, mut keys: ResMut<ButtonInput<KeyCode>>, mut fixed: ResMut<Time<Fixed>>, mut gamepads: Query<(&mut Gamepad, Option<&GamepadSettings>)>) {
+    hush_skipped(&mut r, &mut gamepads);
     if !r.keys_due {
         return;
     }
@@ -240,6 +263,23 @@ fn keys(mut r: ResMut<Replay>, mut keys: ResMut<ButtonInput<KeyCode>>, mut fixed
     }
     let last = r.pending.last().expect("keys_due");
     force(&mut keys, &r.held, &last.jp, &last.jr);
+}
+
+/// The skipped frames' button presses and releases taken back (the recording's loading screen dropped them), but
+/// those the frame it plays as made itself.
+fn hush_skipped(r: &mut Replay, gamepads: &mut Query<(&mut Gamepad, Option<&GamepadSettings>)>) {
+    let own = std::mem::take(&mut r.own);
+    for (e, b) in std::mem::take(&mut r.hushed) {
+        let Ok((mut g, settings)) = gamepads.get_mut(e) else { continue };
+        let s = settings.map(|s| s.get_button_settings(b).clone()).unwrap_or_default();
+        let mine = || own.iter().filter(|&&(oe, ob, _)| oe == e && ob == b).map(|o| o.2);
+        if !mine().any(|v| v >= s.press_threshold()) {
+            g.digital_mut().clear_just_pressed(b);
+        }
+        if !mine().any(|v| v <= s.release_threshold()) {
+            g.digital_mut().clear_just_released(b);
+        }
+    }
 }
 
 /// `keys` made to hold exactly `held`, with `jp` / `jr` its presses and releases this frame.
@@ -284,4 +324,11 @@ pub(super) fn force(keys: &mut ButtonInput<KeyCode>, held: &[KeyCode], jp: &[Key
 #[cfg(test)]
 pub(super) fn split_for_test(s: &str) -> (&str, usize) {
     split(s)
+}
+
+/// The replay's systems on `frames`, without a recording file or a data folder (tests).
+#[cfg(test)]
+pub(super) fn plugin_for_test(app: &mut App, frames: Vec<Frame>) {
+    *LOADED.lock().unwrap() = Some((Header::default(), frames));
+    plugin(app);
 }
