@@ -145,8 +145,8 @@ fn own(g: Option<&Graphics>) -> bool {
 }
 
 /// B878: whether the ground the player shadows fall on is drawn: there is one and its court is shown. Under a court
-/// mod the layout court is kept but hidden (`court_mod::DiscCourt`): its ground takes no shadow, so the players stay
-/// in the sun's map there, as on a court with no ground.
+/// mod the layout court is kept but hidden (`court_mod::DiscCourt`); the mod's own ground takes its place
+/// ([`spawn_ground_tris`], B879), and one with none there keeps the players in the sun's map, as a court with no ground.
 fn ground_drawn(ground: Option<&Ground>, shown: &Query<&InheritedVisibility>) -> bool {
     ground.is_some_and(|g| shown.get(g.root).is_ok_and(|v| v.get()))
 }
@@ -172,6 +172,37 @@ fn ground_mesh(hole: &hst_data::mdl::Model, mats: &hst_data::mtl::Mtl) -> Option
 /// Keep the court's ground for the player shadows (`root` the game-space court root).
 pub fn spawn_ground(commands: &mut Commands, root: Entity, hole: &hst_data::mdl::Model, mats: &hst_data::mtl::Mtl) {
     let Some(mesh) = ground_mesh(hole, mats) else { return };
+    commands.queue(move |world: &mut World| {
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
+        world.insert_resource(Ground { root, mesh });
+    });
+}
+
+/// B879: of a court mod's ground triangles (game space, up is −y), the ones the player shadows fall on: lying flat
+/// enough (either winding) and reaching into [`GROUND`]. `None` when none do.
+fn ground_mesh_of(tris: &[[Vec3; 3]]) -> Option<Mesh> {
+    let reach = Vec3::from(GROUND);
+    let pos: Vec<[f32; 3]> = tris
+        .iter()
+        .filter(|t| (t[1] - t[0]).cross(t[2] - t[0]).try_normalize().is_some_and(|n| n.y.abs() >= FLAT))
+        .filter(|t| {
+            let (lo, hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            lo.cmple(reach).all() && hi.cmpge(-reach).all()
+        })
+        .flat_map(|t| t.map(|p| p.to_array()))
+        .collect();
+    (!pos.is_empty()).then(|| Mesh::new(PrimitiveTopology::TriangleList, default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos))
+}
+
+/// A ground triangle's normal at least this far up (cos 45°): the court, the run-off, steps and terraces, not walls,
+/// fences or the net.
+const FLAT: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// B879: the player shadows fall on a court mod's own ground (`root` the game-space root it's drawn under, `tris` its
+/// triangles there), in place of the hidden layout court's. With none around the court the players stay in the sun's
+/// map.
+pub fn spawn_ground_tris(commands: &mut Commands, root: Entity, tris: Vec<[Vec3; 3]>) {
+    let Some(mesh) = ground_mesh_of(&tris) else { return };
     commands.queue(move |world: &mut World| {
         let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
         world.insert_resource(Ground { root, mesh });
@@ -476,5 +507,53 @@ mod tests {
         // the picture is fitted: its size across the light is the body's extent plus the padding each side
         assert!(t.scale.x < 3.5 && t.scale.y < 3.5, "{}", t.scale);
         assert!(frame([], rot).is_none());
+    }
+    /// B879: a court mod's ground for the player shadows keeps the flat triangles reaching into the court's
+    /// surroundings, either winding, and leaves out walls and what lies far off.
+    #[test]
+    fn a_court_mod_ground_keeps_the_flat_triangles_around_the_court() {
+        let flat = [Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 0.0, -1.0), Vec3::new(0.0, 0.0, 1.0)];
+        let flipped = [flat[0], flat[2], flat[1]];
+        // a big run-off triangle with only a corner inside, a terrace step 2 m up
+        let reaching = [Vec3::new(15.0, 0.0, 20.0), Vec3::new(60.0, 0.0, 20.0), Vec3::new(15.0, 0.0, 80.0)];
+        let step = flat.map(|p| p + Vec3::new(0.0, -2.0, 14.0));
+        let wall = [Vec3::new(-1.0, 0.0, 5.0), Vec3::new(1.0, 0.0, 5.0), Vec3::new(0.0, -2.0, 5.0)];
+        let far = flat.map(|p| p + Vec3::new(0.0, 0.0, 40.0));
+        let high = flat.map(|p| p + Vec3::new(0.0, -6.0, 0.0));
+        let mesh = ground_mesh_of(&[flat, wall, flipped, far, reaching, high, step]).expect("a ground");
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        let kept: Vec<Vec3> = pos.iter().map(|&p| Vec3::from(p)).collect();
+        assert_eq!(kept, [flat, flipped, reaching, step].concat());
+        assert!(ground_mesh_of(&[wall, far]).is_none());
+    }
+    /// B879: under a court mod the mod's ground takes the place of the hidden layout court's: the players' cameras
+    /// draw and the players leave the sun's map.
+    #[test]
+    fn a_court_mod_ground_replaces_the_hidden_layout_court() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<PlayerShadowMaterial>>()
+            .init_resource::<Assets<crate::gs::GsMaterial>>()
+            .insert_resource(Graphics::HIGH)
+            .add_systems(Update, (lamps, bodies).chain());
+        let world = app.world_mut();
+        let space = world.spawn((Transform::default(), InheritedVisibility::VISIBLE)).id();
+        let disc = world.spawn((Transform::default(), InheritedVisibility::HIDDEN)).id();
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(Plane3d::default().mesh().size(40.0, 40.0));
+        world.insert_resource(Ground { root: disc, mesh });
+        let figure = world.spawn(OwnShadow).id();
+        let part = world.spawn((Mesh3d(Handle::default()), ChildOf(figure))).id();
+        app.update();
+        app.update();
+        assert!(!app.world().entity(part).contains::<Lifted>(), "the hidden layout court's ground takes no shadow");
+        let flat = [Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 0.0, -1.0), Vec3::new(0.0, 0.0, 1.0)];
+        let mut commands = app.world_mut().commands();
+        spawn_ground_tris(&mut commands, space, vec![flat]);
+        app.world_mut().flush();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Ground>().root, space);
+        assert!(app.world().entity(part).contains::<Lifted>(), "the players out of the sun's map");
     }
 }
