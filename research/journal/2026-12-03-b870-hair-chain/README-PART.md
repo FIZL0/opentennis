@@ -36,5 +36,31 @@
 
 ## Next
 
-- Port phase (same task, decompile locked): implement SPEC.md on our posed skeleton for stock characters, before skinning.
-- Compare `--shot` with `tools/screenshot.sh` at idle and in the serve stance for characters 0, 2, 10, 11.
+- Port done (see "Port phase" below). Left open: the post-match result phase skip (follow-up task, see below); a side-by-side PCSX2 shot of characters 0, 10, 11 at the same moment.
+
+## Port phase (2026-12-03)
+
+- New module `crates/hst-base/src/hair_chain.rs` implements SPEC.md with the decompile locked.
+  - Finds the `BoneCCnn` chain by name for characters 0, 2, 10, 11 (tip excluded).
+  - Resets it to rest each drawn frame, then pushes tested joints out of the line-plus-sphere shape along the back, in the skeleton's own space.
+  - Runs in Update after the poses (`character::animate`, `spring::swing`) and before the costume noise draw; registered in `crates/hst/src/main.rs`.
+  - Mod characters with spring hair are left to `spring.rs`.
+  - A disc-body mod drawn bigger scales the constants by its size.
+  - `HST_NO_HAIR_CHAIN=1` turns it off, to compare.
+- Tests (hst-base `hair_chain`):
+  - a chain folded into the collar is pushed out onto the shape's radius, with the first bone untouched;
+  - a chain already outside stays at rest (a clip's leftover reset);
+  - the skip rule.
+- Shots in `context/b870port/` (git-ignored; taken with a temporary local camera-follow tweak, not committed):
+  - character 2 from behind, serve bounce: off = hair stops at the collar with a flicked strand (the user's report); on = hair hangs down past the shoulders to a point, as the user's PS2 picture shows.
+  - From the side while she bends forward, the hair stands out behind her back, following the shape.
+  - Characters 0 (ponytail) and 10 (curls): small change.
+  - Character 11: no visible change at the moment shot.
+
+### Not verified / not 1:1
+
+- No PCSX2 screenshot at the same moment and camera: compared by eye against the user's PS2 picture of character 2 (same serve stance, similar back view). Characters 0, 10, 11 were only checked for nothing breaking, not against PS2.
+- The "reaction asked for" in the skip rule is taken as the motion the player is playing (our reaction clip choice), not a separately stored number. A team reaction drawn in place of a point reaction may differ from the original there.
+- The post-match result phase skip (characters 0 and 2 keep the clip's hair in any motion) is not wired: hst-base can't see the match phase, and its poses are mostly reactions, which skip alike. Filed as a follow-up.
+- Orientation precision: host sine/cosine, not the original's approximations (rendering only has to look right).
+- The asin +90° quirk is ported but no shot hit it.
