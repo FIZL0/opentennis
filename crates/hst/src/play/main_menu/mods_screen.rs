@@ -3217,7 +3217,7 @@ mod tests {
     }
 
     /// M5b: Installed → Texture packs lists the packs in their order (not sorted), each row with its name, author, count
-    /// and size; ✕ switches the cursor's one, △ / □ move it (the cursor follows; at an end it stays, with a no), each
+    /// and size; ✕ switches the cursor's one, △ / Select move it (the cursor follows; at an end it stays, with a no), each
     /// saved at once; a tap on a row's switch or arrows does the same; the legend and the panel name them; any aspect.
     #[test]
     fn texture_packs_list() {
@@ -3279,8 +3279,8 @@ mod tests {
         out.clear();
         m.mods_step(Press { card: true, ..default() }, &mut out);
         assert_eq!((names(&m), out), (vec!["lo".to_string(), "hi".into(), "ui".into()], vec![Effect::Sound(1)]));
-        // □ moves it down
-        m.mods_step(Press { page: true, ..default() }, &mut Vec::new());
+        // Select moves it down (B880)
+        m.mods_step(Press { hand: true, ..default() }, &mut Vec::new());
         assert_eq!((names(&m), m.sel), (vec!["hi".to_string(), "lo".into(), "ui".into()], first + 1));
         // the saved order is the list's
         let rows: Vec<_> = m.add.packs.iter().map(|r| (r.folder.clone(), r.on)).collect();
@@ -3292,7 +3292,7 @@ mod tests {
             let slot = first + 2;
             let of = |k: Press| hs.iter().find(|h| h.act == Act::Row(slot, k)).unwrap_or_else(|| panic!("{aspect} {k:?}")).rect;
             let (share, vshare) = crate::widescreen::menu_shares(aspect, 1.0);
-            for k in [OK, Press { card: true, ..default() }, Press { page: true, ..default() }, Press::default()] {
+            for k in [OK, Press { card: true, ..default() }, Press { hand: true, ..default() }, Press::default()] {
                 let h = hs.iter().find(|h| h.act == Act::Row(slot, k)).unwrap();
                 // on screen (in % of the window), as wide as tall in mockup px whatever the window
                 let (x, w) = crate::widescreen::place(h.rect[0], h.rect[2], share, h.anchor);
@@ -3313,6 +3313,10 @@ mod tests {
         let a = act_at(&m, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0).unwrap();
         m.point(super::super::Dev::Keys, a, true);
         assert_eq!((names(&m), m.sel), (vec!["hi".to_string(), "ui".into(), "lo".into()], first + 1));
+        // B880: □ is Remove (asks first), as on every screen; the panel's third button says so
+        m.mods_step(Press { page: true, ..default() }, &mut Vec::new());
+        assert!(m.add.child.is_some() && m.add.status.starts_with("Remove "), "{}", m.add.status);
+        assert_eq!(names(&m), ["hi", "ui", "lo"]);
         crate::mods_textures::set_order(was);
     }
 

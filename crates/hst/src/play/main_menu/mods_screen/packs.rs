@@ -1,6 +1,6 @@
 //! M5b: Installed → Texture packs: the installed texture packs (`mods_textures.rs`) as a list in their order, the top
 //! one winning where two replace the same texture. Each row has its place, name, author, texture count and size, an
-//! On / Off switch and ▲ / ▼ (a tap or a click on them; a pad's ✕ switches, △ moves up, □ moves down, Select removes,
+//! On / Off switch and ▲ / ▼ (a tap or a click on them; a pad's ✕ switches, △ moves up, Select moves down, □ removes,
 //! as the chosen pack's panel and the legend say). A switch or a move is saved at once (settings.txt's
 //! `texture_packs` / `texture_packs_off`) and, like an install, takes hold on Reload. The list keeps the grid's frame
 //! (search, Show tabs, the footer's words): one tile a line (`grid::lay_of`), a row each.
@@ -104,11 +104,12 @@ impl View {
 }
 
 impl Menu {
-    /// A press on a pack's row: ✕ switches it on or off, △ moves it up, □ down, Select removes it (asks first).
+    /// A press on a pack's row: ✕ switches it on or off, △ moves it up, Select down, □ removes it (asks first, B880:
+    /// □ is Remove on every screen).
     pub(super) fn pack_press(&mut self, k: Press, out: &mut Vec<Effect>) {
         use Effect::Sound;
         let Some(i) = self.add.hovered(self.sel).and_then(|e| self.add.pack_of(e)) else { return };
-        if k.hand {
+        if k.page {
             return self.installed_step(self.sel, out);
         }
         let v = &mut self.add;
@@ -120,7 +121,7 @@ impl Menu {
             } else {
                 format!("{} is off: its textures come from the packs under it or the disc. Reload to see it.", r.name)
             };
-        } else if k.card || k.page {
+        } else if k.card || k.hand {
             let j = if k.card { i.checked_sub(1) } else { Some(i + 1).filter(|&j| j < v.packs.len()) };
             let Some(j) = j else {
                 v.status = format!("{} is {} already.", v.packs[i].name, if k.card { "at the top" } else { "at the bottom" });
@@ -174,7 +175,7 @@ pub(super) fn row(d: &mut Draw, v: &View, a: [f32; 3], rect @ [x, y, w, h]: [f32
         let b = [bx, by, bw, bh];
         look::outlined_pill(d, b, if can { look::c(look::PAPER) } else { look::c(look::TILE) }, 1.5);
         chevron(d, [bx + bw / 2.0, by + bh / 2.0 + if up { -1.0 } else { 1.0 } * PY], up, ink, if can { 128.0 } else { 40.0 });
-        d.hit(b, Act::Row(slot, Press { card: up, page: !up, ..Press::default() }));
+        d.hit(b, Act::Row(slot, Press { card: up, hand: !up, ..Press::default() }));
         bx -= 6.0 * PX;
     }
     let sw = 52.0 * PX;

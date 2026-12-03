@@ -7,7 +7,7 @@
 //! ready), the code and link to share, Start (the open seats to the computer), Ready, Characters (pick again), Court
 //! (the host's confirm screen: court, sets, games, umpire, until Start), Leave and taking a player out. The host adds a
 //! computer player to an open seat and picks its character, costume and level on the select with its own cursor
-//! (B216; △ removes it); its pick goes into the room like a person's. The player's
+//! (B216; □ removes it, B880); its pick goes into the room like a person's. The player's
 //! name (Name, `online.txt`'s `name`) is typed on Join by Code's keys.
 
 use bevy::prelude::*;
@@ -268,7 +268,7 @@ fn code_fit(g: &super::Grid, top: f32, rows: usize) -> CodeFit {
 const HOST_BUTTONS: [&str; 4] = ["Code", "Copy Link", "Public", "Start"];
 const GUEST_BUTTONS: [&str; 3] = ["Code", "Copy Link", "Ready"];
 
-/// What a lobby selection is: a seat (the host's △ takes a guest out, a computer off) or a button.
+/// What a lobby selection is: a seat (the host's □ takes a guest out, a computer off) or a button.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Item {
     Seat(usize),
@@ -428,7 +428,7 @@ impl Menu {
     }
 
     /// The lobby's cursor back on seat `p`'s card (the computer player just picked for), not 1P's.
-    /// The seat under the lobby cursor (its card shows the host's △ hint).
+    /// The seat under the lobby cursor (its card shows the host's □ hint).
     pub(super) fn lobby_focus(&self) -> Option<usize> {
         match self.items().get(self.sel) {
             Some(Item::Seat(i)) => Some(*i),
@@ -728,7 +728,7 @@ impl Menu {
         (to(|k| &mut k.up) || to(|k| &mut k.down), to(|k| &mut k.left) || to(|k| &mut k.right))
     }
 
-    /// B449: the host's □ switches singles / doubles from anywhere in the lobby (refused while it can't). F9: on to
+    /// B449: the host's △ (B880) switches singles / doubles from anywhere in the lobby (refused while it can't). F9: on to
     /// Tournament and back to Singles from any line-up (`Menu::mode_cmd`).
     pub(super) fn lobby_mode(&self) -> bool {
         self.screen == Screen::Lobby && !self.lobby_asking() && self.net.hosting && self.net.room.is_some() && self.can_cycle()
@@ -1398,7 +1398,7 @@ impl Menu {
             _ => None,
         };
         // B838: 3P and 4P of a Gauntlet lobby opened to online are the next rung's computer players, not to edit
-        if bot.is_some_and(|i| self.open_held(i)) && (k.prev || k.next || k.card || k.ok || k.kind_prev || k.kind_next) {
+        if bot.is_some_and(|i| self.open_held(i)) && (k.prev || k.next || k.page || k.ok || k.kind_prev || k.kind_next) {
             return out.push(Sound(1));
         }
         let rects = self.lobby_rects();
@@ -1406,16 +1406,16 @@ impl Menu {
         if let (Some(&Item::Set(i @ 2..)), true) = (items.get(self.sel), k.ok && (k.left || k.right) && !self.resume_locked(Item::Set(2))) {
             return self.change_setting(i, if k.right { 1 } else { -1 }, out);
         }
-        // B449: the host's □ switches singles / doubles; Start starts
-        if k.page && self.net.hosting {
+        // B449: the host's △ (B880: □ is Remove, as on every screen) switches singles / doubles; Start starts
+        if k.card && self.net.hosting {
             return match self.net.room.as_ref() {
                 // F34: on from Tournament or a team-up lobby, the Team up menu
                 Some(_) if self.can_cycle() => self.mode_next(2, out),
                 _ => out.push(Sound(1)),
             };
         }
-        // B522: a guest's □ moves its player to the other team instead
-        if k.page && !self.net.hosting {
+        // B522: a guest's △ (B880) moves its player to the other team instead
+        if k.card && !self.net.hosting {
             return self.switch_team(self.lobby_team_seat(), out);
         }
         if k.name && self.net.hosting && self.net.room.is_some() && self.counting() == 0 {
@@ -1465,11 +1465,11 @@ impl Menu {
     /// The lobby: what a press does on the item under the cursor (`bot`: a computer's seat).
     fn lobby_press(&mut self, k: Press, item: Item, bot: Option<usize>, out: &mut Vec<Effect>) {
         use Effect::Sound;
-        if let Some(i) = self.kickable().filter(|_| k.card) {
-            // B523: △ on a guest's card: kick them, once confirmed
+        if let Some(i) = self.kickable().filter(|_| k.page) {
+            // B523: □ (B880: Remove on every screen) on a guest's card: kick them, once confirmed
             self.ask_kick(i, out);
-        } else if let Some(i) = bot.filter(|_| k.card) {
-            // B216: △ takes the computer player off its seat
+        } else if let Some(i) = bot.filter(|_| k.page) {
+            // B216: □ (B880) takes the computer player off its seat
             out.extend([Sound(1), Effect::Online(Fx::Net(Cmd::Bot(i, None)))]);
         } else if k.back && self.seats[0].is_some_and(|d| d != super::Dev::Open) {
             // concept: ○ steps back one at a time: 1P's pick undone here, 1P off its seat on the select
@@ -1489,7 +1489,7 @@ impl Menu {
                 // B396: their own card: pick again, not ready meanwhile
                 self.pick_again(out);
             } else if self.guest(i).is_some() {
-                // a guest's card: △ takes them out
+                // a guest's card: □ takes them out
                 out.push(Sound(1));
             } else if bot.is_some() {
                 // B216: its character, costume and level on the select
@@ -1505,7 +1505,7 @@ impl Menu {
             // OK steps it on, as →
             self.change_setting(i, 1, out);
         } else if item == Item::Mode && !self.net.hosting {
-            // a guest's pill is Swap team (its □)
+            // a guest's pill is Swap team (its △)
             self.switch_team(self.lobby_team_seat(), out);
         } else if item == Item::Mode {
             let r = self.net.room.as_ref();
@@ -1775,7 +1775,7 @@ impl Menu {
         (0..4).find(|&p| self.seats[p] == Some(dev)).filter(|&p| self.team_target(p).is_some())
     }
 
-    /// B522: the guest's seat its □ / X moves in the lobby: the chosen card if it's this machine's, else its first.
+    /// B522: the guest's seat its △ moves in the lobby (B880): the chosen card if it's this machine's, else its first.
     pub(super) fn lobby_team(&self) -> Option<usize> {
         if self.screen != Screen::Lobby || self.lobby_asking() {
             return None;
@@ -3799,12 +3799,12 @@ mod tests {
         assert_eq!(items[..11], [Item::Seat(0), Item::Seat(1), Item::Seat(2), Item::Seat(3), Item::Set(0), Item::Set(1), Item::Set(2), Item::Set(3), Item::Set(4), Item::Set(5), Item::Mode]);
         assert_eq!(items[11..14], [Item::Button("Code"), Item::Button("Copy Link"), Item::Button("Public")]);
         assert_eq!(*items.last().unwrap(), Item::Button("Start"));
-        // B523: a guest's card: ✕ picks it up (○ puts it back); △ asks to kick them (its hint on the card), Kick takes
+        // B523: a guest's card: ✕ picks it up (○ puts it back); □ (B880) asks to kick them (its hint on the card), Kick takes
         // them out
         to(&mut m, Item::Seat(1));
         assert_eq!((m.lobby_ok(), net(&m.step(dev, ok)), m.net.grab), (Some("Move"), None, Some(1)));
         assert_eq!((net(&m.step(dev, Press { back: true, ..default() })), m.net.grab, m.items()[m.sel]), (None, None, Item::Seat(1)));
-        assert_eq!((net(&m.step(dev, Press { card: true, ..default() })), m.net.kick, m.net.ask_row), (None, Some((1, 1)), 1), "asked, on Cancel");
+        assert_eq!((net(&m.step(dev, Press { page: true, ..default() })), m.net.kick, m.net.ask_row), (None, Some((1, 1)), 1), "asked, on Cancel");
         m.step(dev, Press { up: true, ..default() });
         assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Kick("k51qzi5uqu5d".into())));
         assert_eq!((m.items()[m.sel], m.net.kick), (Item::Seat(1), None));
@@ -4385,8 +4385,8 @@ mod tests {
         assert!(h.players[1].swap && h.players[1].random);
     }
 
-    /// B522: a guest's □ moves its player to the other team (on the roster and in the lobby, the legend saying so);
-    /// the host's stays Singles / Doubles.
+    /// B522: a guest's □ moves its player to the other team on the roster, its △ in the lobby (B880: □ is Remove
+    /// there), the legend saying so; the host's stays Singles / Doubles.
     #[test]
     fn a_guests_square_swaps_team() {
         let (dev, page) = (super::super::Dev::Keys, Press { page: true, ..default() });
@@ -4395,7 +4395,10 @@ mod tests {
         (g.net.hosting, g.net.me, g.net.go, g.seats[0]) = (false, "k51qzi5uqu5d".into(), Some(Go::Code), Some(dev));
         g.align();
         assert_eq!(g.seats[1], Some(dev));
-        let legend = |m: &Menu| super::super::legend::acts(m, dev).into_iter().any(|(a, l)| a == super::super::legend::Act::Page && l == "Swap team");
+        let says = |m: &Menu, act| super::super::legend::acts(m, dev).into_iter().any(|(a, l)| a == act && l == "Swap team");
+        let legend = |m: &Menu| says(m, super::super::legend::Act::Page);
+        let in_lobby = |m: &Menu| says(m, super::super::legend::Act::Card);
+        let card = Press { card: true, ..default() };
         assert!(legend(&g));
         let fx = g.step(dev, page);
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Team(1)))) && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Doubles(_))))), "{fx:?}");
@@ -4408,22 +4411,22 @@ mod tests {
         // from the lobby back (the near team has the host and an open seat now)
         g.screen = Screen::Lobby;
         g.sel = 0;
-        assert!(legend(&g));
-        assert!(g.step(dev, page).contains(&Effect::Online(Fx::Net(Cmd::Team(3)))));
+        assert!(in_lobby(&g) && !legend(&g));
+        assert!(g.step(dev, card).contains(&Effect::Online(Fx::Net(Cmd::Team(3)))));
         assert_eq!(g.seats[1], Some(dev));
         // nowhere to go: a person in every seat over there
         let mut full = g.clone();
         full.net.room.as_mut().unwrap().seats = vec![Some(Seat { peer: "host".into(), pick: Pick::disc(0, 0) }), Some(Seat { peer: "k51qzi5uqu5d".into(), pick: Pick::disc(1, 0) })];
         full.net.room.as_mut().unwrap().doubles = false;
         full.align();
-        assert!(!legend(&full));
-        assert_eq!(full.step(dev, page), vec![Effect::Sound(1)]);
-        // the host's □ is Singles / Doubles still, never a team swap
+        assert!(!in_lobby(&full));
+        assert_eq!(full.step(dev, card), vec![Effect::Sound(1)]);
+        // the host's △ is Singles / Doubles still, never a team swap
         let mut h = Menu { screen: Screen::Lobby, ..default() };
         sample(&mut h);
         (h.net.hosting, h.net.me, h.net.go, h.seats[0]) = (true, "host".into(), Some(Go::Host), Some(dev));
         h.net.room.as_mut().unwrap().seats[2] = None;
-        let fx = h.step(dev, page);
+        let fx = h.step(dev, card);
         // F9: a doubles lobby's next is Tournament
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))) && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Team(_))))), "{fx:?}");
         assert!(h.lobby_team().is_none());
@@ -4555,7 +4558,7 @@ mod tests {
         m.net.room.as_mut().unwrap().seats[3].as_mut().unwrap().pick.random = true;
         let Some(Cmd::Bot(3, Some(p))) = net(&m.step(dev, Press { next: true, ..default() })) else { panic!() };
         assert!(p.random, "a new costume keeps a Random computer hidden");
-        // the arrows never take it off (no ✕ to land on); △ does, its hint on the card
+        // the arrows never take it off (no ✕ to land on); □ does (B880), its hint on the card
         for k in [Press { right: true, ..default() }, Press { left: true, ..default() }, ok] {
             let mut c = m.clone();
             c.sel = c.items().iter().position(|it| *it == Item::Seat(3)).unwrap();
@@ -4564,7 +4567,7 @@ mod tests {
             let fx = c.step(dev, ok);
             assert!(!fx.contains(&Effect::Online(Fx::Net(Cmd::Bot(3, None)))), "{k:?} then OK: {fx:?}");
         }
-        assert_eq!((m.items()[m.sel], net(&m.step(dev, Press { card: true, ..default() }))), (Item::Seat(3), Some(Cmd::Bot(3, None))));
+        assert_eq!((m.items()[m.sel], net(&m.step(dev, Press { page: true, ..default() }))), (Item::Seat(3), Some(Cmd::Bot(3, None))));
         // F9: a full doubles lobby goes on to Tournament, and Tournament back to Singles
         m.sel = m.items().iter().position(|it| *it == Item::Mode).unwrap();
         assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(true)));

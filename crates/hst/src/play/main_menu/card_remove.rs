@@ -84,11 +84,12 @@ impl Menu {
 }
 
 /// The remove hint on seat `p`'s band (the words and the button in the driver's art), shared by the online host's
-/// lobby (△: a computer's Remove, a guest's Kick, on the focused card) and the local select (□ Remove, F33).
+/// lobby (□: a computer's Remove, a guest's Kick, on the focused card; B880: □ is Remove on every screen) and the local
+/// select (□ Remove, F33).
 pub(super) fn hint(m: &Menu, p: usize, com: bool) -> Option<(&'static str, Option<(legend::Style, u8)>)> {
     let style = m.lead().map(|d| legend::dev_style(if let Dev::Pad(e) = d { Some(e) } else { None }));
     if m.screen == Screen::Lobby && m.net.hosting && m.lobby_focus() == Some(p) {
-        return Some((if com { "Remove" } else { "Kick" }, style.map(|s| (s, 3))));
+        return Some((if com { "Remove" } else { "Kick" }, style.map(|s| (s, super::roster::MODE_GLYPH))));
     }
     (m.hovered_card() == Some(p) && m.card_removable(p)).then(|| ("Remove", style.map(|s| (s, super::roster::MODE_GLYPH))))
 }

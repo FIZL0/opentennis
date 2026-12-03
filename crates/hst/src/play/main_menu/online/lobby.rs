@@ -285,9 +285,12 @@ fn resume(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) ->
     }
 }
 
-/// F9: the mode pill of a Tournament lobby (F34: or a team-up one), drawn over Singles / Doubles: gold, its □ glyph and
-/// the word.
-fn tour_pill(d: &mut Draw, g: &frame::Geo, glyph: Option<super::super::legend::Style>, sel: bool, word: &str) {
+/// B880: the legend's △, the online lobby's Mode / Swap team button (□ is Remove there, as on every screen).
+pub(in super::super) const LOBBY_MODE_GLYPH: u8 = 3;
+
+/// F9: the mode pill of a Tournament lobby (F34: or a team-up one), drawn over Singles / Doubles: gold, its button's
+/// glyph (`glyph`: style and glyph, as [`frame::bar_on`]) and the word.
+fn tour_pill(d: &mut Draw, g: &frame::Geo, glyph: Option<(super::super::legend::Style, u8)>, sel: bool, word: &str) {
     let [mx, my, mw, mh] = g.mode;
     frame::ringed(d, g.mode, mh / 2.0, g.x(2.0), WHITE, Some(frame::GOLD));
     if sel {
@@ -295,9 +298,9 @@ fn tour_pill(d: &mut Draw, g: &frame::Geo, glyph: Option<super::super::legend::S
     }
     let gh = g.y(24.0);
     let lx = match glyph {
-        Some(style) => {
-            let gw = gh * super::super::legend::glyph_aspect(style, roster::MODE_GLYPH);
-            d.q(super::super::Tex::Glyph(style, roster::MODE_GLYPH), [0.0; 4], [mx + g.x(10.0), my + (mh - gh) / 2.0, gw, gh], WHITE, 128.0);
+        Some((style, n)) => {
+            let gw = gh * super::super::legend::glyph_aspect(style, n);
+            d.q(super::super::Tex::Glyph(style, n), [0.0; 4], [mx + g.x(10.0), my + (mh - gh) / 2.0, gw, gh], WHITE, 128.0);
             mx + g.x(20.0) + gw
         }
         None => mx + g.x(16.0),
@@ -309,7 +312,7 @@ fn tour_pill(d: &mut Draw, g: &frame::Geo, glyph: Option<super::super::legend::S
 
 /// The top bar's buttons right of the title: Copy link (dim until there's a link), the host's Public / Private (a
 /// browser's LAN lobby's Paste), the code pill (`online::corner`: CODE, the code greyed until it's live, the relay's
-/// chip) and Singles / Doubles (a guest's Swap team: B522's □, dimmed when it has no seat to move to).
+/// chip) and Singles / Doubles (a guest's Swap team: its △ in the lobby, B880, dimmed when it has no seat to move to).
 fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -> bool, hit: &dyn Fn(&mut Draw, Item, [f32; 4], Press)) {
     let lobby = m.screen == Screen::Lobby;
     let guest = !m.net.hosting;
@@ -320,8 +323,11 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
         true => frame::page_glyph(m, if lobby { m.lobby_team() } else { (0..4).find(|&p| m.seats[p].is_some_and(|dev| m.online_team(dev).is_some())) }),
         false => frame::page_glyph(m, (0..4).find(|&p| m.seats[p].is_some())).filter(|_| m.can_cycle()),
     };
+    // B880: the lobby's Mode / Swap team is △ (□ is Remove there, as on every screen); the select's stays □
+    let (n, tap): (u8, fn(&mut Press)) = if lobby { (LOBBY_MODE_GLYPH, |k: &mut Press| k.card = true) } else { (roster::MODE_GLYPH, |k: &mut Press| k.page = true) };
+    let glyph = glyph.map(|s| (s, n));
     // B795: a singles lobby has no team to swap to: its guests see Singles there, as the host does
-    frame::bar(d, g, "", r.doubles, guest && r.doubles, glyph, guest || !lobby, on(Item::Mode));
+    frame::bar_on(d, g, "", r.doubles, guest && r.doubles, glyph, (guest || !lobby).then(|| super::super::pointer::press(tap)), on(Item::Mode));
     if let Some(word) = m.mode_word().filter(|_| (m.cup_lobby() || r.team != 0) && !(guest && m.lobby_team().is_some())) {
         tour_pill(d, g, glyph, on(Item::Mode), word);
     }
