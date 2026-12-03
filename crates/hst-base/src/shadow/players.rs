@@ -556,4 +556,43 @@ mod tests {
         assert_eq!(app.world().resource::<Ground>().root, space);
         assert!(app.world().entity(part).contains::<Lifted>(), "the players out of the sun's map");
     }
+
+    /// B893: every disc court, Grand Palais (court 7, indoor, no sun-shade map) included, has a sun and, in its hole
+    /// model for hole 1 (each season's), ground around the court, so on High its players cast their own sharp
+    /// shadows: a court whose sun or hole fails to read would silently fall back to the sun map's soft blob.
+    #[test]
+    fn every_court_has_a_ground_for_the_player_shadows() {
+        use hst_data::{layout, mdl, mtl, xb::Archive};
+        let Ok(mut iso) = hst_data::fixture::iso() else { return };
+        let mut courts = Vec::new();
+        for n in 1..=20usize {
+            let Ok(cmn) = iso.read(&format!("COURT/{n:02}/CMN.XB")) else { continue };
+            let sun = super::super::Sun::read(&mut iso, n);
+            assert!(sun.is_some(), "court {n}: no sun");
+            let arc = Archive::parse(&cmn).unwrap();
+            let list = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("entry_c{n:02}.txt"))).and_then(|e| arc.read(e).ok());
+            let list = layout::entries(&String::from_utf8_lossy(&list.unwrap_or_else(|| panic!("court {n}: no entry list"))));
+            let archives: Vec<Vec<u8>> = ["CMN.XB", "GRD01.XB", "HOL01.XB", "SSN1/HOL01.XB"].iter().filter_map(|a| iso.read(&format!("COURT/{n:02}/{a}")).ok()).collect();
+            for season in 0..2 {
+                let holes: Vec<&str> = list.iter().filter(|e| e.dir == "hole" && e.stem.contains("_h01") && layout::in_season(&e.stem, season)).map(|e| e.stem.as_str()).collect();
+                let mut ground = false;
+                for data in &archives {
+                    let arc = Archive::parse(data).unwrap();
+                    for e in arc.entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".mdl")) {
+                        let stem = &e.name[..e.name.len() - 4];
+                        if !holes.contains(&stem.rsplit(['\\', '/']).next().unwrap_or(stem).to_ascii_lowercase().as_str()) {
+                            continue;
+                        }
+                        let sib = |ext: &str| arc.find(&format!("{stem}.{ext}")).and_then(|x| arc.read(x).ok());
+                        let (Ok(model), Some(m)) = (mdl::parse(&arc.read(e).unwrap()), sib("MTL")) else { continue };
+                        let Ok(mats) = mtl::parse(&m, sib("MTI").as_deref()) else { continue };
+                        ground |= ground_mesh(&model, &mats).is_some();
+                    }
+                }
+                assert!(ground, "court {n} season {season}: no ground for the player shadows in {holes:?}");
+            }
+            courts.push(n);
+        }
+        assert!(courts.contains(&7) && courts.len() >= 10, "{courts:?}");
+    }
 }
