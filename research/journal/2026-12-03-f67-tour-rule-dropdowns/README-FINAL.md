@@ -40,7 +40,7 @@
   the Courts row over the panel and stays inside the view at both sizes. The
   images are in `context/f67/`, not in git.
 
-## Not verified
+## Not verified / not 1:1
 
 - Not compared against the original game. This is front-end work, and menus are
   ours to design (PLAN.md), so no PCSX2 comparison was made.
