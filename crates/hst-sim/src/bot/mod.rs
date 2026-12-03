@@ -4,6 +4,7 @@
 //!
 //! The stock computer players (`ai`, `aim`, `rally`) are a different thing and stay as the original's.
 
+pub mod eyes;
 pub mod pad;
 
 use crate::ball::V3;
