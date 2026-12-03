@@ -338,10 +338,10 @@ fn the_people_list_adds_and_removes() {
     assert_eq!(super::tour_screen::count_line(&m.tour.entry), "6 players · 3 teams · 4-team cup · 1 bye");
     // □ on a person: off the list (in doubles the rest close up)
     m.sel = line(&m, Line::Name(1));
-    m.step(Dev::Keys, press(|p| &mut p.card));
+    m.step(Dev::Keys, press(|p| &mut p.page));
     assert_eq!(m.tour.entry.people_names(), ["Ann", "Cy", "Di", "Ed", recent.as_str()]);
     // the line's x: one tap
-    let x = pointer::tests::hits(&m).0.into_iter().find(|h| matches!(h.act, pointer::Act::Row(r, k) if r == line(&m, Line::Name(0)) && k.card)).expect("the x on a person's line");
+    let x = pointer::tests::hits(&m).0.into_iter().find(|h| matches!(h.act, pointer::Act::Row(r, k) if r == line(&m, Line::Name(0)) && k.page)).expect("the x on a person's line");
     m.point(Dev::Keys, x.act, true);
     assert_eq!(m.tour.entry.people_names(), ["Cy", "Di", "Ed", recent.as_str()]);
 }
@@ -397,10 +397,10 @@ fn an_online_friend_on_a_doubles_line_survives_a_removal_above() {
     // the typed names on the host's machine pair up; Bo, on p2, keeps their own line
     assert_eq!(e.people_names(), ["Cy", "Ed", "Fay", "Gus", "Bo", "Di"]);
     let line = |m: &Menu, l: Line| m.tour_lines().iter().position(|x| *x == l).unwrap();
-    let x_on = |m: &Menu, k: usize| pointer::tests::hits(m).0.into_iter().any(|h| matches!(h.act, pointer::Act::Row(r, p) if r == line(m, Line::Name(k)) && p.card));
+    let x_on = |m: &Menu, k: usize| pointer::tests::hits(m).0.into_iter().any(|h| matches!(h.act, pointer::Act::Row(r, p) if r == line(m, Line::Name(k)) && p.page));
     // Cy, above the friend, taken off: the typed names close up around Bo, who stays on p2
     m.sel = line(&m, Line::Name(0));
-    m.step(Dev::Keys, press(|p| &mut p.card));
+    m.step(Dev::Keys, press(|p| &mut p.page));
     let e = &m.tour.entry;
     assert_eq!(e.people_names(), ["Ed", "Fay", "Gus", "Di", "Bo"]);
     let teams: Vec<_> = e.entrants.iter().filter(|x| x.human()).map(|x| (x.name.as_str(), x.peer.as_str(), x.mate.as_str())).collect();
@@ -409,7 +409,7 @@ fn an_online_friend_on_a_doubles_line_survives_a_removal_above() {
     assert!(!x_on(&m, 4), "the lobby person has no x");
     assert!((0..4).all(|k| x_on(&m, k)), "typed people have one");
     m.sel = line(&m, Line::Name(4));
-    m.step(Dev::Keys, press(|p| &mut p.card));
+    m.step(Dev::Keys, press(|p| &mut p.page));
     assert_eq!(m.tour.entry.people_names(), ["Ed", "Fay", "Gus", "Di", "Bo"], "□ doesn't take a lobby person off");
     // a rename and singles ↔ doubles keep the machine too
     assert!(m.tour.entry.rename_person(3, "Dee"));

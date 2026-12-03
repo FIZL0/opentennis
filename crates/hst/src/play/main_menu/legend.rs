@@ -132,8 +132,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             } else {
                 v.push((Act::UpDown, "Option"));
                 if listed {
-                    // B498: ◀ ▶ change a dropdown's row unopened
-                    v.extend([(Act::LeftRight, "Change"), (Act::Ok, "Open list")]);
+                    // B498: ✕ opens a dropdown; B877: ◀ ▶ do nothing
+                    v.push((Act::Ok, "Open list"));
                 } else if open {
                     // B411: Graphics' Advanced row opens its page
                     v.push((Act::Ok, match options::page(m.screen).get(s) {

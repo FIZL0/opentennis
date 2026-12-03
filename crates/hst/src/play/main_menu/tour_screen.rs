@@ -264,7 +264,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
                     // one tap takes the person off the list
                     let xr = [rx + rw - 30.0, ry + 3.0, 24.0, rh - 6.0];
                     d.label("x", xr[0] + 12.0, ry + 4.0, 16.0, 20.0, if on { INK } else { MUTED });
-                    d.hit(xr, pointer::Act::Row(i, super::Press { card: true, ..Default::default() }));
+                    d.hit(xr, pointer::Act::Row(i, super::Press { page: true, ..Default::default() }));
                 }
             }
             Line::Add => {
@@ -318,9 +318,12 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     if names.is_empty() && !m.tour.online {
         // the empty list says what to do
         let under = rects.iter().filter(|(i, _)| people_line(lines[*i])).map(|(_, r)| r[1] + r[3]).fold(y + 34.0, f32::max);
-        d.outlined(|d| {
-            para(d, "Add everyone who's playing, one name each. Draw pairs them into teams (doubles) and puts everyone in a random place in the cup.", lx, under + 10.0, lw, 13.0, 4, WHITE);
-        });
+        // B877: one short line, only where it fits above the bottom
+        if under + 10.0 + 13.0 <= y + h {
+            d.outlined(|d| {
+                para(d, "Add a name for everyone playing.", lx, under + 10.0, lw, 13.0, 1, WHITE);
+            });
+        }
     }
     if !wide {
         // B825: narrow, the lobby's line takes the count's place
