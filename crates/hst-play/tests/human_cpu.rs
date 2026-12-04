@@ -50,3 +50,20 @@ fn human_cpu_flag_reads_back() {
     assert_eq!(human_cpus(&flag), seats);
     assert_eq!(human_cpus("0:pro,5:club,2:nope,4:CLUB"), vec![(3, Level::Club, None)]);
 }
+
+/// The sharpest level beats the stock computer player without cheating (it reads the same ball the pad would): over
+/// a few seeded matches with the characters where the levels were tuned, Ace wins more points than it loses.
+#[test]
+fn ace_beats_the_stock_cpu() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let [mut bot, mut stock] = [0; 2];
+    for seed in 1..=3 {
+        let t = headless(hst_data::fixture::ISO_PATH, [1, 6], HumanBot::at(Level::Ace, seed), 12000);
+        let [b, s] = points(&t);
+        eprintln!("seed {seed}: Ace {b} stock {s}");
+        (bot, stock) = (bot + b, stock + s);
+    }
+    assert!(bot > stock, "Ace {bot} – stock {stock}");
+}

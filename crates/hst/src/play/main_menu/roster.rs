@@ -547,6 +547,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         None if let Some(line) = random_com_line(m, text, p) => line,
         None => dev_name(m.seats[p], pads),
     };
+    // F71f: arrows round a computer player's level line while a tap on it can change the brain
+    let device = if mine && m.brain_open(p) { format!("< {device} >") } else { device };
     let name = match m.who(p) {
         _ if pl.random => "Random".to_string(),
         _ if !active => "-".to_string(),
@@ -584,6 +586,12 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         // B371: a tap on the seat's number or names opens the name picker
         let [hx, hy, hw, hh] = at.head;
         d.hit([hx, hy, hw * 0.6, hh], pointer::press(|k| k.name = true));
+    }
+    if mine && m.brain_open(p) {
+        // F71f: a tap on a computer player's names steps its brain: the left half back, the right half on
+        let [hx, hy, hw, hh] = at.head;
+        d.hit([hx, hy, hw * 0.3, hh], pointer::press(|k| k.brain_back = true));
+        d.hit([hx + hw * 0.3, hy, hw * 0.3, hh], pointer::press(|k| k.brain = true));
     }
 
     // M128: the compact top: the thumbnail, the seat's number big and faint behind the figure

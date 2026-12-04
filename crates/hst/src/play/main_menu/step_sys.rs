@@ -98,7 +98,10 @@ pub(super) fn step(
                 k.kind_prev = keys.just_pressed(KeyCode::Digit1);
                 k.kind_next = keys.just_pressed(KeyCode::Digit3);
                 k.settings = keys.just_pressed(KeyCode::KeyO);
-                k.brain = keys.just_pressed(KeyCode::KeyB);
+                // F71f: Shift+B steps the brain back
+                let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+                k.brain = keys.just_pressed(KeyCode::KeyB) && !shift;
+                k.brain_back = keys.just_pressed(KeyCode::KeyB) && shift;
                 // the Controllers screen: Enter starts, the bound Normal key (J) / Space selects
                 if menu.screen == Screen::Assign {
                     k.name |= keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);

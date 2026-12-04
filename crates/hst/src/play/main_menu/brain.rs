@@ -1,5 +1,5 @@
 //! F71f (concept): a computer player's brain on the character select: the stock CPU (the default, untouched) or the
-//! Human-like CPU (`hst_sim::bot::dials`) at one of its levels. B / L3 cycles it (no tap yet); the match
+//! Human-like CPU (`hst_sim::bot::dials`) at one of its levels. B / L3 or a tap on the right of the card's names steps it on, Shift+B or a tap on the left back; the match
 //! gets it as `--human-cpu` (`hst_play::play::bot_pad`).
 
 use hst_sim::bot::dials::Level;
@@ -11,6 +11,14 @@ pub(super) fn next(b: Option<Level>) -> Option<Level> {
     match b {
         None => Some(Level::ALL[0]),
         Some(l) => Level::ALL.iter().position(|&x| x == l).and_then(|i| Level::ALL.get(i + 1)).copied(),
+    }
+}
+
+/// The brain before `b`: [`next`] backwards.
+pub(super) fn prev(b: Option<Level>) -> Option<Level> {
+    match b {
+        None => Level::ALL.last().copied(),
+        Some(l) => Level::ALL.iter().position(|&x| x == l).and_then(|i| i.checked_sub(1)).map(|i| Level::ALL[i]),
     }
 }
 
@@ -55,6 +63,34 @@ mod tests {
         }
         assert_eq!(seen, ["Stock CPU", "Human-like Club", "Human-like Pro", "Human-like Ace", "Stock CPU"]);
         assert_eq!(b, Some(Level::Club));
+        // back is the same ring the other way round
+        let mut b = None;
+        for _ in 0..Level::ALL.len() + 1 {
+            assert_eq!(next(prev(b)), b);
+            b = prev(b);
+        }
+        assert_eq!(prev(None), Some(Level::Ace));
+        assert_eq!(prev(Some(Level::Club)), None);
+    }
+
+    #[test]
+    fn shift_b_and_taps_step_it_both_ways() {
+        use super::super::{Dev, Player, Screen, pointer};
+        let mut m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, false, false], ..default() };
+        m.players[0].ready = true;
+        m.players[1] = Player { random: false, ..Player::fresh() };
+        assert_eq!(m.driven(Dev::Keys), Some(1), "1P picks for the computer player");
+        let tap = |a: pointer::Act| match a {
+            pointer::Act::Press(k) => k,
+            _ => unreachable!(),
+        };
+        m.step(Dev::Keys, tap(pointer::press(|k| k.brain_back = true)));
+        assert_eq!(m.human_cpu[1], Some(Level::Ace), "back from Stock CPU is the sharpest");
+        m.step(Dev::Keys, tap(pointer::press(|k| k.brain_back = true)));
+        assert_eq!(m.human_cpu[1], Some(Level::Pro));
+        m.step(Dev::Keys, tap(pointer::press(|k| k.brain = true)));
+        m.step(Dev::Keys, tap(pointer::press(|k| k.brain = true)));
+        assert_eq!(m.human_cpu[1], None);
     }
 
     #[test]

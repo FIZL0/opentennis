@@ -646,6 +646,8 @@ struct Press {
     settings: bool,
     /// F71f: B / L3: on the select a computer player's brain, Stock CPU or a Human-like CPU level.
     brain: bool,
+    /// F71f: Shift+B or a tap on the left of the card's level line: the brain one step back.
+    brain_back: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

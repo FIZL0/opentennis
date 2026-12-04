@@ -100,8 +100,8 @@ impl Menu {
             out.push(Sound(0));
         }
         // F71f: a computer player's brain: Stock CPU, then the Human-like CPU's levels
-        if k.brain && self.brain_open(p) {
-            self.human_cpu[p] = super::brain::next(self.human_cpu[p]);
+        if (k.brain || k.brain_back) && self.brain_open(p) {
+            self.human_cpu[p] = if k.brain_back { super::brain::prev(self.human_cpu[p]) } else { super::brain::next(self.human_cpu[p]) };
             out.push(Sound(0));
         }
         // B369 / B375: △ a favorite (not Random's); B382: the moves and L2 / R2 on the grid
