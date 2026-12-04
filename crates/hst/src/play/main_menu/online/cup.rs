@@ -60,8 +60,12 @@ impl Menu {
         self.tour.lobby_page = false;
         let rules = self.tour.entry.rules;
         self.tour.entry = Entry::online(&people);
-        // F61: online cups stay singles (no Matches row there)
-        self.tour.entry.rules = Rules { doubles: false, ..rules };
+        // F73: the format the host chose on the lobby's Tournament menu (no Matches row there; F61: never an offline
+        // cup's)
+        self.tour.entry.rules = Rules { doubles: self.net.team.cup_doubles, ..rules };
+        if self.net.team.cup_doubles {
+            self.tour.entry.set_people_on(&people);
+        }
         self.tour.lobby = Some((r.doubles, r.seats.clone()));
         (self.tour.cup, self.tour.online, self.tour.page) = (None, true, Page::Setup);
         (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed, self.tour.playing) = (None, None, None, None, None);
@@ -102,15 +106,8 @@ impl Menu {
         let (Some(c), Some(r)) = (self.tour.cup.as_ref(), self.net.room.as_ref()) else { return };
         let [Side::In(a), Side::In(b)] = c.sides(at.0, at.1) else { return };
         // F10: starting picks (a person picks again on their select; a computer player keeps its random one)
-        let picks = crate::play::tournament::random_picks(dice());
-        let seats: Vec<Option<Seat>> = [a, b]
-            .iter()
-            .zip(picks)
-            .map(|(&e, (ch, costume))| {
-                let en = &c.entry.entrants[e];
-                Some(Seat { peer: Self::cup_peer(r, &en.peer, !cpu && en.human()), pick: Pick::disc(ch, costume) })
-            })
-            .collect();
+        let seats = Self::cup_seats(r, c, [a, b], cpu);
+        let doubles = c.doubles();
         let (text, ver) = (c.to_text(), r.ver);
         (self.court, self.sets, self.games) = (c.court(at).unwrap_or(COURTS), SETS.iter().position(|&s| s == c.entry.rules.sets).unwrap_or(0), c.entry.rules.games);
         self.roll = dice();
@@ -123,13 +120,30 @@ impl Menu {
             *held.entry(s.peer.as_str()).or_default() += 1;
         }
         let picks = held.values().any(|&n| n == 1);
-        out.push(Effect::Online(Fx::Net(Cmd::Lineup(false, seats))));
+        out.push(Effect::Online(Fx::Net(Cmd::Lineup(doubles, seats))));
         if picks {
             self.tour.lined = Some((at, ver));
             return again(self);
         }
         out.extend([Effect::Online(Fx::Net(Cmd::Start)), Effect::Sound(2)]);
         self.tour.playing = Some(at);
+    }
+
+    /// Match `sides`' seats in the lobby's order on random starting picks: singles the two entrants; F73: doubles each
+    /// team's first person then their partner (a second person on the same machine, else the computer), one team's
+    /// two then the other's.
+    fn cup_seats(r: &Room, c: &Cup, sides: [usize; 2], cpu: bool) -> Vec<Option<Seat>> {
+        let seat = |e: usize, person: usize, (ch, costume): (usize, usize)| {
+            let en = &c.entry.entrants[e];
+            let human = !cpu && en.person_name(person).is_some();
+            Some(Seat { peer: Self::cup_peer(r, &en.peer, human), pick: Pick::disc(ch, costume) })
+        };
+        if !c.doubles() {
+            let picks = crate::play::tournament::random_picks(dice());
+            return vec![seat(sides[0], 0, picks[0]), seat(sides[1], 0, picks[1])];
+        }
+        let p = crate::play::tournament::random_picks4(dice());
+        vec![seat(sides[0], 0, p[0]), seat(sides[0], 1, p[1]), seat(sides[1], 0, p[2]), seat(sides[1], 1, p[3])]
     }
 
     /// The lobby names of the machines not yet on the cup's Standings (still on a match's result screen): the next
@@ -355,14 +369,22 @@ impl Menu {
         if let Some((r, i)) = c.next()
             && let [Side::In(a), Side::In(b)] = c.sides(r, i)
         {
-            for (e, s) in [a, b].into_iter().zip(&room.seats) {
-                if let Some(s) = s {
-                    c.set_played(e, (s.pick.char, s.pick.costume));
+            let pick = |j: usize| room.seats.get(j).cloned().flatten().map(|s| (s.pick.char, s.pick.costume));
+            // F73: a doubles cup's seats are one team's two, then the other's
+            let half = if c.doubles() { 2 } else { 1 };
+            for (k, e) in [a, b].into_iter().enumerate() {
+                if let Some(p) = pick(k * half) {
+                    c.set_played(e, p);
+                }
+                if let Some(p) = pick(k * half + 1).filter(|_| half == 2) {
+                    c.set_partner(e, p);
                 }
             }
         }
         (self.tour.playing, self.tour.online, self.tour.wire) = (c.next(), true, room.cup.clone());
         self.tour.cup = Some(c);
+        // the names in match order for the line-up's format
+        self.doubles = room.doubles;
         self.tour_flags(flags)
     }
 
@@ -393,7 +415,8 @@ impl Menu {
         let rules = self.tour.entry.rules;
         // the host's own line is the lobby's (its name follows the lobby's, `cup_page_follow`), not a typed one
         self.tour.entry = Entry::online(&[(me, HOST.into())]);
-        self.tour.entry.rules = rules;
+        // F73: the lobby's format (Singles until the host's Tournament menu says Doubles), never an offline cup's
+        self.tour.entry.rules = Rules { doubles: self.net.team.cup_doubles, ..rules };
         (self.tour.cup, self.tour.lobby, self.tour.online, self.tour.page, self.tour.lobby_page) = (None, None, true, Page::Setup, true);
         (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed, self.tour.playing) = (None, None, None, None, None);
         (self.tour.lined, self.tour.picking, self.tour.skipping, self.tour.wire) = (None, false, None, String::new());
@@ -702,6 +725,41 @@ mod tests {
         m.cup_match(at, true, &mut out);
         let Some(Cmd::Lineup(_, seats)) = net(&out).into_iter().find(|c| matches!(c, Cmd::Lineup(..))) else { panic!() };
         assert!(seats.iter().all(|s| s.as_ref().unwrap().peer == CPU));
+    }
+
+    /// F73: Doubles on the lobby's Tournament menu: Start's Who's playing? is a doubles cup (a typed name joining the
+    /// host's team, a friend on their own machine with a computer partner), and its match lines up four seats, each
+    /// team's two together; at the launch each team's two characters are kept for its faces.
+    #[test]
+    fn doubles_cup_lines_up_teams() {
+        let mut m = lobby(&[("host", "Ann"), ("p2", "Bo")]);
+        m.net.team.cup_doubles = true;
+        assert!(m.cup_setup(&mut vec![]));
+        assert!(m.tour.entry.rules.doubles);
+        assert!(m.tour.entry.add_person("Di").is_some());
+        let e = &m.tour.entry.entrants;
+        assert_eq!((e[0].pair(), e[0].peer.as_str(), e[1].pair(), e[1].peer.as_str()), ("Ann & Di".into(), HOST, "Bo".into(), "p2"));
+        let cup = Cup::draw(m.tour.entry.clone(), 3);
+        let (ann, bo) = (0, 1);
+        let at = (0..cup.results.len()).flat_map(|r| (0..cup.results[r].len()).map(move |i| (r, i))).find(|&(r, i)| matches!(cup.sides(r, i), [Side::In(x), Side::In(y)] if [x, y].contains(&ann) && [x, y].contains(&bo))).unwrap();
+        let [Side::In(a), _] = cup.sides(at.0, at.1) else { panic!() };
+        (m.tour.cup, m.tour.online) = (Some(cup), true);
+        m.net.room.as_mut().unwrap().ready.insert("p2".into());
+        let mut out = vec![];
+        m.cup_match(at, false, &mut out);
+        let Some(Cmd::Lineup(true, seats)) = net(&out).into_iter().find(|c| matches!(c, Cmd::Lineup(..))) else { panic!("{out:?}") };
+        let peers: Vec<String> = seats.iter().map(|s| s.as_ref().unwrap().peer.clone()).collect();
+        let (first, second) = if a == ann { ([HOST, HOST], ["p2", CPU]) } else { (["p2", CPU], [HOST, HOST]) };
+        assert_eq!(peers, [first, second].concat());
+        // the launch: each team's first and second characters
+        let mut r = m.net.room.clone().unwrap();
+        (r.doubles, r.seats, r.cup) = (true, seats.clone(), m.tour.wire.clone());
+        let mut kept = m.clone();
+        kept.cup_kept(&r, vec![]);
+        let c = kept.tour.cup.as_ref().unwrap();
+        let pick = |j: usize| seats[j].as_ref().map(|s| (s.pick.char, s.pick.costume)).unwrap();
+        assert_eq!(c.faces(a), [pick(0), pick(1)]);
+        assert!(kept.doubles);
     }
 
     /// The host's cup goes out once per change; Back on the Standings ends it, the lobby's line-up put back.
