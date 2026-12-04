@@ -33,8 +33,10 @@ The same test after the fix passes: `context/b921/after.txt`.
 pad seated, last pressed Keys / Ps / Xbox. The art is the last device's; the glyph is △ in the lobby and □ on select.
 `tools/check.sh -p hst main_menu`: 649 passed.
 
-## Not verified
+## Not verified / not 1:1
 - No screenshots of the lobby or select with a pad versus the keyboard. `--shot` runs read no pad, and `HST_LEGEND`
   forces one style for every prompt, so a shot cannot show a device switch. The render-level repro test stands in
   for the shots.
 - Menus are ours, not 1:1 with the original, so there is no comparison against the original.
+
+reproduced: yes
