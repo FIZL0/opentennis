@@ -457,9 +457,11 @@ mod tests {
         // a late answer after the failure changes nothing
         peek_failed(&mut m.net, "AB23", PEEK_CUT.into());
         assert!(matches!(found(&m), Found::Failed(_)));
-        // the network failing to start with the lookup out
+        // a join's failure is not the lookup's
         let mut m = Menu { screen: Screen::Code, net: View { entry: "AB23".into(), peek: Some(Peek::out("AB23".into())), ..Default::default() }, ..Default::default() };
-        m.heard(crate::net::Event::Failed("DHT: down".into()));
+        m.heard(crate::net::Event::Failed("Couldn't reach the host.".into()));
+        assert_eq!(found(&m), Found::Looking);
+        m.heard(crate::net::Event::PeekFailed("AB23".into(), "DHT: down".into()));
         assert_eq!(found(&m), Found::Failed("DHT: down"));
     }
 }

@@ -1847,13 +1847,6 @@ impl Menu {
             return;
         }
         let v = &mut self.net;
-        // M204: the network failing (a start that couldn't bind or reach the DHT) with a code's lookup out: it never
-        // answers, so the page says why instead of spinning
-        if let Event::Failed(why) = &e
-            && let Some(code) = v.peek.as_ref().map(|p| p.code.clone()).filter(|_| !why.starts_with(crate::net::LIST_UNREAD))
-        {
-            code_page::peek_failed(v, &code, why.clone());
-        }
         match e {
             Event::Pinged(id, ms) => _ = v.pings.insert(id, ms),
             // F77: Join by code's lookup, if it's still the code typed

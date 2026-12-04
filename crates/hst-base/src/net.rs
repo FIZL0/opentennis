@@ -1798,6 +1798,7 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
     let (ep, mdns) = match bind(&cfg.relay).await {
         Ok(ep) => ep,
         Err(e) => {
+            refuse_peeks(&mut cmds, &ev, &e);
             let _ = ev.send(Event::Failed(e));
             return;
         }
@@ -1806,6 +1807,7 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
     let dht = match Dht::client() {
         Ok(d) => d,
         Err(e) => {
+            refuse_peeks(&mut cmds, &ev, &format!("DHT: {e}"));
             let _ = ev.send(Event::Failed(format!("DHT: {e}")));
             return;
         }
@@ -1978,6 +1980,15 @@ const PEEK_SECS: u64 = 15;
 
 /// M204: why a peek answers [`Event::PeekFailed`] when another command cut it short (not the network's fault: ask again).
 pub const PEEK_CUT: &str = "cut short";
+
+/// M204: the network couldn't start: each code lookup already asked for answers that it failed, and why.
+fn refuse_peeks(cmds: &mut amp::UnboundedReceiver<Cmd>, ev: &mpsc::Sender<Event>, why: &str) {
+    while let Ok(c) = cmds.try_recv() {
+        if let Cmd::Peek(code) = c {
+            let _ = ev.send(Event::PeekFailed(code, why.into()));
+        }
+    }
+}
 
 /// F77/M204: a code's lookup told: an open lobby under it (its host's ID), none, or (M204) why the lookup failed.
 fn peeked(code: String, r: Result<Option<(String, i64)>, String>) -> Event {
@@ -4940,6 +4951,14 @@ mod tests {
         assert_eq!(peeked("AB23".into(), Err("the DHT didn't answer in 15 s".into())), Event::PeekFailed("AB23".into(), "the DHT didn't answer in 15 s".into()));
         assert_eq!(peeked("AB23".into(), Ok(None)), Event::Peeked("AB23".into(), None));
         assert_eq!(peeked("AB23".into(), Ok(Some(("x".into(), 0)))), Event::Peeked("AB23".into(), None), "a stale record is no lobby");
+        // the network not starting: the lookups already asked answer why
+        let (tx, mut rx) = amp::unbounded_channel();
+        let (ev, heard) = mpsc::channel();
+        for c in [Cmd::Name("h".into()), Cmd::Peek("AB23".into())] {
+            tx.send(c).unwrap();
+        }
+        refuse_peeks(&mut rx, &ev, "DHT: down");
+        assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Event::PeekFailed("AB23".into(), "DHT: down".into())]);
     }
 
     /// B201 over a local connection: a guest's live place reaches the host, the host's computer player and court reach
