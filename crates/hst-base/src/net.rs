@@ -1848,7 +1848,7 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                 // chosen meanwhile: the first host after a page load showed no code until it was over
                 loop {
                     tokio::select! {
-                        list = f.next(&cx) => match list {
+                        list = f.next_find(&cx) => match list {
                             // B467: none found because the lobby list couldn't be read: say why, not "none open"
                             Some(_) if f.failed().is_some() => cx.say(Event::Failed(format!("{LIST_UNREAD}: {}.", f.failed().unwrap()))),
                             Some(list) => {
@@ -2062,9 +2062,10 @@ fn ticket_id(t: &str) -> Option<String> {
 /// B467: how a Find's failure (`Event::Failed`) starts: none found because the lobby list couldn't be read.
 pub const LIST_UNREAD: &str = "Couldn't read the lobby list";
 
-/// How many lists Find sends (`Event::Found`): native the LAN's, the DHT board's and the short-code slots', each
-/// merged with those in so far; the browser only the slots'.
-pub const FINDS: u8 = if cfg!(target_arch = "wasm32") { 1 } else { 3 };
+/// How many lists Find sends (`Event::Found`) before its answer is in: native the LAN's wait and the short-code
+/// slots', each merged with those in so far; the browser only the slots'. B910: the DHT board's lookup (8-17 s) no
+/// longer decides "none found": its list comes after them as one more `Found`, only when it lists any lobby.
+pub const FINDS: u8 = if cfg!(target_arch = "wasm32") { 1 } else { 2 };
 
 /// One of Find's lookups: which answer (0 the board, 1 the slots, 2 the LAN's wait), its lobbies and (B467) why some
 /// of it couldn't be read.
@@ -2079,6 +2080,8 @@ struct Finding<'a> {
     trouble: Option<String>,
     /// How many lobbies the last answer listed.
     last: usize,
+    /// B910: which lookups have answered (0 the board, 1 the slots, 2 the LAN's wait).
+    answered: [bool; 3],
 }
 
 impl<'a> Finding<'a> {
@@ -2097,13 +2100,14 @@ impl<'a> Finding<'a> {
             let (l, why) = find_slots(&cx.dht).await;
             (1, l, why)
         }));
-        Finding { left, dht: Default::default(), trouble: None, last: 0 }
+        Finding { left, dht: Default::default(), trouble: None, last: 0, answered: [false; 3] }
     }
 
     /// The open lobbies on the LAN and the DHT once one more lookup answered (the LAN's copy of one listed on both);
     /// None once all have.
     async fn next(&mut self, cx: &Ctx) -> Option<Vec<Listing>> {
         let (i, l, why) = n0_future::StreamExt::next(&mut self.left).await?;
+        self.answered[i] = true;
         self.trouble = why.or(self.trouble.take());
         // B455: which lookup came back with how many, so a phone's hst-log.txt says where an empty list came from
         let n = if i == 2 { lan_list(&cx.lan).len() } else { l.len() };
@@ -2127,9 +2131,29 @@ impl<'a> Finding<'a> {
         Some(list)
     }
 
-    /// B467: once every lookup answered with nothing, the reason some couldn't be read (else an empty list hides it).
+    /// B910: the quick lookups (the slots' and, native, the LAN's wait) have answered: Find's answer is in.
+    fn decided(&self) -> bool {
+        self.answered[1] && (cfg!(target_arch = "wasm32") || self.answered[2])
+    }
+
+    /// B910: Find's next list to send ([`FINDS`] of them, then extras): the DHT board's answer is held back (merged
+    /// into the next) while the quick lookups are out, and after them sent only when it lists any lobby; None once
+    /// every lookup has answered.
+    async fn next_find(&mut self, cx: &Ctx) -> Option<Vec<Listing>> {
+        loop {
+            let (was_in, board_was) = (self.decided(), self.answered[0]);
+            let list = self.next(cx).await?;
+            let board = self.answered[0] && !board_was;
+            if !board || (was_in && !list.is_empty()) {
+                return Some(list);
+            }
+        }
+    }
+
+    /// B467: once Find's answer is in with nothing listed, the reason some couldn't be read (else an empty list
+    /// hides it).
     fn failed(&self) -> Option<String> {
-        (self.left.is_empty() && self.last == 0).then(|| self.trouble.clone()).flatten()
+        (self.decided() && self.last == 0).then(|| self.trouble.clone()).flatten()
     }
 }
 
@@ -5319,13 +5343,55 @@ mod tests {
         assert!(relay_trouble(None, "Load failed").contains("couldn't reach the code server (relay.pkarr.org: Load failed)"));
         assert!(relay_trouble(Some(502), "").contains("HTTP 502"));
         // Find: a short answer with a reason only fails once every lookup is in and nothing was listed
-        let mut f = Finding { left: Default::default(), dht: Default::default(), trouble: Some("x".into()), last: 0 };
+        let mut f = Finding { left: Default::default(), dht: Default::default(), trouble: Some("x".into()), last: 0, answered: [false, true, true] };
         assert_eq!(f.failed().as_deref(), Some("x"));
         f.last = 1;
         assert_eq!(f.failed(), None);
         f.last = 0;
+        // B910: the board still out doesn't hold it up; the slots still out do
         f.left.push(Box::pin(async { (0, vec![], None) }));
+        assert_eq!(f.failed().as_deref(), Some("x"));
+        f.answered[1] = false;
         assert_eq!(f.failed(), None);
+    }
+
+    /// B910: Find's answer is in once the slots and the LAN's wait have answered; the DHT board's list, slower, is
+    /// merged into theirs when it comes first and sent after them only when it lists a lobby.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn find_decides_without_the_board() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let (tx, _rx) = mpsc::channel();
+            let cx = Ctx { ep: None, dht: Dht::builder().no_bootstrap().build().unwrap(), lan: Lan::default(), ev: tx, name: String::new(), courts: Vec::new(), device: Default::default(), seat: None, relays: false };
+            let lobby = Listing { code: "BRD1".into(), ..Listing::of(SecretKey::generate().public(), &room(false)) };
+            // `order`: (lookup, its lobbies) in the order they answer
+            let run = |order: Vec<(usize, Vec<Listing>)>| {
+                let cx = &cx;
+                async move {
+                    let mut f = Finding { left: Default::default(), dht: Default::default(), trouble: None, last: 0, answered: [false; 3] };
+                    for (k, (i, l)) in order.into_iter().enumerate() {
+                        f.left.push(Box::pin(async move {
+                            n0_future::time::sleep(Duration::from_millis(20 * k as u64)).await;
+                            (i, l, None)
+                        }));
+                    }
+                    let mut sent = Vec::new();
+                    while let Some(l) = f.next_find(cx).await {
+                        sent.push(l.iter().map(|l| l.code.clone()).collect::<Vec<_>>());
+                    }
+                    sent
+                }
+            };
+            let none: Vec<String> = vec![];
+            // the board last and empty: two answers, the second says none found; nothing after
+            assert_eq!(run(vec![(1, vec![]), (2, vec![]), (0, vec![])]).await, [none.clone(), none.clone()]);
+            // the board last with a lobby: one more answer after the two
+            assert_eq!(run(vec![(2, vec![]), (1, vec![]), (0, vec![lobby.clone()])]).await, [none.clone(), none.clone(), vec!["BRD1".to_string()]]);
+            // the board first: held back, its lobby in the quick lookups' answers
+            assert_eq!(run(vec![(0, vec![lobby.clone()]), (1, vec![]), (2, vec![])]).await, [vec!["BRD1".to_string()], vec!["BRD1".to_string()]]);
+            assert_eq!(FINDS, 2);
+        });
     }
 
     /// B116: a listing through the pkarr relay, as the browser reads and writes the board (a test name, not a real

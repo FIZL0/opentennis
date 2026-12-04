@@ -359,3 +359,27 @@ mod tests {
         assert_eq!(geo(&m).first, per);
     }
 }
+
+/// B910: Find says "No open lobbies found" once the quick lookups (this network's wait and the board slots, ~4 s)
+/// are in, not after the slow DHT board lookup (8-17 s); the board's own answer, if it lists any, fills in after.
+#[cfg(test)]
+mod none_found_tests {
+    use super::super::super::home::Row;
+    use super::super::super::{Dev, Menu, Screen};
+    use super::super::{Event, Online, View};
+
+    #[test]
+    fn none_found_once_the_quick_lookups_answer() {
+        let dev = Dev::Keys;
+        let mut m = Menu { seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), ..Default::default() }, ..Default::default() };
+        m.club_online(Row::FindLobby, &mut Vec::new());
+        assert_eq!(m.screen, Screen::Lobbies);
+        // the LAN's wait and the slots' answer (the browser: the slots' only)
+        let quick = if cfg!(target_arch = "wasm32") { 1 } else { 2 };
+        for _ in 0..quick {
+            m.heard(Event::Found(vec![]));
+        }
+        assert_eq!(m.net.finding, 0, "still searching after the quick lookups: {}", m.net.status);
+        assert!(m.net.status.starts_with("No open lobbies"), "{}", m.net.status);
+    }
+}
