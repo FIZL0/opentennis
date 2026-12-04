@@ -88,8 +88,14 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
                 return;
             }
             if m.net.leave.is_some() {
-                let help = if m.net.hosting { "The lobby closes for everyone in it." } else { "Your seats open for others." };
-                rows_popup(d, "Leave the lobby?", &arrange::LEAVE_ROWS, help, m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
+                let help = match (m.keepable(), m.net.hosting) {
+                    // B908: Keep open goes round the menus with the lobby
+                    (true, true) => "Leave closes it for everyone. Keep open: to the menus, the lobby waits.",
+                    (true, false) => "Leave opens your seats for others. Keep open: to the menus, still in it.",
+                    (false, true) => "The lobby closes for everyone in it.",
+                    (false, false) => "Your seats open for others.",
+                };
+                rows_popup(d, "Leave the lobby?", m.leave_rows(), help, m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
                 return;
             }
             if room.is_some() {

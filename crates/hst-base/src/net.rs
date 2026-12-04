@@ -1495,6 +1495,8 @@ pub struct Net {
     /// B460: the lobby emotes `poll` took out (seat, flick), for `emotes`.
     emotes: std::sync::Mutex<Vec<(u8, u8)>>,
     in_room: std::sync::atomic::AtomicBool,
+    /// B908: the lobby is kept open while the player is on other menus (`set_away`): not counted as in it there.
+    away: std::sync::atomic::AtomicBool,
     /// M95: this machine's platform and input, shared with the network task (`Ctx::device`).
     device: Shared,
     /// M125: into `events` from beside the network task (a mod's looks from the store); whether the store is asked.
@@ -1528,7 +1530,7 @@ impl Net {
         // the browser: a task on the page's event loop
         #[cfg(target_arch = "wasm32")]
         n0_future::task::spawn(run(cfg, cmd_rx, ev, d));
-        Net { cmd, events: events.into(), chats: Default::default(), emotes: Default::default(), in_room: Default::default(), device, ev: store, store: true }
+        Net { cmd, events: events.into(), chats: Default::default(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device, ev: store, store: true }
     }
 
     /// A `Net` with no network behind it: what it's told to send comes out of the receiver (tests).
@@ -1536,13 +1538,19 @@ impl Net {
     pub fn wired() -> (Net, amp::UnboundedReceiver<Cmd>) {
         let (cmd, rx) = amp::unbounded_channel();
         let (ev, events) = mpsc::channel();
-        (Net { cmd, events: events.into(), chats: Default::default(), emotes: Default::default(), in_room: Default::default(), device: Default::default(), ev, store: false }, rx)
+        (Net { cmd, events: events.into(), chats: Default::default(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device: Default::default(), ev, store: false }, rx)
     }
 
     /// This test `Net` in a lobby (`in_room`), as a `Room` or `Hosting` event would put it.
     #[cfg(any(test, feature = "testing"))]
     pub fn enter_room(&self) {
         self.in_room.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// B908: this machine's lobby kept open while the player is on other menus (true), or its screens up again: the
+    /// lobby's chat (and whatever else follows [`Net::in_room`]) is off meanwhile.
+    pub fn set_away(&self, away: bool) {
+        self.away.store(away, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn send(&self, c: Cmd) {
@@ -1597,7 +1605,7 @@ impl Net {
 
     /// M20: this machine is in a lobby or its match (seated or hosting).
     pub fn in_room(&self) -> bool {
-        self.in_room.load(std::sync::atomic::Ordering::Relaxed)
+        self.in_room.load(std::sync::atomic::Ordering::Relaxed) && !self.away.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// What came in, up to a `Start` (what follows it is the match's: B196, a rejoin's state right behind it).
