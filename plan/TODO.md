@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **M209** Main menu: the bottom-right card 'Join by code' becomes 'Mods' (opens the same Mods page the top-right Mods pill opens now), and the top-right Mods pill is removed. Join by code stays reachable from Find a lobby. Why: the card's open animation is broken (the code page's content snaps in over the still-visible menu), and Join by code duplicates Find a lobby. Check: --shot of the home menu shows a Mods card with a fitting subtitle, no Mods pill top right; choosing it opens Mods and Back returns to the card; clubhouse order/back/settle tests updated. | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/home.rs, crates/hst/src/play/main_menu/clubhouse.rs, crates/hst/src/play/main_menu/clubhouse/**, crates/hst/src/play/main_menu/match_card.rs | test: clubhouse
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
