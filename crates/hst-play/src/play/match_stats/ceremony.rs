@@ -25,6 +25,46 @@ use crate::character::{CharacterData, Face, Rig};
 /// ponytail: a static so play.rs's `Game` keeps its fields; one match ends at a time
 pub(super) static ENDING: Mutex<Option<(bool, Mt)>> = Mutex::new(None);
 
+/// B897: the match ticks that run from the one that ended the match (it counts) before the match's clock stops for
+/// the ceremony, the same on every machine and in every replay of a bug report. Before, the clock ran on until the
+/// ceremony's disc read finished, so the count varied. 15 is about what a desktop ran before (the dissolve's settle,
+/// its still and its few frames' wait); the picture is held from the match's end ([`super::hold`]), so none of them show.
+const TAIL: u32 = 15;
+/// B897: the tail's ticks run so far ([`tail`]); 0 while no match has ended.
+static TAILED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// B897: the tail's count after one more match tick (`ended`: a match has ended and its ceremony hasn't begun), and
+/// whether the match's clock stops after this tick.
+fn tail_step(count: u32, ended: bool) -> (u32, bool) {
+    if !ended {
+        return (0, false);
+    }
+    let next = (count + 1).min(TAIL);
+    (next, count < TAIL && next == TAIL)
+}
+
+/// B897: a match has just ended: its tail starts from nothing (one left behind by a match quit before its ceremony
+/// doesn't carry over).
+pub(super) fn start_tail() {
+    TAILED.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// B897: each match tick after the match has ended counts towards [`TAIL`]; on the last, the match's clock stops
+/// (as the ceremony's first tick stops it), so no more match ticks run, however long the disc read takes.
+pub(super) fn tail(mut fixed: ResMut<Time<Fixed>>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (count, stop) = tail_step(TAILED.load(Relaxed), pending());
+    TAILED.store(count, Relaxed);
+    if stop {
+        fixed.set_timestep(std::time::Duration::from_secs(1 << 20));
+    }
+}
+
+/// B897: the match has played its tail ([`tail`]), so the ceremony may begin.
+fn tailed() -> bool {
+    TAILED.load(std::sync::atomic::Ordering::Relaxed) >= TAIL
+}
+
 /// The players' marks: (x, y, z) for the near side, singles and doubles.
 const MARK: [[f32; 3]; 2] = [[0.0, 0.0, -6.4], [0.75, 0.0, -6.4]];
 /// Per character: the hand slap's file (`hand_<XX><l|r><suffix>`), and whether its lost motion's first pair is `b`.
@@ -377,11 +417,13 @@ pub(super) fn begin(
         *r = Reading::Done(d);
     }
     // the match's last frame dissolves into the ceremony
-    if !dissolve.cut(&mut commands, super::dissolve::TO_CEREMONY, matches!(r, Reading::Done(_))) {
+    // B897: and not before the match has played its tail, so the ticks after match point don't depend on the read
+    if !dissolve.cut(&mut commands, super::dissolve::TO_CEREMONY, matches!(r, Reading::Done(_)) && tailed()) {
         return;
     }
     let Some((plan, Reading::Done(disc))) = reading.take() else { return };
     ENDING.lock().unwrap().take();
+    start_tail();
     let length = (disc.cam.len() as u32).saturating_sub(1);
     let slot = plan.start.iter().map(|&s| (s, 0.0)).collect();
     let speaker = c(&plan);
@@ -805,6 +847,23 @@ mod tests {
 
     /// The recorded doubles bot match (slot 5): team 0 won with a rating in the narrow band, the near end; the
     /// hand slap clip, team 0 shown at −6.4, players 0/2 slapping hands and 1/3 in their lost motions (3 in the pair 1 didn't take).
+    /// B897: the match's clock stops on the tail's last tick, once, and nothing counts with no match ended.
+    #[test]
+    fn tail_stops_the_clock_once() {
+        let mut count = 0;
+        let mut stops = Vec::new();
+        for _ in 0..TAIL + 5 {
+            let (c, stop) = tail_step(count, true);
+            count = c;
+            stops.push(stop);
+        }
+        assert_eq!(stops.iter().position(|&s| s), Some(TAIL as usize - 1));
+        assert_eq!(stops.iter().filter(|&&s| s).count(), 1);
+        assert_eq!(count, TAIL);
+        assert_eq!(tail_step(count, false), (0, false));
+        assert_eq!(tail_step(0, false), (0, false));
+    }
+
     #[test]
     fn bots_doubles() {
         let p = plan(&[false; 4], &[1, 4, 5, 9], 0, false, 60.0);

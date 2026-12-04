@@ -136,6 +136,7 @@ pub(super) fn match_over(g: &mut Game) {
     g.match_stats = hst_sim::stats::Stats::new();
     g.match_stats.result = Some(table);
     *ceremony::ENDING.lock().unwrap() = Some((g.score.swapped, g.rng.sound.clone()));
+    ceremony::start_tail();
 }
 
 /// What the stats screen shows.
@@ -476,6 +477,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, pause_board::build.after(plate::refresh).in_set(pause_board::Build))
         .add_systems(PostStartup, setup.after(super::setup))
         .add_systems(FixedUpdate, tick.after(super::simulate))
+        .add_systems(FixedUpdate, ceremony::tail.after(super::simulate))
         .add_systems(Update, (ceremony::begin, step, pool, draw, draw_banner).chain())
         .add_systems(Update, banner_space.after(ceremony::show))
         .add_systems(Update, ceremony::warm.before(ceremony::begin))
