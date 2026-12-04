@@ -4433,7 +4433,7 @@ mod tests {
         (h.net.hosting, h.net.me, h.net.go, h.seats[0]) = (true, "host".into(), Some(Go::Host), Some(dev));
         h.net.room.as_mut().unwrap().seats[2] = None;
         let fx = h.step(dev, card);
-        assert!(h.net.team.format.is_some() && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Team(_))))), "{fx:?}");
+        assert!(h.net.team.format.is_some() && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(_)))), "{fx:?}");
         // F9: a doubles lobby's next is Tournament (F73: Singles or Doubles asked first)
         let fx = h.step(dev, Press { ok: true, ..default() });
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "{fx:?}");

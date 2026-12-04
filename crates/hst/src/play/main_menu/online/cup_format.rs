@@ -48,15 +48,19 @@ impl Menu {
         self.team_menu_closed();
         let doubles = row == 1;
         let tour = self.net.room.as_ref().is_some_and(|r| r.tour);
+        let word = |d: bool| if d { "doubles" } else { "singles" };
         if tour && self.tour.cup.is_some() && doubles != self.net.team.cup_doubles {
             // a cup under way keeps the format it was drawn with
+            self.net.status = format!("The cup under way stays {}.", word(!doubles));
+            return out.push(Effect::Sound(1));
+        }
+        // the host's Who's playing? already up: its lines paired (or split) for the format, or the format kept when
+        // its people don't fit (more than a singles cup holds)
+        if self.tour.online && self.tour.cup.is_none() && self.tour.entry.rules.doubles != doubles && !self.tour.entry.toggle_doubles() {
+            self.net.status = format!("Too many people for {}: the cup stays {}.", word(doubles), word(!doubles));
             return out.push(Effect::Sound(1));
         }
         self.net.team.cup_doubles = doubles;
-        // the host's Who's playing? already up: its lines paired (or split) for the format
-        if self.tour.online && self.tour.cup.is_none() && self.tour.entry.rules.doubles != doubles {
-            self.tour.entry.toggle_doubles();
-        }
         if tour {
             return out.push(Effect::Sound(2));
         }
