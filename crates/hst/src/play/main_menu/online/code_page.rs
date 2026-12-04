@@ -9,7 +9,7 @@ use super::super::match_card::{self, H, W};
 use super::super::osk::{self, DONE, KEYS, SPACE};
 use super::super::pointer::{Act, OK, press};
 use super::super::{Draw, GOLD, INK, Menu, Screen, Tex, WHITE};
-use crate::net::{Listing, SHORT, is_short};
+use crate::net::{Cmd, Listing, Online, SHORT, is_short};
 
 /// The page's band colour (the Online screens').
 const BAND: [f32; 3] = [32.0, 67.0, 98.0];
@@ -47,6 +47,15 @@ pub(super) fn to_peek(m: &Menu) -> Option<String> {
     let typing = m.screen == Screen::Code && !m.net.url && !m.net.naming;
     let code = &m.net.entry;
     (typing && is_short(code) && m.net.peek.as_ref().is_none_or(|p| &p.code != code)).then(|| code.clone())
+}
+
+/// M202: the whole `code` looked up with no network running: one starts (this player's Online settings) and gets the
+/// lookup; the next frames' polls hear its answer.
+pub(super) fn peek_offline(m: &mut Menu, code: String, iso: &str, commands: &mut bevy::prelude::Commands) {
+    m.net.peek = Some(Peek { code: code.clone(), id: None });
+    let cfg = m.net.cfg.clone().unwrap_or_else(|| Online::load(iso));
+    let (courts, seat) = (Cmd::Courts(m.court_mod_ids()), Cmd::Seat(None));
+    commands.queue(move |w: &mut bevy::prelude::World| super::start_or_send(w, cfg, [courts, seat, Cmd::Peek(code)]));
 }
 
 /// What the lookup found for the code typed.
@@ -285,6 +294,19 @@ mod tests {
         assert_eq!((to_peek(&m).as_deref(), found(&m)), (Some("CD45"), Found::Looking));
         m.net.naming = true;
         assert_eq!(to_peek(&m), None);
+    }
+
+    /// M202: offline, the whole code's lookup is queued once (a network to start), and the page shows "Looking up".
+    #[test]
+    fn an_offline_lookup_is_queued_once() {
+        let mut m = Menu { screen: Screen::Code, net: View { entry: "AB23".into(), cfg: Some(Online::default()), ..Default::default() }, ..Default::default() };
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let world = bevy::prelude::World::new();
+        let mut commands = bevy::prelude::Commands::new(&mut queue, &world);
+        let code = to_peek(&m).unwrap();
+        peek_offline(&mut m, code, "", &mut commands);
+        assert!(!queue.is_empty());
+        assert_eq!((to_peek(&m), found(&m)), (None, Found::Looking));
     }
 
     /// The keys, the card's room and Back inside the view at every Menu Size and aspect; the card beside the keys

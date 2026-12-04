@@ -2650,6 +2650,9 @@ pub(super) fn poll(
                 menu.net.sent = Some(lives);
             }
         }
+    } else if let Some(code) = code_page::to_peek(&menu) {
+        // M202: Join by code opened with no network running: the lookup starts one (as Find a lobby's search does)
+        code_page::peek_offline(&mut menu, code, &args.iso, &mut commands);
     }
     super::over::back(&mut menu, held);
 }
