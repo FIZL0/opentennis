@@ -238,7 +238,6 @@ impl Menu {
                 // on its own card it's put down; on one it can't trade with (1P's left without a device) it stays up
                 if from != at && self.card_swaps(from, at) {
                     self.swap_players(from, at);
-                    self.swap_com_cursors(from, at);
                     self.carry = None;
                     // 1P's slot has another device now: it drives the menus from its own grid, the old one picks on
                     if self.lead() != Some(dev) {
