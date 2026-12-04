@@ -39,3 +39,10 @@ fn match_clock_reads_minutes_and_seconds() {
     assert_eq!(clock(0), "0:00");
     assert_eq!(clock(754), "12:34");
 }
+
+/// B905: the menu mode is named; a match no menu started says so.
+#[test]
+fn started_from_names_the_menu_mode() {
+    assert_eq!(started_from_line(Some("Gauntlet")), "Started from: Gauntlet\n");
+    assert!(started_from_line(None).starts_with("Started from: not reported"));
+}

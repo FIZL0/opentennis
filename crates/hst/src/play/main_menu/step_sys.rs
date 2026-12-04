@@ -278,6 +278,8 @@ pub(super) fn step(
                     }
                     *baking = None;
                     info!("starting the match: {}", a.join(" "));
+                    // B905: the menu mode into the match debug report (asked before `started` clears a resume)
+                    crate::debug_report::started_from(menu.report_mode(continue_screen::launch_flags(&menu, &pads).is_some()));
                     continue_screen::started(&mut menu);
                     crate::rules_choice::settle();
                     // F13: a Challenge match's loading hint, picked before the menu is kept
