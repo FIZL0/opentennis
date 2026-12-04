@@ -1087,6 +1087,9 @@ impl Menu {
         if self.team_setup(out) {
             return;
         }
+        if self.start_waits_for_stepped_away(out) {
+            return;
+        }
         out.push(Effect::Sound(2));
         let open: Vec<usize> = self.net.room.as_ref().map_or(vec![], |r| (0..r.seats.len()).filter(|&i| r.seats[i].is_none()).collect());
         for i in open {

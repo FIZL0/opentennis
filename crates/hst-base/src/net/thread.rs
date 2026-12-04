@@ -1201,6 +1201,8 @@ impl Hosted {
                 // F9: back from this match, each machine says so again before the next one
                 self.room.ready.clear();
             }
+            // B916: everyone's in the match (a guest gone away during the last round trip too)
+            self.room.stepped_away.clear();
             broadcast(&self.joined, &Msg::Start(self.room.clone()));
             cx.say(Event::Status(format!("Round trip {} ms, input delay {} ticks.", worst.as_millis(), self.room.delay)));
             cx.say(Event::Start(self.room.clone(), "host".into()));
@@ -1231,6 +1233,8 @@ impl Hosted {
                 if let Some(i) = self.joined.iter().position(|(p, ..)| *p == peer) {
                     self.joined.remove(i).2.close(b"rejoined");
                     back = self.room.reclaim(&peer);
+                    // B916: back on a new connection, on the lobby's select
+                    self.room.stepped_away.remove(&peer);
                     self.ready.clear();
                     (self.starting, self.go, self.count, self.room.count) = (None, false, None, 0);
                     broadcast(&self.joined, &Msg::Room(self.room.clone()));
@@ -1302,6 +1306,20 @@ impl Hosted {
                 self.auto |= p;
                 if changed && !p && self.count.take().is_some() {
                     self.room.count = 0;
+                }
+                if changed {
+                    broadcast(&self.joined, &Msg::Room(self.room.clone()));
+                    cx.say(Event::Room(self.room.clone()));
+                }
+            }
+            // B916: a guest away from the lobby it kept open isn't ready, and a countdown running stops for it
+            Guest::Said(peer, Msg::SteppedAway(a)) => {
+                let changed = if a { self.room.stepped_away.insert(peer.clone()) } else { self.room.stepped_away.remove(&peer) };
+                if a {
+                    self.room.ready.remove(&peer);
+                    if self.starting.is_none() {
+                        self.cancel();
+                    }
                 }
                 if changed {
                     broadcast(&self.joined, &Msg::Room(self.room.clone()));
@@ -1531,7 +1549,7 @@ impl Hosted {
             Some(Cmd::Ready(v)) if v == self.room.ver => drop(self.ready.insert("host".into())),
             Some(Cmd::Deciding(d)) => deciding(cx, &self.joined, &mut self.room, "host".into(), d),
             Some(Cmd::Fetching(f)) => fetching(cx, &self.joined, &mut self.room, "host".into(), f),
-            Some(Cmd::Start) if self.count.is_none() && !self.room.held && !self.go && self.starting.is_none() && self.room.resume_ready() => {
+            Some(Cmd::Start) if self.count.is_none() && !self.room.held && !self.go && self.starting.is_none() && self.room.resume_ready() && self.room.stepped_away.is_empty() => {
                 self.auto = false;
                 self.count_or_hold();
                 broadcast(&self.joined, &Msg::Room(self.room.clone()));
@@ -2375,6 +2393,7 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
                 Some(Cmd::Deciding(d)) => link.send(&Msg::Deciding(d)),
                 Some(Cmd::Fetching(f)) if !playing => link.send(&Msg::Fetching(f)),
                 Some(Cmd::Prepared(p)) => link.send(&Msg::Prepared(p)),
+                Some(Cmd::SteppedAway(a)) => link.send(&Msg::SteppedAway(a)),
                 Some(Cmd::Cancel) => link.send(&Msg::Cancel),
                 Some(Cmd::Live(l)) => link.send(&Msg::Live(l)),
                 Some(Cmd::Chat(text)) => link.send(&Msg::Chat { from: String::new(), name: String::new(), text }),

@@ -117,6 +117,10 @@ impl Menu {
             // B906: a search the mode pill dropped found or opened this lobby, in the old mode
             Event::Room(_) if quick_mode::stale(v) => quick_mode::drop_stale(v),
             Event::Room(r) => {
+                // B916: the host hears of a guest stepping away from the lobby, or back
+                if let Some(note) = v.hosting.then(|| kept::stepped_away_note(v.room.as_ref(), &r)).flatten() {
+                    v.status = note;
+                }
                 // the lobby's singles or doubles is everyone's (a code join didn't choose)
                 self.doubles = r.doubles;
                 // B322: a guest shows the host's short code and its link (the host's own comes as `Event::Short`)

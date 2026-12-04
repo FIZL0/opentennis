@@ -290,6 +290,10 @@ pub struct Room {
     /// B195: peers seated but still on the lobby's character select (their seats hold placeholder picks).
     #[serde(default)]
     pub picking: std::collections::BTreeSet<String>,
+    /// B916: guests away from the lobby they kept open (on other menus, or playing a local match): the host's Start
+    /// waits for them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub stepped_away: std::collections::BTreeSet<String>,
     /// B196: this machine comes back into a match under way (its state follows in `Msg::Restart`).
     #[serde(default)]
     pub rejoin: bool,
@@ -921,6 +925,7 @@ impl Room {
         self.ready.remove(peer);
         self.picking.remove(peer);
         self.deciding.remove(peer);
+        self.stepped_away.remove(peer);
         self.fetching.remove(peer);
         self.live.remove(peer);
         self.held = false;
@@ -1167,6 +1172,8 @@ pub enum Msg {
     /// machine's desync report holds both; the pieces of one text go in order, `last` on the final one. `from`: the
     /// sending machine's peer name (the host relays a guest's to the others).
     Diverged { from: String, tick: u32, text: String, last: bool },
+    /// B916: a guest left the lobby it kept open for other menus (true) or came back to it (`Room::stepped_away`).
+    SteppedAway(bool),
 }
 
 impl Msg {
@@ -1433,6 +1440,8 @@ pub enum Cmd {
     TeamUp(u8),
     /// F34: the host's team-up run as text (empty: none), sent to every machine.
     TeamRun(String),
+    /// B916: a guest's lobby kept open while it's on other menus (true), or back on it (`Msg::SteppedAway`).
+    SteppedAway(bool),
 }
 
 /// What the network tells the app.
@@ -2275,3 +2284,5 @@ fn code_ticket(ep: &Endpoint, home: Option<&RelayUrl>) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod stepped_away_tests;

@@ -146,3 +146,37 @@ fn after_a_match_the_lobby_is_kept_too() {
     let fx = match_again(&mut m);
     assert!(net(&fx).is_empty() && m.screen == Screen::Chars && m.net.short == "AB23", "{fx:?}");
 }
+
+/// B916: a guest keeping the lobby open tells the host it stepped away, and back on it that it's back.
+#[test]
+fn a_guest_says_it_stepped_away_and_back() {
+    let mut m = in_lobby();
+    (m.net.hosting, m.net.me) = (false, "g1".into());
+    let fx = keep(&mut m);
+    assert!(net(&fx).contains(&Cmd::SteppedAway(true)), "{fx:?}");
+    let fx = match_again(&mut m);
+    assert_eq!(m.screen, Screen::Chars);
+    assert_eq!(net(&fx), [Cmd::SteppedAway(false)], "{fx:?}");
+}
+
+/// B916: the host hears a guest step away; its Start waits, saying for whom; back, Start goes ahead.
+#[test]
+fn the_hosts_start_waits_for_a_guest_stepped_away() {
+    let mut m = in_lobby();
+    let mut r = m.net.room.clone().unwrap();
+    r.names.insert("g1".into(), "Sam".into());
+    m.heard(Event::Room(r.clone()));
+    r.stepped_away.insert("g1".into());
+    m.heard(Event::Room(r.clone()));
+    assert_eq!(m.net.status, "Sam stepped away from the lobby.");
+    let mut fx = Vec::new();
+    m.start(&mut fx);
+    assert!(!net(&fx).contains(&Cmd::Start), "{fx:?}");
+    assert_eq!(m.net.status, "Sam stepped away from the lobby: Start once they're back.");
+    r.stepped_away.clear();
+    m.heard(Event::Room(r));
+    assert_eq!(m.net.status, "Sam is back in the lobby.");
+    let mut fx = Vec::new();
+    m.start(&mut fx);
+    assert!(net(&fx).contains(&Cmd::Start), "{fx:?}");
+}
