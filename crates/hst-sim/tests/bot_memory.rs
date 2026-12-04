@@ -85,6 +85,7 @@ fn it_starts_empty() {
     let v = view(Moment::Rally, false, ME, [2.0, -1.5, 0.0], [0.03, 0.0, 0.3]);
     assert_eq!(m.lean(&v, [3.0, 0.0, 11.0], Some(&ball_to_their_right())), None);
     assert_eq!(m.replies_from(2), (0, None));
+    assert_eq!(m.net_rushes(), (0, 0.0));
 }
 
 #[test]
@@ -198,6 +199,7 @@ fn it_learns_where_they_go_after_each_shot_and_the_head_aims_away() {
     let after = mem.habits().after(Shot::Topspin).expect("learnt");
     assert!((after[0] + 2.0).abs() < 0.1 && (after[1] - 3.0).abs() < 0.1, "{after:?}");
     assert_eq!(mem.habits().after(Shot::Slice), None);
+    assert_eq!(mem.net_rushes(), (4, 1.0));
     // the head, fed what it learnt, plays the next drive away from where they will be, not where they stand
     let head = Head::new(TacticsDepth::OpenCourt);
     let sight = Sight { ball: [0.0, -1.0, -2.0], ball_vel: [0.0, 0.01, -0.3], bounce: Some(Bounce { at: [0.0, -8.0], ticks: 20, error: 0.0 }) };
@@ -208,4 +210,24 @@ fn it_learns_where_they_go_after_each_shot_and_the_head_aims_away() {
     };
     let learnt = pick(mem.habits());
     assert!(learnt.target[0] > 1.0, "{learnt:?}");
+}
+
+#[test]
+fn a_volleyed_reply_counts_where_it_was_headed_not_where_the_bot_met_it() {
+    let mut mem = Memory::new();
+    let them = [3.0, 0.0, 11.0];
+    // a cross-court reply headed for the bot's left corner, cut off by the bot at the net at x −1.4 (z −4)
+    let (from, to) = ([3.0f32, 11.0f32], [-3.0f32, -11.5f32]);
+    let v = [(to[0] - from[0]) / 75.0, 0.0, (to[1] - from[1]) / 75.0];
+    let me = [-1.4, 0.0, -4.0];
+    for t in 0..=50 {
+        let p = [from[0] + v[0] * t as f32, -1.5, from[1] + v[2] * t as f32];
+        mem.watch(&view(Moment::Rally, false, me, p, v), them);
+    }
+    let back = [0.05, -0.02, 0.3];
+    mem.watch(&view(Moment::Rally, false, me, [-1.0, -1.5, -4.0], back), them);
+    let (n, at) = mem.replies_from(2);
+    assert_eq!(n, 1);
+    let at = at.unwrap();
+    assert!(at[0] < -2.0, "counted where it was met: {at:?}");
 }

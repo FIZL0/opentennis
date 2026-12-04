@@ -18,6 +18,7 @@ use super::eyes::Sight;
 use super::head::{Habits, Shot, frame, lane};
 use super::{Moment, View};
 use crate::ball::V3;
+use crate::lines::{BASELINE, SERVICE_LINE};
 
 /// A ball's motion along the court below this (m/tick) is no direction: held, rolling dead, tossed.
 const STILL: f32 = 0.01;
@@ -75,6 +76,10 @@ pub struct Memory {
     replies: [Tally; 3],
     /// Per side the opponent served from: where the serve landed.
     serves: [Tally; 2],
+    /// Of the opponent's rally hits after a shot of the bot's: how many they played from the net, of how many.
+    at_net: [u32; 2],
+    /// The ball the tick before (where it was, how it moved), to see where a volleyed ball was headed.
+    before: Option<(V3, V3)>,
     /// The shot the bot means to play next (`played`), and the one its last hit was.
     meant: Option<Shot>,
     mine: Option<Shot>,
@@ -111,6 +116,13 @@ impl Memory {
         (t.n, t.mean())
     }
 
+    /// How often the opponent rushes the net: of their rally balls after a shot of the bot's, how many they hit
+    /// from inside their service line, and that share (0 with none seen).
+    pub fn net_rushes(&self) -> (u32, f32) {
+        let [n, of] = self.at_net;
+        (n, if of == 0 { 0.0 } else { n as f32 / of as f32 })
+    }
+
     /// How many serves it has seen from `side` (0: server at x < 0 in the bot's frame, 1: x > 0) and where they
     /// landed on average (bot's frame).
     pub fn serves_from(&self, side: usize) -> (u32, Option<[f32; 2]>) {
@@ -140,6 +152,7 @@ impl Memory {
             self.place(v, [v.ball[0], v.ball[2]]);
         }
         self.fall = v.ball_vel[1];
+        let before = self.before.replace((v.ball, v.ball_vel));
         let way = if v.ball_vel[2].abs() < STILL {
             None
         } else if v.ball_vel[2] * v.me[2] > 0.0 {
@@ -150,8 +163,13 @@ impl Memory {
         let Some(way) = way else { return };
         match (self.way, way) {
             (Some(Way::ToMe), Way::ToThem) => {
-                // the bot hit it: a ball of its not yet placed was taken out of the air
-                self.place(v, [v.ball[0], v.ball[2]]);
+                // the bot hit it: a ball of theirs not yet placed was taken out of the air; count it where it was
+                // headed as it came (at the bot's baseline), not where the bot happened to meet it
+                if let Some((b, bv)) = before.filter(|(_, bv)| bv[2].abs() >= STILL) {
+                    let end = v.me[2].signum() * BASELINE;
+                    let t = ((end - b[2]) / bv[2]).max(0.0);
+                    self.place(v, [b[0] + bv[0] * t, end]);
+                }
                 self.mine = self.meant.take();
             }
             (Some(Way::ToThem), Way::ToMe) | (None, Way::ToMe) => self.their_hit(v, them),
@@ -190,6 +208,10 @@ impl Memory {
     fn their_hit(&mut self, v: &View, them: V3) {
         let at = frame(v.me, [them[0], them[2]]);
         if let Some(shot) = self.mine.take() {
+            if !self.their_serve {
+                self.at_net[0] += u32::from(at[1].abs() < SERVICE_LINE);
+                self.at_net[1] += 1;
+            }
             let t = &mut self.after[index(shot)];
             t.add(at);
             self.habits.set_after(shot, t.mean().unwrap());
@@ -216,6 +238,7 @@ impl Memory {
     }
 
     fn forget_point(&mut self) {
+        self.before = None;
         self.way = None;
         self.pending = None;
         self.mine = None;
