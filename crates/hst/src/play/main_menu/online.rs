@@ -1605,7 +1605,7 @@ impl Menu {
     /// B441: a press in the name's popup: its keys type the name (in capitals), Save keeps one that isn't blank,
     /// ○ leaves it as it was.
     fn online_name_step(&mut self, k: Press, out: &mut Vec<Effect>) {
-        let did = osk::step(&mut self.sel, k, out);
+        let did = code_page::keys_step(self, k, out);
         match did {
             Did::Nothing => {}
             Did::Type(c) => self.type_char(c.to_ascii_uppercase()),
@@ -1858,6 +1858,8 @@ impl Menu {
                     p.id = Some(id);
                 }
             }
+            // M204: the lookup failed or was cut short
+            Event::PeekFailed(code, why) => code_page::peek_failed(v, &code, why),
             // the Online screen's background search (`Fx::Load`): its card says how it goes
             Event::Status(_) if self.screen == Screen::Online => {}
             Event::Status(s) => v.status = s,
@@ -2613,7 +2615,7 @@ pub(super) fn poll(
         }
         // F77: Join by code looks a full code up as soon as it's typed
         if let Some(code) = code_page::to_peek(&menu) {
-            menu.net.peek = Some(code_page::Peek { code: code.clone(), id: None });
+            menu.net.peek = Some(code_page::Peek::out(code.clone()));
             net.send(Cmd::Peek(code));
         }
         menu.court_looks_out(&net);
@@ -2978,7 +2980,7 @@ pub(super) fn sample(m: &mut Menu) {
         "code-found" | "code-none" => {
             m.net.entry = "K7QX".into();
             let id = (menu == "code-found").then(|| "0".to_string());
-            m.net.peek = Some(code_page::Peek { code: "K7QX".into(), id: Some(id) });
+            m.net.peek = Some(code_page::Peek { code: "K7QX".into(), id: Some(id), failed: None });
             m.sel = osk::DONE;
         }
         // B450: the host's court picker over the lobby; ACE-42 lacks every third court mod (left off its row)
