@@ -53,6 +53,8 @@ fn list_online_rows_open_their_lobbies() {
     let mut m = on_row(Host::Tournament);
     let c = net(&ok(&mut m));
     assert!(matches!(c[0], Cmd::Host(_)) && c.contains(&Cmd::Tour(true)), "{c:?}");
+    // F76: Singles or Doubles asked first, over the cup's Who's playing?
+    assert_eq!((m.screen, m.net.team.format_page), (Screen::Tournament, Some(0)));
     for (row, kind) in [(Host::Challenge, TEAM_CHALLENGE), (Host::Gauntlet, TEAM_GAUNTLET), (Host::Daily, TEAM_DAILY)] {
         let mut m = on_row(row);
         let c = net(&ok(&mut m));

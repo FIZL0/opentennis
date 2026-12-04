@@ -215,6 +215,11 @@ impl Menu {
             }
             return true;
         }
+        if self.net.team.format_page.is_some() && self.cup_page() {
+            // F76: the Tournament menu over the page first
+            self.cup_format_page_step(k, out);
+            return true;
+        }
         let end = match self.tour.page {
             Page::Standings => k.back,
             Page::Champion => k.back || (k.ok && self.sel == 1),
@@ -417,6 +422,8 @@ impl Menu {
         self.tour.entry = Entry::online(&[(me, HOST.into())]);
         // F73: the lobby's format (Singles until the host's Tournament menu says Doubles), never an offline cup's
         self.tour.entry.rules = Rules { doubles: self.net.team.cup_doubles, ..rules };
+        // F76: no Tournament menu left over from an earlier lobby (`club_online` puts one up)
+        self.net.team.format_page = None;
         (self.tour.cup, self.tour.lobby, self.tour.online, self.tour.page, self.tour.lobby_page) = (None, None, true, Page::Setup, true);
         (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed, self.tour.playing) = (None, None, None, None, None);
         (self.tour.lined, self.tour.picking, self.tour.skipping, self.tour.wire) = (None, false, None, String::new());
@@ -913,13 +920,55 @@ mod tests {
         (m.net.room, m.net.short) = (Some(r), "K7QX".into());
     }
 
-    /// B825: the host's Tournament tile, online, from the Clubhouse.
+    /// B825: the host's Tournament tile, online, from the Clubhouse (F76: Singles on its Tournament menu).
     fn host_from_tile() -> (Menu, Vec<Effect>) {
         let mut m = Menu::default();
         m.seats[0] = Some(Dev::Keys);
         let mut out = vec![];
         m.club_online(super::super::super::home::Row::Tournament, &mut out);
+        assert_eq!(m.net.team.format_page, Some(0), "F76: Singles or Doubles first, on Singles");
+        m.tour_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut vec![]);
+        assert_eq!((m.net.team.format_page, m.net.team.cup_doubles, m.tour.entry.rules.doubles), (None, false, false));
         (m, out)
+    }
+
+    /// F76: the Tournament tile (and the list menu's Host Tournament, the same way in) asks Singles or Doubles over the
+    /// host's Who's playing? before anything else on it: ↑↓ and the pointer move on the menu, not the page; Doubles
+    /// makes the page a doubles cup's (a typed name joining the host's team) and the cup's format; Back leaves the
+    /// lobby as Back on the page does.
+    #[test]
+    fn tile_asks_singles_or_doubles() {
+        let (ok, back, down) = (Press { ok: true, ..Default::default() }, Press { back: true, ..Default::default() }, Press { down: true, ..Default::default() });
+        let mut m = Menu::default();
+        m.seats[0] = Some(Dev::Keys);
+        m.club_online(super::super::super::home::Row::Tournament, &mut vec![]);
+        let sel = m.sel;
+        // drawn over the page at any width, with its own legend
+        let t = super::super::super::pointer::tests::text_with_mods(0);
+        for view in [[0.0, 0.0, 640.0, 448.0], [-107.0, 0.0, 747.0, 448.0]] {
+            m.grid.view = view;
+            super::super::super::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+        }
+        assert!(m.tour_legend().iter().any(|(_, w)| *w == "Choose") && !m.tour_legend().iter().any(|(_, w)| *w == "Draw"));
+        m.tour_step(Dev::Keys, down, &mut vec![]);
+        assert_eq!((m.net.team.format_page, m.sel), (Some(1), sel), "↑↓ on the menu, the page's row kept");
+        *m.tour_cursor() = 2;
+        assert_eq!(m.net.team.format_page, Some(2), "the pointer's row is the menu's");
+        *m.tour_cursor() = 1;
+        let mut out = vec![];
+        m.tour_step(Dev::Keys, ok, &mut out);
+        assert_eq!((m.net.team.format_page, m.net.team.cup_doubles, m.tour.entry.rules.doubles), (None, true, true));
+        assert!(net(&out).is_empty(), "the lobby is already on Tournament");
+        assert!(m.tour.entry.add_person("Di").is_some());
+        assert_eq!(m.tour.entry.entrants[0].peer.as_str(), HOST);
+        assert!(m.tour.entry.entrants[0].pair().contains(" & Di"), "{:?}", m.tour.entry.entrants[0].pair());
+        // Back on the menu: out of the lobby, back on the tile
+        let mut m = Menu::default();
+        m.seats[0] = Some(Dev::Keys);
+        m.club_online(super::super::super::home::Row::Tournament, &mut vec![]);
+        let mut out = vec![];
+        m.tour_step(Dev::Keys, back, &mut out);
+        assert!(net(&out).contains(&Cmd::Leave) && !m.net.hosting && m.net.team.format_page.is_none(), "{out:?}");
     }
 
     /// A guest's machine joining the host's lobby `room` from its select (as a join lands).

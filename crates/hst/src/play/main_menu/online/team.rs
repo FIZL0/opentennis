@@ -68,6 +68,9 @@ pub struct Team {
     pub format: Option<bool>,
     /// F73: the cup this lobby's Tournament plays is doubles (the host's choice on the Tournament menu).
     pub cup_doubles: bool,
+    /// F76: the Tournament menu's row while it's up over the host's Who's playing? (a cup lobby opened from the
+    /// Clubhouse's Tournament tile or the list menu's Host Tournament, asked before the cup's format is set).
+    pub format_page: Option<usize>,
 }
 
 /// A team-up run as the room carries it: the Gauntlet's pages, or the Challenge (or Daily challenge) match being lined
