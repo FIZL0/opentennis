@@ -51,4 +51,4 @@
   for no eyes at all while faded.
 - Mod characters' eye hiding is covered by the rule (mod eye node) but not shot-tested.
 - The eyes hide as soon as the fade starts (alpha below 1) and come back at exactly 1, with no fade of their own. The fade takes 5 ticks, and a partly faded head already lets them show through, so there is no in-between step to hold them for.
-- The mouth is painted on the face texture (it is not a separate part), so only the eye parts are hidden; the user's screenshot showed only the eyes.
+- Only the eye parts are hidden, not other parts inside the head (a mouth, if a character has one as its own part; not checked). The user's screenshot and the before shot showed only the eyes.
