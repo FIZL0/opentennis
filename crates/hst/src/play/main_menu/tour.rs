@@ -278,6 +278,9 @@ impl Menu {
     pub(super) fn tour_cursor(&mut self) -> &mut usize {
         if let Some(q) = self.tour.quit.as_mut() {
             q
+        } else if let Some(row) = self.net.team.format_page.as_mut().filter(|_| self.tour.online && self.tour.lobby_page) {
+            // F76: the online cup's Tournament menu over Who's playing?
+            row
         } else if self.tour.ask.is_some() {
             &mut self.tour.ask_sel
         } else {
@@ -1083,6 +1086,10 @@ impl Menu {
         if self.tour.ask.is_some() {
             return vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Back, "Back")];
         }
+        if self.net.team.format_page.is_some() && self.cup_page() {
+            // F76: the online cup's Tournament menu over Who's playing?
+            return vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Back")];
+        }
         if self.tour.page == Page::Standings && self.tour.table {
             return vec![(L::Page, "Bracket"), (L::Back, "Close")];
         }
@@ -1107,7 +1114,7 @@ impl Menu {
 /// typing, Delete takes the line's entrant out.
 pub(super) fn typing(mut menu: ResMut<Menu>, mut keys: ResMut<ButtonInput<KeyCode>>, mut typed_keys: MessageReader<bevy::input::keyboard::KeyboardInput>) {
     use bevy::input::keyboard::Key;
-    if menu.screen != Screen::Tournament || menu.tour.page != Page::Setup || menu.tour.ask.is_some() {
+    if menu.screen != Screen::Tournament || menu.tour.page != Page::Setup || menu.tour.ask.is_some() || menu.net.team.format_page.is_some() {
         typed_keys.clear();
         return;
     }

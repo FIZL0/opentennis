@@ -1293,6 +1293,8 @@ impl Menu {
                     out.push(Effect::Online(Fx::Net(Cmd::Tour(true))));
                     // B825: the lobby's page is the cup's Who's playing?
                     self.cup_open(out);
+                    // F76: Singles or Doubles first, as the lobby's Tournament asks
+                    self.cup_format_page_open();
                 }
             }
             Row::Challenge => self.team_host(Cmd::TeamUp(crate::net::TEAM_CHALLENGE), out),
@@ -2645,6 +2647,7 @@ fn rows_popup(d: &mut Draw, title: &str, rows: &[&str], help: &str, sel: usize, 
 /// B484: the prompt over the select or the confirm (`mod_asking`), dimming what's under it; a press off the box is
 /// ○ (a stand-in this time).
 pub(super) fn draw_ask_over(d: &mut Draw, m: &Menu) {
+    cup_format::draw_page(d, m);
     let Some(room) = m.net.room.as_ref().filter(|_| m.mod_asking()) else { return };
     let Some((name, court)) = m.net.ask.and_then(|h| asked(room, h)) else { return };
     d.anchor = super::Anchor::Span;
