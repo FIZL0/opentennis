@@ -142,6 +142,20 @@ impl Menu {
         Some((sum / self.net.wanted.len() as u64 / 5 * 5) as u8)
     }
 
+    /// B912: mod `h`'s looks won't come (the mod store hasn't them and there's no direct path to the mod's owner; a
+    /// relay would take minutes): its stand-in, and the status line says why.
+    pub(in crate::play::main_menu) fn no_pack(&mut self, h: u64) {
+        self.net.progress.remove(&h);
+        if !self.net.wanted.remove(&h) {
+            return;
+        }
+        self.net.looks.insert(h, None);
+        let court = self.net.room.as_ref().and_then(|r| r.court_mod.as_ref()).is_some_and(|c| c.looks == h);
+        let what = if court { "a court" } else { "a character" };
+        let instead = if court { "a standard court" } else { "its base character" };
+        self.net.status = format!("Couldn't download {what} mod: it isn't on the mod store and your connection to its owner goes through a relay (too slow), so you'll see {instead} instead.");
+    }
+
     /// A mod's looks arrived: checked and kept, or refused (a stand-in plays it).
     pub(in crate::play::main_menu) fn got_pack(&mut self, iso: &str, h: u64, pack: &[u8]) {
         self.net.progress.remove(&h);
@@ -152,3 +166,6 @@ impl Menu {
         self.net.looks.insert(h, dir);
     }
 }
+
+#[cfg(test)]
+mod no_pack_tests;

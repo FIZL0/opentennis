@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) mod warm;
 pub(super) mod merge;
+pub(super) mod pack_path;
 
 // ---------------------------------------------------------------- the network thread
 
@@ -1023,8 +1024,8 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
 pub(super) fn deliver(cx: &Ctx, to: &str, h: u64, b: &std::sync::Arc<Vec<u8>>, joined: &[(String, Link, Conn)]) {
     if to == "host" {
         cx.say(Event::Pack(h, b.to_vec()));
-    } else if let Some((.., c)) = joined.iter().find(|(p, ..)| p == to) {
-        send_pack(c, h, b.clone());
+    } else if let Some((_, l, c)) = joined.iter().find(|(p, ..)| p == to) {
+        pack_path::offer(c, l, h, b.clone());
     }
 }
 
@@ -1376,6 +1377,8 @@ impl Hosted {
                 }
                 self.packs.insert(h, b);
             }
+            // B912: the mod's owner can't stream it (no direct path): everyone waiting for it hears so
+            Guest::Said(peer, Msg::NoPack(h)) => pack_path::none(cx, &peer, h, &self.room, &self.joined, &mut self.wants),
             // B537: the host's own wait for a guest's mod shows how far it is
             Guest::Progress(h, got, n) if self.wants.get(&h).is_some_and(|w| w.iter().any(|p| p == "host")) => cx.say(Event::Progress(h, got, n)),
             Guest::Said(peer, Msg::Chat { text, .. }) => chat(cx, &peer, &text, &self.room.names, &self.joined, &mut self.rates),
@@ -2322,13 +2325,15 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
                 }
                 Ok(Msg::Want(h)) => {
                     // the host passes on a peer's ask for this machine's mod
-                    let (picks, conn) = (picks.clone(), conn.clone());
+                    let (picks, conn, link) = (picks.clone(), conn.clone(), link.clone());
                     n0_future::task::spawn(async move {
                         if let Some(b) = own_pack(picks, h) {
-                            send_pack(&conn, h, std::sync::Arc::new(b));
+                            pack_path::offer(&conn, &link, h, std::sync::Arc::new(b));
                         }
                     });
                 }
+                // B912: the mod asked for can't come here (its owner has no direct path)
+                Ok(Msg::NoPack(h)) => cx.say(Event::NoPack(h)),
                 Ok(Msg::Lobby(r)) if playing => {
                     playing = false;
                     cx.say(Event::Match("host".into(), Msg::Lobby(r)));

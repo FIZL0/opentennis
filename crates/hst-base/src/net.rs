@@ -1189,6 +1189,9 @@ pub enum Msg {
     /// machine's desync report holds both; the pieces of one text go in order, `last` on the final one. `from`: the
     /// sending machine's peer name (the host relays a guest's to the others).
     Diverged { from: String, tick: u32, text: String, last: bool },
+    /// B912: mod `h`'s looks can't come over this connection (no direct path in time; a relay crawls at ~0.12 MB/s):
+    /// its owner says so instead of streaming, and the host passes it on to whoever waited for it.
+    NoPack(u64),
 }
 
 impl Msg {
@@ -1508,6 +1511,8 @@ pub enum Event {
     /// B460: another peer's player in a seat emoted in the lobby (`Msg::Emote`). `Net::poll` keeps these for
     /// `Net::emotes`.
     Emote { seat: u8, dir: u8 },
+    /// B912: mod `h`'s looks (`Cmd::Want`) won't come: neither the mod store nor a direct path to its owner had them.
+    NoPack(u64),
 }
 
 /// The network thread's handle (a Bevy resource in the menu).
