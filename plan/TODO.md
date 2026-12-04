@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **F78** Daily challenge page: show the day as a date with slashes in the player's local date order (e.g. 12/04/2026), not 2026-12-04, and add when it resets in the player's local time (the day rolls over at 00:00 UTC, so e.g. 'Resets 7:00 PM'). Check: --shot of the Daily page shows both, at a wide and a tall aspect. | files: crates/hst/src/play/main_menu/daily_challenge/draw.rs, crates/hst-base/src/net/daily.rs
 - [ ] **B921** (follow-up, high) Button prompt icons always match the device in use. Online Mode/Swap team button (top bar of the online lobby and select) shows the wrong glyph, and shows keyboard keys while playing on a controller. Fix: the glyph style comes from the device that last pressed (pad -> pad glyphs, keyboard -> keys), the same rule everywhere a prompt is drawn; check the lobby's Mode/Swap team pill picks the right glyph number (lobby △ vs select □) and style. Sweep every frame::page_glyph / legend::Style caller for the same mismatch. Check: shots of the online lobby and select with a pad seated show pad glyphs, with keyboard show keys; a test in online/tests.rs for the glyph style per seated device. | files: crates/hst/src/play/main_menu/online/lobby.rs, crates/hst/src/play/main_menu/frame.rs, crates/hst/src/play/main_menu/legend.rs, crates/hst-play/src/play/legend.rs, crates/hst/src/play/main_menu/online/tests.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
