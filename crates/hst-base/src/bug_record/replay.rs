@@ -192,6 +192,8 @@ struct Replay {
     was_covered: bool,
     /// Frames in a row with no recorded frame to play as.
     waited: u32,
+    /// The last recorded frame taken from under a loading screen: its loading screen's number and length.
+    last_covered: Option<(u32, u64)>,
     /// The recorded frames this frame plays (skipped ones under a loading screen, then the one it plays as).
     pending: Vec<Frame>,
     /// How many of `pending` are skipped ones.
@@ -209,7 +211,7 @@ struct Replay {
 
 pub(super) fn plugin(app: &mut App) {
     let Some((_, frames)) = LOADED.lock().unwrap().take() else { return };
-    app.insert_resource(Replay { frames: episodes(frames), episode: 0, was_covered: false, waited: 0, pending: Vec::new(), skipped: 0, hushed: Vec::new(), own: Vec::new(), keys_due: false, held: Vec::new(), pads: Vec::new() });
+    app.insert_resource(Replay { frames: episodes(frames), episode: 0, was_covered: false, waited: 0, last_covered: None, pending: Vec::new(), skipped: 0, hushed: Vec::new(), own: Vec::new(), keys_due: false, held: Vec::new(), pads: Vec::new() });
     crate::seats::drop_real_keys(app);
     app.add_systems(First, step.before(bevy::time::TimeSystems))
         .add_systems(PreUpdate, events.after(crate::seats::DropKeys).before(bevy::input::InputSystems))
@@ -243,7 +245,14 @@ fn step(mut r: ResMut<Replay>, mut strategy: ResMut<bevy::time::TimeUpdateStrate
     r.episode += u32::from(covered && !r.was_covered);
     r.was_covered = covered;
     let now = r.episode;
-    let take = |r: &mut Replay| r.pending.extend(r.frames.pop_front().map(|(_, f)| f));
+    let take = |r: &mut Replay| {
+        if let Some((e, f)) = r.frames.pop_front() {
+            if f.c {
+                r.last_covered = Some((e, f.d));
+            }
+            r.pending.push(f);
+        }
+    };
     while r.frames.front().is_some_and(|&(e, ref f)| e < now || e == now && f.c && !covered) {
         take(r);
     }
@@ -256,7 +265,12 @@ fn step(mut r: ResMut<Replay>, mut strategy: ResMut<bevy::time::TimeUpdateStrate
     r.keys_due = r.pending.len() > skipped;
     r.skipped = skipped;
     r.waited = if r.keys_due || r.frames.is_empty() { 0 } else { r.waited + 1 };
-    let d = if r.keys_due { r.pending.last().expect("taken").d } else { 1_000_000_000 / 60 };
+    // B891: under a loading screen, every frame as long as the recording's last one under it
+    let d = match cover_end(r, now) {
+        Some(d) if covered => d,
+        _ if r.keys_due => r.pending.last().expect("taken").d,
+        _ => 1_000_000_000 / 60,
+    };
     *strategy = bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_nanos(d));
     if r.waited == 3600 {
         warn!("replay: this run went its own way ({} recorded frames left)", r.frames.len());
@@ -264,6 +278,15 @@ fn step(mut r: ResMut<Replay>, mut strategy: ResMut<bevy::time::TimeUpdateStrate
     if r.frames.is_empty() && !r.keys_due || r.waited >= 3600 {
         DONE.store(true, Relaxed);
     }
+}
+
+/// B891: the length of the recording's last frame under loading screen `now`. The game takes its cover down at the start
+/// of a frame the recording still counts as under it, and the match intro's clock starts on that frame's time, the
+/// only one under a loading screen anything runs on; which frame that is here, this machine's loading decides, so each
+/// frame under the loading screen takes it.
+fn cover_end(r: &Replay, now: u32) -> Option<u64> {
+    let ahead = r.frames.iter().take_while(|&&(e, ref f)| e == now && f.c).last().map(|(_, f)| f.d);
+    ahead.or(r.last_covered.filter(|&(e, _)| e == now).map(|(_, d)| d))
 }
 
 /// The frames' typed keys, controller events and window size, in before the input systems.

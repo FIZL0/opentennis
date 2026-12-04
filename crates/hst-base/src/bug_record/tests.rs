@@ -473,3 +473,78 @@ fn one_match_replays_with_other_mods() {
     let toy = replay.world().resource::<Toy>();
     assert_eq!((toy.score, toy.ticks), want);
 }
+
+/// B891: a stand-in for the match intro behind a loading screen. The game takes its cover down at the start of a frame,
+/// so the recorder still counts that frame as under it (as `mode::loaded` does), and from that frame on an intro
+/// clock adds up each frame's real time.
+mod cover_end {
+    use super::super::{Keys, file::Frame};
+    use bevy::prelude::*;
+    use std::time::Duration;
+
+    #[derive(Resource, Default)]
+    pub struct Toy {
+        left: u32,
+        clock: Duration,
+        pub trace: Vec<Duration>,
+    }
+
+    fn lift(mut toy: ResMut<Toy>) {
+        toy.left = toy.left.saturating_sub(1);
+    }
+
+    fn intro(mut toy: ResMut<Toy>, time: Res<Time<Real>>) {
+        if toy.left == 0 {
+            toy.clock += time.delta();
+            let c = toy.clock;
+            toy.trace.push(c);
+        }
+    }
+
+    /// A loading screen up from the start for `cover` frames, its last one the frame the game takes it down.
+    pub fn app(cover: u32) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+        app.insert_resource(Toy { left: cover, ..default() });
+        app.configure_sets(PreUpdate, Keys.after(bevy::input::InputSystems));
+        app.add_systems(First, lift.after(bevy::time::TimeSystems));
+        app.add_systems(Update, intro);
+        app.add_systems(Last, |toy: Res<Toy>| super::super::set_covered(toy.left > 0));
+        super::super::set_covered(true);
+        app
+    }
+
+    /// The played run, each frame a millisecond longer than the one before, recorded as `capture` does.
+    pub fn record(app: &mut App, frames: u64) -> Vec<Frame> {
+        (0..frames)
+            .map(|n| {
+                let d = 1_000_000 * (n + 3);
+                let f = Frame { d, c: super::super::covered(), ..default() };
+                app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_nanos(d)));
+                app.update();
+                f
+            })
+            .collect()
+    }
+}
+
+/// B891: a replay whose loading screen is longer or shorter than the recording's starts the match intro's clock on
+/// the same time: the frame the game takes its cover down plays as long as the recording's did.
+#[test]
+fn intro_clock_starts_the_same_after_a_loading_screen_of_another_length() {
+    let _one = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut live = cover_end::app(5);
+    let frames = cover_end::record(&mut live, 20);
+    let want = std::mem::take(&mut live.world_mut().resource_mut::<cover_end::Toy>().trace);
+    assert_eq!(want.len(), 16, "{want:?}");
+    for cover in [8, 3] {
+        let mut replay = cover_end::app(cover);
+        super::replay::plugin_for_test(&mut replay, frames.clone());
+        for _ in 0..30 {
+            replay.update();
+        }
+        let got = &replay.world().resource::<cover_end::Toy>().trace;
+        assert!(got.len() >= want.len(), "a loading screen of {cover} frames: {} frames ran the intro", got.len());
+        assert_eq!(&got[..want.len()], &want[..], "a loading screen of {cover} frames");
+    }
+}
