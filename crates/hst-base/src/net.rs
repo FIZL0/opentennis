@@ -3989,6 +3989,7 @@ pub fn cli(mut a: Vec<String>, play: bool) -> Option<(Net, Room, String)> {
     };
     // Find answers once per lookup (B267)
     let mut finds = if matches!(cmd, Cmd::Find) { FINDS } else { 0 };
+    let mut board_by: Option<std::time::Instant> = None;
     let host = matches!(cmd, Cmd::Host(_) | Cmd::Quick(_));
     net.send(cmd);
     let t0 = std::time::Instant::now();
@@ -4012,16 +4013,22 @@ pub fn cli(mut a: Vec<String>, play: bool) -> Option<(Net, Room, String)> {
                     net.send(Cmd::Prepared(true));
                 }
                 Event::Room(r) if host && (r.open() == 0 || bots && r.seats.iter().flatten().any(|s| s.peer != "host")) && r.all_ready() => net.send(Cmd::Start),
+                // B910: the answer is in after FINDS lists; the slow DHT board's comes after them only with a lobby,
+                // so it's waited for up to its own cap
                 Event::Found(_) if finds > 0 => {
                     finds -= 1;
                     if finds == 0 {
-                        return None;
+                        board_by = Some(std::time::Instant::now() + Duration::from_secs(20));
                     }
                 }
+                Event::Found(_) if board_by.is_some() => return None,
                 Event::Start(r, me) if play => return Some((net, r, me)),
                 Event::Start(..) | Event::Failed(_) => return None,
                 _ => {}
             }
+        }
+        if board_by.is_some_and(|t| std::time::Instant::now() > t) {
+            return None;
         }
         std::thread::sleep(Duration::from_millis(50));
     }

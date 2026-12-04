@@ -381,5 +381,11 @@ mod none_found_tests {
         }
         assert_eq!(m.net.finding, 0, "still searching after the quick lookups: {}", m.net.status);
         assert!(m.net.status.starts_with("No open lobbies"), "{}", m.net.status);
+        // the board's list after the answer (after a failed one too): its lobby shows, the failure goes
+        m.net.fail = Some("Couldn't search for lobbies");
+        let l = crate::net::Listing { id: "L".into(), name: "L".into(), taken: 1, seats: 2, build: crate::handshake::build().into(), ..Default::default() };
+        m.heard(Event::Found(vec![l]));
+        assert_eq!((m.net.list.len(), m.net.fail, m.net.finding), (1, None, 0));
+        assert_eq!(m.net.status, "1 open lobby.");
     }
 }

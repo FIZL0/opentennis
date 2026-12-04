@@ -91,6 +91,10 @@ impl Menu {
             Event::Found(l) => {
                 v.finding = v.finding.saturating_sub(1);
                 v.why.clear();
+                // B910: the slow board's list after a failed answer: its lobbies show, the failure is over
+                if self.screen == Screen::Lobbies && !l.is_empty() {
+                    v.fail = None;
+                }
                 // the Online screen's card shows them (the lobby count on its chip)
                 if self.screen != Screen::Online {
                     v.status = match l.len() {
