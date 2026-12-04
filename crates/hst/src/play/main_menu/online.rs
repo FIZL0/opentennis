@@ -1924,9 +1924,11 @@ pub(super) fn poll(
     }
     if let Some(net) = net {
         for e in net.poll() {
+            // B915b: a start while the lobby is kept: stopped, or the lobby left (never a launch from other menus)
+            if menu.away_answer(&e, |c| net.send(c)) {
+                continue;
+            }
             if let Event::Start(r, me) = &e {
-                // B908: a match started while the lobby was kept: from its select as it was
-                menu.kept_back();
                 remember(&menu, r, me, &args.iso);
                 launch(&menu, r.clone(), me.clone(), &gamepads, &args, &mut commands);
             }

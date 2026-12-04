@@ -17,7 +17,7 @@ struct Back;
 /// A menu with a lobby kept open (`kept`) or none.
 fn menu(kept: bool) -> Menu {
     let m = Menu::default();
-    let away = kept.then(|| Box::new(Kept { go: Go::Quick, seats: m.seats, p1: None, players: m.players, bots: m.bots, scroll: m.scroll }));
+    let away = kept.then(|| Box::new(Kept { go: Go::Quick, seats: m.seats, p1: None, players: m.players, bots: m.bots, scroll: m.scroll, hosts: None }));
     Menu { net: View { away, ..Default::default() }, ..m }
 }
 
@@ -32,7 +32,7 @@ fn until(app: &mut App, done: impl Fn(&World) -> bool, what: &str) {
     panic!("never {what}");
 }
 
-fn args() -> crate::Args {
+pub(in crate::play::main_menu::online) fn args() -> crate::Args {
     crate::Args {
         iso: hst_data::fixture::ISO_PATH.into(),
         archives: vec![],

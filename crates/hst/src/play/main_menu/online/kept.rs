@@ -2,12 +2,13 @@
 //! (hosted or joined) and its connection still open, this machine's players not ready meanwhile. The lobby's events go
 //! on updating it while the player is on other menus; any Online entry (Match, the list menu's Online) opens that same
 //! lobby again on the select, with no search. It ends on the prompt's Leave, when it closes (the host left, taken
-//! out), or when online is quit (the network let go).
+//! out), or when online is quit (the network let go). B915b: a match never starts for it from other menus: a countdown
+//! is stopped from here, and a start that comes anyway leaves the lobby.
 
 use super::super::home::Row;
 use super::super::{Dev, Effect, Menu, Player, Screen};
 use super::{Fx, Go};
-use crate::net::Cmd;
+use crate::net::{Cmd, Event};
 
 /// What the lobby's select had of this machine, set aside while the menus use theirs.
 #[derive(Clone, Debug)]
@@ -18,6 +19,8 @@ pub struct Kept {
     players: [Player; 4],
     bots: [bool; 4],
     scroll: [usize; 4],
+    /// B915a: the list menu's Online page row that opened it (or reopened it), if one did.
+    hosts: Option<usize>,
 }
 
 impl Menu {
@@ -52,12 +55,20 @@ impl Menu {
         if !self.net.hosting {
             out.push(Effect::Online(Fx::Net(Cmd::SteppedAway(true))));
         }
-        self.net.away = Some(Box::new(Kept { go, seats: self.seats, p1: self.p1, players: self.players, bots: self.bots, scroll: self.scroll }));
+        let hosts = self.net.hosts;
+        self.net.away = Some(Box::new(Kept { go, seats: self.seats, p1: self.p1, players: self.players, bots: self.bots, scroll: self.scroll, hosts }));
         (self.net.status, self.net.grab, self.net.edit) = (String::new(), None, None);
-        let tile = self.club.came.take().unwrap_or(if self.net.hosts.is_some() { Row::Online } else { Row::Local });
+        let tile = self.kept_home();
+        self.club.came = None;
         self.net.hosts = None;
         (self.screen, self.sel) = (Screen::Main, self.main_at(tile));
         out.push(Effect::Sound(1));
+    }
+
+    /// The main menu's tile Keep open goes home on: the Clubhouse tile that opened the lobby, else Online if the list
+    /// menu's Online page did, else Match.
+    pub(super) fn kept_home(&self) -> Row {
+        self.club.came.unwrap_or(if self.net.hosts.is_some() { Row::Online } else { Row::Local })
     }
 
     /// An Online entry with a lobby kept: that lobby again, on the select (true: opened).
@@ -65,9 +76,14 @@ impl Menu {
         if !self.lobby_kept() {
             return false;
         }
+        // B915a: whoever opens it again is 1P there (the Online entry's players, `online_prep`)
+        let now = self.p1;
         self.kept_back();
         if !self.net.hosting {
             out.push(Effect::Online(Fx::Net(Cmd::SteppedAway(false))));
+        }
+        if let Some(dev) = now {
+            self.take_p1(dev);
         }
         // the select opens the lobby again as when it was first opened: Back on it asks (B393)
         self.net.first = true;
@@ -77,16 +93,52 @@ impl Menu {
         true
     }
 
-    /// The kept lobby's select as it was (a match started meanwhile launches from it too).
+    /// B915a: `dev` takes 1P's seat (the first seat with none) and its player; whatever device sat there moves to
+    /// `dev`'s old seat, if it had one.
+    pub(super) fn take_p1(&mut self, dev: Dev) {
+        let old = self.p1.replace(dev);
+        if old == Some(dev) {
+            return;
+        }
+        let at = old.and_then(|o| self.seats.iter().position(|&s| s == Some(o))).unwrap_or(0);
+        if let Some(j) = self.seats.iter().position(|&s| s == Some(dev)) {
+            self.seats[j] = self.seats[at];
+        }
+        self.seats[at] = Some(dev);
+    }
+
+    /// The kept lobby's select as it was.
     pub(super) fn kept_back(&mut self) {
         let Some(k) = self.net.away.take() else { return };
-        (self.seats, self.p1, self.players, self.bots, self.scroll) = (k.seats, k.p1, k.players, k.bots, k.scroll);
+        (self.seats, self.p1, self.players, self.bots, self.scroll, self.net.hosts) = (k.seats, k.p1, k.players, k.bots, k.scroll, k.hosts);
         self.net.go = Some(k.go);
         if let Some(r) = &self.net.room {
             self.doubles = r.doubles;
         }
         self.sel = 0;
         self.align();
+    }
+
+    /// B915b: the kept lobby's events the menu answers itself while away, so a start never pulls this machine into a
+    /// match from another menu: a countdown, or the host's wait before one (downloads, mod choices), is stopped from
+    /// here; a start that comes anyway (the stop too late) leaves the lobby, the menu where it is. `true`: the event is
+    /// answered (no launch, nothing more for `heard`).
+    pub(super) fn away_answer(&mut self, e: &Event, mut send: impl FnMut(Cmd)) -> bool {
+        if !self.lobby_kept() {
+            return false;
+        }
+        match e {
+            Event::Room(r) if r.count > 0 || r.held || r.wait > 0 => {
+                send(Cmd::Cancel);
+                false
+            }
+            Event::Start(..) => {
+                self.kept_drop();
+                send(Cmd::Leave);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The kept lobby is over (closed, left, the network let go): forgotten, the menu where it is.
@@ -170,4 +222,4 @@ pub(in crate::play::main_menu) fn local_back(menu: &Menu, commands: &mut bevy::p
 }
 
 #[cfg(test)]
-mod net_tests;
+pub(super) mod net_tests;

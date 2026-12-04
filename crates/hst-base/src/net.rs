@@ -1556,6 +1556,12 @@ impl Net {
         self.in_room.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// This test `Net` hears `e` as if from the network (`poll` returns it next).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn hear(&self, e: Event) {
+        let _ = self.ev.send(e);
+    }
+
     /// B908: this machine's lobby kept open while the player is on other menus (true), or its screens up again: the
     /// lobby's chat (and whatever else follows [`Net::in_room`]) is off meanwhile.
     pub fn set_away(&self, away: bool) {
