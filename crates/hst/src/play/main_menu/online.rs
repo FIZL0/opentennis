@@ -1292,6 +1292,7 @@ impl Menu {
             Row::FindLobby => {
                 (self.net.go, self.net.fit) = (Some(Go::Find), 0);
                 self.net.list.clear();
+                self.net.lobby_page = 0;
                 self.go(Screen::Lobbies, out);
                 (self.net.finding, self.net.fail) = (crate::net::FINDS, None);
                 out.push(Effect::Online(Fx::Net(Cmd::Find)));
