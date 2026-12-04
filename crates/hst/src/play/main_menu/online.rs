@@ -1203,6 +1203,7 @@ impl Menu {
         (self.net.ask, self.net.ready, self.net.hosting, self.net.prepared, self.net.deciding) = (None, None, false, false, false);
         self.net.wanted.clear();
         self.net.progress.clear();
+        (self.net.no_path, self.net.store_down) = Default::default();
         self.net.fetching = None;
         self.net.pick_next = true;
         // B906: the quick match's first search waited for, none switched yet

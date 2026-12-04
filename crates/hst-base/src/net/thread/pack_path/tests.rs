@@ -187,3 +187,27 @@ fn a_shared_mod_asks_the_other_owner_first() {
         assert_eq!(refusals.late(5), ["c", "host"]);
     });
 }
+
+/// B920, over iroh's local test relay: a connection dialled through the relay to a peer it can also reach directly
+/// (hole punching on one machine) streams its pack once the path turns direct, whether before the wait's end or after
+/// a `NoPack`, and it arrives whole.
+#[test]
+fn a_relayed_link_that_turns_direct_brings_the_pack() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (map, url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+        let (host, accept) = host_on(&map, 0).await;
+        drop(accept);
+        let h = host.clone();
+        let incoming = tokio::spawn(async move { Conn::Quic(h.accept().await.unwrap().await.unwrap()) });
+        let guest = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(map.clone())).ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify()).bind().await.unwrap();
+        let via = EndpointAddr::from_parts(host.id(), [iroh::TransportAddr::Relay(url.clone())]);
+        let from = Conn::Quic(tokio::time::timeout(Duration::from_secs(20), guest.connect(via, ALPN)).await.expect("relay connect timed out").unwrap());
+        let to = incoming.await.unwrap();
+        let mut got = receive(&to);
+        let (tx, _said) = amp::unbounded_channel();
+        let end = tokio::time::timeout(Duration::from_secs(9), when_direct(&from, &Link(tx), 6, &vec![2u8; 300 << 10], || is_direct(&from))).await.expect("never turned direct");
+        assert_eq!(end, Sent::Whole);
+        let (h, n) = tokio::time::timeout(Duration::from_secs(5), got.recv()).await.unwrap().unwrap();
+        assert_eq!((h, n), (6, 300 << 10));
+    });
+}

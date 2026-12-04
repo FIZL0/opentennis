@@ -85,6 +85,12 @@ impl Ctx {
         if let Event::Failed(why) = &e {
             bevy::log::info!("online: {why}");
         }
+        // B920: no mod pack streams during a match (`pack_path::playing`)
+        match &e {
+            Event::Start(..) => pack_path::playing(true),
+            Event::Me(_) | Event::Match(_, Msg::Lobby(_)) => pack_path::playing(false),
+            _ => {}
+        }
         let _ = self.ev.send(e);
     }
 }
@@ -799,6 +805,7 @@ pub(super) fn refuse(link: &Link, conn: Conn, why: String) {
 }
 
 pub(super) async fn host(cx: &Ctx, room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>) {
+    pack_path::playing(false);
     hosted(cx, room, cmds, &[]).await;
 }
 
@@ -1253,6 +1260,8 @@ impl Hosted {
                 if let Some(i) = self.joined.iter().position(|(p, ..)| *p == peer) {
                     self.joined.remove(i).2.close(b"rejoined");
                     back = self.room.reclaim(&peer);
+                    // B920: its packs are asked of it again
+                    self.refusals.forget(&peer);
                     // B916: back on a new connection, on the lobby's select
                     self.room.stepped_away.remove(&peer);
                     self.ready.clear();
@@ -1853,6 +1862,7 @@ pub(super) async fn relay(cx: &Ctx, mut room: Room, mut joined: Vec<(String, Lin
                     }
                     joined.retain(|(p, ..)| !away.contains(p));
                     broadcast(&joined, &Msg::Lobby(r.clone()));
+                    pack_path::playing(false);
                     return Some((r, joined, guests));
                 }
                 Some(Cmd::Send(m)) => {

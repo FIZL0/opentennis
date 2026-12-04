@@ -45,6 +45,14 @@ fn open(c: &Conn) -> bool {
     }
 }
 
+/// B920: a match is on (this machine's network thread said its start, not yet back in the lobby): no pack streams, so
+/// none takes bandwidth from the match; a late one isn't wanted then (the waiter keeps its stand-in).
+static PLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn playing(on: bool) {
+    PLAYING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// How one try at streaming a pack ended.
 #[derive(Debug, PartialEq)]
 pub(super) enum Sent {
@@ -82,16 +90,21 @@ pub(super) async fn stream(c: &Conn, h: u64, b: &[u8], direct: impl Fn() -> bool
 /// for `LATE_WAIT` more and the pack streamed if it turns direct (the one waiting takes it over its stand-in).
 pub(super) fn offer(c: &Conn, l: &Link, h: u64, b: std::sync::Arc<Vec<u8>>) {
     let (c, l) = (c.clone(), l.clone());
-    n0_future::task::spawn(async move { when_direct(&c, &l, h, &b, || is_direct(&c)).await });
+    n0_future::task::spawn(async move { when_direct(&c, &l, h, &b, || is_direct(&c) && !PLAYING.load(std::sync::atomic::Ordering::Relaxed)).await });
 }
 
-/// `offer`'s work, `direct` saying whether `c`'s path is direct now; how it ended.
+/// `offer`'s work, `direct` saying whether `c`'s path is direct now (and a pack may go); how it ended.
 pub(super) async fn when_direct(c: &Conn, l: &Link, h: u64, b: &[u8], direct: impl Fn() -> bool) -> Sent {
     let t = n0_future::time::Instant::now();
     let mut refused = false;
     let mut wait = DIRECT_WAIT;
     loop {
-        if within(wait, &direct).await {
+        // the connection closing ends the wait too
+        let go = within(wait, || !open(c) || direct()).await;
+        if !open(c) {
+            return Sent::Gone;
+        }
+        if go {
             match stream(c, h, b, &direct).await {
                 Sent::FellBack => bevy::log::info!("mod pack {h:016x}: the path fell back to the relay, stopped"),
                 end => return end,
@@ -103,7 +116,7 @@ pub(super) async fn when_direct(c: &Conn, l: &Link, h: u64, b: &[u8], direct: im
             l.send(&Msg::NoPack { looks: h, theirs: false });
         }
         let left = (t + DIRECT_WAIT + LATE_WAIT).saturating_duration_since(n0_future::time::Instant::now());
-        if left.is_zero() || !open(c) {
+        if left.is_zero() {
             return Sent::FellBack;
         }
         wait = left;
@@ -122,6 +135,13 @@ impl Refusals {
     /// Everyone told mod `h` couldn't come, now that it came after all.
     pub(super) fn late(&mut self, h: u64) -> Vec<String> {
         self.told.remove(&h).unwrap_or_default()
+    }
+
+    /// `peer` is back on a new connection: what it refused is asked of it again.
+    pub(super) fn forget(&mut self, peer: &str) {
+        for r in self.owners.values_mut() {
+            r.retain(|p| p != peer);
+        }
     }
 }
 
