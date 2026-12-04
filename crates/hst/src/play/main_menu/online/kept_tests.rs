@@ -218,3 +218,77 @@ fn a_host_away_stops_its_guests_countdown() {
     assert_eq!(rx.try_recv().ok(), Some(Cmd::Cancel));
     assert!(app.world().resource::<Menu>().lobby_kept());
 }
+
+/// The menu's Online effects `fx` through the real `apply`, as its step system runs them (on the world's network,
+/// if any).
+fn applied(app: &mut bevy::prelude::App, fx: Vec<Effect>) {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    app.init_resource::<bevy::clipboard::Clipboard>();
+    let mut fx = Some(fx.into_iter().filter_map(|e| if let Effect::Online(f) = e { Some(f) } else { None }).collect::<Vec<_>>());
+    app.world_mut()
+        .run_system_once(move |mut commands: Commands, mut menu: ResMut<Menu>, net: Option<Res<crate::net::Net>>, mut clip: ResMut<bevy::clipboard::Clipboard>, args: Res<crate::Args>| {
+            for f in fx.take().unwrap_or_default() {
+                apply(f, &mut menu, &mut commands, net.as_deref(), &mut clip, &args.iso);
+            }
+        })
+        .unwrap();
+}
+
+/// B915c: online quit (`Fx::Off` through `apply`) ends a kept lobby with its network; the menu's poll then has none,
+/// and Match searches afresh.
+#[test]
+fn fx_off_ends_a_kept_lobby_and_its_network() {
+    let mut m = in_lobby();
+    keep(&mut m);
+    let (net, _rx) = crate::net::Net::wired();
+    let mut app = polling(m, net);
+    assert!(app.world().resource::<Menu>().lobby_kept());
+    applied(&mut app, vec![Effect::Online(Fx::Off)]);
+    app.update();
+    assert!(!app.world().contains_resource::<crate::net::Net>(), "the network let go");
+    let mut m = app.world_mut().resource_mut::<Menu>();
+    assert!(!m.lobby_kept() && m.net.room.is_none() && m.net.short.is_empty() && !m.net.hosting);
+    match_again(&mut m);
+    assert_eq!(m.screen, Screen::Mode, "a new lobby: the Singles / Doubles pick");
+}
+
+/// B915c: another lobby opened with one kept (a page's Open to online): the kept one is left on the network first,
+/// then the new one opened.
+#[test]
+fn opening_another_lobby_leaves_the_kept_one() {
+    let mut m = in_lobby();
+    keep(&mut m);
+    let (net, mut rx) = crate::net::Net::wired();
+    let mut app = polling(m, net);
+    let fx = {
+        let mut m = app.world_mut().resource_mut::<Menu>();
+        m.net.go = Some(Go::Host);
+        let mut fx = Vec::new();
+        m.online_open(&mut fx);
+        fx
+    };
+    assert!(!app.world().resource::<Menu>().lobby_kept(), "the kept lobby forgotten");
+    applied(&mut app, fx);
+    let sent: Vec<Cmd> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    let (leave, host) = (sent.iter().position(|c| *c == Cmd::Leave), sent.iter().position(|c| matches!(c, Cmd::Host(_))));
+    assert!(leave.is_some() && host.is_some() && leave < host, "Leave, then the new lobby: {sent:?}");
+}
+
+/// B915c: while the lobby is kept, the network doesn't count this machine as in it (its chat off over other menus,
+/// `set_away` from the poll); open again, it is in it again.
+#[test]
+fn in_room_is_off_while_kept() {
+    let m = in_lobby();
+    let (net, _rx) = crate::net::Net::wired();
+    net.enter_room();
+    let mut app = polling(m, net);
+    let in_room = |app: &bevy::prelude::App| app.world().resource::<crate::net::Net>().in_room();
+    assert!(in_room(&app), "in the lobby");
+    keep(&mut app.world_mut().resource_mut::<Menu>());
+    app.update();
+    assert!(!in_room(&app), "kept, on other menus");
+    match_again(&mut app.world_mut().resource_mut::<Menu>());
+    app.update();
+    assert!(in_room(&app), "back in the lobby");
+}
