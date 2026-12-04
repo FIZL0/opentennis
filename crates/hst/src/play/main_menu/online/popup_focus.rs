@@ -64,3 +64,57 @@ fn lobby_prompts_keep_the_lobby_focus() {
     (m.net.keep, m.net.ask_row) = (vec![(PathBuf::from("/nonexistent/hst-b831"), "Wonderland".into())], 0);
     moved_then_closed(&mut m, focus, "Keep", |m| !m.net.keep.is_empty(), BACK);
 }
+
+/// B900: the mode menu (△ in the lobby, a tap on the mode pill, □ on the select) opens on the lobby's own mode, and
+/// while it's up nothing changes the lobby's mode (its pill keeps its word) until a row is chosen; Cancel / ○ leave it
+/// as it was.
+#[test]
+fn mode_menu_opens_on_the_mode_and_changes_nothing_until_chosen() {
+    use super::Fx;
+    use crate::net::{Cmd, TEAM_CHALLENGE};
+    let nets = |fx: &[super::super::Effect]| fx.iter().filter(|e| matches!(e, super::super::Effect::Online(Fx::Net(_)))).count();
+    let roomed = |team: u8, tour: bool| {
+        let (mut m, focus) = host_lobby();
+        let r = m.net.room.as_mut().unwrap();
+        (r.team, r.tour) = (team, tour);
+        (m, focus)
+    };
+    for (team, tour, word, row) in [(0, true, "Tournament", 3), (TEAM_GAUNTLET, false, "Gauntlet", 0), (TEAM_CHALLENGE, false, "Challenge", 1)] {
+        // △ in the lobby, the mode pill tapped, □ on the select
+        for how in 0..3 {
+            let (mut m, focus) = roomed(team, tour);
+            let fx = match how {
+                0 => m.step(Dev::Keys, Press { card: true, ..OK_NONE }),
+                1 => {
+                    m.sel = m.items().iter().position(|&it| it == Item::Mode).unwrap();
+                    m.step(Dev::Keys, OK)
+                }
+                _ => {
+                    m.screen = Screen::Chars;
+                    m.step(Dev::Keys, Press { page: true, ..OK_NONE })
+                }
+            };
+            assert!(m.net.team.ask && nets(&fx) == 0, "{word} {how}: the menu, nothing sent: {fx:?}");
+            assert_eq!(m.net.ask_row, row, "{word} {how}: on the lobby's mode");
+            // moving about the menu (and every other button but ✕ / ○) sends nothing; the pill's word stays
+            for k in [DOWN, Press { up: true, ..OK_NONE }, Press { left: true, ..OK_NONE }, Press { right: true, ..OK_NONE }, Press { card: true, ..OK_NONE }, Press { page: true, ..OK_NONE }, Press { name: true, ..OK_NONE }] {
+                let fx = m.step(Dev::Keys, k);
+                assert!(m.net.team.ask && nets(&fx) == 0, "{word} {how} {k:?}: {fx:?}");
+                assert_eq!(m.mode_word(), Some(word));
+            }
+            // Cancel: as it was
+            let fx = m.step(Dev::Keys, BACK);
+            assert!(!m.net.team.ask && nets(&fx) == 0 && m.mode_word() == Some(word), "{word} {how}: Cancel");
+            if how == 0 {
+                assert_eq!(m.sel, focus);
+            }
+        }
+    }
+    // ✕ on the current mode's row changes nothing either way; another row is the change
+    let (mut m, _) = roomed(TEAM_CHALLENGE, false);
+    m.step(Dev::Keys, Press { card: true, ..OK_NONE });
+    let fx = m.step(Dev::Keys, Press { up: true, ..OK_NONE });
+    assert_eq!(nets(&fx), 0);
+    let fx = m.step(Dev::Keys, OK);
+    assert!(fx.contains(&super::super::Effect::Online(Fx::Net(Cmd::TeamUp(TEAM_GAUNTLET)))), "{fx:?}");
+}

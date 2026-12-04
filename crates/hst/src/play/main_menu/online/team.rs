@@ -171,11 +171,10 @@ impl Menu {
     pub(super) fn mode_next(&mut self, sound: u8, out: &mut Vec<Effect>) {
         let Some(r) = self.net.room.as_ref() else { return };
         if r.team != 0 || r.tour {
-            let tour = r.tour;
+            // B900: on the lobby's own mode; the lobby (and its mode pill) as it is until a row is chosen
+            let row = Self::mode_row(r);
             self.team_ask(out);
-            if tour {
-                self.net.ask_row = SINGLES_ROW;
-            }
+            self.net.ask_row = row;
             return;
         }
         let c = Menu::mode_cmd(r);
@@ -256,6 +255,17 @@ impl Menu {
         }
         super::rows_popup(d, "Team up", &LOBBY_ROWS, "Everyone stays in the lobby.", m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
         true
+    }
+
+    /// B900: the Team up menu's row of the lobby's mode (a plain lobby's: Singles).
+    fn mode_row(r: &Room) -> usize {
+        match r.team {
+            TEAM_GAUNTLET => 0,
+            TEAM_CHALLENGE => 1,
+            TEAM_DAILY => 2,
+            _ if r.tour => TOUR_ROW,
+            _ => SINGLES_ROW,
+        }
     }
 
     /// The lobby's mode pill word over Singles / Doubles: Tournament, or the team-up mode.
@@ -762,7 +772,8 @@ mod tests {
         m.net.room.as_mut().unwrap().tour = true;
         out.clear();
         m.mode_next(2, &mut out);
-        assert_eq!((m.net.team.ask, m.net.ask_row, net(&out).len()), (true, SINGLES_ROW, 0), "Tournament: the Team up menu, on Singles");
+        assert_eq!((m.net.team.ask, m.net.ask_row, net(&out).len()), (true, TOUR_ROW, 0), "Tournament: the Team up menu, on Tournament (B900)");
+        m.team_ask_step(Press { down: true, ..Default::default() }, &mut out);
         m.team_ask_step(Press { ok: true, ..Default::default() }, &mut out);
         assert_eq!((m.net.team.ask, net(&out)), (false, vec![Cmd::Tour(false)]), "✕: back to Singles as before");
         m.net.room.as_mut().unwrap().tour = false;
@@ -836,7 +847,7 @@ mod tests {
     fn ordinary_lobby_into_team_up() {
         let up = Press { up: true, ..Default::default() };
         let ok = Press { ok: true, ..Default::default() };
-        for (ups, mode) in [(4, TEAM_GAUNTLET), (3, TEAM_CHALLENGE), (2, TEAM_DAILY)] {
+        for (ups, mode) in [(3, TEAM_GAUNTLET), (2, TEAM_CHALLENGE), (1, TEAM_DAILY)] {
             let mut m = lobby(0, true);
             m.net.room.as_mut().unwrap().tour = true;
             let mut out = Vec::new();
