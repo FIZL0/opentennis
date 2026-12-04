@@ -64,17 +64,25 @@ impl Menu {
         (0..self.players()).map(|q| c.parts(q).card).collect()
     }
 
-    /// Slots `p` and `q` trade players: their controllers, computer players, picks (handicaps with them) and grid
-    /// scrolls. A new device on 1P's slot drives the menus from here.
+    /// Slots `p` and `q` trade players: their controllers, computer players, picks (handicaps with them), grid
+    /// scrolls and COM cursors. A new device on 1P's slot drives the menus from here.
     pub(super) fn swap_players(&mut self, p: usize, q: usize) {
         self.seats.swap(p, q);
         self.bots.swap(p, q);
         self.players.swap(p, q);
         self.scroll.swap(p, q);
         self.followed.swap(p, q);
+        // B901: a computer player's open pick (its grid cursor and the person picking for it) goes with its card
+        self.swap_com_cursors(p, q);
         if let Some(d @ (Dev::Keys | Dev::Pad(_))) = self.seats[self.first_seat()] {
             self.p1 = Some(d);
         }
+    }
+
+    /// B902: the first open card (one that takes a computer player) after slot `p` in slot order, wrapping round.
+    pub(super) fn open_card_after(&self, p: usize) -> Option<usize> {
+        let n = self.players();
+        (1..=n).map(|i| (p + i) % n).find(|&q| self.add_com_slot(q))
     }
 
     /// A press on the Ready to play? screen while a card is carried, or ✕ picking one up (`true`: taken). Only 1P's
