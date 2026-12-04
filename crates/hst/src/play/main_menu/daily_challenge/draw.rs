@@ -130,8 +130,8 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
     let about = match (kind, dl.modded) {
         (Kind::Singles, false) => "The same five tiers for every player today, stock players only. One loss ends the run.",
         (Kind::Doubles, false) => "You and a partner against two computer players a tier, stock players only.",
-        (Kind::Singles, true) => "The same five tiers for every player today, mod store players too. One loss ends the run.",
-        (Kind::Doubles, true) => "You and a partner against two computer players a tier, mod store players too.",
+        (Kind::Singles, true) => "Five tiers of mod store players, the same for every player today. One loss ends the run.",
+        (Kind::Doubles, true) => "You and a partner against two mod store players a tier, the same for everyone today.",
         (Kind::Team, _) => "Your lobby's first two players against two computer players a tier. One team run a day.",
     };
     para(d, about, x, y + 28.0, w, 12.0, 2, WHITE);
