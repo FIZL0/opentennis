@@ -51,9 +51,12 @@ pub(super) fn start_tail() {
 
 /// B897: each match tick after the match has ended counts towards [`TAIL`]; on the last, the match's clock stops
 /// (as the ceremony's first tick stops it), so no more match ticks run, however long the disc read takes.
-pub(super) fn tail(mut fixed: ResMut<Time<Fixed>>) {
+/// Only while this match has its result (as [`begin`] needs): an ending left over from a match quit before its
+/// ceremony never stops the next match's clock.
+pub(super) fn tail(mut fixed: ResMut<Time<Fixed>>, g: Option<Res<super::super::Game>>) {
     use std::sync::atomic::Ordering::Relaxed;
-    let (count, stop) = tail_step(TAILED.load(Relaxed), pending());
+    let ended = pending() && g.is_some_and(|g| g.match_stats.result.is_some());
+    let (count, stop) = tail_step(TAILED.load(Relaxed), ended);
     TAILED.store(count, Relaxed);
     if stop {
         fixed.set_timestep(std::time::Duration::from_secs(1 << 20));
@@ -845,8 +848,6 @@ pub(super) fn hide(
 mod tests {
     use super::*;
 
-    /// The recorded doubles bot match (slot 5): team 0 won with a rating in the narrow band, the near end; the
-    /// hand slap clip, team 0 shown at −6.4, players 0/2 slapping hands and 1/3 in their lost motions (3 in the pair 1 didn't take).
     /// B897: the match's clock stops on the tail's last tick, once, and nothing counts with no match ended.
     #[test]
     fn tail_stops_the_clock_once() {
@@ -864,6 +865,8 @@ mod tests {
         assert_eq!(tail_step(0, false), (0, false));
     }
 
+    /// The recorded doubles bot match (slot 5): team 0 won with a rating in the narrow band, the near end; the
+    /// hand slap clip, team 0 shown at −6.4, players 0/2 slapping hands and 1/3 in their lost motions (3 in the pair 1 didn't take).
     #[test]
     fn bots_doubles() {
         let p = plan(&[false; 4], &[1, 4, 5, 9], 0, false, 60.0);
