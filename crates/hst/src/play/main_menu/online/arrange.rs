@@ -109,7 +109,8 @@ impl Menu {
         if !self.others_here() && !keep {
             return false;
         }
-        // B831: the prompt's own cursor on Cancel; the lobby's stays put under it (from the select: its first item)
+        // B831: the prompt's own cursor off Leave (Cancel, or B908's Keep open when that row shows: a stray ✕ never leaves); the
+        // lobby's stays put under it (from the select: its first item)
         if self.screen != Screen::Lobby {
             self.sel = 0;
         }
