@@ -149,6 +149,7 @@ pub(in crate::play::main_menu) fn status_line(m: &Menu) -> Option<String> {
 impl Menu {
     /// B819: how far right the Online lobby's title may reach: short of the first of the top bar's buttons (Copy
     /// link, the host's Public, the code pill). B911: the title tab (`top`) ends before it.
+    #[cfg(test)]
     pub(in crate::play::main_menu) fn lobby_title_right(&self) -> f32 {
         let [code, copy, public, _] = self.lobby_bar();
         [code, copy, public].iter().filter(|b| b[2] > 0.0).map(|b| b[0]).fold(f32::MAX, f32::min) - 10.0 * super::super::roster::PX
