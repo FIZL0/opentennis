@@ -591,6 +591,9 @@ impl Menu {
             let d = &mut self.net.daily;
             d.duo = !d.duo;
             self.sel = d.first_row();
+            // M201: back on the Singles daily is Just me
+            let (duo, mate) = (d.duo, d.mate_dev);
+            self.daily_friends_follow(duo, mate);
             out.push(Effect::Sound(0));
             return self.daily_refresh();
         }
@@ -841,6 +844,10 @@ impl Menu {
     /// F58: the second human in the partner's seat (`None`: a computer partner), Friends here's player 2 too.
     pub(super) fn daily_mate_seat(&mut self, dev: Option<super::Dev>) {
         self.net.daily.mate_dev = dev;
+        // M201: player 2 seated on the Doubles daily is Friends here
+        if !self.net.daily.team {
+            self.daily_friends_follow(self.net.daily.duo, dev);
+        }
         if self.co_op() {
             self.co_op_set_mate(dev);
         }
