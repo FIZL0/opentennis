@@ -2,7 +2,7 @@
 
 Method: the release `hst` built from main (13:15), `hst net find|host --bots|join <code>` against the real n0 relay,
 the mainline DHT and the pkarr relays, from a home LAN (`eno1`) with a live lobby ("Fizlo", a real game on the same
-LAN/DHT). Every line is seconds since the command was sent (the CLI's own clock). Script: `research/r21_join_run.sh`
+LAN/DHT). Every line is seconds since the command was sent (the CLI's own clock). Script: `research/journal/2026-12-04-r21-online-stage-timing/scripts/r21_join_run.sh`
 (host + guest on one machine; runs 6-7 with `HST_RELAY_ONLY=1`, all traffic through the relay; run 8 joins by the
 host's ticket instead of the short code). Raw logs in `context/r21/` (not committed). 5 Find runs, 5 + 2 host/join
 runs by code, 1 by ID.
