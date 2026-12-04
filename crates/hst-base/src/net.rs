@@ -1945,6 +1945,71 @@ async fn lookup(_: &Dht, code: &str) -> Result<Option<(String, i64)>, String> {
     relay_get(code).await
 }
 
+/// B917: the first fresh record among a lookup's answers as they come in, else (all in) the newest one.
+async fn first_fresh(answers: impl n0_future::Stream<Item = (String, i64)>) -> Option<(String, i64)> {
+    let mut answers = std::pin::pin!(answers);
+    let mut newest: Option<(String, i64)> = None;
+    while let Some((t, seq)) = answers.next().await {
+        if fresh(seq) {
+            return Some((t, seq));
+        }
+        if newest.as_ref().is_none_or(|n| seq > n.1) {
+            newest = Some((t, seq));
+        }
+    }
+    newest
+}
+
+/// B917: a short code's record for joining it: the first fresh answer from the DHT's nodes or from the code server,
+/// whichever comes first, not the DHT's whole most-recent query (3-20 s on the real DHT). With no fresh one, the
+/// newer of the two once both are in (an error only if neither could be read).
+#[cfg(not(target_arch = "wasm32"))]
+async fn lookup_code(dht: &Dht, code: &str) -> Result<Option<(String, i64)>, String> {
+    let on_dht = async {
+        let items = dht.get_mutable(code_key(code).public().as_bytes(), None, None).await.map_err(|e| format!("the DHT: {e}"))?;
+        Ok(first_fresh(items.filter_map(|i| Some((txt_of(i.value())?, i.seq())))).await)
+    };
+    // the tests' codes live on a local testnet only
+    let on_server = async { if cfg!(test) { Ok(None) } else { relay_get(code).await } };
+    let (mut on_dht, mut on_server) = (std::pin::pin!(on_dht), std::pin::pin!(on_server));
+    let (mut d, mut s): (Option<Result<Option<(String, i64)>, String>>, Option<Result<Option<(String, i64)>, String>>) = (None, None);
+    let is_fresh = |r: &Result<Option<(String, i64)>, String>| matches!(r, Ok(Some((_, seq))) if fresh(*seq));
+    while d.is_none() || s.is_none() {
+        tokio::select! {
+            r = &mut on_dht, if d.is_none() => {
+                if is_fresh(&r) {
+                    return r;
+                }
+                d = Some(r);
+            }
+            r = &mut on_server, if s.is_none() => {
+                if is_fresh(&r) {
+                    return r;
+                }
+                s = Some(r);
+            }
+        }
+    }
+    match (d.unwrap(), s.unwrap()) {
+        (Ok(Some(a)), Ok(Some(b))) => Ok(Some(if b.1 > a.1 { b } else { a })),
+        (Ok(Some(a)), _) | (_, Ok(Some(a))) => Ok(Some(a)),
+        (Ok(None), _) | (_, Ok(None)) => Ok(None),
+        (Err(e), Err(_)) => Err(e),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn lookup_code(dht: &Dht, code: &str) -> Result<Option<(String, i64)>, String> {
+    lookup(dht, code).await
+}
+
+/// B917: a short code's [`lookup_code`], `secs` at most (as [`lookup_for`]).
+async fn code_lookup_for(dht: &Dht, code: &str, secs: u64) -> Result<Option<(String, i64)>, String> {
+    let r = n0_future::time::timeout(Duration::from_secs(secs), lookup_code(dht, code)).await;
+    let where_ = if cfg!(target_arch = "wasm32") { "the code server (relay.pkarr.org)" } else { "the DHT" };
+    r.unwrap_or_else(|_| Err(format!("{where_} didn't answer in {secs} s")))
+}
+
 /// B467: the pkarr relay's refusals and errors in words a player can act on (they end up on the lobby screens).
 fn relay_trouble(status: Option<u16>, err: &str) -> String {
     match status {
@@ -2225,7 +2290,7 @@ async fn resolve(dht: &Dht, code: &str) -> Result<String, String> {
     let until = n0_future::time::Instant::now() + Duration::from_secs(40);
     loop {
         let left = until.saturating_duration_since(n0_future::time::Instant::now()).as_secs().max(1);
-        let r = lookup_for(dht, code, left).await;
+        let r = code_lookup_for(dht, code, left).await;
         if let Ok(Some((t, seq))) = &r
             && fresh(*seq)
         {
@@ -2275,3 +2340,5 @@ fn code_ticket(ep: &Endpoint, home: Option<&RelayUrl>) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod code_lookup_tests;

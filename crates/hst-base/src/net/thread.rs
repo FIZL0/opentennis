@@ -362,7 +362,7 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
             // M204: the name, courts and seat are taken while it waits; a cut one still answers (`PEEK_CUT`)
             Cmd::Peek(code) if is_short(&code) => {
                 let key = code.clone();
-                let lookup = lookup_for(&cx.dht, &key, PEEK_SECS);
+                let lookup = code_lookup_for(&cx.dht, &key, PEEK_SECS);
                 tokio::pin!(lookup);
                 loop {
                     tokio::select! {
