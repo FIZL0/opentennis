@@ -114,6 +114,44 @@ pub(in crate::play) fn setup(
     // B764: the end screen (hst-play) points with the same hand
     commands.insert_resource(crate::play::match_stats::next::Pointer(image.clone()));
     commands.insert_resource(Cursor { image, effect, shown, acc: 0.0, at: Vec::new(), root, looks, page: None, away: true });
+    crate::debug_report::menu_hand(report);
+}
+
+/// B850b: the hand as the match debug report shows it back at the menu (`hst_play::debug_report`): whether it was
+/// built, its image, camera, meshes and textures loaded, where its wag is and how it's turned.
+pub(in crate::play) fn report(w: &mut World) -> String {
+    let Some(c) = w.get_resource::<Cursor>() else { return "  not built (the menus' MENU00B archive or its cursor model didn't load)".into() };
+    let mut s = String::new();
+    let image = w.resource::<Assets<Image>>().get(&c.image).map(|i| i.size());
+    s += &format!("  image: {}\n", image.map_or("missing".into(), |s| format!("{}x{}", s.x, s.y)));
+    s += &format!("  on screen: {} quad(s), page {:?}, look due to be put back: {}\n", c.at.len(), c.page, c.away);
+    let times = c.effect.times();
+    s += &format!("  wag: frame {:.1} of {:.1}, looping {}\n", times.first().copied().unwrap_or(0.0), c.effect.clip.length, c.effect.looping);
+    let turn_ok = w.get::<Transform>(c.root).map(|t| t.rotation.angle_between(turn().rotation) < 1e-3);
+    s += &format!("  turn as built: {}\n", turn_ok.map_or("root gone".into(), |ok| ok.to_string()));
+    let mats = w.resource::<Assets<StandardMaterial>>();
+    let images = w.resource::<Assets<Image>>();
+    let mut tex = (0, 0, 0);
+    for (h, look) in &c.looks {
+        let m = mats.get(h);
+        if let Some(t) = m.and_then(|m| m.base_color_texture.as_ref()).or(look.base_color_texture.as_ref()) {
+            tex.0 += 1;
+            if let Some(i) = images.get(t) {
+                tex.1 += 1;
+                tex.2 += usize::from(i.data.is_some());
+            }
+        }
+    }
+    let same = c.looks.iter().filter(|(h, look)| mats.get(h).is_some_and(|m| m.base_color == look.base_color && m.alpha_mode == look.alpha_mode && m.unlit == look.unlit)).count();
+    s += &format!("  materials: {} of {} loaded, {} as built; textures: {} of {} loaded ({} with their pixels kept)\n", c.looks.iter().filter(|(h, _)| mats.contains(h)).count(), c.looks.len(), same, tex.1, tex.0, tex.2);
+    let materials = c.shown.materials.clone();
+    let cam = w.query_filtered::<&Camera, With<CursorCamera>>().iter(w).next().map(|c| c.is_active);
+    s += &format!("  camera: {}\n", cam.map_or("gone".into(), |a| if a { "drawing".to_string() } else { "off".to_string() }));
+    let parts: Vec<(Handle<Mesh>, usize)> = w.query::<(&SkinnedMesh, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>().iter(w).filter(|(_, _, m)| materials.contains(&m.0)).map(|(sk, m, _)| (m.0.clone(), sk.joints.len())).collect();
+    let meshes = w.resource::<Assets<Mesh>>();
+    let loaded = parts.iter().filter(|(m, _)| meshes.get(m).is_some_and(|m| m.count_vertices() > 0)).count();
+    s += &format!("  meshes: {} of {} loaded with vertices, joints {:?}\n", loaded, parts.len(), parts.iter().map(|p| p.1).collect::<Vec<_>>());
+    s
 }
 
 /// The clip at 60 Hz, from its start again at its end. As the original, every cursor move restarts `cursor.ani` at

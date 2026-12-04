@@ -2,6 +2,7 @@
 //! to /dev/null or the journal) logs into `hst-log.txt` beside settings.txt, the launch before's kept as
 //! `hst-log-previous.txt` (reopening after a crash would otherwise overwrite the crash's log), with the frame-rate log
 //! on: as the phones do (`android.rs`, `ios.rs`). A terminal, pipe or file on stderr keeps it.
+//! Each launch's log is its own file in `logs/` too ([`launch_log`], B850b), so a `--shot` run never rotates a player's out.
 
 use bevy::log::{BoxedFmtLayer, tracing_subscriber};
 use bevy::prelude::*;
@@ -16,9 +17,7 @@ pub fn unwatched_to(dir: &std::path::Path) {
         if libc::isatty(2) == 1 || kind == libc::S_IFIFO || kind == libc::S_IFREG {
             return;
         }
-        let path = dir.join("hst-log.txt");
-        let _ = std::fs::rename(&path, dir.join("hst-log-previous.txt"));
-        let Ok(f) = std::fs::File::create(&path) else { return };
+        let Some(f) = launch_log(dir) else { return };
         libc::dup2(f.as_raw_fd(), 1);
         libc::dup2(f.as_raw_fd(), 2);
     }
@@ -32,4 +31,61 @@ pub fn layer(_: &mut App) -> Option<BoxedFmtLayer> {
     // SAFETY: isatty only reads fd 2's state
     let tty = unsafe { libc::isatty(2) } == 1;
     Some(Box::new(tracing_subscriber::fmt::Layer::default().with_ansi(tty).with_writer(std::io::stderr)))
+}
+
+/// How many launches' logs `logs/` keeps.
+const KEEP_LOGS: usize = 20;
+
+/// B850b: this launch's log file: a new `dir/logs/<UTC time>-<pid>.txt` each launch, the newest [`KEEP_LOGS`] kept.
+/// A player's launch also shows it as `dir/hst-log.txt` (the same file, hard-linked; the launch before's renamed to
+/// `hst-log-previous.txt`); an unattended `--shot` run's is `…-shot.txt` and leaves those two alone, so a screenshot
+/// run never pushes a player's log out. Where the folder takes no hard links, `hst-log.txt` is the only copy.
+pub fn launch_log(dir: &std::path::Path) -> Option<std::fs::File> {
+    let shot = std::env::args().any(|a| a == "--shot");
+    let logs = dir.join("logs");
+    let _ = std::fs::create_dir_all(&logs);
+    let name = format!("{}-{}{}.txt", crate::utc_stamp::now(), std::process::id(), if shot { "-shot" } else { "" });
+    let own = logs.join(name);
+    let file = std::fs::File::create(&own).ok();
+    prune(&logs, KEEP_LOGS);
+    if shot {
+        return file;
+    }
+    let path = dir.join("hst-log.txt");
+    let _ = std::fs::rename(&path, dir.join("hst-log-previous.txt"));
+    match file {
+        Some(f) if std::fs::hard_link(&own, &path).is_ok() => Some(f),
+        _ => {
+            let _ = std::fs::remove_file(&own);
+            std::fs::File::create(&path).ok()
+        }
+    }
+}
+
+/// The newest `keep` `.txt` files in `dir` by name (a UTC time first, so by when they were made), the rest deleted.
+fn prune(dir: &std::path::Path, keep: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut names: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
+    names.sort();
+    let extra = names.len().saturating_sub(keep);
+    for p in &names[..extra] {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn launch_logs_keep_the_newest() {
+        let dir = std::env::temp_dir().join(format!("hst-logs-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        for n in 0..5 {
+            std::fs::write(dir.join(format!("2026-12-0{n}_00-00-00-1.txt")), "x").unwrap();
+        }
+        super::prune(&dir, 2);
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["2026-12-03_00-00-00-1.txt", "2026-12-04_00-00-00-1.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

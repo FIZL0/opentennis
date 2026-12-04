@@ -260,6 +260,8 @@ pub fn plugin(app: &mut App) {
         .add_systems(PostUpdate, (|w: &mut World| run(w, PostUpdate)).before(bevy::ui::UiSystems::Layout).before(warm))
         // before winit drops the windows on an `AppExit`
         .add_systems(Last, ((|w: &mut World| run(w, Last)), back).chain().before(bevy::window::ExitSystems));
+    // B850b: the match debug report, after the exit checks (an `AppExit` still there then is the game closing)
+    app.add_systems(Last, crate::debug_report::watch.after(bevy::window::ExitSystems));
 }
 
 /// P46: `schedules` run their systems one after another on the thread that runs the schedule, not as tasks on the
@@ -778,6 +780,7 @@ const OURS: [&str; 3] = ["hst::", "hst_base::", "hst_play::"];
 /// Drop the running mode: its entities (except windows, monitors and pads) and the resources of the game's crates it
 /// added.
 fn teardown(world: &mut World) {
+    crate::debug_report::left(world);
     world.remove_resource::<Running>();
     if let Some(s) = world.get_resource::<crate::audio::Sound>() {
         s.stop_music();
@@ -808,6 +811,11 @@ fn teardown(world: &mut World) {
     world.insert_resource(base.clear.clone());
     world.insert_resource(Time::<Fixed>::from_hz(60.0));
     world.insert_resource(base);
+}
+
+/// B850b: a mode is running, its start done (not switching, no loading screen's build under way).
+pub fn running(world: &World) -> bool {
+    world.contains_resource::<Running>()
 }
 
 /// The running mode's `AppExit` → its way back, while the primary window is open (closing it still quits).
