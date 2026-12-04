@@ -2,7 +2,8 @@
 //! `match-debug/`, named by when it started (UTC) and never overwritten, the newest [`KEEP`] kept. It says what was
 //! played (mode, line-up, court, umpire, mods), how it ended (finished, quit or the game closed, and when), the
 //! graphics settings, GPU and driver, the installed mods, and, back at the menu, the menu hand's state as the menus
-//! report it ([`menu_hand`]). Written as it goes (the start at once), so a crash still leaves the first part.
+//! report it ([`menu_hand`]), and which menu mode started the match ([`started_from`]). Written as it goes (the start
+//! at once), so a crash still leaves the first part.
 //! Unattended `--shot` runs, bug-recording replays and windowless runs (tests) write none.
 
 use bevy::prelude::*;
@@ -34,11 +35,24 @@ struct Report {
 
 static REPORT: Mutex<Option<Report>> = Mutex::new(None);
 static MENU_HAND: OnceLock<fn(&mut World) -> (bool, String)> = OnceLock::new();
+static STARTED_FROM: Mutex<Option<String>> = Mutex::new(None);
 
 /// The menus' account of their pointing hand (whether it's on screen; its assets loaded, pose), for the report's last
 /// part: the front-end registers it when it builds the hand.
 pub fn menu_hand(f: fn(&mut World) -> (bool, String)) {
     let _ = MENU_HAND.set(f);
+}
+
+/// B905: the menu mode that starts the match (Match, Tournament, Challenge, …), for the report's first part: the
+/// menus say it as they start one. Kept for the matches after it (a rematch from the end screen is the same mode); a
+/// match started from the command line, before any menu, has none.
+pub fn started_from(mode: impl Into<String>) {
+    *STARTED_FROM.lock().unwrap_or_else(|e| e.into_inner()) = Some(mode.into());
+}
+
+/// The report's line for the menu mode the match came from (`None`: no menu started one).
+fn started_from_line(mode: Option<&str>) -> String {
+    format!("Started from: {}\n", mode.unwrap_or("not reported (no menu started a match: the command line)"))
 }
 
 /// The data folder's report folder.
@@ -167,6 +181,7 @@ pub fn header(w: &mut World, stamp: &str) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "OpenTennis {} (build {}): match debug report", env!("CARGO_PKG_VERSION"), option_env!("HST_BUILD").unwrap_or("?"));
     let _ = writeln!(s, "Started: {stamp} UTC");
+    s += &started_from_line(STARTED_FROM.lock().unwrap_or_else(|e| e.into_inner()).as_deref());
     let online = w.contains_resource::<crate::play::netplay::Netplay>();
     match Setup::of(w, Vec::new()) {
         Some(st) => {

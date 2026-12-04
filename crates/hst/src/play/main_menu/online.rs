@@ -3142,6 +3142,8 @@ fn launch(menu: &Menu, room: Room, me: String, gamepads: &Query<(Entity, &Gamepa
     let flags = kept.cup_kept(&room, flags);
     let flags = kept.team_kept(&room, flags);
     info!("starting the online match: {}", flags.join(" "));
+    // B905: the menu mode into the match debug report
+    crate::debug_report::started_from(super::report_mode::online(&room));
     resume_from_save(&room, &me);
     let base = args.clone();
     let (fetched, always) = (fetched(menu, &args.iso), menu.settings.keep_downloads == Ask::Always);
