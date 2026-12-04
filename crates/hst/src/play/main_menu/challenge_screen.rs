@@ -331,6 +331,10 @@ impl Menu {
         if k.card && !self.challenge.team {
             return self.open_to_online(crate::net::TEAM_CHALLENGE, out);
         }
+        // M201: □ Friends here on or off (every match doubles, player 2 your partner)
+        if k.page && !self.challenge.team {
+            return self.challenge_friends_flip(out);
+        }
         let c = &mut self.challenge;
         if k.left || k.right {
             let top = c.top_class();
@@ -557,7 +561,13 @@ impl Menu {
         use super::legend::Act as L;
         match self.challenge.page {
             Page::List if self.challenge.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Back")],
-            Page::List => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Card, super::online::OPEN_TO_ONLINE), (L::Back, "Back")],
+            Page::List => {
+                let mut v = vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Card, super::online::OPEN_TO_ONLINE)];
+                // M201: □ Friends here / Just me
+                v.extend(self.challenge_friends_word().map(|w| (L::Page, w)));
+                v.push((L::Back, "Back"));
+                v
+            }
             Page::Pick if self.sel + 1 < self.challenge.pick_rows() => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Back, "Match list")],
             Page::Pick => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Match list")],
             Page::Choice => vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Match list")],

@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 mod backdrop;
 mod bar;
 mod co_op;
+mod contest;
 mod layout;
 mod player_card;
 mod switch;
