@@ -23,6 +23,8 @@ mod bar;
 mod co_op;
 mod contest;
 mod layout;
+// M203: the Find a lobby tile's live count
+mod lobby_count;
 mod player_card;
 mod switch;
 #[cfg(test)]
@@ -82,6 +84,8 @@ pub(super) struct Club {
     /// home, the cursor lands on it again (`club_return`).
     opener: Option<Row>,
     away: bool,
+    /// M203: the Find a lobby tile's count of open lobbies and its search.
+    count: lobby_count::Count,
 }
 
 /// F53: the Clubhouse's rows: Match, the other four mode tiles, the update

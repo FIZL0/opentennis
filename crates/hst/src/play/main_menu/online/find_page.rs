@@ -66,6 +66,14 @@ pub(super) fn geo(m: &Menu) -> Page {
     Page { pills: [back, join, refresh], grid: match_card::grid(shown, SLOTS, MAX_SCALE, room), first, per, bar, start, room }
 }
 
+/// M203: the faces the lobbies' cards show (Find a lobby's, and Join by code's found one), for `previews` to read.
+pub(in crate::play::main_menu) fn faces(m: &Menu) -> Vec<super::super::Who> {
+    let mut v: Vec<_> = m.net.list.iter().flat_map(|l| (0..l.taken).filter_map(move |i| match_card::listed_face(l, i))).collect();
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|w| seen.insert(*w));
+    v
+}
+
 /// Card `i`'s box (a card off this page where it would be, a page's rows up or down, so the arrows reach it).
 fn card_rect(g: &Page, i: usize) -> [f32; 4] {
     let (cols, s, [x0, y0]) = g.grid;
@@ -202,7 +210,7 @@ mod tests {
     use super::*;
 
     fn lobby(name: &str) -> Listing {
-        Listing { id: name.into(), name: name.into(), doubles: false, court: 1, taken: 1, seats: 2, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new() }
+        Listing { id: name.into(), name: name.into(), doubles: false, court: 1, taken: 1, seats: 2, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new(), ..Default::default() }
     }
 
     /// At every aspect the pills, the cards and the foot stay on the view and clear of each other; the arrows walk

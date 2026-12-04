@@ -80,8 +80,8 @@ pub(super) fn tagline(m: &Menu, r: Row) -> String {
             (n, _) => format!("{n} mods have updates"),
         },
         Row::Update => "A new version is out".into(),
-        // F77: the lobbies aren't looked for till the page opens, so no count here
-        Row::FindLobby => "See who's hosting, here and online".into(),
+        // M203: with Online on, how many are open now (`lobby_count`)
+        Row::FindLobby => m.lobby_count_line().unwrap_or_else(|| "See who's hosting, here and online".into()),
         Row::JoinCode => "A friend's 4 letters".into(),
         Row::Quit | Row::Switch => String::new(),
     }
