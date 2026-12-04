@@ -1201,8 +1201,6 @@ impl Hosted {
                 // F9: back from this match, each machine says so again before the next one
                 self.room.ready.clear();
             }
-            // B916: everyone's in the match (a guest gone away during the last round trip too)
-            self.room.stepped_away.clear();
             broadcast(&self.joined, &Msg::Start(self.room.clone()));
             cx.say(Event::Status(format!("Round trip {} ms, input delay {} ticks.", worst.as_millis(), self.room.delay)));
             cx.say(Event::Start(self.room.clone(), "host".into()));
@@ -1312,14 +1310,14 @@ impl Hosted {
                     cx.say(Event::Room(self.room.clone()));
                 }
             }
-            // B916: a guest away from the lobby it kept open isn't ready, and a countdown running stops for it
+            // B916: a guest away from the lobby it kept open isn't ready, and a start under way (its countdown, or the
+            // last round trip before the match) stops for it
             Guest::Said(peer, Msg::SteppedAway(a)) => {
                 let changed = if a { self.room.stepped_away.insert(peer.clone()) } else { self.room.stepped_away.remove(&peer) };
                 if a {
                     self.room.ready.remove(&peer);
-                    if self.starting.is_none() {
-                        self.cancel();
-                    }
+                    self.cancel();
+                    (self.starting, self.go, self.room.held) = (None, false, false);
                 }
                 if changed {
                     broadcast(&self.joined, &Msg::Room(self.room.clone()));
