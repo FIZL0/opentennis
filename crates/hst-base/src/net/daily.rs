@@ -169,9 +169,13 @@ pub struct LocalStyle {
 }
 
 impl LocalStyle {
-    /// The style of locale tag `tag` (language, then region after `-` or `_`); an unknown one is day first, 24-hour.
+    /// The style of locale tag `tag` (language, then region after `-` or `_`): none (or C/POSIX) US English's, an unknown
+    /// one day first, 24-hour.
     pub fn of(tag: &str) -> Self {
-        let tag = tag.split(['.', '@']).next().unwrap_or("");
+        let tag = match tag.split(['.', '@']).next().unwrap_or("") {
+            "" | "C" | "POSIX" => "en-US",
+            t => t,
+        };
         let mut parts = tag.split(['-', '_']);
         let lang = parts.next().unwrap_or("").to_ascii_lowercase();
         // the region: the first two-letter part after the language (zh-Hant-TW's TW)
@@ -192,9 +196,12 @@ impl LocalStyle {
         Self { order, clock12 }
     }
 
-    /// The player's own: the system locale's (none found: US English's).
+    /// The player's own: the time locale's (Unix's `LC_ALL`, then `LC_TIME`), else the system language's; none found
+    /// (or C/POSIX): US English's.
     pub fn system() -> Self {
-        Self::of(&sys_locale::get_locale().unwrap_or_default())
+        let env = ["LC_ALL", "LC_TIME"].into_iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty());
+        let tag = env.or_else(sys_locale::get_locale).unwrap_or_default();
+        Self::of(&tag)
     }
 }
 
@@ -334,6 +341,8 @@ mod tests {
         assert_eq!(LocalStyle::of("en-GB"), LocalStyle { order: DateOrder::Dmy, clock12: false });
         assert_eq!(LocalStyle::of("ja-JP"), LocalStyle { order: DateOrder::Ymd, clock12: false });
         assert_eq!(LocalStyle::of("zh-Hant-TW").order, DateOrder::Ymd);
+        assert_eq!(LocalStyle::of(""), LocalStyle::of("en_US"));
+        assert_eq!(LocalStyle::of("C.UTF-8"), LocalStyle::of("en_US"));
     }
 
     /// Furthest first, then the game difference; a player's second run keeps only their better one.

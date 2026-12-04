@@ -18,20 +18,28 @@ const WIDE: f32 = 560.0;
 const PANEL_H: f32 = 300.0;
 const CARD: f32 = 34.0;
 
-/// F78: the player's zone, in seconds east of UTC.
-fn utc_offset() -> i32 {
+/// F78: the player's zone at the next day's start (00:00 UTC; a clock change before then counted), in seconds east of
+/// UTC.
+fn reset_offset() -> i32 {
+    let next = (crate::bug_record::unix_micros() / 1_000_000).div_euclid(86_400) * 86_400 + 86_400;
     #[cfg(not(target_arch = "wasm32"))]
-    return chrono::Local::now().offset().local_minus_utc();
+    {
+        use chrono::{Local, Offset, TimeZone};
+        Local.timestamp_opt(next, 0).single().map_or(0, |t| t.offset().fix().local_minus_utc())
+    }
     // the browser's offset is minutes west of UTC
     #[cfg(target_arch = "wasm32")]
-    return (-js_sys::Date::new_0().get_timezone_offset() * 60.0) as i32;
+    {
+        let at = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(next as f64 * 1000.0));
+        (-at.get_timezone_offset() * 60.0) as i32
+    }
 }
 
 /// F78: the day in the player's date order and when it rolls over in their time: ("12/04/2026", "Resets 7:00 PM").
 fn day_words(day: &str) -> (String, String) {
     use crate::net::daily::{LocalStyle, reset_time, slashed};
     let style = LocalStyle::system();
-    (slashed(day, style.order), format!("Resets {}", reset_time(utc_offset(), style.clock12)))
+    (slashed(day, style.order), format!("Resets {}", reset_time(reset_offset(), style.clock12)))
 }
 
 /// A tier's state in the shown run.
