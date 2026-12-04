@@ -21,7 +21,7 @@ pub(super) struct Lay {
     pub(super) view: [f32; 4],
     /// Each shown tile's box, in `shown` order: row by row, two across where they fit (an odd last one spans both).
     pub(super) tiles: Vec<[f32; 4]>,
-    /// Each pill (Mods, Settings, Extras, Quit): its row in `main_rows` and its box.
+    /// Each pill (Settings, Extras, Quit): its row in `main_rows` and its box.
     pub(super) pills: Vec<(usize, [f32; 4])>,
     /// F77: the Online toggle's box, top left.
     pub(super) toggle: [f32; 4],
@@ -50,7 +50,7 @@ impl Lay {
 pub(super) fn pill_w(r: Row) -> f32 {
     match r {
         Row::Quit if cfg!(target_arch = "wasm32") => 160.0,
-        Row::Mods | Row::Quit => 64.0,
+        Row::Quit => 64.0,
         Row::Extras => 72.0,
         Row::Settings => 86.0,
         _ => 130.0,
@@ -59,12 +59,12 @@ pub(super) fn pill_w(r: Row) -> f32 {
 
 /// Whether row `r` is one of the pills (not a tile, not the toggle).
 pub(super) fn is_pill(r: Row) -> bool {
-    matches!(r, Row::Mods | Row::Settings | Row::Extras | Row::Quit)
+    matches!(r, Row::Settings | Row::Extras | Row::Quit)
 }
 
-/// F77: whether row `r` is one of the online tiles, Find a lobby and Join by code, a row of their own under the rest.
-pub(super) fn is_online_tile(r: Row) -> bool {
-    matches!(r, Row::FindLobby | Row::JoinCode)
+/// F77: whether row `r` is one of the foot tiles, Find a lobby and (M209) Mods, a row of their own under the rest.
+pub(super) fn is_foot_tile(r: Row) -> bool {
+    matches!(r, Row::FindLobby | Row::Mods)
 }
 
 /// Lays `pills` (row, width) along a line from `x` to `right` at `y`: from the right edge, squeezed alike when they
@@ -83,25 +83,25 @@ fn line(pills: &[(usize, f32)], x: f32, right: f32, y: f32, centred: bool) -> Ve
         .collect()
 }
 
-/// The layout for `rows` (`main_rows`) on `view` (`Grid::view`): the Online toggle top left, Mods, Settings, Extras and
+/// The layout for `rows` (`main_rows`) on `view` (`Grid::view`): the Online toggle top left, Settings, Extras and
 /// Quit as pills top right (on a line of their own under the toggle where they don't fit beside it), then the tiles in
-/// two columns where they fit across (else one), centred, Find a lobby and Join by code side by side on the last line,
+/// two columns where they fit across (else one), centred, Find a lobby and Mods side by side on the last line,
 /// the header along the foot. A short view takes the tiles' taglines first; the words keep their size throughout.
 pub(super) fn lay(view: [f32; 4], rows: &[Row]) -> Lay {
     let [l0, t0, r0, b0] = view;
     let (l, r, b) = (l0 + 12.0, r0 - 12.0, b0 + 8.0);
     let w = r - l;
-    // the toggle top left, the pills top right: Mods, Settings, Extras, Quit
+    // the toggle top left, the pills top right: Settings, Extras, Quit
     let toggle = [l, t0 + 12.0, TOGGLE_W.min(TAB_ROOM - 14.0).min(w), SWITCH_H];
     let top_pills: Vec<(usize, f32)> = rows.iter().enumerate().filter(|(_, r)| is_pill(**r)).map(|(i, &r)| (i, pill_w(r))).collect();
     let total: f32 = top_pills.iter().map(|p| p.1 + PILL_GAP).sum();
     let beside = total <= w - TAB_ROOM;
     let pill_y = if beside { toggle[1] + (SWITCH_H - PILL_H) / 2.0 } else { toggle[1] + SWITCH_H + 8.0 };
     let pills = line(&top_pills, if beside { l + TAB_ROOM } else { l }, r, pill_y, false);
-    // the tiles under them; the online tiles a line of their own at the foot of them
+    // the tiles under them; the foot tiles a line of their own under them
     let shown = shown(rows);
-    let n = shown.iter().filter(|p| !is_online_tile(p.1)).count().max(1);
-    let duo = shown.iter().any(|p| is_online_tile(p.1));
+    let n = shown.iter().filter(|p| !is_foot_tile(p.1)).count().max(1);
+    let duo = shown.iter().any(|p| is_foot_tile(p.1));
     let top = pill_y.max(toggle[1]) + SWITCH_H + 10.0;
     let foot = b - FOOT_ROOM - 8.0;
     let height_at = |cols: usize| {
@@ -109,7 +109,7 @@ pub(super) fn lay(view: [f32; 4], rows: &[Row]) -> Lay {
         (lines, (foot - top - GAP * (lines - 1) as f32) / lines as f32)
     };
     // two across where they fit; three where two would squash them (a short wide view with every tile up; with the
-    // online tiles' line under them a little flatter first, as three across shrinks every tile's words)
+    // foot tiles' line under them a little flatter first, as three across shrinks every tile's words)
     // (narrower, to fit: a short view at a big Menu Size with every tile up)
     let mut cols = if w >= 2.0 * TILE_W + GAP { 2 } else { 1 };
     if height_at(cols).1 < if duo { 30.0 } else { 44.0 } && n > 4 && w >= 3.0 * NARROW + 2.0 * GAP {
