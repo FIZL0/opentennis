@@ -428,7 +428,7 @@ impl Default for Settings {
             rules: 0,
             match_speed: 60,
             split_stacked: false,
-            match_rumble: false,
+            match_rumble: true,
             graphics: Graphics::default(),
             volumes: Volumes::default(),
             aspect: default_aspect(),
