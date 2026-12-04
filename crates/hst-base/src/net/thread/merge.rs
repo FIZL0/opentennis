@@ -97,7 +97,8 @@ impl Hosted {
         }
         bevy::log::info!("quickplay: merging into the lone lobby {}", short(&to.id));
         let was = self.room.clone();
-        (self.room.private, self.dirty, self.republish) = (true, true, false);
+        // out now, not after the listing gap (a merge comes within seconds of opening), and without the code first
+        (self.room.private, self.dirty, self.republish, self.listed_at) = (true, true, false, None);
         self.list(cx);
         self.on_cmd(cx, Some(Cmd::Leave));
         Some((to, was))
@@ -117,20 +118,23 @@ pub(super) async fn quick_host(
     while let Some((to, was)) = hosted(cx, room, cmds, &passed).await {
         cx.say(Event::Merging);
         let picks = was.seats.iter().flatten().map(|s| s.pick.clone()).collect();
-        let (seated, left, next) =
+        let (seated, left, next, picked) =
             join_watched(cx, to.dial(), picks, cmds, was.doubles).await;
         if seated || left || next.is_some() {
             return next;
         }
-        // the lobby opens again as it was; the one that failed isn't tried again
+        // the lobby opens again as it was, with the picks made during the join; the one that failed isn't tried again
         passed.push(to.id);
         room = was;
+        if let Some(p) = picked.filter(|p| p.len() == room.seats.iter().flatten().count()) {
+            room.seats.iter_mut().flatten().zip(p).for_each(|(s, p)| s.pick = p);
+        }
     }
     None
 }
 
 /// Quickplay's join of `code`: whether it was seated, whether the player left meanwhile (a Leave, or the menu gone),
-/// and a search or join asked for that it didn't take. The commands go on to the join as they come, watched on the
+/// a search or join asked for that it didn't take, and the last picks sent meanwhile. The commands go on to the join as they come, watched on the
 /// way; none after a Leave (the next search waits in `cmds`).
 async fn join_watched(
     cx: &Ctx,
@@ -138,10 +142,11 @@ async fn join_watched(
     picks: Vec<Pick>,
     cmds: &mut amp::UnboundedReceiver<Cmd>,
     doubles: bool,
-) -> (bool, bool, Option<Cmd>) {
+) -> (bool, bool, Option<Cmd>, Option<Vec<Pick>>) {
     let (tx, mut rx) = amp::unbounded_channel();
     let mut tx = Some(tx);
     let mut left = false;
+    let mut picked = None;
     let join = join_quick(cx, code, picks, &mut rx, doubles);
     let seated = 'join: {
         tokio::pin!(join);
@@ -151,6 +156,9 @@ async fn join_watched(
                 c = cmds.recv(), if tx.is_some() => match c {
                     Some(c) => {
                         left |= matches!(c, Cmd::Leave);
+                        if let Cmd::Picks(p) = &c {
+                            picked = Some(p.clone());
+                        }
                         if let Some(tx) = &tx {
                             let _ = tx.send(c);
                         }
@@ -176,7 +184,7 @@ async fn join_watched(
             next = Some(c);
         }
     }
-    (seated, left, next)
+    (seated, left, next, picked)
 }
 
 #[cfg(test)]

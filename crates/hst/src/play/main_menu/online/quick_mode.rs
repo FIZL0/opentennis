@@ -87,7 +87,7 @@ pub(super) fn drop_stale(v: &mut View) {
 /// finding a lobby (the join's lobby comes as a guest's; a failed join is only a status line, and the lobby opens again).
 pub(super) fn merging(v: &mut View) {
     drop_stale(v);
-    (v.room, v.pick_next) = (None, true);
+    (v.room, v.pick_next, v.prepared) = (None, true, false);
     v.status = "Found another player: joining their lobby...".into();
 }
 
