@@ -1195,6 +1195,7 @@ pub enum Msg {
     /// sending machine's peer name (the host relays a guest's to the others).
     Diverged { from: String, tick: u32, text: String, last: bool },
     /// B916: a guest left the lobby it kept open for other menus (true) or came back to it (`Room::stepped_away`).
+    /// B919: the host's own goes only to its network loop, as a `Cmd`.
     SteppedAway(bool),
     /// B912: mod `h`'s looks can't come over this connection (no direct path in time; a relay crawls at ~0.12 MB/s):
     /// its owner says so instead of streaming, and the host passes it on to whoever waited for it. B920: `theirs`: the
@@ -1466,7 +1467,8 @@ pub enum Cmd {
     TeamUp(u8),
     /// F34: the host's team-up run as text (empty: none), sent to every machine.
     TeamRun(String),
-    /// B916: a guest's lobby kept open while it's on other menus (true), or back on it (`Msg::SteppedAway`).
+    /// B916: a guest's lobby kept open while it's on other menus (true), or back on it (`Msg::SteppedAway`). B919: the
+    /// host's too: it marks itself away in its own room (as "host"), so its guests' ready doesn't start the match.
     SteppedAway(bool),
 }
 
