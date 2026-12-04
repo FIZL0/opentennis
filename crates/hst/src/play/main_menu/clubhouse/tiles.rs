@@ -143,7 +143,7 @@ pub(super) fn shown(rows: &[Row]) -> Vec<(usize, Row)> {
         .collect()
 }
 
-/// F53: the pills: Mods, Settings, Extras and Quit top right, online's under the tiles; the chosen one in gold.
+/// F53: the pills: Settings, Extras and Quit top right; the chosen one in gold.
 pub(super) fn pills(d: &mut Draw, rows: &[Row], sel: usize, lay: &Lay) {
     for &(i, rect @ [x, y, w, h]) in &lay.pills {
         let on = i == sel;

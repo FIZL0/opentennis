@@ -1,8 +1,8 @@
 //! F53 (concept K10, option 1, approved 2026-12-01): the Clubhouse is the one play menu, offline and online. F77 (concept
 //! K17, option A): the Online toggle top left (`switch.rs`) sits over five mode tiles, Match, Tournament,
-//! Challenge, Gauntlet and Daily, two across and centred (B816c: Match top left and Continue the last tile while there's one; B821: no Rematch tile, the last match is Continue's first card); Mods,
-//! Settings, Extras and Quit are pills top right; no player card. Find a lobby and Join by code are the last line of
-//! tiles. What a mode tile opens follows the toggle (`club_open`).
+//! Challenge, Gauntlet and Daily, two across and centred (B816c: Match top left and Continue the last tile while there's one; B821: no Rematch tile, the last match is Continue's first card);
+//! Settings, Extras and Quit are pills top right; no player card. Find a lobby and Mods are the last line of
+//! tiles (M209: Mods took Join by code's place, which Find a lobby opens). What a mode tile opens follows the toggle (`club_open`).
 //!
 //! F22: the Clubhouse main menu (concept K3, round 2, approved 2026-11-30; F25: concept K4 round 3, approved 2026-12-01). A sky that follows
 //! the local hour (morning, day, sunset, night) behind the disc's court photo, softened and slowly panning; the main
@@ -89,7 +89,7 @@ pub(super) struct Club {
 }
 
 /// F53: the Clubhouse's rows: Match, the other four mode tiles, the update
-/// tiles, Continue while there's one (B816c: last, bottom right), online's pills (with Online on the switch), the switch, then Mods, Settings, Extras and Quit.
+/// tiles, Continue while there's one (B816c: last, bottom right), Find a lobby and Mods, the switch, then Settings, Extras and Quit.
 pub(super) fn rows(m: &Menu) -> Vec<Row> {
     // B816c: Match first (top left), Continue the last tile (bottom right); the rest in their old order
     let mut v = vec![Row::Local];
@@ -103,9 +103,9 @@ pub(super) fn rows(m: &Menu) -> Vec<Row> {
     if m.continue_len() > 0 {
         v.push(Row::Continue);
     }
-    // F77: Find a lobby and Join by code, tiles on a line of their own under the rest, whatever the Online toggle
-    v.extend([Row::FindLobby, Row::JoinCode]);
-    v.extend([Row::Switch, Row::Mods, Row::Settings, Row::Extras]);
+    // F77: Find a lobby and (M209) Mods, tiles on a line of their own under the rest, whatever the Online toggle
+    v.extend([Row::FindLobby, Row::Mods]);
+    v.extend([Row::Switch, Row::Settings, Row::Extras]);
     if cfg!(not(any(target_os = "ios", target_os = "android"))) {
         v.push(Row::Quit);
     }
@@ -267,15 +267,15 @@ impl Menu {
     /// F53: whether ✕ on row `r` is the Clubhouse's to open (`club_open`): the tiles and pills that are new with it, and
     /// every mode tile with Online on the switch.
     pub(super) fn club_opens(&self, r: Row) -> bool {
-        on() && (matches!(r, Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode)
+        on() && (matches!(r, Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby)
             || self.club.party == Party::Online && matches!(r, Row::Local | Row::Challenge | Row::Gauntlet))
     }
 
     /// F53: ✕ on row `r` as who's playing has it. Just me and Friends here: Tournament its cup, Daily the day's page.
     /// Online (after the newer-version popup, once): Match a quick match, Tournament a lobby cup, Challenge, Gauntlet
-    /// and Daily a lobby teaming up against the computer in that mode; Find a lobby and Join by code as their names say.
+    /// and Daily a lobby teaming up against the computer in that mode; Find a lobby the lobbies found.
     pub(super) fn club_open(&mut self, dev: Dev, r: Row, out: &mut Vec<Effect>) {
-        let online = self.club.party == Party::Online || matches!(r, Row::FindLobby | Row::JoinCode);
+        let online = self.club.party == Party::Online || r == Row::FindLobby;
         match r {
             Row::Switch => {}
             _ if online && !self.stale.1 && crate::update::latest().is_some() => {

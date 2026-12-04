@@ -90,8 +90,8 @@ fn deeper_mode_pages_wear_the_chip() {
 /// their smallest and the online pills reach a few units into the header's room).
 #[test]
 fn the_header_keeps_to_the_view_foot() {
-    let common = vec![Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily, Row::Switch, Row::Mods, Row::Settings, Row::Extras, Row::Quit];
-    let every = [&common[..5], &[Row::Update, Row::Continue][..], &[Row::FindLobby, Row::JoinCode][..], &common[5..]].concat();
+    let common = vec![Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily, Row::Switch, Row::Settings, Row::Extras, Row::Quit];
+    let every = [&common[..5], &[Row::Update, Row::Continue][..], &[Row::FindLobby, Row::Mods][..], &common[5..]].concat();
     for aspect in [16.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0, 3.2, 9.0 / 19.5, 9.0 / 16.0] {
         for k in [1.0, 1.25, 1.5] {
             let view = super::super::Grid::fit_at(aspect, k).view;
