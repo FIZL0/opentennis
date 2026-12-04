@@ -31,7 +31,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B850** (follow-up, normal) Menu hand pink after quitting a match (split into B850a, B850b) | files: crates/hst/src/play/main_menu/cursor.rs, crates/hst-play/src/mode.rs | after: B830a
 - [ ] **B850b** (follow-up, normal) Per-match debug report: the game writes one file per match and keeps it (not overwritten by --shot runs or relaunches), e.g. ~/.local/share/hst/match-debug/<time>.txt: mode, characters, court, how it ended (finished/quit, when), graphics settings, GPU/driver, mods, and on returning to the menu the menu hand's state (assets loaded, pose). Also keep a per-launch game log so shot runs can't overwrite a player's hst-log.txt. Check: play and quit a match, the report is there and readable. | files: crates/hst-play/src/mode.rs, crates/hst-play/src/debug_report.rs
 - [~] **B896** (follow-up, normal) Reply on GitHub issue 4 (players invisible on Adreno 740) once a release with B895 is out: ask the reporter to delete debug.txt and confirm the players show; close it when they do | files: research/journal/2026-12-03-b895-adreno-uniform-skins/README-FINAL.md | after: B895 BLOCKED: Waits for the next release with the Adreno fix, then reply on issue 4 (asked 2026-12-03 17:58) BLOCKED: (until version:1.11.0) Reply on issue 4 once a release with the Adreno fix is out
 ### Stretch
