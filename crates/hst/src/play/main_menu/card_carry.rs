@@ -72,6 +72,8 @@ impl Menu {
         self.players.swap(p, q);
         self.scroll.swap(p, q);
         self.followed.swap(p, q);
+        // F71f: a computer player's brain goes with it
+        self.human_cpu.swap(p, q);
         if let Some(d @ (Dev::Keys | Dev::Pad(_))) = self.seats[self.first_seat()] {
             self.p1 = Some(d);
         }

@@ -1,5 +1,5 @@
 //! F71f (concept): a computer player's brain on the character select: the stock CPU (the default, untouched) or the
-//! Human-like CPU (`hst_sim::bot::dials`) at one of its levels. B / L3 or a tap on the card's line cycles it; the match
+//! Human-like CPU (`hst_sim::bot::dials`) at one of its levels. B / L3 cycles it (no tap yet); the match
 //! gets it as `--human-cpu` (`hst_play::play::bot_pad`).
 
 use hst_sim::bot::dials::Level;
@@ -70,5 +70,9 @@ mod tests {
         assert!(m.args(&[]).windows(2).any(|w| w[0] == "--human-cpu"));
         m.human_cpu[1] = None;
         assert!(!m.args(&[]).iter().any(|a| a == "--human-cpu"), "the stock CPU adds nothing");
+        // the brain goes with its computer player when cards swap
+        m.human_cpu[2] = Some(Level::Club);
+        m.swap_players(1, 2);
+        assert_eq!(m.human_cpu[1], Some(Level::Club));
     }
 }

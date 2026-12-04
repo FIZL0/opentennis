@@ -75,13 +75,6 @@ impl Level {
         Level::ALL.into_iter().find(|l| l.word().eq_ignore_ascii_case(w.trim()))
     }
 
-    /// The next level, round the list (the select's left/right).
-    pub fn next(self, step: i32) -> Level {
-        let n = Level::ALL.len() as i32;
-        let i = Level::ALL.iter().position(|&l| l == self).unwrap() as i32;
-        Level::ALL[(i + step).rem_euclid(n) as usize]
-    }
-
     pub fn dials(self) -> Dials {
         match self {
             Level::Club => Dials {
@@ -173,11 +166,6 @@ impl HumanBot {
 
     pub fn at(level: Level, seed: u64) -> HumanBot {
         HumanBot::new(level.dials(), seed)
-    }
-
-    /// Whether it learns habits (memory on).
-    pub fn remembers(&self) -> bool {
-        self.memory.is_some()
     }
 
     /// The bot's own draw (splitmix64), uniform in -1..1.

@@ -88,6 +88,7 @@ impl Menu {
             self.seats.swap(p, q);
             self.players.swap(p, q);
             self.scroll.swap(p, q);
+            self.human_cpu.swap(p, q);
             out.push(Sound(0));
             return;
         }
