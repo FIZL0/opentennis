@@ -44,13 +44,15 @@ impl StoreFoe {
     }
 }
 
-/// The catalog the day draws from: the store listing's characters it can draw, one per id (the first key in order,
-/// so two players' listings in any order give the same one), in key order.
+/// The catalog the day draws from: the store listing's characters it can draw, one per id (F79: the one on `main`
+/// before an open upload, then the first key in order, so two players' listings in any order give the same one), in
+/// key order.
 pub(super) fn catalog(list: &[modstore::Entry]) -> Vec<StoreFoe> {
-    let mut v: Vec<StoreFoe> = list.iter().filter_map(StoreFoe::of).collect();
-    v.sort_by(|a, b| a.key.cmp(&b.key));
+    let mut v: Vec<(bool, StoreFoe)> = list.iter().filter_map(|e| Some((!e.verified, StoreFoe::of(e)?))).collect();
+    v.sort_by(|a, b| (a.0, &a.1.key).cmp(&(b.0, &b.1.key)));
     let mut seen = std::collections::HashSet::new();
-    v.retain(|f| seen.insert(f.id.clone()));
+    let mut v: Vec<StoreFoe> = v.into_iter().map(|(_, f)| f).filter(|f| seen.insert(f.id.clone())).collect();
+    v.sort_by(|a, b| a.key.cmp(&b.key));
     v
 }
 
@@ -187,8 +189,8 @@ pub struct Fetch {
 }
 
 impl Menu {
-    /// Whether the day's draw takes the store's characters: the Singles and Doubles daily's (a Team up run's: stock);
-    /// F70: the Modded daily's only.
+    /// Whether the day's draw takes the store's characters: F70/F79 the Modded daily's (Singles and Doubles; the Stock
+    /// daily's and a Team up run's: stock).
     fn daily_store_kind(&self) -> bool {
         !self.net.daily.stock(self.net.daily.kind())
     }

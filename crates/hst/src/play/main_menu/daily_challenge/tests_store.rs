@@ -94,6 +94,8 @@ fn daily_store_catalog_of_the_listing() {
         e("b", "ace", true, ModKind::Character, "Golf"),
         e("a", "ace", true, ModKind::Character, "Golf"),
         e("a", "new", false, ModKind::Character, "Golf"),
+        // F79: an open upload of a character on main: main's copy kept, whatever its key's order
+        e("0", "ace", false, ModKind::Character, "Golf"),
         e("a", "court", true, ModKind::Court, ""),
         e("a", "joke", true, ModKind::Character, crate::mods::JOKE),
     ];
