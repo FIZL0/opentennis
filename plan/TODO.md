@@ -28,7 +28,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [~] **B896** (follow-up, normal) Reply on GitHub issue 4 (players invisible on Adreno 740) once a release with B895 is out: ask the reporter to delete debug.txt and confirm the players show; close it when they do | files: research/journal/2026-12-03-b895-adreno-uniform-skins/README-FINAL.md | after: B895 BLOCKED: Waits for the next release with the Adreno fix, then reply on issue 4 (asked 2026-12-03 17:58) BLOCKED: (until version:1.11.0) Reply on issue 4 once a release with the Adreno fix is out
-- [ ] **B919** (follow-up, normal) Online: a host who keeps its own lobby open (Keep open) and plays a local match: guests all readying still auto-start the countdown and the match without the host. Mark the host stepped away too (B916's stepped_away) so the auto start waits. | files: crates/hst/src/play/main_menu/online/kept.rs, crates/hst-base/src/net/thread.rs | after: B916
+- [ ] **B922** (follow-up, normal) Online lobby: guests get a status line when the host steps away from its own lobby it kept open (and when it's back), so a Ready that starts nothing is explained (B919 marks the host away; only the host's menu shows stepped-away notes) | files: crates/hst/src/play/main_menu/online/kept.rs, crates/hst/src/play/main_menu/online/events.rs, crates/hst/src/play/main_menu/online/kept_tests.rs | after: B919
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
