@@ -1,7 +1,8 @@
 # B905: the match debug report names the menu mode
 
 The match debug report (B850b) now has a `Started from:` line under `Started:`. The menus set it as they start a
-match, through `debug_report::started_from`, the same kind of hand-off as the menu hand's report:
+match, through `debug_report::started_from`. The menu hand registers a callback the report calls later. The mode is
+simpler: the menus store it as they start the match, because it's fixed by then:
 
 - Local starts (`step_sys` Launch): `Continue (a saved match resumed)`, `Daily`, `Challenge`, `Gauntlet`,
   `Tournament`, or `Match`. The checks run in that order (`main_menu/report_mode.rs`), asked before
@@ -19,5 +20,6 @@ The brief listed `play/menu.rs` (the pause menu), but no match starts from there
 
 - Not run in a live game. Covered by unit tests for the line and the mode names, and by cargo check. The report is
   our own debugging aid with nothing in the original to match.
-- Next Match from the end screen (a Gauntlet, Challenge or Daily next tier) keeps the last mode the menu set. That is
-  right as long as it goes through the menu's Launch again or stays in the same mode. I didn't trace every path.
+- End-screen picks (Rematch, Next Match, Try Again) hand their choice back to the front-end (`match_stats::next`),
+  and the next match starts through the menus' Launch again, so its mode is set again each time. Checked by reading
+  the code, not in a live game.
