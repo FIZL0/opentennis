@@ -419,7 +419,7 @@ fn foot(d: &mut Draw, m: &Menu, pads: &[Entity], s: &Seat, [x, y, w, h]: [f32; 4
 }
 
 /// Whether a device not seated could take seat `p` with ✕ (it takes the first free one).
-fn can_join(m: &Menu, p: usize) -> bool {
+pub(super) fn can_join(m: &Menu, p: usize) -> bool {
     let n = if m.online() && !m.paused { m.local_max() } else { m.players() };
     p < n && m.seats[p].is_none() && !m.bots[p]
 }
