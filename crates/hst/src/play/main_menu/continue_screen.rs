@@ -430,7 +430,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
         d.scale_since(mark, at, s);
         // a tap picks it; on the chosen one, resumes it
         let press = if i == sel { pointer::OK } else { Press::default() };
-        d.hit([at[0], at[1], match_card::W * s, match_card::H * s], pointer::Act::Row(i, press));
+        d.hit(match_card::tap([at[0], at[1], match_card::W * s, match_card::H * s], i == sel, s), pointer::Act::Row(i, press));
         if i == sel {
             hand = [at[0] - 56.0, at[1] + match_card::H * s / 2.0 - 16.0];
         }
@@ -738,5 +738,22 @@ pub(super) mod tests {
                 assert_eq!(s, grid(save_game::KEEP, save_game::KEEP, MAX_SCALE, room).1, "{a} {n}");
             }
         }
+    }
+
+    /// M207: the chosen card's tap area rises with the lifted card; the others' stay where they're drawn.
+    #[test]
+    fn a_chosen_cards_tap_area_rises_with_it() {
+        let t = crate::play::main_menu::pointer::tests::text_with_mods(0);
+        let hits = |sel| {
+            let mut m = with_saves(3);
+            m.saved.open = true;
+            m.sel = sel;
+            let d = crate::play::main_menu::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+            (0..3).map(|i| d.hits.iter().find(|h| matches!(h.act, pointer::Act::Row(r, _) if r == i) && (h.rect[3] / h.rect[2] - match_card::H / match_card::W).abs() < 1e-4).map(|h| h.rect).expect("a card's hit")).collect::<Vec<_>>()
+        };
+        let (a, b) = (hits(0), hits(1));
+        let s = a[0][2] / match_card::W;
+        assert!((a[1][1] - a[0][1] - 3.0 * s).abs() < 1e-3 && (b[0][1] - b[1][1] - 3.0 * s).abs() < 1e-3, "{a:?} {b:?}");
+        assert_eq!(a[2], b[2]);
     }
 }
