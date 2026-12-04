@@ -933,7 +933,7 @@ impl Room {
 }
 
 /// A lobby on the list.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Listing {
     pub id: String,
     pub name: String,
@@ -953,7 +953,18 @@ pub struct Listing {
     /// M171: the rules it plays (its host's disc's, `Room::rules`), for the list.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rules: String,
+    /// M203: the taken seats' characters in menu order, the host's first, for their faces on the lobby's card: a disc
+    /// character's number, or [`NO_FACE`] where the finder can't know it (still picking, Random, a mod character).
+    #[serde(default, rename = "f", skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<u8>,
+    /// M203: how many mods the lobby plays with (its court, its umpire, the players' mod characters), each fetched by
+    /// itself on joining.
+    #[serde(default, rename = "m", skip_serializing_if = "is_zero")]
+    pub mods: u8,
 }
+
+/// M203: a taken seat whose face a finder can't show ([`Listing::faces`]).
+pub const NO_FACE: u8 = u8::MAX;
 
 impl Listing {
     fn of(id: EndpointId, room: &Room) -> Listing {
@@ -963,7 +974,27 @@ impl Listing {
             seats = seats.min(TEAM_PEOPLE);
             taken = room.seats.iter().flatten().filter(|s| s.human()).count().min(seats);
         }
-        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone() }
+        let (faces, mods) = (Listing::faces_of(room, seats), Listing::mods_of(room));
+        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone(), faces, mods }
+    }
+
+    /// M203: the taken seats' faces, menu order (a team-up lobby's people only, as it lists them), at most `seats`.
+    fn faces_of(room: &Room, seats: usize) -> Vec<u8> {
+        let face = |s: &Seat| match &s.pick {
+            p if p.random || p.r#mod.is_some() || room.picking.contains(&s.peer) => NO_FACE,
+            p => u8::try_from(p.char).unwrap_or(NO_FACE),
+        };
+        room.seats.iter().flatten().filter(|s| room.team == 0 || s.human()).take(seats).map(face).collect()
+    }
+
+    /// M203: the different mods the lobby plays with.
+    fn mods_of(room: &Room) -> u8 {
+        let mut ids: Vec<&str> = room.seats.iter().flatten().filter_map(|s| s.pick.r#mod.as_ref().map(|m| m.id.as_str())).collect();
+        ids.extend(room.court_mod.as_ref().map(|c| c.id.as_str()));
+        ids.extend(room.umpire_mod.as_ref().map(|u| u.0.as_str()));
+        ids.sort_unstable();
+        ids.dedup();
+        u8::try_from(ids.len()).unwrap_or(u8::MAX)
     }
 
     /// M22: hosted by this same build, so joining it can work (else the host refuses at the Hello).
@@ -1013,9 +1044,11 @@ fn unseal(n: u16, value: &[u8]) -> Option<Listing> {
 }
 
 /// A listing as mDNS user data (≤ 245 bytes: the ID is the record's own, the time the finder's clock).
+/// M203: one too long with its faces goes without them.
 fn lan_data(l: &Listing) -> Option<UserData> {
-    let json = serde_json::to_string(&Listing { id: String::new(), time: 0, code: String::new(), ..l.clone() }).ok()?;
-    format!("{LAN_TAG}{json}").parse().ok()
+    let data = |l: Listing| format!("{LAN_TAG}{}", serde_json::to_string(&l).ok()?).parse().ok();
+    let bare = Listing { id: String::new(), time: 0, code: String::new(), ..l.clone() };
+    data(bare.clone()).or_else(|| data(Listing { faces: Vec::new(), ..bare }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1415,6 +1448,8 @@ pub enum Event {
     /// F77: a short code looked up (`Cmd::Peek`): whether an open lobby is under it, and its host's endpoint ID (as a
     /// listing's `id`) when it is.
     Peeked(String, Option<String>),
+    /// M203: a listed lobby's host answered Find's probe (its listing's `id`, the round trip in milliseconds).
+    Pinged(String, u32),
     /// The lobby as it is now (host and joiners alike).
     Room(Room),
     /// The host started: the match's line-up and which peer this machine is (its seats' `peer`). The connections stay
@@ -1779,6 +1814,8 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
     cx.say(Event::Status("Online.".into()));
     // B321: a Host, Join, Quickplay or Find that came in during a Find (dropped for it)
     let mut cut: Option<Cmd> = None;
+    // M203: when Find last probed each listed host
+    let mut pinged = std::collections::HashMap::new();
     while let Some(c) = match cut.take() {
         Some(c) => Some(c),
         None => cmds.recv().await,
@@ -1794,6 +1831,7 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                 // B267: the LAN's wait and the DHT's lookups at once, each list shown as it answers
                 let mut f = Finding::start(&cx);
                 let (mut name, mut courts, mut seat) = (None, None, None);
+
                 // B321: the Online screen's search (the browser's slot reads take 7-12 s) never holds up a Host
                 // chosen meanwhile: the first host after a page load showed no code until it was over
                 loop {
@@ -1801,7 +1839,10 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                         list = f.next(&cx) => match list {
                             // B467: none found because the lobby list couldn't be read: say why, not "none open"
                             Some(_) if f.failed().is_some() => cx.say(Event::Failed(format!("{LIST_UNREAD}: {}.", f.failed().unwrap()))),
-                            Some(list) => cx.say(Event::Found(list)),
+                            Some(list) => {
+                                ping_new(&cx, &list, &mut pinged);
+                                cx.say(Event::Found(list));
+                            }
                             None => break,
                         },
                         c = cmds.recv() => match c {
@@ -1880,6 +1921,43 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
     if let Some(ep) = &cx.ep {
         ep.close().await;
     }
+}
+
+/// M203: how long Find's probe of a listed host waits for it to answer, and how long the connection then settles (a
+/// direct path found, its round trip measured) before its round trip is read.
+const PING_WAIT: Duration = Duration::from_secs(6);
+const PING_SETTLE: Duration = Duration::from_millis(1200);
+/// M203: the most hosts one Find's answer probes, and how soon a host is probed again (Find runs again and again
+/// under the Clubhouse's lobby count).
+const PING_MOST: usize = 24;
+const PING_AGAIN: Duration = Duration::from_secs(90);
+
+/// M203: each lobby in `list` not probed in the last [`PING_AGAIN`] gets a probe in the background: a connection to its host,
+/// closed as soon as its round trip is read (the host drops it unseen: it never opens the lobby's stream), the round
+/// trip told as [`Event::Pinged`]. A host that can't be reached by its ID (a browser's) stays without one.
+fn ping_new(cx: &Ctx, list: &[Listing], pinged: &mut std::collections::HashMap<String, n0_future::time::Instant>) {
+    let Some(ep) = &cx.ep else { return };
+    let now = n0_future::time::Instant::now();
+    let due: Vec<&Listing> = list.iter().filter(|l| pinged.get(&l.id).is_none_or(|&t| now.duration_since(t) >= PING_AGAIN)).take(PING_MOST).collect();
+    for l in due {
+        pinged.insert(l.id.clone(), now);
+        let Ok(id) = l.id.parse::<EndpointId>() else { continue };
+        let (ep, ev, key) = (ep.clone(), cx.ev.clone(), l.id.clone());
+        n0_future::task::spawn(async move {
+            if let Some(ms) = ping(&ep, id).await {
+                let _ = ev.send(Event::Pinged(key, ms));
+            }
+        });
+    }
+}
+
+/// M203: the round trip to endpoint `id` in milliseconds, on the path its connection settles on.
+async fn ping(ep: &Endpoint, id: EndpointId) -> Option<u32> {
+    let conn = n0_future::time::timeout(PING_WAIT, ep.connect(id, ALPN)).await.ok()?.ok()?;
+    n0_future::time::sleep(PING_SETTLE).await;
+    let rtt = conn.paths().iter().find(|p| p.is_selected()).map(|p| p.rtt());
+    conn.close(0u32.into(), b"ping");
+    rtt.map(|t| u32::try_from(t.as_millis()).unwrap_or(u32::MAX).max(1))
 }
 
 /// F77: how long a code's peek waits for the lookup.
@@ -5002,7 +5080,7 @@ mod tests {
 
     #[test]
     fn quickplay_takes_the_busiest_that_fits() {
-        let l = |id: &str, taken, seats, time| Listing { id: id.into(), name: String::new(), doubles: seats == 4, court: 0, taken, seats, time, code: String::new(), build: our_build().into(), rules: String::new() };
+        let l = |id: &str, taken, seats, time| Listing { id: id.into(), name: String::new(), doubles: seats == 4, court: 0, taken, seats, time, code: String::new(), build: our_build().into(), rules: String::new(), ..Default::default() };
         let list = [l("a", 1, 4, 5), l("b", 2, 4, 1), l("c", 3, 4, 9), l("d", 1, 2, 9)];
         assert_eq!(quick_pick(&list, true, 2).iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
         assert_eq!(quick_pick(&list, true, 1)[0].id, "c");
@@ -5011,7 +5089,7 @@ mod tests {
 
     #[test]
     fn find_never_lists_our_own_lobby() {
-        let l = |id: &str| Listing { id: id.into(), name: String::new(), doubles: false, court: 0, taken: 1, seats: 2, time: 0, code: String::new(), build: our_build().into(), rules: String::new() };
+        let l = |id: &str| Listing { id: id.into(), name: String::new(), doubles: false, court: 0, taken: 1, seats: 2, time: 0, code: String::new(), build: our_build().into(), rules: String::new(), ..Default::default() };
         let ids = |v: Vec<Listing>| v.into_iter().map(|l| l.id).collect::<Vec<_>>();
         assert_eq!(ids(not_mine(vec![l("me"), l("a"), l("b")], Some("me".into()))), ["a", "b"]);
         // B332: Quickplay would otherwise dial itself
@@ -5240,6 +5318,42 @@ mod tests {
         let l = lan_listing(id, Some(&data)).unwrap();
         assert_eq!((l.id, l.name, l.taken, l.seats), (id.to_string(), r.name, 1, 4));
         assert_eq!(lan_listing(id, Some(&"other app".parse().unwrap())), None);
+    }
+
+    /// M203: a listing carries its taken seats' faces (none for a seat still picking, a Random draw or a mod
+    /// character) and how many different mods the lobby plays with; on mDNS it drops the faces when they don't fit.
+    #[test]
+    fn a_listing_has_faces_and_mods() {
+        let wire = |id: &str| {
+            Some(Box::new(crate::mods_online::Wire {
+                id: id.into(), name: "X".into(), donor: 5, hand: 1.0, base: 5, overrides: vec![], ai_row: 5,
+                names: vec![], parent: vec![], rest: vec![], looks: 1, emotes: vec![], voices: vec![], shots: [None; 4], stats: None, power: [1.0; 4], arc: [1.0; 4], swing: 1.0, run: 1.0, disc: false, scale: 1.0, dir: None,
+            }))
+        };
+        let seat = |peer: &str, pick: Pick| Some(Seat { peer: peer.into(), pick });
+        let mut r = room(true);
+        r.seats = vec![seat("host", Pick::disc(3, 0)), seat("g1", Pick::disc(5, 0)), seat("g1", Pick { random: true, ..Pick::disc(1, 0) }), seat("g2", Pick { r#mod: wire("m1"), ..Pick::disc(2, 0) })];
+        r.picking.insert("g1".into());
+        let id = SecretKey::generate().public();
+        let l = Listing::of(id, &r);
+        assert_eq!((l.taken, l.faces.clone()), (4, vec![3, NO_FACE, NO_FACE, NO_FACE]));
+        r.picking.clear();
+        assert_eq!(Listing::of(id, &r).faces, vec![3, 5, NO_FACE, NO_FACE]);
+        assert_eq!(l.mods, 1);
+        r.umpire_mod = Some(("u1".into(), "U".into()));
+        r.seats[0].as_mut().unwrap().pick.r#mod = wire("m1");
+        assert_eq!(Listing::of(id, &r).mods, 2, "the same mod twice counts once");
+        // a vanilla lobby's listing is as it was on the wire
+        let plain = Listing::of(id, &room(false));
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("\"f\"") && !json.contains("\"m\""), "{json}");
+        // the longest name with every face: mDNS keeps the lobby, without its faces
+        r.name = "🎾".repeat(24);
+        let data = lan_data(&Listing { build: "10.10.10-rc.10 2e28939+".into(), ..Listing::of(id, &r) }).expect("fits without its faces");
+        let back = lan_listing(id, Some(&data)).unwrap();
+        assert_eq!((back.taken, back.mods), (4, 2));
+        let short = lan_listing(id, Some(&lan_data(&Listing { name: "Kai".into(), ..Listing::of(id, &r) }).unwrap())).unwrap();
+        assert_eq!(short.faces.len(), 4, "a short one keeps them");
     }
 
     /// B536: mDNS that can't bind (an iPhone app without the multicast entitlement) leaves the endpoint up, with
@@ -5585,7 +5699,7 @@ mod tests {
             assert!(why.starts_with("Refused: your imported disc (0000000000000002) isn't the same as the host's (0000000000000001)"), "{why}");
             assert!(!seated.await.unwrap(), "never seated");
         });
-        let l = |build: &str| Listing { id: build.into(), name: String::new(), doubles: false, court: 0, taken: 1, seats: 2, time: 0, code: String::new(), build: build.into(), rules: String::new() };
+        let l = |build: &str| Listing { id: build.into(), name: String::new(), doubles: false, court: 0, taken: 1, seats: 2, time: 0, code: String::new(), build: build.into(), rules: String::new(), ..Default::default() };
         let (ours, other, old) = (l(our_build()), l("0.0.0 1a2b3c4"), l(""));
         assert!(ours.same_build() && !other.same_build() && !old.same_build());
         assert_eq!(quick_pick(&[other, old, ours], false, 1).iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), [our_build()]);

@@ -263,7 +263,7 @@ mod tests {
     use crate::play::main_menu::online::View;
 
     fn listing(id: &str) -> Listing {
-        Listing { id: id.into(), name: "SUNNY".into(), doubles: false, court: 0, taken: 1, seats: 2, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new() }
+        Listing { id: id.into(), name: "SUNNY".into(), doubles: false, court: 0, taken: 1, seats: 2, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new(), ..Default::default() }
     }
 
     #[test]

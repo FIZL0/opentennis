@@ -188,6 +188,10 @@ pub(super) fn step(
         if dev == Dev::Keys && let Some((text, again)) = crate::web::clipboard_read() {
             fx.push(Effect::Online(online::Fx::Clip(text, again)));
         }
+        // M203: the Find a lobby tile's count looked for now and again while Online is on
+        if dev == Dev::Keys {
+            menu.lobby_count_due(time.elapsed_secs(), &mut fx);
+        }
         // F22: a Clubhouse tile's press, opened once its squash has played
         if dev == Dev::Keys && let Some((d, k)) = menu.club_due(dt) {
             fx.extend(menu.step(d, k));

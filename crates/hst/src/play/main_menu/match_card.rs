@@ -306,14 +306,15 @@ pub(super) fn of_cup(m: &Menu, c: &crate::play::tournament::Cup) -> Card {
     }
 }
 
-/// An open lobby's card: its host, how many seats are taken and open (the list doesn't say who plays), the kind and
-/// the court. Another version's lobby or a full one is greyed.
+/// An open lobby's card: its host, the seats taken (M203: each with its character's face where the listing has it)
+/// and open, the kind, how many mods it plays with and the court; the host's round trip beside their name once Find's
+/// probe answered. Another version's lobby or a full one is greyed.
 pub(super) fn of_listing(text: &super::Text, m: &Menu, l: &crate::net::Listing) -> Card {
     let seats = l.seats.max(1);
     // the seats in menu order (1P, 2P, 3P, 4P), the host's first; sides alternate (1P and 3P near)
     let seat = |i: usize| match i {
-        0 if l.taken > 0 => Seat::Taken(None, l.name.clone()),
-        i if i < l.taken => Seat::Taken(None, format!("{}P", i + 1)),
+        0 if l.taken > 0 => Seat::Taken(listed_face(l, 0), l.name.clone()),
+        i if i < l.taken => Seat::Taken(listed_face(l, i), format!("{}P", i + 1)),
         _ => Seat::Open,
     };
     let sides = [(0..seats).step_by(2).map(seat).collect(), (1..seats).step_by(2).map(seat).collect()];
@@ -328,12 +329,30 @@ pub(super) fn of_listing(text: &super::Text, m: &Menu, l: &crate::net::Listing) 
         chip,
         sides,
         big: None,
-        lines: vec![super::rules_note::kind(l.doubles, &l.rules), if l.same_build() { format!("{} of {} in", l.taken, l.seats) } else { "Other version".into() }],
+        lines: [super::rules_note::kind(l.doubles, &l.rules), if l.same_build() { format!("{} of {} in", l.taken, l.seats) } else { "Other version".into() }]
+            .into_iter()
+            .chain(mods_line(l.mods))
+            .collect(),
         court: l.court,
-        facts: [("COURT", m.court_short(text, l.court)), ("HOST", l.name.clone())],
+        facts: [("COURT", m.court_short(text, l.court)), ("HOST", host_fact(&l.name, m.net.pings.get(&l.id).copied()))],
         dim,
         score: None,
     }
+}
+
+/// M203: taken seat `i`'s face as lobby `l` lists it: a disc character's, else none (still picking, Random, a mod).
+pub(super) fn listed_face(l: &crate::net::Listing, i: usize) -> Option<Who> {
+    l.faces.get(i).map(|&c| c as usize).filter(|&c| c < super::CHAR_NAMES.len()).map(Who::Disc)
+}
+
+/// M203: a lobby's mods line ("2 mods"), none without any.
+fn mods_line(n: u8) -> Option<String> {
+    (n > 0).then(|| format!("{n} mod{}", if n == 1 { "" } else { "s" }))
+}
+
+/// M203: the Host box's words: the host's name and, once measured, their round trip ("Kaito · 35 ms").
+fn host_fact(name: &str, ping: Option<u32>) -> String {
+    ping.map_or_else(|| name.to_string(), |ms| format!("{name} · {ms} ms"))
 }
 
 /// A lobby a code found but the list doesn't show: only its code is known till you're in.
@@ -368,6 +387,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// M203: a lobby's card shows each taken seat's face where the listing has it, its mods and the host's ping.
+    #[test]
+    fn a_lobby_card_has_faces_mods_and_ping() {
+        use crate::net::{Listing, NO_FACE};
+        let l = Listing { id: "K".into(), name: "Kaito".into(), doubles: true, taken: 2, seats: 4, faces: vec![3, NO_FACE], mods: 2, build: crate::handshake::build().into(), ..Default::default() };
+        let mut m = Menu::default();
+        let text = super::super::Text { msg: Vec::new(), glyphs: Default::default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+        let c = of_listing(&text, &m, &l);
+        assert_eq!(c.sides[0][0], Seat::Taken(Some(Who::Disc(3)), "Kaito".into()));
+        assert_eq!(c.sides[1][0], Seat::Taken(None, "2P".into()), "a seat whose face isn't known shows none");
+        assert_eq!((c.sides[0][1].clone(), c.sides[1][1].clone()), (Seat::Open, Seat::Open));
+        assert!(c.lines.contains(&"2 mods".to_string()), "{:?}", c.lines);
+        assert_eq!(c.facts[1].1, "Kaito");
+        m.net.pings.insert("K".into(), 35);
+        assert_eq!(of_listing(&text, &m, &l).facts[1].1, "Kaito · 35 ms");
+        let plain = Listing { mods: 0, faces: vec![200], ..l };
+        assert_eq!(listed_face(&plain, 0), None, "out of the roster: no face");
+        assert!(!of_listing(&text, &m, &plain).lines.iter().any(|s| s.contains("mod")));
+        assert_eq!(mods_line(1).as_deref(), Some("1 mod"));
     }
 
     #[test]

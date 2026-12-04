@@ -402,6 +402,8 @@ fn icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::I
         Screen::Tournament => super::tour::faces(&menu),
         Screen::Gauntlet => super::gauntlet::faces(&menu),
         Screen::Challenge => super::challenge_screen::faces(&menu),
+        // M203: the lobbies' cards' faces
+        Screen::Lobbies | Screen::Code => super::online::lobby_faces(&menu),
         // F58: the Daily challenge's computer players
         _ if menu.daily_page_up() => menu.daily_big_picks().into_iter().map(|p| p.0).collect(),
         _ => return,
@@ -1125,6 +1127,7 @@ fn bake(
         Screen::Tournament => super::tour::faces(&menu),
         Screen::Gauntlet => super::gauntlet::faces(&menu),
         Screen::Challenge => super::challenge_screen::faces(&menu),
+        Screen::Lobbies | Screen::Code => super::online::lobby_faces(&menu),
         _ if menu.daily_page_up() => menu.daily_big_picks().into_iter().map(|p| p.0).collect(),
         _ => Vec::new(),
     }

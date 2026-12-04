@@ -38,6 +38,7 @@ mod hosts;
 // F77: the Find a lobby page
 mod code_page;
 mod find_page;
+pub(super) use find_page::faces as lobby_faces;
 // B831: the lobby's prompts keep its focus
 #[cfg(test)]
 mod popup_focus;
@@ -140,6 +141,8 @@ pub struct View {
     pub joinable: bool,
     /// F77: Join by code's lookup of the code typed (`code_page`), sent once per code.
     pub peek: Option<code_page::Peek>,
+    /// M203: the listed lobbies' hosts' round trips (ms) by listing `id`, as Find's probes answer.
+    pub pings: std::collections::HashMap<String, u32>,
     /// M120: a guest's players all ready on the select before the lobby's first line-up came: their picks go to the
     /// host as it comes (`poll`).
     pub early: bool,
@@ -1839,8 +1842,13 @@ impl Menu {
 
     /// A network event into the view.
     fn heard(&mut self, e: Event) {
+        // M203: the Clubhouse's lobby count's own search
+        if self.lobby_count_heard(&e) {
+            return;
+        }
         let v = &mut self.net;
         match e {
+            Event::Pinged(id, ms) => _ = v.pings.insert(id, ms),
             // F77: Join by code's lookup, if it's still the code typed
             Event::Peeked(code, id) => {
                 if let Some(p) = v.peek.as_mut().filter(|p| p.code == code) {
@@ -2942,7 +2950,9 @@ pub(super) fn sample(m: &mut Menu) {
     m.net.code = "endpointaabbccddeeffgghhiijjkkllmmnnooppqqrrssttuuvvwwxxyyzz223344556677".into();
     // M22: the third one is another build's, greyed out
     let build = |i| if i == 2 { "0.9.0 1a2b3c4".to_string() } else { crate::handshake::build().into() };
-    m.net.list = (0..3).map(|i| Listing { id: format!("{i}"), name: format!("Lobby {i}"), doubles: i != 1, court: i, taken: 1 + i % 2, seats: if i != 1 { 4 } else { 2 }, time: 0, code: String::new(), build: build(i), rules: String::new() }).collect();
+    m.net.list = (0..3).map(|i| Listing { id: format!("{i}"), name: format!("Lobby {i}"), doubles: i != 1, court: i, taken: 1 + i % 2, seats: if i != 1 { 4 } else { 2 }, time: 0, code: String::new(), build: build(i), rules: String::new(), faces: vec![(3 * i) as u8, crate::net::NO_FACE], mods: (2 - i.min(2)) as u8 }).collect();
+    // M203: the hosts' round trips, the last one's not measured
+    m.net.pings = [("0".to_string(), 35), ("1".to_string(), 80)].into();
     // B236: the loading, empty and failed states
     match menu.as_str() {
         "lobbies-searching" | "lobbies-none" | "lobbies-failed" => m.net.list.clear(),
@@ -4640,7 +4650,7 @@ mod tests {
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };
         let mut m = Menu { screen: Screen::Lobbies, seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-        let l = |build: &str| Listing { id: "X".into(), name: "Kim".into(), doubles: false, court: 1, taken: 1, seats: 2, time: 0, code: String::new(), build: build.into(), rules: String::new() };
+        let l = |build: &str| Listing { id: "X".into(), name: "Kim".into(), doubles: false, court: 1, taken: 1, seats: 2, time: 0, code: String::new(), build: build.into(), rules: String::new(), ..Default::default() };
         m.heard(Event::Found(vec![l("0.0.0 1a2b3c4"), l(crate::handshake::build())]));
         let fx = m.step(dev, ok);
         assert_eq!(m.screen, Screen::Lobbies);
@@ -4661,7 +4671,7 @@ mod tests {
         assert_eq!(m.screen, Screen::Lobbies);
         assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Find))), "{fx:?}");
         // a singles and a doubles lobby side by side
-        let l = |id: &str, doubles, taken| Listing { id: id.into(), name: id.into(), doubles, court: 1, taken, seats: if doubles { 4 } else { 2 }, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new() };
+        let l = |id: &str, doubles, taken| Listing { id: id.into(), name: id.into(), doubles, court: 1, taken, seats: if doubles { 4 } else { 2 }, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new(), ..Default::default() };
         m.heard(Event::Found(vec![l("S", false, 1), l("D", true, 2)]));
         assert_eq!(m.net.list.len(), 2);
         for (sel, id, doubles, fit) in [(0, "S", false, 1), (1, "D", true, 2)] {
@@ -4697,7 +4707,7 @@ mod tests {
     fn joining_shows_no_failure_before_it_fails() {
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };
-        let l = Listing { id: "S".into(), name: "Kim".into(), doubles: false, court: 1, taken: 1, seats: 2, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new() };
+        let l = Listing { id: "S".into(), name: "Kim".into(), doubles: false, court: 1, taken: 1, seats: 2, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new(), ..Default::default() };
         let mut m = Menu { screen: Screen::Lobbies, seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), finding: 2, ..default() }, ..default() };
         m.heard(Event::Found(vec![l.clone()]));
         m.step(dev, ok);
@@ -4747,7 +4757,7 @@ mod tests {
     #[test]
     fn find_offers_join_by_code() {
         let dev = super::super::Dev::Keys;
-        let l = Listing { id: "S".into(), name: "S".into(), doubles: false, court: 1, taken: 1, seats: 2, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new() };
+        let l = Listing { id: "S".into(), name: "S".into(), doubles: false, court: 1, taken: 1, seats: 2, time: 0, code: String::new(), build: crate::handshake::build().into(), rules: String::new(), ..Default::default() };
         for (sel, p) in [(2, Press { ok: true, ..default() }), (0, Press { page: true, ..default() }), (1, Press { page: true, ..default() })] {
             let net = View { cfg: Some(Online::default()), list: vec![l.clone()], go: Some(Go::Find), finding: 1, ..default() };
             let mut m = Menu { screen: Screen::Lobbies, sel, seats: [Some(dev), None, None, None], net, ..default() };
