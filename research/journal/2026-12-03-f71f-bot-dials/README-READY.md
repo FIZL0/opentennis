@@ -2,7 +2,7 @@
 
 ## Where the code is
 
-- Branch `concept/human-bot`, commits a37ca5f1 and aeab72fe. It is NOT pushed. Someone with push rights runs `git push -u origin concept/human-bot`.
+- Branch `concept/human-bot`, commits a37ca5f1 and aeab72fe, plus round 2 commits 37c5d209 and ca8510cc and a merge of main. It is NOT pushed. Someone with push rights runs `git push -u origin concept/human-bot`.
 - The task branch carries only this journal.
 - New: `hst_sim::bot::dials` (crates/hst-sim/src/bot/dials.rs).
 - `HumanBot` wires the F71b–e parts together: eyes, hands, head and memory.
@@ -36,10 +36,21 @@
 - Online seats keep the stock CPU.
 - `HST_MENU=coms-human` shows the screen.
 
+## Round 2 (after the user's go-ahead: menu tap, reverse cycle, Ace-wins test)
+
+- Tap: on a computer player's card that 1P is picking for, the level line shows arrows, e.g. "< Human-like Pro >". A tap left of the line's middle (its "<" and the seat number) steps back; a tap right of it (its ">" up to the header's end) steps on. A Remove pill there still takes its own tap first. So phones and touch screens can reach it now.
+- Reverse: Shift+B steps back on the keyboard. Back from Stock CPU goes to Ace.
+- A pad still has only L3, forward only: every other pad button already does something on this screen. The ring has 4 entries.
+- Test `ace_beats_the_stock_cpu` (hst-play human_cpu): characters [1,6] and [6,1], two seeded 12000-tick matches each; Ace won 17–13 in total ([1,6]: 7–2 and 6–4; [6,1]: 2–4 and 2–3). Tried with [3,4] too: Ace lost that one 1–6 and the total went 11–12, so it is left out of the assertion. The whole human_cpu test file takes about 7 s.
+- New hst test `shift_b_and_taps_step_it_both_ways` (in brain.rs): the tap/press back and forward through the menu's real step.
+- Replay tests on concept/human-bot after round 2: hst-sim replay 4 passed, hst-play replay 13 passed. hst main_menu: 590 passed. Clippy clean.
+- Screenshots at 4:3 and wide in context/f71f/r2/ and context/notes/asks/F71f/ (not in the journal).
+
 ## Try it
 
 - `git switch concept/human-bot`, then build.
 - Open character select, add a CPU, and press B (keyboard) or L3 (pad) on its card.
+- Tap the CPU card's name area (right half on, left half back) or press Shift+B to step back.
 - Or run `hst <iso> --play --human-cpu 2:ace`.
 
 ## Balance (headless matches, points won)
@@ -61,17 +72,18 @@
 - hst-sim `bot_dials`: level order and word round trip.
 - hst-play `human_cpu`: each level plays a match against stock. Same seed gives the same match. Flag round trip.
 - hst `brain`: the cycle, the flags and the swap.
-- Replay tests on concept/human-bot passed: hst-sim `replay` 4, hst-play `replay` 12.
-- hst `main_menu`: 589 passed.
+- Replay tests on concept/human-bot after round 2 passed: hst-sim `replay` 4, hst-play `replay` 13.
+- hst `main_menu`: 590 passed.
 - Screenshots, 4:3 and wide, stock and human: `context/f71f/` and `context/notes/asks/F71f/`. They are not in this journal.
 
 ## Not verified / not 1:1
 
 - This is an addition, not a port. Nothing here is checked against the original game.
-- Balance depends on the characters. No test asserts that Ace wins.
+- Balance depends on the characters. The Ace test only asserts the [1,6]/[6,1] pairing in total; on [6,1] alone and on [3,4] Ace lost in short matches.
+- The tap areas are checked by a screenshot, not by a test that taps a position.
 - Ace reacts in 2 ticks with exact timing. It has no hidden information, but it is faster than a person.
 - The bot never lobs. The stock CPU's wide angles beat it. Serve aim is simple.
-- No tap or touch way to change the brain yet, so phones cannot reach it. The cycle only goes forward. B and L3 cannot be rebound.
+- A pad can only step forward (L3). B and L3 cannot be rebound.
 - Doubles: partner choice and the opponent it watches (the one nearest the ball) are untested in play.
 - With autoplay (all-CPU Pads), the bot seat may get no slot. Untested.
 - One trace showed the bot's player not moving, though its stick was pushed. Cause unknown.
@@ -79,5 +91,5 @@
 
 ## Next
 
-- The user tries it and picks a direction.
-- Then F71g: the balance pass, lobs, and tap control.
+- The user tries round 2.
+- Then F71g: the balance pass and lobs.
