@@ -1448,6 +1448,9 @@ pub enum Event {
     /// F77: a short code looked up (`Cmd::Peek`): whether an open lobby is under it, and its host's endpoint ID (as a
     /// listing's `id`) when it is.
     Peeked(String, Option<String>),
+    /// M204: a short code's lookup (`Cmd::Peek`) that didn't answer: the code and why ([`PEEK_CUT`]: another command cut
+    /// it short).
+    PeekFailed(String, String),
     /// M203: a listed lobby's host answered Find's probe (its listing's `id`, the round trip in milliseconds).
     Pinged(String, u32),
     /// The lobby as it is now (host and joiners alike).
@@ -1897,19 +1900,29 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                 join(&cx, &code, picks, &mut cmds).await;
             }
             // F77: one lookup (a code just rolled can be slow to show: Join itself asks again), cut by whatever comes next
+            // M204: the name, courts and seat are taken while it waits; a cut one still answers (`PEEK_CUT`)
             Cmd::Peek(code) if is_short(&code) => {
-                tokio::select! {
-                    r = lookup_for(&cx.dht, &code, PEEK_SECS) => {
-                        let id = match r {
-                            Ok(Some((t, seq))) if fresh(seq) => Some(ticket_id(&t).unwrap_or_default()),
-                            _ => None,
-                        };
-                        cx.say(Event::Peeked(code, id));
+                let key = code.clone();
+                let lookup = lookup_for(&cx.dht, &key, PEEK_SECS);
+                tokio::pin!(lookup);
+                loop {
+                    tokio::select! {
+                        r = &mut lookup => {
+                            cx.say(peeked(code, r));
+                            break;
+                        }
+                        c = cmds.recv() => match c {
+                            Some(Cmd::Name(n)) => cx.name = n,
+                            Some(Cmd::Courts(c)) => cx.courts = c,
+                            Some(Cmd::Seat(n)) => cx.seat = n,
+                            Some(c) => {
+                                cx.say(Event::PeekFailed(code, PEEK_CUT.into()));
+                                cut = Some(c);
+                                break;
+                            }
+                            None => return,
+                        },
                     }
-                    c = cmds.recv() => match c {
-                        Some(c) => cut = Some(c),
-                        None => return,
-                    },
                 }
             }
             Cmd::Name(n) => cx.name = n,
@@ -1962,6 +1975,18 @@ async fn ping(ep: &Endpoint, id: EndpointId) -> Option<u32> {
 
 /// F77: how long a code's peek waits for the lookup.
 const PEEK_SECS: u64 = 15;
+
+/// M204: why a peek answers [`Event::PeekFailed`] when another command cut it short (not the network's fault: ask again).
+pub const PEEK_CUT: &str = "cut short";
+
+/// F77/M204: a code's lookup told: an open lobby under it (its host's ID), none, or (M204) why the lookup failed.
+fn peeked(code: String, r: Result<Option<(String, i64)>, String>) -> Event {
+    match r {
+        Ok(Some((t, seq))) if fresh(seq) => Event::Peeked(code, Some(ticket_id(&t).unwrap_or_default())),
+        Ok(_) => Event::Peeked(code, None),
+        Err(why) => Event::PeekFailed(code, why),
+    }
+}
 
 /// F77: the endpoint ID a short code's record (a ticket, or a bare ID) dials, as a listing's `id`.
 fn ticket_id(t: &str) -> Option<String> {
@@ -4886,6 +4911,35 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         panic!("no lobby in {:?}: Host waited for the search", t.elapsed());
+    }
+
+    /// M204: a code's lookup keeps going through the name, courts and seat sent meanwhile, and one cut short by another
+    /// command still answers (Join by code spun on "Looking up" for good); a lookup that fails says why, not "none".
+    #[test]
+    fn a_cut_peek_still_answers() {
+        let net = Net::start(Online { relay: Relay::Off, ..Default::default() });
+        net.send(Cmd::Peek("AB23".into()));
+        net.send(Cmd::Name("h".into()));
+        net.send(Cmd::Courts(Vec::new()));
+        net.send(Cmd::Leave);
+        let t = std::time::Instant::now();
+        while t.elapsed() < Duration::from_secs(PEEK_SECS / 3) {
+            for e in net.poll() {
+                match e {
+                    Event::Peeked(c, _) | Event::PeekFailed(c, _) if c == "AB23" => return,
+                    _ => {}
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the cut lookup never answered");
+    }
+
+    #[test]
+    fn a_failed_peek_says_why() {
+        assert_eq!(peeked("AB23".into(), Err("the DHT didn't answer in 15 s".into())), Event::PeekFailed("AB23".into(), "the DHT didn't answer in 15 s".into()));
+        assert_eq!(peeked("AB23".into(), Ok(None)), Event::Peeked("AB23".into(), None));
+        assert_eq!(peeked("AB23".into(), Ok(Some(("x".into(), 0)))), Event::Peeked("AB23".into(), None), "a stale record is no lobby");
     }
 
     /// B201 over a local connection: a guest's live place reaches the host, the host's computer player and court reach

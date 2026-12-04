@@ -3,13 +3,16 @@
 //! once four letters are in, the lobby they find as a match card (`match_card`), the same card Find a lobby shows:
 //! on a wide view beside the keys with the yellow Join button under it, on a narrow one in the letter keys' place
 //! (the wide keys' Join takes it). Laid out at a fixed size, as the popup was, so a bigger Menu Size grows it. The code is looked up as soon as it's whole
-//! (`to_peek`, the network's `Cmd::Peek`): "Looking up", then the card, or "No lobby under that code".
+//! (`to_peek`, the network's `Cmd::Peek`): "Looking up", then the card, or "No lobby under that code", or (M204) that the
+//! lookup failed (the network's fault, not the code's). M204: with the card in the letter keys' place the cursor walks
+//! the wide keys only, and on touch (the wide keys on top) the card goes under them.
 
 use super::super::match_card::{self, H, W};
 use super::super::osk::{self, DONE, KEYS, SPACE};
 use super::super::pointer::{Act, OK, press};
-use super::super::{Draw, GOLD, INK, Menu, Screen, Tex, WHITE};
-use crate::net::{Cmd, Listing, Online, SHORT, is_short};
+use super::super::{Draw, Effect, GOLD, INK, Menu, Press, Screen, Tex, WHITE};
+use super::View;
+use crate::net::{Cmd, Listing, Online, PEEK_CUT, SHORT, is_short};
 
 /// The page's band colour (the Online screens').
 const BAND: [f32; 3] = [32.0, 67.0, 98.0];
@@ -35,11 +38,33 @@ const ON: [f32; 3] = [236.0, 200.0, 60.0];
 const OFF: [f32; 3] = [70.0, 70.0, 80.0];
 
 /// Join by code's lookup of one code: `id` None while it's out; then the host's endpoint ID (empty: a lobby the ID
-/// couldn't be read from), or None for no open lobby under it.
-#[derive(Clone, Debug, PartialEq)]
+/// couldn't be read from), or None for no open lobby under it. `failed`: (M204) why the lookup couldn't be made.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Peek {
     pub code: String,
     pub id: Option<Option<String>>,
+    pub failed: Option<String>,
+}
+
+impl Peek {
+    /// `code`'s lookup, just sent.
+    pub(super) fn out(code: String) -> Peek {
+        Peek { code, ..Default::default() }
+    }
+}
+
+/// M204: `code`'s lookup didn't answer: cut short by another command, it's asked again (`to_peek`) while the code's
+/// still typed; else the page says why.
+pub(super) fn peek_failed(v: &mut View, code: &str, why: String) {
+    let out = v.peek.as_ref().is_some_and(|p| p.code == code && p.id.is_none() && p.failed.is_none());
+    if !out {
+        return;
+    }
+    if why == PEEK_CUT {
+        v.peek = None;
+    } else if let Some(p) = v.peek.as_mut() {
+        p.failed = Some(why);
+    }
 }
 
 /// The code to look up now: Join by code's whole code, not looked up yet.
@@ -52,7 +77,7 @@ pub(super) fn to_peek(m: &Menu) -> Option<String> {
 /// M202: the whole `code` looked up with no network running: one starts (this player's Online settings) and gets the
 /// lookup; the next frames' polls hear its answer.
 pub(super) fn peek_offline(m: &mut Menu, code: String, iso: &str, commands: &mut bevy::prelude::Commands) {
-    m.net.peek = Some(Peek { code: code.clone(), id: None });
+    m.net.peek = Some(Peek::out(code.clone()));
     let cfg = m.net.cfg.clone().unwrap_or_else(|| Online::load(iso));
     let (courts, seat) = (Cmd::Courts(m.court_mod_ids()), Cmd::Seat(None));
     commands.queue(move |w: &mut bevy::prelude::World| super::start_or_send(w, cfg, [courts, seat, Cmd::Peek(code)]));
@@ -65,6 +90,8 @@ enum Found<'a> {
     Typing,
     Looking,
     None,
+    /// M204: the lookup failed (why).
+    Failed(&'a str),
     /// A lobby Find listed too (its card has the host and seats), or one only the code knows.
     Listed(&'a Listing),
     Code,
@@ -75,7 +102,11 @@ fn found(m: &Menu) -> Found<'_> {
     if !is_short(code) {
         return Found::Typing;
     }
-    match m.net.peek.as_ref().filter(|p| &p.code == code).map(|p| &p.id) {
+    let peek = m.net.peek.as_ref().filter(|p| &p.code == code);
+    if let Some(why) = peek.and_then(|p| p.failed.as_deref()) {
+        return Found::Failed(why);
+    }
+    match peek.map(|p| &p.id) {
         None | Some(None) => Found::Looking,
         Some(Some(None)) => Found::None,
         Some(Some(Some(id))) => match m.net.list.iter().find(|l| (!id.is_empty() && &l.id == id) || &l.code == code) {
@@ -83,6 +114,48 @@ fn found(m: &Menu) -> Found<'_> {
             None => Found::Code,
         },
     }
+}
+
+/// M204: a found lobby's card in the letter keys' place (a narrow view): the cursor walks the wide keys only.
+fn carded(m: &Menu) -> bool {
+    !m.net.naming && !m.net.url && geo(m).side.is_none() && matches!(found(m), Found::Listed(_) | Found::Code)
+}
+
+/// M204: one press on the page's keys (`osk::step`); with the card in the letter keys' place the cursor stays on the
+/// wide keys (up and down go nowhere) and no letter is typed.
+pub(super) fn keys_step(m: &mut Menu, k: Press, out: &mut Vec<Effect>) -> osk::Did {
+    if !carded(m) {
+        return osk::step(&mut m.sel, k, out);
+    }
+    let from = if m.sel < SPACE { DONE } else { m.sel };
+    m.sel = from;
+    let n = out.len();
+    let did = osk::step(&mut m.sel, k, out);
+    if m.sel < SPACE {
+        m.sel = from;
+        if out.get(n) == Some(&Effect::Sound(0)) {
+            out.remove(n);
+        }
+    }
+    match did {
+        osk::Did::Type(_) => osk::Did::Nothing,
+        d => d,
+    }
+}
+
+/// The wide key `i` (Paste, Delete, Clear, Join) of the block at `o`: under the letter keys, or (`mobile`: the
+/// device's keyboard types) right under the boxes.
+fn wide(o: [f32; 2], mobile: bool, i: usize) -> [f32; 4] {
+    let ww = (BLOCK_W - 3.0 * KG) / 4.0;
+    let wy = o[1] + KEYS_Y + if mobile { 0.0 } else { 4.0 * (KH + KG) };
+    [o[0] + i as f32 * (ww + KG), wy, ww, KH]
+}
+
+/// M204: the found card's room in the letter keys' place: where the letter keys go, or on touch (the wide keys on
+/// top) under the wide keys, as deep.
+fn card_room(o: [f32; 2], mobile: bool) -> [f32; 4] {
+    let top = o[1] + KEYS_Y + if mobile { KH + KG } else { 0.0 };
+    [o[0], top, BLOCK_W, 4.0 * (KH + KG) - KG]
 }
 
 /// Where the page's parts go: Back, the block's top left, the card's room beside it (None on a narrow view: the card
@@ -120,7 +193,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     d.hit(g.back, press(|k| k.back = true));
     let f = found(m);
     // narrow: a lobby found takes the letter keys' place
-    let carded = g.side.is_none() && matches!(f, Found::Listed(_) | Found::Code);
+    let carded = carded(m);
     let hand = keys(d, m, g.block, carded);
     match g.side {
         Some(side) => {
@@ -130,10 +203,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             let rect = card(d, m, &f, card_room);
             join(d, m, &f, [side[0], rect[1] + rect[3] + 10.0, side[2], JOIN_H]);
         }
-        None if carded => {
-            let [x, y] = g.block;
-            _ = card(d, m, &f, [x, y + KEYS_Y, BLOCK_W, 4.0 * (KH + KG) - KG]);
-        }
+        None if carded => _ = card(d, m, &f, card_room(g.block, osk::mobile())),
         None => {}
     }
     if let Some(r) = hand {
@@ -144,6 +214,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         Found::Typing => "Type the host's 4 letters, or Paste their link.".into(),
         Found::Looking => format!("Looking up {}...", m.net.entry),
         Found::None => "Nobody's hosting under that code: check the letters with the host. Join still tries.".into(),
+        Found::Failed(why) => format!("Couldn't look the code up ({why}): check your connection. Join still tries."),
         Found::Listed(l) => format!("{}'s lobby ({} open): Join, then you pick your characters.", l.name, l.open()),
         Found::Code => "Found it: Join, then you pick your characters.".into(),
     };
@@ -154,7 +225,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
 /// key's box.
 fn keys(d: &mut Draw, m: &Menu, o: [f32; 2], carded: bool) -> Option<[f32; 4]> {
     let mobile = osk::mobile();
-    let at = if mobile && m.sel < SPACE { DONE } else { m.sel };
+    let at = if (mobile || carded) && m.sel < SPACE { DONE } else { m.sel };
     let [x, y] = o;
     let cx = x + BLOCK_W / 2.0;
     // the four boxes, the next one to type rimmed gold
@@ -191,11 +262,10 @@ fn keys(d: &mut Draw, m: &Menu, o: [f32; 2], carded: bool) -> Option<[f32; 4]> {
             }
         }
     }
-    let ww = (BLOCK_W - 3.0 * KG) / 4.0;
-    let wy = y + KEYS_Y + if mobile { 0.0 } else { 4.0 * (KH + KG) };
     for (i, word) in ["Paste", "Delete", "Clear", "Join"].iter().enumerate() {
         let k = SPACE + i;
-        let rect = [x + i as f32 * (ww + KG), wy, ww, KH];
+        let rect = wide(o, mobile, i);
+        let ww = rect[2];
         let fill = if k == at { GOLD } else { [70.0, 66.0, 76.0] };
         d.box3(rect, 6.0, [Some(INK), Some(if k == at { WHITE } else { LIGHT }), Some(fill)], 128.0);
         d.label(word, rect[0] + ww / 2.0, rect[1] + 6.0, 13.0, ww - 8.0, if k == at { INK } else { WHITE });
@@ -228,6 +298,7 @@ fn card(d: &mut Draw, m: &Menu, f: &Found, room: [f32; 4]) -> [f32; 4] {
     let (big, small) = match f {
         Found::Looking => (format!("Looking up {}", m.net.entry), "A new lobby can take a moment to show."),
         Found::None => ("No lobby under that code".into(), "Check the letters with the host."),
+        Found::Failed(why) => ("Couldn't look the code up".into(), *why),
         _ => ("Type the code".into(), "The lobby shows here."),
     };
     let (mx, mid) = (rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0);
@@ -281,7 +352,7 @@ mod tests {
         assert_eq!((to_peek(&m), found(&m)), (None, Found::Typing));
         m.net.entry.push('3');
         assert_eq!(to_peek(&m).as_deref(), Some("AB23"));
-        m.net.peek = Some(Peek { code: "AB23".into(), id: None });
+        m.net.peek = Some(Peek { code: "AB23".into(), id: None, failed: None });
         assert_eq!((to_peek(&m), found(&m)), (None, Found::Looking));
         m.net.peek.as_mut().unwrap().id = Some(None);
         assert_eq!(found(&m), Found::None);
@@ -328,5 +399,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// M204: with the found card in the letter keys' place (a narrow phone, 4:3 at the biggest Menu Size) the cursor
+    /// walks the wide keys only, each one drawn with its hit under the hand, and no hidden letter is typed; the card
+    /// covers no wide key, on touch either (the wide keys over it).
+    #[test]
+    fn a_found_card_keeps_the_cursor_on_the_wide_keys() {
+        let dev = crate::play::main_menu::Dev::Keys;
+        let t = crate::play::main_menu::pointer::tests::text_with_mods(0);
+        for aspect in [9.0 / 19.5, 4.0 / 3.0] {
+            let grid = crate::play::main_menu::Grid::fit_at(aspect, 1.5);
+            let peek = Some(Peek { code: "AB23".into(), id: Some(Some("abc".into())), failed: None });
+            let mut m = Menu { screen: Screen::Code, grid, sel: DONE, net: View { entry: "AB23".into(), peek, ..Default::default() }, ..Default::default() };
+            assert!(carded(&m), "{aspect}: the card in the letter keys' place");
+            for k in [[0, 1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 1, 0], [0, 0, 0, 1], [1, 0, 0, 0], [1, 0, 0, 0]] {
+                let press = Press { up: k[0] == 1, down: k[1] == 1, left: k[2] == 1, right: k[3] == 1, ..Default::default() };
+                m.step(dev, press);
+                assert!((SPACE..=DONE).contains(&m.sel), "{aspect}: the cursor on hidden key {}", m.sel);
+                let d = crate::play::main_menu::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+                assert!(d.hits.iter().any(|h| h.act == Act::Row(m.sel, OK)), "{aspect}: key {} not drawn", m.sel);
+                let stray: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, Act::Row(k, _) if k < SPACE) && h.rect[2] == KW && h.rect[3] == KH).map(|h| (h.act.clone(), h.rect)).collect();
+                assert!(stray.is_empty(), "{aspect}: hidden letter keys' hits {stray:?}");
+            }
+            // round the wide keys; a cursor left on a letter key before the card came back to them (no letter typed)
+            m.sel = DONE;
+            m.step(dev, Press { right: true, ..Default::default() });
+            assert_eq!(m.sel, SPACE);
+            m.sel = 15;
+            m.step(dev, Press { left: true, ..Default::default() });
+            assert_eq!((m.net.entry.as_str(), m.sel), ("AB23", SPACE + 2), "{aspect}");
+            let o = geo(&m).block;
+            for mobile in [false, true] {
+                let c = card_room(o, mobile);
+                for i in 0..4 {
+                    let w = wide(o, mobile, i);
+                    assert!(w[1] >= c[1] + c[3] || w[1] + w[3] <= c[1], "{aspect} touch {mobile}: wide key {i} {w:?} under the card {c:?}");
+                }
+                let [_, _, _, b] = m.grid.view;
+                assert!(c[1] + c[3] <= b - 30.0, "{aspect} touch {mobile}: card {c:?} off the page");
+            }
+        }
+    }
+
+    /// M204: a lookup that fails says so (not "no lobby"); one cut short is asked again; an answer for another code
+    /// changes nothing.
+    #[test]
+    fn a_failed_lookup_says_so_and_a_cut_one_is_asked_again() {
+        let mut m = Menu { screen: Screen::Code, net: View { entry: "AB23".into(), peek: Some(Peek::out("AB23".into())), ..Default::default() }, ..Default::default() };
+        peek_failed(&mut m.net, "CD45", "down".into());
+        assert_eq!(found(&m), Found::Looking);
+        peek_failed(&mut m.net, "AB23", PEEK_CUT.into());
+        assert_eq!((to_peek(&m).as_deref(), found(&m)), (Some("AB23"), Found::Looking));
+        m.net.peek = Some(Peek::out("AB23".into()));
+        peek_failed(&mut m.net, "AB23", "the DHT didn't answer in 15 s".into());
+        assert_eq!((to_peek(&m), found(&m)), (None, Found::Failed("the DHT didn't answer in 15 s")));
+        // a late answer after the failure changes nothing
+        peek_failed(&mut m.net, "AB23", PEEK_CUT.into());
+        assert!(matches!(found(&m), Found::Failed(_)));
+        // the network failing to start with the lookup out
+        let mut m = Menu { screen: Screen::Code, net: View { entry: "AB23".into(), peek: Some(Peek::out("AB23".into())), ..Default::default() }, ..Default::default() };
+        m.heard(crate::net::Event::Failed("DHT: down".into()));
+        assert_eq!(found(&m), Found::Failed("DHT: down"));
     }
 }
