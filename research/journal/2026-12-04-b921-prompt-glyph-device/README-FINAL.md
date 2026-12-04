@@ -13,14 +13,15 @@ The Mode pill glyph came out as (Keys, 3) instead of (Ps, 3). Output: `context/b
 The same test after the fix passes: `context/b921/after.txt`.
 
 ## Fix
-- `frame::page_glyph` draws in the art of the device that last pressed (`legend::last_style`, the same source the
+- The new `frame::page_glyph_in` draws in the art of the device that last pressed (`legend::last_style`, the same source the
   legend uses). It is still shown only when the seat it checks has a pad or the keyboard.
 - The top bar's choice moved to `lobby::mode_glyph(m, last)` so the test can pass an explicit style.
 - Glyph numbers were already right: lobby △ (`LOBBY_MODE_GLYPH` 3), select □ (`MODE_GLYPH` 4). The wrong part was
   the style, not the glyph.
 - The host lobby's Remove/Kick hint (`card_remove::hint`) had the same mismatch, since the lobby takes any device. It
   now follows the last-pressed device too.
-- `confirm.rs`'s local Ready bar uses `page_glyph`, so it gets the same rule.
+- `frame::page_glyph` itself keeps the seated device: its other caller, the local Ready bar (`confirm.rs`), is
+  worked by 1P's device only (spec review caught the first version changing it too).
 
 ## Left as is, on purpose
 - Each roster card's own "Swap teams" / "Leave" pill (`roster.rs`, `roster/draw.rs`) shows that card's seated device,
@@ -37,6 +38,8 @@ pad seated, last pressed Keys / Ps / Xbox. The art is the last device's; the gly
 - No screenshots of the lobby or select with a pad versus the keyboard. `--shot` runs read no pad, and `HST_LEGEND`
   forces one style for every prompt, so a shot cannot show a device switch. The render-level repro test stands in
   for the shots.
+- Before any press `last_style` would be its first style, but the legend's fill sets it every frame before menus draw, so
+  this is not seen; not covered by a test.
 - Menus are ours, not 1:1 with the original, so there is no comparison against the original.
 
 reproduced: yes
