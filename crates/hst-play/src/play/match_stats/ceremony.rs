@@ -263,13 +263,13 @@ impl Ceremony {
         self.t < self.length
     }
 
-    /// The camera at the clip's frame `t` (game space): eye, rows (right, down, forward), full FOV. Once the clip has
+    /// The camera at tick `t`, the clip's frame `t` (game space): eye, rows (right, down, forward), full FOV. Once the clip has
     /// ended and the result page is open, the page's own camera.
-    fn view(&self) -> ([f32; 3], [[f32; 3]; 3], f32) {
-        if self.t > self.length {
-            return orbit(&self.plan, self.t - self.length - 1);
+    fn view_at(&self, t: u32) -> ([f32; 3], [[f32; 3]; 3], f32) {
+        if t > self.length {
+            return orbit(&self.plan, (t - self.length - 1) as f32);
         }
-        let (q, p, fov) = self.cam[(self.t as usize).min(self.cam.len() - 1)];
+        let (q, p, fov) = self.cam[(t as usize).min(self.cam.len() - 1)];
         let m = q_matrix(q);
         let turn = |r: [f32; 3]| if self.plan.turned { [-r[0], r[1], -r[2]] } else { r };
         let rows = [0, 1, 2].map(|k| turn([m[k][0], m[k][1], m[k][2]]));
@@ -289,10 +289,40 @@ impl Ceremony {
     }
 }
 
+/// B903: the time since tick `t` (in ticks) after a frame of `dt` seconds, from `clock` (the last tick seen and the
+/// time since it). The ceremony ticks at 60 Hz off its own accumulator (the match's fixed clock is stopped), so this
+/// keeps one alongside it: whether the ticks of this frame ran before or after, `t` + the result is the same moment.
+/// A new ceremony (`t` back below the last seen) starts from its tick.
+fn between(clock: &mut (u32, f32), t: u32, dt: f32) -> f32 {
+    if t < clock.0 {
+        *clock = (t, 0.0);
+    }
+    let since = clock.1 + dt * 60.0 - (t - clock.0) as f32;
+    // held at 1 while no tick comes (the clip's end held under its dissolve), not ahead of the ceremony
+    *clock = (t, since.clamp(0.0, 1.0));
+    clock.1
+}
+
+impl Ceremony {
+    /// B903: the camera `s` (0..=1) of the way from tick `t` to the next: eye and FOV lerped, the rows slerped. Not across
+    /// the cut from the clip's last frame to the result page's camera.
+    fn view_between(&self, s: f32) -> ([f32; 3], [[f32; 3]; 3], f32) {
+        let a = self.view_at(self.t);
+        if s <= 0.0 || self.t == self.length {
+            return a;
+        }
+        let b = self.view_at(self.t + 1);
+        let rot = |r: [[f32; 3]; 3]| Quat::from_mat3(&Mat3::from_cols(r[0].into(), r[1].into(), r[2].into()));
+        let m = Mat3::from_quat(rot(a.1).slerp(rot(b.1), s));
+        let eye = Vec3::from(a.0).lerp(b.0.into(), s).to_array();
+        (eye, [m.x_axis.to_array(), m.y_axis.to_array(), m.z_axis.to_array()], a.2 + (b.2 - a.2) * s)
+    }
+}
+
 /// The result page's camera `k` ticks after it opened: level with the shown side's mark at [`ORBIT_HEIGHT`],
 /// [`ORBIT_RADIUS`] from it, starting on the ceremony camera's side and circling it [`ORBIT_STEP`] a tick.
-fn orbit(plan: &Plan, k: u32) -> ([f32; 3], [[f32; 3]; 3], f32) {
-    let a = -(k as f32) * ORBIT_STEP;
+fn orbit(plan: &Plan, k: f32) -> ([f32; 3], [[f32; 3]; 3], f32) {
+    let a = -k * ORBIT_STEP;
     let turn = |r: [f32; 3]| if plan.turned { [-r[0], r[1], -r[2]] } else { r };
     let out = turn([a.sin(), 0.0, a.cos()]);
     let o = plan.offset;
@@ -721,10 +751,18 @@ fn wrap(v: f32, half: f32) -> f32 {
 }
 
 /// The ceremony's view over the match camera (game space → Bevy: (x, −y, −z)).
-pub(super) fn show(cer: Option<Res<Ceremony>>, mut camera: Query<(&mut Transform, &mut Projection), With<crate::Orbit>>, window: Query<&Window>) {
+/// B903: drawn between ticks, so the camera glides on displays faster than 60 Hz: `clock` is (the last tick seen, the
+/// time since it in ticks).
+pub(super) fn show(
+    cer: Option<Res<Ceremony>>,
+    mut camera: Query<(&mut Transform, &mut Projection), With<crate::Orbit>>,
+    window: Query<&Window>,
+    time: Res<Time>,
+    mut clock: Local<(u32, f32)>,
+) {
     let Some(c) = cer else { return };
     let Ok((mut t, mut proj)) = camera.single_mut() else { return };
-    let (eye, rows, fov) = c.view();
+    let (eye, rows, fov) = c.view_between(between(&mut clock, c.t, time.delta_secs()));
     let b = |p: [f32; 3]| Vec3::new(p[0], -p[1], -p[2]);
     *t = Transform::from_translation(b(eye)).looking_to(b(rows[2]), -b(rows[1]));
     let aspect = window.single().map_or(4.0 / 3.0, crate::play::widescreen::scene_aspect);
@@ -926,14 +964,35 @@ mod tests {
         let near = plan(&local(&[false; 4], None), &[0; 4], 0, false, 70.0);
         assert!(!near.turned && near.offset[2] == -6.4);
         let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3);
-        let (eye, rows, fov) = orbit(&near, 0);
+        let (eye, rows, fov) = orbit(&near, 0.0);
         assert!(close(eye, [0.0, -1.0, -4.3425]) && close(rows[2], [0.0, 0.0, -1.0]), "{eye:?} {rows:?}");
         assert!((fov - 70f32.to_radians()).abs() < 1e-6);
-        let (eye, rows, _) = orbit(&near, 360);
+        let (eye, rows, _) = orbit(&near, 360.0);
         assert!(close(eye, [-2.0575, -1.0, -6.4]) && close(rows[2], [1.0, 0.0, 0.0]), "{eye:?} {rows:?}");
         let far = Plan { turned: true, offset: [0.0, 0.0, 6.4], ..near };
-        let (eye, rows, _) = orbit(&far, 360);
+        let (eye, rows, _) = orbit(&far, 360.0);
         assert!(close(eye, [2.0575, -1.0, 6.4]) && close(rows[2], [-1.0, 0.0, 0.0]), "{eye:?} {rows:?}");
+    }
+
+    /// B903: the camera's time between ticks keeps pace with the frames whether the frame's ticks ran before or after
+    /// it's read, holds at the next tick while none comes, and starts over with a new ceremony.
+    #[test]
+    fn camera_between_ticks() {
+        let mut clock = (0, 0.0);
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // 144 Hz: 0.4167 of a tick a frame
+        assert!(close(between(&mut clock, 0, 1.0 / 144.0), 60.0 / 144.0));
+        assert!(close(between(&mut clock, 0, 1.0 / 144.0), 120.0 / 144.0));
+        // the tick ran before this frame's read: 1.25 ticks on, one of them counted
+        assert!(close(between(&mut clock, 1, 1.0 / 144.0), 180.0 / 144.0 - 1.0));
+        // no tick comes: held at the next
+        assert!(close(between(&mut clock, 1, 1.0), 1.0));
+        let mut clock = (500, 0.3);
+        assert!(close(between(&mut clock, 0, 1.0 / 120.0), 0.5));
+        // the page's camera half a tick on is half a step round
+        let near = plan(&local(&[false; 4], None), &[0; 4], 0, false, 70.0);
+        let (a, b, h) = (orbit(&near, 10.0).0, orbit(&near, 11.0).0, orbit(&near, 10.5).0);
+        assert!(h[0] < a[0] && h[0] > b[0], "{a:?} {h:?} {b:?}");
     }
 
     #[test]
