@@ -18,12 +18,20 @@ const WIDE: f32 = 560.0;
 const PANEL_H: f32 = 300.0;
 const CARD: f32 = 34.0;
 
-/// The YYYYMMDD day as YYYY-MM-DD.
-fn dashed(day: &str) -> String {
-    match (day.get(..4), day.get(4..6), day.get(6..)) {
-        (Some(y), Some(m), Some(dd)) => format!("{y}-{m}-{dd}"),
-        _ => day.into(),
-    }
+/// F78: the player's zone, in seconds east of UTC.
+fn utc_offset() -> i32 {
+    #[cfg(not(target_arch = "wasm32"))]
+    return chrono::Local::now().offset().local_minus_utc();
+    // the browser's offset is minutes west of UTC
+    #[cfg(target_arch = "wasm32")]
+    return (-js_sys::Date::new_0().get_timezone_offset() * 60.0) as i32;
+}
+
+/// F78: the day in the player's date order and when it rolls over in their time: ("12/04/2026", "Resets 7:00 PM").
+fn day_words(day: &str) -> (String, String) {
+    use crate::net::daily::{LocalStyle, reset_time, slashed};
+    let style = LocalStyle::system();
+    (slashed(day, style.order), format!("Resets {}", reset_time(utc_offset(), style.clock12)))
 }
 
 /// A tier's state in the shown run.
@@ -105,9 +113,12 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
     let dl = &m.net.daily;
     let kind = dl.kind();
     d.outlined(|d| d.text("Today's tiers", x, y, 22.0, WHITE));
-    let day = dashed(&dl.saved.day);
+    // F78: the day and its reset in the player's own date order and time, right of the heading
+    let (day, reset) = day_words(&dl.saved.day);
     let dw = d.width(&day, 13.0);
-    d.outlined(|d| d.text(&day, x + w - dw, y + 6.0, 13.0, GOLD));
+    d.outlined(|d| d.text(&day, x + w - dw, y - 1.0, 13.0, GOLD));
+    let rw = d.width(&reset, 11.0);
+    d.outlined(|d| d.text(&reset, x + w - rw, y + 14.0, 11.0, WHITE));
     let about = match (kind, dl.modded) {
         (Kind::Singles, false) => "The same five tiers for every player today, stock players only. One loss ends the run.",
         (Kind::Doubles, false) => "You and a partner against two computer players a tier, stock players only.",
