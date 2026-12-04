@@ -32,8 +32,33 @@ fn until(app: &mut App, done: impl Fn(&World) -> bool, what: &str) {
     panic!("never {what}");
 }
 
-/// The menu (hosting a lobby on its network) → a local match → its quit → the menu: the network there, if any.
-fn round_trip(kept: bool) -> Option<Net> {
+fn args() -> crate::Args {
+    crate::Args {
+        iso: hst_data::fixture::ISO_PATH.into(),
+        archives: vec![],
+        shot: None,
+        shot_at: 0.5,
+        radius: None,
+        ball: false,
+        court: 0,
+        stage: None,
+        play: false,
+        singles: true,
+        chars: vec![],
+        outfits: vec![],
+        viewer: None,
+        sound: None,
+        music: false,
+        umpire: 4,
+        sets: 1,
+        games: 4,
+        pads: None,
+    }
+}
+
+/// The menu (hosting a lobby on its network) → a local match → its quit → the menu, its poll run a few frames: the
+/// network there, if any, and whether the menu still keeps the lobby.
+fn round_trip(kept: bool) -> (Option<Net>, bool) {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()));
     app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>();
@@ -49,20 +74,28 @@ fn round_trip(kept: bool) -> Option<Net> {
     let m = menu(kept);
     app.world_mut()
         .run_system_once(move |mut commands: Commands| {
-            let back = local_back(&m, &mut commands, |app| _ = app.insert_resource(Back));
+            let again = m.clone();
+            let back = local_back(&m, &mut commands, move |app| {
+                app.insert_resource(Back).insert_resource(again).insert_resource(args()).add_systems(Update, super::super::poll);
+            });
             let game = Mode::new(|app| _ = app.add_systems(Update, |mut exit: MessageWriter<AppExit>| _ = exit.write(AppExit::Success))).back(back);
             commands.insert_resource(Next(Some(game)));
         })
         .unwrap();
     until(&mut app, |w| w.contains_resource::<Back>() && w.resource::<Next>().0.is_none(), "back on the menu");
-    app.world_mut().remove_resource::<Net>()
+    (0..3).for_each(|_| app.update());
+    let still = app.world().resource::<Menu>().lobby_kept();
+    (app.world_mut().remove_resource::<Net>(), still)
 }
 
 #[test]
 fn a_kept_lobby_keeps_its_network_through_a_local_match() {
     // nothing kept: the network goes with the menu, as before (this was the kept lobby's fate too)
-    assert!(round_trip(false).is_none(), "a network with no lobby kept outlived the match");
-    let net = round_trip(true).expect("the kept lobby's network was dropped by the local match");
+    assert!(round_trip(false).0.is_none(), "a network with no lobby kept outlived the match");
+    let (net, still) = round_trip(true);
+    let net = net.expect("the kept lobby's network was dropped by the local match");
+    // the menu's poll, back with the network, keeps the lobby (its code and seats as they were)
+    assert!(still, "the menu dropped the kept lobby after the local match");
     // the same network: its lobby's events are still there to read
     let start = std::time::Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
