@@ -116,6 +116,8 @@ pub struct View {
     pub naming: bool,
     /// B323: the code screen types a relay URL (`naming` too: Save, not Join; F55: Settings' Relay › Own relay...).
     pub url: bool,
+    /// M210: Join by code's keys were opened from Find a lobby: drawn over its list, and Back goes back there.
+    pub from_find: bool,
     /// Find: the chosen lobby's open seats, the most players this machine may bring (0: no lobby chosen).
     pub fit: usize,
     /// Joining or opening a lobby: its first line-up opens the character select (B195).
@@ -1312,7 +1314,7 @@ impl Menu {
                 out.push(Effect::Online(Fx::Net(Cmd::Find)));
             }
             Row::JoinCode => {
-                self.net.go = None;
+                (self.net.go, self.net.from_find) = (None, false);
                 (self.net.naming, self.net.entry) = (false, String::new());
                 self.go(Screen::Code, out);
             }
@@ -1334,7 +1336,7 @@ impl Menu {
         }
         if (k.ok && self.sel == n + 1) || k.page {
             // B496: discovery can lag or miss a lobby: Join by Code one press away (its row, or □)
-            self.net.go = None;
+            (self.net.go, self.net.from_find) = (None, true);
             (self.net.naming, self.net.entry) = (false, String::new());
             self.net.status.clear();
             self.go(Screen::Code, out);
@@ -1652,13 +1654,16 @@ impl Menu {
     }
 
     /// Out of the keys: the name's and the relay URL's back on their Settings row (F55; an unsaved URL leaves the relay
-    /// as it was), Join by code's home.
+    /// as it was), Join by code's back to Find a lobby when opened there (M210), else home.
     fn code_back(&mut self, out: &mut Vec<Effect>) {
         if self.net.url || self.net.naming {
             return self.keys_to_settings(out);
         }
         self.net.status.clear();
         out.push(Effect::Sound(1));
+        if self.code_to_find() {
+            return;
+        }
         // F57: opened from the list menu's Online page: back there
         if !self.hosts_back() {
             self.online_home(out);
