@@ -847,7 +847,7 @@ pub(super) async fn hosted(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedRe
         if h.start(cx) {
             look = None;
             // B196: back from the match to this lobby with the players still in
-            let Some((r, j, g)) = relay(cx, std::mem::take(&mut h.room), std::mem::take(&mut h.joined), gtx.clone(), guests, cmds).await else { return None };
+            let (r, j, g) = relay(cx, std::mem::take(&mut h.room), std::mem::take(&mut h.joined), gtx.clone(), guests, cmds).await?;
             h.back(r, j);
             guests = g;
             continue;
