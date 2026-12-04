@@ -1,6 +1,7 @@
 //! F71f (concept): a computer player's brain on the character select: the stock CPU (the default, untouched) or the
-//! Human-like CPU (`hst_sim::bot::dials`) at one of its levels. B / L3 or a tap on the right of the card's names steps it on, Shift+B or a tap on the left back; the match
-//! gets it as `--human-cpu` (`hst_play::play::bot_pad`).
+//! Human-like CPU (`hst_sim::bot::dials`) at one of its levels. B / L3, or a tap right of the middle of the card's
+//! level line, steps it on; Shift+B, or a tap left of it, steps it back (a pad has no free button for back). The
+//! match gets it as `--human-cpu` (`hst_play::play::bot_pad`).
 
 use hst_sim::bot::dials::Level;
 

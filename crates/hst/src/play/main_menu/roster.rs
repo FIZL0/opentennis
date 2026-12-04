@@ -588,10 +588,12 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         d.hit([hx, hy, hw * 0.6, hh], pointer::press(|k| k.name = true));
     }
     if mine && m.brain_open(p) {
-        // F71f: a tap on a computer player's names steps its brain: the left half back, the right half on
+        // F71f: a tap on a computer player's header steps its brain: left of the level line's middle back (its `<`
+        // and the seat number), right of it on (its `>`, up to the header's end)
         let [hx, hy, hw, hh] = at.head;
-        d.hit([hx, hy, hw * 0.3, hh], pointer::press(|k| k.brain_back = true));
-        d.hit([hx + hw * 0.3, hy, hw * 0.3, hh], pointer::press(|k| k.brain = true));
+        let mid = (dev_end[0] - d.width(&device, 12.0 * PY) / 2.0).clamp(hx, hx + hw);
+        d.hit([hx, hy, mid - hx, hh], pointer::press(|k| k.brain_back = true));
+        d.hit([mid, hy, hx + hw - mid, hh], pointer::press(|k| k.brain = true));
     }
 
     // M128: the compact top: the thumbnail, the seat's number big and faint behind the figure
