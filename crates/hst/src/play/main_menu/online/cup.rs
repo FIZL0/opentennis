@@ -422,6 +422,8 @@ impl Menu {
         self.tour.entry = Entry::online(&[(me, HOST.into())]);
         // F73: the lobby's format (Singles until the host's Tournament menu says Doubles), never an offline cup's
         self.tour.entry.rules = Rules { doubles: self.net.team.cup_doubles, ..rules };
+        // F76: no Tournament menu left over from an earlier lobby (`club_online` puts one up)
+        self.net.team.format_page = None;
         (self.tour.cup, self.tour.lobby, self.tour.online, self.tour.page, self.tour.lobby_page) = (None, None, true, Page::Setup, true);
         (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed, self.tour.playing) = (None, None, None, None, None);
         (self.tour.lined, self.tour.picking, self.tour.skipping, self.tour.wire) = (None, false, None, String::new());

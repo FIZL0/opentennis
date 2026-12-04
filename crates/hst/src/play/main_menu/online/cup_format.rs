@@ -73,9 +73,9 @@ impl Menu {
     }
 
     /// F76: a cup lobby opened from the Clubhouse's Tournament tile or the list menu's Host Tournament (`club_online`):
-    /// the Tournament menu over the host's Who's playing?, on Singles, before the cup's format is set.
+    /// the Tournament menu over the host's Who's playing?, on the page's format, before the cup's format is set.
     pub(super) fn cup_format_page_open(&mut self) {
-        self.net.team.format_page = Some(0);
+        self.net.team.format_page = Some(self.tour.entry.rules.doubles as usize);
     }
 
     /// F76: a press on the Tournament menu over the host's Who's playing?: ↑↓ a row, ✕ a format (the page's lines
@@ -94,7 +94,8 @@ impl Menu {
         }
         let doubles = row == 1;
         if self.tour.entry.rules.doubles != doubles && !self.tour.entry.toggle_doubles() {
-            // more people on the page than a singles cup holds: the menu stays up
+            // more people on the page than a singles cup holds: the menu stays up, the reason on the status line
+            self.net.status = "Too many people for singles: the cup stays doubles.".into();
             return out.push(Effect::Sound(1));
         }
         self.net.team.cup_doubles = doubles;
@@ -124,5 +125,5 @@ pub(super) fn draw_page(d: &mut Draw, m: &Menu) {
     d.q(Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, 448.0], [0.0; 3], 64.0);
     d.anchor = Anchor::Centre;
     let back = Act::Press(Press { back: true, ..Default::default() });
-    super::rows_popup(d, "Tournament", &ROWS, "The matches the cup plays.", row, Some(back));
+    super::rows_popup(d, "Tournament", &ROWS, "The matches the cup plays. Everyone stays in the lobby.", row, Some(back));
 }

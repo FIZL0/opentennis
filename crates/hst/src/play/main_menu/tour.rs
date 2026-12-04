@@ -276,11 +276,12 @@ impl Menu {
 
     /// The cursor the pointer's row moves on this screen (`pointer::choose`).
     pub(super) fn tour_cursor(&mut self) -> &mut usize {
+        let format = self.tour.quit.is_none() && self.net.team.format_page.is_some() && self.cup_page();
         if let Some(q) = self.tour.quit.as_mut() {
             q
-        } else if let Some(row) = self.net.team.format_page.as_mut().filter(|_| self.tour.online && self.tour.lobby_page) {
+        } else if format {
             // F76: the online cup's Tournament menu over Who's playing?
-            row
+            self.net.team.format_page.as_mut().unwrap()
         } else if self.tour.ask.is_some() {
             &mut self.tour.ask_sel
         } else {
