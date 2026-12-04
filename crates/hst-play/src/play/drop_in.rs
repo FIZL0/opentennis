@@ -191,7 +191,7 @@ mod tests {
             app.world_mut().resource_mut::<Pads>().slots[1].stick = stick;
             app.world_mut().run_schedule(FixedUpdate);
             let g = app.world().resource::<Game>();
-            assert_eq!(g.humans[1], false);
+            assert!(!g.humans[1]);
             assert!(app.world().resource::<DropIn>().pending().is_some());
         }
         to_next_point(&mut app, stick, 60 * 60 * 3).expect("the point ends");
