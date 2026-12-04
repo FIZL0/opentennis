@@ -43,6 +43,10 @@ pub fn menu_hand(f: fn(&mut World) -> (bool, String)) {
 
 /// The data folder's report folder.
 pub fn dir() -> PathBuf {
+    // the browser has no data folder (and writes no reports: `wanted`)
+    #[cfg(target_arch = "wasm32")]
+    return PathBuf::from("match-debug");
+    #[cfg(not(target_arch = "wasm32"))]
     crate::disc::data_dir().join("match-debug")
 }
 
