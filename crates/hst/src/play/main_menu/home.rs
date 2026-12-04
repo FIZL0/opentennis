@@ -533,7 +533,10 @@ impl Menu {
     /// team up, Find a lobby, Join by code), ○ back on Online.
     pub(super) fn go_online(&mut self, dev: Dev, out: &mut Vec<Effect>) {
         self.online_prep(dev, out);
-        self.hosts_open(out);
+        // B908: a lobby kept open: that lobby again
+        if !self.reopen_kept(out) {
+            self.hosts_open(out);
+        }
     }
 
     /// Online's players set (`go_online`), the network loaded, the screen left as it is (F53: the Clubhouse's online

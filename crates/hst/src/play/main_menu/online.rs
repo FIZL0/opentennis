@@ -47,6 +47,8 @@ pub(super) use find_page::faces as lobby_faces;
 mod popup_focus;
 // B906: Online's Match asks Singles or Doubles; the pill switches while finding
 mod quick_mode;
+// B908: the lobby kept open across menus
+mod kept;
 #[cfg(test)]
 mod quick_tests;
 pub(super) use open::as_doubles;
@@ -167,6 +169,8 @@ pub struct View {
     pub team: team::Team,
     /// M205: Find a lobby's page shown while a pill is chosen: the first lobby on it (the last page a card was on).
     pub lobby_page: usize,
+    /// B908: the lobby kept open while the player is on other menus: its select's state, set aside.
+    pub away: Option<Box<kept::Kept>>,
 }
 
 /// M120: another machine's seat on the select's compact card: its player's name and ping (none for the computer's),
@@ -1175,6 +1179,11 @@ impl Menu {
     /// its first line-up opens the character select (`heard`).
     pub(super) fn online_open(&mut self, out: &mut Vec<Effect>) {
         let go = self.net.go.unwrap();
+        // B908: another lobby opened (a page's Open to online) with one kept: the kept one is left first
+        if self.lobby_kept() {
+            self.kept_drop();
+            out.push(Effect::Online(Fx::Net(Cmd::Leave)));
+        }
         // F74: this game session's lobby code made the first time an Online option opens (kept until the game quits)
         crate::net::session_code();
         self.net.status.clear();
@@ -1287,6 +1296,10 @@ impl Menu {
     /// Find a lobby the open lobbies, Join by code its entry.
     pub(super) fn club_online(&mut self, r: super::home::Row, out: &mut Vec<Effect>) {
         use super::home::Row;
+        // B908: a lobby kept open: any online tile opens it again
+        if self.reopen_kept(out) {
+            return;
+        }
         match r {
             // B906: Singles or Doubles first
             Row::Local => self.quick_pick_open(out),
@@ -1900,9 +1913,15 @@ pub(super) fn poll(
     menu.net.spin = (menu.net.spin + time.delta_secs()) % 60.0;
     // B558: the lobby's screen back under the Settings pages for this, the pages again after (`over.rs`)
     let held = super::over::under(&mut menu);
+    // B908: the network let go (a local match, online quit): no lobby is kept any more
+    if net.is_none() {
+        menu.kept_drop();
+    }
     if let Some(net) = net {
         for e in net.poll() {
             if let Event::Start(r, me) = &e {
+                // B908: a match started while the lobby was kept: from its select as it was
+                menu.kept_back();
                 remember(&menu, r, me, &args.iso);
                 launch(&menu, r.clone(), me.clone(), &gamepads, &args, &mut commands);
             }
@@ -1917,6 +1936,12 @@ pub(super) fn poll(
                 menu.download_progress(h, got, len);
             }
             menu.heard(e);
+        }
+        // B908: a lobby kept open while on other menus: its events only, nothing of the menus' players sent to it (nor
+        // its chat over them)
+        net.set_away(menu.lobby_kept());
+        if menu.lobby_kept() {
+            return super::over::back(&mut menu, held);
         }
         // B281: once the host's wait is over, settled on any screen (stand-ins: no prompt, no cursor moved)
         // B484: on the select and the confirm too, so the other side's mod is fetched (or asked about) while this side
@@ -2517,7 +2542,11 @@ pub(super) fn apply(fx: Fx, menu: &mut Menu, commands: &mut Commands, net: Optio
                 commands.queue(move |w: &mut World| start_or_send(w, cfg, [courts, seat, c]));
             }
         },
-        Fx::Off => commands.remove_resource::<Net>(),
+        Fx::Off => {
+            // B908: online quit: a kept lobby ends with the network
+            menu.kept_drop();
+            commands.remove_resource::<Net>();
+        }
         // desktop clipboards answer at once
         #[cfg(not(target_arch = "wasm32"))]
         Fx::Paste => menu.pasted(clipboard.fetch_text().poll_result().and_then(Result::ok), &mut out),
@@ -2621,3 +2650,5 @@ mod tests;
 mod back_pill_tests;
 #[cfg(test)]
 mod back_pill_local_tests;
+#[cfg(test)]
+mod kept_tests;

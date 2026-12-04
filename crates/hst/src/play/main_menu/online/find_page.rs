@@ -376,3 +376,33 @@ mod tests {
         assert_eq!(geo(&m).first, per);
     }
 }
+
+/// B910: Find says "No open lobbies found" once the quick lookups (this network's wait and the board slots, ~4 s)
+/// are in, not after the slow DHT board lookup (8-17 s); the board's own answer, if it lists any, fills in after.
+#[cfg(test)]
+mod none_found_tests {
+    use super::super::super::home::Row;
+    use super::super::super::{Dev, Menu, Screen};
+    use super::super::{Event, Online, View};
+
+    #[test]
+    fn none_found_once_the_quick_lookups_answer() {
+        let dev = Dev::Keys;
+        let mut m = Menu { seats: [Some(dev), None, None, None], net: View { cfg: Some(Online::default()), ..Default::default() }, ..Default::default() };
+        m.club_online(Row::FindLobby, &mut Vec::new());
+        assert_eq!(m.screen, Screen::Lobbies);
+        // the LAN's wait and the slots' answer (the browser: the slots' only)
+        let quick = if cfg!(target_arch = "wasm32") { 1 } else { 2 };
+        for _ in 0..quick {
+            m.heard(Event::Found(vec![]));
+        }
+        assert_eq!(m.net.finding, 0, "still searching after the quick lookups: {}", m.net.status);
+        assert!(m.net.status.starts_with("No open lobbies"), "{}", m.net.status);
+        // the board's list after the answer (after a failed one too): its lobby shows, the failure goes
+        m.net.fail = Some("Couldn't search for lobbies");
+        let l = crate::net::Listing { id: "L".into(), name: "L".into(), taken: 1, seats: 2, build: crate::handshake::build().into(), ..Default::default() };
+        m.heard(Event::Found(vec![l]));
+        assert_eq!((m.net.list.len(), m.net.fail, m.net.finding), (1, None, 0));
+        assert_eq!(m.net.status, "1 open lobby.");
+    }
+}

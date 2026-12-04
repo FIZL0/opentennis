@@ -19,6 +19,8 @@ pub(in crate::play::main_menu) struct Count {
     left: u8,
     /// When the last search was asked (seconds on the menu's clock).
     asked: Option<f32>,
+    /// B910: the last search answered, its slow DHT board list may still come (one more `Found`, only with a lobby).
+    late: bool,
 }
 
 /// Lobby `l` could be joined from here: this build's, a seat free.
@@ -40,7 +42,7 @@ impl Menu {
             c.left = 0;
         }
         if c.left == 0 && idle && c.asked.is_none_or(|t| now - t >= AGAIN) {
-            (c.left, c.asked) = (crate::net::FINDS, Some(now));
+            (c.left, c.asked, c.late) = (crate::net::FINDS, Some(now), false);
             out.push(Effect::Online(Fx::Net(Cmd::Find)));
         }
     }
@@ -49,23 +51,31 @@ impl Menu {
     /// pages' business). Off the Clubhouse the search is let go: a page's own search answers from then on.
     pub(in crate::play::main_menu) fn lobby_count_heard(&mut self, e: &Event) -> bool {
         let c = &mut self.club.count;
-        if c.left == 0 {
+        if c.left == 0 && !c.late {
             return false;
         }
         if self.screen != Screen::Main {
-            c.left = 0;
+            (c.left, c.late) = (0, false);
             return false;
         }
         match e {
+            // B910: the board's list after the answer: lobbies only it found join the count
+            Event::Found(list) if c.left == 0 => {
+                c.late = false;
+                let n = list.iter().filter(|l| joinable(l)).count();
+                c.open = Some(n.max(c.open.unwrap_or(0)));
+                true
+            }
             // each answer is every lobby found so far: the count only grows till the last, which is the count
             Event::Found(list) => {
                 c.left -= 1;
+                c.late = c.left == 0;
                 let n = list.iter().filter(|l| joinable(l)).count();
                 c.open = Some(if c.left == 0 { n } else { n.max(c.open.unwrap_or(0)) });
                 true
             }
             Event::Failed(_) => {
-                c.left = 0;
+                (c.left, c.late) = (0, false);
                 true
             }
             Event::Status(_) => true,
@@ -123,12 +133,16 @@ mod tests {
         }
         assert!(m.net.list.is_empty(), "the online pages' list isn't touched");
         assert_eq!(m.lobby_count_line().as_deref(), Some("2 open now"), "a full lobby isn't counted");
+        // B910: the slow board's list after the answer adds the lobbies only it found
+        assert!(m.lobby_count_heard(&Event::Found(vec![lobby(true), lobby(true), lobby(true)])));
+        assert_eq!(m.lobby_count_line().as_deref(), Some("3 open now"));
+        assert!(m.net.list.is_empty());
         m.lobby_count_due(20.0, &mut out);
         assert_eq!(finds(&out), 1, "not again yet");
         m.lobby_count_due(31.5, &mut out);
         assert_eq!(finds(&out), 2, "again after a while");
         assert!(m.lobby_count_heard(&Event::Failed("no".into())));
-        assert_eq!(m.lobby_count_line().as_deref(), Some("2 open now"), "a failed search keeps the last count");
+        assert_eq!(m.lobby_count_line().as_deref(), Some("3 open now"), "a failed search keeps the last count");
         assert!(!m.lobby_count_heard(&Event::Found(vec![])), "none going: not the count's");
         m.club.party = Party::Solo;
         m.lobby_count_due(40.0, &mut out);

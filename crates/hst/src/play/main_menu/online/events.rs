@@ -62,6 +62,11 @@ impl Menu {
             // B545: Quickplay's join of one lobby found failing: it tries the next, else opens one (`Hosting` first, so
             // a failure while hosting is still the real one)
             Event::Failed(s) if v.go == Some(Go::Quick) && v.pick_next && !v.hosting && v.finding == 0 => v.status = crate::update::refused(s),
+            // B908: the kept lobby closed (the host left, taken out) while on other menus: gone, the menu as it is
+            Event::Failed(s) if v.away.is_some() => {
+                v.status = crate::update::refused(s);
+                self.kept_drop();
+            }
             Event::Failed(s) => {
                 v.status = crate::update::refused(s);
                 v.fail = Some(match v.go {
@@ -91,6 +96,10 @@ impl Menu {
             Event::Found(l) => {
                 v.finding = v.finding.saturating_sub(1);
                 v.why.clear();
+                // B910: the slow board's list after a failed answer: its lobbies show, the failure is over
+                if self.screen == Screen::Lobbies && !l.is_empty() {
+                    v.fail = None;
+                }
                 // the Online screen's card shows them (the lobby count on its chip)
                 if self.screen != Screen::Online {
                     v.status = match l.len() {
@@ -101,6 +110,8 @@ impl Menu {
                 }
                 v.list = l;
             }
+            // B908: the kept lobby's room while on other menus (the select is set right when it opens again)
+            Event::Room(r) if v.away.is_some() => v.room = Some(r),
             // B393: one still on its way from a lobby left (F55: for the Clubhouse; none is open from there)
             Event::Room(_) if matches!(self.screen, Screen::Online | Screen::Main) => {}
             // B906: a search the mode pill dropped found or opened this lobby, in the old mode
@@ -128,6 +139,7 @@ impl Menu {
                 v.started = true;
                 v.status = "Starting the match...".into();
             }
+            Event::Match(_, Msg::Lobby(r)) if v.away.is_some() => (v.room, v.started) = (Some(r), false),
             // B279: the host left the result screen after this machine: the lobby is open again
             Event::Match(_, Msg::Lobby(r)) => {
                 (v.room, v.started) = (Some(r), false);

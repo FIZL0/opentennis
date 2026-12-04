@@ -35,7 +35,7 @@ fn the_back_pill_backs_out_of_the_online_lobby() {
                 steps += 1;
                 assert!(steps < 5, "{aspect} {screen:?}: the pill never leaves the lobby");
             }
-            // with nobody else here it leaves at once
+            // with nobody else here it asks too (B908: Keep open goes round the menus with the lobby); Leave leaves
             let mut m = Menu { screen, grid: Grid::fit(aspect), ..Default::default() };
             sample(&mut m);
             let r = m.net.room.as_mut().unwrap();
@@ -44,6 +44,11 @@ fn the_back_pill_backs_out_of_the_online_lobby() {
             r.names.retain(|p, _| p == "host");
             m.seats[0] = Some(super::super::Dev::Keys);
             for _ in 0..4 {
+                if m.net.leave.is_some() {
+                    assert!(m.leave_rows().contains(&"Keep open"), "{aspect} {screen:?}");
+                    m.net.ask_row = 0;
+                    m.step(super::super::Dev::Keys, Press { ok: true, ..Default::default() });
+                }
                 if !matches!(m.screen, Screen::Lobby | Screen::Chars) {
                     break;
                 }
