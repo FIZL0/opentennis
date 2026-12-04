@@ -54,15 +54,18 @@ pub(in super::super) fn ready_count(r: &Room) -> (usize, usize) {
     (seats().filter(|&i| state(r, i) == State::Ready).count(), seats().count())
 }
 
-/// The title's room in the top bar (mockup px), left of Copy link.
-const TITLE_W: f32 = 230.0;
+/// B911: the title tab's words' width the top bar keeps room for left of Copy link (window units): the widest the tab
+/// reads online ("Online lobby", "Find a lobby", "Join by code"; a Clubhouse tile's name is shorter).
+const TITLE_W: f32 = 180.0;
+/// The code pill's narrowest and widest place (mockup px): on a narrow view it gives way to the title tab first.
+const CODE_W: [f32; 2] = [100.0, 330.0];
 
 impl Menu {
     /// M121: the lobby's rows under the select's columns (the strip; Leave, the chat box, Start), across the columns'
     /// width; its `stage` is the columns' view.
     pub(in super::super) fn lobby_foot(&self) -> frame::Geo {
         let [l, t, r, b] = self.grid.view;
-        let band = super::band_h(self, r - l - 2.0 * roster::MARGIN * PX);
+        let band = super::top_h(self);
         // B616: local, the confirm screen's cells (Markers and Rules, no Mods)
         frame::foot([l + roster::MARGIN * PX, t + band, r - roster::MARGIN * PX, b], !self.online())
     }
@@ -72,13 +75,15 @@ impl Menu {
     /// arrows and the taps agree with what's drawn. `[code, copy, public, mode]`.
     pub(in super::super) fn lobby_bar(&self) -> [[f32; 4]; 4] {
         let [l, t, r, _] = self.grid.view;
-        // under the relay's notice band
-        let t = t + super::band_h(self, r - l - 2.0 * roster::MARGIN * PX);
-        let (y, h) = (t + 16.0 * PY, 30.0 * PY);
+        // B911: under the shared title band, right of its tab (`online::top`; the relay's notice band under them)
+        use super::super::look::{BAND, TOP_BAR};
+        let h = 30.0 * PY;
+        let y = t + BAND + (TOP_BAR * PY - BAND - h) / 2.0;
+        let tab = l + super::super::title_bar::Trap::tab(TITLE_W).sides(y - t).1 + 12.0 * PX;
         let mode = [r - roster::MARGIN * PX - 140.0 * PX, y, 140.0 * PX, h];
         let (copy_w, public_w) = (104.0 * PX, if self.net.hosting { 96.0 * PX } else { 0.0 });
-        let room = mode[0] - 12.0 * PX - (l + 32.0 + TITLE_W * PX) - copy_w - public_w - 16.0 * PX;
-        let code_w = room.clamp(150.0 * PX, 330.0 * PX);
+        let room = mode[0] - 12.0 * PX - tab - copy_w - public_w - 16.0 * PX;
+        let code_w = room.clamp(CODE_W[0] * PX, CODE_W[1] * PX);
         let code = [mode[0] - 12.0 * PX - code_w, y, code_w, h];
         let public = [code[0] - 8.0 * PX - public_w, y, public_w, h];
         let copy = [public[0] - if public_w > 0.0 { 8.0 * PX } else { 0.0 } - copy_w, y, copy_w, h];

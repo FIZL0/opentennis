@@ -148,11 +148,41 @@ pub(in crate::play::main_menu) fn status_line(m: &Menu) -> Option<String> {
 
 impl Menu {
     /// B819: how far right the Online lobby's title may reach: short of the first of the top bar's buttons (Copy
-    /// link, the host's Public, the code pill), the back pill before it (`frame::back_and_title`).
+    /// link, the host's Public, the code pill). B911: the title tab (`top`) ends before it.
     pub(in crate::play::main_menu) fn lobby_title_right(&self) -> f32 {
         let [code, copy, public, _] = self.lobby_bar();
         [code, copy, public].iter().filter(|b| b[2] > 0.0).map(|b| b[0]).fold(f32::MAX, f32::min) - 10.0 * super::super::roster::PX
     }
+}
+
+/// B911: the online select's (the lobby's) title tab: what it reads unless a Clubhouse tile opened it (the tab wears
+/// the tile's name then, `title_bar::labelled`), and the band's colour (Online's, as Find a lobby's and Join by code's).
+pub(in crate::play::main_menu) const LOBBY_TITLE: &str = "Online lobby";
+pub(in crate::play::main_menu) const LOBBY_BAND: [f32; 3] = [32.0, 67.0, 98.0];
+/// B911: how much taller the online select's top bar is than the local select's (60 mockup px): the shared band and
+/// title tab (`look::TOP_BAR`, as the other menu pages) with the lobby's buttons under the band right of the tab.
+const TALLER: f32 = super::super::look::TOP_BAR - 60.0;
+
+/// B911: the online select's top bar: the shared band and title tab every menu page wears (`title_bar`), so the
+/// Clubhouse's zoom morphs its tile into that tab and back out of it; a tap on the tab is Back (B819's back pill's
+/// job). No who's-playing chip: the lobby's buttons sit right of the tab (`Menu::lobby_bar`). The relay's notice
+/// band, if any, under the top bar.
+pub(in crate::play::main_menu) fn top(d: &mut Draw, m: &Menu) {
+    use super::super::roster::{MARGIN, PX, PY};
+    let [l, t, r, _] = m.grid.view;
+    super::super::title_bar::chipped(None, || d.title_bar(LOBBY_TITLE, LOBBY_BAND));
+    band(d, m, l + MARGIN * PX, t + super::super::look::TOP_BAR * PY, r - l - 2.0 * MARGIN * PX);
+}
+
+/// B911: how much further down the online select's columns and lobby rows start than the local select's: its taller
+/// top bar and the relay's notice band under it (0 off line).
+pub(in crate::play::main_menu) fn top_h(m: &Menu) -> f32 {
+    use super::super::roster::{MARGIN, PX, PY};
+    let [l, _, r, _] = m.grid.view;
+    if !m.online() {
+        return 0.0;
+    }
+    TALLER * PY + band_h(m, r - l - 2.0 * MARGIN * PX)
 }
 
 /// M121: the lobby around the online select's columns (`lobby::over`).

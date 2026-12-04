@@ -16,6 +16,8 @@ use bevy::prelude::*;
 use super::super::widescreen::Anchor;
 use super::{Quad, Screen};
 pub(super) use zoom::Tile;
+#[cfg(test)]
+pub(super) use zoom::tab_of;
 use zoom::Zoom;
 
 /// F47: what the menu shows: its screen, and on the main screen whether Continue's saved games are up over it.

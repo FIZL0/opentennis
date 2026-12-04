@@ -333,22 +333,20 @@ pub(super) const MODE_GLYPH: u8 = 4;
 /// The character select, one column per player.
 pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]) {
     let [l, t, r, _] = m.grid.view;
-    // online, the relay's notice band (if any) along the very top, the top bar under it
-    let t = t + super::online::band_h(m, r - l - 2.0 * MARGIN * PX);
     // the background over the whole window
     super::look::backdrop(d);
     // the top bar: the back pill and the title, the players and the mode
     let size = 30.0 * PY;
-    // M121: online, the select is the lobby
     let contest = m.contest_title();
-    let title = if let Some(t) = &contest { t.as_str() } else if m.online() { "Online lobby" } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
-    // B819: the back pill before it (the Main Menu's look), under the relay's band online; the title fits the room
-    // left before the top bar's buttons
-    let right = if m.online() { m.lobby_title_right() } else { r - MARGIN * PX - if contest.is_some() { 0.0 } else { 200.0 * PX } };
-    let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
+    let title = if let Some(t) = &contest { t.as_str() } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
+    // B911: online, the shared title band and tab (`online::top`), as every menu page has, for the Clubhouse's zoom
     if m.online() {
+        super::online::top(d, m);
         return online_chars(d, m, text, bind, pads);
     }
+    // B819: the back pill before it (the Main Menu's look); the title fits the room left before the top bar's buttons
+    let right = r - MARGIN * PX - if contest.is_some() { 0.0 } else { 200.0 * PX };
+    let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
     if contest.is_some() {
         // F56: who's playing, right of the title
         d.title_chip(tx + d.width(title, size), t + 31.0 * PY, r - MARGIN * PX, PY);
@@ -402,8 +400,6 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
 /// M121: the online select, which is the lobby: the relay's notice band (over the top bar), the columns, the lobby around them (its top
 /// bar's buttons, the strip, Leave, the chat box and Start: `lobby::over`), the name pickers over it all.
 fn online_chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]) {
-    let [l, t, r, _] = m.grid.view;
-    super::online::band(d, m, l + MARGIN * PX, t + 8.0 * PY, r - l - 2.0 * MARGIN * PX);
     let c = player_columns(d, m, text, bind, pads);
     super::online::lobby_over(d, m);
     super::card_remove::raise_taps(d);

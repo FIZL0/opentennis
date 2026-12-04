@@ -285,6 +285,13 @@ fn split(quads: &[Quad]) -> (Option<[f32; 4]>, Vec<(Part, Quad)>) {
     (tab, quads.iter().map(|q| (part(q), *q)).collect())
 }
 
+/// B911: the title tab's box the zoom finds on a page's frame (window units), if it has one: without it the zoom has
+/// no tab to morph the tile into and the page snaps in.
+#[cfg(test)]
+pub(in super::super) fn tab_of(quads: &[Quad]) -> Option<[f32; 4]> {
+    split(quads).0
+}
+
 /// A screen's title band and tab in the tile's colour: its `Span` quads along the top filled the band's colour.
 pub(in super::super) fn recolour(quads: &mut [Quad], hue: [f32; 3]) {
     let Some(band) = quads.iter().find(|q| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst == [0.0, 0.0, 640.0, title_bar::BAND_FILL]).map(|q| q.rgb) else { return };
