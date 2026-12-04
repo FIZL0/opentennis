@@ -961,6 +961,12 @@ pub struct Listing {
     /// itself on joining.
     #[serde(default, rename = "m", skip_serializing_if = "is_zero")]
     pub mods: u8,
+    /// M206: the set length it plays, as `Room::sets` says it (the menu's choice of sets).
+    #[serde(default, rename = "s", skip_serializing_if = "is_zero")]
+    pub sets: u8,
+    /// M206: the games in a set; 0 where the listing doesn't say (a build before it, or no room left on mDNS).
+    #[serde(default, rename = "g", skip_serializing_if = "is_zero")]
+    pub games: u8,
 }
 
 /// M203: a taken seat whose face a finder can't show ([`Listing::faces`]).
@@ -975,7 +981,7 @@ impl Listing {
             taken = room.seats.iter().flatten().filter(|s| s.human()).count().min(seats);
         }
         let (faces, mods) = (Listing::faces_of(room, seats), Listing::mods_of(room));
-        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone(), faces, mods }
+        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone(), faces, mods, sets: u8::try_from(room.sets).unwrap_or(u8::MAX), games: u8::try_from(room.games.max(0)).unwrap_or(u8::MAX) }
     }
 
     /// M203: the taken seats' faces, menu order (a team-up lobby's people only, as it lists them), at most `seats`.
@@ -1044,11 +1050,12 @@ fn unseal(n: u16, value: &[u8]) -> Option<Listing> {
 }
 
 /// A listing as mDNS user data (≤ 245 bytes: the ID is the record's own, the time the finder's clock).
-/// M203: one too long with its faces goes without them.
+/// M203: one too long with its faces goes without them; M206: then without its set length too.
 fn lan_data(l: &Listing) -> Option<UserData> {
     let data = |l: Listing| format!("{LAN_TAG}{}", serde_json::to_string(&l).ok()?).parse().ok();
     let bare = Listing { id: String::new(), time: 0, code: String::new(), ..l.clone() };
-    data(bare.clone()).or_else(|| data(Listing { faces: Vec::new(), ..bare }))
+    let faceless = Listing { faces: Vec::new(), ..bare.clone() };
+    data(bare).or_else(|| data(faceless.clone())).or_else(|| data(Listing { sets: 0, games: 0, ..faceless }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -5427,6 +5434,35 @@ mod tests {
         assert_eq!((back.taken, back.mods), (4, 2));
         let short = lan_listing(id, Some(&lan_data(&Listing { name: "Kai".into(), ..Listing::of(id, &r) }).unwrap())).unwrap();
         assert_eq!(short.faces.len(), 4, "a short one keeps them");
+    }
+
+    /// M206: a listing carries the lobby's set length (its sets choice and games), on mDNS too: the longest name and
+    /// build keep it once the faces are dropped; one that can't keep it still lists the lobby.
+    #[test]
+    fn a_listing_has_its_set_length() {
+        let id = SecretKey::generate().public();
+        let mut r = room(true);
+        (r.sets, r.games) = (1, 6);
+        r.name = "🎾".repeat(24);
+        for k in 0..4 {
+            r.take(&format!("p{k}"), &[Pick::disc(k, 0)]);
+        }
+        let l = Listing { build: "10.10.10-rc.10 2e28939+".into(), ..Listing::of(id, &r) };
+        assert_eq!((l.sets, l.games), (1, 6));
+        let back = lan_listing(id, Some(&lan_data(&Listing { mods: 9, ..l.clone() }).expect("fits"))).unwrap();
+        assert_eq!((back.sets, back.games), (1, 6), "the longest name and build keep it");
+        for n in 0..=60 {
+            let back = lan_listing(id, Some(&lan_data(&Listing { build: "x".repeat(n), ..l.clone() }).expect("listed"))).unwrap();
+            assert!(back.faces.is_empty() || back.games == 6, "the faces go first ({n})");
+        }
+        let short = lan_listing(id, Some(&lan_data(&Listing { name: "Kai".into(), ..l.clone() }).unwrap())).unwrap();
+        assert_eq!((short.sets, short.games, short.faces.len()), (1, 6, 4));
+        let long = Listing { build: "x".repeat(60), ..l };
+        let back = lan_listing(id, Some(&lan_data(&long).expect("still listed"))).unwrap();
+        assert_eq!((back.sets, back.games), (0, 0), "no room: no length");
+        // a listing from a build before it says no length
+        let old: Listing = serde_json::from_str(r#"{"id":"","name":"a","doubles":false,"court":0,"taken":1,"seats":2,"time":0}"#).unwrap();
+        assert_eq!((old.sets, old.games), (0, 0));
     }
 
     /// B536: mDNS that can't bind (an iPhone app without the multicast entitlement) leaves the endpoint up, with

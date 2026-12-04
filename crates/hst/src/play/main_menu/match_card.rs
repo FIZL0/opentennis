@@ -334,8 +334,10 @@ pub(super) fn of_listing(text: &super::Text, m: &Menu, l: &crate::net::Listing) 
         chip,
         sides,
         big: None,
-        lines: [super::rules_note::kind(l.doubles, &l.rules), if l.same_build() { format!("{} of {} in", l.taken, l.seats) } else { "Other version".into() }]
+        lines: [super::rules_note::kind(l.doubles, &l.rules)]
             .into_iter()
+            .chain(listed_length(l))
+            .chain([if l.same_build() { format!("{} of {} in", l.taken, l.seats) } else { "Other version".into() }])
             .chain(mods_line(l.mods))
             .collect(),
         court: l.court,
@@ -348,6 +350,15 @@ pub(super) fn of_listing(text: &super::Text, m: &Menu, l: &crate::net::Listing) 
 /// M203: taken seat `i`'s face as lobby `l` lists it: a disc character's, else none (still picking, Random, a mod).
 pub(super) fn listed_face(l: &crate::net::Listing, i: usize) -> Option<Who> {
     l.faces.get(i).map(|&c| c as usize).filter(|&c| c < super::CHAR_NAMES.len()).map(Who::Disc)
+}
+
+/// M206: lobby `l`'s set length as its listing says it ("Best of 3, 4 games", "1 set, 6 games": a comma, as the
+/// Continue cards say it; the menu font has no middle dot), none where it doesn't say (a build before it, or no room
+/// for it on the local network's list).
+pub(super) fn listed_length(l: &crate::net::Listing) -> Option<String> {
+    let sets = super::SETS[(l.sets as usize).min(super::SETS.len() - 1)];
+    let s = if sets == 1 { "1 set".to_string() } else { format!("Best of {sets}") };
+    (l.games > 0).then(|| format!("{s}, {} games", l.games))
 }
 
 /// M203: a lobby's mods line ("2 mods"), none without any.
@@ -413,6 +424,19 @@ mod tests {
         assert_eq!(listed_face(&plain, 0), None, "out of the roster: no face");
         assert!(!of_listing(&text, &m, &plain).lines.iter().any(|s| s.contains("mod")));
         assert_eq!(mods_line(1).as_deref(), Some("1 mod"));
+    }
+
+    /// M206: a lobby's card shows its set length between the sides, under the kind; a listing without one shows none.
+    #[test]
+    fn a_lobby_card_has_its_set_length() {
+        use crate::net::Listing;
+        let l = Listing { id: "K".into(), name: "Kaito".into(), taken: 1, seats: 2, sets: 1, games: 4, build: crate::handshake::build().into(), ..Default::default() };
+        let m = Menu::default();
+        let text = super::super::Text { msg: Vec::new(), glyphs: Default::default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+        assert_eq!(of_listing(&text, &m, &l).lines[1], "Best of 3, 4 games");
+        assert_eq!(listed_length(&Listing { sets: 0, games: 6, ..l.clone() }).as_deref(), Some("1 set, 6 games"));
+        let old = Listing { sets: 0, games: 0, ..l };
+        assert!(!of_listing(&text, &m, &old).lines.iter().any(|s| s.contains("games")));
     }
 
     /// M205: the chosen card's tap area lifts with it, scaled as the card is.
