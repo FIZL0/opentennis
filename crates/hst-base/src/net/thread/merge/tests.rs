@@ -1,0 +1,68 @@
+//! B918: two lone Quickplay lobbies of a mode merge into one.
+
+use crate::net::*;
+use std::time::Duration;
+
+fn quick_room(doubles: bool, players: usize) -> Room {
+    let mut r = Room { name: "q".into(), doubles, games: 4, umpire: 4, seats: vec![None; if doubles { 4 } else { 2 }], quick: true, ..Default::default() };
+    r.take("host", &(0..players).map(|i| Pick::disc(i, 0)).collect::<Vec<_>>());
+    r
+}
+
+fn lone(id: &str, doubles: bool, taken: usize) -> Listing {
+    Listing { id: id.into(), doubles, taken, seats: if doubles { 4 } else { 2 }, build: crate::handshake::build().into(), lone: true, ..Default::default() }
+}
+
+/// Of two lone Quickplay lobbies whose players fit together, the lower endpoint ID leaves for the higher; never for a
+/// lobby of the other mode, one with guests in (not lone), or one passed over.
+#[test]
+fn the_rule_picks_one_side() {
+    let (room, me) = (quick_room(true, 1), "b");
+    let pick = |list: &[Listing], passed: &[String]| Listing::merge_target(list, me, &room, passed).map(|l| l.id);
+    assert_eq!(pick(&[lone("c", true, 1)], &[]), Some("c".into()), "the lower ID leaves");
+    assert_eq!(pick(&[lone("a", true, 1)], &[]), None, "the higher ID stays");
+    assert_eq!(pick(&[lone("c", false, 1)], &[]), None, "the other mode");
+    assert_eq!(pick(&[Listing { lone: false, ..lone("c", true, 1) }], &[]), None, "not lone");
+    assert_eq!(pick(&[lone("c", true, 1)], &["c".into()]), None, "passed over");
+    // 2 here, 3 there: 5 players don't fit 4 seats, from either side
+    assert_eq!(Listing::merge_target(&[lone("c", true, 3)], me, &quick_room(true, 2), &[]), None, "doesn't fit there");
+    assert_eq!(Listing::merge_target(&[lone("b", true, 2)], "c", &quick_room(true, 3), &[]), None, "nor here");
+    // 3 here, 1 there: fits, the lower ID leaves with its 3
+    assert_eq!(Listing::merge_target(&[lone("c", true, 1)], me, &quick_room(true, 3), &[]).map(|l| l.id), Some("c".into()));
+    assert!(quick_room(true, 1).lone() && !Room { quick: false, ..quick_room(true, 1) }.lone());
+}
+
+/// Two players choose Online's Match (doubles) at the same moment with no lobby open: each opens its own, then one
+/// leaves its lobby and joins the other's, so both end up in one lobby.
+#[test]
+fn two_lone_quickplay_lobbies_merge() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let testnet = rt.block_on(n0_mainline::Testnet::new(10)).unwrap();
+    let names = ["b918-a", "b918-b"];
+    for n in names {
+        super::super::warm::TESTNETS.lock().unwrap().push((n.into(), testnet.bootstrap.clone()));
+    }
+    let nets: Vec<Net> = names.iter().map(|n| Net::start(Online { name: (*n).into(), relay: Relay::Off, ..Default::default() })).collect();
+    for net in &nets {
+        net.send(Cmd::Quick(quick_room(true, 1)));
+    }
+    let t = std::time::Instant::now();
+    let (mut hosted, mut merged, mut two) = ([false; 2], [false; 2], [false; 2]);
+    while t.elapsed() < Duration::from_secs(20) && !two.iter().all(|&b| b) {
+        for (i, net) in nets.iter().enumerate() {
+            for e in net.poll() {
+                match e {
+                    Event::Hosting => hosted[i] = true,
+                    Event::Merging => merged[i] = true,
+                    Event::Room(r) => two[i] = r.seats.iter().flatten().count() == 2,
+                    _ => {}
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    eprintln!("hosted {hosted:?}, merged {merged:?}, one lobby of two {two:?} after {:?}", t.elapsed());
+    assert_eq!(hosted, [true; 2], "each opened its own lobby first");
+    assert!(two.iter().all(|&b| b), "still two lobbies of one after {:?}", t.elapsed());
+    assert_eq!(merged.iter().filter(|&&m| m).count(), 1, "exactly one side left its lobby");
+}

@@ -87,6 +87,8 @@ impl Menu {
                 }
             }
             Event::Hosting => (v.hosting, v.me) = (true, "host".into()),
+            // B918: the lone Quickplay lobby closed to join another one: still finding, as a guest now
+            Event::Merging => quick_mode::merging(v),
             Event::Me(me) => v.me = me,
             Event::Code(c) => v.code = c,
             Event::Short(c) => v.short = c,

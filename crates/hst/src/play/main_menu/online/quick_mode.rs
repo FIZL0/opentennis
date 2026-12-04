@@ -82,3 +82,14 @@ pub(super) fn drop_stale(v: &mut View) {
     v.code.clear();
     v.short.clear();
 }
+
+/// B918: this machine's lone Quickplay lobby closed to join another one found meanwhile: no longer hosting, back to
+/// finding a lobby (the join's lobby comes as a guest's; a failed join is only a status line, and the lobby opens again).
+pub(super) fn merging(v: &mut View) {
+    drop_stale(v);
+    (v.room, v.pick_next) = (None, true);
+    v.status = "Found another player: joining their lobby...".into();
+}
+
+#[cfg(test)]
+mod merge_tests;

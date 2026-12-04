@@ -302,6 +302,10 @@ pub struct Room {
     /// B213: not listed (no DHT listing, no mDNS listing, so Find and Quickplay never see it): only a code joins.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
+    /// B918: opened by Quickplay (none was found to join): while only its host's players are in, it keeps looking
+    /// for another such lobby to merge with ([`Listing::lone`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quick: bool,
     /// B281: peers with a mod they haven't chosen to download or not; after Start, the seconds left for them to
     /// choose (0: no wait running), and the wait being over (a mod not chosen plays as its stand-in).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -539,6 +543,11 @@ impl Room {
     /// M176: the match's ticks a second (60 where the host sent none).
     pub fn match_hz(&self) -> u32 {
         if self.hz == 0 { 60 } else { crate::match_speed::valid(self.hz) }
+    }
+
+    /// B918: opened by Quickplay, public, and nobody in but its host's players (no guest, no computer seat).
+    pub fn lone(&self) -> bool {
+        self.quick && !self.private && self.seats.iter().flatten().all(|s| s.peer == "host")
     }
 
     pub fn open(&self) -> usize {
@@ -967,6 +976,10 @@ pub struct Listing {
     /// M206: the games in a set; 0 where the listing doesn't say (a build before it, or no room left on mDNS).
     #[serde(default, rename = "g", skip_serializing_if = "is_zero")]
     pub games: u8,
+    /// B918: a lone Quickplay lobby ([`Room::lone`]): one of two such lobbies of a mode leaves its own and joins the
+    /// other (`merge_target`).
+    #[serde(default, rename = "q", skip_serializing_if = "std::ops::Not::not")]
+    pub lone: bool,
 }
 
 /// M203: a taken seat whose face a finder can't show ([`Listing::faces`]).
@@ -981,7 +994,7 @@ impl Listing {
             taken = room.seats.iter().flatten().filter(|s| s.human()).count().min(seats);
         }
         let (faces, mods) = (Listing::faces_of(room, seats), Listing::mods_of(room));
-        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone(), faces, mods, sets: u8::try_from(room.sets).unwrap_or(u8::MAX), games: u8::try_from(room.games.max(0)).unwrap_or(u8::MAX) }
+        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone(), faces, mods, sets: u8::try_from(room.sets).unwrap_or(u8::MAX), games: u8::try_from(room.games.max(0)).unwrap_or(u8::MAX), lone: room.lone() }
     }
 
     /// M203: the taken seats' faces, menu order (a team-up lobby's people only, as it lists them), at most `seats`.
@@ -1010,6 +1023,15 @@ impl Listing {
 
     pub fn open(&self) -> usize {
         self.seats - self.taken
+    }
+
+    /// B918: the lobby this lone Quickplay host (`me`, its endpoint ID; lobby `room`) leaves its own for, from
+    /// `list`: another lone Quickplay lobby of its mode, with a higher endpoint ID, that its players fit in (then the
+    /// other's fit here too: same mode, same seats). Never one in `passed` (a join that failed). Both hosts work it
+    /// out alike, so only the lower ID leaves.
+    pub fn merge_target(list: &[Listing], me: &str, room: &Room, passed: &[String]) -> Option<Listing> {
+        let mine = room.seats.len() - room.open();
+        quick_pick(list, room.doubles, mine).into_iter().find(|l| l.lone && me < l.id.as_str() && !passed.contains(&l.id))
     }
 
     /// What to join it by: its ID, or a slot-only lobby's (a browser's) short code (B116).
@@ -1462,6 +1484,9 @@ pub enum Event {
     Pinged(String, u32),
     /// The lobby as it is now (host and joiners alike).
     Room(Room),
+    /// B918: this machine's lone Quickplay lobby closed to join another one found meanwhile (`Listing::merge_target`):
+    /// a guest's join follows (its `Room`, or a `Failed` and the lobby open again with `Hosting`).
+    Merging,
     /// The host started: the match's line-up and which peer this machine is (its seats' `peer`). The connections stay
     /// open for the match.
     Start(Room, String),

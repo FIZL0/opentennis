@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) mod warm;
+pub(super) mod merge;
 
 // ---------------------------------------------------------------- the network thread
 
@@ -352,7 +353,8 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
                     cx.seat = n;
                 }
                 if !joined && !left && cut.is_none() {
-                    host(&cx, room, &mut cmds).await;
+                    // B918: a lone Quickplay lobby merges with another one opened meanwhile
+                    cut = merge::quick_host(&cx, room, &mut cmds).await;
                 }
             }
             Cmd::Join(code, picks) => {
@@ -794,7 +796,13 @@ pub(super) fn refuse(link: &Link, conn: Conn, why: String) {
     });
 }
 
-pub(super) async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>) {
+pub(super) async fn host(cx: &Ctx, room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>) {
+    hosted(cx, room, cmds, &[]).await;
+}
+
+/// `host`; B918: a lone Quickplay lobby (`Room::quick`) closes when it finds another one to merge with, not in
+/// `passed`: that lobby and this one as it was, for the join (`merge::quick_host`).
+pub(super) async fn hosted(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>, passed: &[String]) -> Option<(Listing, Room)> {
     // M175: the lobby plays the Rules choice (held till it ends)
     let _rules = crate::rules_choice::Online::host();
     // M171: the lobby plays this disc's rules; a guest on another disc gets its data for what differs
@@ -829,16 +837,20 @@ pub(super) async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedRece
     let mut tick = n0_future::time::interval(REPUBLISH);
     let mut ping = n0_future::time::interval(Duration::from_secs(1));
     let mut h = Hosted::new(room);
+    // B918: a lone Quickplay lobby's look for another one to merge with
+    let mut look = None;
     loop {
         h.settle(cx);
         h.list(cx);
         if h.start(cx) {
+            look = None;
             // B196: back from the match to this lobby with the players still in
-            let Some((r, j, g)) = relay(cx, std::mem::take(&mut h.room), std::mem::take(&mut h.joined), gtx.clone(), guests, cmds).await else { return };
+            let Some((r, j, g)) = relay(cx, std::mem::take(&mut h.room), std::mem::take(&mut h.joined), gtx.clone(), guests, cmds).await else { return None };
             h.back(r, j);
             guests = g;
             continue;
         }
+        merge::keep(&mut look, cx, &h.room, h.joined.is_empty(), passed);
         tokio::select! {
             Some(inc) = accept(&cx.ep) => {
                 let gtx = gtx.clone();
@@ -876,7 +888,12 @@ pub(super) async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedRece
             _ = tick.tick() => (h.dirty, h.republish) = (true, true),
             Some(r) = homes.recv() => h.home(r),
             Some(c) = rolled.recv() => h.rolled(cx, c),
-            c = cmds.recv() => if !h.on_cmd(cx, c) { return },
+            c = cmds.recv() => if !h.on_cmd(cx, c) { return None },
+            to = merge::found(&mut look) => if let Some(m) = h.merge(cx, to) {
+                return Some(m);
+            } else {
+                look = None;
+            },
         }
     }
 }
