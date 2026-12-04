@@ -10,8 +10,9 @@ ticks from the result screen's own accumulator in `match_stats::step` (`Screen.a
 unit). That struct is private to `match_stats.rs` (not this task's file), so `ceremony::show` keeps its own
 accumulator beside it (`between`): it adds the frame's delta·60 and subtracts the ticks it saw `Ceremony.t` advance.
 Whether the frame's ticks ran before or after `show`, `t + fraction` names the same moment, so the system order
-between `step` and `show` doesn't matter. The fraction is clamped to 0..1 (held while no tick comes, e.g. the clip's
-last frame under the dissolve to the page) and resets when a new ceremony starts.
+between `step` and `show` doesn't matter. The fraction is kept in 0..2 (above 1 when `show` reads before a due tick
+ran, so no time is lost; the camera then blends between t+1 and t+2) and resets when a new ceremony starts. The
+displayed moment never passes the clip's last frame, so the cut to the page's camera stays a cut.
 
 ## Blend
 
@@ -19,7 +20,7 @@ last frame under the dissolve to the page) and resets when a new ceremony starts
 fractional k (`orbit` takes f32 now). No blend across the cut from the clip's last frame to the page's camera.
 Cosmetic only: `tick`, the RNGs and the ceremony's length/timing are untouched.
 
-Test: `camera_between_ticks` (accumulator at 144/120 Hz, tick before/after read, hold, reset; orbit half-step).
+Test: `camera_between_ticks` (accumulator at 144/120 Hz, tick before/after read, read before a due tick, hold, reset; orbit half-step).
 `tools/check.sh -p hst-play ceremony` passes.
 
 ## Not verified / not 1:1
@@ -28,5 +29,6 @@ Test: `camera_between_ticks` (accumulator at 144/120 Hz, tick before/after read,
   rests on the unit test and the blend's construction.
 - The display trails the ticks by up to one tick (it shows tick t → t+1 as the accumulator crosses), the usual cost of
   interpolation; the original runs at 60 Hz, so nothing to match there.
-- At the moment the result page opens (`Screen::opened` resets its accumulator) the first page tick may land up to one
-  frame off the camera's own fraction; it is clamped, so at worst a one-frame hold.
+- While no tick comes for longer than a tick (a stall, or the page opening: `Screen::opened` resets its accumulator)
+  the camera can run up to two ticks ahead of the ceremony, then holds until the ticks catch up: a brief hold, no jump
+  back.

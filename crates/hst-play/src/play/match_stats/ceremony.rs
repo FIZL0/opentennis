@@ -298,20 +298,26 @@ fn between(clock: &mut (u32, f32), t: u32, dt: f32) -> f32 {
         *clock = (t, 0.0);
     }
     let since = clock.1 + dt * 60.0 - (t - clock.0) as f32;
-    // held at 1 while no tick comes (the clip's end held under its dissolve), not ahead of the ceremony
-    *clock = (t, since.clamp(0.0, 1.0));
+    // up to 2: read before this frame's tick ran, a tick is due and the moment is past t + 1; no further while no tick
+    // comes (the clip's end held under its dissolve)
+    *clock = (t, since.clamp(0.0, 2.0));
     clock.1
 }
 
 impl Ceremony {
-    /// B903: the camera `s` (0..=1) of the way from tick `t` to the next: eye and FOV lerped, the rows slerped. Not across
-    /// the cut from the clip's last frame to the result page's camera.
+    /// B903: the camera `s` ticks after tick `t`, between the two whole ticks around it: eye and FOV lerped, the rows
+    /// slerped. Never across the cut from the clip's last frame to the result page's camera (held on the last frame).
     fn view_between(&self, s: f32) -> ([f32; 3], [[f32; 3]; 3], f32) {
-        let a = self.view_at(self.t);
-        if s <= 0.0 || self.t == self.length {
+        let mut at = self.t as f32 + s.max(0.0);
+        if self.t <= self.length {
+            at = at.min(self.length as f32);
+        }
+        let (t, s) = (at.floor() as u32, at.fract());
+        let a = self.view_at(t);
+        if s <= 0.0 {
             return a;
         }
-        let b = self.view_at(self.t + 1);
+        let b = self.view_at(t + 1);
         let rot = |r: [[f32; 3]; 3]| Quat::from_mat3(&Mat3::from_cols(r[0].into(), r[1].into(), r[2].into()));
         let m = Mat3::from_quat(rot(a.1).slerp(rot(b.1), s));
         let eye = Vec3::from(a.0).lerp(b.0.into(), s).to_array();
@@ -985,8 +991,12 @@ mod tests {
         assert!(close(between(&mut clock, 0, 1.0 / 144.0), 120.0 / 144.0));
         // the tick ran before this frame's read: 1.25 ticks on, one of them counted
         assert!(close(between(&mut clock, 1, 1.0 / 144.0), 180.0 / 144.0 - 1.0));
-        // no tick comes: held at the next
-        assert!(close(between(&mut clock, 1, 1.0), 1.0));
+        // read before a due tick ran: past the next tick, nothing lost
+        assert!(close(between(&mut clock, 1, 1.0 / 144.0), 240.0 / 144.0 - 1.0));
+        assert!(close(between(&mut clock, 1, 1.0 / 144.0), 300.0 / 144.0 - 1.0));
+        assert!(close(between(&mut clock, 2, 1.0 / 144.0), 360.0 / 144.0 - 2.0));
+        // no tick comes: held two ticks on
+        assert!(close(between(&mut clock, 2, 1.0), 2.0));
         let mut clock = (500, 0.3);
         assert!(close(between(&mut clock, 0, 1.0 / 120.0), 0.5));
         // the page's camera half a tick on is half a step round
