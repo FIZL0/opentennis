@@ -245,8 +245,9 @@ fn fx_off_ends_a_kept_lobby_and_its_network() {
     let mut app = polling(m, net);
     assert!(app.world().resource::<Menu>().lobby_kept());
     applied(&mut app, vec![Effect::Online(Fx::Off)]);
-    app.update();
+    assert!(!app.world().resource::<Menu>().lobby_kept(), "ended by the quit itself, not only by the next poll");
     assert!(!app.world().contains_resource::<crate::net::Net>(), "the network let go");
+    app.update();
     let mut m = app.world_mut().resource_mut::<Menu>();
     assert!(!m.lobby_kept() && m.net.room.is_none() && m.net.short.is_empty() && !m.net.hosting);
     match_again(&mut m);
