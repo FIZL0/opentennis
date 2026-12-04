@@ -375,6 +375,11 @@ fn hide_eyes(
 fn eye_draws(figure: Entity, d: &crate::character::CharacterData, children: &Query<&Children>, meshes: &Query<&Mesh3d>) -> Vec<Entity> {
     let uv = d.faces.values().flat_map(|f| f.uv.iter().map(|t| t.0));
     let parts: Vec<AssetId<Mesh>> = eye_parts(&d.part_nodes, uv).into_iter().filter_map(|k| d.parts.get(k).map(|p| p.0.id())).collect();
+    drawing(figure, &parts, children, meshes)
+}
+
+/// The draws under `figure` that show one of `parts` (or a CPU-morphed copy of one).
+fn drawing(figure: Entity, parts: &[AssetId<Mesh>], children: &Query<&Children>, meshes: &Query<&Mesh3d>) -> Vec<Entity> {
     if parts.is_empty() {
         return Vec::new();
     }
@@ -812,11 +817,21 @@ mod tests {
         let body = app.world_mut().spawn((Visibility::Inherited, ChildOf(figure))).id();
         let left = app.world_mut().spawn((Visibility::Inherited, ChildOf(head))).id();
         let right = app.world_mut().spawn((Visibility::Hidden, ChildOf(head))).id();
+        // the eye part's mesh drawn twice under the head, the body's elsewhere
+        let mut meshes = Assets::<Mesh>::default();
+        let (eye, skin) = (meshes.add(Cuboid::default()), meshes.add(Cuboid::default()));
+        app.world_mut().entity_mut(left).insert(Mesh3d(eye.clone()));
+        app.world_mut().entity_mut(right).insert(Mesh3d(eye.clone()));
+        app.world_mut().entity_mut(body).insert(Mesh3d(skin));
         let mut hidden: Vec<(Entity, Visibility)> = Vec::new();
         let mut step = move |w: &mut bevy::ecs::world::World, faded: bool| {
-            let mut state = bevy::ecs::system::SystemState::<Query<&mut Visibility>>::new(w);
-            let mut shown = state.get_mut(w).unwrap();
-            let eyes = if faded { vec![left, right] } else { vec![] };
+            let mut state = bevy::ecs::system::SystemState::<(Query<&Children>, Query<&Mesh3d>, Query<&mut Visibility>)>::new(w);
+            let (children, drawn, mut shown) = state.get_mut(w).unwrap();
+            let mut eyes = if faded { super::drawing(figure, &[eye.id()], &children, &drawn) } else { vec![] };
+            eyes.sort();
+            let mut want = [left, right];
+            want.sort();
+            assert!(!faded || eyes == want, "the eye draws found: {eyes:?}");
             super::hide_drawn(&mut hidden, &eyes, &mut shown);
         };
         let look = |w: &bevy::ecs::world::World| [head, body, left, right].map(|e| *w.get::<Visibility>(e).unwrap());
