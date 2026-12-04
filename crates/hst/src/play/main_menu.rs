@@ -1710,6 +1710,11 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
             options::page_layout(&mut d, &m.under_keys(), hand_x);
             online::layout(&mut d, m, hand_x);
         }
+        // M210: Join by code's opened from Find a lobby over its list
+        Screen::Code if !m.net.url && m.net.from_find => {
+            online::layout(&mut d, &m.under_find(), hand_x);
+            online::layout(&mut d, m, hand_x);
+        }
         Screen::Code if !m.net.url => {
             home::layout(&mut d, &m.under_code(), text, controllers, hand_x);
             online::layout(&mut d, m, hand_x);

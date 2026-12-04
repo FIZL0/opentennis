@@ -260,6 +260,23 @@ fn foot(d: &mut Draw, m: &Menu, l: &Listing, sel: usize, bar: [f32; 4], start: [
     }
 }
 
+impl Menu {
+    /// M210: out of Join by code's keys opened from this page: back on its Join by code pill, the list and its search
+    /// as they were. Whether they were opened here.
+    pub(super) fn code_to_find(&mut self) -> bool {
+        if !std::mem::take(&mut self.net.from_find) {
+            return false;
+        }
+        (self.screen, self.sel, self.net.go) = (super::super::Screen::Lobbies, self.net.list.len() + 1, Some(super::Go::Find));
+        true
+    }
+
+    /// M210: the page Join by code's keys are drawn over when opened from here: this one, on its Join by code pill.
+    pub(in super::super) fn under_find(&self) -> Menu {
+        Menu { screen: super::super::Screen::Lobbies, sel: self.net.list.len() + 1, ..self.clone() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::super::{Grid, Screen};

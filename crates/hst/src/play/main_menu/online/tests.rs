@@ -1461,7 +1461,7 @@ fn joining_shows_no_failure_before_it_fails() {
 }
 
 /// B496: Find's list comes from discovery (late, stale or different per player): Join by Code is a row under
-/// Refresh and □ from anywhere on the list, and its Back goes home (F55: no Online menu).
+/// Refresh and □ from anywhere on the list, and its Back goes back to the list (M210).
 #[test]
 fn find_offers_join_by_code() {
     let dev = super::super::Dev::Keys;
@@ -1471,6 +1471,10 @@ fn find_offers_join_by_code() {
         let mut m = Menu { screen: Screen::Lobbies, sel, seats: [Some(dev), None, None, None], net, ..default() };
         m.step(dev, p);
         assert_eq!((m.screen, m.net.naming, m.net.url, m.net.go, m.net.entry.as_str()), (Screen::Code, false, false, None, ""));
+        assert!(m.net.from_find);
+        // M210: its Back is back on Find a lobby's Join by code pill, the list kept; Find's Back goes home
+        m.step(dev, Press { back: true, ..default() });
+        assert_eq!((m.screen, m.sel, m.net.go, m.net.list.len(), m.net.from_find), (Screen::Lobbies, 2, Some(Go::Find), 1, false));
         m.step(dev, Press { back: true, ..default() });
         assert_eq!((m.screen, m.sel), (Screen::Main, m.main_at(super::super::home::Row::Local)));
     }

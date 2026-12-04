@@ -165,9 +165,10 @@ impl Menu {
 }
 
 impl Menu {
-    /// The home screen Join by code's keys are drawn over: on the tile that opened them.
+    /// The home screen Join by code's keys are drawn over: on the tile that opened them, else Match's (M210: Join by
+    /// code is no home tile; opened from Find a lobby they're over its list, `under_find`).
     pub(in super::super) fn under_code(&self) -> Menu {
-        let at = self.main_at(self.club.came.unwrap_or(super::super::home::Row::JoinCode));
+        let at = self.main_at(self.club.came.unwrap_or(super::super::home::Row::Local));
         Menu { screen: Screen::Main, sel: at, ..self.clone() }
     }
 }
