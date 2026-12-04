@@ -86,17 +86,18 @@ impl Menu {
         true
     }
 
-    /// B915a: `dev` takes 1P's seat (and its player), the device there before moving to `dev`'s seat if it had one.
-    fn take_p1(&mut self, dev: Dev) {
-        let Some(old) = self.p1.filter(|&d| d != dev) else { return };
-        let mine = self.seats.iter().position(|&s| s == Some(old));
+    /// B915a: `dev` takes 1P's seat (the first seat with none) and its player; whatever device sat there moves to
+    /// `dev`'s old seat, if it had one.
+    pub(super) fn take_p1(&mut self, dev: Dev) {
+        let old = self.p1.replace(dev);
+        if old == Some(dev) {
+            return;
+        }
+        let at = old.and_then(|o| self.seats.iter().position(|&s| s == Some(o))).unwrap_or(0);
         if let Some(j) = self.seats.iter().position(|&s| s == Some(dev)) {
-            self.seats[j] = Some(old);
+            self.seats[j] = self.seats[at];
         }
-        if let Some(i) = mine {
-            self.seats[i] = Some(dev);
-        }
-        self.p1 = Some(dev);
+        self.seats[at] = Some(dev);
     }
 
     /// The kept lobby's select as it was.

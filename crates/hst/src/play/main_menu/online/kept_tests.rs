@@ -318,3 +318,20 @@ fn reopened_from_the_list_menu_with_another_pad() {
     match_again(&mut m);
     assert_eq!(m.kept_home(), Row::Local);
 }
+
+/// B915a: the pad that opens the lobby again takes 1P's seat; one that already held a seat swaps with 1P's device;
+/// with no 1P set, it takes the first seat.
+#[test]
+fn the_reopening_pad_takes_1p() {
+    let pad = |n| Dev::Pad(bevy::prelude::Entity::from_raw_u32(n).unwrap());
+    let mut m = Menu { seats: [Some(Dev::Keys), Some(pad(7)), None, None], p1: Some(Dev::Keys), ..Default::default() };
+    m.take_p1(pad(7));
+    assert_eq!((m.p1, m.seats), (Some(pad(7)), [Some(pad(7)), Some(Dev::Keys), None, None]), "swapped");
+    m.take_p1(pad(7));
+    assert_eq!(m.seats, [Some(pad(7)), Some(Dev::Keys), None, None], "already 1P: nothing moves");
+    m.take_p1(pad(8));
+    assert_eq!((m.p1, m.seats), (Some(pad(8)), [Some(pad(8)), Some(Dev::Keys), None, None]), "a pad with no seat: 1P's");
+    let mut m = Menu { seats: [None; 4], p1: None, ..Default::default() };
+    m.take_p1(pad(7));
+    assert_eq!((m.p1, m.seats[0]), (Some(pad(7)), Some(pad(7))), "no 1P before");
+}
