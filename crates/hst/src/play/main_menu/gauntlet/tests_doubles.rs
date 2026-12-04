@@ -159,3 +159,78 @@ fn format_rows_and_the_team_setup() {
 }
 
 
+
+/// A doubles run with a second human on `pad`, its first match launched.
+fn two_humans_launched(pad: Dev) -> Menu {
+    set_ranks(&ranks());
+    let mut m = Menu::default();
+    m.gauntlet.doubles = true;
+    m.gauntlet.you = Some(Who::Disc(0));
+    m.contest_gauntlet(&mut Vec::new());
+    m.step(pad, ok());
+    m.step(Dev::Keys, ok());
+    on(&mut m, 1, 5);
+    m.step(pad, ok());
+    let out = m.step(Dev::Keys, ok());
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    m.screen = Screen::Main;
+    m
+}
+
+/// Back from a won match with Next Match: the Ladder a rung up.
+fn won_next_match(m: &mut Menu) {
+    let mut out = Vec::new();
+    m.gauntlet_back(Some(crate::play::match_stats::next::Next::NextMatch), Some((0, [4, 1])), &mut out);
+    assert_eq!((m.screen, m.gauntlet.page, m.gauntlet.run.as_ref().map(|r| r.wins())), (Screen::Gauntlet, Page::Ladder, Some(1)));
+}
+
+/// B904: a two-human doubles run won, Next Match, then Play on the Ladder: the next rung's match seats both humans
+/// again (1P and the partner on its own device), no computer player on your side; the controller still plugged in,
+/// the match starts.
+#[test]
+fn next_match_keeps_the_second_human() {
+    let e = Entity::from_raw_u32(7).unwrap();
+    let pad = Dev::Pad(e);
+    let mut m = two_humans_launched(pad);
+    won_next_match(&mut m);
+    let out = m.step(Dev::Keys, ok()); // Play
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(pad), None, None], [false; 4]));
+    assert!(!m.gauntlet_partner_gone(&[e], &mut Vec::new()));
+    assert_eq!(m.screen, Screen::Playing);
+}
+
+/// B904: the pause menu's controller assignment moved the partner onto another pad over the match: the next rung
+/// seats them on that one.
+#[test]
+fn next_match_follows_the_partner_onto_another_pad() {
+    let [a, b] = [7, 9].map(|n| Dev::Pad(Entity::from_raw_u32(n).unwrap()));
+    let mut m = two_humans_launched(a);
+    m.seats[1] = Some(b);
+    won_next_match(&mut m);
+    m.step(Dev::Keys, ok());
+    assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(b), None, None], [false; 4]));
+}
+
+/// B904: the partner's controller unplugged before the next rung: no computer player in their place but the character
+/// select, the partner's seat open for a controller to join; one joins and picks, and the match seats it.
+#[test]
+fn partner_pad_gone_opens_the_select_to_join() {
+    let pad = Dev::Pad(Entity::from_raw_u32(7).unwrap());
+    let mut m = two_humans_launched(pad);
+    won_next_match(&mut m);
+    m.step(Dev::Keys, ok()); // Play
+    let mut out = Vec::new();
+    assert!(m.gauntlet_partner_gone(&[], &mut out));
+    assert_eq!((m.screen, m.contest, m.seats[1], m.gauntlet.partner_dev, m.gauntlet.playing), (Screen::Chars, Some(crate::play::main_menu::contest::Contest::Gauntlet), None, None, false));
+    assert!(!m.players[1].ready);
+    // another pad joins as the partner, picks, and the rung's match starts with it seated
+    let other = Dev::Pad(Entity::from_raw_u32(9).unwrap());
+    m.step(other, ok());
+    assert_eq!(m.seats[1], Some(other));
+    on(&mut m, 1, 5);
+    m.step(other, ok());
+    let out = m.step(Dev::Keys, ok()); // 1P ready too
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    assert_eq!((m.seats, m.bots, m.gauntlet.run.as_ref().map(|r| r.wins())), ([Some(Dev::Keys), Some(other), None, None], [false; 4], Some(1)));
+}

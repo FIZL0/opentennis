@@ -82,6 +82,41 @@ impl Menu {
 }
 
 impl Menu {
+    /// B904: back from a doubles run's match: the second human's controller as the match left it (the pause menu's
+    /// controller assignment may have moved it to another, or taken it off), for the next rung to seat again.
+    pub(in crate::play::main_menu) fn gauntlet_partner_back(&mut self) {
+        if !self.doubles || !self.gauntlet.doubles || self.gauntlet.team {
+            return;
+        }
+        let first = self.seats[0];
+        self.gauntlet.partner_dev = self.seats[1].filter(|&d| matches!(d, Dev::Keys | Dev::Pad(_)) && Some(d) != first);
+    }
+
+    /// B904: a doubles run's match about to start (`pads`: the controllers plugged in) with its second human's
+    /// controller gone (unplugged or flat, or now 1P's): not a computer partner in their place but the character select,
+    /// the partner's seat open for a controller to join (nobody joins: 1P picks a computer partner). true: opened.
+    pub(in crate::play::main_menu) fn gauntlet_partner_gone(&mut self, pads: &[Entity], out: &mut Vec<Effect>) -> bool {
+        if !self.gauntlet.playing || !self.doubles || self.gauntlet.team {
+            return false;
+        }
+        let p1 = self.p1.unwrap_or(Dev::Keys);
+        let gone = match self.gauntlet.partner_dev {
+            Some(d) if d == p1 => true,
+            Some(Dev::Pad(e)) => !pads.contains(&e),
+            _ => false,
+        };
+        if !gone {
+            return false;
+        }
+        self.gauntlet.partner_dev = None;
+        self.gauntlet.playing = false;
+        self.gauntlet_rules_restore();
+        self.gauntlet_rung_pick(out);
+        true
+    }
+}
+
+impl Menu {
     /// B838: the ladder a run opened to online climbs once its lobby starts (its own format's, disc characters only),
     /// for the lobby to show the next rung's computer players before the pages are up.
     pub(in crate::play::main_menu) fn gauntlet_open_ladder(&self) -> Vec<Rung> {

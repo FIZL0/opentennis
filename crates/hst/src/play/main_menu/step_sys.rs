@@ -250,6 +250,12 @@ pub(super) fn step(
                         continue_screen::cancelled(&mut menu);
                         continue;
                     }
+                    // B904: a doubles Gauntlet run's second human gone: the select, their seat open to join
+                    if menu.gauntlet_partner_gone(&pads, &mut Vec::new()) {
+                        *baking = None;
+                        play(2);
+                        continue;
+                    }
                     // M195: a saved match resumed: its own setup
                     // F8: a cup's match: its people on controllers, its names
                     menu.tour_seats(&pads);

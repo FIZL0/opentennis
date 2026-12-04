@@ -246,7 +246,7 @@ impl Menu {
 
     /// F26: Select on the Ladder (B832c; Play before it): the normal character select on the run's latest pick (keep it or change it), the
     /// opponent this rung's computer player, locked.
-    fn gauntlet_rung_pick(&mut self, out: &mut Vec<Effect>) {
+    pub(super) fn gauntlet_rung_pick(&mut self, out: &mut Vec<Effect>) {
         // F30: a mod character uninstalled while the menu was up
         self.gauntlet_heal();
         let Some(r) = self.gauntlet.run.as_ref() else { return };
@@ -489,6 +489,8 @@ impl Menu {
     /// else) goes on to the Ladder or the Run over page, Return to the Menu home with the run left as it is.
     pub(in crate::play::main_menu) fn gauntlet_back(&mut self, pick: Option<crate::play::match_stats::next::Next>, result: Option<(usize, [i32; 2])>, out: &mut Vec<Effect>) {
         self.gauntlet_rules_restore();
+        // B904: the second human kept for the next rung, on the controller the match left them on
+        self.gauntlet_partner_back();
         (self.screen, self.gauntlet.page, self.sel) = (Screen::Gauntlet, Page::Ladder, 0);
         match result {
             Some((winner, games)) => self.gauntlet_record(winner, games, out),
