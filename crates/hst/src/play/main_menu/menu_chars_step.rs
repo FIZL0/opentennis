@@ -242,6 +242,9 @@ impl Menu {
                     // 1P's slot has another device now: it drives the menus from its own grid, the old one picks on
                     if self.lead() != Some(dev) {
                         self.card_hover = None;
+                    } else {
+                        // B902: on to the next open card after the moved one's old slot, to add a computer there
+                        self.card_hover = Some(self.open_card_after(from).unwrap_or(at));
                     }
                 } else if from == at {
                     self.carry = None;

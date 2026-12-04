@@ -79,6 +79,12 @@ impl Menu {
         }
     }
 
+    /// B902: the first open card (one that takes a computer player) after slot `p` in slot order, wrapping round.
+    pub(super) fn open_card_after(&self, p: usize) -> Option<usize> {
+        let n = self.players();
+        (1..=n).map(|i| (p + i) % n).find(|&q| self.add_com_slot(q))
+    }
+
     /// A press on the Ready to play? screen while a card is carried, or ✕ picking one up (`true`: taken). Only 1P's
     /// device and the keyboard carry; ✕ on the carried card's own slot falls through (that card picked again).
     pub(super) fn card_carry_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {

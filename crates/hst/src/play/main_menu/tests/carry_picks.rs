@@ -1,5 +1,5 @@
 //! Menu tests: B901, each player card keeps its own pick through a card move on the local select and on Ready to
-//! play?.
+//! play?; B902, 1P's cursor after a move on the select.
 use super::*;
 
 fn key(f: fn(&mut Press) -> &mut bool) -> Press {
@@ -108,4 +108,38 @@ fn each_card_keeps_its_pick_through_a_move_on_ready_to_play() {
     // the computer's open pick moved with its card: its cursor still on Random, 1P picking for it
     assert_eq!((m.grid_cell(2), m.grid_cell(3)), (None, m.cell(3)));
     assert_eq!(m.driven(Dev::Keys), Some(2));
+}
+
+/// B902: doubles on the keyboard, 1P and 2P (a pad) ready, 3P and 4P open. 1P moves 2P's card onto 4P's slot: the
+/// cursor goes on to the next open card after 2P's old slot, 3P's, where ✕ adds a computer player. With no open card
+/// left it stays on the moved card.
+#[test]
+fn the_cursor_moves_on_to_the_next_open_card_after_a_move() {
+    let pad = Dev::Pad(Entity::from_raw_u32(9).unwrap());
+    let mut m = Menu { screen: Screen::Chars, doubles: true, seats: [Some(Dev::Keys), Some(pad), None, None], ..default() };
+    m.players = [Player::fresh(); 4];
+    m.grid = Grid::fit(16.0 / 9.0);
+    m.step(Dev::Keys, key(|p| &mut p.right));
+    m.step(Dev::Keys, key(|p| &mut p.ok));
+    m.step(pad, key(|p| &mut p.right));
+    m.step(pad, key(|p| &mut p.ok));
+    up_to_cards(&mut m);
+    hover(&mut m, 1);
+    m.step(Dev::Keys, key(|p| &mut p.ok));
+    hover(&mut m, 3);
+    m.step(Dev::Keys, key(|p| &mut p.ok));
+    assert_eq!((m.carry, m.seats), (None, [Some(Dev::Keys), None, None, Some(pad)]));
+    assert_eq!(m.card_hover, Some(2), "on to 3P's open card");
+    m.step(Dev::Keys, key(|p| &mut p.ok));
+    assert!(m.bots[2] && m.driven(Dev::Keys) == Some(2), "✕ there added a computer player");
+    // every card full: the cursor stays on the card it moved
+    for q in [1, 2] {
+        m.bots[q] = true;
+        m.players[q].ready = true;
+    }
+    m.card_hover = Some(3);
+    m.step(Dev::Keys, key(|p| &mut p.ok));
+    m.step(Dev::Keys, key(|p| &mut p.left));
+    m.step(Dev::Keys, key(|p| &mut p.ok));
+    assert_eq!((m.carry, m.seats[2], m.card_hover), (None, Some(pad), Some(2)));
 }
