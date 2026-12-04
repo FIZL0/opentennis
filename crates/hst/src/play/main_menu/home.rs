@@ -533,8 +533,11 @@ impl Menu {
     /// team up, Find a lobby, Join by code), ○ back on Online.
     pub(super) fn go_online(&mut self, dev: Dev, out: &mut Vec<Effect>) {
         self.online_prep(dev, out);
-        // B908: a lobby kept open: that lobby again
-        if !self.reopen_kept(out) {
+        // B908: a lobby kept open: that lobby again (B915a: opened again here, it comes back here: Keep open home on
+        // Online, Leave this page, on the row that first opened it, else the first)
+        if self.reopen_kept(out) {
+            self.net.hosts.get_or_insert(0);
+        } else {
             self.hosts_open(out);
         }
     }

@@ -19,6 +19,8 @@ pub struct Kept {
     players: [Player; 4],
     bots: [bool; 4],
     scroll: [usize; 4],
+    /// B915a: the list menu's Online page row that opened it (or reopened it), if one did.
+    hosts: Option<usize>,
 }
 
 impl Menu {
@@ -49,12 +51,20 @@ impl Menu {
             self.net.prepared = false;
             out.push(Effect::Online(Fx::Net(Cmd::Prepared(false))));
         }
-        self.net.away = Some(Box::new(Kept { go, seats: self.seats, p1: self.p1, players: self.players, bots: self.bots, scroll: self.scroll }));
+        let hosts = self.net.hosts;
+        self.net.away = Some(Box::new(Kept { go, seats: self.seats, p1: self.p1, players: self.players, bots: self.bots, scroll: self.scroll, hosts }));
         (self.net.status, self.net.grab, self.net.edit) = (String::new(), None, None);
-        let tile = self.club.came.take().unwrap_or(if self.net.hosts.is_some() { Row::Online } else { Row::Local });
+        let tile = self.kept_home();
+        self.club.came = None;
         self.net.hosts = None;
         (self.screen, self.sel) = (Screen::Main, self.main_at(tile));
         out.push(Effect::Sound(1));
+    }
+
+    /// The main menu's tile Keep open goes home on: the Clubhouse tile that opened the lobby, else Online if the list
+    /// menu's Online page did, else Match.
+    pub(super) fn kept_home(&self) -> Row {
+        self.club.came.unwrap_or(if self.net.hosts.is_some() { Row::Online } else { Row::Local })
     }
 
     /// An Online entry with a lobby kept: that lobby again, on the select (true: opened).
@@ -62,7 +72,12 @@ impl Menu {
         if !self.lobby_kept() {
             return false;
         }
+        // B915a: whoever opens it again is 1P there (the Online entry's players, `online_prep`)
+        let now = self.p1;
         self.kept_back();
+        if let Some(dev) = now {
+            self.take_p1(dev);
+        }
         // the select opens the lobby again as when it was first opened: Back on it asks (B393)
         self.net.first = true;
         self.net.status = "Back in your lobby.".into();
@@ -71,10 +86,23 @@ impl Menu {
         true
     }
 
+    /// B915a: `dev` takes 1P's seat (and its player), the device there before moving to `dev`'s seat if it had one.
+    fn take_p1(&mut self, dev: Dev) {
+        let Some(old) = self.p1.filter(|&d| d != dev) else { return };
+        let mine = self.seats.iter().position(|&s| s == Some(old));
+        if let Some(j) = self.seats.iter().position(|&s| s == Some(dev)) {
+            self.seats[j] = Some(old);
+        }
+        if let Some(i) = mine {
+            self.seats[i] = Some(dev);
+        }
+        self.p1 = Some(dev);
+    }
+
     /// The kept lobby's select as it was.
     pub(super) fn kept_back(&mut self) {
         let Some(k) = self.net.away.take() else { return };
-        (self.seats, self.p1, self.players, self.bots, self.scroll) = (k.seats, k.p1, k.players, k.bots, k.scroll);
+        (self.seats, self.p1, self.players, self.bots, self.scroll, self.net.hosts) = (k.seats, k.p1, k.players, k.bots, k.scroll, k.hosts);
         self.net.go = Some(k.go);
         if let Some(r) = &self.net.room {
             self.doubles = r.doubles;

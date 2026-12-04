@@ -68,13 +68,18 @@ fn back_home_and_match_again_is_the_same_lobby() {
 
 /// Kept open: the prompt's default row (Back then ✕ keeps it), home on the tile that opened it.
 fn keep(m: &mut Menu) -> Vec<Effect> {
+    keep_as(m, Dev::Keys)
+}
+
+/// Kept open as `dev` presses.
+fn keep_as(m: &mut Menu, dev: Dev) -> Vec<Effect> {
     // ○ steps back one at a time (a ready player's pick undone first)
     let mut fx = Vec::new();
     while m.net.leave.is_none() && fx.len() < 6 {
-        fx.extend(m.step(Dev::Keys, BACK));
+        fx.extend(m.step(dev, BACK));
     }
     assert!(m.net.leave.is_some(), "{fx:?}");
-    fx.extend(m.step(Dev::Keys, OK));
+    fx.extend(m.step(dev, OK));
     assert!(m.lobby_kept() && m.screen == Screen::Main, "{fx:?}");
     fx
 }
@@ -292,4 +297,24 @@ fn in_room_is_off_while_kept() {
     match_again(&mut app.world_mut().resource_mut::<Menu>());
     app.update();
     assert!(in_room(&app), "back in the lobby");
+}
+
+/// B915a: opened from the Clubhouse's Match and reopened from the list menu's Online, a second Keep open goes home on
+/// Online (where it was reopened); reopened from another pad, that pad is 1P in the lobby.
+#[test]
+fn reopened_from_the_list_menu_with_another_pad() {
+    let mut m = in_lobby();
+    assert_eq!(m.kept_home(), Row::Local, "Match opened it");
+    keep(&mut m);
+    let pad = Dev::Pad(bevy::prelude::Entity::from_raw_u32(7).unwrap());
+    let mut fx = Vec::new();
+    m.go_online(pad, &mut fx);
+    assert_eq!((m.screen, m.net.short.as_str()), (Screen::Chars, "AB23"), "the same lobby: {fx:?}");
+    assert_eq!((m.p1, m.seats[0]), (Some(pad), Some(pad)), "the pad that reopened it is 1P");
+    assert!(!m.seats.contains(&Some(Dev::Keys)), "the keyboard no longer holds a seat: {:?}", m.seats);
+    assert_eq!(m.kept_home(), Row::Online, "Keep open goes home on Online, where it was reopened");
+    keep_as(&mut m, pad);
+    // Match again from the Clubhouse: home on Match after the next Keep open
+    match_again(&mut m);
+    assert_eq!(m.kept_home(), Row::Local);
 }
