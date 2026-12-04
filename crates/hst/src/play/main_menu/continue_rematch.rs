@@ -4,12 +4,10 @@
 //! Rematch, which plays the same setup again (a random court or umpire drawn again, as the tile did). It can't be
 //! deleted: it's no save, and goes when another kind of match is set up.
 
-use super::continue_screen::{CARD_W, Card, FACT_H, HEAD_H, READY, fit, fit_centred};
+use super::continue_screen::Card;
 use super::frame::{self, Cell, Geo, Thumb};
-use super::{CHAR_NAMES, Draw, Effect, Menu, SETS, Screen, Tex, Text, WHITE, Who, pointer};
+use super::{CHAR_NAMES, Draw, Effect, Menu, SETS, Screen, Text, Who, pointer};
 
-/// The card's band: the old Rematch tile's blue.
-const BAND: [f32; 3] = [70.0, 100.0, 125.0];
 
 impl Menu {
     /// How many cards the last match puts at the head of the Continue page: one once a local match was played.
@@ -63,38 +61,6 @@ impl Menu {
         let sets = SETS[self.sets.min(SETS.len() - 1)];
         let s = if sets == 1 { "1 set".to_string() } else { format!("Best of {sets}") };
         format!("{s}, {} games", self.games)
-    }
-}
-
-/// The last match's card `ch` high from `[x, y]` at its design size, the saved matches' frame and fact boxes.
-pub(super) fn card(d: &mut Draw, m: &Menu, text: &Text, on: bool, [x, y, ch]: [f32; 3]) {
-    use super::home::{MUTED, ON, PAPER};
-    d.box3([x, y, CARD_W, ch], 12.0, [Some(super::INK), Some(if on { ON } else { WHITE }), Some(PAPER)], 128.0);
-    d.box3([x + 3.0, y + 3.0, CARD_W - 6.0, HEAD_H], 9.0, [None, None, Some(BAND)], 128.0);
-    d.q(Tex::Solid, [0.0; 4], [x, y + 3.0 + HEAD_H, CARD_W, 2.0], super::INK, 128.0);
-    let words = "Ready";
-    let cw = d.width(words, 10.0) + 14.0;
-    let chip_x = x + CARD_W - 9.0 - cw;
-    d.box3([chip_x, y + 3.0 + (HEAD_H - 15.0) / 2.0, cw, 15.0], 6.0, [Some(super::INK), None, Some(READY)], 128.0);
-    d.label(words, chip_x + cw / 2.0, y + 3.0 + (HEAD_H - 10.0) / 2.0 - 0.5, 10.0, cw - 8.0, WHITE);
-    d.outlined(|d| fit(d, "Rematch", x + 10.0, y + 3.0 + (HEAD_H - 14.0) / 2.0, 14.0, chip_x - x - 16.0, WHITE));
-    // the middle: Singles / Doubles big, the players in a pill under it, then what it is
-    let top = y + 5.0 + HEAD_H;
-    let room = ch - (3.0 + HEAD_H + 2.0 + 6.0 + FACT_H + 6.0);
-    let cy = top + room / 2.0;
-    let cx = x + CARD_W / 2.0;
-    d.outlined(|d| fit_centred(d, m.rematch_mode(), cx, cy - 34.0, 24.0, CARD_W - 20.0, WHITE));
-    let pill = [x + 14.0, cy - 2.0, CARD_W - 28.0, 22.0];
-    frame::rounded(d, pill, pill[3] / 2.0, frame::NAVY, 128.0);
-    fit_centred(d, &m.rematch_players(), cx, pill[1] + 5.0, 12.0, pill[2] - 12.0, WHITE);
-    fit_centred(d, "Last match played", cx, cy + 28.0, 10.0, CARD_W - 20.0, MUTED);
-    let facts = [("COURT", m.court_short(text, m.court)), ("LENGTH", m.rematch_length())];
-    let fw = (CARD_W - 12.0 - 4.0) / 2.0;
-    for (n, (label, value)) in facts.iter().enumerate() {
-        let r = [x + 6.0 + (fw + 4.0) * n as f32, y + ch - 6.0 - FACT_H, fw, FACT_H];
-        d.box3(r, 6.0, [Some(super::INK), Some(PAPER), Some(PAPER)], 128.0);
-        fit(d, label, r[0] + 6.0, r[1] + 3.5, 7.0, fw - 12.0, MUTED);
-        fit(d, value, r[0] + 6.0, r[1] + 12.0, 10.5, fw - 12.0, super::INK);
     }
 }
 

@@ -6,8 +6,8 @@
 //! Can't resume with the reason). △ / L / Del deletes the chosen save after a confirm. Laid out across the whole view
 //! (`Grid::extra`), the cards in as many rows as the width needs and scaled as one, so any aspect ratio fits.
 
-use super::super::menu::saved_board;
 use super::frame::{self, Cell, Geo, Thumb};
+use super::match_card;
 use super::{CHAR_NAMES, COURTS, Dev, Draw, Effect, Menu, Press, Screen, Tex, Text, UMPIRES, WHITE, Who, pointer};
 use crate::play::save_game::{self, Head, MatchSave, Mode, Saves};
 use crate::play::tournament::Cup;
@@ -375,78 +375,11 @@ pub(super) fn cancelled(m: &mut Menu) {
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
-/// The cards' picture colours (B747: the main menu's Local and Online backdrops), grey when it can't be resumed, and
-/// the chips' fills (the main menu's Continue chip).
-const LOCAL: [f32; 3] = [100.0, 116.0, 96.0];
-const ONLINE: [f32; 3] = [92.0, 108.0, 122.0];
-const DEAD: [f32; 3] = [100.0; 3];
-pub(super) const READY: [f32; 3] = [23.0, 84.0, 48.0];
-pub(super) const STUCK: [f32; 3] = [46.0, 50.0, 58.0];
-/// A card's fact boxes' height (design units).
-pub(super) const FACT_H: f32 = 28.0;
-
-/// B750: a card's design width (units, scaled as one to fit), its mode band's height, the most a card
-/// is scaled up and the gap between cards. B805: sized as if the most saves kept ([`save_game::KEEP`]) were all there,
-/// so one save is a card among the list's, not the whole screen.
-pub(super) const CARD_W: f32 = 240.0;
-pub(super) const HEAD_H: f32 = 24.0;
+/// The most a card is scaled up (B805: the cards are sized as if the most saves kept were all there).
 const MAX_SCALE: f32 = 1.25;
-pub(super) const GAP: f32 = 8.0;
-/// The pause board's scale on a card: across the card inside its margins.
-const BOARD_K: f32 = (CARD_W - 12.0) / saved_board::WIDTH;
-/// The seat tags' and character pills' words on the board (disc px).
-const TAG_SIZE: f32 = 18.0;
-const PILL_SIZE: f32 = 13.0;
 /// The foot: the navy bar's and Resume's height, Resume's width.
 const FOOT_H: f32 = 40.0;
 const START_W: f32 = 190.0;
-
-/// The colour of save `c`'s picture.
-fn picture_fill(c: &Card) -> [f32; 3] {
-    match (c.refusal.is_some(), c.online()) {
-        (true, _) => DEAD,
-        (_, true) => ONLINE,
-        _ => LOCAL,
-    }
-}
-
-/// Save `c`'s chip: its words and fill.
-fn chip(c: &Card) -> (String, [f32; 3]) {
-    match &c.refusal {
-        Some(r) => (r.clone(), STUCK),
-        None => ("Ready".into(), READY),
-    }
-}
-
-/// B750: save `h`'s pause board as its card shows it.
-fn board_of(h: &Head) -> saved_board::Board {
-    saved_board::board(&h.summary, h.setup.sets, h.setup.games, if h.setup.singles { 2 } else { 4 })
-}
-
-/// B750: the cards' design height: the tallest board among `cards` (all the same height, so they line up).
-fn card_h(cards: &[Card]) -> f32 {
-    let board = cards.iter().map(|c| board_of(&c.head).size[1]).fold(112.0, f32::max) * BOARD_K;
-    3.0 + HEAD_H + 2.0 + board + 6.0 + FACT_H + 6.0
-}
-
-/// The cards' grid in the room `[x, y, w, h]` for `n` cards `card_h` high: how many across, the scale and the first
-/// card's corner. B805: laid out for room for [`save_game::KEEP`] cards (as many across as shows that many biggest),
-/// so the size doesn't change with the count; the cards there sit in reading order, centred in the room.
-pub(super) fn grid(n: usize, card_h: f32, [x, y, w, h]: [f32; 4]) -> (usize, f32, [f32; 2]) {
-    let slots = n.max(save_game::KEEP);
-    let fit = |cols: usize| {
-        let rows = slots.div_ceil(cols);
-        ((w - GAP * (cols - 1) as f32) / cols as f32 / CARD_W).min((h - GAP * (rows - 1) as f32) / rows as f32 / card_h)
-    };
-    let cols = (2..=slots).fold(1, |best, c| if fit(c) > fit(best) + 0.001 { c } else { best });
-    let s = fit(cols).min(MAX_SCALE);
-    // the cards there: as many across as fit, no more than there are
-    let cols = cols.min(n.max(1));
-    let rows = n.max(1).div_ceil(cols);
-    let (cw, ch) = (CARD_W * s, card_h * s);
-    let used = [cols as f32 * cw + (cols - 1) as f32 * GAP, rows as f32 * ch + (rows - 1) as f32 * GAP];
-    (cols, s, [x + (w - used[0]) / 2.0, y + (h - used[1]) / 2.0])
-}
 
 /// The Continue screen over the main one.
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
@@ -480,24 +413,26 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
         ([l, fy, r - l - sw - 10.0, FOOT_H], [r - sw, fy, sw, FOOT_H], fy)
     };
     let room = [l, top + 16.0, r - l, room_foot - 10.0 - (top + 16.0)];
-    let ch = card_h(&m.saved.list);
-    let (cols, s, [x0, y0]) = grid(n, ch, room);
-    let mut hand = [x0 - 60.0, y0];
+    // F77: the shared match card, laid out for room for the most saves kept so the size doesn't change with the count
+    let g = match_card::grid(n, save_game::KEEP, MAX_SCALE, room);
+    let s = g.1;
+    let mut hand = [g.2[0] - 60.0, g.2[1]];
     for i in 0..n {
-        let at = [x0 + (i % cols) as f32 * (CARD_W * s + GAP), y0 + (i / cols) as f32 * (ch * s + GAP)];
+        let at = match_card::at(g, i);
+        let card = match (m.save_at(i), m.saved.cup.as_ref()) {
+            _ if m.rematch_at(i) => match_card::of_rematch(m, text),
+            (Some(c), _) => match_card::of_save(m, text, c),
+            (None, Some(cup)) => match_card::of_cup(m, cup),
+            (None, None) => continue,
+        };
         let mark = d.mark();
-        match (m.save_at(i), m.saved.cup.as_ref()) {
-            _ if m.rematch_at(i) => super::continue_rematch::card(d, m, text, i == sel, [at[0], at[1], ch]),
-            (Some(c), _) => card(d, m, text, c, i == sel, [at[0], at[1], ch]),
-            (None, Some(cup)) => super::continue_cup::card(d, cup, i == sel, [at[0], at[1], ch]),
-            (None, None) => {}
-        }
+        match_card::draw(d, m, &card, i == sel, at);
         d.scale_since(mark, at, s);
         // a tap picks it; on the chosen one, resumes it
         let press = if i == sel { pointer::OK } else { Press::default() };
-        d.hit([at[0], at[1], CARD_W * s, ch * s], pointer::Act::Row(i, press));
+        d.hit([at[0], at[1], match_card::W * s, match_card::H * s], pointer::Act::Row(i, press));
         if i == sel {
-            hand = [at[0] - 56.0, at[1] + ch * s / 2.0 - 16.0];
+            hand = [at[0] - 56.0, at[1] + match_card::H * s / 2.0 - 16.0];
         }
     }
     if m.rematch_at(sel) {
@@ -521,11 +456,6 @@ fn tab(d: &mut Draw) {
     d.anchor = super::Anchor::Centre;
 }
 
-/// The `n`th board sheet ([`saved_board::SHEETS`]), read after the courts' pictures (`read_sheets`).
-const fn board_sheet(k: usize) -> Tex {
-    Tex::Sheet(super::EXTRA + 2 + COURTS + k)
-}
-
 /// `s` left-aligned from `x` in at most `max` across, shrunk as a whole (about its middle line) when it's wider: never
 /// cut or squeezed (B750).
 pub(super) fn fit(d: &mut Draw, s: &str, x: f32, y: f32, size: f32, max: f32, rgb: [f32; 3]) {
@@ -537,64 +467,6 @@ pub(super) fn fit(d: &mut Draw, s: &str, x: f32, y: f32, size: f32, max: f32, rg
 pub(super) fn fit_centred(d: &mut Draw, s: &str, cx: f32, y: f32, size: f32, max: f32, rgb: [f32; 3]) {
     let k = (max / d.width(s, size).max(1.0)).min(1.0);
     d.centred(s, cx, y + size * (1.0 - k) / 2.0, size * k, rgb);
-}
-
-/// Match player `p`'s seat tag in save `h`: "1P".."4P" for a seat with a person at it, "COM" for the computer's.
-fn seat_tag(h: &Head, p: usize) -> String {
-    if h.setup.humans.get(p) == Some(&true) { format!("{}P", p + 1) } else { "COM".into() }
-}
-
-/// Save `c`'s card `ch` high from `[x, y]` at its design size, in the main menu panel's style (B747): an ink-rimmed
-/// paper box (a gold ring when chosen), a band in the mode's colour with the mode and the chip, the pause menu's score board, then the court and
-/// when it was saved in two fact boxes.
-fn card(d: &mut Draw, m: &Menu, text: &Text, c: &Card, on: bool, [x, y, ch]: [f32; 3]) {
-    use super::home::{MUTED, ON, PAPER};
-    let h = &c.head;
-    d.box3([x, y, CARD_W, ch], 12.0, [Some(super::INK), Some(if on { ON } else { WHITE }), Some(PAPER)], 128.0);
-    // the band: the mode's backdrop, an ink rule under it
-    d.box3([x + 3.0, y + 3.0, CARD_W - 6.0, HEAD_H], 9.0, [None, None, Some(picture_fill(c))], 128.0);
-    d.q(Tex::Solid, [0.0; 4], [x, y + 3.0 + HEAD_H, CARD_W, 2.0], super::INK, 128.0);
-    // the chip at the band's right, the mode at its left in what's left
-    let (words, fill) = chip(c);
-    let cw = (d.width(&words, 10.0) + 14.0).min(CARD_W * 0.55);
-    let chip_x = x + CARD_W - 9.0 - cw;
-    d.box3([chip_x, y + 3.0 + (HEAD_H - 15.0) / 2.0, cw, 15.0], 6.0, [Some(super::INK), None, Some(fill)], 128.0);
-    d.label(&words, chip_x + cw / 2.0, y + 3.0 + (HEAD_H - 10.0) / 2.0 - 0.5, 10.0, cw - 8.0, WHITE);
-    let mode = format!("{} {}", if c.online() { "Online" } else { "Local" }, if h.setup.singles { "singles" } else { "doubles" });
-    d.outlined(|d| fit(d, &mode, x + 10.0, y + 3.0 + (HEAD_H - 14.0) / 2.0, 14.0, chip_x - x - 16.0, WHITE));
-    // no names line: the board's pills name every player
-    let ty = y + 5.0 + HEAD_H;
-    // the pause menu's score board, its faces, seat tags and character pills; a shorter board than the screen's
-    // tallest sits in the middle of the room
-    let board = board_of(h);
-    let k = BOARD_K;
-    let room_h = ch - (3.0 + HEAD_H + 2.0 + 6.0 + FACT_H + 6.0);
-    let (bx, by) = (x + 6.0, ty + (room_h - board.size[1] * k) / 2.0);
-    let at = |r: [f32; 4]| [bx + r[0] * k, by + r[1] * k, r[2] * k, r[3] * k];
-    for p in &board.pieces {
-        d.q(board_sheet(p.sheet), p.src, at(p.dst), WHITE, p.alpha);
-    }
-    for (p, &f) in board.faces.iter().enumerate() {
-        let [fx, fy, fw, fh] = at(f);
-        d.q(Tex::Face(m.save_who(h, p)), [0.0, 0.0, 64.0, 64.0], [fx + fw * 0.06, fy + fh * 0.06, fw * 0.88, fh * 0.88], WHITE, 128.0);
-        let [tx, tyy, tw, th] = at(board.tags[p]);
-        let tag = seat_tag(h, p);
-        d.outlined(|d| fit_centred(d, &tag, tx + tw / 2.0, tyy + (th - TAG_SIZE * k) / 2.0, TAG_SIZE * k, tw, WHITE));
-        let name = m.save_name(h, p);
-        let pill = at(board.pill(p, d.width(&name, PILL_SIZE) + 10.0));
-        frame::rounded(d, pill, pill[3] / 2.0, frame::NAVY, 128.0);
-        fit_centred(d, &name, pill[0] + pill[2] / 2.0, pill[1] + (pill[3] - PILL_SIZE * k) / 2.0, PILL_SIZE * k, pill[2] - 3.0 * k, WHITE);
-    }
-    // the court and the date in fact boxes at the foot
-    let court = m.court_short(text, m.save_court(h));
-    let facts = [("COURT", court), ("SAVED", ago(h.saved, now()))];
-    let fw = (CARD_W - 12.0 - 4.0) / 2.0;
-    for (n, (label, value)) in facts.iter().enumerate() {
-        let r = [x + 6.0 + (fw + 4.0) * n as f32, y + ch - 6.0 - FACT_H, fw, FACT_H];
-        d.box3(r, 6.0, [Some(super::INK), Some(PAPER), Some(PAPER)], 128.0);
-        fit(d, label, r[0] + 6.0, r[1] + 3.5, 7.0, fw - 12.0, MUTED);
-        fit(d, value, r[0] + 6.0, r[1] + 12.0, 10.5, fw - 12.0, super::INK);
-    }
 }
 
 /// The chosen save's navy bar (court, umpire, length, server) in `bar` and its Resume button in `start`.
@@ -848,25 +720,22 @@ pub(super) mod tests {
     /// The cards fit their room at every aspect ratio: inside it, never wider than it, scaled as one.
     #[test]
     fn cards_fit_each_aspect() {
+        use super::match_card::{H, W, at, grid};
         let extra = |a: f32| (640.0 / super::super::super::widescreen::share(a) - 640.0) / 2.0;
         for a in [9.0 / 19.5, 3.0 / 4.0, 4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0] {
             let e = extra(a);
-            // B750: the 4:3 screen's room and a tall view's, cards as high as singles' board and doubles' best of 5
-            let mut tallest = with_saves(1);
-            (tallest.saved.list[0].head.setup.singles, tallest.saved.list[0].head.setup.sets) = (false, 3);
-            let heights = [card_h(&with_saves(1).saved.list), card_h(&tallest.saved.list)];
-            assert!(heights[1] > heights[0]);
-            for (n, room_h, ch) in (1..=save_game::KEEP).flat_map(|n| [300.0, 900.0].into_iter().flat_map(move |rh| heights.map(|ch| (n, rh, ch)))) {
+            for (n, room_h) in (1..=save_game::KEEP).flat_map(|n| [300.0, 900.0].map(|rh| (n, rh))) {
                 let room = [-e + 16.0, 66.0, 640.0 + 2.0 * e - 32.0, room_h];
-                let (cols, s, [x, y]) = grid(n, ch, room);
-                let rows = n.div_ceil(cols);
-                let w = cols as f32 * CARD_W * s + (cols - 1) as f32 * GAP;
-                let h = rows as f32 * ch * s + (rows - 1) as f32 * GAP;
+                let g = grid(n, save_game::KEEP, MAX_SCALE, room);
+                let s = g.1;
                 assert!(s <= MAX_SCALE);
-                assert!(x >= room[0] - 0.01 && x + w <= room[0] + room[2] + 0.01 && y >= room[1] - 0.01 && y + h <= room[1] + room[3] + 0.01, "{a} {n}");
+                for i in 0..n {
+                    let [x, y] = at(g, i);
+                    assert!(x >= room[0] - 0.01 && x + W * s <= room[0] + room[2] + 0.01 && y >= room[1] - 0.01 && y + H * s <= room[1] + room[3] + 0.01, "{a} {n}");
+                }
                 assert!(s > 0.4, "{a} {n}: {s}");
                 // B805: one save's card is as big as one of five's
-                assert_eq!(s, grid(save_game::KEEP, ch, room).1, "{a} {n}");
+                assert_eq!(s, grid(save_game::KEEP, save_game::KEEP, MAX_SCALE, room).1, "{a} {n}");
             }
         }
     }

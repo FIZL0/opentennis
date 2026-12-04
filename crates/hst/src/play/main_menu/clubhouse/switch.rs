@@ -1,7 +1,8 @@
-//! F53 (concept K10, option 1): the who's-playing switch over the Clubhouse's tiles: Just me, Friends here or Online,
-//! which changes what each mode tile does (its tagline says). L1 / R1 flip it from anywhere on home; ↑ from the top
-//! tiles reaches it and ←→ move along it there; a tap on a part picks it. A page a mode tile opens names who's playing
-//! in a chip on its title band (`chip`).
+//! F53 (concept K10, option 1) brought who's playing to the Clubhouse; F77 (concept K17, option A) made it the Online
+//! toggle top left: off, the mode tiles play here (a second controller joins on the character select); on, they play
+//! in a lobby, and the toggle shows the session's code, the one every lobby it hosts gives friends. L1 / R1 (Q / E on the
+//! keyboard) flip it from anywhere on home, ✕ on it or a tap too; ↑ from the top tiles reaches it. A page a mode tile
+//! opens names who's playing in a chip on its title band (`chip`).
 
 use super::*;
 
@@ -18,8 +19,6 @@ pub(in crate::play::main_menu) enum Party {
 }
 
 impl Party {
-    pub(super) const ALL: [Party; 3] = [Party::Solo, Party::Friends, Party::Online];
-
     /// Its words on the switch and on a page's chip.
     pub(in crate::play::main_menu) fn words(self) -> &'static str {
         match self {
@@ -27,12 +26,6 @@ impl Party {
             Party::Friends => "Friends here",
             Party::Online => "Online",
         }
-    }
-
-    /// The next one along (`by` 1) or back (-1), stopping at the ends.
-    fn step(self, by: i32) -> Self {
-        let i = Party::ALL.iter().position(|&p| p == self).unwrap_or(0) as i32;
-        Party::ALL[(i + by).clamp(0, 2) as usize]
     }
 }
 
@@ -51,14 +44,17 @@ impl Menu {
         self.club.party
     }
 
-    /// The switch moved `by` one along (L1 / R1, or ←→ on it): the tiles' taglines follow. Whether it moved.
-    pub(super) fn party_step(&mut self, by: i32, out: &mut Vec<Effect>) -> bool {
-        let to = self.club.party.step(by);
-        self.party_set(to, out)
+    /// F77: the Online toggle flipped (L1 / R1, Q / E, ✕ on it, a tap): the tiles' taglines follow; turned off, the
+    /// network is let go (the session's code stays for the next time it's on).
+    pub(in crate::play::main_menu) fn party_flip(&mut self, out: &mut Vec<Effect>) {
+        let to = if self.club.party == Party::Online { Party::Solo } else { Party::Online };
+        self.party_set(to, out);
+        if to == Party::Solo {
+            out.push(Effect::Online(super::super::online::Fx::Off));
+        }
     }
 
-    /// The switch set to `to` (a tap on its part): the hover kept on its row (online's pills come and go under the
-    /// tiles). Whether it changed.
+    /// Who's playing set to `to`: the hover kept on its row. Whether it changed.
     pub(super) fn party_set(&mut self, to: Party, out: &mut Vec<Effect>) -> bool {
         if to == self.club.party {
             return false;
@@ -70,51 +66,64 @@ impl Menu {
         out.push(Effect::Sound(0));
         true
     }
-
-    /// A tap on the switch's part `i`.
-    pub(in crate::play::main_menu) fn party_tap(&mut self, i: usize, out: &mut Vec<Effect>) {
-        if let Some(&p) = Party::ALL.get(i) {
-            self.party_set(p, out);
-        }
-    }
 }
 
-/// The switch: three parts, the chosen one yellow in a gold ring, the others muted; the L1 / R1 keys either side where
-/// they fit. B816b: while the hover is on it, the chosen part itself stands out (no band behind the strip): lifted, in
-/// a wider white-edged gold ring, a brighter yellow; the ring stays inside the gap to the next part.
+/// The toggle's words: "Online off", or "Online" and the session's code.
+pub(super) fn words(m: &Menu) -> String {
+    if m.club.party == Party::Online { format!("Online {}", crate::net::session_code()) } else { "Online off".into() }
+}
+
+/// The toggle: a pill top left, yellow in a gold ring while on (white-edged and lifted while the hover is on it), muted
+/// while off; a light at its left lit while on, the button that flips it at its right (L1, Q on the keyboard; none
+/// on touch).
 pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, _t: f32) {
-    for (k, (&[x, y, w, h], p)) in lay.switch.iter().zip(Party::ALL).enumerate() {
-        let on = p == m.club.party;
-        let lift = if on && focused { LIFT } else { 0.0 };
-        let y = y - lift;
-        if on && focused {
-            let pad = 4.5;
-            d.pill_at([x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad], [WHITE, GOLD, GOLD], 128.0);
-        } else if on {
-            d.pill_at([x - 3.0, y - 3.0, w + 6.0, h + 6.0], [GOLD, GOLD, GOLD], 128.0);
-        }
-        let fill = match (on, focused) {
-            (true, true) => BRIGHT,
-            (true, false) => YELLOW,
-            _ => MUTED,
-        };
-        d.pill_at([x, y, w, h], [INK, WHITE, fill], 128.0);
-        d.label(p.words(), x + w / 2.0, y + (h - 16.0) / 2.0, 16.0, w - 16.0, if on { INK } else { WHITE });
-        d.hit([x, y, w, h], pointer::Act::Tab(k));
+    let on = m.club.party == Party::Online;
+    let [x, y, w, h] = lay.toggle;
+    let y = if focused { y - LIFT } else { y };
+    if focused {
+        let pad = 4.5;
+        d.pill_at([x - pad, y - pad, w + 2.0 * pad, h + 2.0 * pad], [WHITE, GOLD, GOLD], 128.0);
+    } else if on {
+        d.pill_at([x - 3.0, y - 3.0, w + 6.0, h + 6.0], [GOLD, GOLD, GOLD], 128.0);
     }
-    if let Some(keys) = lay.keys {
-        for ([x, y, w, h], word) in keys.into_iter().zip(["L1", "R1"]) {
-            d.box3([x, y, w, h], 4.0, [Some(INK), Some([122.0, 119.0, 124.0]), Some([122.0, 119.0, 124.0])], 128.0);
-            d.label(word, x + w / 2.0, y + 3.0, 13.0, w - 4.0, INK);
-        }
+    let fill = match (on, focused) {
+        (true, true) => BRIGHT,
+        (true, false) => YELLOW,
+        (false, true) => [90.0, 86.0, 100.0],
+        _ => MUTED,
+    };
+    d.pill_at([x, y, w, h], [INK, WHITE, fill], 128.0);
+    // the light
+    let r = h - 14.0;
+    d.disc([x + 8.0, y + 7.0, r, r], INK);
+    d.disc([x + 10.0, y + 9.0, r - 4.0, r - 4.0], if on { [40.0, 118.0, 60.0] } else { [52.0, 50.0, 58.0] });
+    // the button, where there's one
+    let key = match m.lead() {
+        _ if super::super::osk::mobile() => None,
+        Some(Dev::Keys) => Some("Q"),
+        _ => Some("L1"),
+    };
+    let mut right = x + w - 8.0;
+    if let Some(k) = key {
+        let kw = d.width(k, 12.0) + 10.0;
+        right -= kw;
+        d.box3([right, y + (h - 18.0) / 2.0, kw, 18.0], 4.0, [Some(INK), Some(KEY), Some(KEY)], 128.0);
+        d.label(k, right + kw / 2.0, y + (h - 18.0) / 2.0 + 2.5, 12.0, kw - 4.0, INK);
+        right -= 6.0;
     }
+    let left = x + 8.0 + r + 6.0;
+    let words = words(m);
+    d.label(&words, (left + right) / 2.0, y + (h - 15.0) / 2.0, 15.0, right - left, if on { INK } else { WHITE });
+    d.hit([x, y, w, h], pointer::Act::Tab(0));
 }
 
 const YELLOW: [f32; 3] = [128.0, 108.0, 37.0];
 const MUTED: [f32; 3] = [70.0, 67.0, 80.0];
-/// B816b: the chosen part while the hover is on the switch: brighter, and lifted this far.
+/// B816b: the toggle on while the hover is on it: brighter, and lifted this far.
 const BRIGHT: [f32; 3] = [128.0, 124.0, 72.0];
 const LIFT: f32 = 4.0;
+/// The button's grey.
+const KEY: [f32; 3] = [122.0, 119.0, 124.0];
 
 #[cfg(test)]
 mod tests {
@@ -127,29 +136,35 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_steps_and_stops_at_its_ends() {
+    fn the_toggle_flips_and_lets_the_network_go_when_off() {
         let mut m = home();
         let mut out = Vec::new();
-        assert!(!m.party_step(-1, &mut out));
-        assert!(m.party_step(1, &mut out));
-        assert_eq!(m.party(), Party::Friends);
-        assert!(m.party_step(1, &mut out));
-        assert!(!m.party_step(1, &mut out));
-        assert_eq!((m.party(), out.len()), (Party::Online, 2));
+        m.party_flip(&mut out);
+        assert_eq!(m.party(), Party::Online);
+        assert!(matches!(out[..], [Effect::Sound(0)]), "{out:?}");
+        let code = words(&m);
+        assert!(code.starts_with("Online ") && code.len() == "Online ".len() + 4, "{code}");
+        m.party_flip(&mut out);
+        assert_eq!(m.party(), Party::Solo);
+        assert!(out.contains(&Effect::Online(super::super::super::online::Fx::Off)));
+        assert_eq!(words(&m), "Online off");
+        m.party_flip(&mut out);
+        assert_eq!(words(&m), code, "the same code the next time it's on");
     }
 
     #[test]
-    fn online_brings_its_pills_and_keeps_the_hover() {
+    fn find_and_join_are_tiles_whatever_the_toggle() {
         let mut m = home();
         let mut out = Vec::new();
-        assert!(!m.main_rows().contains(&Row::FindLobby));
-        m.party_tap(2, &mut out);
-        let rows = m.main_rows();
-        assert!(rows.contains(&Row::FindLobby) && rows.contains(&Row::JoinCode));
-        assert_eq!(rows[m.sel], Row::Local);
+        for _ in 0..2 {
+            let rows = m.main_rows();
+            let shown: Vec<Row> = shown(&rows).into_iter().map(|p| p.1).collect();
+            assert_eq!(shown[shown.len() - 2..], [Row::FindLobby, Row::JoinCode]);
+            m.party_flip(&mut out);
+        }
         m.sel = m.main_at(Row::JoinCode);
-        m.party_tap(0, &mut out);
-        assert_eq!(m.main_rows()[m.sel], Row::Switch, "its pill gone, the hover on the switch");
+        m.party_flip(&mut out);
+        assert_eq!(m.main_rows()[m.sel], Row::JoinCode, "the hover stays put");
     }
 
     #[test]

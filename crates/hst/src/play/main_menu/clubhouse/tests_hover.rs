@@ -38,24 +38,20 @@ fn the_chosen_tile_has_one_clean_border() {
     }
 }
 
-/// Hovered, the switch draws nothing under the whole strip; its chosen part sits higher and wider than at rest.
+/// Hovered, the Online toggle lifts and grows its ring; at rest it sits in its place top left.
 #[test]
-fn the_hovered_switch_lifts_its_part_not_a_band() {
+fn the_hovered_toggle_lifts() {
     let text = text();
     let mut m = home();
     let rows = m.main_rows();
     m.sel = m.main_at(Row::Switch);
     let lay = lay(m.grid.view, &rows);
-    let [sx, _, sw, _] = lay.switch_box();
-    let chosen = |focused: bool| {
+    let ring = |focused: bool| {
         let mut d = draw(&text);
         switch::draw(&mut d, &m, &lay, focused, 0.0);
-        assert!(!d.out.iter().any(|q| q.tex == Tex::Solid && q.dst[0] < sx + 1.0 && q.dst[0] + q.dst[2] > sx + sw - 1.0), "no band behind the strip");
         d.out.iter().filter(|q| q.tex == Tex::Solid).map(|q| q.dst).next().unwrap()
     };
-    let (rest, hover) = (chosen(false), chosen(true));
+    let (rest, hover) = (ring(false), ring(true));
     assert!(hover[1] < rest[1] && hover[2] > rest[2], "{rest:?} {hover:?}");
-    // the ring stays clear of the next part
-    let next = lay.switch[1];
-    assert!(hover[0] + hover[2] < next[0] - 1.0, "{hover:?} {next:?}");
+    assert!(lay.toggle[0] < lay.view[0] + 20.0, "top left: {:?}", lay.toggle);
 }

@@ -14,7 +14,8 @@ fn saves(rematch: bool) -> Menu {
 }
 
 fn tile_rows(m: &Menu) -> Vec<Row> {
-    shown(&m.main_rows()).into_iter().map(|(_, r)| r).filter(|r| !matches!(r, Row::Update | Row::ModUpdates)).collect()
+    // F77: Find a lobby and Join by code are a line of their own under the rest (`switch::tests`)
+    shown(&m.main_rows()).into_iter().map(|(_, r)| r).filter(|r| !matches!(r, Row::Update | Row::ModUpdates | Row::FindLobby | Row::JoinCode)).collect()
 }
 
 #[test]
@@ -28,7 +29,8 @@ fn match_first_continue_last() {
     assert_eq!(saves(true).main_rows()[0], Local);
 }
 
-/// At 16:9 and 4:3: Match's tile is top left, Continue's the bottom one reaching the right edge (bottom right with
+/// At 16:9 and 4:3: Match's tile is top left, Continue's the bottom one of the mode tiles (F77: over Find a lobby and
+/// Join by code's line) reaching the right edge (bottom right with
 /// six tiles), and a tap in the middle of each tile picks that tile's row.
 #[test]
 fn match_top_left_continue_bottom_right() {
@@ -42,7 +44,8 @@ fn match_top_left_continue_bottom_right() {
             let rects = lay.rects(&rows);
             let at = |r: Row| rects[rows.iter().position(|&x| x == r).unwrap()];
             let (mt, ct) = (at(Row::Local), at(Row::Continue));
-            for t in &lay.tiles {
+            let mode_tiles = &lay.tiles[..lay.tiles.len() - 2];
+            for t in mode_tiles {
                 assert!(mt[0] <= t[0] + 0.01 && mt[1] <= t[1] + 0.01, "{aspect}: Match {mt:?} not top left of {t:?}");
                 assert!(ct[1] + 0.01 >= t[1] && ct[0] + ct[2] + 0.01 >= t[0] + t[2], "{aspect}: Continue {ct:?} not bottom right of {t:?}");
             }

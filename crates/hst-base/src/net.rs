@@ -1315,6 +1315,8 @@ pub enum Cmd {
     Quick(Room),
     /// Join by code (a ticket, or a bare endpoint ID looked up on the DHT) with these picks.
     Join(String, Vec<Pick>),
+    /// F77: look a short code up without joining (`Event::Peeked`), for Join by code to show the lobby first.
+    Peek(String),
     /// This player's name for the lobby (sent in the Hello; before Host/Join/Quick).
     Name(String),
     /// B450: this machine's installed court mods (ids; sent in the Hello, before Host/Join/Quick like `Name`).
@@ -1410,6 +1412,9 @@ pub enum Event {
     /// but goes nowhere.
     Joinable,
     Found(Vec<Listing>),
+    /// F77: a short code looked up (`Cmd::Peek`): whether an open lobby is under it, and its host's endpoint ID (as a
+    /// listing's `id`) when it is.
+    Peeked(String, Option<String>),
     /// The lobby as it is now (host and joiners alike).
     Room(Room),
     /// The host started: the match's line-up and which peer this machine is (its seats' `peer`). The connections stay
@@ -1779,7 +1784,7 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
         None => cmds.recv().await,
     } {
         #[cfg(not(target_arch = "wasm32"))]
-        if matches!(c, Cmd::Host(_) | Cmd::Find | Cmd::Quick(_) | Cmd::Join(..)) {
+        if matches!(c, Cmd::Host(_) | Cmd::Find | Cmd::Quick(_) | Cmd::Join(..) | Cmd::Peek(_)) {
             cx.revive_dht(&mut dht_since).await;
         }
         match c {
@@ -1803,7 +1808,7 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                             Some(Cmd::Name(n)) => name = Some(n),
                             Some(Cmd::Courts(c)) => courts = Some(c),
                             Some(Cmd::Seat(n)) => seat = Some(n),
-                            Some(c @ (Cmd::Host(_) | Cmd::Join(..) | Cmd::Quick(_) | Cmd::Find)) => {
+                            Some(c @ (Cmd::Host(_) | Cmd::Join(..) | Cmd::Quick(_) | Cmd::Find | Cmd::Peek(_))) => {
                                 cut = Some(c);
                                 break;
                             }
@@ -1850,6 +1855,22 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
             Cmd::Join(code, picks) => {
                 join(&cx, &code, picks, &mut cmds).await;
             }
+            // F77: one lookup (a code just rolled can be slow to show: Join itself asks again), cut by whatever comes next
+            Cmd::Peek(code) if is_short(&code) => {
+                tokio::select! {
+                    r = lookup_for(&cx.dht, &code, PEEK_SECS) => {
+                        let id = match r {
+                            Ok(Some((t, seq))) if fresh(seq) => Some(ticket_id(&t).unwrap_or_default()),
+                            _ => None,
+                        };
+                        cx.say(Event::Peeked(code, id));
+                    }
+                    c = cmds.recv() => match c {
+                        Some(c) => cut = Some(c),
+                        None => return,
+                    },
+                }
+            }
             Cmd::Name(n) => cx.name = n,
             Cmd::Courts(c) => cx.courts = c,
             Cmd::Seat(n) => cx.seat = n,
@@ -1858,6 +1879,17 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
     }
     if let Some(ep) = &cx.ep {
         ep.close().await;
+    }
+}
+
+/// F77: how long a code's peek waits for the lookup.
+const PEEK_SECS: u64 = 15;
+
+/// F77: the endpoint ID a short code's record (a ticket, or a bare ID) dials, as a listing's `id`.
+fn ticket_id(t: &str) -> Option<String> {
+    match t.parse::<EndpointTicket>() {
+        Ok(t) => Some(EndpointAddr::from(t).id.to_string()),
+        Err(_) => t.parse::<EndpointId>().ok().map(|id| id.to_string()),
     }
 }
 
