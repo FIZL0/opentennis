@@ -3,13 +3,10 @@
 //! the round, the match and the field, and Resume, which opens the cup's Standings at its next match. △ deletes the
 //! saved cup after the same confirm as a match's. The Singles / Doubles / Tournament list only ever says "Tournament".
 
-use super::continue_screen::{CARD_W, FACT_H, HEAD_H, READY, fit, fit_centred};
 use super::frame::{self, Cell, Geo, Thumb};
-use super::{Draw, Effect, Menu, Tex, WHITE, pointer};
+use super::{Draw, Effect, Menu, pointer};
 use crate::play::tournament::{Cup, Side};
 
-/// The card's band: the Continue tab's gold.
-const BAND: [f32; 3] = [128.0, 105.0, 31.0];
 
 impl Menu {
     /// The Continue screen's cards: B821: the last match played, then the saved matches, then the saved tournament.
@@ -67,40 +64,8 @@ fn drawn(c: &Cup) -> usize {
 }
 
 /// "Round 2 of 3".
-fn round_of(c: &Cup) -> String {
+pub(super) fn round_of(c: &Cup) -> String {
     format!("{} of {}", c.next().map_or(c.rounds(), |(r, _)| r + 1), c.rounds())
-}
-
-/// The tournament's card `ch` high from `[x, y]` at its design size, the match cards' frame and fact boxes.
-pub(super) fn card(d: &mut Draw, c: &Cup, on: bool, [x, y, ch]: [f32; 3]) {
-    use super::home::{MUTED, ON, PAPER};
-    d.box3([x, y, CARD_W, ch], 12.0, [Some(super::INK), Some(if on { ON } else { WHITE }), Some(PAPER)], 128.0);
-    d.box3([x + 3.0, y + 3.0, CARD_W - 6.0, HEAD_H], 9.0, [None, None, Some(BAND)], 128.0);
-    d.q(Tex::Solid, [0.0; 4], [x, y + 3.0 + HEAD_H, CARD_W, 2.0], super::INK, 128.0);
-    let words = "Ready";
-    let cw = d.width(words, 10.0) + 14.0;
-    let chip_x = x + CARD_W - 9.0 - cw;
-    d.box3([chip_x, y + 3.0 + (HEAD_H - 15.0) / 2.0, cw, 15.0], 6.0, [Some(super::INK), None, Some(READY)], 128.0);
-    d.label(words, chip_x + cw / 2.0, y + 3.0 + (HEAD_H - 10.0) / 2.0 - 0.5, 10.0, cw - 8.0, WHITE);
-    d.outlined(|d| fit(d, if c.doubles() { "Doubles Tournament" } else { "Tournament" }, x + 10.0, y + 3.0 + (HEAD_H - 14.0) / 2.0, 14.0, chip_x - x - 16.0, WHITE));
-    // the middle: the next round big, its match under it, the field under that
-    let top = y + 5.0 + HEAD_H;
-    let room = ch - (3.0 + HEAD_H + 2.0 + 6.0 + FACT_H + 6.0);
-    let cy = top + room / 2.0;
-    let cx = x + CARD_W / 2.0;
-    d.outlined(|d| fit_centred(d, &round(c), cx, cy - 34.0, 24.0, CARD_W - 20.0, WHITE));
-    let pill = [x + 14.0, cy - 2.0, CARD_W - 28.0, 22.0];
-    frame::rounded(d, pill, pill[3] / 2.0, frame::NAVY, 128.0);
-    fit_centred(d, &next_match(c), cx, pill[1] + 5.0, 12.0, pill[2] - 12.0, WHITE);
-    fit_centred(d, &format!("{} players", drawn(c)), cx, cy + 28.0, 10.0, CARD_W - 20.0, MUTED);
-    let facts = [("ROUND", round_of(c)), ("STILL IN", still_in(c))];
-    let fw = (CARD_W - 12.0 - 4.0) / 2.0;
-    for (n, (label, value)) in facts.iter().enumerate() {
-        let r = [x + 6.0 + (fw + 4.0) * n as f32, y + ch - 6.0 - FACT_H, fw, FACT_H];
-        d.box3(r, 6.0, [Some(super::INK), Some(PAPER), Some(PAPER)], 128.0);
-        fit(d, label, r[0] + 6.0, r[1] + 3.5, 7.0, fw - 12.0, MUTED);
-        fit(d, value, r[0] + 6.0, r[1] + 12.0, 10.5, fw - 12.0, super::INK);
-    }
 }
 
 /// The tournament's navy bar (round, next match, field) in `bar` and its Resume button in `start`.

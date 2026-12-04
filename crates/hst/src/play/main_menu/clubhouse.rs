@@ -1,8 +1,8 @@
-//! F53 (concept K10, option 1, approved 2026-12-01): the Clubhouse is the one play menu, offline and online. The
-//! who's-playing switch (`switch.rs`: Just me / Friends here / Online) sits over five mode tiles, Match, Tournament,
+//! F53 (concept K10, option 1, approved 2026-12-01): the Clubhouse is the one play menu, offline and online. F77 (concept
+//! K17, option A): the Online toggle top left (`switch.rs`) sits over five mode tiles, Match, Tournament,
 //! Challenge, Gauntlet and Daily, two across and centred (B816c: Match top left and Continue the last tile while there's one; B821: no Rematch tile, the last match is Continue's first card); Mods,
-//! Settings, Extras and Quit are pills top right; no player card. Online adds Find a lobby and Join by code under the
-//! tiles. What a tile opens follows the switch (`club_open`).
+//! Settings, Extras and Quit are pills top right; no player card. Find a lobby and Join by code are the last line of
+//! tiles. What a mode tile opens follows the toggle (`club_open`).
 //!
 //! F22: the Clubhouse main menu (concept K3, round 2, approved 2026-11-30; F25: concept K4 round 3, approved 2026-12-01). A sky that follows
 //! the local hour (morning, day, sunset, night) behind the disc's court photo, softened and slowly panning; the main
@@ -98,10 +98,8 @@ pub(super) fn rows(m: &Menu) -> Vec<Row> {
     if m.continue_len() > 0 {
         v.push(Row::Continue);
     }
-    if m.club.party == Party::Online {
-        // F55: Name and Relay are in Settings › Online & Mods now (F53's pill for them gone)
-        v.extend([Row::FindLobby, Row::JoinCode]);
-    }
+    // F77: Find a lobby and Join by code, tiles on a line of their own under the rest, whatever the Online toggle
+    v.extend([Row::FindLobby, Row::JoinCode]);
     v.extend([Row::Switch, Row::Mods, Row::Settings, Row::Extras]);
     if cfg!(not(any(target_os = "ios", target_os = "android"))) {
         v.push(Row::Quit);
@@ -199,8 +197,8 @@ impl Menu {
         }
     }
 
-    /// A main-screen press the Clubhouse takes: L1 / R1 flip the switch; ↑↓←→ to the nearest tile, pill or the switch
-    /// that way (←→ on the switch move it along); ✕ squashes a tile first (`club_due` opens it). True when handled here.
+    /// A main-screen press the Clubhouse takes: L1 / R1 (Q / E) flip the Online toggle; ↑↓←→ to the nearest tile, pill or
+    /// the toggle that way; ✕ on the toggle flips it; ✕ squashes a tile first (`club_due` opens it). True when handled here.
     pub(super) fn club_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         if !on() {
             return false;
@@ -208,17 +206,14 @@ impl Menu {
         if self.club.press.is_some() {
             return true;
         }
+        // F77: L1 / R1 (Q / E on the keyboard) flip the Online toggle
         if k.prev || k.next {
-            self.party_step(if k.next { 1 } else { -1 }, out);
+            self.party_flip(out);
             return true;
         }
         let rows = self.main_rows();
         let sel = self.sel.min(rows.len() - 1);
         let on_switch = rows[sel] == Row::Switch;
-        if on_switch && (k.left || k.right) {
-            self.party_step(if k.right { 1 } else { -1 }, out);
-            return true;
-        }
         if k.up || k.down || k.left || k.right {
             let lay = lay(self.grid.view, &rows);
             let rects = lay.rects(&rows);
@@ -247,6 +242,7 @@ impl Menu {
             return true;
         }
         if k.ok && on_switch {
+            self.party_flip(out);
             return true;
         }
         // F56: the row ✕ (or a tap) lands on is the one whose pages wear the chip, whatever was hovered before
@@ -418,7 +414,7 @@ impl Menu {
     }
 }
 
-/// Whether L1 / R1 do something on the main screen (F53: they flip the who's-playing switch), for the legend.
+/// Whether L1 / R1 do something on the main screen (F77: they flip the Online toggle), for the legend.
 pub(super) fn card_flips(_: &Menu) -> bool {
     on()
 }

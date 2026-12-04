@@ -35,6 +35,9 @@ mod warm;
 pub(super) use open::OPEN_TO_ONLINE;
 // F57: the list menu's Online page
 mod hosts;
+// F77: the Find a lobby page
+mod code_page;
+mod find_page;
 // B831: the lobby's prompts keep its focus
 #[cfg(test)]
 mod popup_focus;
@@ -135,6 +138,8 @@ pub struct View {
     pub leave: Option<usize>,
     /// B519 (M120): hosting, friends can join now (`Event::Joinable`): until then the code is greyed and not copied.
     pub joinable: bool,
+    /// F77: Join by code's lookup of the code typed (`code_page`), sent once per code.
+    pub peek: Option<code_page::Peek>,
     /// M120: a guest's players all ready on the select before the lobby's first line-up came: their picks go to the
     /// host as it comes (`poll`).
     pub early: bool,
@@ -196,27 +201,6 @@ const NAME_MAX: usize = 16;
 /// B323: a relay URL's keys (the rest typed or pasted), and its longest.
 const URL_KEYS: &[u8; 40] = b"abcdefghijklmnopqrstuvwxyz0123456789.-:/";
 const URL_MAX: usize = 120;
-/// B695: the lobby list's place on the view: its left and width (480, narrower on a narrow view), the first row's
-/// top, how many rows show (6 while the screen fits the view), the note's top and whether the court column fits.
-struct LobbiesGeo {
-    x: f32,
-    w: f32,
-    top: f32,
-    rows: usize,
-    note: f32,
-    court: bool,
-}
-
-fn lobbies_geo(g: &super::Grid) -> LobbiesGeo {
-    let cut = g.view[1].max(0.0);
-    // a short view closes the gap under the title tab first (by up to 20)
-    let top = 76.0 + cut - cut.min(20.0);
-    let note = 346.0 + (g.view[3] - 432.0).min(0.0);
-    let rows = (((note - top + 6.0) / 44.0 + 0.01).floor() as usize).clamp(1, 6);
-    let w = 480.0f32.min(640.0 + 2.0 * g.extra - 140.0);
-    LobbiesGeo { x: 320.0 - w / 2.0, w, top, rows, note, court: w >= 400.0 }
-}
-
 /// B695: where Join by Code's (and the relay URL's) block goes on the view (`code_fit`).
 struct CodeFit {
     /// How far the entry row moves (from 72).
@@ -1320,7 +1304,14 @@ impl Menu {
     fn lobbies_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         use Effect::Sound;
         let n = self.net.list.len();
-        step_rows(k, n + 3, &mut self.sel, out);
+        // F77: the cards and the pills laid out on the page: the arrows go to the nearest one that way
+        if k.up || k.down || k.left || k.right {
+            let to = find_page::step(self, k);
+            if to != self.sel {
+                self.sel = to;
+                out.push(Sound(0));
+            }
+        }
         if (k.ok && self.sel == n + 1) || k.page {
             // B496: discovery can lag or miss a lobby: Join by Code one press away (its row, or □)
             self.net.go = None;
@@ -1850,6 +1841,12 @@ impl Menu {
     fn heard(&mut self, e: Event) {
         let v = &mut self.net;
         match e {
+            // F77: Join by code's lookup, if it's still the code typed
+            Event::Peeked(code, id) => {
+                if let Some(p) = v.peek.as_mut().filter(|p| p.code == code) {
+                    p.id = Some(id);
+                }
+            }
             // the Online screen's background search (`Fx::Load`): its card says how it goes
             Event::Status(_) if self.screen == Screen::Online => {}
             Event::Status(s) => v.status = s,
@@ -2116,17 +2113,12 @@ fn waiting(r: &Room) -> String {
     format!("Waiting for {} to choose whether to download a mod ({} s left).", who.join(", "), r.wait)
 }
 
-fn court_name(text: &super::Text, c: usize) -> String {
-    format!("{} {}", text.msg(276 + 2 * c), text.msg(277 + 2 * c))
-}
-
 /// M22: a listed lobby's build id for the player, "an older version" from a build before the lobby list carried it.
 fn other_build(l: &Listing) -> String {
     if l.build.is_empty() { "an older version".into() } else { l.build.clone() }
 }
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    let text = d.text;
     match m.screen {
         // F41: the Daily challenge's page
         Screen::Online if m.net.daily.open => super::daily_challenge::layout(d, m, hand_x),
@@ -2134,112 +2126,15 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         // F57: the list menu's Online page
         Screen::Online if m.on_hosts() => hosts::layout(d, m, hand_x),
         Screen::Online => d.frame(8, super::WALL),
-        Screen::Lobbies => {
-            d.frame(8, super::WALL);
-            // B195: every open lobby, singles and doubles together, a row each: host, kind, court, open seats
-            let n = m.net.list.len();
-            // ponytail: one page of 6 rows (B496: the note under them); scroll when lobbies get that many
-            // B695: fewer on a short view, and narrower on a narrow one (`lobbies_geo`)
-            let geo = lobbies_geo(&m.grid);
-            let (x, w, top, note) = (geo.x, geo.w, geo.top, geo.note);
-            // none listed: room under the rows for the searching / none found panel (at least 80)
-            let shown = if n == 0 { geo.rows.min((((note - top - 80.0) / 44.0).floor() as usize).max(1)) } else { geo.rows };
-            let col = |c: f32| x + c * w / 480.0;
-            let first = m.sel.saturating_sub(shown - 1);
-            for (row, i) in (first..n + 3).take(shown).enumerate() {
-                let (y, on) = (top + 44.0 * row as f32, i == m.sel);
-                d.pill(x, y, w, if on { [128.0, 110.0, 40.0] } else { [70.0, 70.0, 80.0] });
-                d.hit([x, y, w, 38.0], Act::Row(i, OK));
-                let rgb = if on { WHITE } else { [100.0; 3] };
-                let Some(l) = m.net.list.get(i) else {
-                    d.centred(["Refresh", "Join by Code", "Back"][i - n], x + w / 2.0, y + 7.0, 24.0, rgb);
-                    continue;
-                };
-                if !l.same_build() {
-                    // M22: another build's lobby, greyed out: its host, kind and why it can't be joined
-                    d.pill(x, y, w, if on { [84.0, 80.0, 70.0] } else { [52.0, 52.0, 58.0] });
-                    d.hit([x, y, w, 38.0], Act::Row(i, OK));
-                    let grey = [72.0; 3];
-                    if !geo.court {
-                        // B695: too narrow for the kind as well: the host and why
-                        let nw = w * 0.32;
-                        d.centred(&l.name, x + w * 0.2, y + 9.0, 20.0 * (nw / d.width(&l.name, 20.0).max(nw)), grey);
-                        d.label("Other version: update", x + w * 0.67, y + 9.0, 20.0, w * 0.54, grey);
-                        continue;
-                    }
-                    let nw = 120.0 * w / 480.0;
-                    d.centred(&l.name, col(70.0), y + 9.0, 20.0 * (nw / d.width(&l.name, 20.0).max(nw)), grey);
-                    d.label(&super::rules_note::kind(l.doubles, &l.rules), col(180.0), y + 9.0, 20.0, 90.0 * w / 480.0, grey);
-                    d.label("Other version: update", col(360.0), y + 9.0, 20.0, 230.0 * w / 480.0, grey);
-                    continue;
-                }
-                if geo.court {
-                    d.fitted(&l.name, col(70.0), y + 9.0, 20.0, 120.0);
-                    d.label(&super::rules_note::kind(l.doubles, &l.rules), col(180.0), y + 9.0, 20.0, 100.0 * w / 480.0, rgb);
-                    d.fitted(&court_name(text, l.court), col(315.0), y + 9.0, 20.0, 170.0);
-                    d.centred(&format!("{} open", l.open()), col(440.0), y + 9.0, 20.0, rgb);
-                } else {
-                    // B695: too narrow for the court's column: the host, the kind, the seats
-                    let c = |k: f32| x + w * k;
-                    d.fitted(&l.name, c(0.2), y + 9.0, 20.0, w * 0.34);
-                    d.label(&super::rules_note::kind(l.doubles, &l.rules), c(0.56), y + 9.0, 20.0, w * 0.2, rgb);
-                    d.centred(&format!("{} open", l.open()), c(0.84), y + 9.0, 20.0, rgb);
-                }
-            }
-            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [x - 60.0 + hand_x, top + 44.0 * (m.sel - first) as f32 + 3.0, 64.0, 32.0], WHITE, 128.0);
-            // B236: searching, nothing found or failed, under Refresh / Back; still searching with some listed, a
-            // spinner up by the title
-            // B695: the panel's box between the rows and the note (`lobbies_geo`), shrunk as one if it has less room
-            let (rows_end, mark) = (top + 44.0 * (n + 3).min(shown) as f32 - 6.0, d.mark());
-            match (n, m.net.finding > 0, m.net.fail) {
-                (0, true, _) => busy(d, m.net.spin, 276.0, "Searching for lobbies...", "This network first, then the internet."),
-                (0, false, Some(t)) => failed(d, 276.0, t, "Refresh to try again (the reason is below)."),
-                (0, false, None) => notice(d, 276.0, "No open lobbies found", "Refresh to look again, or host one from the Online tiles."),
-                (_, true, _) => {
-                    // up by the title, kept to the window's top right
-                    d.anchor = super::Anchor::Sides;
-                    spinner(d, m.net.spin, 596.0, 44.0, 12.0);
-                    d.outlined(|d| d.text("Searching...", 452.0, 34.0, 20.0, WHITE));
-                    d.anchor = super::Anchor::Centre;
-                }
-                _ => {}
-            }
-            if n == 0 && (rows_end + 8.0 > if m.net.finding > 0 { 220.0 } else { 240.0 } || note - 8.0 < 332.0) {
-                // as drawn: 220..332 with the spinner's room (the others from 240); fit between the rows and the note
-                let (from, to) = (if m.net.finding > 0 { 220.0 } else { 240.0 }, 332.0);
-                let (lo, hi) = (rows_end + 8.0, note - 8.0);
-                let s = ((hi - lo) / (to - from)).min(1.0);
-                let y0 = lo + ((hi - lo) - (to - from) * s) / 2.0;
-                d.scale_since(mark, [320.0, from], s);
-                let dy = y0 - from;
-                d.out[mark.0..].iter_mut().for_each(|q| q.dst[1] += dy);
-                d.hits[mark.1..].iter_mut().for_each(|h| h.rect[1] += dy);
-            }
-            // B496: the list comes from discovery, so it can lag, linger or differ between players: always say so
-            d.box3([x, note, w, 48.0], 12.0, [Some(super::INK), Some(WHITE), Some([40.0, 40.0, 50.0])], 120.0);
-            d.label("Lobbies can take a while to show up, or may be missing.", 320.0, note + 6.0, 16.0, w - 24.0, WHITE);
-            d.label("Join by Code is more reliable.", 320.0, note + 26.0, 16.0, w - 24.0, super::GOLD);
-            d.hit([x, note, w, 48.0], Act::Row(n + 1, OK));
-            let info = match m.net.list.get(m.sel) {
-                Some(l) if !l.same_build() => format!("{}'s lobby: {}", l.name, crate::net::version_differs(&other_build(l), crate::handshake::build())),
-                Some(l) => format!("{}'s {} lobby on {}: {} of {} seats open. OK joins, then you pick your characters.", l.name, if l.doubles { "doubles" } else { "singles" }, court_name(text, l.court), l.open(), l.seats),
-                None if m.sel == n + 1 => "Type the host's 4-character code, or paste their link or code.".into(),
-                None if m.net.status.is_empty() => "Looking for lobbies...".into(),
-                None => m.net.status.clone(),
-            };
-            d.info(&info);
-        }
+        // F77: the open lobbies as match cards
+        Screen::Lobbies => find_page::layout(d, m, hand_x),
         Screen::Code if m.net.naming && !m.net.url => {
             // B441: the Mods page's keyboard popup (F55: over Settings › Online & Mods, `drawn`)
             let full = m.net.entry.chars().count() >= NAME_MAX;
             osk::draw(d, &m.net.entry, m.sel, hand_x, osk::Look { title: Some("Your name (the other players see it)"), space: "Space", done: "Save", full });
         }
-        Screen::Code if !m.net.url => {
-            // the code types in the name's popup too (over the home screen, `drawn`); a failed join or paste says why
-            // over the field
-            let title = if m.net.status.is_empty() { "The host's 4-character code (or Paste their link)" } else { &m.net.status };
-            osk::draw(d, &m.net.entry, m.sel, hand_x, osk::Look { title: Some(title), space: "Paste", done: "Join", full: is_short(&m.net.entry) });
-        }
+        // F77: Join by code's own page, the lobby's match card once the code finds it
+        Screen::Code if !m.net.url => code_page::layout(d, m, hand_x),
         Screen::Code => {
             d.frame(8, super::WALL);
             const ON: [f32; 3] = [128.0, 110.0, 40.0];
@@ -2705,6 +2600,11 @@ pub(super) fn poll(
         if matches!(menu.screen, Screen::Lobby | Screen::Chars | Screen::Confirm) || menu.net.room.as_ref().is_some_and(|r| r.stand_in) {
             menu.settle(&args.iso, &net);
         }
+        // F77: Join by code looks a full code up as soon as it's typed
+        if let Some(code) = code_page::to_peek(&menu) {
+            menu.net.peek = Some(code_page::Peek { code: code.clone(), id: None });
+            net.send(Cmd::Peek(code));
+        }
         menu.court_looks_out(&net);
         menu.cup_sync(&net);
         menu.team_sync(&net);
@@ -3058,6 +2958,13 @@ pub(super) fn sample(m: &mut Menu) {
             m.heard(Event::Failed("Couldn't reach the host (timed out).".into()));
         }
         "lobbies-none" => m.heard(Event::Found(vec![])),
+        // F77: Join by code with a whole code typed, its lookup answered: the listed lobby's card, or none under it
+        "code-found" | "code-none" => {
+            m.net.entry = "K7QX".into();
+            let id = (menu == "code-found").then(|| "0".to_string());
+            m.net.peek = Some(code_page::Peek { code: "K7QX".into(), id: Some(id) });
+            m.sel = osk::DONE;
+        }
         // B450: the host's court picker over the lobby; ACE-42 lacks every third court mod (left off its row)
         "lobby-courts" => {
             let ids = m.court_mod_ids();
@@ -3504,8 +3411,8 @@ mod tests {
     #[test]
     fn online_flow_host_and_code() {
         let mut m = Menu { net: View { cfg: Some(Online::default()), ..default() }, ..default() };
-        // F53: Online on the Clubhouse's switch, its tiles open lobbies
-        m.party_tap(2, &mut Vec::new());
+        // F53 / F77: the Clubhouse's Online toggle on, its tiles open lobbies
+        m.party_flip(&mut Vec::new());
         m.sel = m.main_at(super::super::home::Row::Tournament);
         let dev = super::super::Dev::Keys;
         let ok = Press { ok: true, ..default() };

@@ -96,13 +96,9 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::Update) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Select, crate::update::button()), (Act::Back, "Later")]),
         Screen::Main => {
             v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Select, if m.main_rows().get(s) == Some(&super::home::Row::Quit) { if cfg!(target_arch = "wasm32") { "Launcher" } else { "Quit" } } else { "Choose" }), (Act::Back, "Back")]);
-            // F53: ✕ on the who's-playing switch does nothing (←→ and a tap move it)
-            if m.main_rows().get(s) == Some(&super::home::Row::Switch) {
-                v.retain(|e| e.0 != Act::Select);
-            }
-            // F53: L1 / R1 flip the who's-playing switch
+            // F77: L1 / R1 (Q / E) flip the Online toggle
             if super::clubhouse::card_flips(m) {
-                v.push((Act::Costume, "Who's playing"));
+                v.push((Act::Costume, "Online on/off"));
             }
         }
         Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {
@@ -380,7 +376,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Lobbies => {
             let n = m.net.list.len();
             // B496: □ Join by Code from anywhere on the list
-            v.extend([(Act::UpDown, "Move"), (Act::Ok, if s < n { "Join" } else if s == n { "Refresh" } else if s == n + 1 { "Join by Code" } else { "Back" }), (Act::Page, "Join by Code"), (Act::Back, "Back")]);
+            v.extend([(Act::Move, "Move"), (Act::Ok, if s < n { "Join" } else if s == n { "Refresh" } else if s == n + 1 { "Join by Code" } else { "Back" }), (Act::Page, "Join by Code"), (Act::Back, "Back")]);
         }
         // B441: the name's and the code's popup (the Mods page's keyboard)
         Screen::Code if m.net.naming && !m.net.url => v.extend(super::osk::legend(s, (!m.net.entry.trim().is_empty()).then_some("Save"))),

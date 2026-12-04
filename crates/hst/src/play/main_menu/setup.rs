@@ -168,7 +168,7 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         "lobby-daily" => Screen::Lobby,
         // M197: a lobby resuming an unfinished match (and its New match)
         "lobby-resume" | "lobby-resume-new" => Screen::Lobby,
-        "code" | "name" | "relay-url" => Screen::Code,
+        "code" | "code-found" | "code-none" | "name" | "relay-url" => Screen::Code,
         "addmods" | "browsemods" | "uploadmods" | "mymods" | "signinmods" | "phonemods" | "phonemods-ask" => Screen::Mods,
         "extras" => Screen::Extras,
         // B825: the online Who's playing? (host, guest)

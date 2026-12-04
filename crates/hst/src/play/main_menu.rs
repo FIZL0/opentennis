@@ -70,6 +70,7 @@ mod daily_challenge;
 mod arena;
 mod backdrop;
 mod match_panel;
+mod match_card;
 mod home;
 mod look;
 mod last_picks;

@@ -13,8 +13,8 @@ fn press(k: Press) -> Press {
     k
 }
 
-/// F53: ←→ along a row of tiles (laid row by row), ↑ from the top tiles to the switch, ↓ from it back to them; L1 / R1
-/// flip the switch from any tile.
+/// F53: ←→ along a row of tiles (laid row by row), ↑ from the top tiles to the Online toggle, ↓ from it back to them;
+/// F77: ✕ on the toggle, L1 / R1 (Q / E on the keyboard) flip it from any tile.
 #[test]
 fn arrows_walk_the_tiles_and_reach_the_switch() {
     let mut m = main_menu();
@@ -25,8 +25,10 @@ fn arrows_walk_the_tiles_and_reach_the_switch() {
     assert_eq!(rows[m.sel], Row::Tournament);
     assert!(m.club_step(Dev::Keys, press(Press { up: true, ..Default::default() }), &mut out));
     assert_eq!(rows[m.sel], Row::Switch);
-    assert!(m.club_step(Dev::Keys, press(Press { right: true, ..Default::default() }), &mut out));
-    assert_eq!((m.party(), rows[m.sel]), (Party::Friends, Row::Switch), "←→ on the switch move it");
+    assert!(m.club_step(Dev::Keys, press(Press { ok: true, ..Default::default() }), &mut out));
+    assert_eq!((m.party(), m.main_rows()[m.sel]), (Party::Online, Row::Switch), "✕ on the toggle flips it");
+    assert!(m.club_step(Dev::Keys, press(Press { prev: true, ..Default::default() }), &mut out));
+    assert_eq!(m.party(), Party::Solo, "Q (L1) flips it back");
     m.sel = m.main_at(Row::Switch);
     assert!(m.club_step(Dev::Keys, press(Press { down: true, ..Default::default() }), &mut out));
     assert!(matches!(m.main_rows()[m.sel], Row::Local | Row::Tournament));
@@ -110,7 +112,7 @@ fn the_layout_fits_every_view() {
     let tail = [Row::Switch, Row::Mods, Row::Settings, Row::Extras, Row::Quit];
     let online = [Row::FindLobby, Row::JoinCode];
     let sets: Vec<Vec<Row>> = vec![
-        [&five[..], &tail[..]].concat(),
+        [&five[..], &online[..], &tail[..]].concat(),
         [&five[..], &[Row::ModUpdates, Row::Update, Row::Continue][..], &online[..], &tail[..]].concat(),
         [&[Row::Continue][..], &five[..], &online[..], &tail[..]].concat(),
     ];
@@ -122,8 +124,7 @@ fn the_layout_fits_every_view() {
                 let [l, t, r, b] = lay.view;
                 let inside = |[x, y, w, h]: [f32; 4]| x >= l - 0.01 && y >= t && x + w <= r + 0.01 && y + h <= b;
                 let mut parts: Vec<[f32; 4]> = lay.pills.iter().map(|p| p.1).collect();
-                parts.push(lay.switch_box());
-                parts.extend(lay.keys.into_iter().flatten());
+                parts.push(lay.toggle);
                 parts.extend(lay.tiles.iter().copied());
                 let n = rows.len();
                 assert_eq!(lay.tiles.len() + lay.pills.len() + 1, n, "{aspect} {k}: every row placed");
@@ -133,14 +134,17 @@ fn the_layout_fits_every_view() {
                         assert!(!meets(a, b), "{aspect} {k} {n}: {a:?} hits {b:?}");
                     }
                 }
-                let below = lay.switch_box()[1] + SWITCH_H;
+                let below = lay.toggle[1] + SWITCH_H;
                 assert!(lay.tiles.iter().all(|t| t[1] >= below), "{aspect} {k} {n}");
+                // F77: Find a lobby and Join by code the last line, side by side where two go across
+                let [.., find, join] = lay.tiles[..] else { unreachable!() };
+                assert!(lay.tiles.iter().all(|t| t[1] <= find[1]) && (join[1] == find[1] || join[1] > find[1] + find[3]), "{aspect} {k} {n}");
             }
         }
     }
-    // 4:3 at Menu Size 1: two columns at full size, the switch keyed, Daily spanning both
+    // 4:3 at Menu Size 1: two columns, Daily spanning both, Find a lobby and Join by code halves under it
     let lay = lay(super::super::Grid::fit_at(4.0 / 3.0, 1.0).view, &sets[0]);
-    assert!(lay.keys.is_some() && lay.tiles[0][3] == 60.0 && lay.tiles[4][2] == 2.0 * TILE_W + GAP);
+    assert!(lay.tiles[4][2] == 2.0 * TILE_W + GAP && lay.tiles[5][2] == TILE_W && lay.tiles[5][1] == lay.tiles[6][1]);
     assert_eq!(lay.tiles[1][1], lay.tiles[0][1], "row by row");
 }
 
