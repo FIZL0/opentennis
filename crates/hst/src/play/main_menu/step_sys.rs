@@ -98,6 +98,7 @@ pub(super) fn step(
                 k.kind_prev = keys.just_pressed(KeyCode::Digit1);
                 k.kind_next = keys.just_pressed(KeyCode::Digit3);
                 k.settings = keys.just_pressed(KeyCode::KeyO);
+                k.brain = keys.just_pressed(KeyCode::KeyB);
                 // the Controllers screen: Enter starts, the bound Normal key (J) / Space selects
                 if menu.screen == Screen::Assign {
                     k.name |= keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
@@ -127,6 +128,7 @@ pub(super) fn step(
                 k.page = g.just_pressed(GamepadButton::West);
                 k.hand = g.just_pressed(GamepadButton::Select);
                 k.name = g.just_pressed(GamepadButton::Start);
+                k.brain = g.just_pressed(GamepadButton::LeftThumb);
                 // the Controllers screen: Start starts, ✕ selects
                 if menu.screen == Screen::Assign {
                     k.ok = g.just_pressed(GamepadButton::South);

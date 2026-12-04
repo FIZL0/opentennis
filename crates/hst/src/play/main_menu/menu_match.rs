@@ -92,6 +92,7 @@ impl Menu {
         a.extend(self.handicap_flags(order));
         a.extend(self.offbeat_flags());
         a.extend(self.first_server_flags());
+        a.extend(self.human_cpu_flags());
         if swaps.contains(&"1") {
             a.extend(["--swap-hands".into(), swaps.join(",")]);
         }

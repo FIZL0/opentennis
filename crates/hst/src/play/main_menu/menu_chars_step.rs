@@ -98,6 +98,11 @@ impl Menu {
             self.players[p].swap = !self.players[p].swap;
             out.push(Sound(0));
         }
+        // F71f: a computer player's brain: Stock CPU, then the Human-like CPU's levels
+        if k.brain && self.brain_open(p) {
+            self.human_cpu[p] = super::brain::next(self.human_cpu[p]);
+            out.push(Sound(0));
+        }
         // B369 / B375: △ a favorite (not Random's); B382: the moves and L2 / R2 on the grid
         if k.card && !self.players[p].ready && !self.players[p].random {
             self.toggle_favorite(p, out);

@@ -4,6 +4,7 @@
 //!
 //! The stock computer players (`ai`, `aim`, `rally`) are a different thing and stay as the original's.
 
+pub mod dials;
 pub mod eyes;
 pub mod hands;
 pub mod head;
@@ -41,9 +42,22 @@ pub struct View {
     pub flipped: bool,
 }
 
+/// What else a player on court knows besides its `View`: where the opponent stands and the score.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Around {
+    /// The opponent (in doubles the one nearer the ball), game x, y, z.
+    pub them: V3,
+    pub score: head::Score,
+}
+
 /// A pad bot: looks at the view, works its pad.
 pub trait Bot: Send + Sync {
     fn tick(&mut self, view: &View, pad: &mut VirtualPad);
+
+    /// The same with the opponent and the score in sight too; bots that don't think about them just `tick`.
+    fn tick_around(&mut self, view: &View, _around: &Around, pad: &mut VirtualPad) {
+        self.tick(view, pad);
+    }
 }
 
 /// The test bot: walks toward the ball on its own half and presses topspin when the ball comes close; serves with

@@ -1,0 +1,74 @@
+//! F71f (concept): a computer player's brain on the character select: the stock CPU (the default, untouched) or the
+//! Human-like CPU (`hst_sim::bot::dials`) at one of its levels. B / L3 or a tap on the card's line cycles it; the match
+//! gets it as `--human-cpu` (`hst_play::play::bot_pad`).
+
+use hst_sim::bot::dials::Level;
+
+use super::Menu;
+
+/// The brain after `b`: Stock CPU, then each Human-like level in order, then Stock CPU again.
+pub(super) fn next(b: Option<Level>) -> Option<Level> {
+    match b {
+        None => Some(Level::ALL[0]),
+        Some(l) => Level::ALL.iter().position(|&x| x == l).and_then(|i| Level::ALL.get(i + 1)).copied(),
+    }
+}
+
+/// The card's words for brain `b`.
+pub(super) fn words(b: Option<Level>) -> String {
+    b.map_or("Stock CPU".into(), |l| format!("Human-like {}", l.name()))
+}
+
+impl Menu {
+    /// Whether player `p` is a computer player whose brain can be picked: on this machine (online plays the stock
+    /// CPU only) and not ready yet.
+    pub(super) fn brain_open(&self, p: usize) -> bool {
+        p < self.players() && self.seats[p].is_none() && !self.online() && !self.players[p].ready
+    }
+
+    /// Player `p`'s brain as the match will get it: a person's or an online seat's is always the stock one.
+    pub(super) fn brain(&self, p: usize) -> Option<Level> {
+        self.human_cpu[p].filter(|_| p < self.players() && self.seats[p].is_none() && !self.online())
+    }
+
+    /// The match's `--human-cpu` (seats in menu order, as `--pads`), with seeds from the dice thrown at Start (`roll`)
+    /// so a recorded session plays the same.
+    pub(super) fn human_cpu_flags(&self) -> Vec<String> {
+        let seed = self.roll;
+        let seats: Vec<_> = (0..self.players()).filter_map(|p| self.brain(p).map(|l| (p, l, Some(seed ^ (p as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))))).collect();
+        if seats.is_empty() { vec![] } else { vec!["--human-cpu".into(), hst_play::play::bot_pad::human_cpu_flag(&seats)] }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::*;
+
+    #[test]
+    fn cycles_stock_then_levels() {
+        let mut b = None;
+        let mut seen = vec![];
+        for _ in 0..Level::ALL.len() + 2 {
+            seen.push(words(b));
+            b = next(b);
+        }
+        assert_eq!(seen, ["Stock CPU", "Human-like Club", "Human-like Pro", "Human-like Ace", "Stock CPU"]);
+        assert_eq!(b, Some(Level::Club));
+    }
+
+    #[test]
+    fn only_a_local_computer_gets_one() {
+        let mut m = Menu { seats: [Some(super::super::Dev::Keys), None, None, None], ..default() };
+        m.human_cpu = [Some(Level::Ace), Some(Level::Pro), None, None];
+        assert!(m.brain_open(1) && !m.brain_open(0));
+        assert_eq!(m.brain(0), None, "a person's seat plays itself");
+        let f = m.human_cpu_flags();
+        assert_eq!(f[0], "--human-cpu");
+        let seats = hst_play::play::bot_pad::human_cpus(&f[1]);
+        assert_eq!(seats.iter().map(|s| (s.0, s.1)).collect::<Vec<_>>(), [(1, Level::Pro)]);
+        assert!(m.args(&[]).windows(2).any(|w| w[0] == "--human-cpu"));
+        m.human_cpu[1] = None;
+        assert!(!m.args(&[]).iter().any(|a| a == "--human-cpu"), "the stock CPU adds nothing");
+    }
+}

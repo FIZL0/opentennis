@@ -6,10 +6,16 @@
 //!
 //! With no `PadBots` resource nothing runs: the stock match is untouched. `HST_PAD_BOT=2` (seat numbers 1..4,
 //! comma-separated) puts the test bot (`Chaser`) in those seats, to try it.
+//!
+//! F71f: `--human-cpu 2:pro:7,3:club` (seat 1..4, a level, `hst_sim::bot::dials::Level`, and optionally the bot's
+//! seed) seats the human-like computer player (`HumanBot`) in those seats; the character select's Human-like CPU
+//! choice passes it, with a seed from the menu's dice so a recorded session plays back the same.
 
 use super::{Game, Pads, Phase, tick_input};
 use bevy::prelude::*;
-use hst_sim::bot::{Bot, Chaser, Moment, View, VirtualPad};
+use hst_sim::bot::dials::{HumanBot, Level};
+use hst_sim::bot::head::Score;
+use hst_sim::bot::{Around, Bot, Chaser, Moment, View, VirtualPad};
 use hst_sim::replay::Pad;
 
 /// The seats (1P..4P) a pad bot plays, each with the pad it holds.
@@ -39,6 +45,57 @@ impl PadBots {
         let seats: Vec<usize> = v.split(',').filter_map(|s| s.trim().parse::<usize>().ok()).filter(|s| (1..=4).contains(s)).collect();
         (!seats.is_empty()).then(|| seats.into_iter().fold(PadBots::default(), |b, s| b.seat(s - 1, Chaser::default())))
     }
+}
+
+/// A human-like computer player's seat (0 = 1P), level and seed (`None`: drawn at the match's start).
+pub type HumanCpu = (usize, Level, Option<u64>);
+
+/// `--human-cpu`'s value: each `seat:level[:seed]` (seat 1..4); bad entries are skipped.
+pub fn human_cpus(v: &str) -> Vec<HumanCpu> {
+    v.split(',')
+        .filter_map(|e| {
+            let mut p = e.split(':');
+            let s = p.next()?.trim().parse::<usize>().ok().filter(|s| (1..=4).contains(s))?;
+            let l = Level::from_word(p.next()?)?;
+            Some((s - 1, l, p.next().and_then(|n| n.trim().parse().ok())))
+        })
+        .collect()
+}
+
+/// `--human-cpu`'s value for `seats`, the inverse of `human_cpus`.
+pub fn human_cpu_flag(seats: &[HumanCpu]) -> String {
+    let one = |&(s, l, seed): &HumanCpu| match seed {
+        Some(n) => format!("{}:{}:{n}", s + 1, l.word()),
+        None => format!("{}:{}", s + 1, l.word()),
+    };
+    seats.iter().map(one).collect::<Vec<_>>().join(",")
+}
+
+/// The human-like computer players among a match's flags (`--human-cpu`); a seat with no seed of its own draws
+/// from `seed`.
+fn from_flags(flags: &[String], seed: u64) -> Option<PadBots> {
+    let i = flags.iter().position(|f| f == "--human-cpu")?;
+    let seats = human_cpus(flags.get(i + 1)?);
+    (!seats.is_empty()).then(|| {
+        seats.into_iter().fold(PadBots::default(), |b, (s, l, own)| {
+            b.seat(s, HumanBot::at(l, own.unwrap_or(seed ^ (s as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))))
+        })
+    })
+}
+
+/// What else player `i` knows: the opponent nearer the ball and the score, its side's first.
+fn around(g: &Game, i: usize) -> Around {
+    let ball = g.flight.ball.pos;
+    let far = |k: &usize| {
+        let p = g.players[*k].pos;
+        (p[0] - ball[0]).powi(2) + (p[2] - ball[2]).powi(2)
+    };
+    let them = (0..g.players.len()).filter(|k| k % 2 != i % 2).min_by(|a, b| far(a).total_cmp(&far(b))).map_or([0.0; 3], |k| g.players[k].pos);
+    let (me, op) = (i % 2, 1 - i % 2);
+    let at = |k: usize| g.score.points[k].clamp(0, 9) as u8;
+    let won = |k: usize| g.score.games[k].clamp(0, 99) as u8;
+    let score = Score { points: [at(me), at(op)], games: [won(me), won(op)], serving: g.score.server.rem_euclid(2) as usize == me };
+    Around { them, score }
 }
 
 /// The player seat `s` plays among `n` (the inverse of `Pads::slot_of`'s seating, which is its own inverse).
@@ -82,7 +139,7 @@ fn drive(bots: Option<ResMut<PadBots>>, g: Option<Res<Game>>, mut pads: ResMut<P
             continue;
         }
         let last = bots.sent[s].unwrap_or(tick_input::IDLE);
-        bot.tick(&view(&g, i, bots.tick), pad);
+        bot.tick_around(&view(&g, i, bots.tick), &around(&g, i), pad);
         let out = pad.send();
         bots.sent[s] = Some(out);
         // as a local pad, its press latched: the input source sends it the way it sends a person's
@@ -91,8 +148,10 @@ fn drive(bots: Option<ResMut<PadBots>>, g: Option<Res<Game>>, mut pads: ResMut<P
     bots.tick = bots.tick.wrapping_add(1);
 }
 
-fn from_env(mut commands: Commands) {
-    if let Some(b) = PadBots::from_env() {
+fn from_env(mut commands: Commands, flags: Option<Res<super::save_game::StartFlags>>) {
+    // a fresh draw for each match: the bots' own seed, never the sim's RNG
+    let seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    if let Some(b) = flags.and_then(|f| from_flags(&f.0, seed)).or_else(PadBots::from_env) {
         commands.insert_resource(b);
     }
 }
