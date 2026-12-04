@@ -2958,7 +2958,7 @@ pub(super) fn sample(m: &mut Menu) {
     m.net.code = "endpointaabbccddeeffgghhiijjkkllmmnnooppqqrrssttuuvvwwxxyyzz223344556677".into();
     // M22: the third one is another build's, greyed out
     let build = |i| if i == 2 { "0.9.0 1a2b3c4".to_string() } else { crate::handshake::build().into() };
-    m.net.list = (0..3).map(|i| Listing { id: format!("{i}"), name: format!("Lobby {i}"), doubles: i != 1, court: i, taken: 1 + i % 2, seats: if i != 1 { 4 } else { 2 }, time: 0, code: String::new(), build: build(i), rules: String::new(), faces: vec![(3 * i) as u8, crate::net::NO_FACE], mods: (2 - i.min(2)) as u8 }).collect();
+    m.net.list = (0..3).map(|i| Listing { id: format!("{i}"), name: format!("Lobby {i}"), doubles: i != 1, court: i, taken: 1 + i % 2, seats: if i != 1 { 4 } else { 2 }, time: 0, code: String::new(), build: build(i), rules: String::new(), faces: vec![(3 * i) as u8, crate::net::NO_FACE], mods: (2 - i.min(2)) as u8, sets: (i % 2) as u8, games: 4 }).collect();
     // M203: the hosts' round trips, the last one's not measured
     m.net.pings = [("0".to_string(), 35), ("1".to_string(), 80)].into();
     // B236: the loading, empty and failed states
