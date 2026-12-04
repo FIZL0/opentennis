@@ -105,6 +105,8 @@ impl Menu {
 pub(super) fn hint(m: &Menu, p: usize, com: bool) -> Option<(&'static str, Option<(legend::Style, u8)>)> {
     let style = m.lead().map(|d| legend::dev_style(if let Dev::Pad(e) = d { Some(e) } else { None }));
     if m.screen == Screen::Lobby && m.net.hosting && m.lobby_focus() == Some(p) {
+        // B921: any device works the lobby: the art of the one that last pressed
+        let style = style.map(|_| legend::last_style());
         return Some((if com { "Remove" } else { "Kick" }, style.map(|s| (s, super::roster::MODE_GLYPH))));
     }
     (m.hovered_card() == Some(p) && m.card_removable(p)).then(|| ("Remove", style.map(|s| (s, super::roster::MODE_GLYPH))))

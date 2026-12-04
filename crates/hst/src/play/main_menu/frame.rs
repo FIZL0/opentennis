@@ -429,11 +429,17 @@ pub(super) fn ground(d: &mut Draw) {
     super::look::backdrop(d);
 }
 
-/// The legend's □ / X / Tab art of seat `p`'s device (none for a seat without a pad or the keyboard).
+/// The legend's □ / X / Tab art for a button seat `p`'s player works (none for a seat without a pad or the keyboard),
+/// B921: in the art of the device that last pressed, as the legend draws it.
 pub(super) fn page_glyph(m: &Menu, p: Option<usize>) -> Option<super::legend::Style> {
+    page_glyph_in(m, p, super::legend::last_style())
+}
+
+/// [`page_glyph`] with `last` the art of the device that last pressed (B921: a pad's glyphs while a pad plays, keys on
+/// the keyboard, whichever device the seat came in with, e.g. the keyboard of a click).
+pub(super) fn page_glyph_in(m: &Menu, p: Option<usize>, last: super::legend::Style) -> Option<super::legend::Style> {
     match p.and_then(|p| m.seats[p])? {
-        super::Dev::Pad(e) => Some(super::legend::dev_style(Some(e))),
-        super::Dev::Keys => Some(super::legend::dev_style(None)),
+        super::Dev::Pad(_) | super::Dev::Keys => Some(last),
         super::Dev::Open => None,
     }
 }
