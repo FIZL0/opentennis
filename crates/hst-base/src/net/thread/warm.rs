@@ -4,8 +4,8 @@
 //!
 //! B907: and once it's found free, put out at once with this endpoint's ticket (`precheck` with an endpoint), so a
 //! lobby hosted later is joinable by its code the moment it opens: the host only republishes its current ticket. Kept
-//! warm while the menu searches (`refresh`). Nobody is sent the code before a lobby shows it, so a record pointing at
-//! a machine that isn't hosting yet is never dialled.
+//! warm while the menu searches (`refresh`). Nobody is sent the code before a lobby shows it: only a guest holding
+//! it from this machine's earlier lobby can dial the record while nothing is hosted, and is refused as before.
 
 use super::*;
 
@@ -18,9 +18,6 @@ static PRECHECK: std::sync::Mutex<Option<(String, n0_future::time::Instant, bool
 
 /// B907: how long a code put out ahead counts as out (its record lives `STALE`, 150 s).
 const PUT_FRESH: Duration = Duration::from_secs(100);
-
-/// B907: how long a host waits for a look (and put) ahead still under way before it rolls the code itself.
-const SETTLE: Duration = Duration::from_secs(5);
 
 /// B907: the session code put out ahead, the endpoint its ticket dials and when (a network started again after an
 /// online quit is a new endpoint).
@@ -79,13 +76,9 @@ pub(in crate::net) fn refresh(dht: &Dht, ep: Option<&Endpoint>, relays: bool) {
     }
 }
 
-/// B907: whether `code` was put out ahead lately with endpoint `ep`'s ticket, once a look ahead under way for it has
-/// finished (up to `SETTLE`).
+/// B907: whether `code` was put out ahead lately with endpoint `ep`'s ticket (one still under way isn't waited for:
+/// the host puts the code out itself, the same record).
 pub(in crate::net) async fn put_out(code: &str, ep: &Endpoint) -> bool {
-    let t = n0_future::time::Instant::now();
-    while WARMING.lock().unwrap().contains(&Some(ep.id())) && t.elapsed() < SETTLE {
-        n0_future::time::sleep(Duration::from_millis(50)).await;
-    }
     PUT.lock().unwrap().as_ref().is_some_and(|(c, id, at)| c == code && *id == ep.id() && at.elapsed() < PUT_FRESH)
 }
 

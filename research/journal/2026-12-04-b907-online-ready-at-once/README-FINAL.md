@@ -54,10 +54,17 @@ Put-ahead logs: the code was looked up ahead in 2.2-4.0 s, and put out ahead at 
 - Joining by code is still slow, 3-20 s, because of the DHT's most-recent query. Outside this task's files: filed as
   B917. The brief's "joinable by others in under 1 s" is met on the host's side (Joinable 0.05 s). A Quickplay join
   dials by endpoint, not by code.
-- With the menu up for less than the put ahead takes (lookup, relay and put: 4.5-10 s here), Host waits up to 5 s for
-  it, then rolls as before (run 1: 2.05 s).
+- With the menu up for less than the put ahead takes (lookup, relay and put: 4.5-10 s here), Host puts the code out
+  itself as B909 did (run 1, measured before the review fix, waited 2.05 s for the put ahead instead).
 - A listed host that answered a ping up to 2 min ago but has left since is still tried, with a 30 s dial. A listed live
   host whose ping has not come back yet is skipped; Quickplay hosts instead.
 - The browser sends no put ahead (as B909: it never checks codes). Its Quickplay uses the warm list the same way, with
   its pings going over the relay.
 - Two players pressing Online together with no lobby each host alone: filed as B918.
+
+## Review
+- Fixed: Host waited up to 5 s for a put ahead still under way; it now puts the code out itself at once (B909's path).
+- Fixed: the module note said the early record is never dialled; a guest holding the code from an earlier lobby can
+  dial it and is refused, as before.
+- Kept: the join's relay wait after the lookup (the relay connects on its own meanwhile); the ping filter (dead
+  listings cost 30 s); the 3 s cold search; a lobby found later while hosting: B918.
