@@ -223,6 +223,11 @@ pub(super) fn grid(n: usize, slots: usize, max_scale: f32, [x, y, w, h]: [f32; 4
     (cols, s, [x + (w - used[0]) / 2.0, y + (h - used[1]) / 2.0])
 }
 
+/// M205: where a card drawn in `[x, y, w, h]` at scale `s` takes taps: lifted with it when chosen (`on`).
+pub(super) fn tap([x, y, w, h]: [f32; 4], on: bool, s: f32) -> [f32; 4] {
+    [x, if on { y - LIFT * s } else { y }, w, h]
+}
+
 /// Card `i`'s corner in a grid from `grid`.
 pub(super) fn at((cols, s, [x0, y0]): (usize, f32, [f32; 2]), i: usize) -> [f32; 2] {
     const GAP: f32 = 8.0;
@@ -408,6 +413,14 @@ mod tests {
         assert_eq!(listed_face(&plain, 0), None, "out of the roster: no face");
         assert!(!of_listing(&text, &m, &plain).lines.iter().any(|s| s.contains("mod")));
         assert_eq!(mods_line(1).as_deref(), Some("1 mod"));
+    }
+
+    /// M205: the chosen card's tap area lifts with it, scaled as the card is.
+    #[test]
+    fn a_chosen_card_is_tapped_where_it_is_drawn() {
+        let r = [10.0, 50.0, W * 1.2, H * 1.2];
+        assert_eq!(tap(r, false, 1.2), r);
+        assert_eq!(tap(r, true, 1.2), [10.0, 50.0 - LIFT * 1.2, W * 1.2, H * 1.2]);
     }
 
     #[test]

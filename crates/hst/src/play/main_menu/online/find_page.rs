@@ -21,16 +21,24 @@ const START_W: f32 = 190.0;
 /// The most cards a page is laid out for, and the most a card grows.
 const SLOTS: usize = 6;
 const MAX_SCALE: f32 = 1.25;
+/// M205: the room under the cards kept for the "Page N of M" line when there's more than a page, and its words' size.
+const LINE_H: f32 = 18.0;
+const LINE_SIZE: f32 = 12.0;
 
 /// Where the page's parts go.
 pub(super) struct Page {
     /// Back, Join by code, Refresh.
     pub pills: [[f32; 4]; 3],
-    /// The cards' grid (`match_card::grid`) and the first card shown.
+    /// This page's cards' grid (how many across, the scale, the first card's corner) and the first card shown.
     pub grid: (usize, f32, [f32; 2]),
     pub first: usize,
-    /// How many a page shows.
+    /// How many a page shows, and how many across a full page.
     pub per: usize,
+    pub cols: usize,
+    /// M205: where the cards go (the room, less the page line's when there's more than a page) and the page line's
+    /// box (none on a single page).
+    pub cards: [f32; 4],
+    pub line: Option<[f32; 4]>,
     /// The navy bar and Join.
     pub bar: [f32; 4],
     pub start: [f32; 4],
@@ -57,13 +65,31 @@ pub(super) fn geo(m: &Menu) -> Page {
         ([l, fy, r - l - sw - 10.0, FOOT_H], [r - sw, fy, sw, FOOT_H], fy)
     };
     let room = [l, py + PILL_H + 10.0, r - l, room_foot - 10.0 - (py + PILL_H + 10.0)];
-    // a page: as many as a full page's grid holds
-    let (cols, ..) = match_card::grid(SLOTS, SLOTS, MAX_SCALE, room);
-    let per = cols * SLOTS.div_ceil(cols);
+    // a page: as many as a full page's grid holds; more than that, the page line takes the room's foot
     let n = m.net.list.len();
-    let first = if m.sel < n { m.sel / per * per } else { 0 };
-    let shown = n.saturating_sub(first).min(per);
-    Page { pills: [back, join, refresh], grid: match_card::grid(shown, SLOTS, MAX_SCALE, room), first, per, bar, start, room }
+    let page_of = |r: [f32; 4]| {
+        let (cols, s, _) = match_card::grid(SLOTS, SLOTS, MAX_SCALE, r);
+        (cols, s, cols * SLOTS.div_ceil(cols))
+    };
+    let paged = n > page_of(room).2;
+    let cards = if paged { [room[0], room[1], room[2], room[3] - LINE_H] } else { room };
+    let line = paged.then_some([room[0], room[1] + room[3] - LINE_H, room[2], LINE_H]);
+    let (cols, s, per) = page_of(cards);
+    // the page with the chosen card; a pill chosen, the page last shown
+    let last = n.saturating_sub(1) / per * per;
+    let first = if m.sel < n { m.sel / per * per } else { (m.net.lobby_page / per * per).min(last) };
+    // this page's cards centred in the room at a full page's scale
+    let shown = n.saturating_sub(first).min(per).max(1);
+    let across = cols.min(shown);
+    let used = |cols: usize, rows: usize| [cols as f32 * W * s + (cols - 1) as f32 * GAP, rows as f32 * H * s + (rows - 1) as f32 * GAP];
+    let [uw, uh] = used(across, shown.div_ceil(across));
+    let grid = (across, s, [cards[0] + (cards[2] - uw) / 2.0, cards[1] + (cards[3] - uh) / 2.0]);
+    Page { pills: [back, join, refresh], grid, first, per, cols, cards, line, bar, start, room }
+}
+
+/// M205: the page line's words ("Page 2 of 3").
+fn page_line(g: &Page, n: usize) -> String {
+    format!("Page {} of {}", g.first / g.per + 1, n.div_ceil(g.per))
 }
 
 /// M203: the faces the lobbies' cards show (Find a lobby's, and Join by code's found one), for `previews` to read.
@@ -74,11 +100,23 @@ pub(in crate::play::main_menu) fn faces(m: &Menu) -> Vec<super::super::Who> {
     v
 }
 
-/// Card `i`'s box (a card off this page where it would be, a page's rows up or down, so the arrows reach it).
+/// Card `i`'s box. A card off this page sits where the arrows should reach it, in a full page's columns: a later
+/// page's rows run on under this page's, an earlier page's rows stack above the pills (so ↑ from the pills turns back
+/// a page).
 fn card_rect(g: &Page, i: usize) -> [f32; 4] {
-    let (cols, s, [x0, y0]) = g.grid;
-    let row = (i / cols) as f32 - (g.first / cols) as f32;
-    [x0 + (i % cols) as f32 * (W * s + GAP), y0 + row * (H * s + GAP), W * s, H * s]
+    let (across, s, [x0, y0]) = g.grid;
+    let (pw, ph) = (W * s + GAP, H * s + GAP);
+    if (g.first..g.first + g.per).contains(&i) {
+        let k = i - g.first;
+        return [x0 + (k % across) as f32 * pw, y0 + (k / across) as f32 * ph, W * s, H * s];
+    }
+    let x = g.cards[0] + (g.cards[2] - (g.cols as f32 * pw - GAP)) / 2.0 + (i % g.cols) as f32 * pw;
+    let y = if i > g.first {
+        y0 + ((i - g.first) / g.cols) as f32 * ph
+    } else {
+        g.pills[0][1] - (g.first / g.cols - i / g.cols) as f32 * ph
+    };
+    [x, y, W * s, H * s]
 }
 
 /// Every row's box, in `lobbies_step`'s order: each lobby, Refresh, Join by code, Back.
@@ -88,9 +126,29 @@ pub(super) fn rects(m: &Menu) -> Vec<[f32; 4]> {
     (0..m.net.list.len()).map(|i| card_rect(&g, i)).chain([refresh, join, back]).collect()
 }
 
-/// The arrows on the page: the nearest row that way.
+/// The arrows on the page: the nearest row that way; ↑ from this page's top row goes to the pills (never a card of the
+/// page before, which ↑ from the pills reaches).
 pub(super) fn step(m: &Menu, k: Press) -> usize {
-    super::pill_step(&rects(m), m.sel, k)
+    let all = rects(m);
+    let n = m.net.list.len();
+    let g = geo(m);
+    if k.up && m.sel < n && m.sel - g.first < g.grid.0 {
+        let mut near: Vec<usize> = vec![m.sel];
+        near.extend(n..all.len());
+        let only: Vec<[f32; 4]> = near.iter().map(|&i| all[i]).collect();
+        return near[super::pill_step(&only, 0, k)];
+    }
+    super::pill_step(&all, m.sel, k)
+}
+
+/// M205: `step`, remembering the page shown (the card it leaves, or lands on), so going up to the pills keeps it.
+pub(super) fn walk(m: &mut Menu, k: Press) -> usize {
+    let (n, per) = (m.net.list.len(), geo(m).per);
+    let to = step(m, k);
+    if let Some(card) = [to, m.sel].into_iter().find(|&i| i < n) {
+        m.net.lobby_page = card / per * per;
+    }
+    to
 }
 
 /// The page.
@@ -123,13 +181,11 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         let mark = d.mark();
         match_card::draw(d, m, &card, i == sel, [r[0], r[1]]);
         d.scale_since(mark, [r[0], r[1]], g.grid.1);
-        d.hit(r, Act::Row(i, if i == sel { OK } else { Press::default() }));
+        d.hit(match_card::tap(r, i == sel, g.grid.1), Act::Row(i, if i == sel { OK } else { Press::default() }));
     }
-    if n > g.per {
-        let pages = n.div_ceil(g.per);
-        let words = format!("Page {} of {}", g.first / g.per + 1, pages);
-        let [x, y, w, h] = g.room;
-        d.outlined(|d| d.centred(&words, x + w / 2.0, y + h - 2.0, 12.0, WHITE));
+    if let Some([x, y, w, h]) = g.line {
+        let words = page_line(&g, n);
+        d.outlined(|d| d.centred(&words, x + w / 2.0, y + (h - LINE_SIZE) / 2.0, LINE_SIZE, WHITE));
     }
     // none listed: searching, failed or none found, in the cards' room
     if n == 0 {
@@ -237,6 +293,57 @@ mod tests {
                     assert!(right == 1 || down == 1, "{aspect} {n}: {right} {down}");
                     assert!(step(&m, Press { up: true, ..Default::default() }) >= n, "{aspect} {n}: up to a pill");
                 }
+            }
+        }
+    }
+
+    /// M205: on every page after the first the page line clears the cards, ↑ from the top row reaches a pill and keeps
+    /// the page shown, ↑ again turns back to the page before, ↓ from the bottom row turns to the next one, and the
+    /// pages off view keep a full page's columns.
+    #[test]
+    fn walking_the_pages_keeps_the_line_clear_and_the_page_shown() {
+        let up = Press { up: true, ..Default::default() };
+        let down = Press { down: true, ..Default::default() };
+        for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0] {
+            let mut m = Menu { screen: Screen::Lobbies, grid: Grid::fit(aspect), ..Default::default() };
+            m.net.list = (0..40).map(|i| lobby(&format!("P{i}"))).collect();
+            let n = m.net.list.len();
+            let per = geo(&m).per;
+            let pages = n.div_ceil(per);
+            assert!(pages >= 3, "{aspect}: {per} a page");
+            for page in 1..pages {
+                m.sel = page * per;
+                let g = geo(&m);
+                assert_eq!(g.first, page * per);
+                let line = g.line.expect("a long list has a page line");
+                assert_eq!(page_line(&g, n), format!("Page {} of {pages}", page + 1));
+                for i in g.first..(g.first + per).min(n) {
+                    let c = card_rect(&g, i);
+                    assert!(c[1] + c[3] <= line[1] + 0.01 && c[1] >= g.room[1] - 0.01, "{aspect} page {page}: card {i} {c:?} line {line:?}");
+                    assert!(c[0] >= g.room[0] - 0.01 && c[0] + c[2] <= g.room[0] + g.room[2] + 0.01, "{aspect} page {page}: card {i} {c:?}");
+                }
+                assert!(line[1] + line[3] <= g.room[1] + g.room[3] + 0.01);
+                // the page before keeps a full page's columns, over the pills
+                let before = card_rect(&g, g.first - 1);
+                let x_of = |col: usize| card_rect(&geo(&Menu { sel: col, ..m.clone() }), col)[0];
+                assert!((before[0] - x_of((g.first - 1) % g.cols)).abs() < 0.01, "{aspect} page {page}: {before:?}");
+                assert!(before[1] + before[3] <= g.pills[0][1], "{aspect} page {page}: {before:?}");
+                // ↑ from each of the top row's cards: a pill, this page still shown
+                for c in 0..g.grid.0 {
+                    m.sel = page * per + c;
+                    m.net.lobby_page = 0;
+                    let to = walk(&mut m, up);
+                    assert!(to >= n, "{aspect} page {page} col {c}: up went to {to}");
+                    m.sel = to;
+                    assert_eq!(geo(&m).first, page * per, "{aspect} page {page}: the pills show this page");
+                }
+                // ↑ from the pills: the page before
+                let to = walk(&mut m, up);
+                assert!(to < n && to / per == page - 1, "{aspect} page {page}: up from the pills went to {to}");
+                // ↓ from the page before's bottom row: back to this page
+                m.sel = page * per - 1;
+                let to = walk(&mut m, down);
+                assert_eq!(to / per, page, "{aspect} page {page}: down went to {to}");
             }
         }
     }

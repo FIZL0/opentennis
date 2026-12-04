@@ -153,6 +153,8 @@ pub struct View {
     pub host_save: bool,
     /// F34: the lobby's Team up (its menu, the host's run out to the lobby, a guest following it).
     pub team: team::Team,
+    /// M205: Find a lobby's page shown while a pill is chosen: the first lobby on it (the last page a card was on).
+    pub lobby_page: usize,
 }
 
 /// M120: another machine's seat on the select's compact card: its player's name and ping (none for the computer's),
@@ -1309,7 +1311,7 @@ impl Menu {
         let n = self.net.list.len();
         // F77: the cards and the pills laid out on the page: the arrows go to the nearest one that way
         if k.up || k.down || k.left || k.right {
-            let to = find_page::step(self, k);
+            let to = find_page::walk(self, k);
             if to != self.sel {
                 self.sel = to;
                 out.push(Sound(0));
