@@ -1,32 +1,38 @@
 //! The menus' pointing hand (B40e1): the original's menu overlay draws `MENU00B.XB0`'s `menu/3d/cursor` model, a
-//! skinned 3D hand playing `cursor.ani` (its fingers and wrist wag in place; the hand doesn't slide), not the pause
-//! menu's swinging `hsm_yubi` sprite. Drawn here by its own camera into an image that the layout's `Tex::Cursor`
-//! quads show, so the hand stays a quad of the 640×448 layout at any aspect ratio. The match's pause menu points with
-//! it too (B179, `play/menu.rs`), in place of `hsm_yubi`.
+//! 3D hand. Drawn here by its own camera into an image that the layout's `Tex::Cursor` quads show, so the hand stays
+//! a quad of the 640×448 layout at any aspect ratio. The match's pause menu points with it too (B179, `play/menu.rs`),
+//! and the end screen (B764).
+//!
+//! B850a: the hand is built from scratch each time a menu starts (the mode switch drops it with everything else at a
+//! match, so a return from one builds it again): the model's pose on the first frame of `cursor.ani` (fingertip right,
+//! the pose the original holds while the cursor moves) is worked out here once, into plain meshes of its own, with
+//! its own materials and its own copies of its textures, none shared with anything else and none skinned, morphed,
+//! animated or swapped for a texture pack's after that. So nothing a match draws or leaves on the GPU can bend or
+//! tint it (the user saw it pink and pulled apart after quitting matches: B714, B830, B850). It doesn't wag. It's
+//! untinted: every menu draws its quad white.
 
-use bevy::app::Propagate;
+use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget, ScalingMode};
-use bevy::asset::RenderAssetUsages;
-use bevy::mesh::morph::MorphWeights;
-use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use hst_data::{iso::Iso, xb::Archive};
+use hst_data::{ani, iso::Iso, mdl, mor, mtl, xb::Archive};
 use hst_sim::effect::Effect;
 
 use crate::Args;
-use crate::effects::Shown;
 
 /// Its render layer (the select's previews use 1–4 and 6).
 const LAYER: usize = 8;
-/// How many times the layout's 64×32 `Tex::Cursor` quad the image covers (same centre): room for every frame of
-/// `cursor.ani`, whose finger and wrist rise well above the fingertip-right pose (B146), as the original draws it uncropped.
+/// How many times the layout's 64×32 `Tex::Cursor` quad the image covers (same centre): room for the finger and
+/// wrist of `cursor.ani`, which rise well above the fingertip-right pose (B146), as the original draws it uncropped.
 pub(in crate::play) const PAD: f32 = 3.0;
 /// The image: the padded quad at 4×.
 const SIZE: UVec2 = UVec2::new((256.0 * PAD) as u32, (128.0 * PAD) as u32);
 /// The box the quad's 64×32 shows (x, y centre after the root's turn; width; the height is half of it): the hand and
-/// fingers of `cursor.ani`, fingertip right as the original's; the camera sees `PAD` times it.
+/// fingers, fingertip right as the original's; the camera sees `PAD` times it.
 const VIEW: [f32; 3] = [-0.11, -0.02, 0.35];
+/// The model in the menu's archive.
+const MODEL: &str = "menu/3d/cursor";
 
 /// The camera drawing the hand's image.
 #[derive(Component)]
@@ -35,19 +41,13 @@ pub(in crate::play) struct CursorCamera;
 #[derive(Resource)]
 pub(in crate::play) struct Cursor {
     pub(in crate::play) image: Handle<Image>,
-    effect: Effect,
-    shown: Shown,
-    acc: f32,
-    /// Where the hand quads were last frame: a change is a cursor move.
-    at: Vec<(Val, Val)>,
-    /// B830: the entity turning the hand to face the camera, and each material as `setup` left it: the hand's look,
-    /// put back whenever a page opens ([`restore`]).
-    root: Entity,
-    looks: Vec<(Handle<StandardMaterial>, StandardMaterial)>,
-    /// B830: the menu's page last seen (its screen and whether the Daily page is open over it; none in a match's pause
-    /// menu), and whether the hand's look is due to be put back: a fresh hand, one that was off screen, a new page.
-    page: Option<(super::Screen, bool)>,
-    away: bool,
+}
+
+/// One part of the posed hand: its mesh, and its material with its own copy of its texture.
+struct Part {
+    mesh: Mesh,
+    material: StandardMaterial,
+    texture: Option<Image>,
 }
 
 /// The hand's turn: game space (y down) → Bevy, seen from the side the original shows: fingertip right, back of the
@@ -56,46 +56,106 @@ fn turn() -> Transform {
     Transform::from_rotation(Quat::from_rotation_z(std::f32::consts::PI))
 }
 
-/// The hand's material as the menus light it, over the model's own (unlit, blended).
-fn light(m: &mut StandardMaterial) {
-    m.unlit = false;
-    m.perceptual_roughness = 0.8;
-    // a solid hand: blended (no depth write) its palm and curled fingers showed through the back in draw order
-    m.alpha_mode = AlphaMode::Opaque;
-    m.depth_bias = 0.0;
+/// The hand's material as the menus light it: the original lights it (VU1), lit here by its own light from the front
+/// and above, mid-grey with darker edges and a lighter back as the original's (Options screen, B135), solid (blended,
+/// its palm and curled fingers showed through the back in draw order).
+fn material(m: &mtl::Material, texture: Option<Handle<Image>>) -> StandardMaterial {
+    let [r, g, b, a] = m.color;
+    StandardMaterial {
+        base_color: Color::linear_rgba(r, g, b, a),
+        base_color_texture: texture,
+        perceptual_roughness: 0.8,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    }
 }
 
-pub(in crate::play) fn setup(
-    mut commands: Commands,
-    args: Res<Args>,
-    mut images: ResMut<Assets<Image>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-) {
+/// Each node's skinning matrix in `locals`' pose (bind space → the model's space posed).
+fn skin_matrices(model: &mdl::Model, locals: &[[[f32; 4]; 4]]) -> Vec<Mat4> {
+    let mut global: Vec<Mat4> = Vec::with_capacity(locals.len());
+    for (i, l) in locals.iter().enumerate() {
+        let l = Mat4::from_cols_array_2d(l);
+        let g = match model.node_parent.get(i).copied().flatten() {
+            Some(p) if p < i => global[p] * l,
+            _ => l,
+        };
+        global.push(g);
+    }
+    global.iter().zip(&model.node_bind).map(|(g, b)| *g * Mat4::from_cols_array_2d(b).inverse()).collect()
+}
+
+/// The hand's parts in the first frame of `cursor.ani`, one per material, from the disc's menu archive.
+fn posed(arc: &Archive) -> Result<Vec<Part>, String> {
+    let get = |ext: &str| {
+        let name = format!("{MODEL}.{ext}");
+        arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&name)).and_then(|e| arc.read(e).ok())
+    };
+    let need = |ext: &str| get(ext).ok_or(format!("{MODEL}.{ext} missing"));
+    let model = mdl::parse(&need("mdl")?).map_err(|e| e.0)?;
+    let mtl = mtl::parse(&need("mtl")?, get("mti").as_deref()).map_err(|e| e.0)?;
+    let anim = ani::parse(&need("ani")?).map_err(|e| e.0)?;
+    let none = mor::Tracks { ticks_per_frame: 1, tracks: vec![] };
+    let mut effect = Effect::new(&model, &anim, &none, &none, &mtl.materials);
+    effect.start();
+    let skin = skin_matrices(&model, &effect.locals());
+    let at = |j: u16| skin.get(j as usize).copied().unwrap_or(Mat4::IDENTITY);
+
+    let mut parts = Vec::new();
+    for (m, mat) in mtl.materials.iter().enumerate() {
+        let (mut pos, mut nrm, mut uv, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (_, verts, tris, _) in model.skinned().into_iter().filter(|p| p.0 == m) {
+            let base = pos.len() as u32;
+            for v in &verts {
+                let s = v.joints.iter().zip(v.weights).fold(Mat4::ZERO, |s, (&j, w)| s + at(j) * w);
+                pos.push(s.transform_point3(Vec3::from(v.pos)).to_array());
+                // the first two joints' pre-weighted normals, each turned by its own joint
+                let n = at(v.joints[0]).transform_vector3(Vec3::from(v.normals[0])) + at(v.joints[1]).transform_vector3(Vec3::from(v.normals[1]));
+                nrm.push(n.normalize_or(Vec3::Z).to_array());
+                uv.push(v.uv);
+                col.push(v.color.map(|c| c as f32 / 128.0));
+            }
+            idx.extend(tris.iter().flatten().map(|i| i + base));
+        }
+        if idx.is_empty() {
+            continue;
+        }
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+            .with_inserted_indices(Indices::U32(idx));
+        // its own copy of the disc's texture: never a texture pack's or the upscaler's, which swap images in later
+        let texture = mat.texture.and_then(|t| mtl.textures.get(t)).map(|t| {
+            let mut img = hst_base::character::texture_image(t);
+            img.asset_usage = RenderAssetUsages::default();
+            img
+        });
+        // its texture is added and linked by `setup`
+        parts.push(Part { mesh, material: material(mat, None), texture });
+    }
+    Ok(parts)
+}
+
+pub(in crate::play) fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Image>>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     let Some(arc) = Iso::open(&args.iso).ok().and_then(|mut iso| iso.read("MENU/MENU00B.XB0").ok()) else { return };
     let Ok(arc) = Archive::parse(&arc) else { return };
-    let layers = RenderLayers::layer(LAYER);
-    // P137: its wag loops forever: the menus still count as still while only the hand moves
-    hst_base::calm::ambient_layer(LAYER);
-    let root = commands.spawn((turn(), Visibility::default(), Propagate(layers.clone()))).id();
-    let Ok((mut effect, shown)) = crate::effects::model(&arc, "menu/3d/cursor", &mut commands, root, &mut meshes, &mut materials, &mut images, &mut bindposes) else {
-        commands.entity(root).despawn();
-        return;
-    };
-    // the original lights it (VU1): lit here by its own light from the front and above, mid-grey with darker edges
-    // and a lighter back as the original's (Options screen, context/b135/orig)
-    let mut looks = Vec::new();
-    for h in &shown.materials {
-        if let Some(mut m) = materials.get_mut(h) {
-            light(&mut m);
-            looks.push((h.clone(), m.clone()));
+    let parts = match posed(&arc) {
+        Ok(p) => p,
+        Err(e) => {
+            warn!("menu hand: {e}");
+            return;
         }
+    };
+    let layers = RenderLayers::layer(LAYER);
+    let root = commands.spawn((turn(), Visibility::default(), layers.clone())).id();
+    for p in parts {
+        let mut material = p.material;
+        material.base_color_texture = p.texture.map(|t| images.add(t));
+        commands.spawn((Mesh3d(meshes.add(p.mesh)), MeshMaterial3d(materials.add(material)), Transform::default(), Visibility::default(), layers.clone(), ChildOf(root)));
     }
     commands.spawn((DirectionalLight { illuminance: 800.0, ..default() }, Transform::from_xyz(0.0, 3.0, 2.0).looking_at(Vec3::ZERO, Vec3::Y), layers.clone()));
-    // no MOR: without this the effect ends on its first frame
-    effect.looping = true;
-    effect.start();
     let image = images.add(Image::new_target_texture(SIZE.x, SIZE.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None));
     let [x, y, w] = VIEW;
     let w = w * PAD;
@@ -113,112 +173,17 @@ pub(in crate::play) fn setup(
     ));
     // B764: the end screen (hst-play) points with the same hand
     commands.insert_resource(crate::play::match_stats::next::Pointer(image.clone()));
-    commands.insert_resource(Cursor { image, effect, shown, acc: 0.0, at: Vec::new(), root, looks, page: None, away: true });
+    commands.insert_resource(Cursor { image });
 }
 
-/// The clip at 60 Hz, from its start again at its end. As the original, every cursor move restarts `cursor.ani` at
-/// frame 0: it opens with a still second, so a moving hand holds still and only wags once it has sat for ~1 s.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::play) fn tick(
-    cursor: Option<ResMut<Cursor>>,
-    time: Res<Time>,
-    hands: Query<(&ImageNode, &Node, &InheritedVisibility)>,
-    mut q: Query<(&mut Visibility, &mut MorphWeights)>,
-    mut joints: Query<&mut Transform>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut cam: Query<&mut Camera, With<CursorCamera>>,
-    mut parts: Query<(&mut SkinnedMesh, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut images: ResMut<Assets<Image>>,
-) {
-    let Some(mut cursor) = cursor else { return };
-    let c = &mut *cursor;
-    let at: Vec<_> = hands.iter().filter(|(img, _, vis)| img.image == c.image && vis.get()).map(|(_, n, _)| (n.left, n.top)).collect();
-    // no hand on screen (a match, a replay): its camera stops drawing (B359); `show` turns it back on
-    if at.is_empty()
-        && let Ok(mut cam) = cam.single_mut()
+/// No hand on screen (a match, a replay): its camera stops drawing (B359); `show` turns it back on.
+pub(in crate::play) fn tick(cursor: Option<Res<Cursor>>, hands: Query<(&ImageNode, &InheritedVisibility)>, mut cam: Query<&mut Camera, With<CursorCamera>>) {
+    let Some(cursor) = cursor else { return };
+    if let Ok(mut cam) = cam.single_mut()
         && cam.is_active
+        && !hands.iter().any(|(img, vis)| img.image == cursor.image && vis.get())
     {
         cam.is_active = false;
-    }
-    if at != c.at {
-        c.at = at;
-        c.effect.start();
-        c.acc = 0.0;
-    }
-    // B830: a page opens (another screen or the Daily page over it: `follow_page`, the hand back after a match or
-    // anything that hid it): the hand's whole look goes back to how `setup` made it
-    if c.at.is_empty() {
-        c.away = true;
-    } else if c.away {
-        c.away = false;
-        restore(c, &mut joints, &mut materials, &mut parts, &mut meshes, &mut images);
-    }
-    // P39: nothing to wag (a match in play): the hand's joints and morphs stay as they are; it starts over on showing
-    if c.at.is_empty() {
-        return;
-    }
-    c.acc += time.delta_secs() * 60.0;
-    while c.acc >= 1.0 {
-        c.acc -= 1.0;
-        c.effect.tick();
-        if c.effect.times()[0] >= c.effect.clip.length {
-            c.effect.start();
-        }
-    }
-    crate::effects::pose(&c.effect, &c.shown, &mut q, &mut joints, &mut materials);
-}
-
-/// B830: the menu's page (its screen, and whether the Daily page is open over it) changed: the hand's look is put back
-/// on its next frame on screen (`tick`). The main menu's only: the match's pause menu has no pages of its own.
-pub(super) fn follow_page(menu: Option<Res<super::Menu>>, cursor: Option<ResMut<Cursor>>) {
-    let (Some(menu), Some(mut c)) = (menu, cursor) else { return };
-    let page = Some((menu.screen, menu.net.daily.open));
-    if c.page != page {
-        c.page = page;
-        c.away = true;
-    }
-}
-
-/// B830: the hand back as `setup` made it, so nothing a match or another page left behind can bend or tint it (the user
-/// saw it as a stretched pink sliver on the Daily page after leaving a match during its intro): its wag from frame 0
-/// (posed by `tick` right after), its turn, each material as `setup` set it, its skins rebuilt by the renderer from
-/// the joints as they stand, and its meshes and textures uploaded again where their data is still at hand.
-fn restore(
-    c: &mut Cursor,
-    transforms: &mut Query<&mut Transform>,
-    materials: &mut Assets<StandardMaterial>,
-    parts: &mut Query<(&mut SkinnedMesh, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>,
-    meshes: &mut Assets<Mesh>,
-    images: &mut Assets<Image>,
-) {
-    c.effect.start();
-    c.acc = 0.0;
-    if let Ok(mut t) = transforms.get_mut(c.root) {
-        *t = turn();
-    }
-    // a mutable borrow of an asset (`AssetMut`'s DerefMut) marks it changed, so the renderer uploads it again
-    for (h, look) in &c.looks {
-        if let Some(mut m) = materials.get_mut(h) {
-            *m = look.clone();
-        }
-        if let Some(tex) = &look.base_color_texture
-            && images.get(tex).is_some_and(|i| i.asset_usage.contains(RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD) && i.data.is_some())
-            && let Some(mut i) = images.get_mut(tex)
-        {
-            let _: &mut Image = &mut i;
-        }
-    }
-    for (mut skin, mesh, material) in parts.iter_mut() {
-        if !c.shown.materials.contains(&material.0) {
-            continue;
-        }
-        skin.set_changed();
-        if meshes.get(&mesh.0).is_some_and(|m| m.asset_usage.contains(RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD))
-            && let Some(mut m) = meshes.get_mut(&mesh.0)
-        {
-            let _: &mut Mesh = &mut m;
-        }
     }
 }
 
