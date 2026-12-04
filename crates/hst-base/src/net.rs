@@ -2246,7 +2246,7 @@ async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>) 
 fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Option<String>>, htx: amp::UnboundedSender<RelayUrl>) {
     cx.say(Event::Code(EndpointTicket::new(ep.addr()).to_string()));
     // B224: the short code shown at once, checked and published in the background (re-rolled if taken)
-    let first = new_short();
+    let first = first_code();
     bevy::log::info!("short code {first} shown");
     cx.say(Event::Short(first.clone()));
     cx.say(Event::Status("Putting the code online...".into()));
@@ -2489,9 +2489,10 @@ impl Hosted {
                         let mut r = Ok(());
                         if again {
                             // B549: a stalled put is a missed one, not a republish task left hanging
-                            r = n0_future::time::timeout(ROLL_CAP, publish(&cx2.dht, &c, &ticket))
+                            r = n0_future::time::timeout(ROLL_CAP, publish_code(&cx2.dht, c.clone(), &ticket))
                                 .await
                                 .unwrap_or_else(|_| Err(format!("no answer in {} s", ROLL_CAP.as_secs())))
+                                .map(|_| ())
                                 .map_err(|e| format!("the code {c} didn't go out ({e})"));
                         }
                         if put && r.is_ok() {
@@ -3893,6 +3894,46 @@ pub fn link(short: &str) -> String {
     format!("{SITE}?code={short}")
 }
 
+/// F74: the short code this game session hosts under, once one went out, and the tickets it wrote under it: every
+/// lobby it hosts after that (another lobby, a mode, the Online menu left and opened again) reuses it rather than
+/// putting a new one on the code server; a new game session rolls a new one.
+static SESSION_CODE: std::sync::Mutex<Option<(String, Vec<String>)>> = std::sync::Mutex::new(None);
+
+/// The code a new lobby shows first: this session's own, or a fresh one.
+fn first_code() -> String {
+    SESSION_CODE.lock().unwrap().as_ref().map_or_else(new_short, |(c, _)| c.clone())
+}
+
+/// Whether `code` is this session's own.
+fn session_code_is(code: &str) -> bool {
+    SESSION_CODE.lock().unwrap().as_ref().is_some_and(|(c, _)| c == code)
+}
+
+/// Whether `ticket` is one this session wrote under its code (its record still ours, not someone else's since).
+fn session_wrote(ticket: &str) -> bool {
+    SESSION_CODE.lock().unwrap().as_ref().is_some_and(|(_, t)| t.iter().any(|t| t == ticket))
+}
+
+/// `ticket` written under `code`: this session's code from now on (a code before it let go).
+fn keep_session_code(code: &str, ticket: &str) {
+    let mut s = SESSION_CODE.lock().unwrap();
+    match s.as_mut() {
+        Some((c, t)) if c == code => {
+            if !t.iter().any(|x| x == ticket) {
+                t.push(ticket.to_string());
+            }
+        }
+        _ => *s = Some((code.to_string(), vec![ticket.to_string()])),
+    }
+}
+
+/// A lobby's short code `code` put out with `ticket` (F74: from then on this session's code). Ok: the code.
+async fn publish_code(dht: &Dht, code: String, ticket: &str) -> Result<String, String> {
+    publish(dht, &code, ticket).await?;
+    keep_session_code(&code, ticket);
+    Ok(code)
+}
+
 /// A random short code.
 fn new_short() -> String {
     // ponytail: a fresh key's bytes as the randomness (no rand dependency); 5 bits of each of the first 4
@@ -4100,10 +4141,21 @@ const ROLL_CAP: Duration = Duration::from_secs(60);
 /// A short code for the lobby with `ticket`, `code` first: a free one, published (Err: why the DHT or relay
 /// didn't take it). Each code tried after a taken one goes to `show`.
 async fn roll(dht: &Dht, mut code: String, ticket: &str, show: impl Fn(&str)) -> Result<String, String> {
+    // F74: this session's own code: written over with this lobby's ticket, unless someone else's live lobby took it
+    // since ours closed (then a new one, as for any taken code); the browser doesn't check (below)
+    if session_code_is(&code) && !cfg!(target_arch = "wasm32") {
+        match n0_future::time::timeout(Duration::from_secs(15), lookup(dht, &code)).await {
+            Ok(Ok(Some((t, seq)))) if fresh(seq) && !session_wrote(&t) => {
+                code = new_short();
+                show(&code);
+            }
+            _ => return publish_code(dht, code, ticket).await,
+        }
+    }
     // ponytail: B527: the browser doesn't check (a relay request each, on its rate limit): a fresh code is one of
     // 32^4 ≈ 1M, so with a few hundred open lobbies a clash is ~1 in 3000 hosts; check here again if that grows
     if cfg!(target_arch = "wasm32") {
-        return publish(dht, &code, ticket).await.map(|_| code);
+        return publish_code(dht, code, ticket).await;
     }
     for _ in 0..5 {
         match n0_future::time::timeout(Duration::from_secs(15), lookup(dht, &code)).await {
@@ -4111,7 +4163,7 @@ async fn roll(dht: &Dht, mut code: String, ticket: &str, show: impl Fn(&str)) ->
                 code = new_short();
                 show(&code);
             }
-            _ => return publish(dht, &code, ticket).await.map(|_| code),
+            _ => return publish_code(dht, code, ticket).await,
         }
     }
     Err("five codes in a row were taken".into())
@@ -6182,6 +6234,19 @@ mod tests {
         assert!(is_short(&c), "{c}");
         assert_ne!(code_key("AAAA").public(), code_key("AAAB").public());
         assert!(fresh(unix_micros() - 140_000_000) && !fresh(unix_micros() - 160_000_000));
+    }
+
+    /// F74: once a lobby's code went out, every lobby this game session hosts shows it first and writes over its own
+    /// record rather than rolling past it as taken.
+    #[test]
+    fn one_short_code_per_session() {
+        let kept = SESSION_CODE.lock().unwrap().take();
+        assert!(is_short(&first_code()) && !session_code_is("K7QX"));
+        keep_session_code("K7QX", "ticket1");
+        keep_session_code("K7QX", "ticket2");
+        assert_eq!((first_code(), session_code_is("K7QX"), session_code_is("K7QY")), ("K7QX".into(), true, false));
+        assert!(session_wrote("ticket1") && session_wrote("ticket2") && !session_wrote("someone else's"));
+        *SESSION_CODE.lock().unwrap() = kept;
     }
 
     /// A local DHT testnet, two lobbies through a short code (~20 s): `tools/check.sh -p hst short_code_on_a_testnet
