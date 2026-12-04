@@ -42,6 +42,10 @@ pub(super) use find_page::faces as lobby_faces;
 // B831: the lobby's prompts keep its focus
 #[cfg(test)]
 mod popup_focus;
+// B906: Online's Match asks Singles or Doubles; the pill switches while finding
+mod quick_mode;
+#[cfg(test)]
+mod quick_tests;
 pub(super) use open::as_doubles;
 use crate::mods_online::{self as mo, Ask, Wire};
 use crate::net::{Cmd, Event, Listing, Live, Msg, Net, Online, Pick, Relay, Room, SHORT, SYMBOLS, Seat, is_short};
@@ -113,6 +117,9 @@ pub struct View {
     pub fit: usize,
     /// Joining or opening a lobby: its first line-up opens the character select (B195).
     pub pick_next: bool,
+    /// B906: a quick match's searches asked for and not started yet (`net::QUICK_LOOKING`), and whether the mode pill
+    /// has switched one (`quick_mode`): once it has, a lobby that comes in while one waits is a dropped search's.
+    pub quick: (u8, bool),
     /// B393: the select is the one joining or opening the lobby opened (no lobby screen seen yet): its Back leaves the
     /// lobby for the controllers it came from, not on to a lobby screen never shown.
     pub first: bool,
@@ -1175,6 +1182,8 @@ impl Menu {
         self.net.progress.clear();
         self.net.fetching = None;
         self.net.pick_next = true;
+        // B906: the quick match's first search waited for, none switched yet
+        self.net.quick = (u8::from(go == Go::Quick), false);
         self.net.fail = None;
         (self.net.me, self.net.sent) = (if go == Go::Host { "host".into() } else { String::new() }, None);
         // M120: Host and every join go straight to the lobby's select (the code, or how the joining goes, comes into its
@@ -1274,7 +1283,9 @@ impl Menu {
     pub(super) fn club_online(&mut self, r: super::home::Row, out: &mut Vec<Effect>) {
         use super::home::Row;
         match r {
-            Row::Local | Row::Tournament => {
+            // B906: Singles or Doubles first
+            Row::Local => self.quick_pick_open(out),
+            Row::Tournament => {
                 let cup = r == Row::Tournament;
                 (self.net.go, self.net.fit, self.doubles) = (Some(if cup { Go::Host } else { Go::Quick }), 0, cup);
                 self.online_enter(out);
@@ -1741,12 +1752,18 @@ impl Menu {
     /// B392: whether `dev` may move the lobby's mode on from the online roster: the host's 1P, while not picking for a
     /// computer player. B792: refused only where the lobby's mode pill is (`can_cycle`).
     pub(super) fn online_can_swap(&self, dev: super::Dev) -> bool {
-        self.screen == Screen::Chars && self.net.hosting && !self.net.started && self.net.edit.is_none() && self.seats[0] == Some(dev) && self.can_cycle()
+        // B906: and while a quick match still looks for its lobby
+        self.quick_flips(dev) || self.screen == Screen::Chars && self.net.hosting && !self.net.started && self.net.edit.is_none() && self.seats[0] == Some(dev) && self.can_cycle()
     }
 
     /// B392: the host's □ / Tab (or a tap on the mode pill) on the online roster: the lobby to its next mode for
     /// everyone (B792: Singles → Doubles → Tournament → Singles, as the lobby's pill, `Menu::mode_cmd`) (its room comes back and `align` re-seats the select). False: not the host's roster.
     pub(super) fn online_swap(&mut self, dev: super::Dev, out: &mut Vec<Effect>) -> bool {
+        // B906: a quick match still looking: the other mode, searched for again
+        if self.quick_flips(dev) {
+            self.quick_flip(out);
+            return true;
+        }
         if !(self.screen == Screen::Chars && self.online() && self.net.hosting && self.seats[0] == Some(dev)) {
             return false;
         }
@@ -1861,6 +1878,8 @@ impl Menu {
             // M204: the lookup failed or was cut short
             Event::PeekFailed(code, why) => code_page::peek_failed(v, &code, why),
             // the Online screen's background search (`Fx::Load`): its card says how it goes
+            // B906: a quick match's search started
+            Event::Status(s) if s == crate::net::QUICK_LOOKING && v.go == Some(Go::Quick) => quick_mode::started(v, s),
             Event::Status(_) if self.screen == Screen::Online => {}
             Event::Status(s) => v.status = s,
             // the lobby's gone (refused, taken out, the host left, or it couldn't open): only Leave is left
@@ -1912,6 +1931,8 @@ impl Menu {
             }
             // B393: one still on its way from a lobby left (F55: for the Clubhouse; none is open from there)
             Event::Room(_) if matches!(self.screen, Screen::Online | Screen::Main) => {}
+            // B906: a search the mode pill dropped found or opened this lobby, in the old mode
+            Event::Room(_) if quick_mode::stale(v) => quick_mode::drop_stale(v),
             Event::Room(r) => {
                 // the lobby's singles or doubles is everyone's (a code join didn't choose)
                 self.doubles = r.doubles;
@@ -3390,6 +3411,11 @@ mod tests {
             let mut m = Menu { doubles: !want, seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
             let mut fx = Vec::new();
             m.club_online(row, &mut fx);
+            // B906: Match asks Singles or Doubles first (Singles on it)
+            if row == super::super::home::Row::Local {
+                assert_eq!(m.screen, Screen::Mode);
+                fx = m.step(dev, Press { ok: true, ..default() });
+            }
             let room = fx.iter().find_map(|e| if let Effect::Online(Fx::Net(Cmd::Quick(r) | Cmd::Host(r))) = e { Some(r.clone()) } else { None });
             assert_eq!(room.map(|r| (r.doubles, r.seats.len())), Some((want, if want { 4 } else { 2 })), "{fx:?}");
             assert_eq!(m.doubles, want);
@@ -4751,6 +4777,9 @@ mod tests {
         // Quickplay: one stale lobby unreachable, then this machine hosts
         m.back_to_online(&mut Vec::new());
         m.club_online(super::super::home::Row::Local, &mut Vec::new());
+        // B906: Singles or Doubles first
+        assert_eq!((m.net.go, m.screen), (Some(Go::Quick), Screen::Mode));
+        m.step(dev, ok);
         assert_eq!((m.net.go, m.screen), (Some(Go::Quick), Screen::Chars));
         assert_eq!(super::super::roster::open_line(&m), "Finding a lobby...");
         m.heard(Event::Failed("Couldn't find the host's address".into()));

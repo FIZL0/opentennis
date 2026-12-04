@@ -319,7 +319,10 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
     let at = |it: Item| m.items().contains(&it);
     // Singles / Doubles: the host's □ (or a tap) switches; on the select a tap is the □ (B375, B392); a guest's tap is
     // its □ on either screen (Swap team)
+    // B906: a quick match still looking: 1P's □ (a tap) switches the mode it looks for
+    let finding = !lobby && m.seats[0].is_some_and(|dev| m.quick_flips(dev));
     let glyph = match guest {
+        _ if finding => frame::page_glyph(m, Some(0)),
         true => frame::page_glyph(m, if lobby { m.lobby_team() } else { (0..4).find(|&p| m.seats[p].is_some_and(|dev| m.online_team(dev).is_some())) }),
         false => frame::page_glyph(m, (0..4).find(|&p| m.seats[p].is_some())).filter(|_| m.can_cycle()),
     };
@@ -327,7 +330,7 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
     let (n, tap): (u8, fn(&mut Press)) = if lobby { (LOBBY_MODE_GLYPH, |k: &mut Press| k.card = true) } else { (roster::MODE_GLYPH, |k: &mut Press| k.page = true) };
     let glyph = glyph.map(|s| (s, n));
     // B795: a singles lobby has no team to swap to: its guests see Singles there, as the host does
-    frame::bar_on(d, g, "", r.doubles, guest && r.doubles, glyph, (guest || !lobby).then(|| super::super::pointer::press(tap)), on(Item::Mode));
+    frame::bar_on(d, g, "", r.doubles, guest && r.doubles && !finding, glyph, (guest || !lobby).then(|| super::super::pointer::press(tap)), on(Item::Mode));
     if let Some(word) = m.mode_word().filter(|_| (m.cup_lobby() || r.team != 0) && !(guest && m.lobby_team().is_some())) {
         tour_pill(d, g, glyph, on(Item::Mode), word);
     }

@@ -43,7 +43,10 @@ fn list_online_opens_the_host_page() {
 #[test]
 fn list_online_rows_open_their_lobbies() {
     let mut m = on_row(Host::Quick);
-    let c = net(&ok(&mut m));
+    // B906: Quick play asks Singles or Doubles first
+    assert!(net(&ok(&mut m)).is_empty());
+    assert_eq!(m.screen, Screen::Mode);
+    let c = net(&m.step(Dev::Keys, OK_PRESS));
     assert!(matches!(&c[..], [Cmd::Quick(r)] if !r.doubles), "{c:?}");
     for (row, doubles) in [(Host::Singles, false), (Host::Doubles, true)] {
         let mut m = on_row(row);
