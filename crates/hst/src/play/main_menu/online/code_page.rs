@@ -291,7 +291,7 @@ fn card(d: &mut Draw, m: &Menu, f: &Found, room: [f32; 4]) -> [f32; 4] {
         let mark = d.mark();
         match_card::draw(d, m, &c, m.sel == DONE, [cx, cy]);
         d.scale_since(mark, [cx, cy], s);
-        d.hit(rect, Act::Row(DONE, OK));
+        d.hit(match_card::tap(rect, m.sel == DONE, s), Act::Row(DONE, OK));
         return rect;
     }
     d.box3(rect, 12.0 * s, [Some(INK), Some(LIGHT), Some(PANEL)], 90.0);
@@ -463,5 +463,21 @@ mod tests {
         assert_eq!(found(&m), Found::Looking);
         m.heard(crate::net::Event::PeekFailed("AB23".into(), "DHT: down".into()));
         assert_eq!(found(&m), Found::Failed("DHT: down"));
+    }
+
+    /// M207: the found card's tap area rises with it when chosen, so a tap on the lifted card's top lands.
+    #[test]
+    fn a_chosen_cards_tap_area_rises_with_it() {
+        let t = crate::play::main_menu::pointer::tests::text_with_mods(0);
+        let peek = Some(Peek { code: "AB23".into(), id: Some(Some("abc".into())), failed: None });
+        let card_hit = |sel| {
+            let m = Menu { screen: Screen::Code, sel, net: View { entry: "AB23".into(), peek: peek.clone(), ..Default::default() }, ..Default::default() };
+            let d = crate::play::main_menu::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+            d.hits.iter().find(|h| h.act == Act::Row(DONE, OK) && (h.rect[3] / h.rect[2] - H / W).abs() < 1e-4).map(|h| h.rect).expect("the card's hit")
+        };
+        let (on, off) = (card_hit(DONE), card_hit(SPACE));
+        let s = on[2] / W;
+        assert_eq!([on[0], on[2], on[3]], [off[0], off[2], off[3]]);
+        assert!((off[1] - on[1] - 3.0 * s).abs() < 1e-3, "lifted {on:?} vs {off:?}");
     }
 }
