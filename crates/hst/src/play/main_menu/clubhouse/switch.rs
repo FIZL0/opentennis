@@ -153,18 +153,18 @@ mod tests {
     }
 
     #[test]
-    fn find_and_join_are_tiles_whatever_the_toggle() {
+    fn find_and_mods_are_tiles_whatever_the_toggle() {
         let mut m = home();
         let mut out = Vec::new();
         for _ in 0..2 {
             let rows = m.main_rows();
             let shown: Vec<Row> = shown(&rows).into_iter().map(|p| p.1).collect();
-            assert_eq!(shown[shown.len() - 2..], [Row::FindLobby, Row::JoinCode]);
+            assert_eq!(shown[shown.len() - 2..], [Row::FindLobby, Row::Mods]);
             m.party_flip(&mut out);
         }
-        m.sel = m.main_at(Row::JoinCode);
+        m.sel = m.main_at(Row::Mods);
         m.party_flip(&mut out);
-        assert_eq!(m.main_rows()[m.sel], Row::JoinCode, "the hover stays put");
+        assert_eq!(m.main_rows()[m.sel], Row::Mods, "the hover stays put");
     }
 
     #[test]

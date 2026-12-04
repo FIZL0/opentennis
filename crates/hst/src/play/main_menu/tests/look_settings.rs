@@ -135,7 +135,10 @@ fn every_menu_grows_with_menu_size() {
                     let (cx, cy) = (q.dst[0] + q.dst[2] / 2.0, q.dst[1] + q.dst[3] / 2.0);
                     d.hits.iter().any(|h| h.anchor == Anchor::Centre && (h.rect[0]..h.rect[0] + h.rect[2]).contains(&cx) && (h.rect[1]..h.rect[1] + h.rect[3]).contains(&cy))
                 };
-                let font = || d.out.iter().filter(|q| q.tex == Tex::Font && q.anchor == Anchor::Centre);
+                // M209: Join by code's keys over the home screen: their own words, not the home's under them
+                let under = (screen == Screen::Code && !url).then(|| drawn(&m.under_code(), &t, &controls::Bindings::default(), &[], 0, 0.0).out);
+                let home = |q: &&Quad| under.as_ref().is_some_and(|u| u.iter().any(|h| h.tex == Tex::Font && h.dst == q.dst));
+                let font = || d.out.iter().filter(|q| q.tex == Tex::Font && q.anchor == Anchor::Centre && !home(q));
                 let mut hs: Vec<f32> = font().filter(on).map(|q| q.dst[3]).collect();
                 if hs.is_empty() {
                     hs = font().map(|q| q.dst[3]).collect();

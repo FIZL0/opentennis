@@ -14,8 +14,8 @@ fn saves(rematch: bool) -> Menu {
 }
 
 fn tile_rows(m: &Menu) -> Vec<Row> {
-    // F77: Find a lobby and Join by code are a line of their own under the rest (`switch::tests`)
-    shown(&m.main_rows()).into_iter().map(|(_, r)| r).filter(|r| !matches!(r, Row::Update | Row::ModUpdates | Row::FindLobby | Row::JoinCode)).collect()
+    // F77: Find a lobby and (M209) Mods are a line of their own under the rest (`switch::tests`)
+    shown(&m.main_rows()).into_iter().map(|(_, r)| r).filter(|r| !matches!(r, Row::Update | Row::ModUpdates | Row::FindLobby | Row::Mods)).collect()
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn match_first_continue_last() {
 }
 
 /// At 16:9 and 4:3: Match's tile is top left, Continue's the bottom one of the mode tiles (F77: over Find a lobby and
-/// Join by code's line) reaching the right edge (bottom right with
+/// Mods' line) reaching the right edge (bottom right with
 /// six tiles), and a tap in the middle of each tile picks that tile's row.
 #[test]
 fn match_top_left_continue_bottom_right() {

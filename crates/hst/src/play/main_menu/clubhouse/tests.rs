@@ -109,8 +109,8 @@ fn the_layout_fits_every_view() {
         ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
     };
     let five = [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily];
-    let tail = [Row::Switch, Row::Mods, Row::Settings, Row::Extras, Row::Quit];
-    let online = [Row::FindLobby, Row::JoinCode];
+    let tail = [Row::Switch, Row::Settings, Row::Extras, Row::Quit];
+    let online = [Row::FindLobby, Row::Mods];
     let sets: Vec<Vec<Row>> = vec![
         [&five[..], &online[..], &tail[..]].concat(),
         [&five[..], &[Row::ModUpdates, Row::Update, Row::Continue][..], &online[..], &tail[..]].concat(),
