@@ -166,8 +166,8 @@ impl Menu {
     }
 
     /// The host's mode pill (□, Tab or a tap): Singles → Doubles → Tournament as before; from Tournament (F42) or on a
-    /// team-up lobby, the Team up menu (Gauntlet, Challenge, or on to Singles), the party kept. From Tournament its
-    /// Singles row is chosen already, so ✕ goes on round the cycle as before.
+    /// team-up lobby, the Team up menu (Gauntlet, Challenge, or on to Singles), the party kept. It opens on the
+    /// lobby's own mode (B900; from Tournament its Tournament row, Singles under it).
     pub(super) fn mode_next(&mut self, sound: u8, out: &mut Vec<Effect>) {
         let Some(r) = self.net.room.as_ref() else { return };
         if r.team != 0 || r.tour {

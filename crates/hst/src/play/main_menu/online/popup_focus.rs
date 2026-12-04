@@ -110,8 +110,11 @@ fn mode_menu_opens_on_the_mode_and_changes_nothing_until_chosen() {
             }
         }
     }
-    // ✕ on the current mode's row changes nothing either way; another row is the change
+    // ✕ on the current mode's row changes nothing; another row is the change
     let (mut m, _) = roomed(TEAM_CHALLENGE, false);
+    m.step(Dev::Keys, Press { card: true, ..OK_NONE });
+    let fx = m.step(Dev::Keys, OK);
+    assert!(nets(&fx) == 0 && m.mode_word() == Some("Challenge"), "✕ on Challenge: {fx:?}");
     m.step(Dev::Keys, Press { card: true, ..OK_NONE });
     let fx = m.step(Dev::Keys, Press { up: true, ..OK_NONE });
     assert_eq!(nets(&fx), 0);
