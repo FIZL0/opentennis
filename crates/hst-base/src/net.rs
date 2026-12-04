@@ -1646,6 +1646,10 @@ pub use thread::*;
 /// relay (or `--relay n0|off|<url>`): the lobby flow without menus, for testing across machines. Prints the events.
 /// With `play`, returns once everyone's in: the lobby, the room and this machine's peer name, for the match.
 pub fn cli(mut a: Vec<String>, play: bool) -> Option<(Net, Room, String)> {
+    // B907: `HST_NET_LOG=1`: the network thread's own log lines (its stages' timings) on stderr too
+    if std::env::var_os("HST_NET_LOG").is_some() {
+        let _ = bevy::log::tracing_subscriber::fmt().with_env_filter(bevy::log::tracing_subscriber::EnvFilter::new("hst_base=info")).with_writer(std::io::stderr).try_init();
+    }
     let mut cfg = Online::default();
     if let Some(i) = a.iter().position(|x| x == "--relay") {
         let v = a.get(i + 1).cloned().unwrap_or_default();
@@ -1659,6 +1663,13 @@ pub fn cli(mut a: Vec<String>, play: bool) -> Option<(Net, Room, String)> {
     let mut games = 4;
     if let Some(i) = a.iter().position(|x| x == "--games") {
         games = a.get(i + 1).and_then(|g| g.parse().ok()).unwrap_or(games);
+        a.drain(i..(i + 2).min(a.len()));
+    }
+    // B907: `--warm N`: the network up and searching (as the Clubhouse's lobby count does) N s before the command,
+    // as when the main menu has been up a while before the player presses Online
+    let mut warm = 0.0;
+    if let Some(i) = a.iter().position(|x| x == "--warm") {
+        warm = a.get(i + 1).and_then(|g| g.parse().ok()).unwrap_or(warm);
         a.drain(i..(i + 2).min(a.len()));
     }
     let doubles = a.iter().any(|x| x == "doubles");
@@ -1675,7 +1686,7 @@ pub fn cli(mut a: Vec<String>, play: bool) -> Option<(Net, Room, String)> {
         Some("quick") => Cmd::Quick(room),
         Some("join") => Cmd::Join(a.get(1).cloned().unwrap_or_default(), picks),
         _ => {
-            eprintln!("usage: hst net host|find|quick [doubles] [players] | join <code> [players]  [--relay n0|off|<url>] [--games N] [--bots] [--play [disc] [flags]]");
+            eprintln!("usage: hst net host|find|quick [doubles] [players] | join <code> [players]  [--relay n0|off|<url>] [--games N] [--bots] [--warm SECS] [--play [disc] [flags]]");
             return None;
         }
     };
@@ -1683,6 +1694,16 @@ pub fn cli(mut a: Vec<String>, play: bool) -> Option<(Net, Room, String)> {
     let mut finds = if matches!(cmd, Cmd::Find) { FINDS } else { 0 };
     let mut board_by: Option<std::time::Instant> = None;
     let host = matches!(cmd, Cmd::Host(_) | Cmd::Quick(_));
+    if warm > 0.0 {
+        net.send(Cmd::Find);
+        let t = std::time::Instant::now();
+        while t.elapsed().as_secs_f32() < warm {
+            for e in net.poll() {
+                println!("{:6.2}s (warm) {e:?}", t.elapsed().as_secs_f32() - warm);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     net.send(cmd);
     let t0 = std::time::Instant::now();
     let mut said_ready = false;

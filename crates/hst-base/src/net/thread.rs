@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) mod warm;
+
 // ---------------------------------------------------------------- the network thread
 
 pub(super) struct Ctx {
@@ -195,6 +197,8 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
     };
     #[cfg(not(target_arch = "wasm32"))]
     let mut dht_since = n0_future::time::Instant::now();
+    // B909: the session code looked at now, so a lobby hosted later only puts it out
+    warm::precheck(&dht);
     let mut cx = Ctx { ep, dht, lan: watch_lan(mdns), ev, name: cfg.name.clone(), courts: Vec::new(), device, seat: None, relays: cfg.relay != Relay::Off };
     bevy::log::info!("online in {:?}", t0.elapsed());
     cx.say(Event::Status("Online.".into()));
@@ -770,7 +774,7 @@ pub(super) async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedRece
     // fresh one each time one is answered
     let mut answers = rtc::answers();
     let mut offer = None;
-    let (ctx_, mut rolled) = amp::unbounded_channel::<Option<String>>();
+    let (ctx_, mut rolled) = amp::unbounded_channel::<Option<(String, bool)>>();
     // B266: the host's home relay as it changes
     let (htx, mut homes) = amp::unbounded_channel::<RelayUrl>();
     match &cx.ep {
@@ -839,7 +843,7 @@ pub(super) async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedRece
 
 /// iroh: the ticket, and the short code rolled in the background (sent on `rolled`), its home relay as it
 /// changes on `homes`.
-pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Option<String>>, htx: amp::UnboundedSender<RelayUrl>) {
+pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Option<(String, bool)>>, htx: amp::UnboundedSender<RelayUrl>) {
     cx.say(Event::Code(EndpointTicket::new(ep.addr()).to_string()));
     // B224: the short code shown at once, checked and published in the background (re-rolled if taken)
     let first = session_code();
@@ -855,11 +859,15 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
         // 10 s) would time out there; native joiners would still find the host by the DHT
         // B266: and never without one while the relays are on (the 30 s cap published a relay-less code,
         // which a browser read as Relay off): a code without a relay is a Relay off host's
-        if relays && ep.addr().relay_urls().next().is_none() {
+        // B909: a native host's code goes out at once with its direct addresses (LAN and native guests dial those),
+        // and again with the relay once it's up (`Hosted::home`): joinable in a second or two instead of after the
+        // relay's ~3 s and the roll. A browser host has no direct address anyone can dial: it still waits
+        let wait = relays && warm::relay_first(&ep);
+        if wait && ep.addr().relay_urls().next().is_none() {
             // B549: the stage a host stuck on "Connecting to the relay" is at
             bevy::log::info!("short code: waiting for a home relay");
         }
-        while relays && ep.addr().relay_urls().next().is_none() {
+        while wait && ep.addr().relay_urls().next().is_none() {
             if n0_future::time::timeout(Duration::from_secs(30), ep.online()).await.is_err() {
                 if ctx_.is_closed() {
                     return;
@@ -895,13 +903,20 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
             bevy::log::info!("short code {code}: checking and publishing it ({:?} in)", t.elapsed());
             // B549: a put that never answers (a stalled request on Android) counts as a failed one: the ticket
             // instead, joinable, tried again
-            let c = roll(&dht, code, &ticket, |c| {
-                *shown.lock().unwrap() = c.into();
-                drop(ev.send(Event::Short(c.into())))
-            });
+            // B909: a code looked at ahead (`warm::precheck`) and found free is only put out
+            let c = async {
+                if warm::prechecked_free(&code) {
+                    return publish_code(&dht, code, &ticket).await;
+                }
+                roll(&dht, code, &ticket, |c| {
+                    *shown.lock().unwrap() = c.into();
+                    drop(ev.send(Event::Short(c.into())))
+                })
+                .await
+            };
             let c = n0_future::time::timeout(ROLL_CAP, c).await.unwrap_or_else(|_| Err(format!("no answer in {} s", ROLL_CAP.as_secs())));
             let why = match c {
-                Ok(c) => break Some(c),
+                Ok(c) => break Some((c, warm::ticket_has_relay(&ticket))),
                 _ if !relays || ctx_.is_closed() => break None,
                 Err(why) => why,
             };
@@ -1432,9 +1447,13 @@ impl Hosted {
         self.home = Some(r);
     }
 
-    /// The short code rolled (or none).
-    fn rolled(&mut self, cx: &Ctx, c: Option<String>) {
-        self.code = c;
+    /// The short code rolled (or none), and whether the ticket it went out with had a relay.
+    fn rolled(&mut self, cx: &Ctx, c: Option<(String, bool)>) {
+        // B909: put out with direct addresses only, and the relay came while it went out: again, with the relay
+        if c.as_ref().is_some_and(|(_, relay)| !relay) && self.home.is_some() {
+            self.republish = true;
+        }
+        self.code = c.map(|(c, _)| c);
         cx.say(Event::Short(self.code.clone().unwrap_or_default()));
         // B322: the guests show it too
         self.room.short = self.code.clone().unwrap_or_default();
@@ -1924,10 +1943,19 @@ pub(super) async fn connect(cx: &Ctx, code: &str, cmds: &mut amp::UnboundedRecei
     let code = if is_short(code) {
         cx.say(Event::Status(format!("Looking up {code}...")));
         // B643: a rejoin dials the ticket its record kept (the host stops publishing the code once the match starts)
-        let found = match rejoin::dial(code) {
+        let mut found = match rejoin::dial(code) {
             Some(t) => Ok(t),
             None => resolve(&cx.dht, code).await,
         };
+        // B909: a native host's code goes out first with its direct addresses only, again with its relay a few
+        // seconds later: a browser (which reaches hosts only through a relay) asks again for that one
+        for _ in 0..3 {
+            if !cfg!(target_arch = "wasm32") || found.as_ref().map_or(true, |t| warm::ticket_has_relay(t) || t.parse::<EndpointTicket>().is_err()) {
+                break;
+            }
+            n0_future::time::sleep(Duration::from_secs(2)).await;
+            found = resolve(&cx.dht, code).await;
+        }
         resolved = match found {
             Ok(t) => {
                 rejoin::resolved(code, &t);

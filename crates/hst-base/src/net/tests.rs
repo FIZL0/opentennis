@@ -1483,6 +1483,8 @@ fn a_joined_guest_makes_a_stuck_host_joinable() {
             }
         };
         let ((hcx, hev), (gcx, gev)) = (cx(true).await, cx(false).await);
+        // B909: only a host whose code waits for a relay (a browser's) is stuck so
+        thread::warm::RELAY_FIRST.lock().unwrap().push(hcx.ep.as_ref().unwrap().id());
         let (_hcmd, mut hrx) = amp::unbounded_channel();
         let (_gcmd, mut grx) = amp::unbounded_channel();
         let mut r = room(false);
