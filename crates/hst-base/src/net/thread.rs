@@ -1064,6 +1064,8 @@ pub(super) struct Hosted {
     // mods (M2i): the packs passed through, who waits for which, who has settled every mod's looks for this line-up
     packs: Packs,
     wants: std::collections::HashMap<u64, Vec<String>>,
+    /// B920: the mods' packs that couldn't come, who refused and who was told.
+    refusals: pack_path::Refusals,
     ready: std::collections::HashSet<String>,
     rates: Rates,
     emoted: [Option<n0_future::time::Instant>; 4],
@@ -1093,6 +1095,7 @@ impl Hosted {
             wait: None,
             packs: Default::default(),
             wants: Default::default(),
+            refusals: Default::default(),
             ready: Default::default(),
             rates: Rates::default(),
             emoted: [None; 4],
@@ -1382,19 +1385,20 @@ impl Hosted {
                 cx.say(Event::Room(self.room.clone()));
             }
             Guest::Said(peer, Msg::Want(h)) => {
-                if let Some(b) = want(&peer, h, &self.room, &self.joined, &mut self.packs, &mut self.wants) {
+                if let Some(b) = pack_path::ask(cx, &peer, h, &self.room, &self.joined, &mut self.packs, &mut self.wants, &mut self.refusals) {
                     deliver(cx, &peer, h, &b, &self.joined);
                 }
             }
             Guest::Pack(h, b) if crate::mods_online::hash(&b) == h => {
                 let b = std::sync::Arc::new(b);
-                for to in self.wants.remove(&h).unwrap_or_default() {
+                // B920: and those told it couldn't come take it now
+                for to in self.wants.remove(&h).unwrap_or_default().into_iter().chain(self.refusals.late(h)) {
                     deliver(cx, &to, h, &b, &self.joined);
                 }
                 self.packs.insert(h, b);
             }
             // B912: the mod's owner can't stream it (no direct path): everyone waiting for it hears so
-            Guest::Said(peer, Msg::NoPack(h)) => pack_path::none(cx, &peer, h, &self.room, &self.joined, &mut self.wants),
+            Guest::Said(peer, Msg::NoPack { looks, .. }) => pack_path::none(cx, &peer, looks, &self.room, &self.joined, &mut self.packs, &mut self.wants, &mut self.refusals),
             // B537: the host's own wait for a guest's mod shows how far it is
             Guest::Progress(h, got, n) if self.wants.get(&h).is_some_and(|w| w.iter().any(|p| p == "host")) => cx.say(Event::Progress(h, got, n)),
             Guest::Said(peer, Msg::Chat { text, .. }) => chat(cx, &peer, &text, &self.room.names, &self.joined, &mut self.rates),
@@ -1697,7 +1701,7 @@ impl Hosted {
                 cx.say(Event::Room(self.room.clone()));
             }
             Some(Cmd::Want(h)) => {
-                if let Some(b) = want("host", h, &self.room, &self.joined, &mut self.packs, &mut self.wants) {
+                if let Some(b) = pack_path::ask(cx, "host", h, &self.room, &self.joined, &mut self.packs, &mut self.wants, &mut self.refusals) {
                     deliver(cx, "host", h, &b, &self.joined);
                 }
             }
@@ -2349,7 +2353,7 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
                     });
                 }
                 // B912: the mod asked for can't come here (its owner has no direct path)
-                Ok(Msg::NoPack(h)) => cx.say(Event::NoPack(h)),
+                Ok(Msg::NoPack { looks, theirs }) => cx.say(Event::NoPack { looks, theirs }),
                 Ok(Msg::Lobby(r)) if playing => {
                     playing = false;
                     cx.say(Event::Match("host".into(), Msg::Lobby(r)));

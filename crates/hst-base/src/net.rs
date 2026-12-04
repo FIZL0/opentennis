@@ -1197,8 +1197,9 @@ pub enum Msg {
     /// B916: a guest left the lobby it kept open for other menus (true) or came back to it (`Room::stepped_away`).
     SteppedAway(bool),
     /// B912: mod `h`'s looks can't come over this connection (no direct path in time; a relay crawls at ~0.12 MB/s):
-    /// its owner says so instead of streaming, and the host passes it on to whoever waited for it.
-    NoPack(u64),
+    /// its owner says so instead of streaming, and the host passes it on to whoever waited for it. B920: `theirs`: the
+    /// slow link is the owner's to the host, not the receiver's own.
+    NoPack { looks: u64, theirs: bool },
 }
 
 impl Msg {
@@ -1521,7 +1522,11 @@ pub enum Event {
     /// `Net::emotes`.
     Emote { seat: u8, dir: u8 },
     /// B912: mod `h`'s looks (`Cmd::Want`) won't come: neither the mod store nor a direct path to its owner had them.
-    NoPack(u64),
+    /// B920: `theirs`: the relayed link is the owner's to the host, not this machine's own.
+    NoPack { looks: u64, theirs: bool },
+    /// B920: the mod store couldn't be reached for mod `h`'s looks (no answer, a failed download), so its owner is
+    /// asked instead: a later `NoPack` isn't because the store lacks it.
+    StoreDown(u64),
 }
 
 /// The network thread's handle (a Bevy resource in the menu).
@@ -1619,7 +1624,10 @@ impl Net {
         crate::modstore::fetch_looks(id.into(), h, cache.join(format!(".store-{h:016x}")), tell, move |got| match got {
             Ok(b) => drop(ev.send(Event::Pack(h, b))),
             Err(e) => {
-                bevy::log::info!("online mod {name}: from its owner ({e})");
+                bevy::log::info!("online mod {name}: from its owner ({})", e.why);
+                if e.store_down {
+                    drop(ev.send(Event::StoreDown(h)));
+                }
                 drop(cmd.send(Cmd::Want(h)));
             }
         });

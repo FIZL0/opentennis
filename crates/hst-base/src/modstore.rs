@@ -840,18 +840,29 @@ fn looks_candidates(lists: Vec<Vec<Entry>>, id: &str, looks: u64) -> Vec<Entry> 
     out
 }
 
+/// B920: why [`fetch_looks`] came back without the looks: `store_down` when the store couldn't be reached or a
+/// download failed (it may have them), else it hasn't them.
+#[derive(Debug)]
+pub struct LooksMiss {
+    pub why: String,
+    pub store_down: bool,
+}
+
 /// M125: an online lobby's mod `id` with the looks `looks`, from the store instead of its owner's device (a phone
 /// sending tens of MB over the relay is slow and drags its frame rate): a listed copy that may have them
 /// ([`looks_candidates`]) is downloaded without its upscaled set into `stage` (on disk, the browser's in memory), packed
 /// and hashed, and `done` hears the pack if it hashes to `looks` (else why not: the owner is asked instead). `stage`
 /// is cleared afterwards either way; `tell` hears how far a download is (bytes so far, of all it will fetch: B601).
-pub fn fetch_looks(id: String, looks: u64, stage: std::path::PathBuf, tell: impl Fn(u64, u64) + Send + Sync + 'static, done: impl FnOnce(Result<Vec<u8>, String>) + Send + 'static) {
+pub fn fetch_looks(id: String, looks: u64, stage: std::path::PathBuf, tell: impl Fn(u64, u64) + Send + Sync + 'static, done: impl FnOnce(Result<Vec<u8>, LooksMiss>) + Send + 'static) {
     spawn(async move {
         let got = async {
+            let down = |why: String| LooksMiss { why, store_down: true };
             // no internet (a LAN lobby) or a store that hangs: the owner it is, soon
-            let lists = n0_future::time::timeout(n0_future::time::Duration::from_secs(15), lists()).await.map_err(|_| "the store didn't answer".to_string())??;
+            let lists = n0_future::time::timeout(n0_future::time::Duration::from_secs(15), lists()).await.map_err(|_| down("the store didn't answer".into()))?.map_err(down)?;
+            // B920: a candidate whose download failed may have been the one: the store couldn't say it lacks the mod
+            let mut failed = None;
             for e in looks_candidates(lists, &id, looks) {
-                let b = ranged_with(&e, &stage, !cfg!(target_arch = "wasm32"), |_, got, len| tell(got, len)).await.and_then(|m| crate::mods_online::pack(&m.dir));
+                let b = ranged_with(&e, &stage, !cfg!(target_arch = "wasm32"), |_, got, len| tell(got, len)).await.inspect_err(|err| failed = Some(err.clone())).and_then(|m| crate::mods_online::pack(&m.dir));
                 modfs::remove(&stage);
                 let _ = std::fs::remove_dir_all(&stage);
                 match b {
@@ -863,7 +874,10 @@ pub fn fetch_looks(id: String, looks: u64, stage: std::path::PathBuf, tell: impl
                     Err(err) => bevy::log::info!("store mod {}: {err}", e.key()),
                 }
             }
-            Err(format!("the store has no {id} with these looks"))
+            Err(match failed {
+                Some(err) => down(format!("the store's {id} didn't download: {err}")),
+                None => LooksMiss { why: format!("the store has no {id} with these looks"), store_down: false },
+            })
         };
         done(got.await);
     });

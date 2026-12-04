@@ -153,7 +153,8 @@ impl Menu {
                 self.align();
             }
             // B912: a mod's looks can't come (not on the store, no direct path to its owner): its stand-in
-            Event::NoPack(h) => self.no_pack(h),
+            Event::NoPack { looks, theirs } => self.no_pack(looks, theirs),
+            Event::StoreDown(h) => drop(v.store_down.insert(h)),
             Event::Match(..) | Event::Dropped(_) | Event::Datagram(..) | Event::Pack(..) | Event::Progress(..) | Event::Chat { .. } | Event::Emote { .. } => {}
         }
     }

@@ -143,24 +143,34 @@ impl Menu {
     }
 
     /// B912: mod `h`'s looks won't come (the mod store hasn't them and there's no direct path to the mod's owner; a
-    /// relay would take minutes): its stand-in, and the status line says why.
-    pub(in crate::play::main_menu) fn no_pack(&mut self, h: u64) {
+    /// relay would take minutes): its stand-in, and the status line says why. B920: `theirs` when the relayed link is
+    /// the owner's to the host, not this machine's; the store isn't said to lack a mod it couldn't be reached for.
+    pub(in crate::play::main_menu) fn no_pack(&mut self, h: u64, theirs: bool) {
         self.net.progress.remove(&h);
         if !self.net.wanted.remove(&h) {
             return;
         }
         self.net.looks.insert(h, None);
+        self.net.no_path.insert(h);
         let court = self.net.room.as_ref().and_then(|r| r.court_mod.as_ref()).is_some_and(|c| c.looks == h);
         let what = if court { "a court" } else { "a character" };
         let instead = if court { "a standard court" } else { "its base character" };
-        self.net.status = format!("Couldn't download {what} mod: it isn't on the mod store and your connection to its owner goes through a relay (too slow), so you'll see {instead} instead.");
+        let store = if self.net.store_down.contains(&h) { "the mod store couldn't be reached" } else { "it isn't on the mod store" };
+        let link = if theirs { "its owner's connection to the host" } else { "your connection to its owner" };
+        self.net.status = format!("Couldn't download {what} mod: {store} and {link} goes through a relay (too slow), so you'll see {instead} instead.");
     }
 
     /// A mod's looks arrived: checked and kept, or refused (a stand-in plays it).
+    /// B920: one refused for want of a direct path that comes late (the path turned direct) replaces its stand-in, until
+    /// the match starts.
     pub(in crate::play::main_menu) fn got_pack(&mut self, iso: &str, h: u64, pack: &[u8]) {
         self.net.progress.remove(&h);
-        if !self.net.wanted.remove(&h) {
+        let late = !self.net.started && self.net.looks.get(&h) == Some(&None) && self.net.no_path.remove(&h);
+        if !self.net.wanted.remove(&h) && !late {
             return;
+        }
+        if late {
+            self.net.status = "A mod's files came after all (a direct connection was found).".into();
         }
         let dir = mo::unpack(pack, h, &mo::cache(iso)).map(|m| m.dir).map_err(|e| self.net.status = format!("A mod's files were broken, so you'll see its base character instead: {e}")).ok();
         self.net.looks.insert(h, dir);
