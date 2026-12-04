@@ -107,7 +107,7 @@ fn quitting_online_ends_a_kept_lobby() {
 
 /// The list menu's Online opens the kept lobby too, the lobby's select as it was.
 #[test]
-fn list_menu_online_and_a_start_while_away() {
+fn list_menu_online_reopens_the_lobby() {
     let mut m = in_lobby();
     (m.players[0].ready, m.players[0].cursor) = (true, 5);
     let picked = m.players[0];
@@ -202,4 +202,19 @@ fn a_start_while_away_does_not_pull_the_guest_in() {
     assert_eq!((m.screen, m.sel, m.lobby_kept(), m.net.room.is_none(), m.net.started), (Screen::Main, sel, false, true, false));
     let sent: Vec<Cmd> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert_eq!(sent, [Cmd::Leave]);
+}
+
+/// B915b: the host away on other menus is not pulled in either: a countdown its guests started by all being ready is
+/// stopped from here.
+#[test]
+fn a_host_away_stops_its_guests_countdown() {
+    let mut m = in_lobby();
+    keep(&mut m);
+    let mut r = m.net.room.clone().unwrap();
+    let (net, mut rx) = crate::net::Net::wired();
+    let mut app = polling(m, net);
+    r.count = 3;
+    hear(&mut app, Event::Room(r));
+    assert_eq!(rx.try_recv().ok(), Some(Cmd::Cancel));
+    assert!(app.world().resource::<Menu>().lobby_kept());
 }
