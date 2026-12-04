@@ -16,8 +16,10 @@ use crate::play::save_game::Setup;
 
 /// How many reports `match-debug/` keeps.
 const KEEP: usize = 50;
-/// Frames the menu runs after a match before its hand is looked at (its first frames load and pose it).
+/// Frames the menu runs after a match before its hand is looked at (its first frames load and pose it), and the most
+/// it then waits for the hand to come on screen (the home page has none) to note it again.
 const MENU_SETTLE: u32 = 60;
+const MENU_WAIT: u32 = 5 * 60 * 60;
 
 /// The report being written: its file, when its match started, and whether the match has ended (then it waits for
 /// the menu, `frames` counting the menu's frames).
@@ -26,14 +28,16 @@ struct Report {
     at: web_time::Instant,
     ended: Option<web_time::Instant>,
     frames: u32,
+    /// The menu's part written.
+    noted: bool,
 }
 
 static REPORT: Mutex<Option<Report>> = Mutex::new(None);
-static MENU_HAND: OnceLock<fn(&mut World) -> String> = OnceLock::new();
+static MENU_HAND: OnceLock<fn(&mut World) -> (bool, String)> = OnceLock::new();
 
-/// The menus' account of their pointing hand (assets loaded, pose), for the report's last part: the front-end
-/// registers it when it builds the hand.
-pub fn menu_hand(f: fn(&mut World) -> String) {
+/// The menus' account of their pointing hand (whether it's on screen; its assets loaded, pose), for the report's last
+/// part: the front-end registers it when it builds the hand.
+pub fn menu_hand(f: fn(&mut World) -> (bool, String)) {
     let _ = MENU_HAND.set(f);
 }
 
@@ -77,15 +81,26 @@ pub fn watch(w: &mut World) {
         }
         Some(r) if menu && r.ended.is_some() => {
             r.frames += 1;
-            if r.frames >= MENU_SETTLE {
-                let ended = r.ended.expect("checked").elapsed().as_secs_f32();
-                let path = r.path.clone();
-                *slot = None;
-                drop(slot);
-                let hand = MENU_HAND.get().map_or_else(|| "not reported (this menu has no hand)".to_string(), |f| f(w));
-                append(&path, &format!("\n== Back at the menu ==\nAt: {} UTC ({ended:.1} s after the match ended)\nMenu hand:\n{hand}\n", crate::utc_stamp::now()));
+            // settled, then (the hand not on screen yet: the home page has none) every half second until it shows
+            if r.frames < MENU_SETTLE || (r.noted && r.frames % 30 != 0) {
                 return;
             }
+            let ended = r.ended.expect("checked").elapsed().as_secs_f32();
+            let (path, noted, frames) = (r.path.clone(), r.noted, r.frames);
+            r.noted = true;
+            drop(slot);
+            let (shown, hand) = MENU_HAND.get().map_or_else(|| (true, "  not reported (this menu has no hand)".to_string()), |f| f(w));
+            let now = crate::utc_stamp::now();
+            if !noted {
+                let note = if shown { "" } else { "\n(The hand isn't on screen on this page: its state again when it shows.)" };
+                append(&path, &format!("\n== Back at the menu ==\nAt: {now} UTC ({ended:.1} s after the match ended)\nMenu hand:\n{hand}{note}\n"));
+            } else if shown {
+                append(&path, &format!("\n== Menu hand on screen ==\nAt: {now} UTC ({ended:.1} s after the match ended)\n{hand}\n"));
+            }
+            if shown || frames >= MENU_WAIT {
+                *REPORT.lock().unwrap() = None;
+            }
+            return;
         }
         _ => {}
     }
@@ -140,7 +155,7 @@ fn open(w: &mut World) {
     }
     append(&path, &header(w, &stamp));
     prune(&dir, KEEP);
-    *REPORT.lock().unwrap() = Some(Report { path, at: web_time::Instant::now(), ended: None, frames: 0 });
+    *REPORT.lock().unwrap() = Some(Report { path, at: web_time::Instant::now(), ended: None, frames: 0, noted: false });
 }
 
 /// The report's first part.
@@ -162,7 +177,10 @@ pub fn header(w: &mut World, stamp: &str) -> String {
                 st.hz
             );
             s.push_str("\n== Players ==\n");
-            for (i, c) in st.chars.iter().enumerate() {
+            let n = w.get_resource::<Game>().map_or(st.chars.len(), |g| g.players.len());
+            for i in 0..n {
+                // a match started with no picks (`--play` alone) plays the match setup's default line-up
+                let c = st.chars.get(i).map_or_else(|| "default (none picked)".to_string(), |c| c.to_string());
                 let seat = if st.humans.get(i).copied().unwrap_or(false) { "person" } else { "computer" };
                 let m = st.mods.get(i).and_then(|m| m.as_ref()).map_or_else(String::new, |m| format!(", mod {} {}", m.folder, m.version));
                 let _ = writeln!(
@@ -198,11 +216,10 @@ pub fn header(w: &mut World, stamp: &str) -> String {
     s.push_str("\n== Installed mods ==\n");
     let mods = installed_mods();
     if mods.is_empty() {
-        s.push_str("none\n");
+        s.push_str("none");
     }
-    for m in mods {
-        let _ = writeln!(s, "{m}");
-    }
+    s += &mods.join(", ");
+    s.push('\n');
     s
 }
 

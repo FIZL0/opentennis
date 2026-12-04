@@ -118,9 +118,10 @@ pub(in crate::play) fn setup(
 }
 
 /// B850b: the hand as the match debug report shows it back at the menu (`hst_play::debug_report`): whether it was
-/// built, its image, camera, meshes and textures loaded, where its wag is and how it's turned.
-pub(in crate::play) fn report(w: &mut World) -> String {
-    let Some(c) = w.get_resource::<Cursor>() else { return "  not built (the menus' MENU00B archive or its cursor model didn't load)".into() };
+/// built, its image, camera, meshes and textures loaded, where its wag is and how it's turned; and whether it's on screen.
+pub(in crate::play) fn report(w: &mut World) -> (bool, String) {
+    let Some(c) = w.get_resource::<Cursor>() else { return (true, "  not built (the menus' MENU00B archive or its cursor model didn't load)".into()) };
+    let shown = !c.at.is_empty();
     let mut s = String::new();
     let image = w.resource::<Assets<Image>>().get(&c.image).map(|i| i.size());
     s += &format!("  image: {}\n", image.map_or("missing".into(), |s| format!("{}x{}", s.x, s.y)));
@@ -149,9 +150,17 @@ pub(in crate::play) fn report(w: &mut World) -> String {
     s += &format!("  camera: {}\n", cam.map_or("gone".into(), |a| if a { "drawing".to_string() } else { "off".to_string() }));
     let parts: Vec<(Handle<Mesh>, usize)> = w.query::<(&SkinnedMesh, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>().iter(w).filter(|(_, _, m)| materials.contains(&m.0)).map(|(sk, m, _)| (m.0.clone(), sk.joints.len())).collect();
     let meshes = w.resource::<Assets<Mesh>>();
-    let loaded = parts.iter().filter(|(m, _)| meshes.get(m).is_some_and(|m| m.count_vertices() > 0)).count();
-    s += &format!("  meshes: {} of {} loaded with vertices, joints {:?}\n", loaded, parts.len(), parts.iter().map(|p| p.1).collect::<Vec<_>>());
-    s
+    // a mesh uploaded and dropped from the main world (`RENDER_WORLD` only) has no vertices left to count: reading them panics
+    let (mut loaded, mut gpu_only) = (0, 0);
+    for (m, _) in &parts {
+        match meshes.get(m) {
+            Some(m) if !m.asset_usage.contains(RenderAssetUsages::MAIN_WORLD) => gpu_only += 1,
+            Some(m) if m.count_vertices() > 0 => loaded += 1,
+            _ => {}
+        }
+    }
+    s += &format!("  meshes: {} of {} loaded with vertices, {} on the GPU only, joints {:?}\n", loaded, parts.len(), gpu_only, parts.iter().map(|p| p.1).collect::<Vec<_>>());
+    (shown, s)
 }
 
 /// The clip at 60 Hz, from its start again at its end. As the original, every cursor move restarts `cursor.ani` at
