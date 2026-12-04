@@ -1,6 +1,6 @@
 //! F59: the day's computer players drawn from the store's catalog too.
 
-use super::store_foes::{StoreFoe, catalog, lineup};
+use super::store_foes::{StoreFoe, catalog, fallback, lineup};
 use super::super::gauntlet::Char;
 use super::*;
 
@@ -13,7 +13,8 @@ fn fixed() -> Vec<StoreFoe> {
 }
 
 /// One date gives the same players from a fixed catalog (in any order), another date others; each tier's player and
-/// its doubles partner all different, costumes in range; an empty catalog is the stock draw from before.
+/// its doubles partner all different, costumes in range; F79: all of them store characters, and an empty catalog the
+/// Modded daily's own stock draw.
 #[test]
 fn daily_store_same_date_same_picks() {
     let cat = fixed();
@@ -28,17 +29,35 @@ fn daily_store_same_date_same_picks() {
     all.dedup();
     assert_eq!(all.len(), 2 * TIERS, "{a:?}");
     for (c, k) in a.foes.iter().chain(&a.pairs) {
-        match c {
-            Char::Disc(_) => assert!(*k < COSTUMES),
-            Char::Mod(id) => assert!(*k < cat.iter().find(|f| f.id == *id).unwrap().costumes),
+        let Char::Mod(id) = c else { panic!("F79: a disc character in the Modded lineup: {a:?}") };
+        assert!(*k < cat.iter().find(|f| f.id == *id).unwrap().costumes);
+    }
+    assert_eq!(a.store.len(), 2 * TIERS, "{a:?}");
+    // the Modded daily's own stock draw with no catalog (the store not reached), not the Stock daily's
+    let stock = lineup("20261201", &[]);
+    assert_eq!(stock, fallback("20261201"));
+    assert_eq!(stock.foes, tiers_for("20261201", true).iter().map(|t| (Char::Disc(t.foe.0), t.foe.1)).collect::<Vec<_>>());
+    assert_eq!(stock.pairs, team_pairs_for("20261201", true).into_iter().map(|(c, k)| (Char::Disc(c), k)).collect::<Vec<_>>());
+    assert_ne!(stock.foes, tiers("20261201").iter().map(|t| (Char::Disc(t.foe.0), t.foe.1)).collect::<Vec<_>>());
+}
+
+/// F79: a catalog smaller than the day's ten places: still only store characters, a tier's two players never the same
+/// character while there are two, and one character alone on another costume beside itself.
+#[test]
+fn daily_store_small_catalog_only_store_characters() {
+    for n in [1, 2, 3, 5, 9] {
+        let cat: Vec<StoreFoe> = (0..n).map(|i| foe("someone", &format!("char_{i:02}"), 2)).collect();
+        let l = lineup("20261204", &cat);
+        assert_eq!((l.foes.len(), l.pairs.len(), l.store.len()), (TIERS, TIERS, n), "n {n}: {l:?}");
+        assert!(l.foes.iter().chain(&l.pairs).all(|(c, k)| matches!(c, Char::Mod(_)) && *k < 2), "n {n}: {l:?}");
+        for t in 0..TIERS {
+            if n > 1 {
+                assert_ne!(l.foes[t].0, l.pairs[t].0, "n {n} tier {t}");
+            } else {
+                assert_ne!(l.foes[t], l.pairs[t], "tier {t}");
+            }
         }
     }
-    let mods = a.foes.iter().chain(&a.pairs).filter(|f| matches!(f.0, Char::Mod(_))).count();
-    assert!(mods > 0 && mods == a.store.len(), "40 store characters beside 14 stock ones draw some in: {a:?}");
-    // the stock draw with no catalog (the store not reached)
-    let stock = lineup("20261201", &[]);
-    assert_eq!(stock.foes, tiers("20261201").iter().map(|t| (Char::Disc(t.foe.0), t.foe.1)).collect::<Vec<_>>());
-    assert_eq!(stock.pairs, team_pairs("20261201").into_iter().map(|(c, k)| (Char::Disc(c), k)).collect::<Vec<_>>());
 }
 
 /// A store character that can't be fetched becomes a stock character of the day, never one already playing.
@@ -61,7 +80,8 @@ fn daily_store_failed_fetch_falls_back_to_stock() {
     assert_eq!(l, again, "the fallback is seeded by the date too");
 }
 
-/// The catalog: characters on the store's main only (no unmerged upload, court or joke character), one per id.
+/// The catalog: characters on the store's main and (F79) its open uploads alike, no court or joke character, one per
+/// id.
 #[test]
 fn daily_store_catalog_of_the_listing() {
     use crate::modstore::{Entry as StoreEntry, Kind as ModKind, Meta};
@@ -78,7 +98,7 @@ fn daily_store_catalog_of_the_listing() {
         e("a", "joke", true, ModKind::Character, crate::mods::JOKE),
     ];
     let c = catalog(&list);
-    assert_eq!(c.iter().map(|f| (f.key.as_str(), f.costumes)).collect::<Vec<_>>(), [("a/ace", 3)]);
+    assert_eq!(c.iter().map(|f| (f.key.as_str(), f.costumes)).collect::<Vec<_>>(), [("a/ace", 3), ("a/new", 3)]);
 }
 
 /// The Daily page with the store listed: the day's draw has store characters, the cards name them, and Play on a

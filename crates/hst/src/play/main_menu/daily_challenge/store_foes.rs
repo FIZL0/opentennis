@@ -6,6 +6,11 @@
 //! stock character the date picks too ([`Lineup::stock_for`]), and with no catalog at all the whole day is the stock
 //! draw from before. A Team up lobby's team run keeps the stock draw: the lobby's other machines may not have a mod.
 //!
+//! F79: the Modded daily is a daily of its own: its computer players are all store characters (a stock character only
+//! for one that can't be fetched, or with no catalog at all), drawn from the store's characters on `main` and its open
+//! uploads alike (no joke characters), and its tiers come from a draw of their own ([`tiers_for`]), so the Stock and
+//! Modded dailies differ the same day.
+//!
 //! The day's lineup is kept with the day's runs (`Saved::lineup`) once a run has started, so a catalog changing
 //! during the day never changes a run under way.
 
@@ -26,11 +31,11 @@ pub(in crate::play::main_menu) struct StoreFoe {
 }
 
 impl StoreFoe {
-    /// A store entry the day can draw: a character on the store's `main` (a merged upload, listed for everyone), not a
-    /// joke character (Random leaves those out too).
+    /// A store entry the day can draw: a character, on the store's `main` or (F79, user 2026-12-04) an open upload
+    /// alike, not a joke character (Random leaves those out too).
     fn of(e: &modstore::Entry) -> Option<Self> {
         let m = &e.meta;
-        (m.kind.is_character() && e.verified && m.source != crate::mods::JOKE && !m.id.is_empty()).then(|| StoreFoe {
+        (m.kind.is_character() && m.source != crate::mods::JOKE && !m.id.is_empty()).then(|| StoreFoe {
             id: m.id.clone(),
             key: e.key(),
             name: m.name.clone(),
@@ -60,29 +65,45 @@ pub(in crate::play::main_menu) struct Lineup {
     pub store: Vec<StoreFoe>,
 }
 
-/// Day `day`'s (YYYYMMDD) computer players drawn from the stock characters and the store's `catalog` together: each
-/// character's place in the day's draw comes from the date and its own name alone, so the same catalog (in any
-/// order) gives every machine the same players, and a character added to the store moves the day's players only if
-/// it draws in among them. An empty catalog: the stock draw ([`tiers`], [`team_pairs`]).
+/// F79: day `day`'s (YYYYMMDD) Modded daily computer players, all from the store's `catalog`: each character's place
+/// in the day's draw comes from the date and its own store key alone, so the same catalog (in any order) gives every
+/// machine the same players, and a character added to the store moves the day's players only if it draws in among
+/// them. A catalog smaller than the day's ten places goes round again (a tier's two players never the same character
+/// while there are two, nor in the same costume while it has two). An empty catalog: the Modded daily's own stock
+/// draw ([`fallback`]).
 pub(super) fn lineup(day: &str, catalog: &[StoreFoe]) -> Lineup {
     if catalog.is_empty() {
-        return stock(day);
+        return fallback(day);
     }
-    let disc = (0..CHARS).map(|c| (format!("disc/{c}"), Char::Disc(c), COSTUMES, None));
-    let modded = catalog.iter().map(|f| (format!("mod/{}", f.key), Char::Mod(f.id.clone()), f.costumes, Some(f)));
-    let mut pool: Vec<_> = disc.chain(modded).map(|(key, who, n, f)| (score(&format!("hst-daily/store/1/{day}/{key}")), key, who, n, f)).collect();
-    pool.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    let picks: Vec<((Char, usize), Option<&StoreFoe>)> = pool
-        .iter()
-        .take(2 * TIERS)
-        .map(|(_, key, who, n, f)| ((who.clone(), Dice::new(seed_of(&format!("hst-daily/store/1/{day}/{key}/costume"))).below((*n).max(1))), *f))
+    let mut pool: Vec<(u64, &StoreFoe)> = catalog.iter().map(|f| (score(&format!("hst-daily/modded/1/{day}/mod/{}", f.key)), f)).collect();
+    pool.sort_by(|a, b| (a.0, &a.1.key).cmp(&(b.0, &b.1.key)));
+    let n = pool.len();
+    let costume = |f: &StoreFoe, place: usize| Dice::new(seed_of(&format!("hst-daily/modded/1/{day}/mod/{}/costume/{place}", f.key))).below(f.costumes.max(1));
+    let foes: Vec<&StoreFoe> = (0..TIERS).map(|t| pool[t % n].1).collect();
+    let pairs: Vec<&StoreFoe> = (0..TIERS)
+        .map(|t| {
+            let i = (TIERS + t) % n;
+            pool[if i == t % n { (i + 1) % n } else { i }].1
+        })
         .collect();
-    Lineup {
-        day: day.to_string(),
-        foes: picks.iter().take(TIERS).map(|p| p.0.clone()).collect(),
-        pairs: picks.iter().skip(TIERS).map(|p| p.0.clone()).collect(),
-        store: picks.iter().filter_map(|p| p.1.cloned()).collect(),
+    let foe_picks: Vec<(Char, usize)> = foes.iter().enumerate().map(|(t, f)| (Char::Mod(f.id.clone()), costume(f, t))).collect();
+    let pair_picks = pairs
+        .iter()
+        .enumerate()
+        .map(|(t, f)| {
+            let k = costume(f, TIERS + t);
+            // the tier's first player is the same character: another costume when it has one
+            let k = if foes[t].id == f.id && foe_picks[t].1 == k { (k + 1) % f.costumes.max(1) } else { k };
+            (Char::Mod(f.id.clone()), k)
+        })
+        .collect();
+    let mut store: Vec<StoreFoe> = Vec::new();
+    for f in foes.iter().chain(&pairs) {
+        if !store.iter().any(|s| s.id == f.id) {
+            store.push((*f).clone());
+        }
     }
+    Lineup { day: day.to_string(), foes: foe_picks, pairs: pair_picks, store }
 }
 
 /// A character's place in the day's draw: its name's hash, well mixed (names that differ only at their end, as
@@ -96,16 +117,28 @@ fn score(text: &str) -> u64 {
 
 /// The stock draw from before the store's characters (still a Team up run's).
 fn stock(day: &str) -> Lineup {
+    disc_draw(day, false)
+}
+
+/// F79: the Modded daily's stock characters, from its own draw ([`tiers_for`]): its players with no catalog, and
+/// where a store character can't be fetched.
+pub(super) fn fallback(day: &str) -> Lineup {
+    disc_draw(day, true)
+}
+
+/// The disc characters of day `day`'s Stock draw, or (`modded`) of the Modded daily's.
+fn disc_draw(day: &str, modded: bool) -> Lineup {
     let disc = |(c, k): (usize, usize)| (Char::Disc(c), k);
-    Lineup { day: day.to_string(), foes: tiers(day).into_iter().map(|t| disc(t.foe)).collect(), pairs: team_pairs(day).into_iter().map(disc).collect(), store: Vec::new() }
+    let (foes, pairs) = (tiers_for(day, modded).into_iter().map(|t| disc(t.foe)), team_pairs_for(day, modded).into_iter().map(disc));
+    Lineup { day: day.to_string(), foes: foes.collect(), pairs: pairs.collect(), store: Vec::new() }
 }
 
 impl Lineup {
     /// Mod character `id` (it couldn't be fetched, or doesn't play here) replaced wherever it plays by a stock
-    /// character the date picks: the stock draw's own for that place, unless the lineup has it already, else the
-    /// stock draw's first that isn't in it; on its first costume of the stock draw.
+    /// character the date picks: the Modded daily's stock draw's own for that place ([`fallback`]), unless the
+    /// lineup has it already, else that draw's first that isn't in it; on its costume of that draw.
     pub(super) fn stock_for(&mut self, id: &str) {
-        let st = stock(&self.day);
+        let st = fallback(&self.day);
         let order: Vec<(Char, usize)> = st.foes.iter().chain(&st.pairs).cloned().chain((0..CHARS).map(|c| (Char::Disc(c), 0))).collect();
         for i in 0..2 * TIERS {
             let slot = if i < TIERS { self.foes.get(i) } else { self.pairs.get(i - TIERS) };
@@ -160,11 +193,13 @@ impl Menu {
         !self.net.daily.stock(self.net.daily.kind())
     }
 
-    /// The lineup the shown run plays: the day's (the stock draw until it's drawn, and on a Team up run's page).
+    /// The lineup the shown run plays: the day's (F79: the Modded daily's own stock draw until it's drawn; the stock
+    /// draw on the Stock daily and a Team up run's page).
     pub(super) fn daily_lineup(&self) -> Lineup {
         let d = &self.net.daily;
         match &d.saved.lineup {
             Some(l) if l.day == d.saved.day && self.daily_store_kind() => l.clone(),
+            _ if self.daily_store_kind() => fallback(&d.saved.day),
             _ => stock(&d.saved.day),
         }
     }
@@ -195,9 +230,11 @@ impl Menu {
     /// one not here yet stays the stock draw's until it is).
     pub(super) fn daily_setup_at(&self, t: usize) -> Option<Setup> {
         let d = &self.net.daily;
+        // F79: the Modded daily's tiers from its own draw
+        let modded = self.daily_store_kind();
         let mut s = match d.kind() {
-            Kind::Singles => tiers(&d.saved.day).get(t).map(setup_of),
-            Kind::Doubles | Kind::Team => team_setup_of(&d.saved.day, t),
+            Kind::Singles => tiers_for(&d.saved.day, modded).get(t).map(setup_of),
+            Kind::Doubles | Kind::Team => team_setup_for(&d.saved.day, t, modded),
         }?;
         if !self.daily_store_kind() {
             return Some(s);

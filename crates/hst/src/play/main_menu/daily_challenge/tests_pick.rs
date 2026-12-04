@@ -169,3 +169,33 @@ fn daily_pick_back_and_legend() {
     m.net.daily.team = true;
     assert!(!m.daily_legend().iter().any(|a| a.0 == Act::Page));
 }
+
+/// F79: the Modded daily's tiers come from a draw of their own: on one date its courts, umpires and grades differ
+/// from the Stock daily's (singles and doubles alike), the Stock daily's own unchanged, and with a store listing (an
+/// open upload in it too) every computer player it plays is a store character.
+#[test]
+fn daily_modded_tiers_differ_from_stock() {
+    let conditions = |m: &Menu| (0..TIERS).map(|t| m.daily_setup_at(t).map(|s| (s.court, s.umpire, s.cpus[0].over.stats))).collect::<Vec<_>>();
+    let mut m = page();
+    m.net.daily.saved.day = "20261204".into();
+    for duo in [false, true] {
+        m.net.daily.duo = duo;
+        m.net.daily.modded = false;
+        let stock = conditions(&m);
+        let want = if duo { (0..TIERS).map(|t| team_setup_of("20261204", t)).collect::<Vec<_>>() } else { tiers("20261204").iter().map(|t| Some(setup_of(t))).collect() };
+        assert_eq!(stock, want.iter().map(|s| s.as_ref().map(|s| (s.court, s.umpire, s.cpus[0].over.stats))).collect::<Vec<_>>());
+        m.net.daily.modded = true;
+        assert_ne!(conditions(&m), stock, "duo {duo}");
+        assert_eq!(m.net.daily.next_setup().map(|s| s.court), m.daily_setup_at(0).map(|s| s.court), "the run plays the tiers the page shows");
+    }
+    let listed = |id: &str, verified: bool| crate::modstore::Entry {
+        meta: crate::modstore::Meta { id: id.into(), name: id.to_uppercase(), author: "someone".into(), costumes: Some(2), ..Default::default() },
+        rev: if verified { "main".into() } else { "refs/pr/3".into() },
+        verified,
+    };
+    m.store_listed(vec![listed("char_00", true), listed("char_01", false)]);
+    m.daily_store_frame(&mut Vec::new());
+    let l = m.daily_lineup();
+    assert!(l.foes.iter().chain(&l.pairs).all(|(c, _)| matches!(c, super::super::gauntlet::Char::Mod(_))), "{l:?}");
+    assert!(l.store.iter().any(|f| f.id == "char_01"), "an open upload draws in too: {l:?}");
+}
