@@ -151,6 +151,84 @@ pub fn day_of(secs: i64) -> String {
     format!("{y:04}{m:02}{d:02}")
 }
 
+/// F78: how the player's locale writes a date: month first (12/04/2026), day first (04/12/2026) or year first
+/// (2026/12/04).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateOrder {
+    Mdy,
+    Dmy,
+    Ymd,
+}
+
+/// F78: how the player's locale writes dates and times, read from a locale tag such as `en-US` or `de_DE.UTF-8`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalStyle {
+    pub order: DateOrder,
+    /// A 12-hour clock with AM/PM (7:00 PM), else 24-hour (19:00).
+    pub clock12: bool,
+}
+
+impl LocalStyle {
+    /// The style of locale tag `tag` (language, then region after `-` or `_`): none (or C/POSIX) US English's, an unknown
+    /// one day first, 24-hour.
+    pub fn of(tag: &str) -> Self {
+        let tag = match tag.split(['.', '@']).next().unwrap_or("") {
+            "" | "C" | "POSIX" => "en-US",
+            t => t,
+        };
+        let mut parts = tag.split(['-', '_']);
+        let lang = parts.next().unwrap_or("").to_ascii_lowercase();
+        // the region: the first two-letter part after the language (zh-Hant-TW's TW)
+        let region = parts.find(|p| p.len() == 2).unwrap_or("").to_ascii_uppercase();
+        let (lang, region) = (lang.as_str(), region.as_str());
+        let order = match (lang, region) {
+            ("en", "US" | "PH" | "") | (_, "US" | "PH" | "FM" | "MH" | "PW") => DateOrder::Mdy,
+            ("zh" | "ja" | "ko" | "hu" | "lt" | "mn" | "fa", _) | (_, "CN" | "JP" | "KR" | "TW" | "HU" | "LT" | "MN" | "IR") => DateOrder::Ymd,
+            ("en", "CA") => DateOrder::Ymd,
+            _ => DateOrder::Dmy,
+        };
+        let clock12 = match (lang, region) {
+            ("fr", _) => false,
+            ("en", "US" | "CA" | "AU" | "NZ" | "IN" | "PH" | "PK" | "") => true,
+            (_, "US" | "PH" | "IN" | "PK" | "BD" | "EG" | "SA" | "KR" | "TW" | "MY") | ("ko" | "ar" | "hi" | "bn" | "ur", _) => true,
+            _ => false,
+        };
+        Self { order, clock12 }
+    }
+
+    /// The player's own: the time locale's (Unix's `LC_ALL`, then `LC_TIME`), else the system language's; none found
+    /// (or C/POSIX): US English's.
+    pub fn system() -> Self {
+        let env = ["LC_ALL", "LC_TIME"].into_iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty());
+        let tag = env.or_else(sys_locale::get_locale).unwrap_or_default();
+        Self::of(&tag)
+    }
+}
+
+/// F78: day `day` (YYYYMMDD) with slashes in `order` (`20261204`: 12/04/2026, 04/12/2026 or 2026/12/04).
+pub fn slashed(day: &str, order: DateOrder) -> String {
+    match (day.get(..4), day.get(4..6), day.get(6..8)) {
+        (Some(y), Some(m), Some(d)) => match order {
+            DateOrder::Mdy => format!("{m}/{d}/{y}"),
+            DateOrder::Dmy => format!("{d}/{m}/{y}"),
+            DateOrder::Ymd => format!("{y}/{m}/{d}"),
+        },
+        _ => day.into(),
+    }
+}
+
+/// F78: the local time the day rolls over (00:00 UTC) in a zone `offset` seconds east of UTC (-5 h: 7:00 PM or 19:00).
+pub fn reset_time(offset: i32, clock12: bool) -> String {
+    let mins = (i64::from(offset) / 60).rem_euclid(24 * 60);
+    let (h, m) = (mins / 60, mins % 60);
+    if clock12 {
+        let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+        format!("{h12}:{m:02} {}", if h < 12 { "AM" } else { "PM" })
+    } else {
+        format!("{h:02}:{m:02}")
+    }
+}
+
 /// One slot's entries and when it was written (Ok(None): nobody wrote it today).
 async fn read(day: &str, i: usize, doubles: bool) -> Result<Option<(Vec<Entry>, i64)>, String> {
     let r = n0_future::time::timeout(std::time::Duration::from_secs(20), super::relay_get(&record(day, i, doubles))).await;
@@ -245,6 +323,26 @@ mod tests {
         assert_eq!(day_of(1_764_547_200), "20251201");
         assert_eq!(day_of(1_764_547_199), "20251130");
         assert_eq!(day_of(1_709_164_800), "20240229");
+    }
+
+    /// F78: the day in each date order, and the UTC rollover in local time either side of UTC and on a half hour.
+    #[test]
+    fn daily_board_local_date_and_reset() {
+        assert_eq!(slashed("20261204", DateOrder::Mdy), "12/04/2026");
+        assert_eq!(slashed("20261204", DateOrder::Dmy), "04/12/2026");
+        assert_eq!(slashed("20261204", DateOrder::Ymd), "2026/12/04");
+        assert_eq!(reset_time(-5 * 3600, true), "7:00 PM");
+        assert_eq!(reset_time(-5 * 3600, false), "19:00");
+        assert_eq!(reset_time(0, true), "12:00 AM");
+        assert_eq!(reset_time(9 * 3600 + 1800, false), "09:30");
+        assert_eq!(reset_time(12 * 3600, true), "12:00 PM");
+        assert_eq!(LocalStyle::of("en_US.UTF-8"), LocalStyle { order: DateOrder::Mdy, clock12: true });
+        assert_eq!(LocalStyle::of("de-DE"), LocalStyle { order: DateOrder::Dmy, clock12: false });
+        assert_eq!(LocalStyle::of("en-GB"), LocalStyle { order: DateOrder::Dmy, clock12: false });
+        assert_eq!(LocalStyle::of("ja-JP"), LocalStyle { order: DateOrder::Ymd, clock12: false });
+        assert_eq!(LocalStyle::of("zh-Hant-TW").order, DateOrder::Ymd);
+        assert_eq!(LocalStyle::of(""), LocalStyle::of("en_US"));
+        assert_eq!(LocalStyle::of("C.UTF-8"), LocalStyle::of("en_US"));
     }
 
     /// Furthest first, then the game difference; a player's second run keeps only their better one.

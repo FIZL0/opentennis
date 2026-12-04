@@ -78,8 +78,16 @@ pub(super) struct Tier {
 }
 
 /// Day `day`'s (YYYYMMDD) tiers: the same on every machine.
+#[cfg(test)]
 pub(super) fn tiers(day: &str) -> Vec<Tier> {
-    let mut d = Dice::new(seed_of(&format!("hst-daily/1/{day}")));
+    tiers_for(day, false)
+}
+
+/// F79: day `day`'s tiers of the Stock daily, or (`modded`) the Modded daily's own: a draw seeded apart, so its
+/// courts, umpires, grades and stand-in players differ from the Stock daily's that day.
+pub(super) fn tiers_for(day: &str, modded: bool) -> Vec<Tier> {
+    let seed = if modded { format!("hst-daily/modded/1/{day}") } else { format!("hst-daily/1/{day}") };
+    let mut d = Dice::new(seed_of(&seed));
     let mut chars: Vec<usize> = (0..CHARS).collect();
     d.shuffle(&mut chars);
     (0..TIERS)
@@ -97,9 +105,16 @@ fn seed_of(text: &str) -> u64 {
 
 /// F43: day `day`'s second computer player for each tier of its team run (character, costume): the same on every
 /// machine, a different character each tier and none of the day's own tiers' players.
+#[cfg(test)]
 pub(super) fn team_pairs(day: &str) -> Vec<(usize, usize)> {
-    let ts = tiers(day);
-    let mut d = Dice::new(seed_of(&format!("hst-daily/team/1/{day}")));
+    team_pairs_for(day, false)
+}
+
+/// F79: [`team_pairs`] of the Stock daily, or (`modded`) of the Modded daily's own draw ([`tiers_for`]).
+pub(super) fn team_pairs_for(day: &str, modded: bool) -> Vec<(usize, usize)> {
+    let ts = tiers_for(day, modded);
+    let seed = if modded { format!("hst-daily/modded/team/1/{day}") } else { format!("hst-daily/team/1/{day}") };
+    let mut d = Dice::new(seed_of(&seed));
     let mut chars: Vec<usize> = (0..CHARS).filter(|c| ts.iter().all(|t| t.foe.0 != *c)).collect();
     d.shuffle(&mut chars);
     (0..TIERS).map(|t| (chars[t % chars.len()], d.below(COSTUMES))).collect()
@@ -107,9 +122,15 @@ pub(super) fn team_pairs(day: &str) -> Vec<(usize, usize)> {
 
 /// F43: tier `t` of day `day` as a Team up lobby's doubles match: the tier's computer player and the day's second one,
 /// both on the tier's override.
+#[cfg(test)]
 pub(super) fn team_setup_of(day: &str, t: usize) -> Option<Setup> {
-    let tier = tiers(day).into_iter().nth(t)?;
-    let (ch, co) = team_pairs(day)[t];
+    team_setup_for(day, t, false)
+}
+
+/// F79: [`team_setup_of`] of the Stock daily, or (`modded`) of the Modded daily's own draw.
+pub(super) fn team_setup_for(day: &str, t: usize, modded: bool) -> Option<Setup> {
+    let tier = tiers_for(day, modded).into_iter().nth(t)?;
+    let (ch, co) = team_pairs_for(day, modded)[t];
     let mut s = setup_of(&tier);
     s.entry.id = t;
     s.doubles = true;
@@ -459,9 +480,11 @@ impl Daily {
     /// a team run) against the tier's computer pair.
     pub(super) fn next_setup(&self) -> Option<Setup> {
         let t = self.next_tier()?;
+        // F79: the Modded daily's tiers from its own draw
+        let modded = !self.stock(self.kind());
         match self.kind() {
-            Kind::Singles => tiers(&self.saved.day).get(t).map(setup_of),
-            Kind::Doubles | Kind::Team => team_setup_of(&self.saved.day, t),
+            Kind::Singles => tiers_for(&self.saved.day, modded).get(t).map(setup_of),
+            Kind::Doubles | Kind::Team => team_setup_for(&self.saved.day, t, modded),
         }
     }
 }
