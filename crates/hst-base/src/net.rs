@@ -2246,7 +2246,7 @@ async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>) 
 fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Option<String>>, htx: amp::UnboundedSender<RelayUrl>) {
     cx.say(Event::Code(EndpointTicket::new(ep.addr()).to_string()));
     // B224: the short code shown at once, checked and published in the background (re-rolled if taken)
-    let first = first_code();
+    let first = session_code();
     bevy::log::info!("short code {first} shown");
     cx.say(Event::Short(first.clone()));
     cx.say(Event::Status("Putting the code online...".into()));
@@ -3899,9 +3899,10 @@ pub fn link(short: &str) -> String {
 /// putting a new one on the code server; a new game session rolls a new one.
 static SESSION_CODE: std::sync::Mutex<Option<(String, Vec<String>)>> = std::sync::Mutex::new(None);
 
-/// The code a new lobby shows first: this session's own, or a fresh one.
-fn first_code() -> String {
-    SESSION_CODE.lock().unwrap().as_ref().map_or_else(new_short, |(c, _)| c.clone())
+/// This game session's short code, made the first time it's asked for (the player opening an Online option) and
+/// the one every lobby it hosts shows first. Nothing goes to the code server until a lobby is hosted.
+pub fn session_code() -> String {
+    SESSION_CODE.lock().unwrap().get_or_insert_with(|| (new_short(), Vec::new())).0.clone()
 }
 
 /// Whether `code` is this session's own.
@@ -6241,10 +6242,12 @@ mod tests {
     #[test]
     fn one_short_code_per_session() {
         let kept = SESSION_CODE.lock().unwrap().take();
-        assert!(is_short(&first_code()) && !session_code_is("K7QX"));
+        let c = session_code();
+        assert!(is_short(&c) && session_code_is(&c) && !session_wrote("ticket1"), "made once, nothing written yet");
+        assert_eq!(session_code(), c, "the same code each time it's asked for");
         keep_session_code("K7QX", "ticket1");
         keep_session_code("K7QX", "ticket2");
-        assert_eq!((first_code(), session_code_is("K7QX"), session_code_is("K7QY")), ("K7QX".into(), true, false));
+        assert_eq!((session_code(), session_code_is("K7QX"), session_code_is("K7QY")), ("K7QX".into(), true, false));
         assert!(session_wrote("ticket1") && session_wrote("ticket2") && !session_wrote("someone else's"));
         *SESSION_CODE.lock().unwrap() = kept;
     }

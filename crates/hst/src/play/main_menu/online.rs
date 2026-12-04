@@ -1173,6 +1173,8 @@ impl Menu {
     /// its first line-up opens the character select (`heard`).
     pub(super) fn online_open(&mut self, out: &mut Vec<Effect>) {
         let go = self.net.go.unwrap();
+        // F74: this game session's lobby code made the first time an Online option opens (kept until the game quits)
+        crate::net::session_code();
         self.net.status.clear();
         self.net.room = None;
         self.net.started = false;
