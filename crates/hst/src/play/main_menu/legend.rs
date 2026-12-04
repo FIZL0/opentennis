@@ -176,6 +176,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                     v.push((Act::Card, "Add COM"));
                 }
             }
+            // F75: over a paused match, a seat that may change hands
+            if m.drop_in_open()[m.sel.min(m.players() - 1)] {
+                v.push((Act::Card, if m.bots[m.sel.min(m.players() - 1)] { "Open Seat" } else { "To COM" }));
+            }
             v.extend([(Act::Go, if m.paused { "Done" } else { "Start" }), (Act::Back, "Back")]);
         }
         Screen::Assign => {
@@ -183,13 +187,15 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             let room = |q: usize| m.seats[q].is_none() && !(m.online() && q >= m.local_max());
             match m.seats[..n].iter().position(|d| *d == Some(dev)) {
                 None if (0..if m.online() { m.local_max() } else { n }).any(|p| m.seats[p].is_none() && !m.bots[p]) => v.push((Act::Ok, "Join")),
+                // F75: over a paused match, a computer player's seat
+                None if (0..n).any(|p| m.drop_in_open()[p] && m.bots[p] && m.seats[p].is_none()) => v.push((Act::Ok, "Join")),
                 // B437: the device the driver moved onto 1P waits for it to leave
                 None | Some(0) => {}
                 Some(p) => {
                     if (1..n).any(|q| q != p && room(q)) {
                         v.push((Act::Move, "Seat"));
                     }
-                    v.push((Act::Back, "Leave"));
+                    v.push((Act::Back, if m.drop_in_open()[p] { "To COM" } else { "Leave" }));
                 }
             }
         }

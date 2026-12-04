@@ -115,6 +115,8 @@ mod menu_impl;
 mod menu_main_step;
 mod start_settings;
 mod menu_assign_step;
+/// F75: drop-in players over a paused match's controller assignment.
+mod drop_in;
 mod menu_chars_step;
 /// B799: the COM cursor of a human picking for a computer player (`com_cursor.rs`).
 mod com_cursor;

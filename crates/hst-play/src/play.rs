@@ -63,6 +63,7 @@ pub mod challenge_setup;
 /// F40: a computer player's own stats and skill level (match flag).
 pub mod cpu_override;
 pub mod controls;
+pub mod drop_in;
 mod cutaway;
 // parked (F66): the between-point dissolve is off for now, the cut to the close-up and back is a hard cut; kept,
 // with `hst_base::dissolve`, to turn back on later. The panel and pop-ups show in full without its resource.
@@ -687,6 +688,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(bodyhit::plugin);
     app.add_plugins(look::plugin);
     app.add_plugins(controls::plugin);
+    app.add_plugins(drop_in::plugin);
     app.add_plugins(cutaway::plugin);
     // F66: the between-point dissolve is parked (see `mod cutaway_dissolve`)
     // app.add_plugins(cutaway_dissolve::plugin);

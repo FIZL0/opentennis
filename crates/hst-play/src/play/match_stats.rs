@@ -467,6 +467,8 @@ impl Screen {
 pub fn plugin(app: &mut App) {
     dissolve::plugin(app);
     super::player_stats::plugin(app);
+    // F75: a controller's Start on the end screen joins the next match or hands its seat back
+    app.add_systems(Update, next::drop_in_press);
     hold::plugin(app);
     app.init_resource::<Screen>()
         .init_resource::<Serving>()

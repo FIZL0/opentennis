@@ -105,6 +105,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
   solve (`pose::DiveIk`) into `Player::arm`/`racket` · `play/save_game.rs` match saves (M193): setup + point-start
   state (`PointStart`, `capture`/`resume`), `Saves` (data dir `saves/`, one per line-up+mode, newest 5), `Head::check` · `play/player_stats.rs` career stats per player name (F23): match-end counts summed, saves/career.json, read by the Clubhouse card · `mode.rs` mode switches/teardown · `debug_report.rs` the match debug report (B850b): one file per match in the data folder's `match-debug/` (what was played, how it ended, graphics/GPU, mods, the menu hand back at the menu via `menu_hand`) · `preload.rs` · `stage.rs` court models/layout/sky (from main.rs)
 - `play/cpu_override.rs` CPU overrides (F40): `--cpu-overrides`, a computer player's own stats (select grades) and skill level (AI rank) on a stock costume, applied at match setup
+- `play/drop_in.rs` drop-in seat changes applied at the next point's set-up (F75)
 - `play/cutaway_dissolve.rs` the post-point cut-away's dissolve (F63, K14): court ↔ close-up alpha blend over 14 ticks, its render rig (court camera, held frame copy, composite via `hst_base::dissolve`), score panel/pop-up fade shares
 - `play/npcs/intro_figures.rs` the court figures through the court intro (B853): walkers' cheer, court 5's creature crowd and marks tick once per intro tick on the intro's own generator copy (`intro.rs`)
 
@@ -127,6 +128,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
 - `play/main_menu/tour_screen.rs` Tournament pages laid out (F8): Who's playing?, the bracket page on a night stadium sky closing in on the cup with faces, gold winner paths and the VS bar with Play, the standings table over it on Tab (F38), the champion page
 - `play/main_menu/card_remove.rs` F33 local □ Remove / Tab and the card's Remove pill on the select and Ready to play? (online host's remove, shared `hint`)
 - `play/main_menu/com_join.rs` B828a: computer players join the local select only on 1P's ✕ on an open "✕ Add CPU" card; open slots fill at Start
+- `play/main_menu/drop_in.rs` F75 pause-menu drop-in: a free controller's ✕ takes a computer seat, a person's ○ hands it back, 1P's △ toggles a seat; `Seating` handed to the match
 - no `tests/` dir on purpose (in either crate): any file there makes `cargo test -p <crate>` build the whole game a
   second time (as a binary for it); sim-only tests go in hst-sim
 

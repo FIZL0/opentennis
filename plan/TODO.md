@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F75** Drop-in players in local matches: from the pause menu (and the match-end Rematch/Next screen), a free controller can take over a computer player's seat, and a human can hand theirs back to a computer player. Takes effect at the next point start so the point in play is untouched; with nobody joining, a match plays exactly as before (replay tests stay bit-exact). Gauntlet doubles included (partner seat). Check: a hst-play test: CPU seat 1 -> human at point start, bots[1] false, inputs read from the joined device; and back. | files: crates/hst/src/play/menu.rs, crates/hst-play/src/play.rs, crates/hst-play/src/play/match_stats/next.rs, crates/hst/src/play/main_menu/gauntlet/step.rs | after: B904
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
