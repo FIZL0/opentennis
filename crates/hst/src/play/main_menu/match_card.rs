@@ -366,9 +366,10 @@ fn mods_line(n: u8) -> Option<String> {
     (n > 0).then(|| format!("{n} mod{}", if n == 1 { "" } else { "s" }))
 }
 
-/// M203: the Host box's words: the host's name and, once measured, their round trip ("Kaito · 35 ms").
+/// M203: the Host box's words: the host's name and, once measured, their round trip ("Kaito, 35 ms": a comma, as
+/// the set length has it (M208); the menu font has no middle dot).
 fn host_fact(name: &str, ping: Option<u32>) -> String {
-    ping.map_or_else(|| name.to_string(), |ms| format!("{name} · {ms} ms"))
+    ping.map_or_else(|| name.to_string(), |ms| format!("{name}, {ms} ms"))
 }
 
 /// A lobby a code found but the list doesn't show: only its code is known till you're in.
@@ -419,7 +420,7 @@ mod tests {
         assert!(c.lines.contains(&"2 mods".to_string()), "{:?}", c.lines);
         assert_eq!(c.facts[1].1, "Kaito");
         m.net.pings.insert("K".into(), 35);
-        assert_eq!(of_listing(&text, &m, &l).facts[1].1, "Kaito · 35 ms");
+        assert_eq!(of_listing(&text, &m, &l).facts[1].1, "Kaito, 35 ms");
         let plain = Listing { mods: 0, faces: vec![200], ..l };
         assert_eq!(listed_face(&plain, 0), None, "out of the roster: no face");
         assert!(!of_listing(&text, &m, &plain).lines.iter().any(|s| s.contains("mod")));
