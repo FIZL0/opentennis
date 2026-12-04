@@ -2,12 +2,13 @@
 //! (hosted or joined) and its connection still open, this machine's players not ready meanwhile. The lobby's events go
 //! on updating it while the player is on other menus; any Online entry (Match, the list menu's Online) opens that same
 //! lobby again on the select, with no search. It ends on the prompt's Leave, when it closes (the host left, taken
-//! out), or when online is quit (the network let go).
+//! out), or when online is quit (the network let go). B915b: a match never starts for it from other menus: a countdown
+//! is stopped from here, and a start that comes anyway leaves the lobby.
 
 use super::super::home::Row;
 use super::super::{Dev, Effect, Menu, Player, Screen};
 use super::{Fx, Go};
-use crate::net::Cmd;
+use crate::net::{Cmd, Event};
 
 /// What the lobby's select had of this machine, set aside while the menus use theirs.
 #[derive(Clone, Debug)]
@@ -70,7 +71,7 @@ impl Menu {
         true
     }
 
-    /// The kept lobby's select as it was (a match started meanwhile launches from it too).
+    /// The kept lobby's select as it was.
     pub(super) fn kept_back(&mut self) {
         let Some(k) = self.net.away.take() else { return };
         (self.seats, self.p1, self.players, self.bots, self.scroll) = (k.seats, k.p1, k.players, k.bots, k.scroll);
@@ -80,6 +81,28 @@ impl Menu {
         }
         self.sel = 0;
         self.align();
+    }
+
+    /// B915b: the kept lobby's events the menu answers itself while away, so a start never pulls this machine into a
+    /// match from another menu: a countdown, or the host's wait before one (downloads, mod choices), is stopped from
+    /// here; a start that comes anyway (the stop too late) leaves the lobby, the menu where it is. `true`: the event is
+    /// answered (no launch, nothing more for `heard`).
+    pub(super) fn away_answer(&mut self, e: &Event, mut send: impl FnMut(Cmd)) -> bool {
+        if !self.lobby_kept() {
+            return false;
+        }
+        match e {
+            Event::Room(r) if r.count > 0 || r.held || r.wait > 0 => {
+                send(Cmd::Cancel);
+                false
+            }
+            Event::Start(..) => {
+                self.kept_drop();
+                send(Cmd::Leave);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The kept lobby is over (closed, left, the network let go): forgotten, the menu where it is.
@@ -131,4 +154,4 @@ pub(in crate::play::main_menu) fn local_back(menu: &Menu, commands: &mut bevy::p
 }
 
 #[cfg(test)]
-mod net_tests;
+pub(super) mod net_tests;

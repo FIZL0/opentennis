@@ -105,7 +105,7 @@ fn quitting_online_ends_a_kept_lobby() {
     assert_eq!(m.screen, Screen::Mode);
 }
 
-/// The list menu's Online opens the kept lobby too; a match started while away starts from the lobby's select.
+/// The list menu's Online opens the kept lobby too, the lobby's select as it was.
 #[test]
 fn list_menu_online_and_a_start_while_away() {
     let mut m = in_lobby();
@@ -145,4 +145,61 @@ fn after_a_match_the_lobby_is_kept_too() {
     assert!(m.lobby_kept() && m.screen == Screen::Main);
     let fx = match_again(&mut m);
     assert!(net(&fx).is_empty() && m.screen == Screen::Chars && m.net.short == "AB23", "{fx:?}");
+}
+
+/// The menu's network events through its real `poll`, on `net` (a wired one: what it sends comes out of its receiver).
+fn polling(m: Menu, net: crate::net::Net) -> bevy::prelude::App {
+    use bevy::prelude::*;
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins);
+    app.insert_resource(m).insert_resource(net).insert_resource(super::kept::net_tests::args());
+    app.add_systems(Update, poll);
+    app.update();
+    app
+}
+
+/// `e` heard from the network, and a frame of the menu's poll.
+fn hear(app: &mut bevy::prelude::App, e: Event) {
+    app.world().resource::<crate::net::Net>().hear(e);
+    app.update();
+}
+
+/// A guest's lobby (peer g1), kept open: home, its room as it was.
+fn guest_kept() -> (Menu, Room) {
+    let mut m = in_lobby();
+    (m.net.hosting, m.net.me) = (false, "g1".into());
+    keep(&mut m);
+    let r = m.net.room.clone().unwrap();
+    (m, r)
+}
+
+/// B915b: the host's Start while this guest is away doesn't pull it into the match from another menu: the countdown
+/// (and a wait for mod choices or downloads) is stopped from here; a start that comes anyway leaves the lobby, the menu
+/// where it is.
+#[test]
+fn a_start_while_away_does_not_pull_the_guest_in() {
+    let (m, mut r) = guest_kept();
+    let sel = m.sel;
+    let (net, mut rx) = crate::net::Net::wired();
+    let mut app = polling(m, net);
+    r.count = 3;
+    hear(&mut app, Event::Room(r.clone()));
+    let sent: Vec<Cmd> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert_eq!(sent, [Cmd::Cancel], "the countdown stopped from here, once");
+    // the room with no countdown: nothing to stop
+    r.count = 0;
+    hear(&mut app, Event::Room(r.clone()));
+    assert!(rx.try_recv().is_err());
+    // the host's machine waiting for downloads before its countdown: stopped too
+    r.held = true;
+    hear(&mut app, Event::Room(r.clone()));
+    assert_eq!(rx.try_recv().ok(), Some(Cmd::Cancel));
+    assert!(app.world().resource::<Menu>().lobby_kept(), "still kept");
+    // the start came anyway (the stop too late): no match; the lobby left, the menu where it is
+    hear(&mut app, Event::Start(r, "g1".into()));
+    assert!(app.world().contains_resource::<crate::net::Net>(), "a match was launched from another menu");
+    let m = app.world().resource::<Menu>();
+    assert_eq!((m.screen, m.sel, m.lobby_kept(), m.net.room.is_none(), m.net.started), (Screen::Main, sel, false, true, false));
+    let sent: Vec<Cmd> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    assert_eq!(sent, [Cmd::Leave]);
 }
