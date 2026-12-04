@@ -59,20 +59,49 @@ fn pill_switches_while_finding() {
     assert!(matches!(&c[..], [Cmd::Leave, Cmd::Quick(r)] if !r.doubles && r.seats.len() == 2), "{c:?}");
 }
 
-/// The dropped search's lobby (the old mode), come in after the switch, isn't opened; the new mode's is.
+/// A lobby the dropped search found or opened, come in after the switch, isn't opened (whatever its mode); the new
+/// search's is.
 #[test]
 fn dropped_search_lobby_is_ignored() {
     let mut m = online_menu();
     (m.net.go, m.doubles) = (Some(Go::Quick), false);
     m.online_enter(&mut Vec::new());
+    m.heard(Event::Status(crate::net::QUICK_LOOKING.into()));
+    // Singles → Doubles → Singles before the network reads the first switch
     m.step(Dev::Keys, Press { page: true, ..Default::default() });
-    let mut old = m.room();
-    old.doubles = false;
-    old.seats.truncate(2);
-    m.heard(Event::Hosting);
-    m.heard(Event::Room(old));
-    assert!(m.net.room.is_none() && !m.net.hosting && m.doubles, "the old singles lobby is dropped");
+    m.step(Dev::Keys, Press { page: true, ..Default::default() });
+    assert!(!m.doubles);
+    // the first search's singles lobby comes in late: dropped though its mode matches
     m.heard(Event::Hosting);
     m.heard(Event::Room(m.room()));
-    assert!(m.net.room.as_ref().is_some_and(|r| r.doubles && r.seats.len() == 4) && m.net.hosting && m.doubles);
+    assert!(m.net.room.is_none() && !m.net.hosting, "the dropped search's lobby");
+    // the doubles search starts and is dropped in turn, then the last one starts and opens its lobby
+    m.heard(Event::Status(crate::net::QUICK_LOOKING.into()));
+    m.heard(Event::Status(crate::net::QUICK_LOOKING.into()));
+    m.heard(Event::Hosting);
+    m.heard(Event::Room(m.room()));
+    assert!(m.net.room.as_ref().is_some_and(|r| !r.doubles && r.seats.len() == 2) && m.net.hosting);
+}
+
+/// The search gave up and is opening its own lobby ("Creating lobby..."): the pill still switches, and the lobby
+/// opened in the old mode is dropped for a new search in the new one.
+#[test]
+fn pill_switches_while_creating() {
+    let mut m = online_menu();
+    (m.net.go, m.doubles) = (Some(Go::Quick), false);
+    m.online_enter(&mut Vec::new());
+    m.heard(Event::Status(crate::net::QUICK_LOOKING.into()));
+    m.heard(Event::Hosting);
+    assert!(m.online_can_swap(Dev::Keys));
+    let c = net(&m.step(Dev::Keys, Press { page: true, ..Default::default() }));
+    assert!(matches!(&c[..], [Cmd::Leave, Cmd::Quick(r)] if r.doubles && r.seats.len() == 4), "{c:?}");
+    assert!(m.doubles && !m.net.hosting);
+    let mut old = m.room();
+    (old.doubles, old.seats) = (false, old.seats[..2].to_vec());
+    m.heard(Event::Room(old));
+    assert!(m.net.room.is_none());
+    m.heard(Event::Status(crate::net::QUICK_LOOKING.into()));
+    m.heard(Event::Hosting);
+    m.heard(Event::Room(m.room()));
+    assert!(m.net.room.as_ref().is_some_and(|r| r.doubles && r.seats.len() == 4));
 }

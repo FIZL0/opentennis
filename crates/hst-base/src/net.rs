@@ -1882,7 +1882,7 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                 }
             }
             Cmd::Quick(room) => {
-                cx.say(Event::Status("Looking for a lobby...".into()));
+                cx.say(Event::Status(QUICK_LOOKING.into()));
                 let mine: Vec<Pick> = room.seats.iter().flatten().map(|s| s.pick.clone()).collect();
                 let mut joined = false;
                 // B267: the first fitting lobby from whichever list answers first (each tried once)
@@ -1986,6 +1986,9 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
         ep.close().await;
     }
 }
+
+/// B906: what a quick match's search says as it starts (each one, so the menu can tell a dropped search's lobby).
+pub const QUICK_LOOKING: &str = "Looking for a lobby...";
 
 /// M203: how long Find's probe of a listed host waits for it to answer, and how long the connection then settles (a
 /// direct path found, its round trip measured) before its round trip is read.

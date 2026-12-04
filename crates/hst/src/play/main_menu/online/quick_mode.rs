@@ -34,14 +34,13 @@ impl Menu {
     }
 
     /// Whether `dev`'s □ (or a tap on the pill) switches the mode of the lobby being found: 1P on the select while
-    /// the quick match is still looking (no lobby yet, none opened by this machine, nothing failed).
+    /// the quick match is still looking or opening its own (no lobby yet, nothing failed).
     pub(in crate::play::main_menu) fn quick_flips(&self, dev: Dev) -> bool {
         let v = &self.net;
         self.screen == Screen::Chars
             && v.go == Some(Go::Quick)
             && v.room.is_none()
             && v.pick_next
-            && !v.hosting
             && !v.started
             && v.fail.is_none()
             && v.edit.is_none()
@@ -55,17 +54,25 @@ impl Menu {
         if !self.doubles {
             self.seats[1..].fill(None);
         }
+        // the search under way (or the lobby it's opening) dropped; the new one waited for
+        drop_stale(&mut self.net);
         self.net.status.clear();
+        self.net.quick = (self.net.quick.0.saturating_add(1), true);
         let room = Room { private: false, ..self.room() };
         out.extend([Effect::Sound(0), Effect::Online(Fx::Net(Cmd::Leave)), Effect::Online(Fx::Net(Cmd::Quick(room)))]);
     }
 }
 
-/// A lobby come in (`r`) for a quick match that's still looking, in the other mode than the one it looks for now
-/// (`doubles`): the search dropped by a switch found or opened it before it was dropped (a quick match joins only its
-/// own mode's lobbies, and opens its own in it).
-pub(super) fn stale(v: &View, doubles: bool, r: &Room) -> bool {
-    v.go == Some(Go::Quick) && v.room.is_none() && v.pick_next && r.doubles != doubles
+/// A lobby come in for a quick match that's still looking while a later search hasn't started: the search a switch
+/// dropped found or opened it before it was dropped.
+pub(super) fn stale(v: &View) -> bool {
+    v.go == Some(Go::Quick) && v.room.is_none() && v.pick_next && v.quick.1 && v.quick.0 > 0
+}
+
+/// A quick match's search started (`s`, its status line): one fewer waited for.
+pub(super) fn started(v: &mut View, s: String) {
+    v.quick.0 = v.quick.0.saturating_sub(1);
+    v.status = s;
 }
 
 /// That lobby dropped: whatever it said about this machine (hosting it, its codes) with it.

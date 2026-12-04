@@ -117,6 +117,9 @@ pub struct View {
     pub fit: usize,
     /// Joining or opening a lobby: its first line-up opens the character select (B195).
     pub pick_next: bool,
+    /// B906: a quick match's searches asked for and not started yet (`net::QUICK_LOOKING`), and whether the mode pill
+    /// has switched one (`quick_mode`): once it has, a lobby that comes in while one waits is a dropped search's.
+    pub quick: (u8, bool),
     /// B393: the select is the one joining or opening the lobby opened (no lobby screen seen yet): its Back leaves the
     /// lobby for the controllers it came from, not on to a lobby screen never shown.
     pub first: bool,
@@ -1179,6 +1182,8 @@ impl Menu {
         self.net.progress.clear();
         self.net.fetching = None;
         self.net.pick_next = true;
+        // B906: the quick match's first search waited for, none switched yet
+        self.net.quick = (u8::from(go == Go::Quick), false);
         self.net.fail = None;
         (self.net.me, self.net.sent) = (if go == Go::Host { "host".into() } else { String::new() }, None);
         // M120: Host and every join go straight to the lobby's select (the code, or how the joining goes, comes into its
@@ -1873,6 +1878,8 @@ impl Menu {
             // M204: the lookup failed or was cut short
             Event::PeekFailed(code, why) => code_page::peek_failed(v, &code, why),
             // the Online screen's background search (`Fx::Load`): its card says how it goes
+            // B906: a quick match's search started
+            Event::Status(s) if s == crate::net::QUICK_LOOKING && v.go == Some(Go::Quick) => quick_mode::started(v, s),
             Event::Status(_) if self.screen == Screen::Online => {}
             Event::Status(s) => v.status = s,
             // the lobby's gone (refused, taken out, the host left, or it couldn't open): only Leave is left
@@ -1925,7 +1932,7 @@ impl Menu {
             // B393: one still on its way from a lobby left (F55: for the Clubhouse; none is open from there)
             Event::Room(_) if matches!(self.screen, Screen::Online | Screen::Main) => {}
             // B906: a search the mode pill dropped found or opened this lobby, in the old mode
-            Event::Room(r) if quick_mode::stale(v, self.doubles, &r) => quick_mode::drop_stale(v),
+            Event::Room(_) if quick_mode::stale(v) => quick_mode::drop_stale(v),
             Event::Room(r) => {
                 // the lobby's singles or doubles is everyone's (a code join didn't choose)
                 self.doubles = r.doubles;
