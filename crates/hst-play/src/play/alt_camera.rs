@@ -65,7 +65,7 @@ impl AltCamera {
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<AltCamera>()
-        .add_systems(Update, (press.run_if(|w: &World| !super::front_end::paused(w) && !super::intro::running(w)), fade))
+        .add_systems(Update, (press.run_if(|w: &World| !super::front_end::paused(w) && !super::intro::running(w)), fade, hide_eyes))
         // after every system that writes the shared camera's view this tick, as `own_camera::plain`
         .add_systems(
             FixedUpdate,
@@ -342,6 +342,82 @@ fn fade(
     let Some((e, _)) = figures.iter().find(|(_, f)| f.0 == i) else { return };
     let drawn = drawn_by(e, &children, &mats);
     fade_drawn(&mut kept, &drawn, a, &mut materials);
+}
+
+/// B898: while the human is faded their eyes aren't drawn at all, and come back as they were when the fade ends. The
+/// half-transparent head, seen from behind, would show the eyes on its far side through it (they draw before the
+/// head, back to front, so the head's depth can't hide them).
+fn hide_eyes(
+    alt: Option<Res<AltCamera>>,
+    g: Option<Res<Game>>,
+    pads: Option<Res<Pads>>,
+    np: Option<Res<super::netplay::Netplay>>,
+    figures: Query<(Entity, &Figure, &crate::character::Rig)>,
+    children: Query<&Children>,
+    meshes: Query<&Mesh3d>,
+    mut shown: Query<&mut Visibility>,
+    mut hidden: Local<Vec<(Entity, Visibility)>>,
+) {
+    let a = alt.as_ref().map_or(1.0, |a| a.alpha());
+    let mut eyes = Vec::new();
+    if a < 1.0
+        && let (Some(g), Some(pads)) = (g, pads)
+        && let Some(i) = human(&g, &pads, np.as_deref())
+        && let Some((e, _, rig)) = figures.iter().find(|(_, f, _)| f.0 == i)
+    {
+        eyes = eye_draws(e, &rig.data, &children, &meshes);
+    }
+    hide_drawn(&mut hidden, &eyes, &mut shown);
+}
+
+/// The draws under `figure` that show its eyes: the parts the eyes' texture scroll moves (a disc character's eye
+/// part, a mod's eye materials), or a CPU-morphed copy of one.
+fn eye_draws(figure: Entity, d: &crate::character::CharacterData, children: &Query<&Children>, meshes: &Query<&Mesh3d>) -> Vec<Entity> {
+    let uv = d.faces.values().flat_map(|f| f.uv.iter().map(|t| t.0));
+    let parts: Vec<AssetId<Mesh>> = eye_parts(&d.part_nodes, uv).into_iter().filter_map(|k| d.parts.get(k).map(|p| p.0.id())).collect();
+    drawing(figure, &parts, children, meshes)
+}
+
+/// The draws under `figure` that show one of `parts` (or a CPU-morphed copy of one).
+fn drawing(figure: Entity, parts: &[AssetId<Mesh>], children: &Query<&Children>, meshes: &Query<&Mesh3d>) -> Vec<Entity> {
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    children
+        .iter_descendants(figure)
+        .filter(|&c| meshes.get(c).is_ok_and(|m| parts.contains(&m.0.id()) || parts.contains(&crate::cpu_morph::shared(m.0.id()))))
+        .collect()
+}
+
+/// Of a character's parts (each by the skeleton nodes it's skinned to), the eyes: those holding a node the face's
+/// texture scroll binds (`uv`), or the mod eye node.
+fn eye_parts(part_nodes: &[(Vec<usize>, bool)], uv: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut uv: Vec<usize> = uv.collect();
+    uv.push(crate::character::EYES);
+    part_nodes.iter().enumerate().filter(|(_, (nodes, _))| nodes.iter().any(|n| uv.contains(n))).map(|(k, _)| k).collect()
+}
+
+/// Hides the `eyes` draws, remembering what each showed; one in `hidden` no longer among them (all of them once the
+/// fade ends) gets back what it had.
+fn hide_drawn(hidden: &mut Vec<(Entity, Visibility)>, eyes: &[Entity], shown: &mut Query<&mut Visibility>) {
+    hidden.retain(|(e, was)| {
+        if eyes.contains(e) {
+            return true;
+        }
+        if let Ok(mut v) = shown.get_mut(*e) {
+            *v = *was;
+        }
+        false
+    });
+    for &e in eyes {
+        let Ok(mut v) = shown.get_mut(e) else { continue };
+        if !hidden.iter().any(|h| h.0 == e) {
+            hidden.push((e, *v));
+        }
+        if *v != Visibility::Hidden {
+            *v = Visibility::Hidden;
+        }
+    }
 }
 
 /// A material the fade changed: its handle, and the alpha and key it had before.
@@ -729,5 +805,58 @@ mod tests {
         for (h, alpha) in [(&body, 1.0), (&blinked, 0.75), (&prop, 1.0), (&eyes, 1.0)] {
             assert_eq!(look(app.world(), h), (alpha, false), "the fade's end gives back what each had");
         }
+    }
+
+    /// B898: while faded the human's eye draws aren't drawn, the rest of them is, and at the fade's end each eye is
+    /// back as it was (one hidden before stays hidden).
+    #[test]
+    fn the_fade_hides_the_eyes_and_gives_them_back() {
+        let mut app = App::new();
+        let figure = app.world_mut().spawn_empty().id();
+        let head = app.world_mut().spawn((Visibility::Inherited, ChildOf(figure))).id();
+        let body = app.world_mut().spawn((Visibility::Inherited, ChildOf(figure))).id();
+        let left = app.world_mut().spawn((Visibility::Inherited, ChildOf(head))).id();
+        let right = app.world_mut().spawn((Visibility::Hidden, ChildOf(head))).id();
+        // the eye part's mesh drawn twice under the head, the body's elsewhere
+        let mut meshes = Assets::<Mesh>::default();
+        let (eye, skin) = (meshes.add(Cuboid::default()), meshes.add(Cuboid::default()));
+        app.world_mut().entity_mut(left).insert(Mesh3d(eye.clone()));
+        app.world_mut().entity_mut(right).insert(Mesh3d(eye.clone()));
+        app.world_mut().entity_mut(body).insert(Mesh3d(skin));
+        let mut hidden: Vec<(Entity, Visibility)> = Vec::new();
+        let mut step = move |w: &mut bevy::ecs::world::World, faded: bool| {
+            let mut state = bevy::ecs::system::SystemState::<(Query<&Children>, Query<&Mesh3d>, Query<&mut Visibility>)>::new(w);
+            let (children, drawn, mut shown) = state.get_mut(w).unwrap();
+            let mut eyes = if faded { super::drawing(figure, &[eye.id()], &children, &drawn) } else { vec![] };
+            eyes.sort();
+            let mut want = [left, right];
+            want.sort();
+            assert!(!faded || eyes == want, "the eye draws found: {eyes:?}");
+            super::hide_drawn(&mut hidden, &eyes, &mut shown);
+        };
+        let look = |w: &bevy::ecs::world::World| [head, body, left, right].map(|e| *w.get::<Visibility>(e).unwrap());
+        use Visibility::{Hidden, Inherited};
+        for _ in 0..3 {
+            step(app.world_mut(), true);
+            assert_eq!(look(app.world()), [Inherited, Inherited, Hidden, Hidden], "faded: no eyes, the rest drawn");
+        }
+        step(app.world_mut(), false);
+        assert_eq!(look(app.world()), [Inherited, Inherited, Inherited, Hidden], "the fade's end gives each eye back");
+    }
+
+    /// B898: the eyes are the parts skinned to a node the face's texture scroll binds, or to the mod eye node; a
+    /// disc character's eye part is found, its body parts aren't.
+    #[test]
+    fn the_eyes_are_the_parts_the_face_scrolls() {
+        let parts = [(vec![1, 2], false), (vec![10], false), (vec![3], false), (vec![crate::character::EYES], false)];
+        assert_eq!(super::eye_parts(&parts, [10].into_iter()), [1, 3]);
+        assert_eq!(super::eye_parts(&parts[..3], std::iter::empty()), Vec::<usize>::new());
+        let Ok(mut iso) = hst_data::fixture::iso() else { return };
+        let (mut a, mut b, mut c, mut d) = (Assets::default(), Assets::default(), Assets::default(), Assets::default());
+        let data = crate::character::load_disc(&mut iso, 1, 0, &mut a, &mut b, &mut c, &mut d).unwrap();
+        let eyes = super::eye_parts(&data.part_nodes, data.faces.values().flat_map(|f| f.uv.iter().map(|t| t.0)));
+        assert_eq!(eyes.len(), 1, "one eye part of {}", data.parts.len());
+        let names: Vec<_> = data.part_nodes[eyes[0]].0.iter().map(|&n| data.skeleton.names[n].as_str()).collect();
+        assert_eq!(names, ["eye"]);
     }
 }
