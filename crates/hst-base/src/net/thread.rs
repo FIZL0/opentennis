@@ -187,7 +187,7 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
         }
     };
     // ponytail: a second DHT node beside the address lookup's (its builder makes its own); one socket if it matters
-    let dht = match Dht::client() {
+    let dht = match warm::dht_for(&cfg.name) {
         Ok(d) => d,
         Err(e) => {
             refuse_peeks(&mut cmds, &ev, &format!("DHT: {e}"));
@@ -197,8 +197,8 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
     };
     #[cfg(not(target_arch = "wasm32"))]
     let mut dht_since = n0_future::time::Instant::now();
-    // B909: the session code looked at now, so a lobby hosted later only puts it out
-    warm::precheck(&dht);
+    // B909: the session code looked at now, so a lobby hosted later only puts it out (B907: put out already)
+    warm::precheck(&dht, ep.as_ref(), cfg.relay != Relay::Off);
     let mut cx = Ctx { ep, dht, lan: watch_lan(mdns), ev, name: cfg.name.clone(), courts: Vec::new(), device, seat: None, relays: cfg.relay != Relay::Off };
     bevy::log::info!("online in {:?}", t0.elapsed());
     cx.say(Event::Status("Online.".into()));
@@ -206,6 +206,8 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
     let mut cut: Option<Cmd> = None;
     // M203: when Find last probed each listed host
     let mut pinged = std::collections::HashMap::new();
+    // B907: the lobby list as the menu's searches last found it, and when: Quickplay picks from it at once
+    let mut seen: Option<(n0_future::time::Instant, Vec<Listing>)> = None;
     while let Some(c) = match cut.take() {
         Some(c) => Some(c),
         None => cmds.recv().await,
@@ -218,6 +220,8 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
             Cmd::Host(room) => host(&cx, room, &mut cmds).await,
             Cmd::Find => {
                 cx.say(Event::Status("Looking for lobbies...".into()));
+                // B907: the code put out ahead kept out while the menu looks
+                warm::refresh(&cx.dht, cx.ep.as_ref(), cx.relays);
                 // B267: the LAN's wait and the DHT's lookups at once, each list shown as it answers
                 let mut f = Finding::start(&cx);
                 let (mut name, mut courts, mut seat) = (None, None, None);
@@ -231,6 +235,7 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
                             Some(_) if f.failed().is_some() => cx.say(Event::Failed(format!("{LIST_UNREAD}: {}.", f.failed().unwrap()))),
                             Some(list) => {
                                 ping_new(&cx, &list, &mut pinged);
+                                seen = Some((n0_future::time::Instant::now(), list.clone()));
                                 cx.say(Event::Found(list));
                             }
                             None => break,
@@ -265,16 +270,38 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
                 let mut joined = false;
                 // B267: the first fitting lobby from whichever list answers first (each tried once)
                 let mut tried: Vec<String> = Vec::new();
-                let mut f = Finding::start(&cx);
+                // B907: the menu's last search, if lately: its lobbies whose host answered its ping tried at once (a
+                // listing that lingers after its host left costs a 30 s dial), and with none fitting a lobby
+                // opened at once; else a search of its own, cut at `QUICK_WAIT` (a lobby found later is in the
+                // menu's next search, for the next Quickplay)
+                let mut warm_list = seen.as_ref().filter(|(at, _)| at.elapsed() < WARM_LIST).map(|(_, l)| match cx.ep {
+                    Some(_) => warm::up_only(l),
+                    // the browser's LAN (no endpoint) pings nobody
+                    None => l.clone(),
+                });
+                let mut f = warm_list.is_none().then(|| Finding::start(&cx));
+                let cut_at = n0_future::time::sleep(QUICK_WAIT);
+                tokio::pin!(cut_at);
+                bevy::log::info!("quickplay: {}", match &warm_list {
+                    Some(l) => format!("the menu's last search ({} lobbies)", l.len()),
+                    None => "searching".into(),
+                });
                 // B906: a Leave (the search given up) or a new search (the mode pill switched) cuts the lookup short;
                 // the name, courts and seat are taken while it looks
                 let (mut name, mut courts, mut seat, mut left) = (None, None, None, false);
                 'look: loop {
-                    let list = tokio::select! {
+                    let list = if let Some(l) = warm_list.take() {
+                        l
+                    } else if let Some(f) = f.as_mut() {
+                        tokio::select! {
                         list = f.next(&cx) => match list {
-                            Some(list) => list,
+                            Some(list) => {
+                                seen = Some((n0_future::time::Instant::now(), list.clone()));
+                                list
+                            }
                             None => break,
                         },
+                        _ = &mut cut_at => break,
                         c = cmds.recv() => match c {
                             Some(Cmd::Name(n)) => {
                                 name = Some(n);
@@ -299,6 +326,9 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
                             Some(_) => continue,
                             None => return,
                         },
+                        }
+                    } else {
+                        break;
                     };
                     for l in quick_pick(&list, room.doubles, mine.len()) {
                         if tried.contains(&l.id) {
@@ -368,6 +398,14 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
 /// B906: what a quick match's search says as it starts (each one, so the menu can tell a dropped search's lobby).
 pub const QUICK_LOOKING: &str = "Looking for a lobby...";
 
+/// B907: how old the menu's last search can be for Quickplay to pick from it instead of searching (the Clubhouse
+/// searches every 30 s while Online is chosen).
+pub(super) const WARM_LIST: Duration = Duration::from_secs(45);
+
+/// B907: how long Quickplay's own search (no recent one from the menu) looks before it opens a lobby: the LAN's
+/// wait (3 s), so a lobby on this network is still found.
+pub(super) const QUICK_WAIT: Duration = Duration::from_secs(3);
+
 /// M203: how long Find's probe of a listed host waits for it to answer, and how long the connection then settles (a
 /// direct path found, its round trip measured) before its round trip is read.
 pub(super) const PING_WAIT: Duration = Duration::from_secs(6);
@@ -390,6 +428,8 @@ pub(super) fn ping_new(cx: &Ctx, list: &[Listing], pinged: &mut std::collections
         let (ep, ev, key) = (ep.clone(), cx.ev.clone(), l.id.clone());
         n0_future::task::spawn(async move {
             if let Some(ms) = ping(&ep, id).await {
+                // B907: up, for Quickplay's pick from the menu's last search
+                warm::answered(&key);
                 let _ = ev.send(Event::Pinged(key, ms));
             }
         });
@@ -893,6 +933,13 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
             n0_future::time::sleep(Duration::from_millis(100)).await;
         }
         bevy::log::info!("ticket with its addresses in {:?}", t.elapsed());
+        // B907: the code put out ahead while the network warmed: joinable now; this lobby's own ticket goes out again
+        // behind it (`Hosted::rolled` / `home`)
+        if warm::put_out(&first, &ep).await {
+            bevy::log::info!("short code {first} was out ahead: joinable in {:?}", t.elapsed());
+            let _ = ctx_.send(Some((first, false)));
+            return;
+        }
         // B321: a put that fails (the pkarr relay answers 429 for a while after Find's slot reads, the first
         // host after a page load) is tried again; meanwhile the lobby shows its whole ticket as the link
         let shown = std::sync::Mutex::new(first);
@@ -1975,6 +2022,11 @@ pub(super) async fn connect(cx: &Ctx, code: &str, cmds: &mut amp::UnboundedRecei
         cx.say(Event::Failed("That's an internet lobby code: set Relay (Online) to n0 or your own relay to join it.".into()));
         return None;
     };
+    // a home relay first, as when bind waited for it (B224 moved that here; bounded: a dead relay still leaves LAN);
+    // B907: after the code's lookup, which runs while the relay connects (it waited ~3 s before the lookup)
+    if cx.relays {
+        let _ = n0_future::time::timeout(Duration::from_secs(10), ep.online()).await;
+    }
     let addr: EndpointAddr = match code.parse::<EndpointTicket>() {
         Ok(t) => t.into(),
         Err(_) => match code.parse::<EndpointId>() {
@@ -2172,10 +2224,6 @@ pub(super) async fn join_as(cx: &Ctx, code: &str, picks: Vec<Pick>, cmds: &mut a
 
 /// `join_as`, with what it has of the host's data in `xp` (T24: `join` takes it off when it leaves).
 pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &mut amp::UnboundedReceiver<Cmd>, hand: &Handshake, xp: &std::sync::Arc<Crossplay>, quick: Option<bool>) -> bool {
-    // a home relay first, as when bind waited for it (B224 moved that here; bounded: a dead relay still leaves LAN)
-    if let Some(ep) = cx.ep.as_ref().filter(|_| cx.relays) {
-        let _ = n0_future::time::timeout(Duration::from_secs(10), ep.online()).await;
-    }
     let Some((conn, link, inbox, me)) = connect(cx, code, cmds).await else { return false };
     link.send(&Msg::Hello { build: hand.build.clone(), picks: picks.clone(), name: cx.name.clone(), courts: cx.courts.clone(), device: *cx.device.lock().unwrap(), seat: cx.seat, pack: hand.pack, tables: hand.tables, sim: hand.sim, manifest: hand.manifest.clone(), id: player::id() });
     cx.say(Event::Me(me.clone()));
