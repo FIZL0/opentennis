@@ -94,3 +94,41 @@ impl Menu {
         self.net.me.clear();
     }
 }
+
+/// B914: the network of a lobby kept open, held aside through a local match and given back with the menu. A mode
+/// switch takes the menu's resources with it, so without this the match's way back had no network and the kept lobby
+/// was dropped (`poll`).
+#[derive(Clone, Default)]
+pub struct HeldNet(std::sync::Arc<std::sync::Mutex<Option<crate::net::Net>>>);
+
+impl HeldNet {
+    /// As a local match starts: the network taken out of the menu's world if a lobby is kept (else it goes with the
+    /// menu, as before).
+    pub(in crate::play::main_menu) fn hold(menu: &Menu, commands: &mut bevy::prelude::Commands) -> HeldNet {
+        let held = HeldNet::default();
+        if menu.lobby_kept() {
+            let slot = held.0.clone();
+            commands.queue(move |w: &mut bevy::prelude::World| *slot.lock().unwrap() = w.remove_resource::<crate::net::Net>());
+        }
+        held
+    }
+
+    /// Back on the menu: the network held, put back.
+    pub(in crate::play::main_menu) fn put_back(&self, app: &mut bevy::prelude::App) {
+        if let Some(n) = self.0.lock().unwrap().take() {
+            app.insert_resource(n);
+        }
+    }
+}
+
+/// B914: a local match's way back to the menu (`build`), with the network of a lobby kept open held through the match.
+pub(in crate::play::main_menu) fn local_back(menu: &Menu, commands: &mut bevy::prelude::Commands, build: impl FnOnce(&mut bevy::prelude::App) + Send + Sync + 'static) -> crate::mode::Mode {
+    let held = HeldNet::hold(menu, commands);
+    crate::mode::Mode::new(move |app| {
+        held.put_back(app);
+        build(app);
+    })
+}
+
+#[cfg(test)]
+mod net_tests;

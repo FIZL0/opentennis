@@ -291,7 +291,8 @@ pub(super) fn step(
                     // the match in this app; its quit comes back to this menu as it is now
                     // the offbeat rules don't carry over: back from this match (rematch too), they're all off
                     let (base, kept) = (args.clone(), Menu { offbeat: default(), ..menu.clone() });
-                    let back = crate::mode::Mode::new(move |app| {
+                    // B914: a lobby kept open stays open through the match
+                    let back = online::local_back(&menu, &mut commands, move |app| {
                         app.insert_resource(base).insert_resource(Kept(kept));
                         crate::menu_mode(app);
                     });

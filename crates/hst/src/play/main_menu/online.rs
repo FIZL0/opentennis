@@ -50,6 +50,7 @@ mod popup_focus;
 mod quick_mode;
 // B908: the lobby kept open across menus
 mod kept;
+pub(super) use kept::local_back;
 #[cfg(test)]
 mod quick_tests;
 pub(super) use open::as_doubles;
