@@ -82,6 +82,13 @@ fn daily_partner_is_friends_here() {
     assert_eq!(m.party(), Party::Solo, "a computer partner: still Just me");
     m.step(pad(), ok());
     assert_eq!((m.party(), m.co_op_mate()), (Party::Friends, Some(pad())));
+    // player 2's ○: a computer partner, still Friends here
+    m.step(pad(), Press { back: true, ..Default::default() });
+    assert_eq!((m.party(), m.co_op_mate()), (Party::Friends, None));
+    m.step(pad(), ok());
     m.step(Dev::Keys, tab());
     assert_eq!((m.net.daily.duo, m.party(), m.co_op_mate()), (false, Party::Solo, None));
+    // back on the Doubles daily with player 2 still seated there: Friends here again, them on the partner's seat
+    m.step(Dev::Keys, tab());
+    assert_eq!((m.party(), m.co_op_mate()), (Party::Friends, Some(pad())));
 }

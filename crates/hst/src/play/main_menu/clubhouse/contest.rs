@@ -41,13 +41,17 @@ impl Menu {
         self.friends_choosable().then_some(if self.club.party == Party::Friends { FRIENDS_OFF } else { FRIENDS_ON })
     }
 
-    /// The Daily page's partner seat or Singles / Doubles changed: player 2 seated on the Doubles daily is Friends here,
-    /// the Singles daily Just me.
+    /// The Daily page's partner seat or Singles / Doubles changed: player 2 seated on the Doubles daily turns Friends
+    /// here on (and seats them for Challenge too), the Singles daily is Just me. Player 2 leaving the seat keeps Friends
+    /// here on with a computer partner, as their ○ on Challenge's select does.
     pub(in crate::play::main_menu) fn daily_friends_follow(&mut self, duo: bool, mate: Option<Dev>) {
         if !duo {
             self.friends_set(false);
         } else if mate.is_some() {
             self.friends_set(true);
+            if self.club.party == Party::Friends {
+                self.club.mate = mate;
+            }
         }
     }
 }
