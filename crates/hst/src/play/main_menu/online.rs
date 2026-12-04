@@ -26,6 +26,7 @@ mod lobby;
 mod team;
 mod draw;
 mod events;
+mod mod_fetch;
 pub(super) use draw::*;
 // F69: a team-up lobby's 1P and 2P cards only
 mod team_cards;
