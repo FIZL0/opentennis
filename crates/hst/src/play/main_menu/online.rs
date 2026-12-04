@@ -92,6 +92,10 @@ pub struct View {
     pub wanted: HashSet<u64>,
     /// B537: how far each `wanted` one's download is (bytes so far, the pack's length), once its bytes start coming.
     pub progress: HashMap<u64, (u64, u64)>,
+    /// B920: mods playing as their stand-in because their pack had no direct path (taken if it comes late), and the
+    /// ones the mod store couldn't be reached for.
+    pub no_path: HashSet<u64>,
+    pub store_down: HashSet<u64>,
     pub ask: Option<u64>,
     /// After a match, the mods it downloaded (folder, name) the lobby asks whether to keep (Keep Online Downloads),
     /// and the ones already kept or turned down, not asked about again.
@@ -1199,6 +1203,7 @@ impl Menu {
         (self.net.ask, self.net.ready, self.net.hosting, self.net.prepared, self.net.deciding) = (None, None, false, false, false);
         self.net.wanted.clear();
         self.net.progress.clear();
+        (self.net.no_path, self.net.store_down) = Default::default();
         self.net.fetching = None;
         self.net.pick_next = true;
         // B906: the quick match's first search waited for, none switched yet

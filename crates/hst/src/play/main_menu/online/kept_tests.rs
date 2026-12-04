@@ -46,14 +46,15 @@ fn back_home_and_match_again_is_the_same_lobby() {
     assert!(m.net.leave.is_some() && !net(&fx).contains(&Cmd::Leave), "Back asks first: {fx:?}");
     let fx = m.step(Dev::Keys, OK);
     assert_eq!(m.screen, Screen::Main, "Keep open goes home: {fx:?}");
-    assert!(net(&fx).is_empty() && !fx.contains(&Effect::Online(Fx::Off)), "the lobby and its network stay: {fx:?}");
+    // B919: the host only marks itself stepped away
+    assert!(net(&fx) == [Cmd::SteppedAway(true)] && !fx.contains(&Effect::Online(Fx::Off)), "the lobby and its network stay: {fx:?}");
     // meanwhile someone joins: the room still follows
     let mut r = m.net.room.clone().unwrap();
     r.names.insert("g1".into(), "Guest".into());
     m.heard(Event::Room(r));
     let fx = match_again(&mut m);
     assert_eq!(m.screen, Screen::Chars, "{fx:?}");
-    assert!(net(&fx).is_empty(), "no search, no new lobby: {fx:?}");
+    assert_eq!(net(&fx), [Cmd::SteppedAway(false)], "no search, no new lobby: {fx:?}");
     assert_eq!((m.net.short.as_str(), m.net.hosting), ("AB23", true));
     assert!(m.net.room.as_ref().is_some_and(|r| r.names.contains_key("g1")), "the room as it is now");
     assert_ne!(super::super::roster::open_line(&m), "Finding a lobby...");
@@ -125,7 +126,7 @@ fn list_menu_online_reopens_the_lobby() {
     m.players[0] = super::super::Player::fresh();
     let mut fx = Vec::new();
     m.go_online(Dev::Keys, &mut fx);
-    assert!(net(&fx).is_empty() && m.screen == Screen::Chars && m.net.go == Some(Go::Quick), "{fx:?}");
+    assert!(net(&fx) == [Cmd::SteppedAway(false)] && m.screen == Screen::Chars && m.net.go == Some(Go::Quick), "{fx:?}");
     assert_eq!(m.players[0].cursor, picked.cursor, "the lobby's pick back");
     keep(&mut m);
     m.kept_back();
@@ -149,7 +150,8 @@ fn after_a_match_the_lobby_is_kept_too() {
     m.step(Dev::Keys, OK);
     assert!(m.lobby_kept() && m.screen == Screen::Main);
     let fx = match_again(&mut m);
-    assert!(net(&fx).is_empty() && m.screen == Screen::Chars && m.net.short == "AB23", "{fx:?}");
+    // B919: the host only says it's back (its own lobby, not a new one)
+    assert!(net(&fx) == [Cmd::SteppedAway(false)] && m.screen == Screen::Chars && m.net.short == "AB23", "{fx:?}");
 }
 
 /// B916: a guest keeping the lobby open tells the host it stepped away, and back on it that it's back.
@@ -162,6 +164,26 @@ fn a_guest_says_it_stepped_away_and_back() {
     let fx = match_again(&mut m);
     assert_eq!(m.screen, Screen::Chars);
     assert_eq!(net(&fx), [Cmd::SteppedAway(false)], "{fx:?}");
+}
+
+/// B919: the host keeping its own lobby open marks itself stepped away (its guests all readying can't start the match
+/// without it), and back that it's back; its own mark neither holds its Start nor shows as a guest's note.
+#[test]
+fn the_host_says_it_stepped_away_and_back() {
+    let mut m = in_lobby();
+    assert!(m.net.hosting);
+    let fx = keep(&mut m);
+    assert!(net(&fx).contains(&Cmd::SteppedAway(true)), "{fx:?}");
+    let fx = match_again(&mut m);
+    assert_eq!(m.screen, Screen::Chars);
+    assert_eq!(net(&fx), [Cmd::SteppedAway(false)], "{fx:?}");
+    let mut r = m.net.room.clone().unwrap();
+    r.stepped_away.insert("host".into());
+    m.net.status = "Back in your lobby.".into();
+    m.heard(Event::Room(r.clone()));
+    r.stepped_away.clear();
+    m.heard(Event::Room(r));
+    assert_eq!(m.net.status, "Back in your lobby.", "no note for the host's own mark");
 }
 
 /// B916: the host hears a guest step away; its Start waits, saying for whom; back, Start goes ahead.
