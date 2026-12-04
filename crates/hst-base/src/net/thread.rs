@@ -200,7 +200,8 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
     let mut dht_since = n0_future::time::Instant::now();
     // B909: the session code looked at now, so a lobby hosted later only puts it out (B907: put out already)
     warm::precheck(&dht, ep.as_ref(), cfg.relay != Relay::Off);
-    let mut cx = Ctx { ep, dht, lan: watch_lan(mdns), ev, name: cfg.name.clone(), courts: Vec::new(), device, seat: None, relays: cfg.relay != Relay::Off };
+    let lan = if warm::no_lan(&cfg.name) { Lan::default() } else { watch_lan(mdns) };
+    let mut cx = Ctx { ep, dht, lan, ev, name: cfg.name.clone(), courts: Vec::new(), device, seat: None, relays: cfg.relay != Relay::Off };
     bevy::log::info!("online in {:?}", t0.elapsed());
     cx.say(Event::Status("Online.".into()));
     // B321: a Host, Join, Quickplay or Find that came in during a Find (dropped for it)

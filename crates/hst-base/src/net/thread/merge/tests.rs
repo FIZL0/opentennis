@@ -41,21 +41,32 @@ fn two_lone_quickplay_lobbies_merge() {
     let names = ["b918-a", "b918-b"];
     for n in names {
         super::super::warm::TESTNETS.lock().unwrap().push((n.into(), testnet.bootstrap.clone()));
+        super::super::warm::NO_LAN.lock().unwrap().push(n.into());
     }
     let nets: Vec<Net> = names.iter().map(|n| Net::start(Online { name: (*n).into(), relay: Relay::Off, ..Default::default() })).collect();
+    // both network threads up first (their start takes long under a full parallel test run)
+    let t = std::time::Instant::now();
+    let mut online = [false; 2];
+    while t.elapsed() < Duration::from_secs(30) && !online.iter().all(|&b| b) {
+        for (i, net) in nets.iter().enumerate() {
+            online[i] |= net.poll().iter().any(|e| matches!(e, Event::Status(s) if s == "Online."));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(online, [true; 2], "the network threads didn't start in {:?}", t.elapsed());
     for net in &nets {
         net.send(Cmd::Quick(quick_room(true, 1)));
     }
     let t = std::time::Instant::now();
     let (mut hosted, mut merged, mut two) = ([false; 2], [false; 2], [false; 2]);
-    while t.elapsed() < Duration::from_secs(20) && !two.iter().all(|&b| b) {
+    while t.elapsed() < Duration::from_secs(30) && !two.iter().all(|&b| b) {
         for (i, net) in nets.iter().enumerate() {
             for e in net.poll() {
                 match e {
                     Event::Hosting => hosted[i] = true,
                     Event::Merging => merged[i] = true,
                     Event::Room(r) => two[i] = r.seats.iter().flatten().count() == 2,
-                    _ => {}
+                    e => eprintln!("{i} {:.2}s {e:?}", t.elapsed().as_secs_f32()),
                 }
             }
         }
