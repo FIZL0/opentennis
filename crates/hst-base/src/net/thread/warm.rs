@@ -1,8 +1,6 @@
-//! B909/B907: the network kept warm for the moment the player presses Online. As soon as the network is up, this
-//! session's short code is looked up once in the background (`precheck`), so hosting a lobby later only has to put
-//! the code out (no lookup on the way, and the DHT already knows the nodes nearest the code); and the lobbies the
-//! last search found are kept (`seen`), so a quick match can join one of them, or host at once, without searching
-//! again first.
+//! B909: the network kept warm for the moment the player hosts. As soon as the network is up, this session's short
+//! code is looked up once in the background (`precheck`), so hosting a lobby later only has to put the code out (no
+//! lookup on the way).
 
 use super::*;
 

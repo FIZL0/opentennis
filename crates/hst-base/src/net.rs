@@ -1646,7 +1646,7 @@ pub use thread::*;
 /// relay (or `--relay n0|off|<url>`): the lobby flow without menus, for testing across machines. Prints the events.
 /// With `play`, returns once everyone's in: the lobby, the room and this machine's peer name, for the match.
 pub fn cli(mut a: Vec<String>, play: bool) -> Option<(Net, Room, String)> {
-    // B907: `HST_NET_LOG=1`: the network thread's own log lines (its stages' timings) on stderr too
+    // B909: `HST_NET_LOG=1`: the network thread's own log lines (its stages' timings) on stderr too
     if std::env::var_os("HST_NET_LOG").is_some() {
         let _ = bevy::log::tracing_subscriber::fmt().with_env_filter(bevy::log::tracing_subscriber::EnvFilter::new("hst_base=info")).with_writer(std::io::stderr).try_init();
     }
@@ -1665,7 +1665,7 @@ pub fn cli(mut a: Vec<String>, play: bool) -> Option<(Net, Room, String)> {
         games = a.get(i + 1).and_then(|g| g.parse().ok()).unwrap_or(games);
         a.drain(i..(i + 2).min(a.len()));
     }
-    // B907: `--warm N`: the network up and searching (as the Clubhouse's lobby count does) N s before the command,
+    // B909: `--warm N`: the network up and searching (as the Clubhouse's lobby count does) N s before the command,
     // as when the main menu has been up a while before the player presses Online
     let mut warm = 0.0;
     if let Some(i) = a.iter().position(|x| x == "--warm") {
