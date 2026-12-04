@@ -1946,6 +1946,7 @@ async fn lookup(_: &Dht, code: &str) -> Result<Option<(String, i64)>, String> {
 }
 
 /// B917: the first fresh record among a lookup's answers as they come in, else (all in) the newest one.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 async fn first_fresh(answers: impl n0_future::Stream<Item = (String, i64)>) -> Option<(String, i64)> {
     let mut answers = std::pin::pin!(answers);
     let mut newest: Option<(String, i64)> = None;
@@ -1974,6 +1975,10 @@ async fn lookup_code(dht: &Dht, code: &str) -> Result<Option<(String, i64)>, Str
     let (mut on_dht, mut on_server) = (std::pin::pin!(on_dht), std::pin::pin!(on_server));
     let (mut d, mut s): (Option<Result<Option<(String, i64)>, String>>, Option<Result<Option<(String, i64)>, String>>) = (None, None);
     let is_fresh = |r: &Result<Option<(String, i64)>, String>| matches!(r, Ok(Some((_, seq))) if fresh(*seq));
+    // the DHT's answer in with nothing fresh: the code server gets `SERVER_GRACE` more (refused, it would ask again
+    // till the caller's timeout and the DHT's answer would be lost)
+    let grace = std::pin::pin!(tokio::time::sleep(Duration::MAX));
+    let mut grace = grace;
     while d.is_none() || s.is_none() {
         tokio::select! {
             r = &mut on_dht, if d.is_none() => {
@@ -1981,7 +1986,9 @@ async fn lookup_code(dht: &Dht, code: &str) -> Result<Option<(String, i64)>, Str
                     return r;
                 }
                 d = Some(r);
+                grace.as_mut().reset(tokio::time::Instant::now() + SERVER_GRACE);
             }
+            _ = grace.as_mut(), if d.is_some() => s = Some(Err("the code server didn't answer".into())),
             r = &mut on_server, if s.is_none() => {
                 if is_fresh(&r) {
                     return r;
@@ -1997,6 +2004,10 @@ async fn lookup_code(dht: &Dht, code: &str) -> Result<Option<(String, i64)>, Str
         (Err(e), Err(_)) => Err(e),
     }
 }
+
+/// B917: how long a code's lookup still waits for the code server once the DHT has answered with nothing fresh.
+#[cfg(not(target_arch = "wasm32"))]
+const SERVER_GRACE: Duration = Duration::from_secs(3);
 
 #[cfg(target_arch = "wasm32")]
 async fn lookup_code(dht: &Dht, code: &str) -> Result<Option<(String, i64)>, String> {
