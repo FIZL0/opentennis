@@ -83,13 +83,16 @@ impl Menu {
 
 impl Menu {
     /// B904: back from a doubles run's match: the second human's controller as the match left it (the pause menu's
-    /// controller assignment may have moved it to another, or taken it off), for the next rung to seat again.
+    /// controller assignment may have moved them onto another), for the next rung to seat again. No other controller
+    /// on their seat: their last one kept, for the launch to seat again or, gone or now 1P's, to open the select.
     pub(in crate::play::main_menu) fn gauntlet_partner_back(&mut self) {
         if !self.doubles || !self.gauntlet.doubles || self.gauntlet.team {
             return;
         }
         let first = self.seats[0];
-        self.gauntlet.partner_dev = self.seats[1].filter(|&d| matches!(d, Dev::Keys | Dev::Pad(_)) && Some(d) != first);
+        if let Some(d) = self.seats[1].filter(|&d| matches!(d, Dev::Keys | Dev::Pad(_)) && Some(d) != first) {
+            self.gauntlet.partner_dev = Some(d);
+        }
     }
 
     /// B904: a doubles run's match about to start (`pads`: the controllers plugged in) with its second human's

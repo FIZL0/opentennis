@@ -234,3 +234,17 @@ fn partner_pad_gone_opens_the_select_to_join() {
     assert!(out.contains(&Effect::Launch), "{out:?}");
     assert_eq!((m.seats, m.bots, m.gauntlet.run.as_ref().map(|r| r.wins())), ([Some(Dev::Keys), Some(other), None, None], [false; 4], Some(1)));
 }
+
+/// B904: the pause menu's assignment moved the partner onto 1P's seat (their pad 1P now, the keyboard off): the next
+/// rung opens the select with the partner's seat open, not a computer partner.
+#[test]
+fn partner_on_1ps_controller_opens_the_select() {
+    let e = Entity::from_raw_u32(7).unwrap();
+    let pad = Dev::Pad(e);
+    let mut m = two_humans_launched(pad);
+    (m.seats, m.p1) = ([Some(pad), None, None, None], Some(pad));
+    won_next_match(&mut m);
+    m.step(pad, ok()); // Play
+    assert!(m.gauntlet_partner_gone(&[e], &mut Vec::new()));
+    assert_eq!((m.screen, m.seats[1], m.gauntlet.partner_dev), (Screen::Chars, None, None));
+}
