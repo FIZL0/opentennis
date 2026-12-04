@@ -419,7 +419,7 @@ mod tests {
                 assert!((SPACE..=DONE).contains(&m.sel), "{aspect}: the cursor on hidden key {}", m.sel);
                 let d = crate::play::main_menu::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
                 assert!(d.hits.iter().any(|h| h.act == Act::Row(m.sel, OK)), "{aspect}: key {} not drawn", m.sel);
-                let stray: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, Act::Row(k, _) if k < SPACE) && h.rect[2] == KW && h.rect[3] == KH).map(|h| (h.act.clone(), h.rect)).collect();
+                let stray: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, Act::Row(k, _) if k < SPACE) && h.rect[2] == KW && h.rect[3] == KH).map(|h| (h.act, h.rect)).collect();
                 assert!(stray.is_empty(), "{aspect}: hidden letter keys' hits {stray:?}");
             }
             // round the wide keys; a cursor left on a letter key before the card came back to them (no letter typed)
