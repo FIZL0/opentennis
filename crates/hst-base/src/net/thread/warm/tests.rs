@@ -1,4 +1,4 @@
-//! B909/B907: a hosted lobby is joinable by its short code at once, without waiting for a relay.
+//! B909: a hosted lobby is joinable by its short code at once, without waiting for a relay.
 
 use crate::net::*;
 use std::sync::mpsc;
