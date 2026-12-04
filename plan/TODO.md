@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [~] **F77** Build the option a person approves on concept K17's page: Online menus: drop the Just me / Friends here / Online switch for an Online toggle top left, Find a lobby and Join by code as Clubhouse tiles and sub-pages, keep the session code after leaving a lobby | files: crates/hst/src/play/main_menu/clubhouse.rs, crates/hst/src/play/main_menu/clubhouse/switch.rs, crates/hst/src/play/main_menu/clubhouse/tiles.rs, crates/hst/src/play/main_menu/clubhouse/layout.rs, crates/hst/src/play/main_menu/online.rs, crates/hst/src/play/main_menu/home.rs, crates/hst-base/src/net.rs BLOCKED: waiting for your OK on https://claude.ai/artifact/Ya7HuCubz3QSErcHDsNb3F (asked 2026-12-04 11:33)
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
