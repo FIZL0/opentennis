@@ -491,6 +491,10 @@ impl Menu {
         self.gauntlet_rules_restore();
         // B904: the second human kept for the next rung, on the controller the match left them on
         self.gauntlet_partner_back();
+        // F75: a partner handed back to the computer during the match (or on its end screen) stays a computer partner
+        if self.doubles && self.bots[1] && self.seats[1].is_none() {
+            self.gauntlet.partner_dev = None;
+        }
         (self.screen, self.gauntlet.page, self.sel) = (Screen::Gauntlet, Page::Ladder, 0);
         match result {
             Some((winner, games)) => self.gauntlet_record(winner, games, out),

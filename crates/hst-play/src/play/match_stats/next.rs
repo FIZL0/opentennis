@@ -169,7 +169,7 @@ pub fn pills_for(online: bool, run: bool) -> &'static [Next] {
 /// The words on the pills and the notes, in [`label`]'s order: a pill's own (local, online Rematch differs only in its
 /// note).
 pub(super) const LABELS: [&str; 6] = ["Rematch", "New Match", "Return to the Menu", "Back to Lobby", "Next Match", "Try Again"];
-pub(super) const NOTES: [&str; 10] = [
+pub(super) const NOTES: [&str; 16] = [
     "Same players, court and rules",
     "Change picks, court or rules",
     "Back to the main menu",
@@ -180,7 +180,16 @@ pub(super) const NOTES: [&str; 10] = [
     "The next match on the list, same picks",
     "Same match, same picks",
     "The next tier: pick your player",
+    // F75: a drop-in's notice (`drop_in_note`): seats 2P..4P joined, then handed back
+    "2P joins for the next match",
+    "3P joins for the next match",
+    "4P joins for the next match",
+    "2P goes back to the computer",
+    "3P goes back to the computer",
+    "4P goes back to the computer",
 ];
+/// F75: where the drop-in notices start in [`NOTES`].
+const DROP_NOTES: usize = 10;
 /// The notes' sheets are this wide (the pills' are 256).
 pub(super) const NOTE_W: usize = 448;
 
@@ -270,7 +279,7 @@ pub(super) fn menu(online: bool, sel: usize) -> Vec<Quad> {
         out.push(quad(Tex::Hand, [0.0; 4], [x - 64.0, y - 32.0, 192.0, 96.0], WHITE, 128.0));
         let w = NOTE_W as f32 * NOTE_H / 32.0;
         let y = FIRST + STEP * opts.len() as f32 - (STEP - PILL_H) + NOTE_GAP;
-        let tex = Tex::Own((LABELS.len() + words(n, online).1) as u8);
+        let tex = Tex::Own((LABELS.len() + drop_in_note().unwrap_or(words(n, online).1)) as u8);
         out.push(quad(tex, [0.0, 0.0, NOTE_W as f32, 32.0], [BOX_W / 2.0 - w / 2.0, y, w, NOTE_H], UNCHOSEN.map(|c| c + 24.0), 128.0));
     }
     out
@@ -321,6 +330,83 @@ pub(super) fn fit(quads: &mut [Quad], rects: &mut [[f32; 4]], vis: Vec2) {
     }
 }
 
+/// F75: the seats (1P..4P) a drop-in may change hands on in a match of `n` players: 2P..nP in a local match; in a
+/// Gauntlet run's only a doubles partner's (2P), never the rung's opponents; none in a Challenge or Daily challenge
+/// match (their line-up is the challenge's) or online.
+pub fn drop_in_open(n: usize, online: bool) -> [bool; 4] {
+    let fixed = online || CHALLENGE.load(Relaxed) || daily().is_some() || team().is_some();
+    open_seats(n, fixed, run())
+}
+
+/// [`drop_in_open`]: `fixed` a line-up nobody joins, `run` a Gauntlet run's.
+fn open_seats(n: usize, fixed: bool, run: bool) -> [bool; 4] {
+    std::array::from_fn(|s| !fixed && s > 0 && s < n && (!run || n == 4 && s == 1))
+}
+
+/// F75: the end screen's last drop-in notice (an index into [`NOTES`]) and when it came.
+static NOTICE: Mutex<Option<(usize, std::time::Instant)>> = Mutex::new(None);
+
+/// F75: the note line shows the last drop-in for 3 seconds, in place of the chosen pill's.
+fn drop_in_note() -> Option<usize> {
+    NOTICE.lock().unwrap().filter(|(_, t)| t.elapsed().as_secs_f32() < 3.0).map(|(k, _)| k)
+}
+
+/// F75: one controller's Start on the end screen (`n` players, `open` the seats it may take: [`drop_in_open`]): a
+/// controller in no person's seat takes the first computer seat open to it for the next match (`place`: its place in
+/// the sorted pad list); a person's (not 1P's) gives theirs back to the computer. The notice it shows (an index into
+/// [`NOTES`]), if anything changed.
+pub(super) fn drop_in_start(s: &mut super::super::drop_in::Seating, e: Entity, place: usize, n: usize, open: [bool; 4]) -> Option<usize> {
+    match (0..n).find(|&k| s.humans[k] && s.pads[k] == Some(e)) {
+        Some(k) if open[k] => {
+            s.to_computer(k);
+            Some(DROP_NOTES + 3 + k - 1)
+        }
+        Some(_) => None,
+        None => {
+            let k = (0..n).find(|&k| open[k] && !s.humans[k])?;
+            s.to_pad(k, e, place);
+            Some(DROP_NOTES + k - 1)
+        }
+    }
+}
+
+/// F75: the end screen's drop-in: a controller's Start (see [`drop_in_start`]) changes who plays the next match
+/// (`drop_in::set_next`, for the front-end), with the menu's join or leave sound and a notice on the note line.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drop_in_press(
+    screen: Option<Res<super::Screen>>,
+    gamepads: Query<(Entity, &Gamepad)>,
+    g: Option<Res<super::super::Game>>,
+    pads: Option<Res<super::super::Pads>>,
+    slots: Option<Res<super::super::controls::PadSlots>>,
+    np: Option<Res<super::super::netplay::Netplay>>,
+    art: Option<Res<super::Art>>,
+    sound: Option<Res<crate::audio::Sound>>,
+) {
+    let (Some(screen), Some(g), Some(pads), Some(slots)) = (screen, g, pads, slots) else { return };
+    if !screen.open || screen.leaving.is_some() || pads.autoplay {
+        return;
+    }
+    let n = g.players.len();
+    let open = drop_in_open(n, np.is_some());
+    if !open.contains(&true) {
+        return;
+    }
+    let mut list: Vec<Entity> = gamepads.iter().filter(|(_, p)| super::super::controls::readable(p)).map(|(e, _)| e).collect();
+    list.sort();
+    for (e, p) in &gamepads {
+        let Some(place) = list.iter().position(|&x| x == e).filter(|_| p.just_pressed(GamepadButton::Start)) else { continue };
+        let mut s = super::super::drop_in::peek_next().unwrap_or_else(|| super::super::drop_in::Seating::of(&pads, &slots));
+        let Some(note) = drop_in_start(&mut s, e, place, n, open) else { continue };
+        info!("result screen: drop-in, people in seats {:?} for the next match", s.humans);
+        super::super::drop_in::set_next(s);
+        *NOTICE.lock().unwrap() = Some((note, std::time::Instant::now()));
+        if let (Some(sd), Some(b)) = (&sound, art.as_deref().and_then(|a| a.1.as_ref())) {
+            sd.play_menu(b, if note < DROP_NOTES + 3 { 2 } else { 1 });
+        }
+    }
+}
+
 /// The pill under screen point `p` (640×448).
 pub(super) fn pill_at(hits: &Hits, p: Vec2) -> Option<usize> {
     hits.0.iter().position(|&[x, y, w, h]| (x..x + w).contains(&p.x) && (y..y + h).contains(&p.y))
@@ -340,6 +426,32 @@ pub(super) fn updown(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>, la
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// F75: on the end screen a free controller's Start takes the first computer seat open to it, a person's (not
+    /// 1P's) hands it back; a Gauntlet run opens only a doubles partner's seat, a Challenge match none.
+    #[test]
+    fn drop_in_on_the_end_screen() {
+        use super::super::super::{controls::Seat, drop_in::Seating};
+        let mut w = World::new();
+        let [a, b] = [w.spawn_empty().id(), w.spawn_empty().id()];
+        let mut s = Seating { humans: [true, false, false, false], pads: [Some(a), None, None, None], seats: [Some(Seat::Pad(0)), None, None, None] };
+        let open = [false, true, true, true];
+        assert_eq!(drop_in_start(&mut s, b, 1, 4, open), Some(DROP_NOTES));
+        assert_eq!((s.humans, s.pads[1], s.seats[1]), ([true, true, false, false], Some(b), Some(Seat::Pad(1))));
+        assert_eq!(NOTES[DROP_NOTES], "2P joins for the next match");
+        // 1P's own Start changes nothing; 2P's hands its seat back
+        assert_eq!(drop_in_start(&mut s, a, 0, 4, open), None);
+        assert_eq!(drop_in_start(&mut s, b, 1, 4, open), Some(DROP_NOTES + 3));
+        assert_eq!(NOTES[DROP_NOTES + 3], "2P goes back to the computer");
+        assert_eq!((s.humans, s.pads[1]), ([true, false, false, false], None));
+        // no seat open: nothing
+        assert_eq!(drop_in_start(&mut s, b, 1, 4, [false; 4]), None);
+        // which seats open
+        assert_eq!(open_seats(4, false, false), open);
+        assert_eq!(open_seats(2, false, false), [false, true, false, false]);
+        assert_eq!(open_seats(4, true, false), [false; 4]);
+        assert_eq!((open_seats(4, false, true), open_seats(2, false, true)), ([false, true, false, false], [false; 4]));
+    }
 
     /// B834: a Gauntlet run's match lists Next Match and Return to the Menu only, other matches their own pills, an
     /// online one its own whatever it is; every pill has its own words and note.

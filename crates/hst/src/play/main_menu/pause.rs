@@ -31,16 +31,18 @@ pub(in crate::play) struct PauseSettings {
     fresh: bool,
     /// B254: the controller assignment is up, with the seats it opened on.
     seats: Option<[Option<Dev>; 4]>,
+    /// F75: the computer's seats it opened on.
+    bots: [bool; 4],
 }
 
 impl PauseSettings {
     pub(in crate::play) fn open(&mut self) {
-        *self = PauseSettings { open: true, fresh: true, seats: None };
+        *self = PauseSettings { open: true, fresh: true, seats: None, bots: [false; 4] };
     }
 
     /// B254: the controller assignment.
     pub(in crate::play) fn open_seats(&mut self) {
-        *self = PauseSettings { open: true, fresh: true, seats: Some([None; 4]) };
+        *self = PauseSettings { open: true, fresh: true, seats: Some([None; 4]), bots: [false; 4] };
     }
 }
 
@@ -62,11 +64,19 @@ static SWAPPED: std::sync::Mutex<Option<[Option<Option<Dev>>; 4]>> = std::sync::
 /// stay as they were), and 1P's device, if it has one, drives the menus 1P alone drives (`Menu::p1`), as it would
 /// have had it come in on the splash.
 pub(super) fn seats_back(menu: &mut Menu) {
-    let Some(seats) = SWAPPED.lock().unwrap().take() else { return };
-    for (s, d) in seats.into_iter().enumerate() {
+    let swapped = SWAPPED.lock().unwrap().take();
+    // F75: a drop-in's seats, the people's and the computer's both
+    let dropped = crate::play::drop_in::take_next();
+    if swapped.is_none() && dropped.is_none() {
+        return;
+    }
+    for (s, d) in swapped.into_iter().flatten().enumerate() {
         if let Some(d) = d {
             menu.seats[s] = d;
         }
+    }
+    if let Some(s) = dropped {
+        super::drop_in::seats_back(menu, s);
     }
     if let Some(d) = menu.seats[0] {
         menu.p1 = Some(d);
@@ -199,7 +209,7 @@ fn opened(
     mut menu: ResMut<Menu>,
     mut slide: ResMut<slide::Slide>,
     mut root: Query<&mut Visibility, With<Root>>,
-    (game, pads, slots): (Option<Res<super::super::Game>>, Option<Res<super::super::Pads>>, Res<PadSlots>),
+    (game, pads, slots, drop): (Option<Res<super::super::Game>>, Option<Res<super::super::Pads>>, Res<PadSlots>, Option<Res<crate::play::drop_in::DropIn>>),
     (net, mods, swaps, mut art): (Option<Res<super::super::netplay::Netplay>>, Option<Res<crate::mods::MatchMod>>, Option<Res<super::super::hand_swap::SwapHands>>, Option<ResMut<Art>>),
 ) {
     if ps.fresh {
@@ -207,11 +217,17 @@ fn opened(
         if ps.seats.is_some() {
             let n = game.as_ref().map_or(2, |g| g.players.len());
             let humans: [bool; 4] = std::array::from_fn(|s| s < n && pads.as_ref().is_some_and(|p| !p.autoplay && p.seats.map_or(s == 0 || p.connected > s, |h| h[s])));
+            // F75: a drop-in waiting for the next point: its seats, as the match will have them
+            let pending = drop.as_ref().and_then(|d| d.pending());
+            let humans: [bool; 4] = pending.map_or(humans, |p| std::array::from_fn(|s| s < n && p.humans[s]));
+            let waiting = pending.map(|p| super::drop_in::slots_of(&p));
+            let slots = waiting.as_ref().unwrap_or(&*slots);
             // M124: online, only this machine's seats are its to assign; the other humans are another machine's
             let mine: Option<[bool; 4]> = net.map(|np| std::array::from_fn(|s| np.lock.mine.contains(&s)));
             let ours = mine.map_or(humans, |m| std::array::from_fn(|s| humans[s] && m[s]));
-            let seats = seats_now(ours, &slots);
+            let seats = seats_now(ours, slots);
             ps.seats = Some(seats);
+            ps.bots = ours.map(|h| !h);
             let net_pause = mine.map(|m| std::array::from_fn(|s| humans[s] && !m[s]));
             *menu = Menu { screen: Screen::Assign, settings, doubles: n == 4, seats, bots: ours.map(|h| !h), paused: true, net_pause, ..default() };
             menu.sel = menu.first_seat();
@@ -292,7 +308,7 @@ pub(in crate::play) fn cursor_point(window: &Query<&Window, With<PrimaryWindow>>
 fn after(
     mut ps: ResMut<PauseSettings>,
     menu: Res<Menu>,
-    (mut slots, gamepads): (ResMut<PadSlots>, Query<(Entity, &bevy::input::gamepad::Gamepad)>),
+    (mut slots, gamepads, drop): (ResMut<PadSlots>, Query<(Entity, &bevy::input::gamepad::Gamepad)>, Option<ResMut<crate::play::drop_in::DropIn>>),
     mut args: ResMut<Args>,
     game: Option<Res<super::super::Game>>,
     sound: Option<Res<Sound>>,
@@ -304,11 +320,17 @@ fn after(
     ps.fresh = false;
     // B254: the assignment's Start keeps the seats (if changed), its Back (to the mode screen) leaves them
     if let Some(was) = ps.seats {
-        if menu.screen == Screen::Chars && menu.seats != was {
+        // F75: a seat changing hands (or one waiting to) goes to the match's next point instead
+        let dropping = menu.bots != ps.bots || drop.as_ref().is_some_and(|d| d.pending().is_some());
+        if menu.screen == Screen::Chars && (menu.seats != was || menu.bots != ps.bots) {
             let mut pads: Vec<_> = gamepads.iter().filter(|(_, g)| super::super::controls::readable(g)).map(|(e, _)| e).collect();
             pads.sort();
-            apply(menu.seats, &pads, &mut slots);
-            *SWAPPED.lock().unwrap() = Some(swapped(&menu));
+            if let Some(mut d) = drop.filter(|_| dropping) {
+                d.ask(super::drop_in::seating(menu.seats, menu.bots, ps.bots, &pads));
+            } else {
+                apply(menu.seats, &pads, &mut slots);
+                *SWAPPED.lock().unwrap() = Some(swapped(&menu));
+            }
         }
         if menu.screen != Screen::Assign {
             ps.open = false;
@@ -690,7 +712,7 @@ mod tests {
     }
 
     /// B254: doubles, 1P on the keyboard, 3P on pad a, 2P and 4P the computer's. 1P's → passes the computer's seat
-    /// (its device to 3P, pad a now 1P), △ adds no computer player, the keyboard takes itself off, a new pad b's ✕
+    /// (its device to 3P, pad a now 1P), △ opens a computer's seat (F75), the keyboard takes itself off, a new pad b's ✕
     /// takes the free human seat, the keyboard's ✕ hands it to the match's slots, which keep it through `update`.
     /// B437: the keyboard drives the screen until it leaves (its own move pending), so it can keep switching.
     #[test]
@@ -711,10 +733,14 @@ mod tests {
         m.step(Dev::Keys, Press { left: true, ..default() });
         assert_eq!(m.seats, [Some(Dev::Pad(a)), None, Some(Dev::Keys), None]);
         m.sel = 1;
-        assert_eq!((m.step(Dev::Keys, Press { card: true, ..default() }), m.bots[1]), (vec![], true));
-        // no free human seat yet: b's ✕ does nothing; the keyboard takes itself off (□), then b takes 3P
+        // F75: △ opens the computer's 2P for a controller, again gives it back; b's ✕ takes it, its ○ gives it back
+        assert_eq!((m.step(Dev::Keys, Press { card: true, ..default() }), m.bots[1]), (vec![super::super::Effect::Sound(2)], false));
+        assert_eq!((m.step(Dev::Keys, Press { card: true, ..default() }), m.bots[1]), (vec![super::super::Effect::Sound(1)], true));
         m.step(Dev::Pad(b), Press { ok: true, ..default() });
-        assert!(!m.seats.contains(&Some(Dev::Pad(b))));
+        assert_eq!((m.seats[1], m.bots[1]), (Some(Dev::Pad(b)), false));
+        m.step(Dev::Pad(b), Press { back: true, ..default() });
+        assert_eq!((m.seats[1], m.bots[1]), (None, true));
+        // the keyboard takes itself off (□), then b takes 3P
         m.sel = 2;
         m.step(Dev::Keys, Press { page: true, ..default() });
         assert_eq!(m.lead_pending(), Some(None));
