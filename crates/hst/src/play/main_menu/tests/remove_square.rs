@@ -33,7 +33,8 @@ fn lobby_square_removes_a_computer_triangle_is_mode() {
     assert_eq!(net(&c.step(Dev::Keys, press(|p| &mut p.page))), Some(Cmd::Bot(3, None)));
     let mut c = m.clone();
     let cmd = net(&c.step(Dev::Keys, press(|p| &mut p.card)));
-    assert!(!matches!(cmd, Some(Cmd::Bot(..))) && cmd.is_some(), "△ is Mode: {cmd:?}");
+    // (F73: a doubles lobby's next, Tournament, asks Singles or Doubles first)
+    assert!(!matches!(cmd, Some(Cmd::Bot(..))) && (cmd.is_some() || c.net.team.format.is_some()), "△ is Mode: {cmd:?}");
 }
 
 /// □ on a guest's card asks to kick them; △ there is the host's Mode, no kick asked.
