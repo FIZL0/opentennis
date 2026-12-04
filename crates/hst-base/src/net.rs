@@ -2398,4 +2398,5 @@ fn code_ticket(ep: &Endpoint, home: Option<&RelayUrl>) -> String {
 mod tests;
 #[cfg(test)]
 mod stepped_away_tests;
+#[cfg(test)]
 mod code_lookup_tests;
