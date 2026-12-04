@@ -87,6 +87,8 @@ impl Menu {
                 }
             }
             Event::Hosting => (v.hosting, v.me) = (true, "host".into()),
+            // B918: the lone Quickplay lobby closed to join another one: still finding, as a guest now
+            Event::Merging => quick_mode::merging(v),
             Event::Me(me) => v.me = me,
             Event::Code(c) => v.code = c,
             Event::Short(c) => v.short = c,
@@ -150,6 +152,8 @@ impl Menu {
                 v.status = "Back in the lobby.".into();
                 self.align();
             }
+            // B912: a mod's looks can't come (not on the store, no direct path to its owner): its stand-in
+            Event::NoPack(h) => self.no_pack(h),
             Event::Match(..) | Event::Dropped(_) | Event::Datagram(..) | Event::Pack(..) | Event::Progress(..) | Event::Chat { .. } | Event::Emote { .. } => {}
         }
     }

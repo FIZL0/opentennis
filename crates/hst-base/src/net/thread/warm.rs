@@ -141,5 +141,21 @@ pub(in crate::net) fn dht_for(name: &str) -> Result<Dht, String> {
 #[cfg(test)]
 pub(in crate::net) static TESTNETS: std::sync::Mutex<Vec<(String, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
 
+/// Tests: whether the network named `name` hears no LAN lobbies (in `NO_LAN`: other tests' lobbies share mDNS, and a
+/// search would try them).
+pub(in crate::net) fn no_lan(name: &str) -> bool {
+    #[cfg(test)]
+    return NO_LAN.lock().unwrap().iter().any(|n| n == name);
+    #[cfg(not(test))]
+    {
+        let _ = name;
+        false
+    }
+}
+
+/// Tests: networks (by their player name) that hear no LAN lobbies.
+#[cfg(test)]
+pub(in crate::net) static NO_LAN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 #[cfg(test)]
 mod tests;

@@ -306,6 +306,10 @@ pub struct Room {
     /// B213: not listed (no DHT listing, no mDNS listing, so Find and Quickplay never see it): only a code joins.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
+    /// B918: opened by Quickplay (none was found to join): while only its host's players are in, it keeps looking
+    /// for another such lobby to merge with ([`Listing::lone`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quick: bool,
     /// B281: peers with a mod they haven't chosen to download or not; after Start, the seconds left for them to
     /// choose (0: no wait running), and the wait being over (a mod not chosen plays as its stand-in).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -543,6 +547,11 @@ impl Room {
     /// M176: the match's ticks a second (60 where the host sent none).
     pub fn match_hz(&self) -> u32 {
         if self.hz == 0 { 60 } else { crate::match_speed::valid(self.hz) }
+    }
+
+    /// B918: opened by Quickplay, public, and nobody in but its host's players (no guest, no computer seat).
+    pub fn lone(&self) -> bool {
+        self.quick && !self.private && self.seats.iter().flatten().all(|s| s.peer == "host")
     }
 
     pub fn open(&self) -> usize {
@@ -972,6 +981,10 @@ pub struct Listing {
     /// M206: the games in a set; 0 where the listing doesn't say (a build before it, or no room left on mDNS).
     #[serde(default, rename = "g", skip_serializing_if = "is_zero")]
     pub games: u8,
+    /// B918: a lone Quickplay lobby ([`Room::lone`]): one of two such lobbies of a mode leaves its own and joins the
+    /// other (`merge_target`).
+    #[serde(default, rename = "q", skip_serializing_if = "std::ops::Not::not")]
+    pub lone: bool,
 }
 
 /// M203: a taken seat whose face a finder can't show ([`Listing::faces`]).
@@ -986,7 +999,7 @@ impl Listing {
             taken = room.seats.iter().flatten().filter(|s| s.human()).count().min(seats);
         }
         let (faces, mods) = (Listing::faces_of(room, seats), Listing::mods_of(room));
-        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone(), faces, mods, sets: u8::try_from(room.sets).unwrap_or(u8::MAX), games: u8::try_from(room.games.max(0)).unwrap_or(u8::MAX) }
+        Listing { id: id.to_string(), name: room.name.clone(), doubles: room.doubles, court: room.court, taken, seats, time: crate::unix_secs(), code: String::new(), build: our_build().into(), rules: room.rules.clone(), faces, mods, sets: u8::try_from(room.sets).unwrap_or(u8::MAX), games: u8::try_from(room.games.max(0)).unwrap_or(u8::MAX), lone: room.lone() }
     }
 
     /// M203: the taken seats' faces, menu order (a team-up lobby's people only, as it lists them), at most `seats`.
@@ -1015,6 +1028,15 @@ impl Listing {
 
     pub fn open(&self) -> usize {
         self.seats - self.taken
+    }
+
+    /// B918: the lobby this lone Quickplay host (`me`, its endpoint ID; lobby `room`) leaves its own for, from
+    /// `list`: another lone Quickplay lobby of its mode, with a higher endpoint ID, that its players fit in (then the
+    /// other's fit here too: same mode, same seats). Never one in `passed` (a join that failed). Both hosts work it
+    /// out alike, so only the lower ID leaves.
+    pub fn merge_target(list: &[Listing], me: &str, room: &Room, passed: &[String]) -> Option<Listing> {
+        let mine = room.seats.len() - room.open();
+        quick_pick(list, room.doubles, mine).into_iter().find(|l| l.lone && me < l.id.as_str() && !passed.contains(&l.id))
     }
 
     /// What to join it by: its ID, or a slot-only lobby's (a browser's) short code (B116).
@@ -1174,6 +1196,9 @@ pub enum Msg {
     Diverged { from: String, tick: u32, text: String, last: bool },
     /// B916: a guest left the lobby it kept open for other menus (true) or came back to it (`Room::stepped_away`).
     SteppedAway(bool),
+    /// B912: mod `h`'s looks can't come over this connection (no direct path in time; a relay crawls at ~0.12 MB/s):
+    /// its owner says so instead of streaming, and the host passes it on to whoever waited for it.
+    NoPack(u64),
 }
 
 impl Msg {
@@ -1471,6 +1496,9 @@ pub enum Event {
     Pinged(String, u32),
     /// The lobby as it is now (host and joiners alike).
     Room(Room),
+    /// B918: this machine's lone Quickplay lobby closed to join another one found meanwhile (`Listing::merge_target`):
+    /// a guest's join follows (its `Room`, or a `Failed` and the lobby open again with `Hosting`).
+    Merging,
     /// The host started: the match's line-up and which peer this machine is (its seats' `peer`). The connections stay
     /// open for the match.
     Start(Room, String),
@@ -1492,6 +1520,8 @@ pub enum Event {
     /// B460: another peer's player in a seat emoted in the lobby (`Msg::Emote`). `Net::poll` keeps these for
     /// `Net::emotes`.
     Emote { seat: u8, dir: u8 },
+    /// B912: mod `h`'s looks (`Cmd::Want`) won't come: neither the mod store nor a direct path to its owner had them.
+    NoPack(u64),
 }
 
 /// The network thread's handle (a Bevy resource in the menu).
@@ -1960,6 +1990,82 @@ async fn lookup(_: &Dht, code: &str) -> Result<Option<(String, i64)>, String> {
     relay_get(code).await
 }
 
+/// B917: the first fresh record among a lookup's answers as they come in, else (all in) the newest one.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+async fn first_fresh(answers: impl n0_future::Stream<Item = (String, i64)>) -> Option<(String, i64)> {
+    let mut answers = std::pin::pin!(answers);
+    let mut newest: Option<(String, i64)> = None;
+    while let Some((t, seq)) = answers.next().await {
+        if fresh(seq) {
+            return Some((t, seq));
+        }
+        if newest.as_ref().is_none_or(|n| seq > n.1) {
+            newest = Some((t, seq));
+        }
+    }
+    newest
+}
+
+/// B917: a short code's record for joining it: the first fresh answer from the DHT's nodes or from the code server,
+/// whichever comes first, not the DHT's whole most-recent query (3-20 s on the real DHT). With no fresh one, the
+/// newer of the two once both are in (an error only if neither could be read).
+#[cfg(not(target_arch = "wasm32"))]
+async fn lookup_code(dht: &Dht, code: &str) -> Result<Option<(String, i64)>, String> {
+    let on_dht = async {
+        let items = dht.get_mutable(code_key(code).public().as_bytes(), None, None).await.map_err(|e| format!("the DHT: {e}"))?;
+        Ok(first_fresh(items.filter_map(|i| Some((txt_of(i.value())?, i.seq())))).await)
+    };
+    // the tests' codes live on a local testnet only
+    let on_server = async { if cfg!(test) { Ok(None) } else { relay_get(code).await } };
+    let (mut on_dht, mut on_server) = (std::pin::pin!(on_dht), std::pin::pin!(on_server));
+    let (mut d, mut s): (Option<Result<Option<(String, i64)>, String>>, Option<Result<Option<(String, i64)>, String>>) = (None, None);
+    let is_fresh = |r: &Result<Option<(String, i64)>, String>| matches!(r, Ok(Some((_, seq))) if fresh(*seq));
+    // the DHT's answer in with nothing fresh: the code server gets `SERVER_GRACE` more (refused, it would ask again
+    // till the caller's timeout and the DHT's answer would be lost)
+    let grace = std::pin::pin!(tokio::time::sleep(Duration::MAX));
+    let mut grace = grace;
+    while d.is_none() || s.is_none() {
+        tokio::select! {
+            r = &mut on_dht, if d.is_none() => {
+                if is_fresh(&r) {
+                    return r;
+                }
+                d = Some(r);
+                grace.as_mut().reset(tokio::time::Instant::now() + SERVER_GRACE);
+            }
+            _ = grace.as_mut(), if d.is_some() => s = Some(Err("the code server didn't answer".into())),
+            r = &mut on_server, if s.is_none() => {
+                if is_fresh(&r) {
+                    return r;
+                }
+                s = Some(r);
+            }
+        }
+    }
+    match (d.unwrap(), s.unwrap()) {
+        (Ok(Some(a)), Ok(Some(b))) => Ok(Some(if b.1 > a.1 { b } else { a })),
+        (Ok(Some(a)), _) | (_, Ok(Some(a))) => Ok(Some(a)),
+        (Ok(None), _) | (_, Ok(None)) => Ok(None),
+        (Err(e), Err(_)) => Err(e),
+    }
+}
+
+/// B917: how long a code's lookup still waits for the code server once the DHT has answered with nothing fresh.
+#[cfg(not(target_arch = "wasm32"))]
+const SERVER_GRACE: Duration = Duration::from_secs(3);
+
+#[cfg(target_arch = "wasm32")]
+async fn lookup_code(dht: &Dht, code: &str) -> Result<Option<(String, i64)>, String> {
+    lookup(dht, code).await
+}
+
+/// B917: a short code's [`lookup_code`], `secs` at most (as [`lookup_for`]).
+async fn code_lookup_for(dht: &Dht, code: &str, secs: u64) -> Result<Option<(String, i64)>, String> {
+    let r = n0_future::time::timeout(Duration::from_secs(secs), lookup_code(dht, code)).await;
+    let where_ = if cfg!(target_arch = "wasm32") { "the code server (relay.pkarr.org)" } else { "the DHT" };
+    r.unwrap_or_else(|_| Err(format!("{where_} didn't answer in {secs} s")))
+}
+
 /// B467: the pkarr relay's refusals and errors in words a player can act on (they end up on the lobby screens).
 fn relay_trouble(status: Option<u16>, err: &str) -> String {
     match status {
@@ -2240,7 +2346,7 @@ async fn resolve(dht: &Dht, code: &str) -> Result<String, String> {
     let until = n0_future::time::Instant::now() + Duration::from_secs(40);
     loop {
         let left = until.saturating_duration_since(n0_future::time::Instant::now()).as_secs().max(1);
-        let r = lookup_for(dht, code, left).await;
+        let r = code_lookup_for(dht, code, left).await;
         if let Ok(Some((t, seq))) = &r
             && fresh(*seq)
         {
@@ -2292,3 +2398,4 @@ fn code_ticket(ep: &Endpoint, home: Option<&RelayUrl>) -> String {
 mod tests;
 #[cfg(test)]
 mod stepped_away_tests;
+mod code_lookup_tests;

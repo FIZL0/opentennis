@@ -3,6 +3,8 @@
 use super::*;
 
 pub(super) mod warm;
+pub(super) mod merge;
+pub(super) mod pack_path;
 
 // ---------------------------------------------------------------- the network thread
 
@@ -199,7 +201,8 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
     let mut dht_since = n0_future::time::Instant::now();
     // B909: the session code looked at now, so a lobby hosted later only puts it out (B907: put out already)
     warm::precheck(&dht, ep.as_ref(), cfg.relay != Relay::Off);
-    let mut cx = Ctx { ep, dht, lan: watch_lan(mdns), ev, name: cfg.name.clone(), courts: Vec::new(), device, seat: None, relays: cfg.relay != Relay::Off };
+    let lan = if warm::no_lan(&cfg.name) { Lan::default() } else { watch_lan(mdns) };
+    let mut cx = Ctx { ep, dht, lan, ev, name: cfg.name.clone(), courts: Vec::new(), device, seat: None, relays: cfg.relay != Relay::Off };
     bevy::log::info!("online in {:?}", t0.elapsed());
     cx.say(Event::Status("Online.".into()));
     // B321: a Host, Join, Quickplay or Find that came in during a Find (dropped for it)
@@ -352,7 +355,8 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
                     cx.seat = n;
                 }
                 if !joined && !left && cut.is_none() {
-                    host(&cx, room, &mut cmds).await;
+                    // B918: a lone Quickplay lobby merges with another one opened meanwhile
+                    cut = merge::quick_host(&cx, room, &mut cmds).await;
                 }
             }
             Cmd::Join(code, picks) => {
@@ -362,7 +366,7 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
             // M204: the name, courts and seat are taken while it waits; a cut one still answers (`PEEK_CUT`)
             Cmd::Peek(code) if is_short(&code) => {
                 let key = code.clone();
-                let lookup = lookup_for(&cx.dht, &key, PEEK_SECS);
+                let lookup = code_lookup_for(&cx.dht, &key, PEEK_SECS);
                 tokio::pin!(lookup);
                 loop {
                     tokio::select! {
@@ -794,7 +798,13 @@ pub(super) fn refuse(link: &Link, conn: Conn, why: String) {
     });
 }
 
-pub(super) async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>) {
+pub(super) async fn host(cx: &Ctx, room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>) {
+    hosted(cx, room, cmds, &[]).await;
+}
+
+/// `host`; B918: a lone Quickplay lobby (`Room::quick`) closes when it finds another one to merge with, not in
+/// `passed`: that lobby and this one as it was, for the join (`merge::quick_host`).
+pub(super) async fn hosted(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedReceiver<Cmd>, passed: &[String]) -> Option<(Listing, Room)> {
     // M175: the lobby plays the Rules choice (held till it ends)
     let _rules = crate::rules_choice::Online::host();
     // M171: the lobby plays this disc's rules; a guest on another disc gets its data for what differs
@@ -829,16 +839,20 @@ pub(super) async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedRece
     let mut tick = n0_future::time::interval(REPUBLISH);
     let mut ping = n0_future::time::interval(Duration::from_secs(1));
     let mut h = Hosted::new(room);
+    // B918: a lone Quickplay lobby's look for another one to merge with
+    let mut look = None;
     loop {
         h.settle(cx);
         h.list(cx);
         if h.start(cx) {
+            look = None;
             // B196: back from the match to this lobby with the players still in
-            let Some((r, j, g)) = relay(cx, std::mem::take(&mut h.room), std::mem::take(&mut h.joined), gtx.clone(), guests, cmds).await else { return };
+            let (r, j, g) = relay(cx, std::mem::take(&mut h.room), std::mem::take(&mut h.joined), gtx.clone(), guests, cmds).await?;
             h.back(r, j);
             guests = g;
             continue;
         }
+        merge::keep(&mut look, cx, &h.room, h.joined.is_empty(), passed);
         tokio::select! {
             Some(inc) = accept(&cx.ep) => {
                 let gtx = gtx.clone();
@@ -876,7 +890,12 @@ pub(super) async fn host(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedRece
             _ = tick.tick() => (h.dirty, h.republish) = (true, true),
             Some(r) = homes.recv() => h.home(r),
             Some(c) = rolled.recv() => h.rolled(cx, c),
-            c = cmds.recv() => if !h.on_cmd(cx, c) { return },
+            c = cmds.recv() => if !h.on_cmd(cx, c) { return None },
+            to = merge::found(&mut look) => if let Some(m) = h.merge(cx, to) {
+                return Some(m);
+            } else {
+                look = None;
+            },
         }
     }
 }
@@ -1005,8 +1024,8 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
 pub(super) fn deliver(cx: &Ctx, to: &str, h: u64, b: &std::sync::Arc<Vec<u8>>, joined: &[(String, Link, Conn)]) {
     if to == "host" {
         cx.say(Event::Pack(h, b.to_vec()));
-    } else if let Some((.., c)) = joined.iter().find(|(p, ..)| p == to) {
-        send_pack(c, h, b.clone());
+    } else if let Some((_, l, c)) = joined.iter().find(|(p, ..)| p == to) {
+        pack_path::offer(c, l, h, b.clone());
     }
 }
 
@@ -1374,6 +1393,8 @@ impl Hosted {
                 }
                 self.packs.insert(h, b);
             }
+            // B912: the mod's owner can't stream it (no direct path): everyone waiting for it hears so
+            Guest::Said(peer, Msg::NoPack(h)) => pack_path::none(cx, &peer, h, &self.room, &self.joined, &mut self.wants),
             // B537: the host's own wait for a guest's mod shows how far it is
             Guest::Progress(h, got, n) if self.wants.get(&h).is_some_and(|w| w.iter().any(|p| p == "host")) => cx.say(Event::Progress(h, got, n)),
             Guest::Said(peer, Msg::Chat { text, .. }) => chat(cx, &peer, &text, &self.room.names, &self.joined, &mut self.rates),
@@ -2320,13 +2341,15 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
                 }
                 Ok(Msg::Want(h)) => {
                     // the host passes on a peer's ask for this machine's mod
-                    let (picks, conn) = (picks.clone(), conn.clone());
+                    let (picks, conn, link) = (picks.clone(), conn.clone(), link.clone());
                     n0_future::task::spawn(async move {
                         if let Some(b) = own_pack(picks, h) {
-                            send_pack(&conn, h, std::sync::Arc::new(b));
+                            pack_path::offer(&conn, &link, h, std::sync::Arc::new(b));
                         }
                     });
                 }
+                // B912: the mod asked for can't come here (its owner has no direct path)
+                Ok(Msg::NoPack(h)) => cx.say(Event::NoPack(h)),
                 Ok(Msg::Lobby(r)) if playing => {
                     playing = false;
                     cx.say(Event::Match("host".into(), Msg::Lobby(r)));
