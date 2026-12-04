@@ -85,6 +85,7 @@ there. It never names `hst`: hooks the top fills in go through statics/generics 
   `asset_use.rs` drawn-texture log (Z2) · `scene_census.rs` `stall.rs` `HST_SCENE_CENSUS`/`HST_FPS` diagnostics
 - `net/daily.rs` F41 Daily challenge leaderboard on pkarr records: slots per day, post, read, refresh; F58 a Singles and a Doubles board per day (Doubles daily runs on the Doubles one, team runs still on the Singles one), mod names on entries
 - `bug_record.rs` `bug_record/` T35 bug recorder: session recordings in `bugrec/` (`HST_REPLAY` playback, Save Bug Report zip); B890 `bug_record/match_start.rs` each match's setup and seed, `HST_REPLAY=FILE --match N` plays one match
+- `logfile.rs` hst-log.txt for unwatched launches, each launch's own log in `logs/` (`launch_log`, B850b) · `utc_stamp.rs` UTC time text
 - test helpers `hst`'s tests use are `#[cfg(any(test, feature = "testing"))]` (hst's dev-dependency turns `testing` on)
 
 
@@ -102,7 +103,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
   above · `play/fifty_hz.rs` the European disc at 50 Hz: motions/paths retimed to `Build::motion_rate`, umpire
   voice ticks, the 50 Hz bot-match test (`EU_DISC` lock for European-disc tests) · `play/dive_ik.rs` a contact dive's arm
   solve (`pose::DiveIk`) into `Player::arm`/`racket` · `play/save_game.rs` match saves (M193): setup + point-start
-  state (`PointStart`, `capture`/`resume`), `Saves` (data dir `saves/`, one per line-up+mode, newest 5), `Head::check` · `play/player_stats.rs` career stats per player name (F23): match-end counts summed, saves/career.json, read by the Clubhouse card · `mode.rs` mode switches/teardown · `preload.rs` · `stage.rs` court models/layout/sky (from main.rs)
+  state (`PointStart`, `capture`/`resume`), `Saves` (data dir `saves/`, one per line-up+mode, newest 5), `Head::check` · `play/player_stats.rs` career stats per player name (F23): match-end counts summed, saves/career.json, read by the Clubhouse card · `mode.rs` mode switches/teardown · `debug_report.rs` the match debug report (B850b): one file per match in the data folder's `match-debug/` (what was played, how it ended, graphics/GPU, mods, the menu hand back at the menu via `menu_hand`) · `preload.rs` · `stage.rs` court models/layout/sky (from main.rs)
 - `play/cpu_override.rs` CPU overrides (F40): `--cpu-overrides`, a computer player's own stats (select grades) and skill level (AI rank) on a stock costume, applied at match setup
 - `play/cutaway_dissolve.rs` the post-point cut-away's dissolve (F63, K14): court ↔ close-up alpha blend over 14 ticks, its render rig (court camera, held frame copy, composite via `hst_base::dissolve`), score panel/pop-up fade shares
 - `play/npcs/intro_figures.rs` the court figures through the court intro (B853): walkers' cheer, court 5's creature crowd and marks tick once per intro tick on the intro's own generator copy (`intro.rs`)

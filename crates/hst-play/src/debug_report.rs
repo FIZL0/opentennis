@@ -195,6 +195,9 @@ pub fn header(w: &mut World, stamp: &str) -> String {
             let pin = |m: &Option<crate::play::save_game::ModPin>| m.as_ref().map_or_else(String::new, |m| format!(", mod {} {}", m.folder, m.version));
             let _ = writeln!(s, "Court: {}{}{}", st.court, st.stage.map_or_else(String::new, |n| format!(" (stage {n})")), pin(&st.court_mod));
             let _ = writeln!(s, "Umpire: {}{}", st.umpire, pin(&st.umpire_mod));
+            if let Some(f) = w.get_resource::<crate::play::challenge_setup::Flags>().filter(|f| **f != Default::default()) {
+                let _ = writeln!(s, "Challenge rules: {f:?}");
+            }
             let _ = writeln!(s, "Setup in full: {st:?}");
         }
         None => s.push_str("Mode: unknown (the match had no line-up yet)\n"),

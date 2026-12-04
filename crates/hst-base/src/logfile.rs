@@ -36,7 +36,8 @@ pub fn layer(_: &mut App) -> Option<BoxedFmtLayer> {
 /// How many launches' logs `logs/` keeps.
 const KEEP_LOGS: usize = 20;
 
-/// B850b: this launch's log file: a new `dir/logs/<UTC time>-<pid>.txt` each launch, the newest [`KEEP_LOGS`] kept.
+/// B850b: this launch's log file: a new `dir/logs/<UTC time>-<pid>.txt` each launch, the newest [`KEEP_LOGS`] of each
+/// kind (players' launches, `--shot` runs) kept.
 /// A player's launch also shows it as `dir/hst-log.txt` (the same file, hard-linked; the launch before's renamed to
 /// `hst-log-previous.txt`); an unattended `--shot` run's is `…-shot.txt` and leaves those two alone, so a screenshot
 /// run never pushes a player's log out. Where the folder takes no hard links, `hst-log.txt` is the only copy.
@@ -47,7 +48,7 @@ pub fn launch_log(dir: &std::path::Path) -> Option<std::fs::File> {
     let name = format!("{}-{}{}.txt", crate::utc_stamp::now(), std::process::id(), if shot { "-shot" } else { "" });
     let own = logs.join(name);
     let file = std::fs::File::create(&own).ok();
-    prune(&logs, KEEP_LOGS);
+    prune(&logs, KEEP_LOGS, shot);
     if shot {
         return file;
     }
@@ -62,10 +63,12 @@ pub fn launch_log(dir: &std::path::Path) -> Option<std::fs::File> {
     }
 }
 
-/// The newest `keep` `.txt` files in `dir` by name (a UTC time first, so by when they were made), the rest deleted.
-fn prune(dir: &std::path::Path, keep: usize) {
+/// The newest `keep` launch logs in `dir` of one kind (`--shot` runs' or players', so shot runs never push a player's
+/// out) by name (a UTC time first, so by when they were made), the rest deleted.
+fn prune(dir: &std::path::Path, keep: usize, shot: bool) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut names: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
+    let kind = |p: &std::path::Path| p.extension().is_some_and(|x| x == "txt") && p.to_string_lossy().ends_with("-shot.txt") == shot;
+    let mut names: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| kind(p)).collect();
     names.sort();
     let extra = names.len().saturating_sub(keep);
     for p in &names[..extra] {
@@ -81,11 +84,14 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         for n in 0..5 {
             std::fs::write(dir.join(format!("2026-12-0{n}_00-00-00-1.txt")), "x").unwrap();
+            std::fs::write(dir.join(format!("2026-12-0{n}_00-00-01-2-shot.txt")), "x").unwrap();
         }
-        super::prune(&dir, 2);
+        // shot runs' logs pruned on their own: a player's are all still there
+        super::prune(&dir, 2, true);
+        super::prune(&dir, 2, false);
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
-        assert_eq!(left, ["2026-12-03_00-00-00-1.txt", "2026-12-04_00-00-00-1.txt"]);
+        assert_eq!(left, ["2026-12-03_00-00-00-1.txt", "2026-12-03_00-00-01-2-shot.txt", "2026-12-04_00-00-00-1.txt", "2026-12-04_00-00-01-2-shot.txt"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

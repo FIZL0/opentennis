@@ -813,7 +813,8 @@ fn teardown(world: &mut World) {
     world.insert_resource(base);
 }
 
-/// B850b: a mode is running, its start done (not switching, no loading screen's build under way).
+/// B850b: a mode is running, its start done: false from the switch's teardown until the next mode's start is through
+/// (still true while the loading screen goes up over a mode being left).
 pub fn running(world: &World) -> bool {
     world.contains_resource::<Running>()
 }
