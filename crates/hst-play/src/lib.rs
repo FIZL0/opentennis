@@ -5,6 +5,7 @@
 
 pub use hst_base::*;
 
+pub mod debug_report;
 pub mod mode;
 pub mod play;
 pub mod preload;

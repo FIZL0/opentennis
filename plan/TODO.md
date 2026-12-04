@@ -27,9 +27,9 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B850b** (follow-up, normal) Per-match debug report: the game writes one file per match and keeps it (not overwritten by --shot runs or relaunches), e.g. ~/.local/share/hst/match-debug/<time>.txt: mode, characters, court, how it ended (finished/quit, when), graphics settings, GPU/driver, mods, and on returning to the menu the menu hand's state (assets loaded, pose). Also keep a per-launch game log so shot runs can't overwrite a player's hst-log.txt. Check: play and quit a match, the report is there and readable. | files: crates/hst-play/src/mode.rs, crates/hst-play/src/debug_report.rs
 - [~] **B896** (follow-up, normal) Reply on GitHub issue 4 (players invisible on Adreno 740) once a release with B895 is out: ask the reporter to delete debug.txt and confirm the players show; close it when they do | files: research/journal/2026-12-03-b895-adreno-uniform-skins/README-FINAL.md | after: B895 BLOCKED: Waits for the next release with the Adreno fix, then reply on issue 4 (asked 2026-12-03 17:58) BLOCKED: (until version:1.11.0) Reply on issue 4 once a release with the Adreno fix is out
 - [ ] **F76** (follow-up, normal) Online: Host a tournament from the Clubhouse's Tournament tile (and the list menu's Host a tournament) asks Singles or Doubles first, as the lobby's Tournament mode button does since F73 (today it always opens a singles cup; Doubles only through the lobby's Team up menu → Tournament). | files: crates/hst/src/play/main_menu/online.rs, crates/hst/src/play/main_menu/online/**, crates/hst/src/play/main_menu/tour.rs | after: F73
+- [ ] **B905** (follow-up, normal) Match debug report names the menu mode that started the match (Match, Tournament, Challenge, Gauntlet, Daily, online lobby): the menus pass it to the report the way they pass the menu hand's state | files: crates/hst-play/src/debug_report.rs, crates/hst/src/play/menu.rs | after: B850b
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

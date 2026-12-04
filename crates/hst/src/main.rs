@@ -1820,10 +1820,9 @@ fn steam_log_to(dir: &std::path::Path) {
     if kind.is_some_and(|k| k.is_file()) || !(piped || deck) {
         return;
     }
-    let path = dir.join("hst-log.txt");
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::rename(&path, dir.join("hst-log-previous.txt"));
-    let Ok(mut file) = std::fs::File::create(&path) else { return };
+    // B850b: this launch's own log, shown as hst-log.txt unless it's a `--shot` run
+    let Some(mut file) = hst_base::logfile::launch_log(dir) else { return };
     let Ok((mut rx, tx)) = std::io::pipe() else { return };
     // SAFETY: dup2 of a pipe this function opened onto stderr, before any other thread of ours writes
     if unsafe { dup2(tx.as_raw_fd(), 2) } < 0 {

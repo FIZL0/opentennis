@@ -174,6 +174,55 @@ pub(in crate::play) fn setup(mut commands: Commands, args: Res<Args>, mut images
     // B764: the end screen (hst-play) points with the same hand
     commands.insert_resource(crate::play::match_stats::next::Pointer(image.clone()));
     commands.insert_resource(Cursor { image });
+    crate::debug_report::menu_hand(report);
+}
+
+/// B850b: the hand as the match debug report shows it back at the menu (`hst_play::debug_report`): whether it was
+/// built, its image, camera, meshes, materials and textures loaded, how it's turned; and whether it's on screen.
+pub(in crate::play) fn report(w: &mut World) -> (bool, String) {
+    let Some(image) = w.get_resource::<Cursor>().map(|c| c.image.clone()) else { return (true, "  not built (the menus' MENU00B archive or its cursor model didn't load)".into()) };
+    let quads = w.query::<(&ImageNode, &InheritedVisibility)>().iter(w).filter(|(i, v)| i.image == image && v.get()).count();
+    let mut s = String::new();
+    let size = w.resource::<Assets<Image>>().get(&image).map(|i| i.size());
+    s += &format!("  image: {}\n", size.map_or("missing".into(), |s| format!("{}x{}", s.x, s.y)));
+    s += &format!("  on screen: {quads} quad(s)\n");
+    let cam = w.query_filtered::<&Camera, With<CursorCamera>>().iter(w).next().map(|c| c.is_active);
+    s += &format!("  camera: {}\n", cam.map_or("gone".into(), |a| if a { "drawing".to_string() } else { "off".to_string() }));
+    let layer = RenderLayers::layer(LAYER);
+    let parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>, Option<Entity>)> = w
+        .query::<(&Mesh3d, &MeshMaterial3d<StandardMaterial>, &RenderLayers, Option<&ChildOf>)>()
+        .iter(w)
+        .filter(|(_, _, l, _)| l.intersects(&layer))
+        .map(|(m, mat, _, p)| (m.0.clone(), mat.0.clone(), p.map(|p| p.parent())))
+        .collect();
+    let turn_ok = parts.first().and_then(|p| p.2).and_then(|r| w.get::<Transform>(r)).map(|t| t.rotation.angle_between(turn().rotation) < 1e-3);
+    s += &format!("  turn as built: {}\n", turn_ok.map_or("root gone".into(), |ok| ok.to_string()));
+    let meshes = w.resource::<Assets<Mesh>>();
+    let mats = w.resource::<Assets<StandardMaterial>>();
+    let images = w.resource::<Assets<Image>>();
+    // a mesh uploaded and dropped from the main world (`RENDER_WORLD` only) has no vertices left to count: reading them panics
+    let (mut loaded, mut gpu_only) = (0, 0);
+    let (mut mat_ok, mut tex) = (0, (0, 0, 0));
+    for (m, mat, _) in &parts {
+        match meshes.get(m) {
+            Some(m) if !m.asset_usage.contains(RenderAssetUsages::MAIN_WORLD) => gpu_only += 1,
+            Some(m) if m.count_vertices() > 0 => loaded += 1,
+            _ => {}
+        }
+        if let Some(mat) = mats.get(mat) {
+            mat_ok += 1;
+            if let Some(t) = &mat.base_color_texture {
+                tex.0 += 1;
+                if let Some(i) = images.get(t) {
+                    tex.1 += 1;
+                    tex.2 += usize::from(i.data.is_some());
+                }
+            }
+        }
+    }
+    s += &format!("  meshes: {} of {} loaded with vertices, {} on the GPU only\n", loaded, parts.len(), gpu_only);
+    s += &format!("  materials: {} of {} loaded; textures: {} of {} loaded ({} with their pixels kept)\n", mat_ok, parts.len(), tex.1, tex.0, tex.2);
+    (quads > 0, s)
 }
 
 /// No hand on screen (a match, a replay): its camera stops drawing (B359); `show` turns it back on.
