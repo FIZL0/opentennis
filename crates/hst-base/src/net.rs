@@ -2407,4 +2407,6 @@ mod tests;
 #[cfg(test)]
 mod stepped_away_tests;
 #[cfg(test)]
+mod host_stepped_away_tests;
+#[cfg(test)]
 mod code_lookup_tests;

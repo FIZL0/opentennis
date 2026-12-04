@@ -1113,7 +1113,8 @@ impl Hosted {
     /// B281's wait for the players still choosing about a mod.
     fn settle(&mut self, cx: &Ctx) {
         // F9: a cup's matches start on the host's word only
-        if self.starting.is_none() && self.count.is_none() && !self.go && self.auto && !self.room.tour && self.room.team == 0 && self.room.all_set() && self.room.resume_ready() {
+        // B919: nor while the host is away from its own lobby it kept open (the guests all readying don't start it)
+        if self.starting.is_none() && self.count.is_none() && !self.go && self.auto && !self.room.tour && self.room.team == 0 && self.room.all_set() && self.room.resume_ready() && self.room.stepped_away.is_empty() {
             self.auto = false;
             self.count_or_hold();
             broadcast(&self.joined, &Msg::Room(self.room.clone()));
@@ -1590,6 +1591,19 @@ impl Hosted {
             Some(Cmd::Cancel) if self.cancel() => {
                 broadcast(&self.joined, &Msg::Room(self.room.clone()));
                 cx.say(Event::Room(self.room.clone()));
+            }
+            // B919: the host left its own lobby it kept open (or came back): marked away like a guest (B916), so a
+            // start under way stops and the guests' ready can't start one without it
+            Some(Cmd::SteppedAway(a)) => {
+                let changed = if a { self.room.stepped_away.insert("host".into()) } else { self.room.stepped_away.remove("host") };
+                if a {
+                    self.cancel();
+                    (self.starting, self.go, self.room.held) = (None, false, false);
+                }
+                if changed {
+                    broadcast(&self.joined, &Msg::Room(self.room.clone()));
+                    cx.say(Event::Room(self.room.clone()));
+                }
             }
             Some(Cmd::Picks(p)) if self.room.allowed(&p).is_err() => cx.say(Event::Status(format!("Pick refused: {}", self.room.allowed(&p).unwrap_err()))),
             Some(Cmd::Bot(_, Some(p))) if self.room.allowed(std::slice::from_ref(&p)).is_err() => {

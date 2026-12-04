@@ -51,10 +51,9 @@ impl Menu {
             self.net.prepared = false;
             out.push(Effect::Online(Fx::Net(Cmd::Prepared(false))));
         }
-        // B916: a guest tells the host it stepped away, so the host's Start waits for it
-        if !self.net.hosting {
-            out.push(Effect::Online(Fx::Net(Cmd::SteppedAway(true))));
-        }
+        // B916: a guest tells the host it stepped away, so the host's Start waits for it; B919: the host marks itself
+        // away too, so its guests all readying don't start the match without it
+        out.push(Effect::Online(Fx::Net(Cmd::SteppedAway(true))));
         let hosts = self.net.hosts;
         self.net.away = Some(Box::new(Kept { go, seats: self.seats, p1: self.p1, players: self.players, bots: self.bots, scroll: self.scroll, hosts }));
         (self.net.status, self.net.grab, self.net.edit) = (String::new(), None, None);
@@ -79,9 +78,7 @@ impl Menu {
         // B915a: whoever opens it again is 1P there (the Online entry's players, `online_prep`)
         let now = self.p1;
         self.kept_back();
-        if !self.net.hosting {
-            out.push(Effect::Online(Fx::Net(Cmd::SteppedAway(false))));
-        }
+        out.push(Effect::Online(Fx::Net(Cmd::SteppedAway(false))));
         if let Some(dev) = now {
             self.take_p1(dev);
         }
@@ -158,16 +155,22 @@ impl Menu {
     /// B916: the host's Start with a guest stepped away from the lobby (on other menus, or playing a local match):
     /// refused, the status saying who it waits for (true: refused).
     pub(in crate::play::main_menu) fn start_waits_for_stepped_away(&mut self, out: &mut Vec<Effect>) -> bool {
-        let Some(r) = self.net.room.as_ref().filter(|r| !r.stepped_away.is_empty()) else { return false };
+        // B919: the host's own mark (its lobby kept open) is gone by the time it can press Start again
+        let Some(r) = self.net.room.as_ref().filter(|r| guests_away(r).next().is_some()) else { return false };
         self.net.status = format!("{} stepped away from the lobby: Start once they're back.", stepped_away_names(r));
         out.push(Effect::Sound(1));
         true
     }
 }
 
+/// B919: the guests stepped away from the lobby (not the host, away from its own lobby kept open).
+fn guests_away(r: &crate::net::Room) -> impl Iterator<Item = &String> {
+    r.stepped_away.iter().filter(|p| *p != "host")
+}
+
 /// B916: who stepped away from the lobby, by name ("Sam", "Sam and Alex", "Sam, Alex and Kim").
 fn stepped_away_names(r: &crate::net::Room) -> String {
-    let names: Vec<String> = r.stepped_away.iter().map(|p| r.names.get(p).cloned().unwrap_or_else(|| "A player".into())).collect();
+    let names: Vec<String> = guests_away(r).map(|p| r.names.get(p).cloned().unwrap_or_else(|| "A player".into())).collect();
     match names.split_last() {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
@@ -178,11 +181,12 @@ fn stepped_away_names(r: &crate::net::Room) -> String {
 /// B916: the host told when a guest steps away from the lobby or comes back to it (`old`: the room before `new`).
 pub(super) fn stepped_away_note(old: Option<&crate::net::Room>, new: &crate::net::Room) -> Option<String> {
     let name = |p: &String| new.names.get(p).cloned().unwrap_or_else(|| "A player".into());
-    let before = old.map(|r| r.stepped_away.clone()).unwrap_or_default();
-    if let Some(p) = new.stepped_away.difference(&before).next() {
+    let before: std::collections::BTreeSet<&String> = old.map(|r| guests_away(r).collect()).unwrap_or_default();
+    let now: std::collections::BTreeSet<&String> = guests_away(new).collect();
+    if let Some(p) = now.difference(&before).next() {
         return Some(format!("{} stepped away from the lobby.", name(p)));
     }
-    let back = before.difference(&new.stepped_away).find(|p| new.names.contains_key(*p))?;
+    let back = before.difference(&now).find(|p| new.names.contains_key(**p))?;
     Some(format!("{} is back in the lobby.", name(back)))
 }
 
