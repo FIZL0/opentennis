@@ -438,6 +438,16 @@ pub(super) fn page_glyph(m: &Menu, p: Option<usize>) -> Option<super::legend::St
     }
 }
 
+/// [`page_glyph`] for a button any device works (the online lobby's and select's top bar), in `last`, the art of the
+/// device that last pressed (B921: a pad's glyphs while a pad plays, keys on the keyboard, whichever device the seat
+/// came in with, e.g. the keyboard of a click).
+pub(super) fn page_glyph_in(m: &Menu, p: Option<usize>, last: super::legend::Style) -> Option<super::legend::Style> {
+    match p.and_then(|p| m.seats[p])? {
+        super::Dev::Pad(_) | super::Dev::Keys => Some(last),
+        super::Dev::Open => None,
+    }
+}
+
 /// The top bar's title, and the Singles / Doubles button with the button that switches it in `glyph`'s art (`page`:
 /// the host's □ / a tap switches; `team`: an online guest's, Swap team instead).
 #[allow(clippy::too_many_arguments)]

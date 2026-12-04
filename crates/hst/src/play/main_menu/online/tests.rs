@@ -1575,3 +1575,33 @@ fn a_saved_match_is_resumed_or_not() {
     assert_eq!(m.lobby_ok(), Some("Resume"));
     assert_eq!(net(&m.step(dev, ok)), vec![Cmd::ResumeOn(true)]);
 }
+
+/// B921: the online lobby's and select's Mode / Swap team button shows the art of the device that last pressed,
+/// whichever device is seated (a click seats the keyboard): pad glyphs while a pad plays, keys on the keyboard; its
+/// glyph the lobby's △ (B880), the select's □.
+#[test]
+fn mode_pill_art_follows_the_device_that_last_pressed() {
+    use super::super::legend::Style;
+    use super::lobby::{self, LOBBY_MODE_GLYPH as TRI};
+    use super::super::{Dev, roster::MODE_GLYPH};
+    let pad = Dev::Pad(bevy::prelude::Entity::from_raw_u32(7).unwrap());
+    for seated in [Dev::Keys, pad] {
+        for last in [Style::Keys, Style::Ps, Style::Xbox] {
+            // the host: Singles / Doubles
+            let mut h = Menu { screen: Screen::Lobby, ..default() };
+            sample(&mut h);
+            (h.net.hosting, h.seats) = (true, [Some(seated), None, None, None]);
+            assert_eq!(lobby::mode_glyph(&h, last), Some((last, TRI)), "host lobby, {seated:?} seated, {last:?} last");
+            h.screen = Screen::Chars;
+            assert_eq!(lobby::mode_glyph(&h, last), Some((last, MODE_GLYPH)), "host select, {seated:?} seated, {last:?} last");
+            // a guest: Swap team
+            let mut g = Menu { screen: Screen::Chars, ..default() };
+            sample(&mut g);
+            (g.net.hosting, g.net.me, g.net.go, g.seats[0]) = (false, "k51qzi5uqu5d".into(), Some(Go::Code), Some(seated));
+            g.align();
+            assert_eq!(lobby::mode_glyph(&g, last), Some((last, MODE_GLYPH)), "guest select, {seated:?} seated, {last:?} last");
+            (g.screen, g.sel) = (Screen::Lobby, 0);
+            assert_eq!(lobby::mode_glyph(&g, last), Some((last, TRI)), "guest lobby, {seated:?} seated, {last:?} last");
+        }
+    }
+}
