@@ -1888,7 +1888,40 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                 // B267: the first fitting lobby from whichever list answers first (each tried once)
                 let mut tried: Vec<String> = Vec::new();
                 let mut f = Finding::start(&cx);
-                'look: while let Some(list) = f.next(&cx).await {
+                // B906: a Leave (the search given up) or a new search (the mode pill switched) cuts the lookup short;
+                // the name, courts and seat are taken while it looks
+                let (mut name, mut courts, mut seat, mut left) = (None, None, None, false);
+                'look: loop {
+                    let list = tokio::select! {
+                        list = f.next(&cx) => match list {
+                            Some(list) => list,
+                            None => break,
+                        },
+                        c = cmds.recv() => match c {
+                            Some(Cmd::Name(n)) => {
+                                name = Some(n);
+                                continue;
+                            }
+                            Some(Cmd::Courts(c)) => {
+                                courts = Some(c);
+                                continue;
+                            }
+                            Some(Cmd::Seat(n)) => {
+                                seat = Some(n);
+                                continue;
+                            }
+                            Some(Cmd::Leave) => {
+                                left = true;
+                                break;
+                            }
+                            Some(c @ (Cmd::Host(_) | Cmd::Join(..) | Cmd::Quick(_) | Cmd::Find | Cmd::Peek(_))) => {
+                                cut = Some(c);
+                                break;
+                            }
+                            Some(_) => continue,
+                            None => return,
+                        },
+                    };
                     for l in quick_pick(&list, room.doubles, mine.len()) {
                         if tried.contains(&l.id) {
                             continue;
@@ -1901,7 +1934,16 @@ async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: mpsc::Sende
                     }
                 }
                 drop(f);
-                if !joined {
+                if let Some(n) = name {
+                    cx.name = n;
+                }
+                if let Some(c) = courts {
+                    cx.courts = c;
+                }
+                if let Some(n) = seat {
+                    cx.seat = n;
+                }
+                if !joined && !left && cut.is_none() {
                     host(&cx, room, &mut cmds).await;
                 }
             }

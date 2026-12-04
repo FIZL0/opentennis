@@ -782,6 +782,8 @@ impl Menu {
             Screen::Tournament => self.tour_step(dev, k, &mut out),
             Screen::Gauntlet => self.gauntlet_step(k, &mut out),
             Screen::Challenge => self.challenge_step(k, &mut out),
+            // B906: online Match's Singles / Doubles pick
+            Screen::Mode if self.quick_picking() && self.hosts(dev) => self.quick_pick_step(k, &mut out),
             Screen::Mode if self.hosts(dev) => {
                 if k.up || k.down || k.left || k.right {
                     self.doubles = !self.doubles;
