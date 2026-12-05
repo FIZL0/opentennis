@@ -76,6 +76,13 @@ impl Menu {
     /// the Tournament menu over the host's Who's playing?, on the page's format, before the cup's format is set.
     pub(super) fn cup_format_page_open(&mut self) {
         self.net.team.format_page = Some(self.tour.entry.rules.doubles as usize);
+        // B930: the one popup up: no Team up (or lobby Tournament) menu left open under it
+        (self.net.team.ask, self.net.team.format, self.net.team.from) = (false, None, None);
+    }
+
+    /// B930: whether the Tournament menu over the host's Who's playing? is up (`cup_format_page_open`).
+    pub(super) fn cup_format_page_up(&self) -> bool {
+        self.net.team.format_page.is_some() && self.screen == Screen::Tournament && self.net.hosting && self.cup_page()
     }
 
     /// F76: a press on the Tournament menu over the host's Who's playing?: ↑↓ a row, ✕ a format (the page's lines

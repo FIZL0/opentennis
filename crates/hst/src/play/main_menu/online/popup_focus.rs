@@ -121,3 +121,40 @@ fn mode_menu_opens_on_the_mode_and_changes_nothing_until_chosen() {
     let fx = m.step(Dev::Keys, OK);
     assert!(fx.contains(&super::super::Effect::Online(Fx::Net(Cmd::TeamUp(TEAM_GAUNTLET)))), "{fx:?}");
 }
+
+/// B930: the Clubhouse's Tournament with Online on puts up one popup, the cup's Singles / Doubles; Doubles lands on the
+/// lobby's cup (its Who's playing?) with no Team up menu up, even once the lobby opens and comes back on Tournament,
+/// and none can open over the format popup. The Team up menu opens only on the host's Mode (△) in the lobby, and its
+/// row back out of Tournament reads Match, not a format.
+#[test]
+fn clubhouse_tournament_puts_up_one_popup() {
+    use super::super::home::Row;
+    use crate::net::Room;
+    let mut m = Menu::default();
+    m.seats[0] = Some(Dev::Keys);
+    let mut out = Vec::new();
+    m.club_online(Row::Tournament, &mut out);
+    let popups = |m: &Menu| (m.cup_format_page_up(), m.net.team.ask);
+    assert_eq!(popups(&m), (true, false), "one popup: the cup's Singles / Doubles");
+    // the lobby opens (on Tournament) while it's up: still the one popup; the mode menu can't open over it
+    m.net.room = Some(Room { tour: true, seats: vec![None; 4], ..Default::default() });
+    m.net.room.as_mut().unwrap().names.insert("host".into(), "Ann".into());
+    m.net.me = "host".into();
+    m.cup_page_follow();
+    m.mode_next(2, &mut Vec::new());
+    m.step(Dev::Keys, Press { card: true, ..OK_NONE });
+    assert_eq!((popups(&m), m.screen), ((true, false), Screen::Tournament), "△ over the format popup: nothing more");
+    // Doubles: the lobby's cup, no popup
+    m.step(Dev::Keys, DOWN);
+    m.step(Dev::Keys, OK);
+    assert_eq!((popups(&m), m.screen, m.net.team.cup_doubles), ((false, false), Screen::Tournament, true), "Doubles: the lobby's cup");
+    m.cup_page_follow();
+    assert_eq!((popups(&m), m.screen), ((false, false), Screen::Tournament), "nothing comes up after it");
+
+    // Mode (△) in the lobby: the Team up menu, on Tournament, Match under it
+    let (mut m, _) = host_lobby();
+    m.net.room.as_mut().unwrap().tour = true;
+    m.step(Dev::Keys, Press { card: true, ..OK_NONE });
+    assert!(m.net.team.ask && m.net.team.format.is_none(), "△: the Team up menu");
+    assert_eq!(super::team::lobby_row(m.net.ask_row + 1), Some("Match"), "the row under Tournament is a plain match");
+}
