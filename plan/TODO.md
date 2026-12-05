@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B923** iOS build is broken on main: hst-base fails to compile for aarch64-apple-ios (store::init call in bug_record/replay.rs and detach() in modstore.rs open_url are desktop-only). Gate both for ios/android/wasm. Check: tools/ios-ipa.sh builds. | files: crates/hst-base/src/bug_record/replay.rs, crates/hst-base/src/modstore.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
