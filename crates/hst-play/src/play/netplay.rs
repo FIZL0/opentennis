@@ -3174,6 +3174,73 @@ mod tests {
             in_step(&[&apps[0], &apps[1]], 300);
         }
 
+        /// B932: a saved match resumed with 2P's character changed in the lobby: both machines play the new character
+        /// (its own data, not the save's) from the save's score, in step.
+        #[test]
+        fn a_resumed_match_takes_a_changed_character_at_the_saved_score() {
+            if !hst_data::fixture::has_iso() {
+                return;
+            }
+            // a save of the match at a point's start, its score moved on to 3-2 · 30-15
+            let mut apps = peers(true, 240, |_, _, _| {});
+            let w = apps[0].world_mut();
+            let mut save = super::super::super::save_game::capture(w, super::super::super::save_game::Mode::Online, Vec::new()).expect("a point under way");
+            snapshot::decode(w, &save.state).unwrap();
+            {
+                let mut g = w.resource_mut::<Game>();
+                (g.score.games, g.score.points, g.score.games_played) = ([3, 2], [2, 1], 5);
+            }
+            save.state = snapshot::encode(w);
+            let save = std::sync::Arc::new(save);
+            // 2P (seat 1, match player 2) changed from character 1 to 9
+            let mut room = room(0);
+            room.seats[1].as_mut().unwrap().pick.char = 9;
+            room.resume = Some(super::super::offer(&save, &room));
+            let new = app(&room, "host");
+            let g = new.world().resource::<Game>();
+            let want = (g.chars.clone(), format!("{:?} {:?} {:?}", g.aim_stats[2], g.reaches[2], g.strong_hand[2]));
+            assert_eq!(g.chars[2], 9);
+            let mut apps: Vec<App> = ["host", "g"]
+                .iter()
+                .map(|&me| {
+                    let mut a = app(&room, me);
+                    a.insert_resource(Rollback::new(&room, me, step as fn(&mut _)).unwrap());
+                    a
+                })
+                .collect();
+            apps[0].world_mut().resource_mut::<Netplay>().recover.resume = Some(save.clone());
+            let mut wire: Vec<(String, u32, Event)> = Vec::new();
+            let me = |a: &App| a.world().resource::<Netplay>().me.clone();
+            let mut got = [None, None];
+            for round in 0..600u32 {
+                for (to, at, e) in std::mem::take(&mut wire) {
+                    if at > round {
+                        wire.push((to, at, e));
+                    } else if let Some(i) = (0..2).find(|&i| me(&apps[i]) == to) {
+                        take(apps[i].world_mut(), e);
+                    }
+                }
+                for i in 0..2 {
+                    let w = apps[i].world_mut();
+                    rollback::gate(w);
+                    recover::tick(w, 1.0 / 60.0);
+                    // the restart just taken on: the score and 2P's character data then
+                    if got[i].is_none() && !w.resource::<Netplay>().recover.hold {
+                        let g = w.resource::<Game>();
+                        got[i] = Some((g.score.sets, g.score.games, g.score.points, (g.chars.clone(), format!("{:?} {:?} {:?}", g.aim_stats[2], g.reaches[2], g.strong_hand[2]))));
+                    }
+                    let from = w.resource::<Netplay>().me.clone();
+                    wire.extend(rollback::outgoing(w).into_iter().map(|(to, d)| (to, round + 3, Event::Datagram(from.clone(), d))));
+                    let out = std::mem::take(&mut w.resource_mut::<Netplay>().out);
+                    let to = if from == "host" { "g" } else { "host" };
+                    wire.extend(out.into_iter().map(|m| (to.to_string(), round + 3, via(&from, to, m))));
+                }
+            }
+            let start = Some(([0, 0], [3, 2], [2, 1], want));
+            assert_eq!(got, [start.clone(), start], "both machines at the saved score with 2P's new character");
+            in_step(&[&apps[0], &apps[1]], 300);
+        }
+
         /// B279: the match over, nobody waits for anybody on the result screen (the host gone quiet there is it in the
         /// lobby); leaving it, the host takes everyone to the same lobby, nobody ready, and a guest goes to the lobby
         /// the host sent, or ahead of it to this one, waiting.

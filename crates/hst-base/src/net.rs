@@ -414,6 +414,15 @@ pub struct Resume {
 }
 
 impl Resume {
+    /// B932: the offer as the lobby shows it: each saved seat on the character it played (a Random pick's draw,
+    /// not the ? card), so the seats open filled with the save's players.
+    pub fn drawn(mut self) -> Self {
+        for s in self.saved.seats.iter_mut().flatten() {
+            s.pick.random = false;
+        }
+        self
+    }
+
     /// The saved line-up's seats a person played (seat, its player).
     fn people(&self) -> impl Iterator<Item = (usize, &Seat)> {
         self.saved.seats.iter().enumerate().filter_map(|(i, s)| Some((i, s.as_ref().filter(|s| s.human())?)))
@@ -431,10 +440,12 @@ impl Room {
         self.resume.as_ref().is_some_and(|r| r.on)
     }
 
-    /// M197: the saved match's seats whose player isn't back in them yet (seat, the saved peer).
+    /// M197: the saved match's seats whose player isn't back in them yet (seat, the saved peer). B932: a seat the
+    /// host gave to someone else or to the computer meanwhile waits for nobody.
     pub fn waiting(&self) -> Vec<(usize, String)> {
         let Some(r) = self.resume.as_ref() else { return Vec::new() };
-        r.people().filter(|(i, s)| self.seats.get(*i).and_then(Option::as_ref).is_none_or(|n| n.peer != s.peer)).map(|(i, s)| (i, s.peer.clone())).collect()
+        let seated = |p: &str| self.seats.iter().flatten().any(|s| s.peer == p);
+        r.people().filter(|(i, s)| self.seats.get(*i).is_some_and(Option::is_none) && !seated(&s.peer)).map(|(i, s)| (i, s.peer.clone())).collect()
     }
 
     /// M197: the saved match's players back in their seats, of all its players (people, not the computer).
@@ -459,7 +470,8 @@ impl Room {
     fn resume_on(&mut self, on: bool) -> bool {
         let Some(saved) = self.resume.as_ref().map(|r| (*r.saved).clone()) else { return false };
         if on {
-            let theirs = |p: &str| saved.seats.iter().flatten().any(|s| s.peer == p);
+            // B932: the host's own players not in it give their seats up (its pad may take a saved one back, `repick`)
+            let theirs = |p: &str| p == "host" || saved.seats.iter().flatten().any(|s| s.peer == p);
             if self.seats.iter().flatten().any(|s| s.human() && !theirs(&s.peer)) {
                 return false;
             }
@@ -493,6 +505,19 @@ impl Room {
         r.people().filter(|(_, s)| s.peer == peer).map(|(i, _)| i).collect()
     }
 
+    /// B932: resuming, `peer` with no seat (the host's pad pressing ✕ on a saved seat nobody is back in) takes the
+    /// first seat the save keeps open, else the first open one, on that seat's saved pick (else `pick`); false: none
+    /// open.
+    fn rejoin_saved(&mut self, peer: &str, pick: &Pick) -> bool {
+        let Some(i) = self.kept().into_iter().chain(self.seats.iter().position(Option::is_none)).next() else { return false };
+        let saved = self.resume.as_ref().and_then(|r| r.saved.seats.get(i).cloned().flatten()).map(|s| s.pick);
+        self.seats[i] = Some(Seat { peer: peer.into(), pick: saved.unwrap_or_else(|| Pick { handicap: 0, ..pick.clone() }) });
+        self.picking.remove(peer);
+        self.ready.remove(peer);
+        self.ver += 1;
+        true
+    }
+
     /// M197: the returning `peer`'s seats that are its saved ones get its saved picks.
     fn saved_picks(&mut self, peer: &str) {
         let Some(r) = self.resume.as_ref() else { return };
@@ -506,12 +531,6 @@ impl Room {
         }
     }
 
-    /// M197: the match's line-up at a resumed start: the save's seats, every player in their own.
-    fn resume_seats(&mut self) {
-        if let Some(r) = self.resume.as_ref().filter(|r| r.on) {
-            self.seats = r.saved.seats.clone();
-        }
-    }
 }
 
 fn hz_unset(n: &u32) -> bool {
@@ -792,6 +811,9 @@ impl Room {
         // concept: one pick more than the seats held: another local player joined the lobby, into the first open seat
         // (the app picks the same one, `Menu::lobby_join_seat`)
         let held = self.seats.iter().flatten().filter(|s| s.peer == peer).count();
+        if held == 0 && picks.len() == 1 && self.resuming() {
+            return self.rejoin_saved(peer, &picks[0]);
+        }
         if held > 0 && picks.len() == held + 1 && !self.team_full(1) && let Some(i) = self.seats.iter().position(Option::is_none) {
             self.seats[i] = Some(Seat { peer: peer.into(), pick: Pick { handicap: 0, ..picks[0].clone() } });
         }

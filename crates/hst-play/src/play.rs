@@ -102,6 +102,7 @@ pub mod netplay;
 mod rollback;
 mod resync;
 mod recover;
+mod score_carry;
 mod npcs;
 pub mod panel;
 pub mod menu_art;

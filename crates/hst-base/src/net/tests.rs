@@ -115,12 +115,39 @@ fn a_resumed_lobby_keeps_the_dropped_seat() {
     r.saved_picks("g2");
     assert_eq!(r.seats[2].as_ref().map(|s| (s.peer.as_str(), s.pick.char)), Some(("g2", 1)), "its own seat and saved pick");
     assert!(r.resume_ready() && r.waiting().is_empty());
-    r.resume_seats();
     assert_eq!(r.seats.iter().flatten().map(|s| s.pick.char).collect::<Vec<_>>(), vec![0, 4, 1, 9]);
     assert!(r.resume_on(false));
     assert!(r.seats[3].is_none() && !r.resuming(), "a new match: the computer's seat open");
     r.take("x", &[Pick::disc(7, 0)]);
     assert!(!r.resume_on(true), "someone not in the save is seated");
+}
+
+/// B932: a saved doubles match the host only watched (1P a guest who isn't here, the rest computer players) resumed:
+/// the seats show the saved characters, the host's pad takes 1P back on its saved pick, and a seat may still change.
+#[test]
+fn a_resumed_lobby_lets_the_host_take_a_saved_seat_and_change_it() {
+    let mut saved = room(true);
+    saved.seats[0] = Some(Seat { peer: "k".into(), pick: Pick { swap: true, ..Pick::disc(3, 1) } });
+    for (i, c) in [(1, 5), (2, 7), (3, 9)] {
+        saved.seats[i] = Some(Seat { peer: CPU.into(), pick: Pick { random: true, ..Pick::disc(c, 0) } });
+    }
+    saved.names.insert("k".into(), "Kim".into());
+    let mut r = room(true);
+    r.names.insert("host".into(), "Host".into());
+    r.take("host", &[Pick { random: true, ..Pick::disc(0, 0) }]);
+    r.resume = Some(Resume { chip: "3-5".into(), score: "3-5".into(), on: false, saved: Box::new(saved) }.drawn());
+    assert!(r.resume_on(true), "the host's own seat doesn't stop it");
+    let seat = |r: &Room, i: usize| r.seats[i].as_ref().map(|s| (s.peer.clone(), s.pick.char, s.pick.costume, s.pick.random, s.pick.swap));
+    assert_eq!(seat(&r, 0), None, "1P open for its player");
+    assert_eq!(seat(&r, 1), Some((CPU.into(), 5, 0, false, false)), "a computer seat on its saved character, not ?");
+    assert_eq!((r.waiting(), r.resume_ready()), (vec![(0, "k".to_string())], false));
+    assert!(r.repick("host", &[Pick { random: true, ..Pick::disc(0, 0) }]), "the pad's ✕");
+    assert_eq!(seat(&r, 0), Some(("host".into(), 3, 1, false, true)), "1P back on its saved pick");
+    assert!(r.waiting().is_empty() && r.resume_ready());
+    assert!(r.bot(1, Some(Pick::disc(11, 2))), "2P's character changed");
+    assert!(r.repick("host", &[Pick::disc(2, 0)]), "1P's too");
+    assert_eq!((seat(&r, 0).map(|s| s.1), seat(&r, 1).map(|s| s.1)), (Some(2), Some(11)));
+    assert!(r.resuming() && r.resume_ready());
 }
 
 /// B523: the host's swaps trade two seats' players (or move one to an open seat), never one peer's two and never
