@@ -31,25 +31,24 @@ fn lobby_in(ch: Choice) -> Menu {
             m.net.team.cup_doubles = d;
         }
         Choice::Team(t) => (r.team, r.doubles) = (t, true),
-        Choice::Cancel => unreachable!(),
     }
     m
 }
 
 fn modes() -> Vec<Choice> {
-    (0..count()).filter_map(choice).filter(|&c| c != Choice::Cancel).collect()
+    (0..count()).filter_map(choice).collect()
 }
 
 fn nets(fx: &[Effect]) -> Vec<Cmd> {
     fx.iter().filter_map(|e| if let Effect::Online(Fx::Net(c)) = e { Some(c.clone()) } else { None }).collect()
 }
 
-/// The choices read Match Singles / Doubles, Tournament Singles / Doubles, Gauntlet / Challenge / Daily challenge,
-/// Cancel.
+/// The choices read Match Singles / Doubles, Tournament Singles / Doubles, Gauntlet / Challenge / Daily challenge; F82:
+/// no Cancel pill (○ cancels).
 #[test]
 fn the_menu_has_every_mode_once() {
     let all: Vec<_> = (0..count()).filter_map(choice).collect();
-    let want = [Choice::Match(false), Choice::Match(true), Choice::Tour(false), Choice::Tour(true), Choice::Team(TEAM_GAUNTLET), Choice::Team(TEAM_CHALLENGE), Choice::Team(TEAM_DAILY), Choice::Cancel];
+    let want = [Choice::Match(false), Choice::Match(true), Choice::Tour(false), Choice::Tour(true), Choice::Team(TEAM_GAUNTLET), Choice::Team(TEAM_CHALLENGE), Choice::Team(TEAM_DAILY)];
     assert_eq!(all, want);
 }
 
@@ -92,8 +91,8 @@ fn pill_opens_the_menu_from_every_mode() {
     }
 }
 
-/// Every choice takes the lobby to its mode, picked with ✕ or tapped, from every other mode; its own mode, or Cancel,
-/// sends nothing.
+/// Every choice takes the lobby to its mode, picked with ✕ or tapped, from every other mode; its own mode sends
+/// nothing.
 #[test]
 fn every_choice_switches_to_its_mode() {
     for from in modes() {
@@ -128,7 +127,7 @@ fn every_choice_switches_to_its_mode() {
                 assert!(!m.net.team.ask, "{at}: closed");
                 let sent = nets(&fx);
                 let want = match to {
-                    _ if to == from || to == Choice::Cancel => vec![],
+                    _ if to == from => vec![],
                     Choice::Match(d) => vec![Cmd::Doubles(d)],
                     // in Tournament already only the cup's format changes
                     Choice::Tour(d) if matches!(from, Choice::Tour(_)) => {
@@ -140,7 +139,6 @@ fn every_choice_switches_to_its_mode() {
                         vec![Cmd::Tour(true)]
                     }
                     Choice::Team(t) => vec![Cmd::TeamUp(t)],
-                    Choice::Cancel => unreachable!(),
                 };
                 assert_eq!(sent, want, "{at}");
             }
@@ -148,7 +146,7 @@ fn every_choice_switches_to_its_mode() {
     }
 }
 
-/// The arrows move in 2D: ← → along a group, ↑ ↓ between groups on the nearest column, round from Cancel to Match.
+/// The arrows move in 2D: ← → along a group, ↑ ↓ between groups on the nearest column, round from Team up to Match.
 #[test]
 fn arrows_move_across_and_down() {
     let mut m = lobby_in(Choice::Match(false));
@@ -166,9 +164,50 @@ fn arrows_move_across_and_down() {
     assert_eq!(go(right), Choice::Team(TEAM_DAILY));
     assert_eq!(go(up), Choice::Tour(true), "the nearest column");
     assert_eq!(go(down), Choice::Team(TEAM_CHALLENGE));
-    assert_eq!(go(down), Choice::Cancel);
-    assert_eq!(go(down), Choice::Match(false), "round to the top");
-    assert_eq!(go(up), Choice::Cancel);
+    assert_eq!(go(down), Choice::Match(true), "round to the top, the nearest column");
+    assert_eq!(go(up), Choice::Team(TEAM_CHALLENGE));
+}
+
+/// F82: ○ closes the menu with the lobby as it was, and there's no Cancel pill to tap.
+#[test]
+fn circle_cancels() {
+    for now in modes() {
+        let mut m = lobby_in(now);
+        m.step(Dev::Keys, Press { card: true, ..NONE });
+        let fx = m.step(Dev::Keys, Press { back: true, ..NONE });
+        assert!(!m.net.team.ask && nets(&fx).is_empty(), "{now:?}");
+        assert_eq!(m.mode_now(), Some(now));
+    }
+}
+
+/// F82 (concept K19's option C): every pill the same size, each group's pills on the same columns from the left, and
+/// every choice's words whole (Daily challenge too), never squeezed.
+#[test]
+fn pills_are_equal_and_words_whole() {
+    use super::super::{Bindings, Tex, drawn};
+    let t = text_with_mods(0);
+    let mut m = lobby_in(Choice::Match(false));
+    m.step(Dev::Keys, Press { card: true, ..NONE });
+    let d = drawn(&m, &t, &Bindings::default(), &[], 0, 0.0);
+    let rows: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, Act::Row(..))).map(|h| h.rect).collect();
+    assert_eq!(rows.len(), count());
+    for (i, r) in rows.iter().enumerate() {
+        assert!((r[2] - rows[0][2]).abs() < 0.01 && (r[3] - rows[0][3]).abs() < 0.01, "{:?}: one size", choice(i));
+        let col = super::mode_menu::spot_of(i).1;
+        // Team up (the last group) has every column
+        let team = count() - 3;
+        assert!((r[0] - rows[team + col][0]).abs() < 0.01, "{:?}: on column {col}", choice(i));
+    }
+    // a glyph squeezed across is narrower for its height than the unsqueezed ones (the headings)
+    let fonts: Vec<_> = d.out.iter().filter(|q| q.tex == Tex::Font).map(|q| q.dst).collect();
+    let whole = fonts.iter().map(|q| q[2] / q[3]).fold(0.0, f32::max);
+    for (i, r) in rows.iter().enumerate() {
+        let inside: Vec<_> = fonts.iter().filter(|q| q[0] + q[2] / 2.0 > r[0] && q[0] + q[2] / 2.0 < r[0] + r[2] && q[1] + q[3] / 2.0 > r[1] && q[1] + q[3] / 2.0 < r[1] + r[3]).collect();
+        assert!(!inside.is_empty(), "{:?}: its words on it", choice(i));
+        for q in inside {
+            assert!((q[2] / q[3] - whole).abs() < 1e-4, "{:?}: words whole", choice(i));
+        }
+    }
 }
 
 /// No other mode popup is left: the Mode menu is the only one up, the Clubhouse's Tournament tile opens it (on

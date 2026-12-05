@@ -1,8 +1,11 @@
 //! B938: the online lobby's Mode menu, the one way the host changes the lobby's mode. Every mode at once, grouped:
-//! Match (Singles, Doubles), Tournament (Singles, Doubles), Team up (Gauntlet, Challenge, Daily challenge), then
-//! Cancel. The host's mode pill (□/△, Tab or a tap) opens it on the lobby's mode now, which carries a dot; the arrows
-//! move across and between the groups, ✕ (or a tap) picks, ○ (a press off the box, Cancel) closes it with the lobby as
-//! it was. Everyone stays in the lobby.
+//! Match (Singles, Doubles), Tournament (Singles, Doubles), Team up (Gauntlet, Challenge, Daily challenge). The host's
+//! mode pill (□/△, Tab or a tap) opens it on the lobby's mode now, which carries a dot; the arrows move across and
+//! between the groups, ✕ (or a tap) picks, ○ (or a press off the box; the button bar says so) closes it with the lobby
+//! as it was. Everyone stays in the lobby.
+//!
+//! F82 (concept K19, option C): today's menu tidied: every pill the same small size on one column grid, the group
+//! headings on the left, Daily challenge's words whole, no Cancel pill.
 //!
 //! A cup lobby opened from the Clubhouse's Tournament tile (or the list menu's Host Tournament) shows the menu over the
 //! host's Who's playing?, on Tournament, before the cup's format is set; a doubles cup's teams are a machine's people,
@@ -23,17 +26,15 @@ pub(super) enum Choice {
     Tour(bool),
     /// A team-up lobby in that mode.
     Team(u8),
-    Cancel,
 }
 
 type Group = (&'static str, &'static [(&'static str, Choice)]);
 
 /// The menu's groups, top to bottom: heading, then each choice's words.
-const GROUPS: [Group; 4] = [
+const GROUPS: [Group; 3] = [
     ("Match", &[("Singles", Choice::Match(false)), ("Doubles", Choice::Match(true))]),
     ("Tournament", &[("Singles", Choice::Tour(false)), ("Doubles", Choice::Tour(true))]),
     ("Team up", &[("Gauntlet", Choice::Team(TEAM_GAUNTLET)), ("Challenge", Choice::Team(TEAM_CHALLENGE)), ("Daily challenge", Choice::Team(TEAM_DAILY))]),
-    ("", &[("Cancel", Choice::Cancel)]),
 ];
 
 /// The choices in reading order (the cursor and a tap's row are a place on it).
@@ -65,7 +66,7 @@ pub(super) fn spot_of(i: usize) -> (usize, usize) {
 
 /// The group and column of place `i`.
 fn spot(i: usize) -> (usize, usize) {
-    choices().nth(i).map_or((GROUPS.len() - 1, 0), |(g, c, ..)| (g, c))
+    choices().nth(i).map_or((0, 0), |(g, c, ..)| (g, c))
 }
 
 /// An arrow press on the menu: ← → within a group, ↑ ↓ to the group above or below (round from the last to the first),
@@ -116,7 +117,7 @@ impl Menu {
     }
 
     /// A press on the Mode menu over the lobby: the arrows move, ✕ picks (the lobby changes mode for everyone, its people
-    /// kept), ○ or Cancel closes it.
+    /// kept), ○ closes it.
     pub(super) fn mode_menu_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         if !self.net.team.ask {
             return;
@@ -125,15 +126,15 @@ impl Menu {
         if !k.ok && !k.back {
             return;
         }
-        let pick = if k.back { Choice::Cancel } else { choice(self.net.ask_row).unwrap_or(Choice::Cancel) };
-        if let Choice::Tour(doubles) = pick {
+        let pick = if k.back { None } else { choice(self.net.ask_row) };
+        if let Some(Choice::Tour(doubles)) = pick {
             return self.mode_menu_cup(doubles, out);
         }
         self.mode_menu_closed();
-        if pick == Choice::Cancel || self.mode_now() == Some(pick) {
-            // the mode it's in already: nothing changes, a run under way kept
+        let Some(pick) = pick.filter(|&p| self.mode_now() != Some(p)) else {
+            // ○, or the mode it's in already: nothing changes, a run under way kept
             return out.push(Effect::Sound(1));
-        }
+        };
         // the lobby's pages close on a mode change (a run under way with them)
         self.team_pages_off();
         self.net.team.on = false;
@@ -189,7 +190,7 @@ impl Menu {
     }
 
     /// A press on the Mode menu over the host's Who's playing?: Tournament's Singles or Doubles pair (or split) the
-    /// page's lines; Match or a Team up mode leave the page for the lobby in that mode; ○ or Cancel close the menu,
+    /// page's lines; Match or a Team up mode leave the page for the lobby in that mode; ○ closes the menu,
     /// the cup as the page has it.
     pub(super) fn mode_menu_page_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         let Some(mut row) = self.net.team.format_page else { return };
@@ -198,13 +199,13 @@ impl Menu {
         if !k.ok && !k.back {
             return;
         }
-        let pick = if k.back { Choice::Cancel } else { choice(row).unwrap_or(Choice::Cancel) };
+        let pick = if k.back { None } else { choice(row) };
         match pick {
-            Choice::Cancel => {
+            None => {
                 self.net.team.format_page = None;
                 out.push(Effect::Sound(1));
             }
-            Choice::Tour(doubles) => {
+            Some(Choice::Tour(doubles)) => {
                 if self.tour.entry.rules.doubles != doubles && !self.tour.entry.toggle_doubles() {
                     // more people on the page than a singles cup holds: the menu stays up, the reason on the status line
                     self.net.status = "Too many people for singles: the cup stays doubles.".into();
@@ -214,7 +215,7 @@ impl Menu {
                 self.net.team.format_page = None;
                 out.push(Effect::Sound(2));
             }
-            _ => {
+            Some(pick) => {
                 // off the cup's page, into the lobby in the mode picked
                 self.net.team.format_page = None;
                 (self.tour.online, self.tour.lobby_page) = (false, false);
@@ -232,54 +233,78 @@ fn mode_cmd(ch: Choice) -> Cmd {
         Choice::Team(m) => Cmd::TeamUp(m),
         Choice::Tour(_) => Cmd::Tour(true),
         Choice::Match(d) => Cmd::Doubles(d),
-        Choice::Cancel => unreachable!("Cancel changes nothing"),
     }
 }
 
-/// The menu's box (left, top, width, height) in its own units before it's shrunk to the room it has.
-const W: f32 = 300.0;
-const TITLE: f32 = 40.0;
-const GROUP: f32 = 52.0;
-const PILL: f32 = 30.0;
-const H: f32 = TITLE + GROUP * 3.0 + PILL + 8.0 + 34.0;
+/// The menu's box in its own units before it's shrunk to the room it has: the title, then each group a heading over
+/// one row of pills, then the note.
+const W: f32 = 400.0;
+const MARGIN: f32 = 14.0;
+const TITLE: f32 = 36.0;
+const HEAD: f32 = 16.0;
+const PILL: f32 = 22.0;
+const GROUP: f32 = HEAD + PILL + 10.0;
+const NOTE: f32 = 24.0;
+const H: f32 = TITLE + GROUP * GROUPS.len() as f32 + NOTE;
+/// Columns on the grid every group's pills sit on (the most a group has), and the gap between them.
+const COLUMNS: usize = 3;
+const GAP: f32 = 8.0;
+/// The words' size on every pill, at most: smaller only if the longest choice wouldn't fit whole beside the dot.
+const WORDS: f32 = 12.0;
 
-/// Each choice's pill (in reading order) for the box `[sx, sy, sw, _]` shrunk by `k`.
-fn pills([sx, sy, sw, _]: [f32; 4], k: f32) -> Vec<[f32; 4]> {
-    let gap = 6.0 * k;
+/// Each pill's width (all the same) in the box's own units.
+fn pill_w() -> f32 {
+    (W - 2.0 * MARGIN - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32
+}
+
+/// The room a choice's words have on a pill `h` high and `w` wide: the dot's room kept clear on both sides, so the
+/// words stay centred.
+fn words_room(w: f32, h: f32) -> f32 {
+    w - 1.6 * h
+}
+
+/// Each choice's pill (in reading order) for the box `[sx, sy, _, _]` shrunk by `k`: one size, left-aligned on the
+/// same columns in every group.
+fn pills([sx, sy, ..]: [f32; 4], k: f32) -> Vec<[f32; 4]> {
+    let w = pill_w();
     choices()
         .map(|(g, c, ..)| {
-            let n = GROUPS[g].1.len() as f32;
-            let inner = sw - 20.0 * k;
-            let w = (inner - gap * (n - 1.0)) / n;
-            let top = TITLE + GROUP * g as f32 + if g < 3 { 14.0 } else { 6.0 };
-            [sx + 10.0 * k + (w + gap) * c as f32, sy + top * k, w, PILL * k]
+            let top = TITLE + GROUP * g as f32 + HEAD;
+            [sx + (MARGIN + (w + GAP) * c as f32) * k, sy + top * k, w * k, PILL * k]
         })
         .collect()
 }
 
 /// The Mode menu: centred down `room` (top, bottom) and shrunk to fit it, never stretched; `sel` gold, the mode `now`
-/// marked with a dot.
+/// marked with a dot. ○ (shown in the button bar) or a press off the box closes it.
 pub(super) fn draw_menu(d: &mut Draw, room: [f32; 2], sel: usize, now: Option<Choice>) {
+    use super::super::{BROWN, CREAM, INK, WHITE};
     d.popup(Some(Act::Press(Press { back: true, ..Default::default() })));
     let [top, bottom] = room;
     let k = ((bottom - top) / H).min(1.0);
     let (sw, sh) = (W * k, H * k);
     let b = [320.0 - sw / 2.0, (top + bottom) / 2.0 - sh / 2.0, sw, sh];
     let [sx, sy, ..] = b;
-    d.box3([sx, sy, sw, sh], 14.0 * k, [Some(super::super::INK), Some(super::super::WHITE), Some(super::super::CREAM)], 128.0);
-    d.label("Mode", sx + sw / 2.0, sy + 14.0 * k, 14.0 * k, sw - 20.0 * k, super::super::BROWN);
-    for (g, (head, _)) in GROUPS.iter().enumerate().filter(|(_, (h, _))| !h.is_empty()) {
-        d.label(head, sx + sw / 2.0, sy + (TITLE + GROUP * g as f32) * k, 10.0 * k, sw - 20.0 * k, super::super::BROWN);
+    d.box3(b, 14.0 * k, [Some(INK), Some(WHITE), Some(CREAM)], 128.0);
+    d.label("Mode", sx + sw / 2.0, sy + 12.0 * k, 16.0 * k, sw - 2.0 * MARGIN * k, BROWN);
+    for (g, (head, _)) in GROUPS.iter().enumerate() {
+        d.text(head, sx + (MARGIN + 4.0) * k, sy + (TITLE + GROUP * g as f32) * k, 11.0 * k, BROWN);
     }
+    // one size for every pill's words: the longest choice whole beside the dot
+    let room_w = words_room(pill_w(), PILL);
+    let longest = choices().map(|(.., w, _)| d.width(w, WORDS)).fold(0.0, f32::max);
+    let size = WORDS * (room_w / longest.max(1.0)).min(1.0) * k;
     for (i, (rect, (.., words, ch))) in pills(b, k).into_iter().zip(choices()).enumerate() {
-        super::super::side_button(d, rect, words, sel == i, false);
+        let [x, y, w, h] = rect;
+        super::super::side_button(d, rect, "", sel == i, false);
+        d.label(words, x + w / 2.0, y + (h - size) / 2.0, size, words_room(w, h), WHITE);
         if now == Some(ch) {
-            let r = rect[3] * 0.3;
-            d.disc([rect[0] + rect[3] * 0.35, rect[1] + (rect[3] - r) / 2.0, r, r], [40.0, 110.0, 50.0]);
+            let r = h * 0.3;
+            d.disc([x + h * 0.4, y + (h - r) / 2.0, r, r], [40.0, 110.0, 50.0]);
         }
         d.hit(rect, Act::Row(i, OK));
     }
-    d.label("The dot is the mode now. Everyone stays in the lobby.", sx + sw / 2.0, sy + sh - 24.0 * k, 10.0 * k, sw - 20.0 * k, super::super::BROWN);
+    d.label("The dot is the mode now. Everyone stays in the lobby.", sx + sw / 2.0, sy + sh - 20.0 * k, 10.0 * k, sw - 2.0 * MARGIN * k, BROWN);
 }
 
 /// F76: the Mode menu over the host's Who's playing? (`mode_menu_page_open`), dimming the page; any other screen
