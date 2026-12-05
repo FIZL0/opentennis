@@ -268,6 +268,13 @@ pub fn row_box(size: Vec2) -> Option<Rect> {
     })
 }
 
+/// B936b: the shoulder row's box (`row_box`) and the face buttons' left edge (`face_left`) on a `size` window with
+/// safe-area insets `safe` (left, top, right, bottom), whether or not the pad is on: the menus' tests lay a phone out.
+pub fn pad_edges(size: Vec2, safe: [f32; 4]) -> (Rect, f32) {
+    let l = Layout::new(size, safe);
+    (l.keys[4..].iter().fold(l.chat, |b, k| b.union(*k)), l.keys[..FACE].iter().fold(size.x, |x, k| x.min(k.min.x)))
+}
+
 fn row_bottom(size: Vec2, safe: [f32; 4], view: Rect) -> f32 {
     // upright the row sits low, over the face buttons (B631): nothing to clear at the top
     if size.y > size.x {

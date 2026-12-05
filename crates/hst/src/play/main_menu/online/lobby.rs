@@ -57,6 +57,16 @@ pub(in super::super) fn ready_count(r: &Room) -> (usize, usize) {
 /// B911: the title tab's words' width the top bar keeps room for left of Copy link (window units): the widest the tab
 /// reads online ("Online lobby", "Find a lobby", "Join by code"; a Clubhouse tile's name is shorter).
 const TITLE_W: f32 = 180.0;
+/// The top bar's buttons' height (mockup px).
+const BAR_H: f32 = 30.0;
+
+/// The top bar's buttons' top on a view whose top is `t`: under the shared title band, centred in the rest of the top
+/// bar (B911).
+fn bar_top(t: f32) -> f32 {
+    use super::super::look::{BAND, TOP_BAR};
+    t + BAND + (TOP_BAR * PY - BAND - BAR_H * PY) / 2.0
+}
+
 /// The code pill's narrowest and widest place (mockup px): on a narrow view it gives way to the title tab first.
 const CODE_W: [f32; 2] = [100.0, 330.0];
 
@@ -67,7 +77,26 @@ impl Menu {
         let [l, t, r, b] = self.grid.view;
         let band = super::top_h(self);
         // B616: local, the confirm screen's cells (Markers and Rules, no Mods)
-        frame::foot([l + roster::MARGIN * PX, t + band, r - roster::MARGIN * PX, b], !self.online())
+        let right = r - roster::MARGIN * PX;
+        let mut g = frame::foot([l + roster::MARGIN * PX, t + band, self.foot_right(right), b], !self.online());
+        // B936b: the columns over the rows still the whole width
+        g.stage[2] = right - g.stage[0];
+        g.court = g.stage;
+        g
+    }
+
+    /// B936b: where the lobby's rows (the cells and Start) end on a view whose room ends at `right`: left of the touch
+    /// pad's face buttons on a screen on its side, so ✕'s word isn't over Start.
+    fn foot_right(&self, right: f32) -> f32 {
+        let face = self.grid.reach.face_left.filter(|_| self.online() && self.grid.reach.pad_top.is_none());
+        face.map_or(right, |f| right.min(f - 4.0))
+    }
+
+    /// B936b: how far the lobby's top bar drops on a touch screen on its side: its buttons just under the touch pad's
+    /// shoulder row (L1, R1, Select, Start, chat), so the pad's words aren't over them. 0 without the pad.
+    pub(in super::super) fn pad_drop(&self) -> f32 {
+        let Some(row) = self.grid.reach.row else { return 0.0 };
+        (row + 4.0 * PY - bar_top(self.grid.view[1])).max(0.0)
     }
 
     /// M121: the top bar's buttons, right to left: Singles / Doubles, the code pill's place (the pill right-aligned
@@ -76,10 +105,10 @@ impl Menu {
     pub(in super::super) fn lobby_bar(&self) -> [[f32; 4]; 4] {
         let [l, t, r, _] = self.grid.view;
         // B911: under the shared title band, right of its tab (`online::top`; the relay's notice band under them)
-        use super::super::look::{BAND, TOP_BAR};
-        let h = 30.0 * PY;
-        let y = t + BAND + (TOP_BAR * PY - BAND - h) / 2.0;
+        let h = BAR_H * PY;
+        let y = bar_top(t);
         let tab = l + super::super::title_bar::Trap::tab(TITLE_W).sides(y - t).1 + 12.0 * PX;
+        let y = y + self.pad_drop();
         let mode = [r - roster::MARGIN * PX - 140.0 * PX, y, 140.0 * PX, h];
         let (copy_w, public_w) = (104.0 * PX, if self.net.hosting { 96.0 * PX } else { 0.0 });
         let room = mode[0] - 12.0 * PX - tab - copy_w - public_w - 16.0 * PX;
@@ -525,6 +554,33 @@ mod tests {
                 }
                 // the columns over the strip, inside the stage
                 assert!(g.plates.iter().all(|p| p[0] >= g.court[0] - 0.01 && p[0] + p[2] <= g.court[0] + g.court[2] + 0.01 && p[1] + p[3] <= g.strip[1] + 0.01), "{aspect} {:?} {:?}", g.plates, g.strip);
+            }
+        }
+    }
+
+    /// B936b: on a phone on its side with the touch pad (19.5:9 and 16:9), the top bar's buttons sit under the pad's
+    /// shoulder row, Start ends left of its face buttons, and a popup (the Team up menu's six rows) clears the header,
+    /// at Menu Size 100 % and bigger.
+    #[test]
+    fn clear_of_the_touch_pad() {
+        // an iPhone on its side (notch and home bar insets) and a plain window, each at 19.5:9 and 16:9
+        let phones = [(874.0, 402.0, [62.0, 0.0, 62.0, 21.0]), (874.0, 402.0, [0.0; 4]), (1280.0, 720.0, [0.0; 4]), (1280.0, 720.0, [48.0, 0.0, 48.0, 20.0])];
+        for (size, safe, k) in phones.into_iter().flat_map(|(w, h, safe)| [1.0, 1.25].map(|k| (bevy::math::Vec2::new(w, h), safe, k))) {
+            for hosting in [true, false] {
+                let mut m = Menu { screen: super::super::super::Screen::Lobby, grid: super::super::super::safe_reach::touch_grid(size, safe, k), ..default() };
+                super::super::sample(&mut m);
+                m.net.hosting = hosting;
+                let (row, face) = (m.grid.reach.row.unwrap(), m.grid.reach.face_left.unwrap());
+                let g = m.lobby_geo();
+                let mut head = 0.0f32;
+                for b in [g.code, g.copy, g.public, g.mode].into_iter().filter(|b| b[2] > 0.0) {
+                    assert!(b[1] >= row, "{size} {safe:?} {k} hosting {hosting}: top bar button {b:?} under the shoulder row (to {row})");
+                    head = head.max(b[1] + b[3]);
+                }
+                assert!(g.start[0] + g.start[2] <= face, "{size}: Start {:?} under the face buttons (from {face})", g.start);
+                let p = super::super::popup_box(6, m.popup_room());
+                assert!(p[1] >= head, "{size}: popup {p:?} into the header (to {head})");
+                assert!(p[1] + p[3] <= m.grid.view[3] + 0.01, "{size}: popup {p:?} past the view {:?}", m.grid.view);
             }
         }
     }
