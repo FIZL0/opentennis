@@ -77,26 +77,54 @@ fn stage(d: &mut Draw, [l, t0, r, b]: [f32; 4], t: f32, sky: &Sky) {
     }
 }
 
-/// A trophy, `s` tall, its top centre at (`cx`, `y`), in gold.
+/// A trophy, `s` tall, its top centre at (`cx`, `y`), in gold (F89): a flat lip over a bowl that rounds off at the
+/// foot, a ring handle either side, a knot and short stem, a collar and a two-step base, all in one dark outline so
+/// it reads on any backdrop and at a few pixels tall.
 pub(super) fn trophy(d: &mut Draw, cx: f32, y: f32, s: f32) {
     const GOLD: [f32; 3] = [128.0, 104.0, 30.0];
-    const DEEP: [f32; 3] = [96.0, 70.0, 14.0];
+    const LIGHT: [f32; 3] = [128.0, 122.0, 76.0];
+    const DEEP: [f32; 3] = [100.0, 72.0, 14.0];
     let u = s / 10.0;
-    // handles: rings either side, behind the cup
+    let o = (0.45 * u).max(1.0);
+    // each part centred on cx: (top, height, half width, corners top-left, top-right, bottom-right, bottom-left)
+    let lip = (0.0, 1.0, 3.7, [0.4, 0.4, 0.3, 0.3]);
+    let bowl = (0.8, 5.0, 3.2, [0.0, 0.0, 2.5, 2.5]);
+    let knot = (5.3, 0.9, 1.0, [0.45; 4]);
+    let stem = (6.0, 1.6, 0.5, [0.0; 4]);
+    let collar = (7.4, 0.7, 1.6, [0.3; 4]);
+    let step = (7.9, 0.9, 2.3, [0.3, 0.3, 0.0, 0.0]);
+    let base = (8.7, 1.3, 3.0, [0.3; 4]);
+    let part = |d: &mut Draw, (top, h, hw, r): (f32, f32, f32, [f32; 4]), grow: f32, rgb: [f32; 3]| {
+        corners(d, [cx - hw * u - grow, y + top * u - grow, 2.0 * (hw * u + grow), h * u + 2.0 * grow], r.map(|r| r * u + grow), rgb);
+    };
+    // handles: rings either side, half behind the bowl, in the outline then gold
     for sx in [-1.0, 1.0] {
-        let hx = cx + sx * 3.4 * u - 1.6 * u;
-        rounded(d, [hx, y + 0.8 * u, 3.2 * u, 3.4 * u], 1.6 * u, INK, 128.0);
-        rounded(d, [hx + 0.7 * u, y + 1.5 * u, 1.8 * u, 2.0 * u], 0.9 * u, [0.0; 3], 0.0);
-        rounded(d, [hx + 0.5 * u, y + 1.3 * u, 2.2 * u, 2.4 * u], 1.1 * u, GOLD, 128.0);
-        rounded(d, [hx + 1.0 * u, y + 1.8 * u, 1.2 * u, 1.4 * u], 0.6 * u, DEEP, 128.0);
+        let ring = [cx + sx * 3.75 * u - 1.45 * u, y + 1.3 * u, 2.9 * u, 3.0 * u];
+        let r = 1.45 * u;
+        rounded(d, [ring[0] - o, ring[1] - o, ring[2] + 2.0 * o, ring[3] + 2.0 * o], r + o, INK, 128.0);
+        d.out.last_mut().unwrap().rim = 0.75 * u + 2.0 * o;
+        rounded(d, ring, r, GOLD, 128.0);
+        d.out.last_mut().unwrap().rim = 0.75 * u;
     }
-    // the cup: a rim, the bowl, the stem and the plinth
-    rounded(d, [cx - 3.4 * u, y - 0.2 * u, 6.8 * u, 6.0 * u], 2.6 * u, INK, 128.0);
-    rounded(d, [cx - 3.0 * u, y, 6.0 * u, 5.6 * u], 2.4 * u, GOLD, 128.0);
-    rounded(d, [cx - 1.8 * u, y + 0.6 * u, 1.0 * u, 3.6 * u], 0.5 * u, WHITE, 70.0);
-    rounded(d, [cx - 0.8 * u, y + 5.4 * u, 1.6 * u, 2.2 * u], 0.4 * u, DEEP, 128.0);
-    rounded(d, [cx - 2.6 * u, y + 7.4 * u, 5.2 * u, 2.4 * u], 0.6 * u, INK, 128.0);
-    rounded(d, [cx - 2.3 * u, y + 7.6 * u, 4.6 * u, 2.0 * u], 0.5 * u, GOLD, 128.0);
+    // the outline: every part grown by o in ink, then the parts in gold over it
+    for p in [lip, bowl, knot, stem, collar, step, base] {
+        part(d, p, o, INK);
+    }
+    for (p, rgb) in [(bowl, DEEP), (stem, DEEP), (knot, GOLD), (collar, GOLD), (base, DEEP), (step, GOLD), (lip, GOLD)] {
+        part(d, p, 0.0, rgb);
+    }
+    // the bowl's gold over its deep shade, nudged left so a crescent of shade shows down the right side; a shine down
+    // the left, the lip's lit top edge, the base's plaque
+    corners(d, [cx - 3.2 * u, y + 0.8 * u, 5.4 * u, 4.75 * u], [0.0, 0.0, 2.6 * u, 2.6 * u], GOLD);
+    rounded(d, [cx - 2.4 * u, y + 1.5 * u, 0.8 * u, 2.6 * u], 0.4 * u, WHITE, 90.0);
+    rounded(d, [cx - 3.4 * u, y + 0.15 * u, 6.8 * u, 0.3 * u], 0.15 * u, LIGHT, 128.0);
+    rounded(d, [cx - 1.8 * u, y + 9.1 * u, 3.6 * u, 0.5 * u], 0.2 * u, GOLD, 128.0);
+}
+
+/// A solid box in `rgb` with each corner rounded on its own (top-left, top-right, bottom-right, bottom-left).
+fn corners(d: &mut Draw, rect: [f32; 4], r: [f32; 4], rgb: [f32; 3]) {
+    rounded(d, rect, 0.0, rgb, 128.0);
+    d.out.last_mut().unwrap().round = r.map(|r| r.min(rect[2] / 2.0).min(rect[3] / 2.0).max(0.0));
 }
 
 /// The column of medals up `[x, y, w, h]`: a trophy at the top, a header, then one medal per step, the lowest at the
