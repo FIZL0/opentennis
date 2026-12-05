@@ -22,7 +22,7 @@
 #   web.tar.gz                                                         the website, which pages.yml deploys as built here
 # VERSION with a suffix (1.1.0-rc.1) is a pre-release, never Latest. The "New in …" list is written at release time from the
 # commit subjects since the last full release's tag (pre-release tags like v1.11.0-beta.1 are skipped, so a release covers
-# everything since the one before it), simplified by Claude (HST_RELEASE_RAW_NOTES=1 keeps the subjects as written): commit
+# everything since the one before it), simplified by Claude (HST_RELEASE_RAW_NOTES=1 keeps the subjects as written, HST_RELEASE_NOTES=FILE uses FILE's "- " lines): commit
 # subjects say plainly what changed. `dry` prints that list and stops, before the key, the builds or any commit. A draft unless
 # `publish` is given: check it on GitHub and publish there. Publishing puts the release on opentennis.dev when the repo
 # variable SITE_FROM is `release` (pages.yml). These vX.Y.Z are the only builds published: nothing else is put out
@@ -58,6 +58,8 @@ new_notes() {
     { git log --format='- %s' "$last..HEAD" --no-merges
       git log -p --format= "$last..HEAD" --no-merges -- RELEASE_NOTES.md | sed -n 's/^+- /- /p'; } | awk '!seen[$0]++' > "$1/new-raw.md"
     cp "$1/new-raw.md" "$1/new.md"
+    # HST_RELEASE_NOTES=FILE: a hand-written "- " list instead (a big release's short summary)
+    [ -z "${HST_RELEASE_NOTES:-}" ] || { grep '^- ' "$HST_RELEASE_NOTES" > "$1/new.md"; return 0; }
     [ -z "${HST_RELEASE_RAW_NOTES:-}" ] || return 0
     claude -p "These are release notes for a game, one '- ' line per change, written from commit subjects. Rewrite them for players: merge lines about the same thing into one, drop duplicates and anything internal (tests, tooling, refactors, research, merge repairs, plan or release housekeeping), keep plain English with no jargon, task IDs, crate names, or names of character mods or the mod store (product names like Steam, Windows or a controller stay). Keep every change a player would notice. Output only the '- ' lines, nothing else." < "$1/new-raw.md" 2>/dev/null | grep '^- ' > "$1/new-claude.md" || true
     if [ -s "$1/new-claude.md" ]; then cp "$1/new-claude.md" "$1/new.md"; else echo "warning: couldn't simplify the release notes; using them as written" >&2; fi
