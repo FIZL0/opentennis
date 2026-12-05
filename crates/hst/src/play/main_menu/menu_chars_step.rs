@@ -59,6 +59,9 @@ impl Menu {
             out.push(Sound(1));
             return;
         }
+        if k.back && self.unseated_lead_back(dev, out) {
+            return;
+        }
         let Some(p) = self.driven(dev) else { return };
         self.focus = p;
         // B375: a seated pad's Start is the name picker's, not ✕
@@ -174,7 +177,7 @@ impl Menu {
                 // B238: a joined device's ○ takes it off its seat
                 out.push(Sound(LEAVE_SOUND));
             } else if p == 0 && self.online() && self.net.first {
-                if !self.ask_leave(out) {
+                if !self.back_out(out) {
                     self.chars_back(out);
                 }
             } else if p == 0 && self.online() {
@@ -191,6 +194,21 @@ impl Menu {
                 out.push(Sound(1));
             }
         }
+    }
+
+    /// B929: online, 1P's own seat empty ('Press to join') with a computer seated: 1P's ○ still backs out, as from its
+    /// own seat (the first time on the select out of the lobby, kept; else back on the lobby). True: taken.
+    fn unseated_lead_back(&mut self, dev: Dev, out: &mut Vec<Effect>) -> bool {
+        if !self.online() || self.lead() != Some(dev) || self.seats.contains(&Some(dev)) {
+            return false;
+        }
+        if !self.net.first {
+            self.screen = Screen::Lobby;
+            out.push(Effect::Sound(1));
+        } else if !self.back_out(out) {
+            self.chars_back(out);
+        }
+        true
     }
 
     /// F31b: 1P's presses up on the select's player cards (`card_carry.rs`), and ↑ off its grid's top row onto them

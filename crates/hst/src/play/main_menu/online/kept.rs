@@ -1,8 +1,8 @@
-//! B908: the lobby kept across menus. Back on a lobby asks first (`ask_leave`); its Keep open goes home with the lobby
-//! (hosted or joined) and its connection still open, this machine's players not ready meanwhile. The lobby's events go
+//! B908: the lobby kept across menus. B929: ○ out of a lobby goes home with it (hosted or joined), no prompt, its
+//! connection still open, this machine's players not ready meanwhile. The lobby's events go
 //! on updating it while the player is on other menus; any Online entry (Match, the list menu's Online) opens that same
-//! lobby again on the select, with no search. It ends on the prompt's Leave, when it closes (the host left, taken
-//! out), or when online is quit (the network let go). B915b: a match never starts for it from other menus: a countdown
+//! lobby again on the select, with no search. It ends when the Online toggle is switched off (asking first with others
+//! in it), when it closes (the host left, taken out), or when online is quit (the network let go). B915b: a match never starts for it from other menus: a countdown
 //! is stopped from here, and a start that comes anyway leaves the lobby.
 
 use super::super::home::Row;
@@ -40,7 +40,22 @@ impl Menu {
         self.net.away.is_some()
     }
 
-    /// The leave prompt's Keep open: home on the tile that opened the lobby, the lobby and the network left open.
+    /// B929: ○ out of the lobby or its select: a lobby that can be kept is kept, with no prompt; else leaving asks
+    /// first with others here (`ask_leave`). True: handled (kept, or the prompt up); false: leave now.
+    pub(in crate::play::main_menu) fn back_out(&mut self, out: &mut Vec<Effect>) -> bool {
+        if self.keepable() {
+            self.keep_lobby(out);
+            return true;
+        }
+        self.ask_leave(out)
+    }
+
+    /// B929: the kept lobby has another person in it (switching Online off then asks before leaving).
+    pub(in crate::play::main_menu) fn kept_with_others(&self) -> bool {
+        self.lobby_kept() && self.others_here()
+    }
+
+    /// Home on the tile that opened the lobby, the lobby and the network left open (B929: ○ out of it, `back_out`).
     pub(super) fn keep_lobby(&mut self, out: &mut Vec<Effect>) {
         let Some(go) = self.net.go.take() else { return };
         for p in 0..4 {
@@ -64,7 +79,7 @@ impl Menu {
         out.push(Effect::Sound(1));
     }
 
-    /// The main menu's tile Keep open goes home on: the Clubhouse tile that opened the lobby, else Online if the list
+    /// The main menu's tile a kept lobby goes home on: the Clubhouse tile that opened the lobby, else Online if the list
     /// menu's Online page did, else Match.
     pub(super) fn kept_home(&self) -> Row {
         self.club.came.unwrap_or(if self.net.hosts.is_some() { Row::Online } else { Row::Local })
@@ -139,7 +154,7 @@ impl Menu {
     }
 
     /// The kept lobby is over (closed, left, the network let go): forgotten, the menu where it is.
-    pub(super) fn kept_drop(&mut self) {
+    pub(in crate::play::main_menu) fn kept_drop(&mut self) {
         if self.net.away.take().is_none() {
             return;
         }
@@ -239,3 +254,6 @@ pub(in crate::play::main_menu) fn local_back(menu: &Menu, commands: &mut bevy::p
 
 #[cfg(test)]
 pub(super) mod net_tests;
+
+#[cfg(test)]
+mod always_tests;

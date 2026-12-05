@@ -47,11 +47,39 @@ impl Menu {
     /// F77: the Online toggle flipped (L1 / R1, Q / E, ✕ on it, a tap): the tiles' taglines follow; turned off, the
     /// network is let go (the session's code stays for the next time it's on).
     pub(in crate::play::main_menu) fn party_flip(&mut self, out: &mut Vec<Effect>) {
+        // B929: switched off, the kept lobby is left: asked first while another person is in it
+        if self.club.party == Party::Online && self.kept_with_others() {
+            // on Cancel (B831: a stray ✕ never leaves)
+            self.club.off_ask = Some(OFF_ROWS.len() - 1);
+            out.push(Effect::Sound(2));
+            return;
+        }
+        self.kept_drop();
         let to = if self.club.party == Party::Online { Party::Solo } else { Party::Online };
         self.party_set(to, out);
         if to == Party::Solo {
             out.push(Effect::Online(super::super::online::Fx::Off));
         }
+    }
+
+    /// B929: one press while the Leave the lobby? ask (the Online toggle switched off) is up: it takes them all. ↑↓ a
+    /// row, ✕ Leave (Online off, the lobby left) or Cancel, ○ Cancel. Whether it was up.
+    pub(super) fn off_ask_step(&mut self, k: Press, out: &mut Vec<Effect>) -> bool {
+        let Some(row) = self.club.off_ask.as_mut() else { return false };
+        if k.up || k.down {
+            super::super::step_rows(k, OFF_ROWS.len(), row, out);
+        } else if k.ok || k.back {
+            let leave = k.ok && *row == 0;
+            self.club.off_ask = None;
+            if leave {
+                // nobody else is asked about now: the lobby left, Online off
+                self.kept_drop();
+                self.party_flip(out);
+            } else {
+                out.push(Effect::Sound(1));
+            }
+        }
+        true
     }
 
     /// Who's playing set to `to`: the hover kept on its row. Whether it changed.
@@ -66,6 +94,16 @@ impl Menu {
         out.push(Effect::Sound(0));
         true
     }
+}
+
+/// B929: the ask's rows when the Online toggle is switched off with others in the kept lobby; Leave is the first.
+const OFF_ROWS: [&str; 2] = ["Leave", "Cancel"];
+
+/// B929: the Leave the lobby? ask over the Clubhouse, dimming it (a press off the box: Cancel).
+pub(super) fn off_ask_draw(d: &mut Draw, m: &Menu) {
+    let Some(row) = m.club.off_ask else { return };
+    let help = if m.net.hosting { "Online off: the lobby closes for everyone in it." } else { "Online off: your seats open for others." };
+    super::super::online::leave_popup(d, &OFF_ROWS, help, row);
 }
 
 /// The toggle's words: "Online off", or "Online" and the session's code.

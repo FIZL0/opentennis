@@ -1516,7 +1516,7 @@ impl Menu {
             // concept: ○ steps back one at a time: 1P's pick undone here, 1P off its seat on the select
             // (`step`), then out of the lobby
             self.pick_again(out);
-        } else if (k.back || (k.ok && item == Item::Button("Leave"))) && !self.ask_leave(out) {
+        } else if (k.back || (k.ok && item == Item::Button("Leave"))) && !self.back_out(out) {
             self.chars_back(out);
         } else if !k.ok {
         } else if self.resume_locked(item) {
