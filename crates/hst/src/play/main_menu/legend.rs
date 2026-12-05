@@ -262,9 +262,9 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if !me.ready && m.grid_cell(p).is_some() {
                 v.push((Act::Card, "Favorite"));
             }
-            // B371 / B375: Start names the player on the device's own seat (Stats / Picture is the card's pill)
+            // B371 / B375: Start names the player on the device's own seat (Stats / Picture is the card's pill); B927: "Change name", so the Start glyph never reads as starting the match
             if m.name_hint() && (0..m.players()).any(|q| m.seats[q] == Some(dev)) {
-                v.push((Act::Name, "Name"));
+                v.push((Act::Name, "Change name"));
             }
             if !me.ready && !m.blocked(p) && !m.contest_barred(p, m.cell(p)) {
                 v.push((Act::Ok, "Ready"));
@@ -365,7 +365,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             }
             // the name picker, for the device's own seat
             if m.name_hint() && (0..m.players()).any(|p| m.seats[p] == Some(dev)) {
-                v.push((Act::Name, "Name"));
+                v.push((Act::Name, "Change name"));
             }
             v.push((Act::Back, "Back"));
         }
@@ -839,6 +839,26 @@ mod tests {
                     let it = g[0].items.iter().find(|it| it.act == a).expect("every player's action");
                     assert!(it.label.contains(&l), "{l} in {}", it.label);
                 }
+            }
+        }
+    }
+
+    /// B927: on the select and the Ready to play? screen a pad's Start opens the name picker, so its legend entry
+    /// says it changes the name, never a bare "Name" or "Start" that reads as starting the match.
+    #[test]
+    fn select_start_says_change_name() {
+        let pad = Dev::Pad(Entity::from_raw_u32(9).unwrap());
+        for screen in [Screen::Chars, Screen::Confirm] {
+            let mut m = Menu { screen, doubles: true, seats: [Some(Dev::Keys), Some(pad), None, None], ..default() };
+            m.players[0].cursor = 6;
+            if screen == Screen::Confirm {
+                (m.players[0].ready, m.players[1].ready) = (true, true);
+            }
+            for dev in [Dev::Keys, pad] {
+                let names: Vec<String> = acts(&m, dev).into_iter().filter(|(a, _)| *a == Act::Name).map(|(_, l)| l).collect();
+                // Ready to play?'s foot hints are the host's (the keyboard here) alone
+                let want: &[&str] = if screen == Screen::Chars || dev == Dev::Keys { &["Change name"] } else { &[] };
+                assert_eq!(names, want, "{screen:?} {dev:?}");
             }
         }
     }
