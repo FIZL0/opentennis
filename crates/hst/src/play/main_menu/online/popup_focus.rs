@@ -156,5 +156,40 @@ fn clubhouse_tournament_puts_up_one_popup() {
     m.net.room.as_mut().unwrap().tour = true;
     m.step(Dev::Keys, Press { card: true, ..OK_NONE });
     assert!(m.net.team.ask && m.net.team.format.is_none(), "△: the Team up menu");
-    assert_eq!(super::team::lobby_row(m.net.ask_row + 1), Some("Match"), "the row under Tournament is a plain match");
+    assert_eq!(super::team::lobby_row(m.net.ask_row + 2), Some("Match"), "the row under Tournament's two is a plain match");
+}
+
+/// B936a: the lobby's Mode (△) is one popup: Tournament: Singles and Tournament: Doubles are rows of the Team up menu
+/// itself, which opens on the lobby's current mode; Tournament: Doubles lands the lobby on a doubles cup with no second
+/// (Singles / Doubles) popup up.
+#[test]
+fn mode_menu_picks_the_cup_format_in_one_popup() {
+    use super::Fx;
+    use super::super::Effect;
+    use crate::net::Cmd;
+    let card = Press { card: true, ..OK_NONE };
+    let (mut m, focus) = host_lobby();
+    m.net.room.as_mut().unwrap().team = TEAM_GAUNTLET;
+    m.step(Dev::Keys, card);
+    assert!(m.net.team.ask && m.net.team.format.is_none(), "△: the Team up menu");
+    let row = (0..12).find(|&i| super::team::lobby_row(i) == Some("Tournament: Doubles"));
+    assert!(row.is_some(), "the Team up menu has a Tournament: Doubles row");
+    let mut fx = Vec::new();
+    while m.net.ask_row != row.unwrap() {
+        fx.extend(m.step(Dev::Keys, DOWN));
+    }
+    fx.extend(m.step(Dev::Keys, OK));
+    assert_eq!((m.net.team.ask, m.net.team.format, m.net.team.format_page), (false, None, None), "no second popup up");
+    assert!(m.net.team.cup_doubles && fx.contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "a doubles cup: {fx:?}");
+    assert_eq!((m.screen, m.sel), (Screen::Lobby, focus), "back on the lobby");
+    // in the doubles cup now: Mode opens on Tournament: Doubles
+    m.net.room.as_mut().unwrap().team = 0;
+    m.net.room.as_mut().unwrap().tour = true;
+    m.step(Dev::Keys, card);
+    assert_eq!(super::team::lobby_row(m.net.ask_row), Some("Tournament: Doubles"), "on the cup's own format");
+    // Tournament: Singles from there changes only the cup's format, still one popup
+    let mut fx = m.step(Dev::Keys, Press { up: true, ..OK_NONE });
+    fx.extend(m.step(Dev::Keys, OK));
+    assert_eq!((m.net.team.ask, m.net.team.format, m.net.team.cup_doubles), (false, None, false), "Singles cup");
+    assert!(!fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(_)))), "no mode change sent: {fx:?}");
 }

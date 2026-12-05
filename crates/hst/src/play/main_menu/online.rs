@@ -2255,6 +2255,11 @@ pub(super) fn sample(m: &mut Menu) {
     if menu == "lobby-fetching" {
         m.net.room.as_mut().unwrap().fetching.insert(peers[0].into(), 45);
     }
+    // B936a: `HST_MODE_MENU=1` beside `HST_MENU=lobby`: the host's Mode (△) menu up over a Tournament lobby
+    if menu == "lobby" && std::env::var_os("HST_MODE_MENU").is_some() {
+        (m.net.hosting, m.net.room.as_mut().unwrap().tour) = (true, true);
+        m.mode_next(2, &mut Vec::new());
+    }
     if std::env::var("HST_MENU").as_deref() == Ok("lobby-ask") {
         // 2P brought a mod this machine doesn't have: the prompt
         let w = Wire { emotes: vec![], voices: vec![], shots: [None; 4], stats: None, power: [1.0; 4], arc: [1.0; 4], swing: 1.0, run: 1.0, disc: false, scale: 1.0, id: "x".into(), name: "Emi".into(), donor: 1, hand: 1.0, base: 1, overrides: vec![], ai_row: 1, names: vec![], parent: vec![], rest: vec![], looks: 7, dir: None };
