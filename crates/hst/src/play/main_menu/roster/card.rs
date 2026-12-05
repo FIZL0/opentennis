@@ -162,7 +162,7 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
     }
     // the stats, inset from the card's sides
     let inset = 18.0 * PX;
-    stats(d, if pl.random { None } else { Some(grades_of(text, who)) }, [ix + inset, cy, iw - 2.0 * inset, (foot_y - ROW_GAP * PY - cy).max(0.0)]);
+    stats(d, if pl.random { None } else { Some(super::super::played_grades::played(m, text, p, who)) }, [ix + inset, cy, iw - 2.0 * inset, (foot_y - ROW_GAP * PY - cy).max(0.0)]);
     // the foot: what it is on the left, where they are in a pill on the right
     let what = match (&f.rank, who) {
         (Some(rank), _) => format!("COM - {rank}"),

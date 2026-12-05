@@ -11,7 +11,7 @@ use bevy::prelude::*;
 
 use super::super::controls::Bindings;
 use super::tabs::{self, Line, Section};
-use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, RANDOM_TILE, STYLE_NAMES, Tex, Text, WHITE, Who, dev_name, grades_of, home, legend, look, pointer, shirt, tile_face};
+use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, RANDOM_TILE, STYLE_NAMES, Tex, Text, WHITE, Who, dev_name, home, legend, look, pointer, shirt, tile_face};
 
 mod draw;
 mod stats;
@@ -636,7 +636,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     let view = m.cursor_view(p);
     pills(d, view.as_ref().unwrap_or(m), text, bind, &s, p, at.pills, mine);
     let gy = iy + GRADES_Y * PY;
-    meters(d, if hidden { None } else { Some(grades_of(text, fm.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
+    meters(d, if hidden { None } else { Some(super::played_grades::played(m, text, p, fm.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
 
     // B481: a computer player a device here can take over: the join bar across its thumbnail and stats
     if let Some(style) = join_glyph(m, p) {

@@ -16,7 +16,7 @@ use bevy::prelude::*;
 
 use super::super::controls::Bindings;
 use super::roster::{BG, PX, PY, Seat, band, dashed, ellipsis, hex, ringed, rounded, seat, stats};
-use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, Press, RANDOM_TILE, STYLE_NAMES, Text, WHITE, Who, dev_name, grades_of, legend, look, pointer};
+use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, Press, RANDOM_TILE, STYLE_NAMES, Text, WHITE, Who, dev_name, legend, look, pointer};
 
 /// The top bar's height, the margins round the cards and the gap between them, a card's padding (mockup px).
 const TOP_BAR: f32 = 60.0;
@@ -206,11 +206,11 @@ fn seat_card(d: &mut Draw, m: &Menu, text: &Text, pads: &[Entity], card: [f32; 4
     if body[2] * 14.0 / 15.0 > body[3] * 1.1 {
         let half = (body[2] - 8.0 * PX) / 2.0;
         figure(d, m, text, &s, [ix, top, half, body[3]], p, picked, who);
-        style_stats(d, text, [ix + half + 8.0 * PX, top, half, body[3]], picked, who);
+        style_stats(d, m, text, [ix + half + 8.0 * PX, top, half, body[3]], p, picked, who);
     } else {
         let fh = (body[3] * 0.5).max(body[3] - 190.0 * PY).min(FACE * PY + FIGURE_LINES);
         figure(d, m, text, &s, [ix, top, iw, fh], p, picked, who);
-        style_stats(d, text, [ix, top + fh + 8.0 * PY, iw, body[3] - fh - 8.0 * PY], picked, who);
+        style_stats(d, m, text, [ix, top + fh + 8.0 * PY, iw, body[3] - fh - 8.0 * PY], p, picked, who);
     }
     let start = d.out.len();
     foot(d, m, pads, &s, [ix, foot_y, iw, FOOT * PY], p, kind, on, yours);
@@ -283,7 +283,7 @@ fn figure(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, [x, y, w, h]: [f32; 4],
 }
 
 /// The play style bar over the stats card (the roster card's own).
-fn style_stats(d: &mut Draw, text: &Text, [x, y, w, h]: [f32; 4], picked: bool, who: Who) {
+fn style_stats(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], p: usize, picked: bool, who: Who) {
     let sh = 24.0 * PY;
     rounded(d, [x, y, w, sh], 8.0, hex(look::INK), 128.0);
     let style = match who {
@@ -292,7 +292,7 @@ fn style_stats(d: &mut Draw, text: &Text, [x, y, w, h]: [f32; 4], picked: bool, 
         Who::Disc(c) => STYLE_NAMES[text.style[c].min(3)],
     };
     d.label(style, x + w / 2.0, y + 5.0 * PY, 14.0 * PY, w - 10.0 * PX, hex(0xffd23f));
-    let grades = (picked && !matches!(who, Who::Mod(i) if i >= text.mods.len())).then(|| grades_of(text, who));
+    let grades = (picked && !matches!(who, Who::Mod(i) if i >= text.mods.len())).then(|| super::played_grades::played(m, text, p, who));
     // rows as the select's, not stretched down a tall card
     stats(d, grades, [x, y + sh + 4.0 * PY, w, (h - sh - 4.0 * PY).clamp(0.0, 170.0 * PY)]);
 }
