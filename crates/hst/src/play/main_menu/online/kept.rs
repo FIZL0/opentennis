@@ -190,6 +190,18 @@ pub(super) fn stepped_away_note(old: Option<&crate::net::Room>, new: &crate::net
     Some(format!("{} is back in the lobby.", name(back)))
 }
 
+/// B922: a guest told when the host steps away from its own lobby kept open (so a Ready starts nothing until it's
+/// back), or comes back to it (`old`: the room before `new`).
+pub(super) fn host_away_note(old: Option<&crate::net::Room>, new: &crate::net::Room) -> Option<String> {
+    let away = |r: &crate::net::Room| r.stepped_away.contains("host");
+    let was = old.is_some_and(away);
+    if was == away(new) {
+        return None;
+    }
+    let name = new.names.get("host").cloned().unwrap_or_else(|| "The host".into());
+    Some(if was { format!("{name} is back in the lobby.") } else { format!("{name} stepped away from the lobby: the match starts once they're back.") })
+}
+
 /// B914: the network of a lobby kept open, held aside through a local match and given back with the menu. A mode
 /// switch takes the menu's resources with it, so without this the match's way back had no network and the kept lobby
 /// was dropped (`poll`).

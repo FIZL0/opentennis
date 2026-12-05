@@ -391,3 +391,26 @@ fn the_reopening_pad_takes_1p() {
     m.take_p1(pad(7));
     assert_eq!((m.p1, m.seats[0]), (Some(pad(7)), Some(pad(7))), "no 1P before");
 }
+
+/// B922: a guest is told when the host steps away from its own lobby kept open (a Ready then starts nothing until it's
+/// back), and when it's back.
+#[test]
+fn a_guest_hears_the_host_step_away_and_back() {
+    let mut m = in_lobby();
+    (m.net.hosting, m.net.me) = (false, "g1".into());
+    let mut r = m.net.room.clone().unwrap();
+    r.names.insert("host".into(), "Kim".into());
+    m.heard(Event::Room(r.clone()));
+    m.net.status.clear();
+    r.stepped_away.insert("host".into());
+    m.heard(Event::Room(r.clone()));
+    assert_eq!(m.net.status, "Kim stepped away from the lobby: the match starts once they're back.");
+    r.stepped_away.clear();
+    m.heard(Event::Room(r.clone()));
+    assert_eq!(m.net.status, "Kim is back in the lobby.");
+    // another guest stepping away is the host's business, not this guest's note
+    m.net.status.clear();
+    r.stepped_away.insert("g2".into());
+    m.heard(Event::Room(r));
+    assert_eq!(m.net.status, "");
+}

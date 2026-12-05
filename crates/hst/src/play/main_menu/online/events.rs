@@ -123,6 +123,10 @@ impl Menu {
                 if let Some(note) = v.hosting.then(|| kept::stepped_away_note(v.room.as_ref(), &r)).flatten() {
                     v.status = note;
                 }
+                // B922: a guest hears of the host stepping away from its own lobby kept open, or back
+                if let Some(note) = (!v.hosting).then(|| kept::host_away_note(v.room.as_ref(), &r)).flatten() {
+                    v.status = note;
+                }
                 // the lobby's singles or doubles is everyone's (a code join didn't choose)
                 self.doubles = r.doubles;
                 // B322: a guest shows the host's short code and its link (the host's own comes as `Event::Short`)
