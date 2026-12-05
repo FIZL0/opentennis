@@ -1,6 +1,3 @@
-//! Parked (F66): not added to the app for now, so the cut to the close-up and back is a hard cut; with no
-//! [`Dissolve`] resource [`court_share`] and [`shot_share`] give 1, so the panel and pop-ups show in full.
-//!
 //! K14: the post-point cut-away dissolves in and out as the original's does: when the shot of the player who decided
 //! the point takes over, and when the next serve cuts back to the court, the outgoing picture stays on screen and
 //! fades out over [`TICKS`] ticks (about a quarter of a second) on top of the incoming one. A plain blend: no blur, no

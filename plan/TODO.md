@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F83** Turn the between-point dissolve (F63, parked by F66) back on so the user can try it: uncomment app.add_plugins(cutaway_dissolve::plugin) in play.rs and drop the #[allow(dead_code)] + parked comments. Check: tools/check.sh -p hst-play cutaway_dissolve | files: crates/hst-play/src/play.rs, crates/hst-play/src/play/cutaway_dissolve.rs
 - [ ] **B941** Sakuragaoka: the stage's soccer ball (the passing/rolling ball prop, likely npc.rs type 15 'passing ball' and its routes) has a broken shadow and bounces off in the wrong direction compared with the original (user 2026-12-05). Find the prop, compare side by side with PCSX2 on the same court (tools/screenshot.sh vs --shot, several frames through a pass), fix its route/heading so it travels and bounces the way the original does, and fix its shadow (shape, place, follows the ball through bounces). Check: side-by-side shots in context/, journal notes; replay tests stay bit-exact. | files: crates/hst-sim/src/npc.rs, crates/hst-play/src/stage.rs, crates/hst-base/src/shadow.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
