@@ -28,7 +28,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B935** (follow-up, normal) Online Tournament and team-up lobbies (Challenge, Gauntlet, Daily): ○ out of them still leaves (asking with others in), so the next tile makes a fresh lobby; keep them across menus like Match's lobby while Online is on (found in B929's review: keepable() leaves them out, each has its own page flow back) | files: crates/hst/src/play/main_menu/online/kept.rs, crates/hst/src/play/main_menu/online/cup.rs, crates/hst/src/play/main_menu/online/team.rs | after: B929 | test: online
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
