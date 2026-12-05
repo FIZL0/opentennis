@@ -10,7 +10,7 @@ fn net(out: &[Effect]) -> Vec<Cmd> {
     out.iter().filter_map(|e| if let Effect::Online(Fx::Net(c)) = e { Some(c.clone()) } else { None }).collect()
 }
 
-const NONE: Press = Press { up: false, down: false, left: false, right: false, ok: false, back: false, card: false, prev: false, next: false, page: false, name: false, hand: false, kind_prev: false, kind_next: false, settings: false };
+const NONE: Press = Press { up: false, down: false, left: false, right: false, ok: false, back: false, card: false, prev: false, next: false, page: false, name: false, hand: false, kind_prev: false, kind_next: false, settings: false, mode: false };
 const OK: Press = Press { ok: true, ..NONE };
 const BACK: Press = Press { back: true, ..NONE };
 

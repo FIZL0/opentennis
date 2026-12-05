@@ -45,6 +45,10 @@ impl Menu {
         if let Some(fx) = self.takeover_point(act, tap) {
             return fx;
         }
+        // F81: the local Mode menu's choices
+        if let Some(fx) = self.mode_local_point(dev, act, tap) {
+            return fx;
+        }
         // B799: hovering a face for a computer player moves the picking human's cursor, not the card; a tap picks
         if let Act::Cell(..) = act {
             return self.with_com_cursor(dev, false, |m| m.point_at(dev, act, tap));

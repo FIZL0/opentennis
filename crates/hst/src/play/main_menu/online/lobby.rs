@@ -289,7 +289,7 @@ fn resume(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) ->
     }
 }
 
-/// B880: the legend's △, the online lobby's Mode / Swap team button (□ is Remove there, as on every screen).
+/// B880: the legend's △, the online lobby's Swap team button (F81: the host's Mode is L3, `legend::MODE_GLYPH`) (□ is Remove there, as on every screen).
 pub(in super::super) const LOBBY_MODE_GLYPH: u8 = 3;
 
 /// The top bar's Mode / Swap team button's art (none: no button for this machine to press): its glyph (B880: the
@@ -298,12 +298,13 @@ pub(in super::super) fn mode_glyph(m: &Menu, last: super::super::legend::Style) 
     let (lobby, guest) = (m.screen == Screen::Lobby, !m.net.hosting);
     // B906: a quick match still looking: 1P's □ (a tap) switches the mode it looks for
     let finding = !lobby && m.seats[0].is_some_and(|dev| m.quick_flips(dev));
-    let style = match guest {
-        _ if finding => frame::page_glyph_in(m, Some(0), last),
-        true => frame::page_glyph_in(m, if lobby { m.lobby_team() } else { (0..4).find(|&p| m.seats[p].is_some_and(|dev| m.online_team(dev).is_some())) }, last),
-        false => frame::page_glyph_in(m, (0..4).find(|&p| m.seats[p].is_some()), last).filter(|_| m.can_cycle()),
-    };
-    style.map(|s| (s, if lobby { LOBBY_MODE_GLYPH } else { roster::MODE_GLYPH }))
+    match guest {
+        _ if finding => frame::page_glyph_in(m, Some(0), last).map(|s| (s, roster::MODE_GLYPH)),
+        true => frame::page_glyph_in(m, if lobby { m.lobby_team() } else { (0..4).find(|&p| m.seats[p].is_some_and(|dev| m.online_team(dev).is_some())) }, last)
+            .map(|s| (s, if lobby { LOBBY_MODE_GLYPH } else { roster::MODE_GLYPH })),
+        // F81: the host's Mode button: L3 (keyboard: M) on both screens
+        false => frame::page_glyph_in(m, (0..4).find(|&p| m.seats[p].is_some()), last).filter(|_| m.can_cycle()).map(|s| (s, super::super::legend::MODE_GLYPH)),
+    }
 }
 
 /// F9: the mode pill of a Tournament lobby (F34: or a team-up one), drawn over Singles / Doubles: gold, its button's
@@ -339,7 +340,8 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
     // its □ on either screen (Swap team)
     // B906: a quick match still looking: 1P's □ (a tap) switches the mode it looks for
     let finding = !lobby && m.seats[0].is_some_and(|dev| m.quick_flips(dev));
-    let tap: fn(&mut Press) = if lobby { |k: &mut Press| k.card = true } else { |k: &mut Press| k.page = true };
+    // F81: the host's tap on the select is its L3 (the Mode menu)
+    let tap: fn(&mut Press) = if lobby { |k: &mut Press| k.card = true } else if !guest && !finding { |k: &mut Press| k.mode = true } else { |k: &mut Press| k.page = true };
     let glyph = mode_glyph(m, super::super::legend::last_style());
     // B795: a singles lobby has no team to swap to: its guests see Singles there, as the host does
     frame::bar_on(d, g, "", r.doubles, guest && r.doubles && !finding, glyph, (guest || !lobby).then(|| super::super::pointer::press(tap)), on(Item::Mode));

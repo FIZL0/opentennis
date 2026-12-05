@@ -4,6 +4,10 @@ use super::*;
 impl Menu {
     /// The character select: a device's own card.
     pub(super) fn chars_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        // F81: the local Mode menu up takes every press
+        if self.mode_local_step(dev, k, out) {
+            return;
+        }
         // F33: 1P's □ on another player's card removes them
         if self.remove_step(dev, k, out) {
             return;
@@ -72,8 +76,12 @@ impl Menu {
         if self.name_step(np, dev, k, out) {
             return;
         }
-        // B392: online, the host's 1P swaps the lobby's
-        if k.page && self.online_swap(dev, out) {
+        // F81: 1P's L3 (keyboard: M) on a local Match roster: the Mode menu
+        if self.mode_local_open(dev, k, out) {
+            return;
+        }
+        // B392 / F81: online, the host's L3 opens the lobby's Mode menu (B906: a quick match still looking flips on □)
+        if (k.mode || k.page && self.quick_flips(dev)) && self.online_swap(dev, out) {
             return;
         }
         // B522: a guest's moves its player to the other team
