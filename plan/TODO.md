@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F80** Safe Area setting goes further: today it tops out at 10% and on some TVs the main menu and HUD are still cut off. Add bigger steps past 10% (12.5%, 15%, 20%) to the Safe Area row (SAFE_AREAS, halves of a per cent, so 25/30/40), keep settings.txt round-tripping the new values, and update the MARGIN range doc in widescreen.rs (today 1..=20). Check: --shot of the main menu and a match at 20% with HST_SAFE unset shows everything inset and nothing clipped at 16:9 and 4:3; a settings test covers the new values. | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/options.rs, crates/hst/src/play/main_menu/tests/look_settings.rs, crates/hst-base/src/widescreen.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
