@@ -794,6 +794,8 @@ pub fn install(e: &Entry, root: &Path, upscaled: bool) {
     let (mut e, root) = (e.clone(), root.to_path_buf());
     let key = e.key();
     spawn(async move {
+        // B940: this thread only installs; the game's own disk reads and writes come first
+        crate::slow_disk::idle_io();
         let got = async {
             let m = match fetch(&e, &root, upscaled).await {
                 // re-uploaded since the listing (cached up to an hour): its meta.json now, and that zip
@@ -920,17 +922,18 @@ async fn download(e: &Entry, zip: &mut Zip) -> Result<(u64, String), String> {
 /// A download's zip until it's installed: `mods/.download-<author>-<id>.zip` beside the game (B339: one each, as
 /// several download at once), removed when dropped.
 #[cfg(not(target_arch = "wasm32"))]
-struct Zip(std::fs::File, std::path::PathBuf);
+struct Zip(std::fs::File, std::path::PathBuf, crate::slow_disk::Settle);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Zip {
     async fn create(root: &Path, whose: &str) -> Result<Self, String> {
         let p = root.join(format!(".download-{whose}.zip"));
         let f = std::fs::create_dir_all(root).and_then(|_| std::fs::File::create(&p)).map_err(|e| format!("can't write {}: {e}", p.display()))?;
-        Ok(Zip(f, p))
+        Ok(Zip(f, p, Default::default()))
     }
     async fn write(&mut self, b: &[u8]) -> Result<(), String> {
-        std::io::Write::write_all(&mut self.0, b).map_err(|e| format!("can't write {}: {e}", self.1.display()))
+        // B940: saved to disk as it comes, never more than `SETTLE_EVERY` waiting
+        std::io::Write::write_all(&mut self.0, b).and_then(|_| self.2.appended(&self.0, b.len() as u64)).map_err(|e| format!("can't write {}: {e}", self.1.display()))
     }
     async fn install(&self, root: &Path, id: &str, owner: &str) -> Result<Mod, String> {
         modfs::install_file(&self.1, root, Some(id), Some(owner))
