@@ -224,10 +224,30 @@ pub fn view_to_window([left, top, width, height]: [f32; 4], size: Vec2) -> [f32;
 /// but in the native phone apps (or with `HST_SAFE`), whose windows reach under the notch and the home indicator.
 static SAFE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 
-/// The safe-area insets in logical px of a `size` window (the touch pad's layout keeps clear of them too).
+/// The insets in logical px of a `size` window the touch pad's layout keeps clear of: the device's safe area, and B924
+/// the Safe Area setting's margin past it as the HUD and menus keep (`view`), so its buttons move in with them; at
+/// None still the device's (a button under the notch can't be pressed).
 pub fn safe_insets(size: Vec2) -> [f32; 4] {
-    let s = SAFE.each_ref().map(|a| f32::from_bits(a.load(Ordering::Relaxed)));
+    let s = pad_insets(SAFE.each_ref().map(|a| f32::from_bits(a.load(Ordering::Relaxed))), MARGIN.load(Ordering::Relaxed));
     [s[0] * size.x, s[1] * size.y, s[2] * size.x, s[3] * size.y]
+}
+
+/// B924: how much smaller the touch pad is drawn: the room inside its insets (`safe_insets`) over the room inside the
+/// device's own, the narrower way; 1 at Auto and None, so only a margin of the Safe Area setting shrinks it, with the
+/// menus it sits over.
+pub fn pad_scale() -> f32 {
+    pad_scale_for(SAFE.each_ref().map(|a| f32::from_bits(a.load(Ordering::Relaxed))), MARGIN.load(Ordering::Relaxed))
+}
+
+fn pad_scale_for(safe: [f32; 4], margin: u8) -> f32 {
+    let [l, t, r, b] = pad_insets(safe, margin);
+    let room = |a: f32, b: f32| (1.0 - a - b).max(0.05);
+    (room(l, r) / room(safe[0], safe[2])).min(room(t, b) / room(safe[1], safe[3])).min(1.0)
+}
+
+/// B924: the touch pad's insets (shares, as `SAFE`) for the device's `safe` ones under the Safe Area setting `margin`.
+fn pad_insets(safe: [f32; 4], margin: u8) -> [f32; 4] {
+    if margin == NO_MARGIN { safe } else { insets(safe, margin) }
 }
 
 /// B623: the game's window on a phone: on iOS the home indicator fades out while the game is played and a swipe from
@@ -293,6 +313,17 @@ fn follow_safe_area(window: Query<(&Window, Option<&bevy::window::RawHandleWrapp
     }
     if changed {
         info!("safe area {:?} in a {}×{} window", [l, t, r, b], w.width(), w.height());
+    }
+    // B924: the page's on-screen pad keeps the Safe Area setting's margin too, as `safe_insets` (sent as it changes)
+    #[cfg(target_arch = "wasm32")]
+    {
+        static SENT: std::sync::Mutex<Option<([f32; 4], f32)>> = std::sync::Mutex::new(None);
+        let want = (safe_insets(Vec2::new(ww, wh)), pad_scale());
+        let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
+        if *sent != Some(want) {
+            *sent = Some(want);
+            crate::web::touch_insets(want.0, want.1);
+        }
     }
 }
 
@@ -523,6 +554,21 @@ fn fixed_ratio_views() {
     assert_eq!(v(1280.0, 800.0, 3), Rect::new(0.0, 0.0, 1280.0, 800.0));
     assert_eq!(v(1280.0, 800.0, 2), Rect::new(0.0, 40.0, 1280.0, 760.0));
     assert!((share(1.6) - 5.0 / 6.0).abs() < 1e-6 && vshare(1.6) == 1.0);
+}
+
+#[test]
+fn touch_pad_insets_follow_the_safe_area_setting() {
+    // B924: the touch pad moves in with the menus at a margin, keeps the device's insets at Auto and None
+    let safe = [59.0 / 852.0, 0.0, 59.0 / 852.0, 21.0 / 393.0];
+    assert_eq!(pad_insets(safe, AUTO_MARGIN), safe);
+    assert_eq!(pad_insets(safe, NO_MARGIN), safe);
+    assert!(pad_insets(safe, 40).iter().all(|&v| (v - 0.2).abs() < 1e-6));
+    assert!(pad_insets(safe, 10).iter().zip([59.0 / 852.0, 0.05, 59.0 / 852.0, 21.0 / 393.0]).all(|(a, b)| (a - b).abs() < 1e-6));
+    // and shrinks with them: not at Auto or None, by the narrower room at 20 %
+    assert_eq!(pad_scale_for(safe, AUTO_MARGIN), 1.0);
+    assert_eq!(pad_scale_for(safe, NO_MARGIN), 1.0);
+    assert!((pad_scale_for(safe, 40) - 0.6 / (1.0 - 21.0 / 393.0)).abs() < 1e-5);
+    assert!((pad_scale_for([0.0; 4], 40) - 0.6).abs() < 1e-5);
 }
 
 #[test]

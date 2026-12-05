@@ -48,6 +48,7 @@ pub(super) mod cursor;
 pub(crate) mod flame;
 pub(crate) mod legend;
 mod child;
+mod safe_reach;
 mod confirm;
 /// M195: the main menu's Continue card's saves and the Continue screen.
 mod continue_cup;
@@ -174,6 +175,8 @@ struct Grid {
     detail: [f32; 4],
     /// How far the view reaches past each side of the 4:3 screen (640 units; B297's main screen).
     extra: f32,
+    /// B924: the window and the touch pad around the view (`safe_reach`).
+    reach: safe_reach::Reach,
 }
 
 impl Default for Grid {
@@ -205,7 +208,7 @@ impl Grid {
         } else {
             [left, y + 8.0, w, bottom - y - 8.0]
         };
-        Grid { view: [-ex, -ey, 640.0 + ex, 432.0 + ey], strip, detail, extra: ex }
+        Grid { view: [-ex, -ey, 640.0 + ex, 432.0 + ey], strip, detail, extra: ex, reach: Default::default() }
     }
 }
 
@@ -250,7 +253,8 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
     super::split_view::STACKED.store(menu.settings.split_stacked, std::sync::atomic::Ordering::Relaxed);
     legend::LAYOUT.store(menu.settings.button_icons, std::sync::atomic::Ordering::Relaxed);
     let Ok(w) = window.single() else { return };
-    let g = Grid::fit_at(super::widescreen::aspect(w), menu.settings.apply_menu_scale_on(w, menu.screen));
+    let k = menu.settings.apply_menu_scale_on(w, menu.screen);
+    let g = Grid { reach: safe_reach::of_window(w, k), ..Grid::fit_at(super::widescreen::aspect(w), k) };
     let resized = menu.grid != g;
     if resized {
         menu.grid = g;

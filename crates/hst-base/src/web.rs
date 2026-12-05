@@ -515,6 +515,16 @@ pub fn safe_area() -> Option<[f32; 4]> {
     Some(out)
 }
 
+/// B924: the page's on-screen pad's insets (left, top, right, bottom, CSS px of the canvas: the safe area's and the Safe
+/// Area setting's margin past it, `widescreen::safe_insets`) and how much smaller it's drawn with them
+/// (`widescreen::pad_scale`), as the native pad lays out (`web/touch.js` `hstTouchInsets`).
+pub fn touch_insets([l, t, r, b]: [f32; 4], scale: f32) {
+    if let Some(f) = page_fn("hstTouchInsets") {
+        let args = js_sys::Array::of5(&l.into(), &t.into(), &r.into(), &b.into(), &scale.into());
+        let _ = f.apply(&JsValue::NULL, &args);
+    }
+}
+
 /// A menu is up (B221: it takes taps itself) or a match is on: in a menu the page's on-screen pad keeps its stick to a
 /// fixed corner circle so taps elsewhere reach the menu (B244); in a match the stick follows the thumb.
 pub fn touch_menu(on: bool) {

@@ -79,15 +79,17 @@ let menu = false;
 const css = `
 /* B333: over the canvas, sized like it from the screen's current size (index.html) */
 .touch { position: fixed; left: 0; top: 0; width: var(--app-w, 100vw); height: var(--app-h, 100dvh); z-index: 10; pointer-events: none; user-select: none; -webkit-user-select: none;
-  --u: min(7vw, 12.5vh); font: 600 calc(var(--u) * .42) system-ui, sans-serif; color: #fff; }
+  --u: calc(min(7vw, 12.5vh) * var(--pad-k, 1)); font: 600 calc(var(--u) * .42) system-ui, sans-serif; color: #fff; }
 .touch[hidden] { display: none; }
 /* B314: the inset the layer's bottom keeps clear (the home indicator); its top keeps the screen's top clear (the
    shoulders, Select, Start) */
-.touch { --safe-b: env(safe-area-inset-bottom); }
+/* B924: and the Safe Area setting's margin past them (hstTouchInsets), as the game's menus keep; smaller with it */
+.touch { --safe-b: max(env(safe-area-inset-bottom), var(--ui-b, 0px)); --sl: max(env(safe-area-inset-left), var(--ui-l, 0px));
+  --sr: max(env(safe-area-inset-right), var(--ui-r, 0px)); --st: max(env(safe-area-inset-top), var(--ui-t, 0px)); }
 .touch .zone { position: absolute; left: 0; top: 18%; bottom: 0; width: 45%; pointer-events: auto; touch-action: none; }
 .touch .base, .touch .knob { position: absolute; border-radius: 50%; transform: translate(-50%, -50%); }
 .touch.menu .zone { top: auto; width: calc(var(--u) * 2.6); height: calc(var(--u) * 2.6); border-radius: 50%;
-  left: calc(env(safe-area-inset-left) + var(--u) * .4); bottom: calc(var(--safe-b) + var(--u) * .4); }
+  left: calc(var(--sl) + var(--u) * .4); bottom: calc(var(--safe-b) + var(--u) * .4); }
 .touch .base { width: calc(var(--u) * 2.6); height: calc(var(--u) * 2.6); background: #fff2; border: 2px solid #fff5; }
 .touch .knob { width: calc(var(--u) * 1.2); height: calc(var(--u) * 1.2); background: #fff6; }
 .touch button { position: absolute; pointer-events: auto; touch-action: none; border: 2px solid #fff5; background: #0004;
@@ -105,29 +107,29 @@ const css = `
 .touch button b + i { margin-top: calc(var(--u) * .06); opacity: .85; }
 /* B312: chat, an icon on Select/Start's small button: right of Start; upright there's no room on that row (L1/R1 all
    but touch Select/Start), so it sits centred under the two */
-.touch button.chat { left: calc(50% + var(--u) * 2.4); top: calc(env(safe-area-inset-top) + var(--u) * .3); }
-@media (orientation: portrait) { .touch button.chat { left: calc(50% - var(--u) * .75); top: calc(env(safe-area-inset-top) + var(--u) * 1.2); } }
+.touch button.chat { left: calc(50% + var(--u) * 2.4); top: calc(var(--st) + var(--u) * .3); }
+@media (orientation: portrait) { .touch button.chat { left: calc(50% - var(--u) * .75); top: calc(var(--st) + var(--u) * 1.2); } }
 .touch button.chat svg { width: calc(var(--u) * .42); height: calc(var(--u) * .42); vertical-align: middle; fill: currentColor; }
 /* B112: upright, the pad sits under the picture (the 4:3 screen is letterboxed mid-height), sized by the width */
-@media (orientation: portrait) { .touch { --u: min(12vw, 7vh); } .touch:not(.menu) .zone { top: 50%; } }
+@media (orientation: portrait) { .touch { --u: calc(min(12vw, 7vh) * var(--pad-k, 1)); } .touch:not(.menu) .zone { top: 50%; } }
 /* B313: upright, the shoulders and Select/Start sit over the face buttons, not along the top edge:
    there the status bar and the notch (viewport-fit=cover) covered them, and the thumbs are at the bottom anyway */
-@media (orientation: portrait) { .touch button.small { top: auto !important; bottom: calc(env(safe-area-inset-bottom) + var(--u) * 4.1) !important; } }
+@media (orientation: portrait) { .touch button.small { top: auto !important; bottom: calc(var(--safe-b) + var(--u) * 4.1) !important; } }
 /* B531: chat's spot upright, centred under Select/Start (the rule above had put it on top of them) */
-@media (orientation: portrait) { .touch button.small.chat { bottom: calc(env(safe-area-inset-bottom) + var(--u) * 3.2) !important; } }
+@media (orientation: portrait) { .touch button.small.chat { bottom: calc(var(--safe-b) + var(--u) * 3.2) !important; } }
 `;
 // face buttons in a diamond for the right thumb, shoulders and Select/Start along the top
-const right = (x, y) => `right: calc(env(safe-area-inset-right) + var(--u) * ${x}); bottom: calc(var(--safe-b) + var(--u) * ${y})`;
+const right = (x, y) => `right: calc(var(--sr) + var(--u) * ${x}); bottom: calc(var(--safe-b) + var(--u) * ${y})`;
 // B662: a face button shows its symbol with what it does under it, a small one only the word (`hstTouchLabels`)
 const layout = [
   ['cross', right(1.4, 0.3), '', '✕'],
   ['circle', right(0.2, 1.5), '', '○'],
   ['square', right(2.6, 1.5), '', '□'],
   ['triangle', right(1.4, 2.7), '', '△'],
-  ['l1', 'left: calc(env(safe-area-inset-left) + var(--u) * .4); top: calc(env(safe-area-inset-top) + var(--u) * .3)', 'small'],
-  ['r1', 'right: calc(env(safe-area-inset-right) + var(--u) * .4); top: calc(env(safe-area-inset-top) + var(--u) * .3)', 'small'],
-  ['select', 'left: calc(50% - var(--u) * 1.8); top: calc(env(safe-area-inset-top) + var(--u) * .3)', 'small'],
-  ['start', 'left: calc(50% + var(--u) * .3); top: calc(env(safe-area-inset-top) + var(--u) * .3)', 'small'],
+  ['l1', 'left: calc(var(--sl) + var(--u) * .4); top: calc(var(--st) + var(--u) * .3)', 'small'],
+  ['r1', 'right: calc(var(--sr) + var(--u) * .4); top: calc(var(--st) + var(--u) * .3)', 'small'],
+  ['select', 'left: calc(50% - var(--u) * 1.8); top: calc(var(--st) + var(--u) * .3)', 'small'],
+  ['start', 'left: calc(50% + var(--u) * .3); top: calc(var(--st) + var(--u) * .3)', 'small'],
 ];
 // a word's font size in `u`: .22 under a symbol, .3 on a small button, shrunk to fit its width (bold system-ui runs
 // about .6 em a letter)
@@ -379,6 +381,13 @@ let started = false;
 window.hstTouchStart = () => {
   started = true;
   update();
+};
+// B924: the Safe Area setting's insets (CSS px, the device's included) and how much smaller the pad is drawn with
+// them (web.rs touch_insets), on the page so every layer has them
+window.hstTouchInsets = (l, t, r, b, k) => {
+  const s = document.documentElement.style;
+  [['--ui-l', l], ['--ui-t', t], ['--ui-r', r], ['--ui-b', b]].forEach(([n, v]) => s.setProperty(n, `${v}px`));
+  s.setProperty('--pad-k', `${k}`);
 };
 window.hstTouchMenu = on => {
   menu = on;

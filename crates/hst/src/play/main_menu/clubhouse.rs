@@ -220,7 +220,7 @@ impl Menu {
         let sel = self.sel.min(rows.len() - 1);
         let on_switch = rows[sel] == Row::Switch;
         if k.up || k.down || k.left || k.right {
-            let lay = lay(self.grid.view, &rows);
+            let lay = lay(self.club_view(), &rows);
             let rects = lay.rects(&rows);
             // ↑ from the top tiles: the switch over them (not a pill beside it)
             let top = lay.tiles.first().map_or(f32::MIN, |t| t[1]);
@@ -435,7 +435,7 @@ pub(super) fn moves(m: &Menu) -> bool {
     if rows[sel] == Row::Switch {
         return true;
     }
-    let rects = lay(m.grid.view, &rows).rects(&rows);
+    let rects = lay(m.club_view(), &rows).rects(&rows);
     [Press { left: true, ..Default::default() }, Press { right: true, ..Default::default() }]
         .into_iter()
         .any(|k| super::online::pill_step(&rects, sel, k) != sel)
@@ -444,11 +444,12 @@ pub(super) fn moves(m: &Menu) -> bool {
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     let rows = m.main_rows();
     let sel = m.sel.min(rows.len() - 1);
-    let lay = lay(m.grid.view, &rows);
+    let lay = lay(m.club_view(), &rows);
     let t = d.clock;
     let hour = hour(t);
     let (top, low, wash) = time_of_day(hour);
-    backdrop(d, m, lay.view, t, top, low, wash);
+    // B924: the backdrop out to the window's edges, past the safe area and the Safe Area margin the UI keeps in from
+    backdrop(d, m, m.grid.reach.out_to_window(lay.view), t, top, low, wash);
     tiles(d, m, text, &rows, sel, &lay, t);
     switch::draw(d, m, &lay, rows[sel] == Row::Switch, t);
     pills(d, &rows, sel, &lay);
