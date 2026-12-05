@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B937** Online lobby top bar, small window: the room code button is crushed — the 'Online, joinable' status pill draws over it so only one letter of the code shows (between Public and Doubles). At any window size the code must stay fully readable: shrink/wrap the row or move the status pill, never overlap. Check: narrow window shot (e.g. 800x600 and a phone size) shows Copy link, Public, the full code, the status and Doubles with no overlap; add a layout test that the code rect doesn't intersect its neighbours. | files: crates/hst/src/play/main_menu/online/draw.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
