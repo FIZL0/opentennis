@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B940** Mod downloads freeze the game on slow disks: on the Steam Deck, installing the 1.6 GB HD pack (4,386 files) to the SD card froze the menu for 46 s (one 46,437 ms frame; render sort took 1.2 s for 24 meshes, so the whole process was starved). The install thread fills the page cache with dirty pages faster than the SD card can write them; the game binary and its log are on the same card, so page faults and log writes wait behind that queue. Fix: on Linux, give the install thread idle I/O priority (ioprio_set, IOPRIO_CLASS_IDLE) and flush each written file (or every ~32 MB) so dirty data stays small. Check: download a large pack to a slow disk and no frame over ~200 ms in hst-log.txt (slow frame lines). | files: crates/hst-base/src/modstore.rs, crates/hst-base/src/modfs.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
