@@ -54,6 +54,10 @@ impl Menu {
             out.push(Effect::Sound(2));
             return;
         }
+        // the lobby told before the network goes, so its guests see it gone at once
+        if self.lobby_kept() {
+            out.push(Effect::Online(super::super::online::Fx::Net(crate::net::Cmd::Leave)));
+        }
         self.kept_drop();
         let to = if self.club.party == Party::Online { Party::Solo } else { Party::Online };
         self.party_set(to, out);
@@ -72,7 +76,8 @@ impl Menu {
             let leave = k.ok && *row == 0;
             self.club.off_ask = None;
             if leave {
-                // nobody else is asked about now: the lobby left, Online off
+                // nobody else is asked about now: the lobby left (told first), Online off
+                out.push(Effect::Online(super::super::online::Fx::Net(crate::net::Cmd::Leave)));
                 self.kept_drop();
                 self.party_flip(out);
             } else {

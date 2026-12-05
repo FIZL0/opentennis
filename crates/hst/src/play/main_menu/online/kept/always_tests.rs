@@ -87,6 +87,7 @@ fn the_toggle_off_leaves_alone_at_once() {
     let mut fx = Vec::new();
     m.party_flip(&mut fx);
     assert!(fx.contains(&Effect::Online(Fx::Off)), "{fx:?}");
+    assert_eq!(net(&fx), [Cmd::Leave], "the lobby told before the network goes: {fx:?}");
     assert!(!m.lobby_kept() && m.net.room.is_none() && m.net.short.is_empty());
 }
 
@@ -110,6 +111,7 @@ fn the_toggle_off_asks_with_another_person_in() {
     m.step(Dev::Keys, UP);
     let fx = m.step(Dev::Keys, OK);
     assert!(fx.contains(&Effect::Online(Fx::Off)) && !m.lobby_kept() && m.net.room.is_none(), "{fx:?}");
+    assert_eq!(net(&fx), [Cmd::Leave], "{fx:?}");
     assert_eq!(m.screen, Screen::Main);
 }
 
