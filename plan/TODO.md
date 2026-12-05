@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **F89** Redo the trophy icon: the current drawn trophy looks poor. Draw a cleaner cup (bowl, two handles, stem, base) that reads at small sizes. Check: --shot of every screen that draws it, before/after in the journal. | files: crates/hst/src/play/main_menu/arena.rs
 - [ ] **B945** Spamming emotes in the online lobby restarts them: a new emote must wait until the current one has finished, as in a match. Check: a test that a second flick during an emote is ignored (or queued) until it ends. | files: crates/hst/src/play/main_menu/plate_emote.rs, crates/hst/src/play/main_menu/previews.rs
 - [ ] **B944** Instant replays cull the umpire stand, so the umpire floats in the air. Never cull the umpire stand while a replay plays (it goes with the umpire). Check: a test that the stand stays visible through a replay camera, plus a --shot of a replay. | files: crates/hst-play/src/play/instant_replay.rs, crates/hst-base/src/cull.rs
 - [ ] **B943** Lob sound keeps going after a lob is hit following a fault: it repeats and plays oddly. Make the lob cue play once per lob and stop when the point ends or a new serve starts. Check: a test that a lob after a fault fires the cue once and nothing after the point ends. | files: crates/hst-play/src/play/smash_marker.rs, crates/hst-base/src/audio.rs
