@@ -186,3 +186,22 @@ fn the_local_menu_fits_any_aspect() {
         }
     }
 }
+
+/// The Daily challenge goes to its page (the day's board fetched) with the seats kept; Tournament: Doubles opens a
+/// fresh cup as doubles.
+#[test]
+fn daily_and_tournament_doubles() {
+    let mut m = roster();
+    let seats = m.seats;
+    m.step(Dev::Keys, L3);
+    cursor_to(&mut m, Choice::Team(crate::net::daily::TEAM_DAILY));
+    let fx = m.step(Dev::Keys, OK);
+    assert_eq!((m.screen, m.mode_local, m.seats), (Screen::Online, None, seats), "{fx:?}");
+    assert!(fx.contains(&Effect::Online(super::super::online::Fx::Load)), "{fx:?}");
+    let mut m = roster();
+    m.step(Dev::Keys, L3);
+    cursor_to(&mut m, Choice::Tour(true));
+    m.step(Dev::Keys, OK);
+    assert_eq!(m.screen, Screen::Tournament);
+    assert!(m.tour.cup.is_some() || m.tour.entry.rules.doubles, "a fresh cup: doubles");
+}
