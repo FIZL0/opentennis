@@ -38,6 +38,8 @@ mod tests_cursor;
 mod tests_kinds;
 #[cfg(test)]
 mod tests_next;
+#[cfg(test)]
+mod tests_board;
 
 use std::sync::{Arc, Mutex};
 

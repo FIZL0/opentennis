@@ -229,6 +229,17 @@ pub fn reset_time(offset: i32, clock12: bool) -> String {
     }
 }
 
+/// F86: how long until the day rolls over (00:00 UTC) from unix time `secs`: "Resets in 5h 12m", "Resets in 12m",
+/// "Resets in under a minute".
+pub fn reset_in(secs: i64) -> String {
+    let mins = (86_400 - secs.rem_euclid(86_400)) / 60;
+    match (mins / 60, mins % 60) {
+        (0, 0) => "Resets in under a minute".into(),
+        (0, m) => format!("Resets in {m}m"),
+        (h, m) => format!("Resets in {h}h {m}m"),
+    }
+}
+
 /// One slot's entries and when it was written (Ok(None): nobody wrote it today).
 async fn read(day: &str, i: usize, doubles: bool) -> Result<Option<(Vec<Entry>, i64)>, String> {
     let r = n0_future::time::timeout(std::time::Duration::from_secs(20), super::relay_get(&record(day, i, doubles))).await;
@@ -343,6 +354,17 @@ mod tests {
         assert_eq!(LocalStyle::of("zh-Hant-TW").order, DateOrder::Ymd);
         assert_eq!(LocalStyle::of(""), LocalStyle::of("en_US"));
         assert_eq!(LocalStyle::of("C.UTF-8"), LocalStyle::of("en_US"));
+    }
+
+    /// F86: the countdown to the next UTC day.
+    #[test]
+    fn daily_board_reset_in() {
+        let day = 20_000 * 86_400;
+        assert_eq!(reset_in(day), "Resets in 24h 0m");
+        assert_eq!(reset_in(day + 86_400 - 5 * 3600 - 12 * 60 - 30), "Resets in 5h 12m");
+        assert_eq!(reset_in(day + 86_400 - 12 * 60), "Resets in 12m");
+        assert_eq!(reset_in(day + 86_400 - 59), "Resets in under a minute");
+        assert_eq!(reset_in(-60), "Resets in 1m");
     }
 
     /// Furthest first, then the game difference; a player's second run keeps only their better one.
