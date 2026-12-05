@@ -1,6 +1,6 @@
 //! F34: an online lobby's Team up (concept K5, option A): the lobby's people play doubles together against the
 //! computer, sharing one run of Gauntlet or Challenge. The host picks the mode (the Online menu's Team up bar, or the
-//! lobby's mode pill on from Tournament or once in team-up: a small menu of Gauntlet, Challenge, or Singles, the party
+//! lobby's mode pill on from Tournament or once in team-up: a small menu of Gauntlet, Challenge, or Match (a plain lobby), the party
 //! kept; F42) and
 //! drives the run's pages; the room carries the run to every machine (`Room::run`), which follows it.
 //!
@@ -34,10 +34,16 @@ use crate::play::tournament::Dice;
 /// The lobby's name for the host's machine.
 const HOST: &str = "host";
 
-/// The Team up menu's rows over a lobby (Singles leaves team-up, the party kept; F73: Tournament asks Singles or
+/// The Team up menu's rows over a lobby (Match leaves team-up for a plain lobby, the party kept; F73: Tournament asks Singles or
 /// Doubles first).
-const LOBBY_ROWS: [&str; 6] = ["Gauntlet", "Challenge", "Daily challenge", "Tournament", "Singles", "Cancel"];
+const LOBBY_ROWS: [&str; 6] = ["Gauntlet", "Challenge", "Daily challenge", "Tournament", "Match", "Cancel"];
 pub(super) const TOUR_ROW: usize = 3;
+
+/// B930: the Team up menu's row `i` as it reads (for the checks).
+#[cfg(test)]
+pub(super) fn lobby_row(i: usize) -> Option<&'static str> {
+    LOBBY_ROWS.get(i).copied()
+}
 const SINGLES_ROW: usize = 4;
 
 /// Team up's state on this machine (`View::team`).
@@ -169,9 +175,13 @@ impl Menu {
     }
 
     /// The host's mode pill (□, Tab or a tap): Singles → Doubles → Tournament as before; from Tournament (F42) or on a
-    /// team-up lobby, the Team up menu (Gauntlet, Challenge, or on to Singles), the party kept. It opens on the
-    /// lobby's own mode (B900; from Tournament its Tournament row, Singles under it).
+    /// team-up lobby, the Team up menu (Gauntlet, Challenge, or on to Match: a plain lobby, singles), the party kept. It opens on the
+    /// lobby's own mode (B900; from Tournament its Tournament row, Match under it).
     pub(super) fn mode_next(&mut self, sound: u8, out: &mut Vec<Effect>) {
+        // B930: the cup's Singles / Doubles menu up: it's the one popup, the mode menu waits for it
+        if self.cup_format_page_up() {
+            return;
+        }
         let Some(r) = self.net.room.as_ref() else { return };
         if r.team != 0 || r.tour {
             // B900: on the lobby's own mode; the lobby (and its mode pill) as it is until a row is chosen
@@ -260,7 +270,7 @@ impl Menu {
         true
     }
 
-    /// B900: the Team up menu's row of the lobby's mode (a plain lobby's: Singles).
+    /// B900: the Team up menu's row of the lobby's mode (a plain lobby's: Match).
     fn mode_row(r: &Room) -> usize {
         match r.team {
             TEAM_GAUNTLET => 0,
