@@ -469,6 +469,13 @@ fn is_active(m: &Menu, n: usize, p: usize) -> bool {
     picking(p) || m.players[p].ready || m.contest.is_some()
 }
 
+/// B934: seat `p`'s card face: the select with the COM cursor of the human picking for it (while that is off the card's
+/// own tile) in the card's place, else as it is. What the face shows (thumbnail, name, stats, pills) follows the
+/// cursor; the card's pick changes only on ✕ (B799).
+pub(super) fn card_face(m: &Menu, p: usize) -> std::borrow::Cow<'_, Menu> {
+    m.cursor_view(p).map_or(std::borrow::Cow::Borrowed(m), std::borrow::Cow::Owned)
+}
+
 /// Player `p`'s column; `mine`: the pointer's device picks for it (its pills take taps).
 #[allow(clippy::too_many_arguments)]
 fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity], c: &Columns, p: usize, mine: bool) {
@@ -503,6 +510,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         return add_com_card(d, m, &s, at.card, p);
     }
     let active = is_active(m, n, p) || m.com_added(p);
+    // B934: the face (thumbnail, names, stats) says what the COM cursor hovers, as the pills do
+    let face = card_face(m, p);
+    let (fm, fpl) = (&*face, face.players[p]);
     let human = matches!(m.seats[p], Some(Dev::Keys | Dev::Pad(_))) || m.remote(p).is_some_and(|s| s.human());
     // an unjoined seat: an empty card, dashed and dim, its number and the join prompt in the middle; B434: a seat held
     // open for a device and an online seat waiting for a player too: no figure in either, it reads as an open seat
@@ -535,17 +545,17 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         Some(st) => m.net.room.as_ref().and_then(|r| r.names.get(&st.peer)).map_or("Online".to_string(), |n| n.clone()),
         None if m.seats[p] == Some(Dev::Open) => "Open".into(),
         // B573: a computer player's rank under its character, as on its online card and the confirm plate
-        None if m.seats[p].is_none() && !pl.random => com_line(m, text, p),
+        None if m.seats[p].is_none() && !fpl.random => com_line(fm, text, p),
         // F6: on Random with a costume picked, its rank where every disc character has the same for it
-        None if let Some(line) = random_com_line(m, text, p) => line,
+        None if let Some(line) = random_com_line(fm, text, p) => line,
         None => dev_name(m.seats[p], pads),
     };
-    let name = match m.who(p) {
-        _ if pl.random => "Random".to_string(),
+    let name = match fm.who(p) {
+        _ if fpl.random => "Random".to_string(),
         _ if !active => "-".to_string(),
         Who::Mod(i) => m.mods[i].name.clone(),
         // B234: another machine's mod this one doesn't have: its own name over the donor's looks
-        Who::Disc(ch) => m.remote_mod_name(p).unwrap_or(CHAR_NAMES[ch]).to_string(),
+        Who::Disc(ch) => fm.remote_mod_name(p).unwrap_or(CHAR_NAMES[ch]).to_string(),
     };
     // the side pill: "Swap teams" with the seat's own □ / X / Tab while its device can switch (doubles), else its side
     let swap = match m.seats[p] {
@@ -588,7 +598,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     d.centred(&num, px + pw / 2.0, py + (ph - big) / 2.0, big, s.ring);
     d.out[start..].iter_mut().for_each(|q| q.alpha = 26.0);
     if active {
-        if pl.random {
+        if fpl.random {
             let fw = (pw - 8.0 * PX).min((ph - 8.0 * PY) * 92.0 / 68.0);
             d.q(C02, RANDOM_TILE, [px + (pw - fw) / 2.0, py + (ph - fw * 68.0 / 92.0) / 2.0, fw, fw * 68.0 / 92.0], WHITE, 128.0);
         } else {
@@ -603,13 +613,13 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     }
     // beside it: the character's name and play style, the pills (they say the hand and costume), the grades
     let [ix, iy, iw, ih] = at.info;
-    let hidden = pl.random || !active;
+    let hidden = fpl.random || !active;
     let ns = NAME_S * PY;
     let style_of = |w: Who| match w {
         Who::Mod(i) => text.mods[i].0,
         Who::Disc(ch) => text.style[ch],
     };
-    let style = (!hidden).then(|| STYLE_NAMES[style_of(m.who(p)).min(3)]);
+    let style = (!hidden).then(|| STYLE_NAMES[style_of(fm.who(p)).min(3)]);
     let (ss, sgap) = (STYLE_S * PY, 7.0 * PX);
     // the name gives up room to the style only down to half the line
     let sw = style.map_or(0.0, |st| d.width(st, ss) + sgap);
@@ -624,7 +634,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     let view = m.cursor_view(p);
     pills(d, view.as_ref().unwrap_or(m), text, bind, &s, p, at.pills, mine);
     let gy = iy + GRADES_Y * PY;
-    meters(d, if hidden { None } else { Some(grades_of(text, m.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
+    meters(d, if hidden { None } else { Some(grades_of(text, fm.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
 
     // B481: a computer player a device here can take over: the join bar across its thumbnail and stats
     if let Some(style) = join_glyph(m, p) {

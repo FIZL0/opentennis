@@ -133,3 +133,62 @@ fn compact_cards_leave_the_rest_to_the_rosters() {
         }
     }
 }
+
+/// B934: 1P swaps its hand (Select), readies, adds 2P's computer player and moves the COM cursor onto Random, then
+/// onto a character: the computer's card face (the 3D thumbnail, the name, the stats and the hand) follows the
+/// hovered pick, not the card's own pick (1P's character, B216) that stays until ✕ (B799).
+#[test]
+fn a_com_card_face_follows_its_cursor() {
+    use super::super::{Press, Screen, Quad};
+    let press = |f: fn(&mut Press) -> &mut bool| {
+        let mut k = Press::default();
+        *f(&mut k) = true;
+        k
+    };
+    let (ok, left, right, hand) = (press(|k| &mut k.ok), press(|k| &mut k.left), press(|k| &mut k.right), press(|k| &mut k.hand));
+    let mut m = Menu::default();
+    m.step(Dev::Keys, ok);
+    m.step(Dev::Keys, ok); // Singles on Local's mode list
+    assert_eq!(m.screen, Screen::Chars);
+    m.step(Dev::Keys, right); // from Random onto the first character
+    m.step(Dev::Keys, hand);
+    assert!(m.players[0].swap);
+    m.step(Dev::Keys, ok);
+    let q = (0..m.players()).find(|&q| m.add_com_slot(q)).unwrap();
+    m.add_com_at(q, Dev::Keys, &mut Vec::new());
+    assert_eq!(m.driven(Dev::Keys), Some(1));
+    let card = m.players[1];
+    assert!(!card.random);
+    let t = super::super::pointer::tests::text_with_mods(0);
+    let quads = |m: &Menu| -> Vec<Quad> { super::super::drawn(m, &t, &Bindings::default(), &[], 0, 0.0).out };
+    let thumb = |m: &Menu| columns(super::super::Grid::fit(4.0 / 3.0).view, m.players()).parts(1).preview;
+    let inside = |r: [f32; 4], c: [f32; 4]| r[0] >= c[0] - 1e-3 && r[1] >= c[1] - 1e-3 && r[0] + r[2] <= c[0] + c[2] + 1e-3 && r[1] + r[3] <= c[1] + c[3] + 1e-3;
+    // the COM cursor onto the Random card ('?'): the card stays, its face is Random's
+    m.step(Dev::Keys, left);
+    m.step(Dev::Keys, left);
+    assert_eq!(m.grid_cell(1), None, "the cursor on Random");
+    assert_eq!(m.players[1], card, "B799: the card stays till ✕");
+    let at = thumb(&m);
+    let drawn = quads(&m);
+    assert!(!drawn.iter().any(|q| q.tex == Tex::Preview(1)), "no 3D character on 2P's thumbnail while it hovers Random");
+    assert!(drawn.iter().any(|q| q.tex == C02 && q.src == RANDOM_TILE && inside(q.dst, at)), "the '?' card on 2P's thumbnail");
+    assert!(card_face(&m, 1).players[1].random, "the face is Random's (its name and hidden stats)");
+    // onto a character other than the card's: that character, in the cursor's costume and hand
+    m.step(Dev::Keys, right);
+    m.step(Dev::Keys, right);
+    m.step(Dev::Keys, right);
+    let hovered = m.grid_cell(1);
+    assert!(hovered.is_some() && hovered != m.cell(1));
+    let face = card_face(&m, 1);
+    assert_eq!(face.cell(1), hovered);
+    assert_eq!(Some(face.who(1)), hovered, "the name, play style and stats are the hovered character's");
+    assert!(!face.players[1].random);
+    assert_eq!(super::super::previews::card_key(&m, 1), face.preview_pick(1), "the 3D preview draws the hovered character");
+    assert!(quads(&m).iter().any(|q| q.tex == Tex::Preview(1)));
+    // Select there flips the face's hand, not the card's
+    let swap = card_face(&m, 1).players[1].swap;
+    m.step(Dev::Keys, hand);
+    assert_eq!(m.players[1].swap, card.swap, "the card's hand stays");
+    assert_eq!(card_face(&m, 1).players[1].swap, !swap);
+    assert_eq!(super::super::previews::card_swap(&m, 1), !swap, "the 3D preview mirrors with the cursor's hand");
+}
