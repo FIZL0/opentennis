@@ -847,9 +847,13 @@ impl Menu {
             _ => return Some(None),
         };
         let person = if self.doubles { p % 2 } else { 0 };
-        // F90: a computer player's card says so while the computer plays it (a person who took it has none)
+        // F90: a computer player's card says so while the computer plays it; a person who took it, their own name
         if !c.entry.entrants[e].human() {
-            return Some(self.bot(p).then(|| "Computer".to_string()));
+            return Some(match self.seats[p] {
+                None => Some("Computer".to_string()),
+                Some(Dev::Open) => None,
+                Some(d) => self.own_name(d, false),
+            });
         }
         Some(c.entry.entrants[e].person_name(person).map(str::to_string))
     }

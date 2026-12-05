@@ -97,7 +97,8 @@ fn an_entrant_switches_between_computer_and_person() {
     assert_eq!((m.screen, m.seats[..2].to_vec()), (Screen::Chars, vec![None, None]));
     let pad = Dev::Pad(Entity::from_raw_u32(7).unwrap());
     m.step(pad, press(|p| &mut p.ok));
-    assert_eq!((m.seats[0], m.bots[0], m.player_name(0)), (Some(pad), false, None));
+    assert_eq!((m.seats[0], m.bots[0]), (Some(pad), false));
+    assert_ne!(m.player_name(0), Some("Computer".into()), "the pad's own name, not the computer's");
     // its pick, the other computer's, Start: the match is the pad's
     m.step(pad, press(|p| &mut p.right));
     m.step(pad, press(|p| &mut p.ok));
@@ -107,4 +108,34 @@ fn an_entrant_switches_between_computer_and_person() {
     let out = m.step(pad, press(|p| &mut p.ok));
     assert!(out.contains(&Launch));
     assert_eq!(m.seats[0], Some(pad));
+}
+
+/// Ann, Bo and Cy (one bye): the computer plays for the first match's second entrant, who wins; in the final that
+/// entrant's card is a person's seat again, open for a controller.
+#[test]
+fn the_computer_plays_one_match_and_a_person_the_next() {
+    let (mut m, sides) = cup_select(Entry::with_names(&["Ann", "Bo", "Cy"]));
+    let at = m.tour.pick.expect("the first match's select");
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    up_to_cards(&mut m, Dev::Keys);
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!((m.seats[1], m.bots[1]), (None, true), "the computer plays the second entrant");
+    // both picks in, Start
+    m.step(Dev::Keys, press(|p| &mut p.right));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!(m.screen, Screen::Confirm);
+    m.sel = 0;
+    assert!(m.step(Dev::Keys, press(|p| &mut p.ok)).contains(&Launch));
+    // the computer won it for them; the final next
+    m.screen = Screen::Main;
+    m.tour_frame(&mut vec![]);
+    m.tour_record(at, 1, [1, 0], [[1, 0, 0, 0, 0], [4, 0, 0, 0, 0]], &mut vec![]);
+    let (fin, final_sides) = m.tour_next().expect("the final");
+    assert_ne!(fin, at);
+    let side = final_sides.iter().position(|&e| e == sides[1]).expect("the winner in the final");
+    m.step(Dev::Keys, press(|p| &mut p.ok));
+    assert_eq!((m.screen, m.tour.pick), (Screen::Chars, Some(fin)));
+    assert_eq!((m.seats[side], m.bots[side]), (Some(Dev::Open), false), "a person's seat again");
 }
