@@ -1,0 +1,116 @@
+//! B924: what the menus' layout knows of the window around their view, in the centred 640×448 space (`Grid`): the
+//! window's edges, past the view by the device's safe area and the Safe Area setting's margin (a backdrop fills it, so
+//! only the UI moves in), and on a touch screen where the on-screen pad's shoulder row ends and its face buttons start
+//! (the Clubhouse's toggle, pills and header keep clear of them, so nothing shows twice or overlaps).
+
+use bevy::prelude::*;
+
+/// The window and the touch pad around a menu's view, in 640×448 units (`Grid::view`'s space). None of it outside a
+/// window (the tests' grids): the view is all there is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Reach {
+    /// The window's left, top, right and bottom edges.
+    pub(super) window: Option<[f32; 4]>,
+    /// The bottom of the touch pad's shoulder row along the top (a window on its side).
+    pub(super) row: Option<f32>,
+    /// The top of the touch pad's shoulder row low on the screen, over the face buttons (an upright window).
+    pub(super) pad_top: Option<f32>,
+    /// The face buttons' left edge.
+    pub(super) face_left: Option<f32>,
+}
+
+impl Reach {
+    /// On a `size` window whose view (logical px) is `view` and whose 640×448 screen covers `share` of its width and
+    /// `vshare` of its height (`widescreen::menu_shares`); `row` the box round the pad's shoulder row and `face_left`
+    /// its face buttons' left edge, logical px.
+    pub(super) fn of(size: Vec2, view: Rect, share: f32, vshare: f32, row: Option<Rect>, face_left: Option<f32>) -> Reach {
+        let (vw, vh) = (view.width().max(1e-3), view.height().max(1e-3));
+        // as `widescreen::place` / `vplace_in` put a `Centre` quad, backwards
+        let x = |px: f32| ((px - view.min.x) / vw * 100.0 - 50.0 * (1.0 - share)) * 6.4 / share;
+        let y = |py: f32| ((py - view.min.y) / vh * 100.0 - 50.0 * (1.0 - vshare)) * 4.48 / vshare;
+        let upright = size.y > size.x;
+        Reach {
+            window: Some([x(0.0), y(0.0), x(size.x), y(size.y)]),
+            row: row.filter(|_| !upright).map(|r| y(r.max.y)),
+            pad_top: row.filter(|_| upright).map(|r| y(r.min.y)),
+            face_left: face_left.map(x),
+        }
+    }
+
+    /// `rect` (left, top, right, bottom) out to the window's edges where it reaches them.
+    pub(super) fn out_to_window(&self, [l, t, r, b]: [f32; 4]) -> [f32; 4] {
+        match self.window {
+            Some([wl, wt, wr, wb]) => [l.min(wl), t.min(wt), r.max(wr), b.max(wb)],
+            None => [l, t, r, b],
+        }
+    }
+}
+
+impl super::Menu {
+    /// The Clubhouse's room: the view, below the touch pad's shoulder row where there is one.
+    pub(super) fn club_view(&self) -> [f32; 4] {
+        let [l, t, r, b] = self.grid.view;
+        [l, self.grid.reach.row.map_or(t, |row| t.max(row)), r, b]
+    }
+}
+
+/// The `Reach` of the primary window at the menus' scale `k` (`Settings::apply_menu_scale_on`).
+pub(super) fn of_window(w: &Window, k: f32) -> Reach {
+    use super::super::widescreen;
+    let size = Vec2::new(w.width(), w.height());
+    let (share, vshare) = widescreen::menu_shares(widescreen::aspect(w), k);
+    let row = super::super::touch_pad::row_box(size);
+    Reach::of(size, widescreen::view(size), share, vshare, row, super::super::touch_pad::face_left(size))
+}
+
+/// Whether a quad at `dst` (left, top, width, height) is drawn out past the view `grid_view` (`Grid::view`, its foot
+/// 16 units above the view's for the legend strip): across the whole view one way and past an edge of it, as the
+/// Clubhouse's backdrop out to the window (`Reach::out_to_window`). The HUD's camera draws only the view; such a quad
+/// is copied onto the whole window under the UI (`widescreen::Bleed`), so the safe area's strips and the margin show it.
+pub(super) fn past_view([x, y, w, h]: [f32; 4], [l, t, r, b]: [f32; 4]) -> bool {
+    const ON: f32 = 0.5;
+    let b = b + 16.0;
+    let across = x <= l + ON && x + w >= r - ON;
+    let down = y <= t + ON && y + h >= b - ON;
+    let past = x < l - ON || y < t - ON || x + w > r + ON || y + h > b + ON;
+    (across || down) && past
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_and_pad_in_menu_units() {
+        // a phone on its side (874×402), its view 62 px in at the sides and 21 up from the bottom, the 4:3 screen as
+        // tall as the view: 640 units across it (381 × 4/3 px), 448 down (381 px)
+        let (size, view) = (Vec2::new(874.0, 402.0), Rect::new(62.0, 0.0, 812.0, 381.0));
+        let a = view.width() / view.height();
+        let (share, vshare) = (4.0 / 3.0 / a, 1.0);
+        let r = Reach::of(size, view, share, vshare, Some(Rect::new(80.0, 15.0, 790.0, 50.0)), Some(700.0));
+        let (ux, uy) = (381.0 / 480.0, 381.0 / 448.0);
+        let ex = (640.0 / share - 640.0) / 2.0;
+        let [wl, wt, wr, wb] = r.window.unwrap();
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-2;
+        assert!(close(wl, -ex - 62.0 / ux) && close(wt, 0.0) && close(wr, 640.0 + ex + 62.0 / ux) && close(wb, 448.0 + 21.0 / uy), "{r:?}");
+        assert!(close(r.row.unwrap(), 50.0 / uy) && r.pad_top.is_none() && close(r.face_left.unwrap(), -ex + (700.0 - 62.0) / ux), "{r:?}");
+        // upright the row is the pad's top, low on the screen
+        let up = Reach::of(Vec2::new(402.0, 874.0), Rect::new(0.0, 62.0, 402.0, 840.0), 1.0, 402.0 * 0.75 / 778.0, Some(Rect::new(20.0, 640.0, 380.0, 680.0)), None);
+        assert!(up.row.is_none() && up.pad_top.unwrap() > 300.0, "{up:?}");
+        // a rect inside the view runs out to the window's edges; nothing moves without a window
+        assert_eq!(r.out_to_window([0.0, 10.0, 640.0, 400.0]), [wl, wt, wr, wb]);
+        assert_eq!(Reach::default().out_to_window([0.0, 10.0, 640.0, 400.0]), [0.0, 10.0, 640.0, 400.0]);
+    }
+
+    #[test]
+    fn past_the_view() {
+        let v = [-50.0, 0.0, 690.0, 432.0];
+        // a sky band across the window, a photo down it: copied out
+        assert!(past_view([-90.0, 100.0, 820.0, 4.0], v));
+        assert!(past_view([-40.0, -20.0, 300.0, 490.0], v));
+        // a wall just on the view's edges, a card inside it, a card half off one side: not
+        assert!(!past_view([-50.0, 0.0, 740.0, 448.0], v));
+        assert!(!past_view([100.0, 100.0, 200.0, 50.0], v));
+        assert!(!past_view([600.0, 100.0, 200.0, 50.0], v));
+    }
+}

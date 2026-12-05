@@ -162,7 +162,8 @@ impl Layout {
             return Layout::upright(size, safe);
         }
         let [l, t, r, b] = safe;
-        let u = (size.x * 0.07).min(size.y * 0.125);
+        // B924: smaller by the Safe Area setting's margin, as the menus it sits over
+        let u = (size.x * 0.07).min(size.y * 0.125) * super::widescreen::pad_scale();
         let d = u * 1.25;
         // face buttons by their right and bottom edges' distance from the safe area's
         let face = |x: f32, y: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
@@ -190,7 +191,7 @@ impl Layout {
     /// under the picture: the face buttons as in landscape, the shoulders and Select/Start in a row over them (4.1 u up
     /// from the safe area's bottom), the chat button centred under Select/Start, the match's stick in the lower half.
     fn upright(size: Vec2, [l, _, r, b]: [f32; 4]) -> Layout {
-        let u = (size.x * 0.12).min(size.y * 0.07);
+        let u = (size.x * 0.12).min(size.y * 0.07) * super::widescreen::pad_scale();
         let d = u * 1.25;
         let face = |x: f32, y: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
         let row = size.y - b - u * 4.1;
@@ -249,6 +250,22 @@ pub fn top_row(size: Vec2) -> f32 {
 /// split view's lower half keeps its players above them.
 pub fn face_top(size: Vec2) -> Option<f32> {
     on().then(|| Layout::new(size, super::widescreen::safe_insets(size)).keys[..FACE].iter().fold(size.y, |t, k| t.min(k.min.y)))
+}
+
+/// B924: the left edge of the face buttons on a `size` window (logical px); `None` without the pad. The menus' text
+/// along the foot (the Clubhouse's pads, disc and version) ends left of it.
+pub fn face_left(size: Vec2) -> Option<f32> {
+    on().then(|| Layout::new(size, super::widescreen::safe_insets(size)).keys[..FACE].iter().fold(size.x, |l, k| l.min(k.min.x)))
+}
+
+/// B924: the box round the shoulder row (L1, R1, Select, Start, chat) on a `size` window (logical px); `None` without
+/// the pad. On its side the row runs along the top (the Clubhouse's toggle and pills go under it), upright over the
+/// face buttons, the pad's top (the Clubhouse's header goes over it, B631).
+pub fn row_box(size: Vec2) -> Option<Rect> {
+    on().then(|| {
+        let l = Layout::new(size, super::widescreen::safe_insets(size));
+        l.keys[4..].iter().fold(l.chat, |b, k| b.union(*k))
+    })
 }
 
 fn row_bottom(size: Vec2, safe: [f32; 4], view: Rect) -> f32 {
