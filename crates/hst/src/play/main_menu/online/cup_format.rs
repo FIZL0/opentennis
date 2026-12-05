@@ -1,6 +1,6 @@
 //! F73: an online lobby's Tournament menu: Singles or Doubles, asked before the lobby goes to Tournament (the host's
-//! mode pill on from Doubles, or the Team up menu's Tournament row), and again from the Team up menu's Tournament row
-//! while it's in Tournament; F76: and over the host's Who's playing? when the cup lobby was opened from the Clubhouse's
+//! mode pill on from Doubles; B936a: the Team up menu has its own Tournament: Singles / Doubles rows, chosen through
+//! `cup_format_choose` with no second popup); F76: and over the host's Who's playing? when the cup lobby was opened from the Clubhouse's
 //! Tournament tile or the list menu's Host Tournament. The choice is the cup's format: a doubles cup's teams are a
 //! machine's people (a typed name on the host's joins the host's own), a friend alone on their machine with a computer
 //! partner.
@@ -8,7 +8,6 @@
 use super::super::pointer::Act;
 use super::super::{Anchor, Draw, Effect, Menu, Press, Screen, Tex, step_rows};
 use super::Fx;
-use super::team::TOUR_ROW;
 use crate::net::Cmd;
 
 /// The menu's rows.
@@ -17,38 +16,34 @@ const BACK_ROW: usize = 2;
 
 impl Menu {
     /// The Tournament menu over the lobby, on the cup's format when the lobby is in Tournament already (Singles
-    /// otherwise). `from_menu`: in the Team up menu's place, its Back going back there.
-    pub(super) fn cup_format_open(&mut self, from_menu: bool, out: &mut Vec<Effect>) {
-        if from_menu {
-            out.push(Effect::Sound(2));
-        } else {
-            self.team_ask(out);
-        }
+    /// otherwise).
+    pub(super) fn cup_format_open(&mut self, out: &mut Vec<Effect>) {
+        self.team_ask(out);
         let tour = self.net.room.as_ref().is_some_and(|r| r.tour);
-        self.net.team.format = Some(from_menu);
+        self.net.team.format = Some(false);
         self.net.ask_row = if tour { self.net.team.cup_doubles as usize } else { 0 };
     }
 
-    /// A press on the Tournament menu: ↑↓ a row, ✕ chooses, ○ (or Back) goes back to the Team up menu it was opened
-    /// from, or closes it with the lobby as it was.
+    /// A press on the Tournament menu: ↑↓ a row, ✕ chooses, ○ (or Back) closes it with the lobby as it was.
     pub(super) fn cup_format_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         step_rows(k, ROWS.len(), &mut self.net.ask_row, out);
         if !k.ok && !k.back {
             return;
         }
-        let from_menu = self.net.team.format.take().unwrap_or(false);
+        self.net.team.format = None;
         let row = self.net.ask_row.min(BACK_ROW);
         if k.back || row == BACK_ROW {
-            if from_menu {
-                // the Team up menu again, on its Tournament row
-                self.net.ask_row = TOUR_ROW;
-            } else {
-                self.team_menu_closed();
-            }
+            self.team_menu_closed();
             return out.push(Effect::Sound(1));
         }
+        self.cup_format_choose(row == 1, out);
+    }
+
+    /// The cup's format chosen (the Tournament menu's Singles / Doubles, or B936a the Team up menu's Tournament: Singles
+    /// / Doubles): the menu closes, then the lobby goes to Tournament with that cup, or in Tournament already only the
+    /// cup's format changes.
+    pub(super) fn cup_format_choose(&mut self, doubles: bool, out: &mut Vec<Effect>) {
         self.team_menu_closed();
-        let doubles = row == 1;
         let tour = self.net.room.as_ref().is_some_and(|r| r.tour);
         let word = |d: bool| if d { "doubles" } else { "singles" };
         if tour && self.tour.cup.is_some() && doubles != self.net.team.cup_doubles {

@@ -174,8 +174,10 @@ fn online_flow_host_and_code() {
     three.step(dev, page);
     assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "three seated: on to Tournament");
     three.net.room.as_mut().unwrap().tour = true;
-    // F42: Tournament's next is the Team up menu (B900: on its Tournament row, the Singles row under it)
+    // F42: Tournament's next is the Team up menu (B900: on its Tournament row; B936a: Tournament: Doubles, then the
+    // Match row under it)
     assert!(three.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(Fx::Net(_)))) && three.net.team.ask, "Tournament: the Team up menu");
+    three.step(dev, Press { down: true, ..Default::default() });
     three.step(dev, Press { down: true, ..Default::default() });
     assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(false)))), "Tournament: back to Singles");
     // B305: the court and umpire start on Random as offline; the host throws the dice once and every peer gets the
@@ -1207,8 +1209,9 @@ fn shared_select_and_host_bots() {
     assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(true)));
     m.net.room.as_mut().unwrap().tour = true;
     m.sel = m.items().iter().position(|it| *it == Item::Mode).unwrap();
-    // F42: by way of the Team up menu (B900: on its Tournament row, Singles under it)
+    // F42: by way of the Team up menu (B900: on its Tournament row; B936a: Tournament: Doubles, then Match under it)
     assert_eq!((net(&m.step(dev, ok)), m.net.team.ask), (None, true));
+    m.step(dev, Press { down: true, ..default() });
     m.step(dev, Press { down: true, ..default() });
     assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(false)));
 }
