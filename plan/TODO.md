@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B947** Local match setup still shows '1P serves' when nothing should be shown (no First serve rule chosen). Show the server only when the player picked a First serve rule other than the default. Check: a test that the default setup shows no serve line. | files: crates/hst/src/play/main_menu/first_serve.rs, crates/hst/src/play/main_menu/rules_note.rs
 - [ ] **B946** Tournament: after a match the result screen offers Rematch; it should offer Next Match (the cup's next match), and never Rematch while a cup is on. Check: a test on the result screen's choices in a tournament match. | files: crates/hst-play/src/play/match_stats/next.rs, crates/hst/src/play/main_menu/home_flow.rs
 - [ ] **F89** Redo the trophy icon: the current drawn trophy looks poor. Draw a cleaner cup (bowl, two handles, stem, base) that reads at small sizes. Check: --shot of every screen that draws it, before/after in the journal. | files: crates/hst/src/play/main_menu/arena.rs
 - [ ] **B945** Spamming emotes in the online lobby restarts them: a new emote must wait until the current one has finished, as in a match. Check: a test that a second flick during an emote is ignored (or queued) until it ends. | files: crates/hst/src/play/main_menu/plate_emote.rs, crates/hst/src/play/main_menu/previews.rs
