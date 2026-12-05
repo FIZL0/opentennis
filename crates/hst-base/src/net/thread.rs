@@ -1223,7 +1223,6 @@ impl Hosted {
             // F9: a machine watching a cup's match gets everyone's pads only over the lockstep (the host relays them)
             self.room.lockstep = std::env::var_os("HST_NET_LOCKSTEP").is_some() || ((self.room.tour || self.room.team != 0) && !self.room.watchers().is_empty());
             self.room.seed = (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos()) as u32) | 1;
-            self.room.resume_seats();
             self.room.bots();
             // F32b: the host's own dice for who serves first (the match's seed is the match's)
             self.room.first_server = self.room.draw_first_server(std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8));
@@ -1375,7 +1374,7 @@ impl Hosted {
                         l.send(&Msg::Chat { from: "host".into(), name: "Lobby".into(), text: format!("Your pick was refused: {why}") });
                     }
                 }
-                if self.starting.is_none() && !self.room.resuming() && ok.is_ok() && self.room.repick(&peer, &p) {
+                if self.starting.is_none() && ok.is_ok() && self.room.repick(&peer, &p) {
                     self.ready.clear();
                     broadcast(&self.joined, &Msg::Room(self.room.clone()));
                     cx.say(Event::Room(self.room.clone()));
@@ -1460,7 +1459,7 @@ impl Hosted {
         let changed = match c {
             Cmd::Resume(r) => {
                 let on = r.as_ref().is_some_and(|r| r.on);
-                self.room.resume = r.map(|r| Resume { on: false, ..r });
+                self.room.resume = r.map(|r| Resume { on: false, ..r.drawn() });
                 self.room.ver += 1;
                 if on && !self.room.resume_on(true) {
                     cx.say(Event::Status("Someone here wasn't in the unfinished match: New match.".into()));
@@ -1566,10 +1565,11 @@ impl Hosted {
 
     /// The host's own command; false once it leaves.
     fn on_cmd(&mut self, cx: &Ctx, c: Option<Cmd>) -> bool {
-        // M197: resuming, the line-up, court and rules are the save's
+        // M197: resuming, the court, rules, teams and handicaps are the save's; B932: the players in its seats may
+        // change (characters, costumes, hands, people or the computer), the match picks up at its score with them
         let locked = matches!(
             c,
-            Some(Cmd::Picks(_) | Cmd::Venue(..) | Cmd::UmpireMod(_) | Cmd::CourtMod(_) | Cmd::RandomCourt(_) | Cmd::Bot(..) | Cmd::Doubles(_) | Cmd::Swap(..) | Cmd::Handicap(..) | Cmd::Vanilla(_) | Cmd::NoMarks(_) | Cmd::Team(_))
+            Some(Cmd::Venue(..) | Cmd::UmpireMod(_) | Cmd::CourtMod(_) | Cmd::RandomCourt(_) | Cmd::Doubles(_) | Cmd::Swap(..) | Cmd::Handicap(..) | Cmd::Vanilla(_) | Cmd::NoMarks(_) | Cmd::Team(_))
         );
         if locked && self.room.resuming() && self.starting.is_none() {
             return true;

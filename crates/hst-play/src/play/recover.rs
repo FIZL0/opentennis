@@ -415,9 +415,10 @@ pub(super) fn restarted(w: &mut World) {
         } else {
             (tick, data)
         };
-        // M197: a resumed match: the save's point, from the tick everyone is at
+        // M197: a resumed match: the save's point, from the tick everyone is at; B932: with players changed in the
+        // lobby, its score with them
         let (tick, data) = match w.resource_mut::<Netplay>().recover.resume.take() {
-            Some(s) if snapshot::decode(w, &s.state).is_ok() => (tick, snapshot::encode(w)),
+            Some(s) if super::score_carry::resume(w, &s).is_ok() => (tick, snapshot::encode(w)),
             _ => (tick, data),
         };
         let np = w.resource::<Netplay>();

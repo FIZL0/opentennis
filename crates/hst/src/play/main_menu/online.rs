@@ -50,6 +50,8 @@ mod popup_focus;
 mod quick_mode;
 // B908: the lobby kept open across menus
 mod kept;
+// B932: a saved match's players in this machine's seats
+mod resume;
 pub(super) use kept::local_back;
 #[cfg(test)]
 mod quick_tests;
@@ -171,6 +173,8 @@ pub struct View {
     /// M199: a saved online match chosen to host again (Continue's Open lobby, `netplay::host_again`): the next lobby
     /// hosted skips the select and offers it once it's open (`poll`).
     pub host_save: bool,
+    /// B932: resuming a saved match, this machine's seats already given the save's pick (`resume::take_saved_picks`).
+    pub saved_seats: Vec<usize>,
     /// F34: the lobby's Team up (its menu, the host's run out to the lobby, a guest following it).
     pub team: team::Team,
     /// M205: Find a lobby's page shown while a pill is chosen: the first lobby on it (the last page a card was on).
@@ -767,6 +771,7 @@ impl Menu {
             // B396: their own seat's card is where a player picks again
             Item::Seat(i) if self.movable(i) => "Move",
             Item::Seat(i) if self.mine(i) => "Change Character",
+            Item::Seat(i) if self.can_rejoin(i) => "Join",
             Item::Seat(i) if self.guest(i).is_some() => return None,
             Item::Seat(_) if self.lobby_bot() => "Pick",
             Item::Seat(i) => return self.bot_pick(i, 0, 0).map(|_| "Add COM"),
@@ -791,9 +796,10 @@ impl Menu {
         })
     }
 
-    /// M197: item `item` can't change while the lobby resumes a saved match: the seats and the settings are its.
+    /// M197: item `item` can't change while the lobby resumes a saved match: the settings are its (B932: its seats'
+    /// players may change).
     fn resume_locked(&self, item: Item) -> bool {
-        self.net.room.as_ref().is_some_and(|r| r.resuming()) && matches!(item, Item::Seat(_) | Item::Set(_) | Item::Mode)
+        self.net.room.as_ref().is_some_and(|r| r.resuming()) && matches!(item, Item::Set(_) | Item::Mode)
     }
 
     /// B215: the start's countdown, seconds left (0: none).
@@ -917,6 +923,7 @@ impl Menu {
                 self.unmod(i, r);
             }
         }
+        self.take_saved_picks(r, &mine);
         for i in (0..4).filter(|i| !mine.contains(i) && self.net.edit != Some(*i)) {
             let Some(s) = r.seats.get(i).cloned().flatten() else {
                 self.players[i] = default();
@@ -1529,6 +1536,8 @@ impl Menu {
             } else if self.mine(i) {
                 // B396: their own card: pick again, not ready meanwhile
                 self.pick_again(out);
+            } else if self.rejoin(i, out) {
+                // B932: resuming, this machine's player back in a saved seat
             } else if self.guest(i).is_some() {
                 // a guest's card: □ takes them out
                 out.push(Sound(1));
@@ -2676,3 +2685,5 @@ mod back_pill_local_tests;
 mod kept_tests;
 #[cfg(test)]
 mod title_tab_tests;
+#[cfg(test)]
+mod resume_tests;

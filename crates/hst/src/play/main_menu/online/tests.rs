@@ -1558,7 +1558,8 @@ fn a_saved_match_is_resumed_or_not() {
     r.resume = Some(crate::net::Resume { chip: "3-5 · 40-40 · MAYA to serve".into(), score: "3-5".into(), on: true, saved });
     let net = |fx: &[Effect]| fx.iter().filter_map(|e| if let Effect::Online(Fx::Net(c)) = e { Some(c.clone()) } else { None }).collect::<Vec<_>>();
     let at = |m: &Menu, it: Item| m.items().iter().position(|x| *x == it).unwrap();
-    for it in [Item::Set(2), Item::Set(0), Item::Seat(1), Item::Button("Start")] {
+    // B932: the seats' players may change (resume_tests.rs), the settings not
+    for it in [Item::Set(2), Item::Set(0), Item::Button("Start")] {
         m.sel = at(&m, it);
         let fx = m.step(dev, ok);
         assert!(net(&fx).iter().all(|c| !matches!(c, Cmd::Start | Cmd::Venue(..))) && m.screen == Screen::Lobby, "{it:?}: {fx:?}");
