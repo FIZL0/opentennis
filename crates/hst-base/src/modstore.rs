@@ -1526,16 +1526,18 @@ pub fn open(what: &str) {
     return crate::android::open_url(what);
     #[cfg(target_os = "ios")]
     return crate::ios::open_url(what);
-    #[allow(unreachable_code)]
-    let mut c = if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]);
-        c
-    } else {
-        std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
-    };
-    if let Err(e) = detach(c.arg(what)).spawn() {
-        bevy::log::warn!("opening {what}: {e}");
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let mut c = if cfg!(target_os = "windows") {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "start", ""]);
+            c
+        } else {
+            std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
+        };
+        if let Err(e) = detach(c.arg(what)).spawn() {
+            bevy::log::warn!("opening {what}: {e}");
+        }
     }
 }
 

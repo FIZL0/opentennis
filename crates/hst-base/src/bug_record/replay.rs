@@ -150,6 +150,7 @@ fn one(frames: &[Frame], n: &str, real: &Path, scratch: &Path) -> Result<((u64, 
         if std::env::var_os("HST_DATA").as_deref() != Some(scratch.as_os_str()) {
             unsafe { std::env::set_var("HST_DATA", scratch) };
         }
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
         crate::store::init("");
         match_start::from_store(m, &store)
     })?;
