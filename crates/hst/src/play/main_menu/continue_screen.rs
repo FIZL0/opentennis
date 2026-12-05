@@ -93,13 +93,10 @@ impl Menu {
         (self.saved.loaded, self.saved.open, self.saved.ask, self.saved.launch) = (false, false, None, None);
     }
 
-    /// The main list's Continue card chosen: one save resumes, several open the screen.
-    pub(super) fn continue_chosen(&mut self, dev: Dev, out: &mut Vec<Effect>) {
-        let n = self.continue_len();
-        if n == 1 && (self.cup_at(0) || self.rematch_at(0) || self.save_at(0).is_some_and(|c| c.refusal.is_none())) {
-            self.resume(0, dev, out);
-        } else if n > 0 {
-            // one that can't be resumed opens too: its card says why and it can be deleted
+    /// The main list's Continue card chosen: B931: it always opens the screen, one save or several, Online on or off;
+    /// the save is picked there.
+    pub(super) fn continue_chosen(&mut self, _dev: Dev, out: &mut Vec<Effect>) {
+        if self.continue_len() > 0 {
             (self.saved.open, self.saved.ask, self.sel) = (true, None, 0);
             out.push(Effect::Sound(2));
         }
@@ -659,7 +656,7 @@ pub(super) mod tests {
         assert_eq!(remap("-,-", &[Some(Dev::Keys), None], &[p0]), "-,-");
     }
 
-    /// One save resumes from the main card; several open the screen, where ← → move round, △ asks and Delete deletes,
+    /// The main card opens the screen (B931: one save too), where ← → move round, △ asks and Delete deletes,
     /// Keep / ○ don't, ○ closes back onto the Continue card; an online save goes to Online with Host chosen.
     #[test]
     fn continue_screen_steps() {
@@ -711,10 +708,10 @@ pub(super) mod tests {
         assert!(m.net.host_save);
         assert!(fx.iter().any(|e| matches!(e, Effect::Online(super::super::online::Fx::Net(crate::net::Cmd::Host(_))))));
         let _ = std::fs::remove_dir_all(&dir);
-        // one save: straight in (here unreadable, so it stays)
+        // B931: one save opens the screen too
         let mut m = with_saves(1);
         m.continue_chosen(Dev::Keys, &mut fx);
-        assert!(!m.saved.open && m.saved.list[0].refusal.is_some());
+        assert!(m.saved.open && m.saved.list[0].refusal.is_none());
     }
 
     /// The cards fit their room at every aspect ratio: inside it, never wider than it, scaled as one.
@@ -757,3 +754,7 @@ pub(super) mod tests {
         assert_eq!(a[2], b[2]);
     }
 }
+
+#[cfg(test)]
+#[path = "continue_list_tests.rs"]
+mod list_tests;
