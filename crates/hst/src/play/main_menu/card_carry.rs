@@ -10,13 +10,17 @@ use super::{CONFIRM_ROWS, Dev, Draw, Effect, Menu, Press, Quad, Screen};
 
 impl Menu {
     /// Whether the player cards can be carried here: the local Ready to play? screen or character select (F31b) of
-    /// a free match (a cup's or a Challenge's slots are fixed).
+    /// a free match or a cup's (F90; a Challenge's slots are fixed).
     pub(super) fn carries_cards(&self) -> bool {
-        matches!(self.screen, Screen::Confirm | Screen::Chars) && !self.online() && self.tour.pick.is_none() && self.contest.is_none() && self.picking.is_none()
+        matches!(self.screen, Screen::Confirm | Screen::Chars) && !self.online() && self.contest.is_none() && self.picking.is_none()
     }
 
     /// Whether trading seats `p` and `q` would leave 1P's seat without a controller (the controllers screen's rule).
     pub(super) fn empties_1p(&self, p: usize, q: usize) -> bool {
+        // F90: on a cup's select the cards keep their entrants and whoever is seated drives: any move goes
+        if self.tour_lead().is_some() {
+            return false;
+        }
         let f = self.first_seat();
         q == f && self.seats[p].is_none() || p == f && self.seats[q].is_none()
     }
@@ -50,7 +54,7 @@ impl Menu {
     pub(super) fn up_to_cards(&self, dev: Dev) -> bool {
         let Some(p) = self.driven(dev).filter(|_| self.select_cards(dev) && self.card_hover.is_none()) else { return false };
         // B828a: or an open card takes a computer player
-        if !(0..self.players()).any(|q| self.card_carriable(q) || self.add_com_slot(q)) {
+        if !(0..self.players()).any(|q| self.card_carriable(q) || self.add_com_slot(q) || self.tour_card_toggles(q)) {
             return false;
         }
         let secs = self.sections();

@@ -114,6 +114,8 @@ mod title_bar;
 /// F8: Tournament mode's pages (`tour.rs`) and their layout (`tour_screen.rs`).
 mod tour;
 mod tour_screen;
+/// F90: a cup match's select as the normal roster (card moves, who plays each entrant).
+mod tour_roster;
 /// F7: Gauntlet mode (`gauntlet.rs`): the rank ladder, its pages and the best run.
 mod gauntlet;
 mod menu_impl;

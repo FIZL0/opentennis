@@ -878,7 +878,7 @@ fn ask(d: &mut Draw, m: &Menu, hand_x: f32) {
     d.label(&format!("{} vs {}", c.name(a), c.name(b)), 320.0, by + 30.0, 22.0, bw - 30.0, INK);
     let words = match &person {
         Some(p) => format!("{p} isn't here? Let the computer play for {p}, or skip straight to the result."),
-        None => "Two computer players: watch them play it out, or skip straight to the result.".into(),
+        None => "Two computer players: play it yourself, watch them play it out, or skip straight to the result.".into(),
     };
     para(d, &words, bx + 20.0, by + 64.0, bw - 40.0, 13.0, 3, MUTED);
     let n = pills.len() as f32;
@@ -887,7 +887,8 @@ fn ask(d: &mut Draw, m: &Menu, hand_x: f32) {
         let rect = [bx + 16.0 + (pw + 10.0) * i as f32, by + bh - 44.0, pw, 30.0];
         let on = m.tour.ask_sel == i;
         let words = match p {
-            Pill::Plays => format!("{} plays", person.as_deref().unwrap_or("")),
+            // F90: a computer players' match: someone takes a seat on the select
+            Pill::Plays => person.as_deref().map_or("Play it".into(), |p| format!("{p} plays")),
             Pill::Watch => "Watch it".into(),
             Pill::Skip => "Skip to result".into(),
         };

@@ -151,7 +151,7 @@ impl Menu {
 
     /// Device `d`'s name: the one picked for it, else (M160, `online`) in an online lobby this machine's first player goes by
     /// the machine's online name, unless that's still the default one (then the usual "1P".."4P").
-    fn own_name(&self, d: Dev, online: bool) -> Option<String> {
+    pub(super) fn own_name(&self, d: Dev, online: bool) -> Option<String> {
         if let Some(n) = self.names.of(d) {
             return Some(n.to_string());
         }
