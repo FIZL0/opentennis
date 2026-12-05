@@ -55,3 +55,29 @@ fn the_hovered_toggle_lifts() {
     assert!(hover[1] < rest[1] && hover[2] > rest[2], "{rest:?} {hover:?}");
     assert!(lay.toggle[0] < lay.view[0] + 20.0, "top left: {:?}", lay.toggle);
 }
+
+/// B925: an odd tile count leaves the last tile wide (both columns): ↓ from either tile over it lands on it, ↓ from it
+/// reaches a foot tile, and ↑ from either foot tile comes back to it (a wide tile's sideways cost is to its nearest edge).
+#[test]
+fn the_controller_reaches_a_wide_tile() {
+    let mut m = home();
+    let rows = m.main_rows();
+    let rects = lay(m.club_view(), &rows).rects(&rows);
+    let at = |r: Row| m.main_at(r);
+    let [_, _, dw, _] = rects[at(Row::Daily)];
+    assert!(dw > rects[at(Row::Gauntlet)][2] * 1.5, "Daily spans both columns: {rects:?}");
+    let step = |m: &mut Menu, from: Row, k: Press| {
+        m.sel = m.main_at(from);
+        assert!(m.club_step(Dev::Keys, k, &mut Vec::new()));
+        m.main_rows()[m.sel]
+    };
+    let down = Press { down: true, ..Default::default() };
+    let up = Press { up: true, ..Default::default() };
+    for over in [Row::Challenge, Row::Gauntlet] {
+        assert_eq!(step(&mut m, over, down), Row::Daily, "↓ from {over:?}");
+    }
+    assert!(matches!(step(&mut m, Row::Daily, down), Row::FindLobby | Row::Mods), "↓ from Daily");
+    for foot in [Row::FindLobby, Row::Mods] {
+        assert_eq!(step(&mut m, foot, up), Row::Daily, "↑ from {foot:?}");
+    }
+}

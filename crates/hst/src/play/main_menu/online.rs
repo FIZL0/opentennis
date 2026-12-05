@@ -2031,18 +2031,26 @@ fn remember(menu: &Menu, room: &Room, me: &str, iso: &str) {
 
 /// B214: a pill grid's cursor moved by ←→↑↓: the nearest pill that way (sideways distance counted double, as the
 /// select's `grid_step`; ←→ only along its row); none that way, it stays (the grids don't wrap).
+/// B925: a pill in the nearest line that way that spans the whole from-pill across the move (a wide tile over both
+/// columns) counts as straight on, though its centre sits between the columns.
 pub(super) fn pill_step(rects: &[[f32; 4]], from: usize, k: Press) -> usize {
     let (dx, dy) = ((k.right as i32 - k.left as i32) as f32, (k.down as i32 - k.up as i32) as f32);
     let centre = |[x, y, w, h]: [f32; 4]| (x + w / 2.0, y + h / 2.0);
     let Some(&f) = rects.get(from) else { return 0 };
     let (fx, fy) = centre(f);
-    let cost = |&(i, &r): &(usize, &[f32; 4])| {
+    // (along, sideways, spans the from-pill) of each pill that way
+    let that_way = |&(i, &r): &(usize, &[f32; 4])| {
         let (ax, ay) = (centre(r).0 - fx, centre(r).1 - fy);
         let along = ax * dx + ay * dy;
+        let o = if dy != 0.0 { 0 } else { 1 };
+        let spans = r[o] <= f[o] + 0.5 && r[o] + r[o + 2] >= f[o] + f[o + 2] - 0.5;
         // ←→ keep to the row
-        (along > 1.0 && (dx == 0.0 || ay.abs() < r[3])).then_some((along + 2.0 * (ax * dy - ay * dx).abs(), i))
+        (along > 1.0 && (dx == 0.0 || ay.abs() < r[3])).then_some((along, (ax * dy - ay * dx).abs(), spans, i))
     };
-    rects.iter().enumerate().filter_map(|e| cost(&e)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(from, |c| c.1)
+    let ways: Vec<_> = rects.iter().enumerate().filter_map(|e| that_way(&e)).collect();
+    let nearest = ways.iter().map(|w| w.0).fold(f32::INFINITY, f32::min);
+    let cost = |&(along, side, spans, _): &(f32, f32, bool, usize)| along + if spans && along <= nearest + 1.0 { 0.0 } else { 2.0 * side };
+    ways.iter().min_by(|a, b| cost(a).total_cmp(&cost(b))).map_or(from, |w| w.3)
 }
 
 /// Started from a lobby link (the browser's `?code=`, or `HST_CODE`): straight to joining that lobby as one player
