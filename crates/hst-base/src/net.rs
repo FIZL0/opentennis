@@ -505,17 +505,23 @@ impl Room {
         r.people().filter(|(_, s)| s.peer == peer).map(|(i, _)| i).collect()
     }
 
-    /// B932: resuming, `peer` with no seat (the host's pad pressing ✕ on a saved seat nobody is back in) takes the
-    /// first seat the save keeps open, else the first open one, on that seat's saved pick (else `pick`); false: none
+    /// B932: resuming, `peer` with no seat (only the host's pad, pressing ✕ on a saved seat nobody is back in: a
+    /// guest comes back by its player id, `returning`) takes the first seat the save keeps open, else the first open
+    /// one (`rejoin_seat`), on that seat's saved pick (else `pick`); false: none
     /// open.
     fn rejoin_saved(&mut self, peer: &str, pick: &Pick) -> bool {
-        let Some(i) = self.kept().into_iter().chain(self.seats.iter().position(Option::is_none)).next() else { return false };
+        let Some(i) = self.rejoin_seat() else { return false };
         let saved = self.resume.as_ref().and_then(|r| r.saved.seats.get(i).cloned().flatten()).map(|s| s.pick);
         self.seats[i] = Some(Seat { peer: peer.into(), pick: saved.unwrap_or_else(|| Pick { handicap: 0, ..pick.clone() }) });
         self.picking.remove(peer);
         self.ready.remove(peer);
         self.ver += 1;
         true
+    }
+
+    /// B932: the seat a seatless host's pad takes while resuming (`rejoin_saved`).
+    pub fn rejoin_seat(&self) -> Option<usize> {
+        self.kept().into_iter().chain(self.seats.iter().position(Option::is_none)).next()
     }
 
     /// M197: the returning `peer`'s seats that are its saved ones get its saved picks.
@@ -811,7 +817,7 @@ impl Room {
         // concept: one pick more than the seats held: another local player joined the lobby, into the first open seat
         // (the app picks the same one, `Menu::lobby_join_seat`)
         let held = self.seats.iter().flatten().filter(|s| s.peer == peer).count();
-        if held == 0 && picks.len() == 1 && self.resuming() {
+        if held == 0 && picks.len() == 1 && self.resuming() && peer == "host" {
             return self.rejoin_saved(peer, &picks[0]);
         }
         if held > 0 && picks.len() == held + 1 && !self.team_full(1) && let Some(i) = self.seats.iter().position(Option::is_none) {

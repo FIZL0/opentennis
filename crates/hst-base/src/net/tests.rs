@@ -141,6 +141,8 @@ fn a_resumed_lobby_lets_the_host_take_a_saved_seat_and_change_it() {
     assert_eq!(seat(&r, 0), None, "1P open for its player");
     assert_eq!(seat(&r, 1), Some((CPU.into(), 5, 0, false, false)), "a computer seat on its saved character, not ?");
     assert_eq!((r.waiting(), r.resume_ready()), (vec![(0, "k".to_string())], false));
+    assert!(!r.repick("x", &[Pick::disc(2, 0)]) && r.seats[0].is_none(), "a seatless guest can't take the kept seat");
+    assert_eq!(r.rejoin_seat(), Some(0));
     assert!(r.repick("host", &[Pick { random: true, ..Pick::disc(0, 0) }]), "the pad's ✕");
     assert_eq!(seat(&r, 0), Some(("host".into(), 3, 1, false, true)), "1P back on its saved pick");
     assert!(r.waiting().is_empty() && r.resume_ready());

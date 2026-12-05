@@ -13,6 +13,8 @@ impl Menu {
             self.net.saved_seats.clear();
             return;
         }
+        // a seat left and taken again gets the saved pick again
+        self.net.saved_seats.retain(|i| mine.contains(i));
         for &i in mine {
             let Some(s) = r.seats.get(i).cloned().flatten().filter(|_| !self.net.saved_seats.contains(&i)) else { continue };
             self.net.saved_seats.push(i);
@@ -27,11 +29,12 @@ impl Menu {
 }
 
 impl Menu {
-    /// Open seat `i` while resuming, this machine's player(s) holding no seat in the room (the save's seats came in
-    /// without them): ✕ there takes one back ("Press to join").
+    /// Open seat `i` while resuming, the host's player(s) holding no seat in the room (the save's seats came in
+    /// without them): ✕ there takes it back ("Press to join"), on the seat the room gives it (`Room::rejoin_seat`: the
+    /// first kept for a saved player not back, else the first open).
     pub(super) fn can_rejoin(&self, i: usize) -> bool {
         let Some(r) = self.net.room.as_ref().filter(|r| r.resuming()) else { return false };
-        r.seats.get(i).is_some_and(Option::is_none) && !r.seats.iter().flatten().any(|s| s.peer == self.net.me) && self.seats.iter().any(Option::is_some)
+        self.net.hosting && r.rejoin_seat() == Some(i) && !r.seats.iter().flatten().any(|s| s.peer == self.net.me) && self.seats.iter().any(Option::is_some)
     }
 
     /// ✕ on open seat `i` (`can_rejoin`): this machine's player back in the save's seat kept open (`Room::repick`),

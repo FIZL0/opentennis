@@ -91,6 +91,7 @@ fn the_pad_takes_back_1p_with_x() {
     assert_eq!(seat(&m, 0), None, "1P waits for its player");
     assert_eq!(seat(&m, 2).map(|s| (s.1, s.3)), Some((7, false)));
     assert_eq!(m.lobby_join_seat(), Some(0), "Press to join");
+    assert!(!m.can_rejoin(1) && m.can_rejoin(0), "✕ joins on the seat it takes");
     m.sel = m.items().iter().position(|it| *it == Item::Seat(0)).unwrap();
     assert_eq!(m.lobby_ok(), Some("Join"));
     let fx = m.step(super::super::Dev::Keys, Press { ok: true, ..default() });

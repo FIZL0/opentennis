@@ -1357,7 +1357,7 @@ impl Hosted {
             }
             // B522: a guest's player to the other team (a line-up change, as the host's Doubles)
             Guest::Said(peer, Msg::Team(i)) => {
-                if self.starting.is_none() && self.room.switch_team(&peer, i as usize) {
+                if self.starting.is_none() && !self.room.resuming() && self.room.switch_team(&peer, i as usize) {
                     self.ready.clear();
                     broadcast(&self.joined, &Msg::Room(self.room.clone()));
                     cx.say(Event::Room(self.room.clone()));
@@ -1565,11 +1565,11 @@ impl Hosted {
 
     /// The host's own command; false once it leaves.
     fn on_cmd(&mut self, cx: &Ctx, c: Option<Cmd>) -> bool {
-        // M197: resuming, the court and rules are the save's; B932: the players in its seats may change (characters,
-        // costumes, hands, people or the computer), the match picks up at its score with them
+        // M197: resuming, the court, rules, teams and handicaps are the save's; B932: the players in its seats may
+        // change (characters, costumes, hands, people or the computer), the match picks up at its score with them
         let locked = matches!(
             c,
-            Some(Cmd::Venue(..) | Cmd::UmpireMod(_) | Cmd::CourtMod(_) | Cmd::RandomCourt(_) | Cmd::Doubles(_) | Cmd::Vanilla(_) | Cmd::NoMarks(_) | Cmd::Team(_))
+            Some(Cmd::Venue(..) | Cmd::UmpireMod(_) | Cmd::CourtMod(_) | Cmd::RandomCourt(_) | Cmd::Doubles(_) | Cmd::Swap(..) | Cmd::Handicap(..) | Cmd::Vanilla(_) | Cmd::NoMarks(_) | Cmd::Team(_))
         );
         if locked && self.room.resuming() && self.starting.is_none() {
             return true;
