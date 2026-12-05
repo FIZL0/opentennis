@@ -261,8 +261,10 @@ fn conditions(d: &mut Draw, m: &Menu, t: usize, [x, y, w, h]: [f32; 4]) {
     }
     let mut preview = 0;
     for (k, c) in s.cpus.iter().enumerate() {
-        let grades = c.over.stats.unwrap_or_else(|| d.text.grades[(c.character as usize).min(CHARS - 1)]);
         let f = shown.get(k);
+        // B942: what its graded row plays at (a store character's own row once it's here)
+        let who = f.and_then(|f| f.who).unwrap_or(Who::Disc((c.character as usize).min(CHARS - 1)));
+        let grades = super::super::played_grades::daily_foe(m, d.text, who, c.over.stats);
         let here = f.is_none_or(|f| f.who.is_some());
         let sub = if here { format!("Computer - {}", letters(&c.over)) } else { format!("From the mod store - {}", letters(&c.over)) };
         let name = f.map_or_else(|| char_name(c.character as usize).to_string(), |f| f.name.clone());

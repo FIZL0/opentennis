@@ -68,6 +68,8 @@ mod challenge_match;
 mod challenge_screen;
 /// F41: the Daily challenge on the Online menu (`daily_challenge.rs`): the day's tiers, the run, the leaderboard.
 mod daily_challenge;
+/// B942: the grades a pick really plays at, where a rule or a tier changes them (`played_grades.rs`).
+mod played_grades;
 mod arena;
 mod backdrop;
 mod match_panel;
@@ -2022,6 +2024,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, touch_seat::hold.after(step));
     app.add_systems(Update, takeover::updated.before(takeover::watch));
     app.add_systems(Update, last_picks::track.before(step));
+    app.add_systems(Update, played_grades::keep_csv.run_if(resource_exists_and_changed::<TParam>));
     app.init_resource::<umpire_mods::Pics>().add_systems(Update, umpire_mods::load.before(draw));
     app.init_resource::<court_mods::Pics>().add_systems(Update, court_mods::load.before(draw));
     app.add_systems(Update, trace::trace.after(online::poll).run_if(trace::on));

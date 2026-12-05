@@ -257,7 +257,7 @@ impl Menu {
     }
 
     /// The shown run's next match (`None`: the run is over).
-    pub(super) fn daily_next_setup(&self) -> Option<Setup> {
+    pub(in crate::play::main_menu) fn daily_next_setup(&self) -> Option<Setup> {
         self.daily_setup_at(self.net.daily.next_tier()?)
     }
 
