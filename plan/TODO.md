@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B948** Love Tennis Training Court (Get a Grip court mod): poles block the view of play, remove them; and the skybox behind the globe can't be seen properly from the match camera. Compare with the PSP map and make the backdrop match it. The build lives in ../opentennis-mods (tools/psp2gltf/export_getagrip_courts.py); fix there, rebuild, bump the mod version, push. Check: --shot of the court from the match camera vs a PSP screenshot. | files: crates/hst-base/src/court_mod.rs
 - [ ] **B947** Local match setup still shows '1P serves' when nothing should be shown (no First serve rule chosen). Show the server only when the player picked a First serve rule other than the default. Check: a test that the default setup shows no serve line. | files: crates/hst/src/play/main_menu/first_serve.rs, crates/hst/src/play/main_menu/rules_note.rs
 - [ ] **B946** Tournament: after a match the result screen offers Rematch; it should offer Next Match (the cup's next match), and never Rematch while a cup is on. Check: a test on the result screen's choices in a tournament match. | files: crates/hst-play/src/play/match_stats/next.rs, crates/hst/src/play/main_menu/home_flow.rs
 - [ ] **F89** Redo the trophy icon: the current drawn trophy looks poor. Draw a cleaner cup (bowl, two handles, stem, base) that reads at small sizes. Check: --shot of every screen that draws it, before/after in the journal. | files: crates/hst/src/play/main_menu/arena.rs
