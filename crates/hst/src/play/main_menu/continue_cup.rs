@@ -121,6 +121,9 @@ mod tests {
         assert!(m.main_rows().contains(&super::super::home::Row::Continue));
         let mut out = vec![];
         m.continue_chosen(Dev::Keys, &mut out);
+        // B931: its card on the Continue screen first, ✕ there resumes it
+        assert!(m.saved.open && m.cup_at(0));
+        m.continue_step(Dev::Keys, ok(), &mut out);
         assert_eq!(m.screen, Screen::Tournament);
         assert_eq!((m.tour.page, m.tour.cup.as_ref()), (super::super::tour::Page::Standings, Some(&c)));
         assert_eq!(m.tour.cup.as_ref().and_then(Cup::next), c.next(), "at the round it was saved at");

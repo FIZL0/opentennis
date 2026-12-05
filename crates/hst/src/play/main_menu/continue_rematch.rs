@@ -161,9 +161,11 @@ mod tests {
         m.continue_step(Dev::Keys, Press { card: true, ..Default::default() }, &mut out);
         m.continue_step(Dev::Keys, Press { left: true, ok: true, ..Default::default() }, &mut out);
         assert_eq!((m.saved.list.len(), m.saved.list[0].path.clone(), m.sel), (1, second, 1));
-        // only the last match left: Continue starts it at once
+        // only the last match left: B931: Continue lists it too, ✕ there starts it
         let mut m = played(0);
         m.continue_chosen(Dev::Keys, &mut out);
+        assert!(m.saved.open && m.rematch_at(0));
+        m.continue_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
         assert_eq!((m.screen, m.saved.open), (Screen::Playing, false));
     }
 
