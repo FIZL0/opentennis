@@ -1,6 +1,6 @@
 //! F34: an online lobby's Team up (concept K5, option A): the lobby's people play doubles together against the
 //! computer, sharing one run of Gauntlet or Challenge. The host picks the mode (the Online menu's Team up bar, or the
-//! lobby's mode pill on from Tournament or once in team-up: a small menu of Gauntlet, Challenge, or Singles, the party
+//! lobby's mode pill on from Tournament or once in team-up: a small menu of Gauntlet, Challenge, or Match (a plain lobby), the party
 //! kept; F42) and
 //! drives the run's pages; the room carries the run to every machine (`Room::run`), which follows it.
 //!
@@ -34,7 +34,7 @@ use crate::play::tournament::Dice;
 /// The lobby's name for the host's machine.
 const HOST: &str = "host";
 
-/// The Team up menu's rows over a lobby (Singles leaves team-up, the party kept; F73: Tournament asks Singles or
+/// The Team up menu's rows over a lobby (Match leaves team-up for a plain lobby, the party kept; F73: Tournament asks Singles or
 /// Doubles first).
 const LOBBY_ROWS: [&str; 6] = ["Gauntlet", "Challenge", "Daily challenge", "Tournament", "Match", "Cancel"];
 pub(super) const TOUR_ROW: usize = 3;
