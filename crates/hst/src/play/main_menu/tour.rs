@@ -280,7 +280,7 @@ impl Menu {
         if let Some(q) = self.tour.quit.as_mut() {
             q
         } else if format {
-            // F76: the online cup's Tournament menu over Who's playing?
+            // F76/B938: the Mode menu over the online cup's Who's playing?
             self.net.team.format_page.as_mut().unwrap()
         } else if self.tour.ask.is_some() {
             &mut self.tour.ask_sel

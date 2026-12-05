@@ -208,7 +208,7 @@ impl Menu {
             return true;
         }
         if self.net.team.format_page.is_some() && self.cup_page() {
-            // F76: the Tournament menu over the page first
+            // F76/B938: the Mode menu over the page first
             self.mode_menu_page_step(k, out);
             return true;
         }
@@ -415,7 +415,7 @@ impl Menu {
         self.tour.entry = Entry::online(&[(me, HOST.into())]);
         // F73: the lobby's format (Singles until the host's Tournament menu says Doubles), never an offline cup's
         self.tour.entry.rules = Rules { doubles: self.net.team.cup_doubles, ..rules };
-        // F76: no Tournament menu left over from an earlier lobby (`club_online` puts one up)
+        // F76: no Mode menu left over from an earlier lobby (`club_online` puts one up)
         self.net.team.format_page = None;
         (self.tour.cup, self.tour.lobby, self.tour.online, self.tour.page, self.tour.lobby_page) = (None, None, true, Page::Setup, true);
         (self.tour.typing, self.tour.ask, self.tour.start_at, self.tour.revealed, self.tour.playing) = (None, None, None, None, None);

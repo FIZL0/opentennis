@@ -122,10 +122,9 @@ fn mode_menu_opens_on_the_mode_and_changes_nothing_until_chosen() {
     assert!(fx.contains(&super::super::Effect::Online(Fx::Net(Cmd::TeamUp(TEAM_GAUNTLET)))), "{fx:?}");
 }
 
-/// B930: the Clubhouse's Tournament with Online on puts up one popup, the cup's Singles / Doubles; Doubles lands on the
-/// lobby's cup (its Who's playing?) with no Team up menu up, even once the lobby opens and comes back on Tournament,
-/// and none can open over the format popup. The Team up menu opens only on the host's Mode (△) in the lobby, and its
-/// row back out of Tournament reads Match, not a format.
+/// B930/B938: the Clubhouse's Tournament with Online on puts up one popup, the Mode menu over the cup's page;
+/// Tournament: Doubles lands on the lobby's cup (its Who's playing?) with no popup left, even once the lobby opens and
+/// comes back on Tournament, and none can open over it. In the lobby the host's Mode (△) opens the same menu.
 #[test]
 fn clubhouse_tournament_puts_up_one_popup() {
     use super::super::home::Row;
