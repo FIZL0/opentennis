@@ -130,7 +130,8 @@ impl Menu {
             self.saved.open = false;
             // F55: no Online menu to pick Host on: its lobby hosted at once
             self.online_prep(dev, out);
-            self.club.came = None;
+            // B933: Back from its lobby goes home onto the Continue tile
+            self.club.came = Some(super::home::Row::Continue);
             self.net.host_save = true;
             (self.net.go, self.net.fit, self.doubles) = (Some(super::online::Go::Host), 0, doubles);
             self.online_enter(out);

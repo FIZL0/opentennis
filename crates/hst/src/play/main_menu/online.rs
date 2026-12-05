@@ -2285,6 +2285,8 @@ pub(super) fn sample(m: &mut Menu) {
         r.seats[2] = None;
         r.names.remove(peers[1]);
         r.resume = Some(crate::net::Resume { chip: "3-5 · 40-40 · MAYA to serve".into(), score: "3-5".into(), on: menu == "lobby-resume", saved });
+        // B933: a saved match's lobby is hosted from the Continue screen
+        m.club.came = Some(super::home::Row::Continue);
         m.sel = m.items().iter().position(|it| *it == Item::Button("Match")).unwrap_or(0);
     }
     // B838: a Gauntlet run opened to online, the buddy in 2P, 3P and 4P the next rung's computer players

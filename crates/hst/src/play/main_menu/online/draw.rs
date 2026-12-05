@@ -171,7 +171,9 @@ const TALLER: f32 = super::super::look::TOP_BAR - 60.0;
 pub(in crate::play::main_menu) fn top(d: &mut Draw, m: &Menu) {
     use super::super::roster::{MARGIN, PX, PY};
     let [l, t, r, _] = m.grid.view;
-    super::super::title_bar::chipped(None, || d.title_bar(LOBBY_TITLE, LOBBY_BAND));
+    // B933: the name of the Clubhouse tile that opened it (Continue's, for a saved match's lobby), else its own
+    let title = m.club.came.map_or(LOBBY_TITLE, super::super::clubhouse::tile_name);
+    super::super::title_bar::chipped(None, || d.title_bar(title, LOBBY_BAND));
     band(d, m, l + MARGIN * PX, t + super::super::look::TOP_BAR * PY, r - l - 2.0 * MARGIN * PX);
 }
 
