@@ -441,6 +441,10 @@ impl Menu {
     /// The device driving the menu's 1P screens: 1P's, except on the controller assignment after it moved its own
     /// seat there (B437: still the one that came in, until it leaves or the controller now on 1P presses something).
     pub(super) fn lead(&self) -> Option<Dev> {
+        // F90: a cup's select: whoever is seated drives it, on any card
+        if let Some(d) = self.tour_lead() {
+            return Some(d);
+        }
         // concept: online, 1P off its seat still works the lobby
         let seat = match self.seats[self.first_seat()] {
             Some(Dev::Open) if self.online() => self.p1,
