@@ -1,0 +1,293 @@
+//! B938: the online lobby's Mode menu, the one way the host changes the lobby's mode. Every mode at once, grouped:
+//! Match (Singles, Doubles), Tournament (Singles, Doubles), Team up (Gauntlet, Challenge, Daily challenge), then
+//! Cancel. The host's mode pill (□/△, Tab or a tap) opens it on the lobby's mode now, which carries a dot; the arrows
+//! move across and between the groups, ✕ (or a tap) picks, ○ (a press off the box, Cancel) closes it with the lobby as
+//! it was. Everyone stays in the lobby.
+//!
+//! A cup lobby opened from the Clubhouse's Tournament tile (or the list menu's Host Tournament) shows the menu over the
+//! host's Who's playing?, on Tournament, before the cup's format is set; a doubles cup's teams are a machine's people,
+//! a friend alone on their machine with a computer partner.
+
+use super::super::pointer::{Act, OK};
+use super::super::{Anchor, Draw, Effect, Menu, Press, Screen, Tex};
+use super::Fx;
+use crate::net::daily::TEAM_DAILY;
+use crate::net::{Cmd, TEAM_CHALLENGE, TEAM_GAUNTLET};
+
+/// A choice on the Mode menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Choice {
+    /// A plain match lobby, doubles or not.
+    Match(bool),
+    /// A Tournament lobby, its cup doubles or not.
+    Tour(bool),
+    /// A team-up lobby in that mode.
+    Team(u8),
+    Cancel,
+}
+
+type Group = (&'static str, &'static [(&'static str, Choice)]);
+
+/// The menu's groups, top to bottom: heading, then each choice's words.
+const GROUPS: [Group; 4] = [
+    ("Match", &[("Singles", Choice::Match(false)), ("Doubles", Choice::Match(true))]),
+    ("Tournament", &[("Singles", Choice::Tour(false)), ("Doubles", Choice::Tour(true))]),
+    ("Team up", &[("Gauntlet", Choice::Team(TEAM_GAUNTLET)), ("Challenge", Choice::Team(TEAM_CHALLENGE)), ("Daily challenge", Choice::Team(TEAM_DAILY))]),
+    ("", &[("Cancel", Choice::Cancel)]),
+];
+
+/// The choices in reading order (the cursor and a tap's row are a place on it).
+fn choices() -> impl Iterator<Item = (usize, usize, &'static str, Choice)> {
+    GROUPS.iter().enumerate().flat_map(|(g, (_, cs))| cs.iter().enumerate().map(move |(c, &(w, ch))| (g, c, w, ch)))
+}
+
+/// Choice `i` in reading order.
+pub(super) fn choice(i: usize) -> Option<Choice> {
+    choices().nth(i).map(|(.., ch)| ch)
+}
+
+/// How many choices there are.
+#[cfg(test)]
+pub(super) fn count() -> usize {
+    choices().count()
+}
+
+/// The place of `ch` in reading order.
+fn place(ch: Choice) -> usize {
+    choices().position(|(.., c)| c == ch).unwrap_or(0)
+}
+
+/// The group and column of place `i` (for the checks).
+#[cfg(test)]
+pub(super) fn spot_of(i: usize) -> (usize, usize) {
+    spot(i)
+}
+
+/// The group and column of place `i`.
+fn spot(i: usize) -> (usize, usize) {
+    choices().nth(i).map_or((GROUPS.len() - 1, 0), |(g, c, ..)| (g, c))
+}
+
+/// An arrow press on the menu: ← → within a group, ↑ ↓ to the group above or below (round from the last to the first),
+/// on the nearest column.
+fn move_cursor(k: Press, sel: &mut usize, out: &mut Vec<Effect>) {
+    let (mut g, mut c) = spot(*sel);
+    let n = GROUPS.len();
+    if k.up || k.down {
+        g = if k.down { (g + 1) % n } else { (g + n - 1) % n };
+    } else if k.left && c > 0 {
+        c -= 1;
+    } else if k.right {
+        c += 1;
+    } else {
+        return;
+    }
+    c = c.min(GROUPS[g].1.len() - 1);
+    let to = choices().position(|(gg, cc, ..)| (gg, cc) == (g, c)).unwrap_or(*sel);
+    if to != *sel {
+        *sel = to;
+        out.push(Effect::Sound(0));
+    }
+}
+
+impl Menu {
+    /// The lobby's mode now (over the host's Who's playing?: Tournament in the page's format).
+    pub(super) fn mode_now(&self) -> Option<Choice> {
+        if self.mode_menu_page_up() {
+            return Some(Choice::Tour(self.tour.entry.rules.doubles));
+        }
+        let r = self.net.room.as_ref()?;
+        Some(match r.team {
+            0 if r.tour => Choice::Tour(self.net.team.cup_doubles),
+            0 => Choice::Match(r.doubles),
+            m => Choice::Team(m),
+        })
+    }
+
+    /// The host's mode pill (□/△, Tab or a tap): the Mode menu over the lobby, on its mode now.
+    pub(super) fn mode_menu_open(&mut self, out: &mut Vec<Effect>) {
+        // B930: over the host's Who's playing? the menu is up already: one popup
+        if self.mode_menu_page_up() {
+            return;
+        }
+        let Some(now) = self.mode_now() else { return };
+        self.team_ask(out);
+        self.net.ask_row = place(now);
+    }
+
+    /// A press on the Mode menu over the lobby: the arrows move, ✕ picks (the lobby changes mode for everyone, its people
+    /// kept), ○ or Cancel closes it.
+    pub(super) fn mode_menu_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        if !self.net.team.ask {
+            return;
+        }
+        move_cursor(k, &mut self.net.ask_row, out);
+        if !k.ok && !k.back {
+            return;
+        }
+        let pick = if k.back { Choice::Cancel } else { choice(self.net.ask_row).unwrap_or(Choice::Cancel) };
+        if let Choice::Tour(doubles) = pick {
+            return self.mode_menu_cup(doubles, out);
+        }
+        self.mode_menu_closed();
+        if pick == Choice::Cancel || self.mode_now() == Some(pick) {
+            // the mode it's in already: nothing changes, a run under way kept
+            return out.push(Effect::Sound(1));
+        }
+        // the lobby's pages close on a mode change (a run under way with them)
+        self.team_pages_off();
+        self.net.team.on = false;
+        out.extend([Effect::Sound(2), Effect::Online(Fx::Net(mode_cmd(pick)))]);
+    }
+
+    /// Tournament: Singles or Doubles picked over the lobby: the menu closes, then the lobby goes to Tournament with
+    /// that cup, or in Tournament already only the cup's format changes.
+    fn mode_menu_cup(&mut self, doubles: bool, out: &mut Vec<Effect>) {
+        self.mode_menu_closed();
+        let tour = self.net.room.as_ref().is_some_and(|r| r.tour);
+        let word = |d: bool| if d { "doubles" } else { "singles" };
+        if tour && self.tour.cup.is_some() && doubles != self.net.team.cup_doubles {
+            // a cup under way keeps the format it was drawn with
+            self.net.status = format!("The cup under way stays {}.", word(!doubles));
+            return out.push(Effect::Sound(1));
+        }
+        // the host's Who's playing? already up: its lines paired (or split) for the format, or the format kept when
+        // its people don't fit (more than a singles cup holds)
+        if self.tour.online && self.tour.cup.is_none() && self.tour.entry.rules.doubles != doubles && !self.tour.entry.toggle_doubles() {
+            self.net.status = format!("Too many people for {}: the cup stays {}.", word(doubles), word(!doubles));
+            return out.push(Effect::Sound(1));
+        }
+        self.net.team.cup_doubles = doubles;
+        if tour {
+            return out.push(Effect::Sound(2));
+        }
+        // into Tournament (out of team-up, the lobby's pages closing as on any mode change)
+        self.team_pages_off();
+        self.net.team.on = false;
+        out.extend([Effect::Sound(2), Effect::Online(Fx::Net(Cmd::Tour(true)))]);
+    }
+
+    /// The Mode menu over the lobby closed: back on the screen and row it was opened from.
+    fn mode_menu_closed(&mut self) {
+        self.net.team.ask = false;
+        if let Some((screen, sel)) = self.net.team.from.take() {
+            (self.screen, self.sel) = (screen, sel);
+        }
+    }
+
+    /// F76: a cup lobby opened from the Clubhouse's Tournament tile or the list menu's Host Tournament (`club_online`):
+    /// the Mode menu over the host's Who's playing?, on Tournament in the page's format.
+    pub(super) fn mode_menu_page_open(&mut self) {
+        self.net.team.format_page = Some(place(Choice::Tour(self.tour.entry.rules.doubles)));
+        // B930: the one popup up: no Mode menu left open over the lobby under it
+        (self.net.team.ask, self.net.team.from) = (false, None);
+    }
+
+    /// B930: whether the Mode menu over the host's Who's playing? is up (`mode_menu_page_open`).
+    pub(super) fn mode_menu_page_up(&self) -> bool {
+        self.net.team.format_page.is_some() && self.screen == Screen::Tournament && self.net.hosting && self.cup_page()
+    }
+
+    /// A press on the Mode menu over the host's Who's playing?: Tournament's Singles or Doubles pair (or split) the
+    /// page's lines; Match or a Team up mode leave the page for the lobby in that mode; ○ or Cancel close the menu,
+    /// the cup as the page has it.
+    pub(super) fn mode_menu_page_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        let Some(mut row) = self.net.team.format_page else { return };
+        move_cursor(k, &mut row, out);
+        self.net.team.format_page = Some(row);
+        if !k.ok && !k.back {
+            return;
+        }
+        let pick = if k.back { Choice::Cancel } else { choice(row).unwrap_or(Choice::Cancel) };
+        match pick {
+            Choice::Cancel => {
+                self.net.team.format_page = None;
+                out.push(Effect::Sound(1));
+            }
+            Choice::Tour(doubles) => {
+                if self.tour.entry.rules.doubles != doubles && !self.tour.entry.toggle_doubles() {
+                    // more people on the page than a singles cup holds: the menu stays up, the reason on the status line
+                    self.net.status = "Too many people for singles: the cup stays doubles.".into();
+                    return out.push(Effect::Sound(1));
+                }
+                self.net.team.cup_doubles = doubles;
+                self.net.team.format_page = None;
+                out.push(Effect::Sound(2));
+            }
+            _ => {
+                // off the cup's page, into the lobby in the mode picked
+                self.net.team.format_page = None;
+                (self.tour.online, self.tour.lobby_page) = (false, false);
+                (self.screen, self.sel) = (Screen::Lobby, 0);
+                self.net.team.on = false;
+                out.extend([Effect::Sound(2), Effect::Online(Fx::Net(mode_cmd(pick)))]);
+            }
+        }
+    }
+}
+
+/// What the lobby is told for a choice (Doubles leaves Tournament and team-up too; a Tournament's format is set first).
+fn mode_cmd(ch: Choice) -> Cmd {
+    match ch {
+        Choice::Team(m) => Cmd::TeamUp(m),
+        Choice::Tour(_) => Cmd::Tour(true),
+        Choice::Match(d) => Cmd::Doubles(d),
+        Choice::Cancel => unreachable!("Cancel changes nothing"),
+    }
+}
+
+/// The menu's box (left, top, width, height) in its own units before it's shrunk to the room it has.
+const W: f32 = 300.0;
+const TITLE: f32 = 40.0;
+const GROUP: f32 = 52.0;
+const PILL: f32 = 30.0;
+const H: f32 = TITLE + GROUP * 3.0 + PILL + 8.0 + 34.0;
+
+/// Each choice's pill (in reading order) for the box `[sx, sy, sw, _]` shrunk by `k`.
+fn pills([sx, sy, sw, _]: [f32; 4], k: f32) -> Vec<[f32; 4]> {
+    let gap = 6.0 * k;
+    choices()
+        .map(|(g, c, ..)| {
+            let n = GROUPS[g].1.len() as f32;
+            let inner = sw - 20.0 * k;
+            let w = (inner - gap * (n - 1.0)) / n;
+            let top = TITLE + GROUP * g as f32 + if g < 3 { 14.0 } else { 6.0 };
+            [sx + 10.0 * k + (w + gap) * c as f32, sy + top * k, w, PILL * k]
+        })
+        .collect()
+}
+
+/// The Mode menu: centred down `room` (top, bottom) and shrunk to fit it, never stretched; `sel` gold, the mode `now`
+/// marked with a dot.
+pub(super) fn draw_menu(d: &mut Draw, room: [f32; 2], sel: usize, now: Option<Choice>) {
+    d.popup(Some(Act::Press(Press { back: true, ..Default::default() })));
+    let [top, bottom] = room;
+    let k = ((bottom - top) / H).min(1.0);
+    let (sw, sh) = (W * k, H * k);
+    let b = [320.0 - sw / 2.0, (top + bottom) / 2.0 - sh / 2.0, sw, sh];
+    let [sx, sy, ..] = b;
+    d.box3([sx, sy, sw, sh], 14.0 * k, [Some(super::super::INK), Some(super::super::WHITE), Some(super::super::CREAM)], 128.0);
+    d.label("Mode", sx + sw / 2.0, sy + 14.0 * k, 14.0 * k, sw - 20.0 * k, super::super::BROWN);
+    for (g, (head, _)) in GROUPS.iter().enumerate().filter(|(_, (h, _))| !h.is_empty()) {
+        d.label(head, sx + sw / 2.0, sy + (TITLE + GROUP * g as f32) * k, 10.0 * k, sw - 20.0 * k, super::super::BROWN);
+    }
+    for (i, (rect, (.., words, ch))) in pills(b, k).into_iter().zip(choices()).enumerate() {
+        super::super::side_button(d, rect, words, sel == i, false);
+        if now == Some(ch) {
+            let r = rect[3] * 0.3;
+            d.disc([rect[0] + rect[3] * 0.35, rect[1] + (rect[3] - r) / 2.0, r, r], [40.0, 110.0, 50.0]);
+        }
+        d.hit(rect, Act::Row(i, OK));
+    }
+    d.label("The dot is the mode now. Everyone stays in the lobby.", sx + sw / 2.0, sy + sh - 24.0 * k, 10.0 * k, sw - 20.0 * k, super::super::BROWN);
+}
+
+/// F76: the Mode menu over the host's Who's playing? (`mode_menu_page_open`), dimming the page; any other screen
+/// nothing.
+pub(super) fn draw_page(d: &mut Draw, m: &Menu, room: [f32; 2]) {
+    let Some(row) = m.net.team.format_page.filter(|_| m.mode_menu_page_up()) else { return };
+    d.anchor = Anchor::Span;
+    d.q(Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, 448.0], [0.0; 3], 64.0);
+    d.anchor = Anchor::Centre;
+    draw_menu(d, room, row, m.mode_now());
+}

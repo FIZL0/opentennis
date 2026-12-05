@@ -1088,8 +1088,8 @@ impl Menu {
             return vec![(L::LeftRight, "Move"), (L::Ok, "Choose"), (L::Back, "Back")];
         }
         if self.net.team.format_page.is_some() && self.cup_page() {
-            // F76: the online cup's Tournament menu over Who's playing?
-            return vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Back")];
+            // F76/B938: the online lobby's Mode menu over Who's playing?
+            return vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Cancel")];
         }
         if self.tour.page == Page::Standings && self.tour.table {
             return vec![(L::Page, "Bracket"), (L::Back, "Close")];

@@ -522,6 +522,11 @@ thread_local! {
 
 const WHOLE: [f32; 2] = [0.0, 448.0];
 
+/// B938: the room (top, bottom) a prompt drawn now centres down (`rows_popup`'s).
+pub(super) fn popup_room_now() -> [f32; 2] {
+    POPUP_ROOM.get()
+}
+
 /// B936b: while it lives, the prompts drawn go under the lobby's header (`Menu::popup_room`).
 struct UnderHeader;
 
@@ -571,7 +576,7 @@ pub(super) fn rows_popup(d: &mut Draw, title: &str, rows: &[&str], help: &str, s
 /// ○ (a stand-in this time).
 pub(in crate::play::main_menu) fn draw_ask_over(d: &mut Draw, m: &Menu) {
     let _room = UnderHeader::set(m);
-    cup_format::draw_page(d, m);
+    mode_menu::draw_page(d, m, POPUP_ROOM.get());
     let Some(room) = m.net.room.as_ref().filter(|_| m.mod_asking()) else { return };
     let Some((name, court)) = m.net.ask.and_then(|h| asked(room, h)) else { return };
     d.anchor = super::super::Anchor::Span;

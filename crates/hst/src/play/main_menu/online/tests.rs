@@ -52,6 +52,10 @@ fn back_on_the_select_goes_where_it_came_from() {
     // B825: Tournament's lobby opens on the cup's Who's playing?, not the select; Back goes home on its tile (B935:
     // the lobby kept, as Match's)
     assert_eq!(m.screen, Screen::Tournament);
+    // B938: the first ○ closes the Mode menu over it (the cup kept), the next is the page's Back
+    assert!(m.mode_menu_page_up());
+    m.step(dev, back);
+    assert!(!m.mode_menu_page_up() && m.screen == Screen::Tournament);
     let fx = m.step(dev, back);
     assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::SteppedAway(true)))), "{fx:?}");
     assert_eq!((m.screen, m.sel, m.lobby_kept()), (Screen::Main, m.main_at(super::super::home::Row::Tournament), true));
@@ -147,7 +151,11 @@ fn online_flow_host_and_code() {
     let page = Press { page: true, ..default() };
     let pad = super::super::Dev::Pad(Entity::from_raw_u32(9).unwrap());
     assert!(m.step(pad, page).is_empty(), "not 1P's device");
-    assert!(m.step(dev, page).contains(&Effect::Online(Fx::Net(Cmd::Doubles(true)))));
+    // B938: by way of the Mode menu (on Match: Singles; Doubles beside it), back on the select
+    assert!(m.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(_))) && m.net.team.ask);
+    m.step(dev, Press { right: true, ..default() });
+    assert!(m.step(dev, ok).contains(&Effect::Online(Fx::Net(Cmd::Doubles(true)))));
+    assert_eq!(m.screen, Screen::Chars);
     let r = Room { doubles: true, seats: r.seats.iter().cloned().chain([None, None]).collect(), ..r };
     assert_eq!(r.open(), 3);
     m.heard(Event::Room(r.clone()));
@@ -165,21 +173,22 @@ fn online_flow_host_and_code() {
     let mut full = m.clone();
     full.net.room.as_mut().unwrap().seats = r.seats.iter().map(|_| r.seats[0].clone()).collect();
     // B792: four seated, the host's □ goes on to Tournament as the lobby's pill does
-    // (F73: by way of its Singles / Doubles menu)
+    // (B938: by way of the Mode menu, Tournament under the lobby's Match)
     full.step(dev, page);
+    full.step(dev, Press { down: true, ..Default::default() });
     assert!(full.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "four seated: on to Tournament");
     // B792: three seated (a doubles lobby, two guests in) the same, and Tournament's next is Singles
     let mut three = m.clone();
     three.net.room.as_mut().unwrap().seats = r.seats.iter().enumerate().map(|(i, s)| if i < 3 { r.seats[0].clone() } else { s.clone() }).collect();
     three.step(dev, page);
+    three.step(dev, Press { down: true, ..Default::default() });
     assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "three seated: on to Tournament");
     three.net.room.as_mut().unwrap().tour = true;
-    // F42: Tournament's next is the Team up menu (B900: on its Tournament row; B936a: Tournament: Doubles, then the
-    // Match row under it)
-    assert!(three.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(Fx::Net(_)))) && three.net.team.ask, "Tournament: the Team up menu");
-    three.step(dev, Press { down: true, ..Default::default() });
-    three.step(dev, Press { down: true, ..Default::default() });
-    assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(false)))), "Tournament: back to Singles");
+    // B938: from Tournament the same Mode menu (on Tournament: Doubles; Match: Singles up and left of it)
+    assert!(three.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(Fx::Net(_)))) && three.net.team.ask, "Tournament: the Mode menu");
+    three.step(dev, Press { up: true, ..Default::default() });
+    three.step(dev, Press { left: true, ..Default::default() });
+    assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Doubles(false)))), "Tournament: back to Singles");
     // B305: the court and umpire start on Random as offline; the host throws the dice once and every peer gets the
     // same resolved pair, in the lobby and again at Start
     assert_eq!((m.court, m.umpire as usize), (super::super::COURTS, super::super::UMPIRES));
@@ -1059,8 +1068,9 @@ fn a_guests_square_swaps_team() {
     (h.net.hosting, h.net.me, h.net.go, h.seats[0]) = (true, "host".into(), Some(Go::Host), Some(dev));
     h.net.room.as_mut().unwrap().seats[2] = None;
     let fx = h.step(dev, card);
-    assert!(h.net.team.format.is_some() && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(_)))), "{fx:?}");
-    // F9: a doubles lobby's next is Tournament (F73: Singles or Doubles asked first)
+    assert!(h.net.team.ask && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(_)))), "{fx:?}");
+    // B938: the Mode menu, its Tournament under the lobby's Match
+    h.step(dev, Press { down: true, ..default() });
     let fx = h.step(dev, Press { ok: true, ..default() });
     assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "{fx:?}");
     assert!(h.lobby_team().is_none());
@@ -1204,16 +1214,17 @@ fn shared_select_and_host_bots() {
     assert_eq!((m.items()[m.sel], net(&m.step(dev, Press { page: true, ..default() }))), (Item::Seat(3), Some(Cmd::Bot(3, None))));
     // F9: a full doubles lobby goes on to Tournament, and Tournament back to Singles
     m.sel = m.items().iter().position(|it| *it == Item::Mode).unwrap();
-    // F73: by way of its Singles / Doubles menu
-    assert_eq!((net(&m.step(dev, ok)), m.net.team.format), (None, Some(false)));
+    // B938: by way of the Mode menu (on Match: Doubles; Tournament: Doubles under it)
+    assert_eq!((net(&m.step(dev, ok)), m.net.team.ask), (None, true));
+    m.step(dev, Press { down: true, ..default() });
     assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(true)));
     m.net.room.as_mut().unwrap().tour = true;
     m.sel = m.items().iter().position(|it| *it == Item::Mode).unwrap();
-    // F42: by way of the Team up menu (B900: on its Tournament row; B936a: Tournament: Doubles, then Match under it)
+    // and back: on Tournament: Doubles, up to Match, left to Singles
     assert_eq!((net(&m.step(dev, ok)), m.net.team.ask), (None, true));
-    m.step(dev, Press { down: true, ..default() });
-    m.step(dev, Press { down: true, ..default() });
-    assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Tour(false)));
+    m.step(dev, Press { up: true, ..default() });
+    m.step(dev, Press { left: true, ..default() });
+    assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Doubles(false)));
 }
 
 /// B311: a computer player the host adds starts on the last pick readied, else the default an open seat gets at

@@ -21,7 +21,7 @@ use super::{Draw, Effect, Menu, Press, Screen, Tex, WHITE, step_rows};
 
 mod arrange;
 mod cup;
-mod cup_format;
+mod mode_menu;
 mod lobby;
 mod team;
 mod draw;
@@ -46,6 +46,8 @@ pub(super) use find_page::faces as lobby_faces;
 // B831: the lobby's prompts keep its focus
 #[cfg(test)]
 mod popup_focus;
+#[cfg(test)]
+mod mode_menu_tests;
 // B906: Online's Match asks Singles or Doubles; the pill switches while finding
 mod quick_mode;
 // B908: the lobby kept open across menus
@@ -744,8 +746,8 @@ impl Menu {
         (to(|k| &mut k.up) || to(|k| &mut k.down), to(|k| &mut k.left) || to(|k| &mut k.right))
     }
 
-    /// B449: the host's △ (B880) switches singles / doubles from anywhere in the lobby (refused while it can't). F9: on to
-    /// Tournament and back to Singles from any line-up (`Menu::mode_cmd`).
+    /// B449: the host's △ (B880) switches singles / doubles from anywhere in the lobby (refused while it can't). B938: its
+    /// Mode menu from any line-up.
     pub(super) fn lobby_mode(&self) -> bool {
         self.screen == Screen::Lobby && !self.lobby_asking() && self.net.hosting && self.net.room.is_some() && self.can_cycle()
     }
@@ -1278,8 +1280,8 @@ impl Menu {
             Screen::Online if self.on_hosts() => self.hosts_step(k, out),
             // F55: no Online menu any more (its rows went to the Clubhouse and Settings): ○ home
             Screen::Online if k.back => self.online_home(out),
-            // F34: the Team up menu over the lobby
-            Screen::Lobby if self.net.team.ask => self.team_ask_step(k, out),
+            // B938: the Mode menu over the lobby
+            Screen::Lobby if self.net.team.ask => self.mode_menu_step(k, out),
             Screen::Lobbies => self.lobbies_step(k, out),
             // B441: the name and the code type in the Mods page's keyboard popup (`osk`) (F55: the name over Settings)
             Screen::Code if !self.net.url => self.online_name_step(k, out),
@@ -1328,8 +1330,8 @@ impl Menu {
                     out.push(Effect::Online(Fx::Net(Cmd::Tour(true))));
                     // B825: the lobby's page is the cup's Who's playing?
                     self.cup_open(out);
-                    // F76: Singles or Doubles first, as the lobby's Tournament asks
-                    self.cup_format_page_open();
+                    // F76/B938: the Mode menu over it first, on Tournament
+                    self.mode_menu_page_open();
                 }
             }
             Row::Challenge => self.team_host(Cmd::TeamUp(crate::net::TEAM_CHALLENGE), out),
@@ -1457,8 +1459,8 @@ impl Menu {
         // B449: the host's △ (B880: □ is Remove, as on every screen) switches singles / doubles; Start starts
         if k.card && self.net.hosting {
             return match self.net.room.as_ref() {
-                // F34: on from Tournament or a team-up lobby, the Team up menu
-                Some(_) if self.can_cycle() => self.mode_next(2, out),
+                // B938: the Mode menu
+                Some(_) if self.can_cycle() => self.mode_menu_open(out),
                 _ => out.push(Sound(1)),
             };
         }
@@ -1559,12 +1561,12 @@ impl Menu {
             self.switch_team(self.lobby_team_seat(), out);
         } else if item == Item::Mode {
             let r = self.net.room.as_ref();
-            // F9: Singles → Doubles → Tournament → Singles
+            // B938: the Mode menu
             if !self.can_cycle() {
                 // the help line says why
                 out.push(Sound(1));
             } else if r.is_some() {
-                self.mode_next(2, out);
+                self.mode_menu_open(out);
             }
         } else if let Some(r) = self.net.room.as_ref().filter(|_| item == Item::Button("Public")) {
             // B213: listed in Find and Quickplay or not; Host remembers it
@@ -1796,8 +1798,8 @@ impl Menu {
         self.quick_flips(dev) || self.screen == Screen::Chars && self.net.hosting && !self.net.started && self.net.edit.is_none() && self.seats[0] == Some(dev) && self.can_cycle()
     }
 
-    /// B392: the host's □ / Tab (or a tap on the mode pill) on the online roster: the lobby to its next mode for
-    /// everyone (B792: Singles → Doubles → Tournament → Singles, as the lobby's pill, `Menu::mode_cmd`) (its room comes back and `align` re-seats the select). False: not the host's roster.
+    /// B392: the host's □ / Tab (or a tap on the mode pill) on the online roster: the lobby's Mode menu (B938,
+    /// as the lobby's pill; a mode picked comes back in its room and `align` re-seats the select). False: not the host's roster.
     pub(super) fn online_swap(&mut self, dev: super::Dev, out: &mut Vec<Effect>) -> bool {
         // B906: a quick match still looking: the other mode, searched for again
         if self.quick_flips(dev) {
@@ -1808,7 +1810,7 @@ impl Menu {
             return false;
         }
         match self.net.room.as_ref().filter(|_| self.online_can_swap(dev)) {
-            Some(_) => self.mode_next(0, out),
+            Some(_) => self.mode_menu_open(out),
             // the help line says why
             None => out.push(Effect::Sound(1)),
         }
@@ -2276,6 +2278,10 @@ pub(super) fn sample(m: &mut Menu) {
         m.net.go = Some(if m.net.hosting { Go::Host } else { Go::Code });
         m.seats[0] = Some(super::Dev::Keys);
         m.align();
+    }
+    // B938: the host's Mode menu up over the lobby
+    if menu == "lobby-mode" {
+        m.mode_menu_open(&mut vec![]);
     }
     // B523: the host carrying Sunny Day's card onto ACE-42's; asked to kick Sunny Day
     if menu == "lobby-move" {
