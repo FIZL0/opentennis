@@ -119,8 +119,7 @@ pub(super) fn on() -> bool {
     !*LIST
 }
 
-/// B817: a tile's name as drawn (the Extras tile reads Donate).
-#[cfg(test)]
+/// B817: a tile's name as drawn (the Extras tile reads Donate); B933: an online lobby's title tab reads its opener's.
 pub(super) fn tile_name(r: Row) -> &'static str {
     name(r)
 }

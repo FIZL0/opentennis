@@ -10,6 +10,8 @@ mod zoom;
 mod tests_splash;
 #[cfg(test)]
 mod tests_cursor;
+#[cfg(test)]
+mod tests_continue;
 
 use bevy::prelude::*;
 
@@ -117,6 +119,11 @@ impl Slide {
                     // back into the tile it came from, where it is now (`Zoom::follow`, below; B841: the cursor may be
                     // on another tile already)
                     self.zoom = Some(Zoom::new(t, true));
+                } else if let Some((_, t)) = self.opened.filter(|(p, _)| p.saved && p.same(from) && page.screen == Screen::Lobby) {
+                    // B933: the lobby a saved online match hosts from Continue's page is the Continue tile's page too
+                    // (its colour and name; Back from it zooms into the tile)
+                    self.opened = Some((page, t));
+                    zoom::recolour(&mut quads, t.hue);
                 }
             }
             if page.home() {

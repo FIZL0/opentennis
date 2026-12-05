@@ -217,33 +217,12 @@ fn resume_split(g: &mut frame::Geo) -> [f32; 4] {
     }
 }
 
-/// M197: the chip's words' size (mockup px).
-const CHIP_SIZE: f32 = 13.0;
-
-/// M197: the unfinished match's chip in the top bar, between the title and Copy link: "Unfinished match · …", or
-/// only how it stands where that's too long; None where neither fits (`start_button` says it instead).
-fn chip(d: &Draw, m: &Menu, g: &frame::Geo, r: &Room) -> Option<([f32; 4], String)> {
-    let res = r.resume.as_ref().filter(|r| r.on)?;
-    let [l, _, _, _] = m.grid.view;
-    let [cx, cy, _, ch] = g.copy;
-    let (left, right) = (l + 32.0 + TITLE_W * PX, cx - 12.0 * PX);
-    [format!("Unfinished match · {}", res.chip), res.chip.clone()].into_iter().find_map(|words| {
-        let w = d.width(&words, CHIP_SIZE * PY) + 28.0 * PX;
-        (w <= right - left).then_some(([left, cy, w, ch], words))
-    })
-}
-
-/// M197: an unfinished match on offer: the chip by the title ("Unfinished match · 3-5 · 40-40 · Ace to serve"), the
-/// host's Match picker; resuming, the locked settings dimmed, a dropped player's card held for them ("Waiting for …",
-/// how to take it back), the others "From the save · Back".
+/// M197: an unfinished match on offer: the host's Match picker; resuming, the locked settings dimmed, a dropped player's
+/// card held for them ("Waiting for …", how to take it back). B933: nothing by the title tab or on the cards back in
+/// their seats: the score shows on the Match picker and the Resume button.
 fn resume(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -> bool, hit: &dyn Fn(&mut Draw, Item, [f32; 4], Press)) {
     let Some(res) = r.resume.as_ref() else { return };
     let lobby = m.screen == Screen::Lobby;
-    if let Some((rect, words)) = chip(d, m, g, r) {
-        let [x, y, w, h] = rect;
-        frame::ringed(d, rect, h / 2.0, 2.0 * PX, frame::GOLD, Some(frame::NAVY));
-        d.label(&words, x + w / 2.0, y + (h - CHIP_SIZE * PY) / 2.0, CHIP_SIZE * PY, w - 20.0 * PX, frame::GOLD);
-    }
     if m.net.hosting {
         let rect = m.lobby_match();
         let value = if res.on { format!("Resume {}", res.score) } else { "New match".into() };
@@ -277,15 +256,6 @@ fn resume(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) ->
             d.label(&format!("Waiting for {}", res.name(peer)), x + w / 2.0, mid - big, big, w - 16.0 * s * roster::PX, frame::GOLD);
             let how = if m.net.short.is_empty() { "Rejoining takes this seat back".to_string() } else { format!("Rejoining with code {} takes this seat back", m.net.short) };
             d.label(&how, x + w / 2.0, mid + 6.0 * s * roster::PY, small, w - 16.0 * s * roster::PX, WHITE);
-        } else if r.seats.get(i).and_then(Option::as_ref).is_some_and(|n| n.human() && res.saved.seats.get(i).and_then(Option::as_ref).is_some_and(|o| o.peer == n.peer)) {
-            // back in their seat
-            let words = "From the save · Back";
-            let size = 11.0 * s * roster::PY;
-            let (pw, ph) = ((d.width(words, size) + 20.0 * s * roster::PX).min(w - 8.0), size + 8.0 * s * roster::PY);
-            // a tab on the card's top edge, clear of its header's words and buttons
-            let (px, py) = (x + w - pw - 18.0 * s * roster::PX, y - ph / 2.0);
-            frame::rounded(d, [px, py, pw, ph], ph / 2.0, frame::GREEN, 128.0);
-            d.label(words, px + pw / 2.0, py + (ph - size) / 2.0, size, pw - 8.0, WHITE);
         }
     }
 }
@@ -489,9 +459,9 @@ fn start_button(d: &mut Draw, m: &Menu, r: Option<&Room>, g: &frame::Geo, items:
         _ if fetching.is_some() => ("Ready".into(), ready, false),
         _ => ("Ready".into(), format!("{n} of {of} ready · waiting for the host"), false),
     };
-    // M197: how the unfinished match stands, where the top bar has no room for its chip
+    // M197: the unfinished match's score (B933: here, not by the title; the host's Match picker shows it already)
     let small = match r.resume.as_ref() {
-        Some(res) if res.on && chip(d, m, g, r).is_none() => format!("{} · {small}", res.chip),
+        Some(res) if res.on && !m.net.hosting => format!("{} · {small}", res.score),
         _ => small,
     };
     frame::start(d, g, &big, &small, play, on(items[k]));
