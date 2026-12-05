@@ -1305,6 +1305,27 @@ impl Trigger {
         self.world[3] = pos;
     }
 
+    /// Type 15: roll off along `route` (0 from home, 1–3 from `routes`, each turned to face along its leg); its
+    /// animation carries it from there. `HST_PASSING_BALL` plays one at a match start (dev).
+    pub fn roll_off(&mut self, route: u32) {
+        self.route = route;
+        if self.route == 0 {
+            self.world = self.home;
+            (self.pitch, self.yaw) = heading(self.home[2]);
+        } else {
+            let [p0, p1] = self.routes[self.route as usize - 1];
+            let (x, z) = ((F(p1[0]) - p0[0]).0, (F(p1[2]) - p0[2]).0);
+            let q = (F(1.0) / (F(x) * x).madd(z, z).sqrt()).0;
+            let (f, u) = ([(F(x) * q).0, 0.0, (F(z) * q).0, 0.0], [0.0, 1.0, 0.0, 0.0]);
+            let cross = |a: usize, b: usize| (F(u[a]) * f[b] - F(u[b]) * f[a]).0;
+            let m = [[cross(1, 2), cross(2, 0), cross(0, 1), 0.0], u, f, [0.0, 0.0, 0.0, 1.0]];
+            self.world = world::mat_mul(&m, &world::rot_y(world::PI));
+            self.world[3] = [p0[0], p0[1], p0[2], 1.0];
+        }
+        (self.speed, self.playing) = (1.0, true);
+        self.restart_anim();
+    }
+
     fn restart_anim(&mut self) {
         (self.frame, self.next) = (0.0, 0.0);
     }
@@ -1891,22 +1912,7 @@ impl Trigger {
             // carries it); it plays on through the next reset
             (15, call::RESET) => {
                 if near.ends && 2 <= near.players && !self.done && !coin(roll()) {
-                    self.route = roll() >> 16 & 3;
-                    if self.route == 0 {
-                        self.world = self.home;
-                        (self.pitch, self.yaw) = heading(self.home[2]);
-                    } else {
-                        let [p0, p1] = self.routes[self.route as usize - 1];
-                        let (x, z) = ((F(p1[0]) - p0[0]).0, (F(p1[2]) - p0[2]).0);
-                        let q = (F(1.0) / (F(x) * x).madd(z, z).sqrt()).0;
-                        let (f, u) = ([(F(x) * q).0, 0.0, (F(z) * q).0, 0.0], [0.0, 1.0, 0.0, 0.0]);
-                        let cross = |a: usize, b: usize| (F(u[a]) * f[b] - F(u[b]) * f[a]).0;
-                        let m = [[cross(1, 2), cross(2, 0), cross(0, 1), 0.0], u, f, [0.0, 0.0, 0.0, 1.0]];
-                        self.world = world::mat_mul(&m, &world::rot_y(world::PI));
-                        self.world[3] = [p0[0], p0[1], p0[2], 1.0];
-                    }
-                    (self.speed, self.playing) = (1.0, true);
-                    self.restart_anim();
+                    self.roll_off(roll() >> 16 & 3);
                 }
                 (self.on, self.animating) = (self.playing, true);
                 self.moving &= self.playing;

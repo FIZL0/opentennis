@@ -203,6 +203,7 @@ fn setup(
     let players = g.rules.players as u32;
     let walkers = game.walkers(n as u32);
     let (mut hidden, mut off) = (Vec::new(), Vec::new());
+    let mut own_shadow = Vec::new();
     let mut crowd = Vec::new();
     let mut npcs = Npcs { umpire: None, walkers: Vec::new(), triggers: Vec::new(), tick: 0, motion: 0, decided: false, near: default(), ends: false, serving: false, fade: Vec::new(), uncull: Vec::new(), cheers: npc::Cheers::new(g.stage), mark: Vec::new(), marks: Vec::new(), figures: Vec::new(), sprites: default(), sizes: game.cheer_sprites(), started: false, over: None, reacted: false, crowd: Vec::new(), surf: default(), games: 0, strike_heard: [0; 2] };
     let (umpire, rng) = (g.umpire.clone(), &mut g.rng.court);
@@ -273,6 +274,8 @@ fn setup(
                 let e = place(&data, &c.world, c.scale, triggers_root);
                 if t == 15 {
                     hidden.push(e); // the passing ball waits off until a change of ends rolls it
+                    // B941: its model draws its own shadow under it; a sun shadow too would make two
+                    own_shadow.push(e);
                 } else if !(tr.active && tr.on && tr.speed != 0.0) {
                     // off from its spawn (court 6's bear till a deciding-set tiebreak): hidden through the intro too,
                     // which holds the match (and `step`, which draws it) still
@@ -302,6 +305,9 @@ fn setup(
         if players > 1 {
             npcs.cheers.court5(&npcs.marks);
         }
+    }
+    for &e in &own_shadow {
+        commands.entity(e).insert(crate::shadow::OwnShadow);
     }
     for &e in hidden.iter().chain(&off) {
         commands.entity(e).insert(Visibility::Hidden);
@@ -717,6 +723,7 @@ fn figures(
             continue;
         };
         let (e, t, row) = &mut npcs.triggers[k];
+        passing_ball_dev(t);
         // ponytail: a type's startled flag stays set until the next point (the original clears it sooner, from code
         // not found)
         for s in t.step_near(row, &mut npcs.near, &mut roll) {
@@ -1163,6 +1170,16 @@ impl Ambience {
     }
 }
 
+/// dev: `HST_PASSING_BALL=<route 0–3>` rolls court 4's passing ball off along that route at the match's first tick
+/// (it otherwise plays at most once, at a change of ends, one in two), to look at it beside the original's.
+fn passing_ball_dev(tr: &mut npc::Trigger) {
+    let Some(route) = std::env::var("HST_PASSING_BALL").ok().and_then(|r| r.parse::<u32>().ok()) else { return };
+    if tr.ty == 15 && route < 4 && !tr.playing && !tr.done {
+        tr.roll_off(route);
+        (tr.on, tr.animating) = (true, true);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1293,3 +1310,4 @@ fn mod_look(g: Res<Game>, npcs: Option<Res<Npcs>>, rigs: Query<(&character::Rig,
         *tf = rest.with_rotation(rest.rotation * Quat::from_rotation_y(yaw) * Quat::from_rotation_x(tilt));
     }
 }
+

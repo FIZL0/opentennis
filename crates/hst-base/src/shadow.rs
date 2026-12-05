@@ -38,6 +38,11 @@ pub struct Caster;
 #[derive(Component)]
 pub struct Minor;
 
+/// B941: a rig whose model draws its own shadow (court 4's passing ball: a dark spot under the ball, in its
+/// animation): its meshes never cast into the sun's shadow map, at any Shadows setting, or it shows two shadows.
+#[derive(Component)]
+pub struct OwnShadow;
+
 /// A mesh under a [`Minor`] root that would cast: `NotShadowCaster` while the shadows are Low (`low`).
 #[derive(Component)]
 struct Dropped;
@@ -209,7 +214,8 @@ pub fn darken_s(s: u32) -> f32 {
 }
 
 /// Only players (skinned rigs and what they carry) and [`Caster`] props cast.
-fn casters(mut commands: Commands, new: Query<Entity, Added<Mesh3d>>, parents: Query<&ChildOf>, cast: Query<(), Or<(With<Caster>, With<crate::character::Rig>)>>, minor: Query<(), With<Minor>>, props: Query<(), With<Caster>>) {
+#[allow(clippy::type_complexity)]
+fn casters(mut commands: Commands, new: Query<Entity, Added<Mesh3d>>, parents: Query<&ChildOf>, cast: Query<(), (Or<(With<Caster>, With<crate::character::Rig>)>, Without<OwnShadow>)>, minor: Query<(), With<Minor>>, props: Query<(), With<Caster>>) {
     for e in &new {
         if !parents.iter_ancestors(e).any(|a| cast.contains(a)) {
             commands.entity(e).try_insert(NotShadowCaster);
