@@ -76,6 +76,10 @@ fn safe_area_saved() {
     }
     assert_eq!(SAFE_AREAS.map(safe_area_name)[..4], ["Auto", "None", "1%", "2%"]);
     assert_eq!(Settings::parse("safe_area = 5%\n").safe_area, 10);
+    // F80: the steps past 10%, as the row and settings.txt say them.
+    assert_eq!(SAFE_AREAS.map(safe_area_name)[9..], ["12.5%", "15%", "20%"]);
+    assert_eq!(Settings::parse("safe_area = 12.5%\n").safe_area, 25);
+    assert_eq!(Settings::parse("safe_area = 20%\n").safe_area, 40);
     assert_eq!(Settings::parse("safe_area = 13%\n").safe_area, super::super::super::super::widescreen::AUTO_MARGIN);
 }
 

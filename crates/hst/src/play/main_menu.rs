@@ -382,9 +382,9 @@ pub struct Settings {
 const RENDERERS: [(&str, &str); 3] = [("auto", "Auto"), ("webgpu", "WebGPU"), ("webgl2", "WebGL2")];
 /// The Menu Size setting's values: Auto (0), then 50% to 150% in tenths.
 const MENU_SIZES: [u8; 12] = [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-/// B608: the Safe Area setting's values (`widescreen::MARGIN`): Auto (the device's), None, then margins of 1% to 10%
-/// of the screen (in halves of a per cent).
-const SAFE_AREAS: [u8; 9] = [super::widescreen::AUTO_MARGIN, super::widescreen::NO_MARGIN, 2, 4, 6, 8, 10, 14, 20];
+/// B608: the Safe Area setting's values (`widescreen::MARGIN`): Auto (the device's), None, then margins of 1% to 20%
+/// of the screen (in halves of a per cent; F80: 12.5% to 20% for TVs that crop more).
+const SAFE_AREAS: [u8; 12] = [super::widescreen::AUTO_MARGIN, super::widescreen::NO_MARGIN, 2, 4, 6, 8, 10, 14, 20, 25, 30, 40];
 
 /// A `SAFE_AREAS` value as the Safe Area row and settings.txt say it.
 fn safe_area_name(m: u8) -> String {

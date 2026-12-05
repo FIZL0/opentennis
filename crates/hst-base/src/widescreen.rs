@@ -49,7 +49,7 @@ pub fn aspect_choices() -> usize {
 pub static ASPECT: AtomicU8 = AtomicU8::new(0);
 
 /// B608: the Safe Area setting: `AUTO_MARGIN` keeps the HUD and menus inside the device's safe area (`SAFE`),
-/// `NO_MARGIN` lets them reach the window's edges, n in 1..=20 keeps them n/2 % of the window's width and height in
+/// `NO_MARGIN` lets them reach the window's edges, n in 1..=40 keeps them n/2 % of the window's width and height in
 /// from every edge as well (a TV that crops its edges), the device's insets still kept where they are bigger.
 pub static MARGIN: AtomicU8 = AtomicU8::new(AUTO_MARGIN);
 pub const AUTO_MARGIN: u8 = 0;
