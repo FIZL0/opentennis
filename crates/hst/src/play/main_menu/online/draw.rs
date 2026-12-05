@@ -248,12 +248,13 @@ pub(in crate::play::main_menu) fn lock(d: &mut Draw, x: f32, cy: f32, h: f32, rg
     super::super::frame::rounded(d, [x, y + h * 0.42, w, h * 0.58], h * 0.1, rgb, 128.0);
 }
 
-/// B519: the status chip (`h` high, from `x`, centred on `cy`): a dot and its words. Returns its width.
-pub(in crate::play::main_menu) fn chip(d: &mut Draw, v: &View, x: f32, cy: f32, h: f32, measure: bool) -> f32 {
+/// B519: the status chip (`h` high, from `x`, centred on `cy`): a dot and its words (B937: the dot alone without
+/// `words`). Returns its width.
+pub(in crate::play::main_menu) fn chip(d: &mut Draw, v: &View, x: f32, cy: f32, h: f32, words: bool, measure: bool) -> f32 {
     use super::super::frame::hex;
-    let (words, [fill, rim, dot, ink]) = reach(v).chip(v.hosting);
+    let (said, [fill, rim, dot, ink]) = reach(v).chip(v.hosting);
     let size = h * 0.52;
-    let w = h * 0.4 + h * 0.36 + h * 0.3 + d.width(words, size) + h * 0.45;
+    let w = if words { h * 0.4 + h * 0.36 + h * 0.3 + d.width(said, size) + h * 0.45 } else { h * 0.4 + h * 0.36 + h * 0.4 };
     if measure {
         return w;
     }
@@ -264,8 +265,78 @@ pub(in crate::play::main_menu) fn chip(d: &mut Draw, v: &View, x: f32, cy: f32, 
     let a = if reach(v) == Reach::Connecting { 80.0 + 48.0 * (v.spin * 4.0).sin() } else { 128.0 };
     let r = h * 0.18;
     super::super::frame::rounded(d, [x + h * 0.4, cy - r, 2.0 * r, 2.0 * r], r, hex(dot), a);
-    d.text(words, x + h * 0.4 + h * 0.36 + h * 0.3, cy - size / 2.0, size, hex(ink));
+    if words {
+        d.text(said, x + h * 0.4 + h * 0.36 + h * 0.3, cy - size / 2.0, size, hex(ink));
+    }
     w
+}
+
+/// B937: how much of the status chip the corner pill keeps.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(in crate::play::main_menu) enum ChipFit {
+    Words,
+    Dot,
+    Gone,
+}
+
+/// B937: the corner pill fitted to its room: its left edge and width, whether CODE (or LOBBY, ...) shows, the code's
+/// own left edge and width, the status chip's form and left edge.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::play::main_menu) struct CornerFit {
+    pub x: f32,
+    pub w: f32,
+    pub caption: bool,
+    pub lock: bool,
+    pub value: [f32; 2],
+    pub chip: ChipFit,
+    pub chip_x: f32,
+}
+
+/// The corner pill's caption and value (the code, the lobby's name, ...).
+fn corner_words(v: &View) -> (&'static str, String) {
+    let caption = if !v.hosting { "LOBBY" } else if v.room.as_ref().is_some_and(|r| r.private) { "PRIVATE" } else if ticket_only(v) { "LINK" } else { "CODE" };
+    let value = match () {
+        _ if !v.short.is_empty() => v.short.clone(),
+        _ if ticket_only(v) => "Ready to share".into(),
+        _ if !v.hosting => v.room.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| "...".into()),
+        _ => "----".into(),
+    };
+    (caption, value)
+}
+
+/// B937: the corner pill, right-aligned to `right`, `h` high, no further left than `min`. The code always shows whole:
+/// short of room the caption goes first, then the status chip's words (its dot stays), then the lock (the dot's colour
+/// says it too), then the chip; only then does the code squeeze. None when not even that fits.
+pub(in crate::play::main_menu) fn corner_fit(d: &mut Draw, v: &View, right: f32, h: f32, min: f32) -> Option<CornerFit> {
+    let up = reach(v) == Reach::Up;
+    let (caption, value) = corner_words(v);
+    let (cs, vs, pad) = (h * 0.36, h * 0.6, h * 0.4);
+    let lock_w = if up { 0.0 } else { h * 0.5 + pad * 0.5 };
+    let ch = h * 0.72;
+    let cap_w = d.width(caption, cs) + pad * 0.6;
+    let val_w = d.width(&value, vs);
+    let width = |(cap, lock, chip): (bool, bool, ChipFit), d: &mut Draw| {
+        let cw = match chip {
+            ChipFit::Words => self::chip(d, v, 0.0, 0.0, ch, true, true) + pad * 0.6,
+            ChipFit::Dot => self::chip(d, v, 0.0, 0.0, ch, false, true) + pad * 0.6,
+            ChipFit::Gone => pad * 0.1,
+        };
+        (pad + if lock { lock_w } else { 0.0 } + if cap { cap_w } else { 0.0 } + val_w + cw + pad * 0.5, cw)
+    };
+    let room = (right - min).max(0.0);
+    let steps = [(true, true, ChipFit::Words), (false, true, ChipFit::Words), (false, true, ChipFit::Dot), (false, false, ChipFit::Dot), (false, false, ChipFit::Gone)];
+    let fit = steps.into_iter().find(|&s| width(s, d).0 <= room).unwrap_or((false, false, ChipFit::Gone));
+    let (caption, lock, chip) = fit;
+    let (want, cw) = width(fit, d);
+    let w = want.min(room);
+    if w < h * 2.0 {
+        return None;
+    }
+    let x = right - w;
+    let tx = x + pad + if lock { lock_w } else { 0.0 } + if caption { cap_w } else { 0.0 };
+    let chip_x = x + w - pad * 0.5 - cw + pad * 0.6;
+    let end = if chip == ChipFit::Gone { x + w - pad * 0.6 } else { chip_x - pad * 0.6 };
+    Some(CornerFit { x, w, caption, lock: lock && !up, value: [tx, (end - tx).max(1.0)], chip, chip_x })
 }
 
 /// M120/B519: the online select's corner pill, right-aligned to `right` at `y`, `h` high, no further left than `min`:
@@ -274,37 +345,24 @@ pub(in crate::play::main_menu) fn chip(d: &mut Draw, v: &View, x: f32, cy: f32, 
 pub(in crate::play::main_menu) fn corner(d: &mut Draw, m: &Menu, right: f32, y: f32, h: f32, min: f32) -> f32 {
     use super::super::frame::hex;
     let v = &m.net;
+    let Some(f) = corner_fit(d, v, right, h, min) else { return right };
     let up = reach(v) == Reach::Up;
-    let caption = if !v.hosting { "LOBBY" } else if v.room.as_ref().is_some_and(|r| r.private) { "PRIVATE" } else if ticket_only(v) { "LINK" } else { "CODE" };
-    let value = match () {
-        _ if !v.short.is_empty() => v.short.clone(),
-        _ if ticket_only(v) => "Ready to share".into(),
-        _ if !v.hosting => v.room.as_ref().map(|r| r.name.clone()).unwrap_or_else(|| "...".into()),
-        _ => "----".into(),
-    };
+    let (caption, value) = corner_words(v);
     let (cs, vs, pad) = (h * 0.36, h * 0.6, h * 0.4);
-    let lw = if up { 0.0 } else { h * 0.5 + pad * 0.5 };
-    let ch = h * 0.72;
-    let cw = chip(d, v, 0.0, 0.0, ch, true);
-    let want = pad + lw + d.width(caption, cs) + pad * 0.6 + d.width(&value, vs) + pad * 0.6 + cw + pad * 0.5;
-    let w = want.min(right - min).max(0.0);
-    if w < h * 2.0 {
-        return right;
-    }
-    let x = right - w;
+    let (x, w) = (f.x, f.w);
     super::super::frame::rounded(d, [x, y, w, h], h / 2.0, WHITE, 128.0);
     super::super::frame::rounded(d, [x + 2.0, y + 2.0, w - 4.0, h - 4.0], h / 2.0 - 2.0, hex(0x1d2a44), 128.0);
     let grey = hex(0x6f6b85);
-    let mut tx = x + pad;
-    if !up {
-        lock(d, tx, y + h / 2.0, h * 0.5, grey);
-        tx += lw;
+    if f.lock {
+        lock(d, x + pad, y + h / 2.0, h * 0.5, grey);
     }
-    d.text(caption, tx, y + (h - cs) / 2.0, cs, [110.0; 3]);
-    tx += d.width(caption, cs) + pad * 0.6;
-    let cx = x + w - pad * 0.5 - cw;
-    super::super::left(d, &value, tx, y + (h - vs) / 2.0, vs, (cx - pad * 0.6 - tx).max(1.0), if up { WHITE } else { grey });
-    chip(d, v, cx, y + h / 2.0, ch, false);
+    if f.caption {
+        d.text(caption, f.value[0] - d.width(caption, cs) - pad * 0.6, y + (h - cs) / 2.0, cs, [110.0; 3]);
+    }
+    super::super::left(d, &value, f.value[0], y + (h - vs) / 2.0, vs, f.value[1], if up { WHITE } else { grey });
+    if f.chip != ChipFit::Gone {
+        chip(d, v, f.chip_x, y + h / 2.0, h * 0.72, f.chip == ChipFit::Words, false);
+    }
     x
 }
 
@@ -521,3 +579,7 @@ pub(in crate::play::main_menu) fn draw_ask_over(d: &mut Draw, m: &Menu) {
     d.anchor = super::super::Anchor::Centre;
     ask_popup(d, name, court, room.wait, m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
 }
+
+#[cfg(test)]
+#[path = "corner_tests.rs"]
+mod corner_tests;
