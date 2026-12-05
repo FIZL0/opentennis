@@ -17,7 +17,7 @@ struct Back;
 /// A menu with a lobby kept open (`kept`) or none.
 fn menu(kept: bool) -> Menu {
     let m = Menu::default();
-    let away = kept.then(|| Box::new(Kept { go: Go::Quick, seats: m.seats, p1: None, players: m.players, bots: m.bots, scroll: m.scroll, hosts: None }));
+    let away = kept.then(|| Box::new(Kept { go: Go::Quick, seats: m.seats, p1: None, players: m.players, bots: m.bots, scroll: m.scroll, hosts: None, tour: None }));
     Menu { net: View { away, ..Default::default() }, ..m }
 }
 

@@ -21,18 +21,22 @@ pub struct Kept {
     scroll: [usize; 4],
     /// B915a: the list menu's Online page row that opened it (or reopened it), if one did.
     hosts: Option<usize>,
+    /// B935: a Tournament lobby's page (its Who's playing?), set aside so the offline Tournament has its own.
+    tour: Option<Box<super::super::tour::Tour>>,
 }
 
 impl Menu {
-    /// The lobby could be kept open from here: in it, before its match, and a plain one (not a cup's, a team-up's or
-    /// one opened to online from a page, which have their own ways back).
+    /// The lobby could be kept open from here: in it, before its match. B935: a Tournament lobby before its draw and a
+    /// team-up lobby with no run up are kept too; a cup or a run under way, or a lobby opened to online from a
+    /// Gauntlet or Challenge page (its own way back), aren't.
     pub(in crate::play::main_menu) fn keepable(&self) -> bool {
         self.net.go.is_some()
             && !self.net.started
             && !self.net.pick_next
-            && !self.tour.online
+            && !(self.tour.online && self.tour.cup.is_some())
             && self.net.team.open == 0
-            && self.net.room.as_ref().is_some_and(|r| r.team == 0)
+            && !self.net.team.on
+            && self.net.room.as_ref().is_some_and(|r| r.cup.is_empty() && r.run.is_empty())
     }
 
     /// A lobby is kept open while the player is on other menus.
@@ -70,7 +74,9 @@ impl Menu {
         // away too, so its guests all readying don't start the match without it
         out.push(Effect::Online(Fx::Net(Cmd::SteppedAway(true))));
         let hosts = self.net.hosts;
-        self.net.away = Some(Box::new(Kept { go, seats: self.seats, p1: self.p1, players: self.players, bots: self.bots, scroll: self.scroll, hosts }));
+        // B935: a Tournament lobby's page goes with it
+        let tour = self.tour.online.then(|| Box::new(std::mem::take(&mut self.tour)));
+        self.net.away = Some(Box::new(Kept { go, seats: self.seats, p1: self.p1, players: self.players, bots: self.bots, scroll: self.scroll, hosts, tour }));
         (self.net.status, self.net.grab, self.net.edit) = (String::new(), None, None);
         let tile = self.kept_home();
         self.club.came = None;
@@ -97,10 +103,15 @@ impl Menu {
         if let Some(dev) = now {
             self.take_p1(dev);
         }
-        // the select opens the lobby again as when it was first opened: Back on it asks (B393)
-        self.net.first = true;
         self.net.status = "Back in your lobby.".into();
-        self.go(Screen::Chars, out);
+        if self.cup_page() {
+            // B935: a Tournament lobby opens again on its Who's playing?, as from its tile
+            self.go(Screen::Tournament, out);
+        } else {
+            // the select opens the lobby again as when it was first opened: Back on it asks (B393)
+            self.net.first = true;
+            self.go(Screen::Chars, out);
+        }
         out.push(Effect::Sound(2));
         true
     }
@@ -124,6 +135,9 @@ impl Menu {
         let Some(k) = self.net.away.take() else { return };
         (self.seats, self.p1, self.players, self.bots, self.scroll, self.net.hosts) = (k.seats, k.p1, k.players, k.bots, k.scroll, k.hosts);
         self.net.go = Some(k.go);
+        if let Some(t) = k.tour {
+            self.tour = *t;
+        }
         if let Some(r) = &self.net.room {
             self.doubles = r.doubles;
         }
@@ -257,3 +271,6 @@ pub(super) mod net_tests;
 
 #[cfg(test)]
 mod always_tests;
+
+#[cfg(test)]
+mod cup_team_tests;

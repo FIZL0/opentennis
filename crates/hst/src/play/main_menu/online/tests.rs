@@ -49,13 +49,15 @@ fn back_on_the_select_goes_where_it_came_from() {
     };
     let r = open(&mut m);
     m.heard(Event::Room(r.clone()));
-    // B825: Tournament's lobby opens on the cup's Who's playing?, not the select; Back leaves all the same
+    // B825: Tournament's lobby opens on the cup's Who's playing?, not the select; Back goes home on its tile (B935:
+    // the lobby kept, as Match's)
     assert_eq!(m.screen, Screen::Tournament);
     let fx = m.step(dev, back);
-    assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::Leave))), "{fx:?}");
-    assert_eq!((m.screen, m.sel, m.net.room.is_some(), m.net.hosting), (Screen::Main, m.main_at(super::super::home::Row::Tournament), false, false));
+    assert!(fx.contains(&Effect::Online(Fx::Net(Cmd::SteppedAway(true)))), "{fx:?}");
+    assert_eq!((m.screen, m.sel, m.lobby_kept()), (Screen::Main, m.main_at(super::super::home::Row::Tournament), true));
     m.heard(Event::Room(r));
-    assert_eq!((m.screen, m.net.room.is_some()), (Screen::Main, false), "a late line-up from the lobby left");
+    assert_eq!(m.screen, Screen::Main, "a line-up from the kept lobby moves no screen");
+    m.kept_drop();
     // opened again (B825: a Doubles lobby, as Tournament's opens on the cup's page); seen once, the lobby is where
     // the select goes back to
     let mut fx = Vec::new();

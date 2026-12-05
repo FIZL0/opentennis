@@ -210,7 +210,8 @@ impl Menu {
     /// pages (Back: leave the lobby); the host's Back ends the cup. `true`: taken.
     pub(in super::super) fn cup_step(&mut self, k: Press, out: &mut Vec<Effect>) -> bool {
         if !self.net.hosting {
-            if k.back && !self.ask_leave(out) {
+            // B935: before the draw a guest's ○ keeps the lobby (`back_out`)
+            if k.back && !self.back_out(out) {
                 self.chars_back(out);
             }
             return true;
@@ -242,7 +243,8 @@ impl Menu {
             return None;
         }
         if !self.net.hosting {
-            return Some(vec![(L::Back, "Leave")]);
+            // B935: before the draw ○ keeps the lobby
+            return Some(vec![(L::Back, if self.keepable() { "Back" } else { "Leave" })]);
         }
         match self.tour.page {
             Page::Standings if self.tour.skipping.is_some() => Some(vec![(L::Back, "End cup")]),
@@ -430,10 +432,10 @@ impl Menu {
         self.go(Screen::Tournament, out);
     }
 
-    /// B825: the host's Back on a Who's playing? that stands for the lobby: out of the lobby (asked first with others
-    /// in it), back where it was opened from.
+    /// B825: the host's Back on a Who's playing? that stands for the lobby: back where it was opened from, the lobby
+    /// kept (B935, `back_out`; else out of it, asked first with others in it).
     pub(in super::super) fn cup_leave(&mut self, out: &mut Vec<Effect>) {
-        if !self.ask_leave(out) {
+        if !self.back_out(out) {
             self.tour.lobby_page = false;
             self.tour.online = false;
             self.chars_back(out);
