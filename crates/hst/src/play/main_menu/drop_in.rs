@@ -1,6 +1,6 @@
 //! F75: drop-in players over a paused local match's controller assignment (`pause.rs`). A free controller's ✕ takes
 //! a computer player's seat, a person's ○ (not 1P's) hands theirs back to the computer, 1P's △ on a seat does either;
-//! Done hands the new seats to the match, which takes them at its next point (`play::drop_in`). Which seats may change
+//! Done hands the new seats to the match, which plays them from the moment it resumes (B949, `pause::seat_now`). Which seats may change
 //! hands: `match_stats::next::drop_in_open` (none online, in a Challenge or a Daily challenge; a Gauntlet's partner).
 
 use super::*;
