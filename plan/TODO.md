@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B936** (follow-up, high) Online lobby: one Mode menu and touch pad overlaps on phones (split into B936a, B936b) | files: crates/hst/src/play/main_menu/online/team.rs, crates/hst/src/play/main_menu/online/cup_format.rs, crates/hst/src/play/main_menu/online/popup_focus.rs, crates/hst/src/play/main_menu/online.rs, crates/hst/src/play/main_menu/online/draw.rs, crates/hst/src/play/main_menu/online/lobby.rs, crates/hst/src/play/main_menu/safe_reach.rs, crates/hst-play/src/play/touch_pad.rs | test: online
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
