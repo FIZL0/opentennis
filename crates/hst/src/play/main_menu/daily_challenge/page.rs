@@ -1,0 +1,136 @@
+//! C51: the Daily challenge page's own side of `Menu`: its name, opening, presses, launch flags and legend.
+
+use super::*;
+
+impl Menu {
+    pub(super) fn daily_name(&self) -> String {
+        self.net.cfg.as_ref().map_or_else(|| "Player".into(), |c| c.name.clone())
+    }
+
+    /// Today's runs brought up; an earlier day's run left off its board (offline, or the game closed) put on that
+    /// day's board.
+    pub(super) fn daily_today(&mut self) {
+        let name = self.daily_name();
+        let d = &mut self.net.daily;
+        for (day, kind, modded, run) in d.today(&board::today()) {
+            if cfg!(test) {
+                continue;
+            }
+            let e = d.entry_of(&run, kind, &name);
+            let day = board_day(&day, kind == Kind::Team || !modded);
+            board::spawn(async move {
+                if let Err(e) = board::post(&day, e).await {
+                    warn!("daily board {day}: {e}");
+                }
+            });
+        }
+    }
+
+    /// The Clubhouse's Daily tile: its page, today's runs and board (the Singles daily's; F54 Friends here: the
+    /// Doubles daily's, `daily_duo_open`).
+    pub(in super::super) fn daily_open(&mut self, out: &mut Vec<Effect>) {
+        self.net.daily.saved = load();
+        self.daily_today();
+        let d = &mut self.net.daily;
+        save(&d.saved);
+        d.duo = false;
+        d.modded = false;
+        d.open = true;
+        d.drawn = false;
+        self.sel = d.first_row();
+        out.push(Effect::Sound(2));
+        self.daily_refresh();
+    }
+
+    /// The shown board read again; a finished run not on it yet is put there first.
+    pub(super) fn daily_refresh(&mut self) {
+        let name = self.daily_name();
+        let d = &self.net.daily;
+        let kind = d.kind();
+        let post = d.shown().filter(|r| r.over && !r.posted).map(|r| d.entry_of(r, kind, &name));
+        fetch(d.board_of(kind), &d.saved.day, kind == Kind::Doubles, d.stock(kind), post);
+    }
+
+    /// A press on the Daily challenge page: ↑↓ a row (a tier's card, Play, Leaderboard), ✕ on the next tier's card or
+    /// Play picks your player for it on the roster (the run over: reads the board again), ✕ on Leaderboard reads it
+    /// again, □ Singles / Doubles, △ Stock / Modded (F70), ○ home.
+    pub(in super::super) fn daily_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        if (k.page || k.card) && self.net.daily.fetch.is_some() {
+            return out.push(Effect::Sound(1));
+        }
+        if k.card {
+            return self.daily_swap_kind(out);
+        }
+        if k.page {
+            let d = &mut self.net.daily;
+            d.duo = !d.duo;
+            self.sel = d.first_row();
+            // M201: back on the Singles daily is Just me
+            let (duo, mate) = (d.duo, d.mate_dev);
+            self.daily_friends_follow(duo, mate);
+            out.push(Effect::Sound(0));
+            return self.daily_refresh();
+        }
+        super::super::step_rows(k, ROWS, &mut self.sel, out);
+        if k.back {
+            self.net.daily.open = false;
+            // F53: opened from the Clubhouse's Daily tile: back there (F55: no Online menu: else home too)
+            out.push(Effect::Sound(1));
+            return self.online_home(out);
+        }
+        if !k.ok {
+            return;
+        }
+        let next = self.net.daily.next_tier();
+        match self.sel {
+            BOARD_ROW => {
+                self.daily_refresh();
+                out.push(Effect::Sound(0));
+            }
+            PLAY_ROW if next.is_none() => {
+                self.daily_refresh();
+                out.push(Effect::Sound(0));
+            }
+            // F59: the tier's players still downloading
+            _ if self.net.daily.fetch.is_some() => out.push(Effect::Sound(1)),
+            PLAY_ROW => self.daily_pick(out),
+            t if Some(t) == next => self.daily_pick(out),
+            _ => out.push(Effect::Sound(1)),
+        }
+    }
+
+    /// At the launch: a Daily challenge match's rules in the flags (its computer player's override), no earlier result
+    /// waiting.
+    pub(in super::super) fn daily_flags(&self, a: Vec<String>) -> Vec<String> {
+        // B894: an offline Daily tier ends on Next Match (a win, tiers left) and Return to the Menu
+        crate::play::match_stats::next::set_daily(self.daily_end_menu());
+        match (&self.net.daily.setup, self.net.daily.playing) {
+            (Some(s), true) => {
+                save_game::clear_result();
+                super::super::challenge_match::challenge_rules(a, s)
+            }
+            _ => a,
+        }
+    }
+
+    /// F58: the button legend under the page.
+    pub(in super::super) fn daily_legend(&self) -> Vec<(super::super::legend::Act, &'static str)> {
+        use super::super::legend::Act as L;
+        let d = &self.net.daily;
+        let ok = match self.sel {
+            BOARD_ROW => Some("Refresh"),
+            PLAY_ROW if d.next_tier().is_none() => Some("Refresh"),
+            PLAY_ROW => Some("Play"),
+            t if Some(t) == d.next_tier() => Some("Play"),
+            _ => None,
+        };
+        let mut v = vec![(L::UpDown, "Move")];
+        v.extend(ok.map(|w| (L::Ok, w)));
+        if !d.team {
+            v.push((L::Page, "Singles / Doubles"));
+            v.push((L::Card, "Stock / Modded"));
+        }
+        v.push((L::Back, if d.team { "Lobby" } else { "Back" }));
+        v
+    }
+}
