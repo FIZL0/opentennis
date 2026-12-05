@@ -307,7 +307,7 @@ fn setup(
         }
     }
     for &e in &own_shadow {
-        commands.entity(e).insert(crate::shadow::OwnShadow);
+        commands.entity(e).insert(crate::shadow::NoSunShadow);
     }
     for &e in hidden.iter().chain(&off) {
         commands.entity(e).insert(Visibility::Hidden);
@@ -1173,8 +1173,11 @@ impl Ambience {
 /// dev: `HST_PASSING_BALL=<route 0–3>` rolls court 4's passing ball off along that route at the match's first tick
 /// (it otherwise plays at most once, at a change of ends, one in two), to look at it beside the original's.
 fn passing_ball_dev(tr: &mut npc::Trigger) {
+    if tr.ty != 15 || tr.playing || tr.done {
+        return;
+    }
     let Some(route) = std::env::var("HST_PASSING_BALL").ok().and_then(|r| r.parse::<u32>().ok()) else { return };
-    if tr.ty == 15 && route < 4 && !tr.playing && !tr.done {
+    if route < 4 {
         tr.roll_off(route);
         (tr.on, tr.animating) = (true, true);
     }
@@ -1310,4 +1313,3 @@ fn mod_look(g: Res<Game>, npcs: Option<Res<Npcs>>, rigs: Query<(&character::Rig,
         *tf = rest.with_rotation(rest.rotation * Quat::from_rotation_y(yaw) * Quat::from_rotation_x(tilt));
     }
 }
-

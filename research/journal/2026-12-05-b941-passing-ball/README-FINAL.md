@@ -9,7 +9,7 @@ User report (2026-12-05): the stage's soccer ball (trigger type 15, the passing 
 - Direction: routes 0, 1 and 2 compared frame by frame from the same camera (context/b941/orig_route{0,1,2}_grid.png vs ours_route{0,1,2}_before_grid.png): ours travels the same way in all three (0: across near the net right→left to the left flower bed; 1: along the far baseline left→right to the umpire's chair; 2: from the back fence to the near-left line judge). The sim's route placement was already bit-exact against recordings of all four routes (`passing_ball_matches_the_game`, unchanged and passing). No direction change made.
 
 ## Fix
-- `hst-base` `shadow::OwnShadow`: a rig whose model draws its own shadow; its meshes never cast into the sun shadow map at any Shadows setting. The passing ball gets it at spawn (`play/npcs.rs`).
+- `hst-base` `shadow::NoSunShadow`: a rig whose model draws its own shadow; its meshes never cast into the sun shadow map at any Shadows setting. The passing ball gets it at spawn (`play/npcs.rs`); test `no_sun_shadow_meshes_never_cast` (fails without it).
 - `npc::Trigger::roll_off(route)`: the change of ends' roll-off placement moved into its own function (same floats; replay and passing-ball tests bit-exact), used by the roll and by the dev switch.
 
 ## After
