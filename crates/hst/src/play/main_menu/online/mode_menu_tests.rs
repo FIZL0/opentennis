@@ -173,7 +173,7 @@ fn arrows_move_across_and_down() {
 fn circle_cancels() {
     for now in modes() {
         let mut m = lobby_in(now);
-        m.step(Dev::Keys, Press { card: true, ..NONE });
+        m.step(Dev::Keys, Press { mode: true, ..NONE });
         let fx = m.step(Dev::Keys, Press { back: true, ..NONE });
         assert!(!m.net.team.ask && nets(&fx).is_empty(), "{now:?}");
         assert_eq!(m.mode_now(), Some(now));
@@ -187,7 +187,7 @@ fn pills_are_equal_and_words_whole() {
     use super::super::{Bindings, Tex, drawn};
     let t = text_with_mods(0);
     let mut m = lobby_in(Choice::Match(false));
-    m.step(Dev::Keys, Press { card: true, ..NONE });
+    m.step(Dev::Keys, Press { mode: true, ..NONE });
     let d = drawn(&m, &t, &Bindings::default(), &[], 0, 0.0);
     let rows: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, Act::Row(..))).map(|h| h.rect).collect();
     assert_eq!(rows.len(), count());
