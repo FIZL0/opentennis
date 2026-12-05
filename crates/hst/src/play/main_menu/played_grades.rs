@@ -177,4 +177,20 @@ mod tests {
         let shown = played(&d, &text, 1, d.who(1));
         assert!(shown.iter().all(|&s| s <= 1), "Everyone's stats F wins over the tier's: {shown:?}");
     }
+
+    /// A Gauntlet run's own Everyone's stats grades its picks' cards (Play's rule left off), as its matches play.
+    #[test]
+    fn gauntlet_runs_everyones_stats_on_the_cards() {
+        let Some(text) = disc_text() else { return hst_data::fixture::skip("no ISO, skipped") };
+        let mut run = super::super::gauntlet::Run::new(&[], 0, Some(super::super::gauntlet::Char::Disc(0)), 4, 1);
+        run.rules.offbeat.stats = 6;
+        let mut m = Menu { contest: Some(Contest::Gauntlet), ..Menu::default() };
+        m.gauntlet.run = Some(run);
+        let shown = played(&m, &text, 1, Who::Disc(3));
+        assert_eq!(shown, played(&Menu { offbeat: crate::play::offbeat::Offbeat { stats: 6, ..default() }, ..Menu::default() }, &text, 1, Who::Disc(3)));
+        assert_ne!(shown, text.grades[3]);
+        m.offbeat.stats = 1;
+        m.gauntlet.run.as_mut().unwrap().rules.offbeat.stats = 0;
+        assert_eq!(played(&m, &text, 1, Who::Disc(3)), text.grades[3], "Play's own rule isn't the run's");
+    }
 }
