@@ -317,7 +317,8 @@ impl Menu {
         }
         let b = d.board_of(d.kind()).lock().unwrap();
         let list = b.list.as_deref().unwrap_or_default();
-        list.iter().take(16).flat_map(|e| [Some(e.char_id()), e.partner_id()]).flatten().filter_map(|c| self.daily_board_who(&c)).filter(|w| matches!(w, Who::Mod(_))).collect()
+        let mut seen = std::collections::HashSet::new();
+        list.iter().flat_map(|e| [Some(e.char_id()), e.partner_id()]).flatten().filter_map(|c| self.daily_board_who(&c)).filter(|w| matches!(w, Who::Mod(_)) && seen.insert(*w)).collect()
     }
 }
 
@@ -408,7 +409,9 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
                 None => {
                     d.disc([cx - face / 2.0, mid - face / 2.0, face, face], INK);
                     d.disc([cx - face / 2.0 + 1.5, mid - face / 2.0 + 1.5, face - 3.0, face - 3.0], [62.0, 60.0, 75.0]);
-                    let initial = m.daily_id_name(c).chars().next().unwrap_or('?').to_uppercase().to_string();
+                    // the entry's shown names (F58) carry a mod character's name; its id otherwise
+                    let name = e.names.as_deref().and_then(|n| n.split(" & ").nth(k)).map_or_else(|| m.daily_id_name(c), str::to_string);
+                    let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
                     d.label(&initial, cx, mid - 6.0, 11.0, face, WHITE);
                 }
             }
@@ -432,7 +435,9 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
     }
     if let Some(at) = mine.filter(|_| off) {
         let gap_y = top + pitch * shown as f32;
-        d.label("...", x + 8.5, gap_y - 8.0, 11.0, 20.0, MUTED);
+        if shown > 0 {
+            d.label("...", x + 8.5, gap_y - 8.0, 11.0, 20.0, MUTED);
+        }
         row(d, at + 1, &list[at], gap_y);
     }
     let you = match mine {
