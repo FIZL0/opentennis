@@ -987,7 +987,7 @@ fn sync(
     // baked yet counted apart)
     for (p, s) in shown.iter().enumerate() {
         if quads.iter().any(|q| q.tex == Tex::Preview(p)) {
-            let key = menu.pick(p);
+            let key = card_key(&menu, p);
             let i = if s.as_ref().is_some_and(|s| s.key == key) { 1 } else if loader.pngs.get(&key).is_some_and(Option::is_some) { 0 } else { 2 };
             CHECK[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }

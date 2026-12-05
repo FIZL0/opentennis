@@ -181,6 +181,8 @@ fn a_com_card_face_follows_its_cursor() {
     assert!(hovered.is_some() && hovered != m.cell(1));
     let face = card_face(&m, 1);
     assert_eq!(face.cell(1), hovered);
+    assert_eq!(Some(face.who(1)), hovered, "the name, play style and stats are the hovered character's");
+    assert!(!face.players[1].random);
     assert_eq!(super::super::previews::card_key(&m, 1), face.preview_pick(1), "the 3D preview draws the hovered character");
     assert!(quads(&m).iter().any(|q| q.tex == Tex::Preview(1)));
     // Select there flips the face's hand, not the card's

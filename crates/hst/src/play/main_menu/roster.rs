@@ -469,8 +469,6 @@ fn is_active(m: &Menu, n: usize, p: usize) -> bool {
     picking(p) || m.players[p].ready || m.contest.is_some()
 }
 
-/// Player `p`'s column; `mine`: the pointer's device picks for it (its pills take taps).
-#[allow(clippy::too_many_arguments)]
 /// B934: seat `p`'s card face: the select with the COM cursor of the human picking for it (while that is off the card's
 /// own tile) in the card's place, else as it is. What the face shows (thumbnail, name, stats, pills) follows the
 /// cursor; the card's pick changes only on ✕ (B799).
@@ -478,6 +476,8 @@ pub(super) fn card_face(m: &Menu, p: usize) -> std::borrow::Cow<'_, Menu> {
     m.cursor_view(p).map_or(std::borrow::Cow::Borrowed(m), std::borrow::Cow::Owned)
 }
 
+/// Player `p`'s column; `mine`: the pointer's device picks for it (its pills take taps).
+#[allow(clippy::too_many_arguments)]
 fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity], c: &Columns, p: usize, mine: bool) {
     let n = c.n;
     let online = m.select_online();
