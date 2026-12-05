@@ -38,6 +38,11 @@ pub struct Caster;
 #[derive(Component)]
 pub struct Minor;
 
+/// B941: a rig whose model draws its own shadow (court 4's passing ball: a dark spot under the ball, in its
+/// animation): its meshes never cast into the sun's shadow map, at any Shadows setting, or it shows two shadows.
+#[derive(Component)]
+pub struct NoSunShadow;
+
 /// A mesh under a [`Minor`] root that would cast: `NotShadowCaster` while the shadows are Low (`low`).
 #[derive(Component)]
 struct Dropped;
@@ -209,7 +214,8 @@ pub fn darken_s(s: u32) -> f32 {
 }
 
 /// Only players (skinned rigs and what they carry) and [`Caster`] props cast.
-fn casters(mut commands: Commands, new: Query<Entity, Added<Mesh3d>>, parents: Query<&ChildOf>, cast: Query<(), Or<(With<Caster>, With<crate::character::Rig>)>>, minor: Query<(), With<Minor>>, props: Query<(), With<Caster>>) {
+#[allow(clippy::type_complexity)]
+fn casters(mut commands: Commands, new: Query<Entity, Added<Mesh3d>>, parents: Query<&ChildOf>, cast: Query<(), (Or<(With<Caster>, With<crate::character::Rig>)>, Without<NoSunShadow>)>, minor: Query<(), With<Minor>>, props: Query<(), With<Caster>>) {
     for e in &new {
         if !parents.iter_ancestors(e).any(|a| cast.contains(a)) {
             commands.entity(e).try_insert(NotShadowCaster);
@@ -268,6 +274,23 @@ mod tests {
 
     /// B683: a model the eye hides keeps casting: its meshes go to `EYE_HIDDEN` only, and get their own layers back
     /// (or none) once no pass hides it.
+    /// B941: a model with its own shadow (court 4's passing ball) never casts into the sun's map, even as a
+    /// [`Minor`] caster whose meshes the Shadows setting would otherwise hand back.
+    #[test]
+    fn no_sun_shadow_meshes_never_cast() {
+        let mut app = App::new();
+        app.insert_resource(crate::graphics::Graphics::default());
+        app.add_systems(Update, (casters, low.after(casters)));
+        let plain = app.world_mut().spawn((Caster, Minor)).id();
+        let own = app.world_mut().spawn((Caster, Minor, NoSunShadow)).id();
+        let [a, b] = [plain, own].map(|r| app.world_mut().spawn((Mesh3d::default(), ChildOf(r))).id());
+        app.update();
+        app.world_mut().resource_mut::<crate::graphics::Graphics>().set_changed();
+        app.update();
+        let off = |app: &App, e| app.world().get::<NotShadowCaster>(e).is_some();
+        assert!(!off(&app, a) && off(&app, b));
+    }
+
     #[test]
     fn eye_hidden_meshes_move_to_the_sun_only_layer_and_back() {
         use bevy::camera::visibility::RenderLayers;
