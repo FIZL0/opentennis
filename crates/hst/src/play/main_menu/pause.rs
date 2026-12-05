@@ -827,6 +827,15 @@ mod tests {
         assert_eq!(w.resource::<PadSlots>().0, [None; 4]);
         assert_eq!((label(&w, 0), label(&w, 1)), ("1P", "COM"));
         assert_eq!(crate::play::drop_in::take_next().map(|s| s.humans), Some([true, false, false, false]));
+        // doubles, the report's case: 4P (match player 3) on pad a to the computer, its "4P" reads "COM" at once
+        let label4 = |w: &World, p: usize| slot_label(w.resource::<super::super::super::Pads>().slot_of(p, 4).unwrap_or(4));
+        let both = PadSlots([None, None, None, Some(a)], Some([Some(Seat::Keys), None, None, Some(Seat::Pad(0))]));
+        let (mut w, _) = done_over_pause([true, false, false, true], both, [Some(Dev::Keys), None, None, Some(Dev::Pad(a))], [false, true, true, false], Menu::default());
+        assert_eq!((label4(&w, 0), label4(&w, 3)), ("1P", "4P"));
+        *w.resource_mut::<Menu>() = Menu { screen: Screen::Chars, doubles: true, paused: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, true, true], ..default() };
+        w.run_system_once(after).unwrap();
+        assert_eq!((label4(&w, 0), label4(&w, 3)), ("1P", "COM"));
+        assert_eq!(crate::play::drop_in::take_next().map(|s| s.humans), Some([true, false, false, false]));
         // Done with no change: the match's seats as they were, nothing for the front-end
         let menu = Menu { screen: Screen::Chars, paused: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, true, true], ..default() };
         let (mut w, _) = done_over_pause([true, false, false, false], keys(), [Some(Dev::Keys), None, None, None], [false, true, true, true], menu);

@@ -220,4 +220,33 @@ mod tests {
         to_next_point(&mut app, Vec2::ZERO, 60 * 60 * 3).expect("the bots play the next point");
         assert_eq!(super::take_next().map(|s| s.humans), Some([false; 4]));
     }
+
+    /// B949: a seat changing hands mid-point (the pause menu's Controllers apply it on resume): a person takes the
+    /// computer's 2P mid-rally and plays on from the next tick; handed back mid-rally, the computer picks the point up
+    /// where it stands and the match goes on scoring points.
+    #[test]
+    fn a_seat_changes_hands_mid_point() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut app = bot_match();
+        for _ in 0..200 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let pad = app.world_mut().spawn_empty().id();
+        app.world_mut().resource_mut::<Pads>().seats = Some([false, true, false, false]);
+        app.world_mut().resource_mut::<controls::PadSlots>().0[1] = Some(pad);
+        app.world_mut().run_schedule(FixedUpdate);
+        assert_eq!(app.world().resource::<Game>().humans, [false, true]);
+        for _ in 0..40 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.world_mut().resource_mut::<Pads>().seats = Some([false; 4]);
+        app.world_mut().resource_mut::<controls::PadSlots>().0[1] = None;
+        app.world_mut().run_schedule(FixedUpdate);
+        assert_eq!(app.world().resource::<Game>().humans, [false, false]);
+        for _ in 0..3 {
+            to_next_point(&mut app, Vec2::ZERO, 60 * 60 * 3).expect("the computers play the points on");
+        }
+    }
 }
