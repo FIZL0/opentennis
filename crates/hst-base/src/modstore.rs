@@ -1029,7 +1029,6 @@ fn partial(r: reqwest::Response, what: &str) -> Result<reqwest::Response, String
 pub fn pick(root: &Path) {
     let root = root.to_path_buf();
     spawn(async move {
-        crate::slow_disk::idle_io();
         #[cfg(not(target_os = "android"))]
         let f = rfd::AsyncFileDialog::new().add_filter("Mod", &["zip"]).set_title("Add mod").pick_file().await.map(|f| f.path().to_path_buf());
         // ponytail: no picker on Android (rfd has none; Android's needs Java/JNI); the mod store's downloads still work
