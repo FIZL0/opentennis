@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B924** (follow-up, high) Phone main menu UI is cut off and doubled with Safe Area on (user screenshot context/notes/uploads/20261204-214730-IMG_2750.png, after F80). The whole picture shrinks with grey bars at the left, right and bottom, yet the menu's top buttons (Online, Settings, Donate) still sit right at the picture's edges. The touch overlay's top buttons don't line up with the menu's, so labels appear twice and overlap. The version/disc text sits under the X button. Fix: the background stays full screen and only the UI moves inward by the margin; the touch overlay uses the same inset so its buttons sit exactly on the menu's; the version text stays clear of the touch buttons. Check: phone-size --shot with HST_SAFE set, Safe Area at Auto and at 20%: nothing clipped, doubled or overlapping. | files: crates/hst-base/src/widescreen.rs, crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/**, crates/hst-base/src/web.rs, crates/hst-base/src/android.rs, crates/hst-base/src/ios.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

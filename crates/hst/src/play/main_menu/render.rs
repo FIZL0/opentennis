@@ -225,7 +225,7 @@ pub(super) fn draw(
         // B623: a wall, bar or backdrop on the view's edge carries on to the picture's, under the notch and the home
         // indicator (not text or icons, which would stretch)
         // B924: or a backdrop drawn past the view out to the window's edges (`safe_reach`), copied there as it is
-        let wall = (quad.anchor == Anchor::Span || safe_reach::past_view(quad.dst, menu.grid.view)) && quad.angle == 0.0 && quad.rim == 0.0 && quad.round == [0.0; 4] && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_));
+        let wall = (quad.anchor == Anchor::Span || safe_reach::past_view(quad.dst, menu.grid.view, menu.grid.reach.window)) && quad.angle == 0.0 && quad.rim == 0.0 && quad.round == [0.0; 4] && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_));
         let [left, top, width, height] = if wall { super::super::widescreen::bleed_out([left, top, width, height], window_size) } else { [left, top, width, height] };
         if bleed.on != wall {
             bleed.on = wall;

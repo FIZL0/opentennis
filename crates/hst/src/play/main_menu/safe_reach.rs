@@ -63,15 +63,17 @@ pub(super) fn of_window(w: &Window, k: f32) -> Reach {
     Reach::of(size, widescreen::view(size), share, vshare, row, super::super::touch_pad::face_left(size))
 }
 
-/// Whether a quad at `dst` (left, top, width, height) is drawn out past the view `grid_view` (`Grid::view`, its foot
-/// 16 units above the view's for the legend strip): across the whole view one way and past an edge of it, as the
-/// Clubhouse's backdrop out to the window (`Reach::out_to_window`). The HUD's camera draws only the view; such a quad
-/// is copied onto the whole window under the UI (`widescreen::Bleed`), so the safe area's strips and the margin show it.
-pub(super) fn past_view([x, y, w, h]: [f32; 4], [l, t, r, b]: [f32; 4]) -> bool {
+/// Whether a quad at `dst` (left, top, width, height) is drawn out past the view to the window, as the Clubhouse's
+/// backdrop (`Reach::out_to_window`): across the whole window one way and past the view. The HUD's camera draws only
+/// the view; such a quad is copied onto the whole window under the UI (`widescreen::Bleed`), so the safe area's strips
+/// and the margin show it. A panel only part way out (sliding in, half off a side) isn't. `grid_view` is `Grid::view`
+/// (its foot 16 units above the view's for the legend strip); no window (the tests' grids), nothing is.
+pub(super) fn past_view([x, y, w, h]: [f32; 4], [l, t, r, b]: [f32; 4], window: Option<[f32; 4]>) -> bool {
     const ON: f32 = 0.5;
+    let Some([wl, wt, wr, wb]) = window else { return false };
     let b = b + 16.0;
-    let across = x <= l + ON && x + w >= r - ON;
-    let down = y <= t + ON && y + h >= b - ON;
+    let across = x <= wl + ON && x + w >= wr - ON;
+    let down = y <= wt + ON && y + h >= wb - ON;
     let past = x < l - ON || y < t - ON || x + w > r + ON || y + h > b + ON;
     (across || down) && past
 }
@@ -104,13 +106,17 @@ mod tests {
 
     #[test]
     fn past_the_view() {
-        let v = [-50.0, 0.0, 690.0, 432.0];
+        let (v, win) = ([-50.0, 0.0, 690.0, 432.0], Some([-90.0, 0.0, 730.0, 470.0]));
         // a sky band across the window, a photo down it: copied out
-        assert!(past_view([-90.0, 100.0, 820.0, 4.0], v));
-        assert!(past_view([-40.0, -20.0, 300.0, 490.0], v));
-        // a wall just on the view's edges, a card inside it, a card half off one side: not
-        assert!(!past_view([-50.0, 0.0, 740.0, 448.0], v));
-        assert!(!past_view([100.0, 100.0, 200.0, 50.0], v));
-        assert!(!past_view([600.0, 100.0, 200.0, 50.0], v));
+        assert!(past_view([-90.0, 100.0, 820.0, 4.0], v, win));
+        assert!(past_view([-40.0, 0.0, 300.0, 470.0], v, win));
+        // a wall just on the view's edges, a card inside it, a card half off one side, a full-height panel sliding in
+        // part way: not
+        assert!(!past_view([-50.0, 0.0, 740.0, 448.0], v, win));
+        assert!(!past_view([100.0, 100.0, 200.0, 50.0], v, win));
+        assert!(!past_view([600.0, 100.0, 200.0, 50.0], v, win));
+        assert!(!past_view([-70.0, 0.0, 740.0, 448.0], v, win));
+        // without a window nothing is
+        assert!(!past_view([-90.0, 100.0, 820.0, 4.0], v, None));
     }
 }
