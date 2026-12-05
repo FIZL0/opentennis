@@ -563,22 +563,24 @@ mod tests {
     /// at Menu Size 100 % and bigger.
     #[test]
     fn clear_of_the_touch_pad() {
-        for (size, k) in [(874.0, 402.0), (1280.0, 720.0)].into_iter().flat_map(|(w, h)| [1.0, 1.25].map(|k| (bevy::math::Vec2::new(w, h), k))) {
+        // an iPhone on its side (notch and home bar insets) and a plain window, each at 19.5:9 and 16:9
+        let phones = [(874.0, 402.0, [62.0, 0.0, 62.0, 21.0]), (874.0, 402.0, [0.0; 4]), (1280.0, 720.0, [0.0; 4]), (1280.0, 720.0, [48.0, 0.0, 48.0, 20.0])];
+        for (size, safe, k) in phones.into_iter().flat_map(|(w, h, safe)| [1.0, 1.25].map(|k| (bevy::math::Vec2::new(w, h), safe, k))) {
             for hosting in [true, false] {
-                let mut m = Menu { screen: super::super::super::Screen::Lobby, grid: super::super::super::safe_reach::touch_grid(size, k), ..default() };
+                let mut m = Menu { screen: super::super::super::Screen::Lobby, grid: super::super::super::safe_reach::touch_grid(size, safe, k), ..default() };
                 super::super::sample(&mut m);
                 m.net.hosting = hosting;
                 let (row, face) = (m.grid.reach.row.unwrap(), m.grid.reach.face_left.unwrap());
                 let g = m.lobby_geo();
                 let mut head = 0.0f32;
                 for b in [g.code, g.copy, g.public, g.mode].into_iter().filter(|b| b[2] > 0.0) {
-                    assert!(b[1] >= row, "{size} hosting {hosting}: top bar button {b:?} under the shoulder row (to {row})");
+                    assert!(b[1] >= row, "{size} {safe:?} {k} hosting {hosting}: top bar button {b:?} under the shoulder row (to {row})");
                     head = head.max(b[1] + b[3]);
                 }
                 assert!(g.start[0] + g.start[2] <= face, "{size}: Start {:?} under the face buttons (from {face})", g.start);
                 let p = super::super::popup_box(6, m.popup_room());
                 assert!(p[1] >= head, "{size}: popup {p:?} into the header (to {head})");
-                assert!(p[1] + p[3] <= m.grid.view[3] + 16.0 + 0.01, "{size}: popup {p:?} past the view {:?}", m.grid.view);
+                assert!(p[1] + p[3] <= m.grid.view[3] + 0.01, "{size}: popup {p:?} past the view {:?}", m.grid.view);
             }
         }
     }

@@ -63,14 +63,16 @@ pub(super) fn of_window(w: &Window, k: f32) -> Reach {
     Reach::of(size, widescreen::view(size), share, vshare, row, super::super::touch_pad::face_left(size))
 }
 
-/// B936b: the menus' grid on a `size` window (logical px, no safe-area insets, the view all of it) with the touch pad
-/// on at Menu Size `k`, as `of_window` lays it out on a phone: the tests' phone on its side or upright.
+/// B936b: the menus' grid on a `size` window (logical px) with the touch pad on at Menu Size `k`, the device's
+/// safe-area insets `safe` (left, top, right, bottom) round the view, as `of_window` lays it out on a phone: the tests'
+/// phone on its side or upright.
 #[cfg(test)]
-pub(super) fn touch_grid(size: Vec2, k: f32) -> super::Grid {
-    let aspect = size.x / size.y;
+pub(super) fn touch_grid(size: Vec2, safe: [f32; 4], k: f32) -> super::Grid {
+    let view = Rect::new(safe[0], safe[1], size.x - safe[2], size.y - safe[3]);
+    let aspect = view.width() / view.height();
     let (share, vshare) = super::super::widescreen::menu_shares(aspect, k);
-    let (row, face) = super::super::touch_pad::pad_edges(size, [0.0; 4]);
-    let reach = Reach::of(size, Rect::from_corners(Vec2::ZERO, size), share, vshare, Some(row), Some(face));
+    let (row, face) = super::super::touch_pad::pad_edges(size, safe);
+    let reach = Reach::of(size, view, share, vshare, Some(row), Some(face));
     super::Grid { reach, ..super::Grid::fit_at(aspect, k) }
 }
 
