@@ -21,7 +21,7 @@ use super::{Draw, Effect, Menu, Press, Screen, Tex, WHITE, step_rows};
 
 mod arrange;
 mod cup;
-mod mode_menu;
+pub(super) mod mode_menu;
 mod lobby;
 mod team;
 mod draw;
@@ -1456,8 +1456,9 @@ impl Menu {
         if let (Some(&Item::Set(i @ 2..)), true) = (items.get(self.sel), k.ok && (k.left || k.right) && !self.resume_locked(Item::Set(2))) {
             return self.change_setting(i, if k.right { 1 } else { -1 }, out);
         }
-        // B449: the host's △ (B880: □ is Remove, as on every screen) switches singles / doubles; Start starts
-        if k.card && self.net.hosting {
+        // F81: the host's L3 (keyboard: M) opens the Mode menu (B880: □ is Remove, as on every screen; △ no longer
+        // opens it); Start starts
+        if k.mode && self.net.hosting {
             return match self.net.room.as_ref() {
                 // B938: the Mode menu
                 Some(_) if self.can_cycle() => self.mode_menu_open(out),

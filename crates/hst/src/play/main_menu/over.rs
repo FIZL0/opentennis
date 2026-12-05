@@ -25,7 +25,7 @@ impl Menu {
         let typing = crate::chat::OPEN.load(std::sync::atomic::Ordering::Relaxed) || (0..self.players()).any(|q| self.naming(q));
         let chars = self.screen == Screen::Chars && (self.driven(dev).is_some() || self.online());
         let lobby = self.screen == Screen::Lobby && self.net.room.is_some() && !self.lobby_asking() && self.carrying().is_none();
-        (chars || lobby) && !typing && !self.mod_asking() && !self.takeover_asking()
+        (chars || lobby) && !typing && !self.mod_asking() && !self.takeover_asking() && self.mode_local.is_none()
     }
 
     /// The Settings key: the pages open on the first tab, where this screen was kept for Back.

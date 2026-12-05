@@ -363,16 +363,16 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     }
     let (mode, fill) = if m.doubles { ("Doubles", 0x2f7d4f) } else { ("Singles", 0x2f5f9d) };
     let ms = 16.0 * PY;
-    // F25: the pill only says the format (Play's mode list picked it): `can_swap` lets no □ swap it
-    let swaps = m.seats[0].is_some_and(|d| m.can_swap(d));
-    // B427: the button that swaps it (□ / X / Tab) in 1P's device's art, as the costume and hand pills show theirs
-    let glyph = match m.seats[0] {
+    // F25: the pill says the format; F81: on a Match roster it is the Mode button (1P's L3 / M, or a tap)
+    let swaps = m.lead().is_some_and(|d| m.mode_local_opens(d));
+    // B427: the button that opens it in 1P's device's art, as the costume and hand pills show theirs
+    let glyph = match m.lead() {
         Some(Dev::Pad(e)) if swaps => Some(legend::dev_style(Some(e))),
         Some(Dev::Keys) if swaps => Some(legend::dev_style(None)),
         _ => None,
     };
     let gh = 20.0 * PY;
-    let gw = glyph.map_or(0.0, |s| gh * legend::glyph_aspect(s, MODE_GLYPH) + 6.0 * PX);
+    let gw = glyph.map_or(0.0, |s| gh * legend::glyph_aspect(s, legend::MODE_GLYPH) + 6.0 * PX);
     let mw = d.width(mode, ms) + 28.0 * PX + gw;
     let mx = r - MARGIN * PX - mw;
     let my = t + 16.0 * PY;
@@ -381,12 +381,12 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     rounded(d, [mx, my, mw, 30.0 * PY], 15.0, WHITE, 128.0);
     rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 26.0 * PY], 13.0, hex(fill), 128.0);
     if let Some(style) = glyph {
-        d.q(Tex::Glyph(style, MODE_GLYPH), [0.0; 4], [mx + 8.0 * PX, my + 15.0 * PY - gh / 2.0, gw - 6.0 * PX, gh], WHITE, 128.0);
+        d.q(Tex::Glyph(style, legend::MODE_GLYPH), [0.0; 4], [mx + 8.0 * PX, my + 15.0 * PY - gh / 2.0, gw - 6.0 * PX, gh], WHITE, 128.0);
     }
     d.centred(mode, mx + gw + (mw - gw) / 2.0, my + 7.0 * PY, ms, WHITE);
     if swaps {
-        // B375: a tap swaps Singles ↔ Doubles, as 1P's □ / Tab (step checks the device is 1P's; online: `lobby::over`)
-        d.hit([mx, my, mw, 30.0 * PY], pointer::press(|k| k.page = true));
+        // F81: a tap opens the Mode menu, as 1P's L3 (step checks the device is 1P's; online: `lobby::over`)
+        d.hit([mx, my, mw, 30.0 * PY], pointer::Act::Press(super::mode_local::TAP));
     }
     let c = player_columns(d, m, text, bind, pads);
     teams::draw(d, m, &c);
@@ -395,6 +395,8 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     super::confirm::local_foot(d, m, text, bind);
     super::card_remove::raise_taps(d);
     names(d, m, &c);
+    // F81: the Mode menu over it all
+    super::mode_local::draw(d, m);
 }
 
 /// M121: the online select, which is the lobby: the relay's notice band (over the top bar), the columns, the lobby around them (its top

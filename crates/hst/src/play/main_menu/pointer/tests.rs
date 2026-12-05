@@ -42,12 +42,13 @@ fn taps_from_main_menu_to_match() {
     assert_eq!(m.screen, Screen::Mode);
     tap(&mut m, 320.0, 150.0); // Singles
     assert_eq!(m.screen, Screen::Chars);
-    // F25: the mode pill over the roster only says the format (Play's mode list picked it): no tap swaps it
-    let [sx, sy, sw, _] = m.grid.strip;
+    // F81: the mode pill over the roster is the Mode button: a tap opens the Mode menu, ○ leaves the roster as it was
     let (h, _) = hits(&m);
-    // (B828b: 2P's open "✕ Add CPU" card under it takes the tap)
-    assert!(hit_at(&h, Vec2::new((sx + sw - 60.0) / 640.0, (sy - 19.0) / 448.0), 4.0 / 3.0, 1.0, SLOP_TOUCH).is_none_or(|a| a == Act::Grid(1)));
-    assert!(!m.doubles);
+    let pill = h.iter().find(|h| h.act == Act::Press(super::super::mode_local::TAP)).expect("the Mode button").rect;
+    tap(&mut m, pill[0] + pill[2] / 2.0, pill[1] + pill[3] / 2.0);
+    assert!(m.mode_local.is_some(), "the Mode menu");
+    m.step(Dev::Keys, Press { back: true, ..Press::default() });
+    assert!(m.mode_local.is_none() && !m.doubles && m.screen == Screen::Chars);
     // a face (B296: roster cell 1 + its place in the disc grid, after the Random card) in 1P's column (B368): 1P
     // moves there and is ready; B828a: 2P stays an open slot, no computer pick asked
     let [x, y, w, h] = m.tile_rect(0, 6).unwrap();

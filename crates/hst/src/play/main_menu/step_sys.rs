@@ -98,6 +98,7 @@ pub(super) fn step(
                 k.kind_prev = keys.just_pressed(KeyCode::Digit1);
                 k.kind_next = keys.just_pressed(KeyCode::Digit3);
                 k.settings = keys.just_pressed(KeyCode::KeyO);
+                k.mode = keys.just_pressed(KeyCode::KeyM);
                 // the Controllers screen: Enter starts, the bound Normal key (J) / Space selects
                 if menu.screen == Screen::Assign {
                     k.name |= keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
@@ -134,6 +135,7 @@ pub(super) fn step(
                 k.kind_prev = g.just_pressed(GamepadButton::LeftTrigger2);
                 k.kind_next = g.just_pressed(GamepadButton::RightTrigger2);
                 k.settings = g.just_pressed(GamepadButton::RightThumb);
+                k.mode = g.just_pressed(GamepadButton::LeftThumb);
             }
         }
         let mut dirs = [false; 4];

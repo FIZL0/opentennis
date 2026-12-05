@@ -11,7 +11,7 @@ use crate::net::{Cmd, Event};
 const BACK: Press = Press { back: true, ..PRESS };
 const OK: Press = Press { ok: true, ..PRESS };
 const UP: Press = Press { up: true, ..PRESS };
-const PRESS: Press = Press { up: false, down: false, left: false, right: false, ok: false, back: false, card: false, prev: false, next: false, page: false, name: false, hand: false, kind_prev: false, kind_next: false, settings: false };
+const PRESS: Press = Press { up: false, down: false, left: false, right: false, ok: false, back: false, card: false, prev: false, next: false, page: false, name: false, hand: false, kind_prev: false, kind_next: false, settings: false, mode: false };
 
 fn net(out: &[Effect]) -> Vec<Cmd> {
     out.iter().filter_map(|e| if let Effect::Online(Fx::Net(c)) = e { Some(c.clone()) } else { None }).collect()

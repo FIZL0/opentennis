@@ -121,6 +121,7 @@ mod menu_assign_step;
 /// F75: drop-in players over a paused match's controller assignment.
 mod drop_in;
 mod menu_chars_step;
+mod mode_local;
 /// B799: the COM cursor of a human picking for a computer player (`com_cursor.rs`).
 mod com_cursor;
 /// B828a: computer players join the local select on 1P's ✕ on an open card (`com_join.rs`).
@@ -654,6 +655,8 @@ struct Press {
     kind_next: bool,
     /// B558: O / R3: the Settings pages over the select and the lobby (`over.rs`).
     settings: bool,
+    /// F81: L3 (keyboard: M): the Mode menu on the local Match roster and the online lobby (`mode_local.rs`).
+    mode: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -900,6 +903,8 @@ struct Menu {
     carry: Option<usize>,
     /// F31b: the character select's player card 1P's cursor is up on (↑ above its grid), carrying or not.
     card_hover: Option<usize>,
+    /// F81: the local Match roster's Mode menu, up with its cursor on this choice (`mode_local.rs`).
+    mode_local: Option<usize>,
 }
 
 impl Default for Menu {
@@ -984,6 +989,7 @@ impl Default for Menu {
             serve_dice: 0,
             carry: None,
             card_hover: None,
+            mode_local: None,
         }
     }
 }

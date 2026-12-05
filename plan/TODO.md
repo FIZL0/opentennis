@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F81** Build the option a person approves on concept K18's page: Which button opens the Mode menu on the local Match roster and the Online lobby (△ on both, Start on both, or a Mode pill) | files: crates/hst/src/play/main_menu/menu_chars_step.rs, crates/hst/src/play/main_menu/legend.rs, crates/hst/src/play/main_menu/online.rs — approved (https://claude.ai/artifact/GoqKNgbk51hgngT3ysRAHL#button): custom: L3 (keyboard: a free key, shown in the button bar) opens the Mode menu on both the local Match roster and the Online lobby, plus a Mode button on screen you can press or tap; △ stays Favorite on the roster. Locally the Mode menu replaces today's instant Singles/Doubles swap on □: Match Singles/Doubles keeps the swap (picks follow seats), another mode goes to its setup with the players kept, ○ leaves the roster as it was. □ stays Remove everywhere. Online, the host's △ no longer opens Mode (a guest's △ still swaps team). Same menu module for both screens; tests for L3 and the button on both.
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

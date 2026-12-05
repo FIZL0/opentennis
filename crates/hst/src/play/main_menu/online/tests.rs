@@ -145,14 +145,14 @@ fn online_flow_host_and_code() {
     // the host's □ cycled it back round to Singles (B792)
     let r = Room { doubles: false, seats: r.seats[..2].to_vec(), ..r };
     assert_eq!(r.open(), 1);
-    // B392: on the lobby's select the host's □ swaps it (the lobby's room comes back doubles); a guest's doesn't
+    // B392 / F81: on the lobby's select the host's L3 swaps it (the lobby's room comes back doubles); a guest's doesn't
     m.heard(Event::Room(r.clone()));
     assert_eq!(m.screen, Screen::Chars);
-    let page = Press { page: true, ..default() };
+    let mode = Press { mode: true, ..default() };
     let pad = super::super::Dev::Pad(Entity::from_raw_u32(9).unwrap());
-    assert!(m.step(pad, page).is_empty(), "not 1P's device");
-    // B938: by way of the Mode menu (on Match: Singles; Doubles beside it), back on the select
-    assert!(m.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(_))) && m.net.team.ask);
+    assert!(m.step(pad, mode).is_empty(), "not 1P's device");
+    // B938 / F81: by way of the Mode menu on L3 (on Match: Singles; Doubles beside it), back on the select
+    assert!(m.step(dev, mode).iter().all(|e| !matches!(e, Effect::Online(_))) && m.net.team.ask);
     m.step(dev, Press { right: true, ..default() });
     assert!(m.step(dev, ok).contains(&Effect::Online(Fx::Net(Cmd::Doubles(true)))));
     assert_eq!(m.screen, Screen::Chars);
@@ -169,23 +169,23 @@ fn online_flow_host_and_code() {
     let mut guest = m.clone();
     guest.net.hosting = false;
     // B522: a guest's □ is its team instead
-    assert!(!guest.step(dev, page).iter().any(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Doubles(_))))), "only the host swaps");
+    assert!(!guest.step(dev, Press { page: true, ..default() }).iter().any(|e| matches!(e, Effect::Online(Fx::Net(Cmd::Doubles(_))))), "only the host swaps");
     let mut full = m.clone();
     full.net.room.as_mut().unwrap().seats = r.seats.iter().map(|_| r.seats[0].clone()).collect();
-    // B792: four seated, the host's □ goes on to Tournament as the lobby's pill does
+    // B792: four seated, the host's L3 (F81) goes on to Tournament as the lobby's pill does
     // (B938: by way of the Mode menu, Tournament under the lobby's Match)
-    full.step(dev, page);
+    full.step(dev, mode);
     full.step(dev, Press { down: true, ..Default::default() });
     assert!(full.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "four seated: on to Tournament");
     // B792: three seated (a doubles lobby, two guests in) the same, and Tournament's next is Singles
     let mut three = m.clone();
     three.net.room.as_mut().unwrap().seats = r.seats.iter().enumerate().map(|(i, s)| if i < 3 { r.seats[0].clone() } else { s.clone() }).collect();
-    three.step(dev, page);
+    three.step(dev, mode);
     three.step(dev, Press { down: true, ..Default::default() });
     assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Tour(true)))), "three seated: on to Tournament");
     three.net.room.as_mut().unwrap().tour = true;
     // B938: from Tournament the same Mode menu (on Tournament: Doubles; Match: Singles up and left of it)
-    assert!(three.step(dev, page).iter().all(|e| !matches!(e, Effect::Online(Fx::Net(_)))) && three.net.team.ask, "Tournament: the Mode menu");
+    assert!(three.step(dev, mode).iter().all(|e| !matches!(e, Effect::Online(Fx::Net(_)))) && three.net.team.ask, "Tournament: the Mode menu");
     three.step(dev, Press { up: true, ..Default::default() });
     three.step(dev, Press { left: true, ..Default::default() });
     assert!(three.step(dev, Press { ok: true, ..Default::default() }).contains(&Effect::Online(Fx::Net(Cmd::Doubles(false)))), "Tournament: back to Singles");
@@ -1062,12 +1062,14 @@ fn a_guests_square_swaps_team() {
     full.align();
     assert!(!in_lobby(&full));
     assert_eq!(full.step(dev, card), vec![Effect::Sound(1)]);
-    // the host's △ is Singles / Doubles still, never a team swap
+    // F81: the host's △ is nothing here; L3 is the Mode menu, never a team swap
     let mut h = Menu { screen: Screen::Lobby, ..default() };
     sample(&mut h);
     (h.net.hosting, h.net.me, h.net.go, h.seats[0]) = (true, "host".into(), Some(Go::Host), Some(dev));
     h.net.room.as_mut().unwrap().seats[2] = None;
     let fx = h.step(dev, card);
+    assert!(!h.net.team.ask && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(_)))), "△: {fx:?}");
+    let fx = h.step(dev, Press { mode: true, ..default() });
     assert!(h.net.team.ask && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(_)))), "{fx:?}");
     // B938: the Mode menu, its Tournament under the lobby's Match
     h.step(dev, Press { down: true, ..default() });
@@ -1589,12 +1591,13 @@ fn a_saved_match_is_resumed_or_not() {
 
 /// B921: the online lobby's and select's Mode / Swap team button shows the art of the device that last pressed,
 /// whichever device is seated (a click seats the keyboard): pad glyphs while a pad plays, keys on the keyboard; its
-/// glyph the lobby's △ (B880), the select's □.
+/// glyph the lobby's △ (B880), the select's □; the host's Mode L3 on both (F81).
 #[test]
 fn mode_pill_art_follows_the_device_that_last_pressed() {
     use super::super::legend::Style;
     use super::lobby::{self, LOBBY_MODE_GLYPH as TRI};
     use super::super::{Dev, roster::MODE_GLYPH};
+    use super::super::legend::MODE_GLYPH as L3;
     let pad = Dev::Pad(bevy::prelude::Entity::from_raw_u32(7).unwrap());
     for seated in [Dev::Keys, pad] {
         for last in [Style::Keys, Style::Ps, Style::Xbox] {
@@ -1602,9 +1605,10 @@ fn mode_pill_art_follows_the_device_that_last_pressed() {
             let mut h = Menu { screen: Screen::Lobby, ..default() };
             sample(&mut h);
             (h.net.hosting, h.seats) = (true, [Some(seated), None, None, None]);
-            assert_eq!(lobby::mode_glyph(&h, last), Some((last, TRI)), "host lobby, {seated:?} seated, {last:?} last");
+            // F81: the host's Mode is L3 on both
+            assert_eq!(lobby::mode_glyph(&h, last), Some((last, L3)), "host lobby, {seated:?} seated, {last:?} last");
             h.screen = Screen::Chars;
-            assert_eq!(lobby::mode_glyph(&h, last), Some((last, MODE_GLYPH)), "host select, {seated:?} seated, {last:?} last");
+            assert_eq!(lobby::mode_glyph(&h, last), Some((last, L3)), "host select, {seated:?} seated, {last:?} last");
             // a guest: Swap team
             let mut g = Menu { screen: Screen::Chars, ..default() };
             sample(&mut g);

@@ -19,7 +19,7 @@ use crate::net::{Cmd, TEAM_CHALLENGE, TEAM_GAUNTLET};
 
 /// A choice on the Mode menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Choice {
+pub(in crate::play::main_menu) enum Choice {
     /// A plain match lobby, doubles or not.
     Match(bool),
     /// A Tournament lobby, its cup doubles or not.
@@ -43,18 +43,18 @@ fn choices() -> impl Iterator<Item = (usize, usize, &'static str, Choice)> {
 }
 
 /// Choice `i` in reading order.
-pub(super) fn choice(i: usize) -> Option<Choice> {
+pub(in crate::play::main_menu) fn choice(i: usize) -> Option<Choice> {
     choices().nth(i).map(|(.., ch)| ch)
 }
 
 /// How many choices there are.
 #[cfg(test)]
-pub(super) fn count() -> usize {
+pub(in crate::play::main_menu) fn count() -> usize {
     choices().count()
 }
 
 /// The place of `ch` in reading order.
-fn place(ch: Choice) -> usize {
+pub(in crate::play::main_menu) fn place(ch: Choice) -> usize {
     choices().position(|(.., c)| c == ch).unwrap_or(0)
 }
 
@@ -71,7 +71,7 @@ fn spot(i: usize) -> (usize, usize) {
 
 /// An arrow press on the menu: ← → within a group, ↑ ↓ to the group above or below (round from the last to the first),
 /// on the nearest column.
-fn move_cursor(k: Press, sel: &mut usize, out: &mut Vec<Effect>) {
+pub(in crate::play::main_menu) fn move_cursor(k: Press, sel: &mut usize, out: &mut Vec<Effect>) {
     let (mut g, mut c) = spot(*sel);
     let n = GROUPS.len();
     if k.up || k.down {
@@ -278,6 +278,11 @@ fn pills([sx, sy, ..]: [f32; 4], k: f32) -> Vec<[f32; 4]> {
 /// The Mode menu: centred down `room` (top, bottom) and shrunk to fit it, never stretched; `sel` gold, the mode `now`
 /// marked with a dot. ○ (shown in the button bar) or a press off the box closes it.
 pub(super) fn draw_menu(d: &mut Draw, room: [f32; 2], sel: usize, now: Option<Choice>) {
+    draw_menu_help(d, room, sel, now, "The dot is the mode now. Everyone stays in the lobby.");
+}
+
+/// F81: [`draw_menu`] with its own `help` line under the choices (the local roster's).
+pub(in crate::play::main_menu) fn draw_menu_help(d: &mut Draw, room: [f32; 2], sel: usize, now: Option<Choice>, help: &str) {
     use super::super::{BROWN, CREAM, INK, WHITE};
     d.popup(Some(Act::Press(Press { back: true, ..Default::default() })));
     let [top, bottom] = room;
@@ -304,7 +309,7 @@ pub(super) fn draw_menu(d: &mut Draw, room: [f32; 2], sel: usize, now: Option<Ch
         }
         d.hit(rect, Act::Row(i, OK));
     }
-    d.label("The dot is the mode now. Everyone stays in the lobby.", sx + sw / 2.0, sy + sh - 20.0 * k, 10.0 * k, sw - 2.0 * MARGIN * k, BROWN);
+    d.label(help, sx + sw / 2.0, sy + sh - 20.0 * k, 10.0 * k, sw - 2.0 * MARGIN * k, BROWN);
 }
 
 /// F76: the Mode menu over the host's Who's playing? (`mode_menu_page_open`), dimming the page; any other screen

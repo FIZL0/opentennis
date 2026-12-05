@@ -65,7 +65,7 @@ fn lobby_prompts_keep_the_lobby_focus() {
     moved_then_closed(&mut m, focus, "Keep", |m| !m.net.keep.is_empty(), BACK);
 }
 
-/// B900: the mode menu (△ in the lobby, a tap on the mode pill, □ on the select) opens on the lobby's own mode, and
+/// B900: the mode menu (L3 in the lobby, a tap on the mode pill, L3 on the select; F81) opens on the lobby's own mode, and
 /// while it's up nothing changes the lobby's mode (its pill keeps its word) until a row is chosen; Cancel / ○ leave it
 /// as it was.
 #[test]
@@ -80,18 +80,18 @@ fn mode_menu_opens_on_the_mode_and_changes_nothing_until_chosen() {
         (m, focus)
     };
     for (team, tour, word, row) in [(0, true, "Tournament", 2), (TEAM_GAUNTLET, false, "Gauntlet", 4), (TEAM_CHALLENGE, false, "Challenge", 5)] {
-        // △ in the lobby, the mode pill tapped, □ on the select
+        // L3 in the lobby, the mode pill tapped, L3 on the select
         for how in 0..3 {
             let (mut m, focus) = roomed(team, tour);
             let fx = match how {
-                0 => m.step(Dev::Keys, Press { card: true, ..OK_NONE }),
+                0 => m.step(Dev::Keys, Press { mode: true, ..OK_NONE }),
                 1 => {
                     m.sel = m.items().iter().position(|&it| it == Item::Mode).unwrap();
                     m.step(Dev::Keys, OK)
                 }
                 _ => {
                     m.screen = Screen::Chars;
-                    m.step(Dev::Keys, Press { page: true, ..OK_NONE })
+                    m.step(Dev::Keys, Press { mode: true, ..OK_NONE })
                 }
             };
             assert!(m.net.team.ask && nets(&fx) == 0, "{word} {how}: the menu, nothing sent: {fx:?}");
@@ -112,10 +112,10 @@ fn mode_menu_opens_on_the_mode_and_changes_nothing_until_chosen() {
     }
     // ✕ on the current mode's row changes nothing; another row is the change
     let (mut m, _) = roomed(TEAM_CHALLENGE, false);
-    m.step(Dev::Keys, Press { card: true, ..OK_NONE });
+    m.step(Dev::Keys, Press { mode: true, ..OK_NONE });
     let fx = m.step(Dev::Keys, OK);
     assert!(nets(&fx) == 0 && m.mode_word() == Some("Challenge"), "✕ on Challenge: {fx:?}");
-    m.step(Dev::Keys, Press { card: true, ..OK_NONE });
+    m.step(Dev::Keys, Press { mode: true, ..OK_NONE });
     let fx = m.step(Dev::Keys, Press { left: true, ..OK_NONE });
     assert_eq!(nets(&fx), 0);
     let fx = m.step(Dev::Keys, OK);
@@ -124,7 +124,7 @@ fn mode_menu_opens_on_the_mode_and_changes_nothing_until_chosen() {
 
 /// B930/B938: the Clubhouse's Tournament with Online on puts up one popup, the Mode menu over the cup's page;
 /// Tournament: Doubles lands on the lobby's cup (its Who's playing?) with no popup left, even once the lobby opens and
-/// comes back on Tournament, and none can open over it. In the lobby the host's Mode (△) opens the same menu.
+/// comes back on Tournament, and none can open over it. In the lobby the host's Mode (L3) opens the same menu.
 #[test]
 fn clubhouse_tournament_puts_up_one_popup() {
     use super::super::home::Row;
@@ -150,15 +150,15 @@ fn clubhouse_tournament_puts_up_one_popup() {
     m.cup_page_follow();
     assert_eq!((popups(&m), m.screen), ((false, false), Screen::Tournament), "nothing comes up after it");
 
-    // Mode (△) in the lobby: the Mode menu, on Tournament: Singles
+    // Mode (L3, F81) in the lobby: the Mode menu, on Tournament: Singles
     let (mut m, _) = host_lobby();
     m.net.room.as_mut().unwrap().tour = true;
-    m.step(Dev::Keys, Press { card: true, ..OK_NONE });
-    assert!(m.net.team.ask, "△: the Mode menu");
+    m.step(Dev::Keys, Press { mode: true, ..OK_NONE });
+    assert!(m.net.team.ask, "L3: the Mode menu");
     assert_eq!(super::mode_menu::choice(m.net.ask_row), Some(super::mode_menu::Choice::Tour(false)));
 }
 
-/// B936a/B938: the lobby's Mode (△) is one popup: Tournament: Singles and Doubles are choices of the Mode menu itself,
+/// B936a/B938: the lobby's Mode (L3) is one popup: Tournament: Singles and Doubles are choices of the Mode menu itself,
 /// which opens on the lobby's current mode; Tournament: Doubles lands the lobby on a doubles cup with no second popup.
 #[test]
 fn mode_menu_picks_the_cup_format_in_one_popup() {
@@ -166,11 +166,11 @@ fn mode_menu_picks_the_cup_format_in_one_popup() {
     use super::mode_menu::{Choice, choice};
     use super::super::Effect;
     use crate::net::Cmd;
-    let card = Press { card: true, ..OK_NONE };
+    let card = Press { mode: true, ..OK_NONE };
     let (mut m, focus) = host_lobby();
     m.net.room.as_mut().unwrap().team = TEAM_GAUNTLET;
     m.step(Dev::Keys, card);
-    assert!(m.net.team.ask && choice(m.net.ask_row) == Some(Choice::Team(TEAM_GAUNTLET)), "△: the Mode menu, on Gauntlet");
+    assert!(m.net.team.ask && choice(m.net.ask_row) == Some(Choice::Team(TEAM_GAUNTLET)), "L3: the Mode menu, on Gauntlet");
     let mut fx = m.step(Dev::Keys, Press { up: true, ..OK_NONE });
     fx.extend(m.step(Dev::Keys, Press { right: true, ..OK_NONE }));
     assert_eq!(choice(m.net.ask_row), Some(Choice::Tour(true)));

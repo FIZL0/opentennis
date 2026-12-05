@@ -52,7 +52,7 @@ fn the_menu_has_every_mode_once() {
     assert_eq!(all, want);
 }
 
-/// The host's mode pill (△ in the lobby, ✕ or a tap on the Mode pill, □ on the online select) opens the Mode menu
+/// The host's mode pill (L3 in the lobby, ✕ or a tap on the Mode pill, L3 on the online select; F81) opens the Mode menu
 /// from every mode, on that mode, sending nothing (no cycling); ○ closes it with the lobby as it was.
 #[test]
 fn pill_opens_the_menu_from_every_mode() {
@@ -61,7 +61,7 @@ fn pill_opens_the_menu_from_every_mode() {
             let mut m = lobby_in(now);
             let focus = m.sel;
             let fx = match how {
-                0 => m.step(Dev::Keys, Press { card: true, ..NONE }),
+                0 => m.step(Dev::Keys, Press { mode: true, ..NONE }),
                 1 => {
                     m.sel = m.items().iter().position(|&it| it == Item::Mode).unwrap();
                     m.step(Dev::Keys, OK)
@@ -72,7 +72,7 @@ fn pill_opens_the_menu_from_every_mode() {
                 }
                 _ => {
                     m.screen = Screen::Chars;
-                    m.step(Dev::Keys, Press { page: true, ..NONE })
+                    m.step(Dev::Keys, Press { mode: true, ..NONE })
                 }
             };
             assert!(m.net.team.ask && m.screen == Screen::Lobby, "{now:?} {how}: the menu is up");
@@ -100,7 +100,7 @@ fn every_choice_switches_to_its_mode() {
             let to = choice(i).unwrap();
             for tap in [false, true] {
                 let mut m = lobby_in(from);
-                m.step(Dev::Keys, Press { card: true, ..NONE });
+                m.step(Dev::Keys, Press { mode: true, ..NONE });
                 let fx = if tap {
                     m.point(Dev::Keys, Act::Row(i, OK), true)
                 } else {
@@ -150,7 +150,7 @@ fn every_choice_switches_to_its_mode() {
 #[test]
 fn arrows_move_across_and_down() {
     let mut m = lobby_in(Choice::Match(false));
-    m.step(Dev::Keys, Press { card: true, ..NONE });
+    m.step(Dev::Keys, Press { mode: true, ..NONE });
     let mut go = |k: Press| {
         m.step(Dev::Keys, k);
         choice(m.net.ask_row).unwrap()
@@ -217,7 +217,7 @@ fn no_other_mode_popup_is_left() {
     use super::super::home::Row;
     for now in modes() {
         let mut m = lobby_in(now);
-        m.step(Dev::Keys, Press { card: true, ..NONE });
+        m.step(Dev::Keys, Press { mode: true, ..NONE });
         assert_eq!((m.net.team.ask, m.net.team.format_page), (true, None), "{now:?}: one popup");
         // drawn as the Mode menu: one tap target per choice and nothing else
         let rows = hits(&m).0.iter().filter(|h| matches!(h.act, Act::Row(..))).count();
@@ -258,7 +258,7 @@ fn the_menu_fits_any_aspect_and_phones() {
     for (aspect, k) in views {
         let mut m = lobby_in(Choice::Team(TEAM_GAUNTLET));
         m.grid = Grid::fit_at(aspect, k);
-        m.step(Dev::Keys, Press { card: true, ..NONE });
+        m.step(Dev::Keys, Press { mode: true, ..NONE });
         let [l, _, r, b] = m.grid.view;
         let [top, _] = m.popup_room();
         let rows: Vec<_> = hits(&m).0.into_iter().filter(|h| matches!(h.act, Act::Row(..))).map(|h| h.rect).collect();

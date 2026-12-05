@@ -197,6 +197,12 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                 }
             }
         }
+        // F81: the local Mode menu over the Match roster: 1P's, its choices across and down
+        Screen::Chars if m.mode_local.is_some() && m.match_roster() => {
+            if m.lead() == Some(dev) {
+                v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]);
+            }
+        }
         // F31b: 1P up on the select's player cards, carrying one or not
         Screen::Chars if m.card_hover.is_some() && m.select_cards(dev) => {
             let at = m.card_hover.unwrap_or(0);
@@ -227,11 +233,15 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.added_com_target(dev).is_some() {
                 // B881: □ takes off the computer player it just added (Remove is □ on every screen)
                 v.push((Act::Page, "Remove"));
-            } else if m.online_can_swap(dev) {
-                // B792: online the host's □ cycles Singles, Doubles, Tournament as the lobby's (`Mode`)
+            } else if m.quick_flips(dev) {
+                // B906: a quick match still looking: □ flips the mode it looks for
                 v.push((Act::Page, "Mode"));
             } else if m.can_swap(dev) {
                 v.push((Act::Page, "Singles / Doubles"));
+            }
+            // F81: the Mode menu: the online host's L3 (keyboard: M), and 1P's on a local Match roster
+            if !m.quick_flips(dev) && m.online_can_swap(dev) || m.mode_local_opens(dev) && m.driven(dev).is_some() {
+                v.push((Act::Mode, "Mode"));
             }
             if m.team_switch(dev).is_some() {
                 v.push((Act::Page, "Switch team"));
@@ -433,9 +443,9 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if let Some(ok) = m.lobby_ok() {
                 v.push((Act::Ok, ok));
             }
-            // B449: the host's △ (B880: □ is Remove, as on every screen) and Start, from anywhere
+            // F81: the host's L3 (keyboard: M; B880: □ is Remove, as on every screen) and Start, from anywhere
             if m.lobby_mode() {
-                v.push((Act::Card, "Mode"));
+                v.push((Act::Mode, "Mode"));
             }
             if m.lobby_team().is_some() {
                 v.push((Act::Card, "Swap team"));
@@ -779,6 +789,7 @@ mod tests {
                         h(|p| &mut p.kind_prev) || h(|p| &mut p.kind_next),
                         h(|p| &mut p.name),
                         h(|p| &mut p.settings),
+                        h(|p| &mut p.mode),
                     ];
                     let want = [
                         has(&[Act::Move, Act::UpDown]),
@@ -792,8 +803,9 @@ mod tests {
                         has(&[Act::Kind]),
                         has(&[Act::Name, Act::Go]),
                         has(&[Act::Settings]),
+                        has(&[Act::Mode]),
                     ];
-                    assert_eq!(got, want, "{:?} sel {} {dev:?}: [↕ ↔ ✕ ○ △ L1R1 □ Select L2R2 Start R3] handled vs legend {acts:?}", m.screen, m.sel);
+                    assert_eq!(got, want, "{:?} sel {} {dev:?}: [↕ ↔ ✕ ○ △ L1R1 □ Select L2R2 Start R3 L3] handled vs legend {acts:?}", m.screen, m.sel);
                     checked += 1;
                 }
             }
