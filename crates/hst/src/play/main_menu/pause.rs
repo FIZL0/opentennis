@@ -309,7 +309,7 @@ fn after(
     mut ps: ResMut<PauseSettings>,
     menu: Res<Menu>,
     (mut slots, gamepads, drop): (ResMut<PadSlots>, Query<(Entity, &bevy::input::gamepad::Gamepad)>, Option<ResMut<crate::play::drop_in::DropIn>>),
-    mut args: ResMut<Args>,
+    (mut args, match_pads): (ResMut<Args>, Option<ResMut<super::super::Pads>>),
     game: Option<Res<super::super::Game>>,
     sound: Option<Res<Sound>>,
     music: Option<ResMut<MusicBanks>>,
@@ -325,8 +325,8 @@ fn after(
         if menu.screen == Screen::Chars && (menu.seats != was || menu.bots != ps.bots) {
             let mut pads: Vec<_> = gamepads.iter().filter(|(_, g)| super::super::controls::readable(g)).map(|(e, _)| e).collect();
             pads.sort();
-            if let Some(mut d) = drop.filter(|_| dropping) {
-                d.ask(super::drop_in::seating(menu.seats, menu.bots, ps.bots, &pads));
+            if let Some(d) = drop.filter(|_| dropping) {
+                seat_now(super::drop_in::seating(menu.seats, menu.bots, ps.bots, &pads), d, &mut slots, match_pads);
             } else {
                 apply(menu.seats, &pads, &mut slots);
                 *SWAPPED.lock().unwrap() = Some(swapped(&menu));
@@ -367,6 +367,20 @@ fn after(
     if menu.screen == Screen::Main {
         ps.open = false;
     }
+}
+
+/// B949: a seat changing hands over the pause plays from the moment the match resumes, not its next point: the
+/// match's seats and controllers take it now (who is human, so the seat's label and who drives it, follow at once),
+/// and the front-end the match goes back to keeps it. A change still waiting from before (`DropIn`) is replaced.
+fn seat_now(s: crate::play::drop_in::Seating, mut d: ResMut<crate::play::drop_in::DropIn>, slots: &mut PadSlots, pads: Option<ResMut<super::super::Pads>>) {
+    let Some(mut pads) = pads else {
+        d.ask(s);
+        return;
+    };
+    *d = crate::play::drop_in::DropIn::default();
+    crate::play::drop_in::set_next(s);
+    (slots.0, slots.1) = (s.pads, Some(s.seats));
+    pads.seats = Some(s.humans);
 }
 
 pub(in crate::play) use super::super::netplay::{CHOICES, OnlineNotice};
@@ -765,10 +779,78 @@ mod tests {
         assert_eq!(seats_now([true, true, false, false], &PadSlots([Some(b), None, None, None], None)), [Some(Dev::Pad(b)), None, None, None]);
     }
 
+    /// The seats the front-end takes back (`SWAPPED`, `drop_in::take_next`) are global: tests that set or take them
+    /// take turns.
+    static FRONT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// B949: the pause menu's Controllers, Done after `menu`'s change from the seats it opened on (`was`, `was_bots`),
+    /// over a singles match whose humans are `humans`; pad `a` connected. The match's `Pads` and `PadSlots` after.
+    fn done_over_pause(a_humans: [bool; 4], slots: PadSlots, was: [Option<Dev>; 4], was_bots: [bool; 4], menu: Menu) -> (World, Entity) {
+        let mut w = World::new();
+        let a = w.spawn(bevy::input::gamepad::Gamepad::default()).id();
+        w.insert_resource(PauseSettings { open: true, fresh: false, seats: Some(was), bots: was_bots });
+        w.insert_resource(menu);
+        w.insert_resource(slots);
+        w.insert_resource(super::super::super::Pads { seats: Some(a_humans), autoplay: false, ..default() });
+        w.init_resource::<crate::play::drop_in::DropIn>();
+        w.insert_resource(Args { iso: String::new(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles: true, chars: vec![6, 1], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 6, pads: None });
+        (w, a)
+    }
+
+    /// B949: over a paused singles match, a pad takes the computer's 2P at Done: the match plays it as a person's from
+    /// the moment it resumes (no waiting for the next point) and its label reads "2P"; handed back, the computer plays
+    /// it from the resume on and the label reads "COM" again. Done with nothing changed leaves the match's seats alone.
+    #[test]
+    fn a_switch_over_the_pause_plays_from_the_resume() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::play::name_tags::slot_label;
+        let _turn = FRONT.lock().unwrap_or_else(|e| e.into_inner());
+        let label = |w: &World, p: usize| slot_label(w.resource::<super::super::super::Pads>().slot_of(p, 2).unwrap_or(4));
+        let keys = || PadSlots([None; 4], Some([Some(Seat::Keys), None, None, None]));
+        // computer to person
+        let (mut w, a) = done_over_pause([true, false, false, false], keys(), [Some(Dev::Keys), None, None, None], [false, true, true, true], Menu::default());
+        assert_eq!(label(&w, 1), "COM");
+        *w.resource_mut::<Menu>() = Menu { screen: Screen::Chars, paused: true, seats: [Some(Dev::Keys), Some(Dev::Pad(a)), None, None], bots: [false, false, true, true], ..default() };
+        w.run_system_once(after).unwrap();
+        assert_eq!(w.resource::<super::super::super::Pads>().seats, Some([true, true, false, false]));
+        assert_eq!((w.resource::<PadSlots>().0, w.resource::<PadSlots>().1), ([None, Some(a), None, None], Some([Some(Seat::Keys), Some(Seat::Pad(0)), None, None])));
+        assert_eq!((label(&w, 0), label(&w, 1)), ("1P", "2P"));
+        assert!(w.resource::<crate::play::drop_in::DropIn>().pending().is_none(), "nothing waits for the next point");
+        assert_eq!(crate::play::drop_in::take_next().map(|s| s.humans), Some([true, true, false, false]), "the front-end follows");
+        // person back to computer
+        let slots = PadSlots(w.resource::<PadSlots>().0, w.resource::<PadSlots>().1);
+        let (mut w, a2) = done_over_pause([true, true, false, false], slots, [Some(Dev::Keys), Some(Dev::Pad(a)), None, None], [false, false, true, true], Menu::default());
+        assert_eq!((a2, label(&w, 1)), (a, "2P"));
+        *w.resource_mut::<Menu>() = Menu { screen: Screen::Chars, paused: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, true, true], ..default() };
+        w.run_system_once(after).unwrap();
+        assert_eq!(w.resource::<super::super::super::Pads>().seats, Some([true, false, false, false]));
+        assert_eq!(w.resource::<PadSlots>().0, [None; 4]);
+        assert_eq!((label(&w, 0), label(&w, 1)), ("1P", "COM"));
+        assert_eq!(crate::play::drop_in::take_next().map(|s| s.humans), Some([true, false, false, false]));
+        // doubles, the report's case: 4P (match player 3) on pad a to the computer, its "4P" reads "COM" at once
+        let label4 = |w: &World, p: usize| slot_label(w.resource::<super::super::super::Pads>().slot_of(p, 4).unwrap_or(4));
+        let both = PadSlots([None, None, None, Some(a)], Some([Some(Seat::Keys), None, None, Some(Seat::Pad(0))]));
+        let (mut w, _) = done_over_pause([true, false, false, true], both, [Some(Dev::Keys), None, None, Some(Dev::Pad(a))], [false, true, true, false], Menu::default());
+        assert_eq!((label4(&w, 0), label4(&w, 3)), ("1P", "4P"));
+        *w.resource_mut::<Menu>() = Menu { screen: Screen::Chars, doubles: true, paused: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, true, true], ..default() };
+        w.run_system_once(after).unwrap();
+        assert_eq!((label4(&w, 0), label4(&w, 3)), ("1P", "COM"));
+        assert_eq!(crate::play::drop_in::take_next().map(|s| s.humans), Some([true, false, false, false]));
+        // Done with no change: the match's seats as they were, nothing for the front-end
+        let menu = Menu { screen: Screen::Chars, paused: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, true, true], ..default() };
+        let (mut w, _) = done_over_pause([true, false, false, false], keys(), [Some(Dev::Keys), None, None, None], [false, true, true, true], menu);
+        w.run_system_once(after).unwrap();
+        assert_eq!(w.resource::<super::super::super::Pads>().seats, Some([true, false, false, false]));
+        assert_eq!((w.resource::<PadSlots>().0, w.resource::<PadSlots>().1), (keys().0, keys().1));
+        assert!(crate::play::drop_in::take_next().is_none());
+        assert!(SWAPPED.lock().unwrap().is_none());
+    }
+
     /// B540: singles, 1P on the keyboard, 2P on pad a. Over the match they trade seats; back on the front-end pad a
     /// is 1P and drives the main screen, the keyboard sits in 2P, and another pad (b, never seated) still can't.
     #[test]
     fn swapped_seats_drive_the_front_end_after_the_match() {
+        let _turn = FRONT.lock().unwrap_or_else(|e| e.into_inner());
         let [a, b] = [5, 7].map(|n| Entity::from_raw_u32(n).unwrap());
         let mut front = Menu { seats: [Some(Dev::Keys), Some(Dev::Pad(a)), None, None], p1: Some(Dev::Keys), ..default() };
         let humans = [true, true, false, false];
