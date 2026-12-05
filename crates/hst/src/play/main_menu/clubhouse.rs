@@ -86,6 +86,8 @@ pub(super) struct Club {
     away: bool,
     /// M203: the Find a lobby tile's count of open lobbies and its search.
     count: lobby_count::Count,
+    /// B929: the Online toggle switched off with another person in the kept lobby: Leave / Cancel asked, its row.
+    pub(in crate::play::main_menu) off_ask: Option<usize>,
 }
 
 /// F53: the Clubhouse's rows: Match, the other four mode tiles, the update
@@ -207,7 +209,7 @@ impl Menu {
         if !on() {
             return false;
         }
-        if self.club.press.is_some() {
+        if self.club.press.is_some() || self.off_ask_step(k, out) {
             return true;
         }
         // F77: L1 / R1 (Q / E on the keyboard) flip the Online toggle
@@ -453,4 +455,5 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     switch::draw(d, m, &lay, rows[sel] == Row::Switch, t);
     pills(d, &rows, sel, &lay);
     header(d, m, pads);
+    switch::off_ask_draw(d, m);
 }

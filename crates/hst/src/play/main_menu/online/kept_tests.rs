@@ -1,6 +1,6 @@
-//! B908: the lobby (hosted or joined) stays open while the player goes round the menus: Back on it asks first, Keep
-//! open goes home with the lobby and its connection alive, and Online's Match opens that same lobby again, no search.
-//! It ends only on the prompt's Leave or when online is quit.
+//! B908: the lobby (hosted or joined) stays open while the player goes round the menus: B929: Back on it goes home with
+//! the lobby and its connection alive, no prompt, and Online's Match opens that same lobby again, no search. It ends
+//! only when online is quit (the Online toggle off, `kept/always_tests.rs`).
 
 use super::super::home::Row;
 use super::super::{Dev, Effect, Menu, Press, Screen};
@@ -13,7 +13,6 @@ fn net(out: &[Effect]) -> Vec<Cmd> {
 const NONE: Press = Press { up: false, down: false, left: false, right: false, ok: false, back: false, card: false, prev: false, next: false, page: false, name: false, hand: false, kind_prev: false, kind_next: false, settings: false };
 const OK: Press = Press { ok: true, ..NONE };
 const BACK: Press = Press { back: true, ..NONE };
-const UP: Press = Press { up: true, ..NONE };
 
 /// Online's Match (Singles) from the Clubhouse, its lobby opened (hosted, code AB23), on the select.
 fn in_lobby() -> Menu {
@@ -38,14 +37,13 @@ fn match_again(m: &mut Menu) -> Vec<Effect> {
     fx
 }
 
-/// Back, Keep open: home with the lobby open; Match again: the same lobby, no search; it ends on Leave.
+/// Back: home with the lobby open; Match again: the same lobby, no search.
 #[test]
 fn back_home_and_match_again_is_the_same_lobby() {
     let mut m = in_lobby();
     let fx = m.step(Dev::Keys, BACK);
-    assert!(m.net.leave.is_some() && !net(&fx).contains(&Cmd::Leave), "Back asks first: {fx:?}");
-    let fx = m.step(Dev::Keys, OK);
-    assert_eq!(m.screen, Screen::Main, "Keep open goes home: {fx:?}");
+    assert!(m.net.leave.is_none() && !net(&fx).contains(&Cmd::Leave), "B929: Back asks nothing: {fx:?}");
+    assert_eq!(m.screen, Screen::Main, "Back goes home: {fx:?}");
     // B919: the host only marks itself stepped away
     assert!(net(&fx) == [Cmd::SteppedAway(true)] && !fx.contains(&Effect::Online(Fx::Off)), "the lobby and its network stay: {fx:?}");
     // meanwhile someone joins: the room still follows
@@ -58,16 +56,12 @@ fn back_home_and_match_again_is_the_same_lobby() {
     assert_eq!((m.net.short.as_str(), m.net.hosting), ("AB23", true));
     assert!(m.net.room.as_ref().is_some_and(|r| r.names.contains_key("g1")), "the room as it is now");
     assert_ne!(super::super::roster::open_line(&m), "Finding a lobby...");
-    // Leave on the prompt ends it
+    // B929: Back again, a guest in: kept again, still no prompt
     let fx = m.step(Dev::Keys, BACK);
-    assert!(m.net.leave.is_some(), "asks again: {fx:?} {:?} first {}", m.screen, m.net.first);
-    m.step(Dev::Keys, UP);
-    let fx = m.step(Dev::Keys, OK);
-    assert!(net(&fx).contains(&Cmd::Leave), "{fx:?}");
-    assert!(m.net.room.is_none() && m.net.away.is_none());
+    assert!(m.net.leave.is_none() && m.lobby_kept() && !net(&fx).contains(&Cmd::Leave), "{fx:?}");
 }
 
-/// Kept open: the prompt's default row (Back then ✕ keeps it), home on the tile that opened it.
+/// Kept open: Back (B929: no prompt), home on the tile that opened it.
 fn keep(m: &mut Menu) -> Vec<Effect> {
     keep_as(m, Dev::Keys)
 }
@@ -76,12 +70,13 @@ fn keep(m: &mut Menu) -> Vec<Effect> {
 fn keep_as(m: &mut Menu, dev: Dev) -> Vec<Effect> {
     // ○ steps back one at a time (a ready player's pick undone first)
     let mut fx = Vec::new();
-    while m.net.leave.is_none() && fx.len() < 6 {
+    for _ in 0..6 {
+        if m.lobby_kept() {
+            break;
+        }
         fx.extend(m.step(dev, BACK));
     }
-    assert!(m.net.leave.is_some(), "{fx:?}");
-    fx.extend(m.step(dev, OK));
-    assert!(m.lobby_kept() && m.screen == Screen::Main, "{fx:?}");
+    assert!(m.lobby_kept() && m.screen == Screen::Main && m.net.leave.is_none(), "{fx:?}");
     fx
 }
 
@@ -133,22 +128,14 @@ fn list_menu_online_reopens_the_lobby() {
     assert_eq!((m.net.go, m.net.short.as_str(), m.players[0].cursor), (Some(Go::Quick), "AB23", picked.cursor));
 }
 
-/// Back in the lobby after a match (its screen, the lobby screen seen): Back asks, Keep open keeps the same lobby.
+/// Back in the lobby after a match (its screen, the lobby screen seen): Back keeps the same lobby.
 #[test]
 fn after_a_match_the_lobby_is_kept_too() {
     let mut m = in_lobby();
     (m.screen, m.sel, m.net.first) = (Screen::Lobby, 0, false);
     m.net.status = "Back in the lobby.".into();
-    let mut fx = Vec::new();
-    for _ in 0..3 {
-        if m.net.leave.is_some() {
-            break;
-        }
-        fx.extend(m.step(Dev::Keys, BACK));
-    }
-    assert!(m.net.leave.is_some() && !net(&fx).contains(&Cmd::Leave), "{fx:?}");
-    m.step(Dev::Keys, OK);
-    assert!(m.lobby_kept() && m.screen == Screen::Main);
+    let fx = keep(&mut m);
+    assert!(!net(&fx).contains(&Cmd::Leave), "{fx:?}");
     let fx = match_again(&mut m);
     // B919: the host only says it's back (its own lobby, not a new one)
     assert!(net(&fx) == [Cmd::SteppedAway(false)] && m.screen == Screen::Chars && m.net.short == "AB23", "{fx:?}");
@@ -368,7 +355,7 @@ fn reopened_from_the_list_menu_with_another_pad() {
     assert_eq!((m.screen, m.net.short.as_str()), (Screen::Chars, "AB23"), "the same lobby: {fx:?}");
     assert_eq!((m.p1, m.seats[0]), (Some(pad), Some(pad)), "the pad that reopened it is 1P");
     assert!(!m.seats.contains(&Some(Dev::Keys)), "the keyboard no longer holds a seat: {:?}", m.seats);
-    assert_eq!(m.kept_home(), Row::Online, "Keep open goes home on Online, where it was reopened");
+    assert_eq!(m.kept_home(), Row::Online, "Back goes home on Online, where it was reopened");
     keep_as(&mut m, pad);
     // Match again from the Clubhouse: home on Match after the next Keep open
     match_again(&mut m);

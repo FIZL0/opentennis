@@ -89,6 +89,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             v.push((Act::Back, "Back"));
         }
         Screen::Main if m.stale.0.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Back")]),
+        // B929: the Online toggle switched off with others in the kept lobby: Leave / Cancel
+        Screen::Main if m.club.off_ask.is_some() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
         Screen::Main if m.update_ask.is_some() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "No")]),
         _ if m.mod_asking() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Stand-in")]),
         _ if m.switch.is_some() || m.reset_ask.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
@@ -439,7 +441,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.net.hosting && m.net.room.is_some() && m.counting() == 0 {
                 v.push((Act::Name, "Start"));
             }
-            v.push((Act::Back, "Leave"));
+            // B929: ○ keeps a lobby that can be kept (home, still in it)
+            v.push((Act::Back, if m.keepable() { "Back" } else { "Leave" }));
         }
         // B373: a kind the store doesn't carry yet has nothing to move to or choose
         // (B383: the kind switch only while the row shows more than one kind)

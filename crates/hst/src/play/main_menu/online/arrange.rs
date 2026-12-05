@@ -13,8 +13,6 @@ use crate::net::Cmd;
 pub(super) const KICK_ROWS: [&str; 2] = ["Kick", "Cancel"];
 /// The leave prompt's rows; Leave is the first.
 pub(super) const LEAVE_ROWS: [&str; 2] = ["Leave", "Cancel"];
-/// B908: the leave prompt's rows when the lobby can be kept open (Keep open: home, the lobby still open).
-pub(super) const KEEP_OPEN_ROWS: [&str; 3] = ["Leave", "Keep open", "Cancel"];
 
 impl Menu {
     /// The host's lobby with the host's own player picked and no countdown running.
@@ -104,12 +102,10 @@ impl Menu {
 
     /// Leaving, from the lobby or its select: asked first with others here (true: the prompt is up).
     pub(in super::super) fn ask_leave(&mut self, out: &mut Vec<Effect>) -> bool {
-        // B908: a lobby that can be kept open always asks (Keep open is how to go round the menus with it)
-        let keep = self.keepable();
-        if !self.others_here() && !keep {
+        if !self.others_here() {
             return false;
         }
-        // B831: the prompt's own cursor off Leave (Cancel, or B908's Keep open when that row shows: a stray ✕ never leaves); the
+        // B831: the prompt's own cursor off Leave (on Cancel: a stray ✕ never leaves); the
         // lobby's stays put under it (from the select: its first item)
         if self.screen != Screen::Lobby {
             self.sel = 0;
@@ -120,9 +116,9 @@ impl Menu {
         true
     }
 
-    /// The leave prompt's rows (B908: with Keep open when the lobby can be kept).
+    /// The leave prompt's rows (B929: no Keep open row, ○ keeps a lobby that can be kept).
     pub(super) fn leave_rows(&self) -> &'static [&'static str] {
-        if self.keepable() { &KEEP_OPEN_ROWS } else { &LEAVE_ROWS }
+        &LEAVE_ROWS
     }
 
     /// A press on the leave prompt: ↑↓ a row, ✕ Leave or Cancel, ○ Cancel.
@@ -140,7 +136,6 @@ impl Menu {
         (self.net.leave, self.sel) = (None, back);
         match row {
             "Leave" => self.chars_back(out),
-            "Keep open" => self.keep_lobby(out),
             _ => out.push(Effect::Sound(1)),
         }
     }

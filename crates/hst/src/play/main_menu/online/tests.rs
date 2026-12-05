@@ -95,9 +95,9 @@ fn online_singles_quickplays_singles() {
 
 #[test]
 fn back_unpicks_then_unseats_then_leaves() {
-    // concept: from the lobby ○ undoes 1P's pick, then takes 1P off its seat, then leaves (asked with others in)
+    // concept: from the lobby ○ undoes 1P's pick, then takes 1P off its seat, then (B929) goes home with the lobby kept
     let dev = super::super::Dev::Keys;
-    let (ok, back, up) = (Press { ok: true, ..default() }, Press { back: true, ..default() }, Press { up: true, ..default() });
+    let (ok, back) = (Press { ok: true, ..default() }, Press { back: true, ..default() });
     let mut m = Menu { seats: [Some(dev), None, None, None], p1: Some(dev), net: View { cfg: Some(Online::default()), ..default() }, ..default() };
     let mut fx = Vec::new();
     // a Doubles lobby (B825: Tournament's opens on the cup's page instead)
@@ -113,14 +113,10 @@ fn back_unpicks_then_unseats_then_leaves() {
     assert_eq!((m.screen, m.seats[0], m.lead()), (Screen::Lobby, Some(super::super::Dev::Open), Some(dev)));
     r.names.insert("g".into(), "Guest".into());
     m.heard(Event::Room(r));
+    // B929: with others in too, no prompt: home, the lobby kept (left only by switching Online off)
     let fx = m.step(dev, back);
-    assert_eq!((fx.iter().any(|e| matches!(e, Effect::Online(_))), m.net.leave.is_some(), m.net.ask_row), (false, true, 1), "asked, on Cancel");
-    m.step(dev, back);
-    assert_eq!((m.screen, m.net.leave), (Screen::Lobby, None));
-    m.step(dev, back);
-    m.step(dev, up);
-    assert!(m.step(dev, ok).contains(&Effect::Online(Fx::Net(Cmd::Leave))));
-    assert_eq!(m.screen, Screen::Main);
+    assert_eq!((m.screen, m.net.leave, m.lobby_kept()), (Screen::Main, None, true));
+    assert!(!fx.contains(&Effect::Online(Fx::Net(Cmd::Leave))), "{fx:?}");
 }
 
 #[test]
@@ -489,11 +485,9 @@ fn lobby_start_ready_kick_and_name() {
     assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Prepared(false)));
     assert_eq!(m.screen, Screen::Chars);
     m.screen = Screen::Lobby;
-    // no Leave button: Back leaves, asked first with others in
-    assert_eq!(net(&m.step(dev, Press { back: true, ..default() })), None);
-    m.step(dev, Press { up: true, ..default() });
-    assert_eq!(net(&m.step(dev, ok)), Some(Cmd::Leave));
-    assert_eq!((m.screen, m.net.room.is_none()), (Screen::Main, true));
+    // no Leave button: Back (B929) goes home, the lobby kept (no prompt, no Leave)
+    assert_eq!(net(&m.step(dev, Press { back: true, ..default() })), Some(Cmd::SteppedAway(true)));
+    assert_eq!((m.screen, m.lobby_kept(), m.net.leave), (Screen::Main, true, None));
     // taken out: only Leave is left
     let mut m = Menu { screen: Screen::Lobby, ..default() };
     sample(&mut m);

@@ -88,13 +88,7 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
                 return;
             }
             if m.net.leave.is_some() {
-                let help = match (m.keepable(), m.net.hosting) {
-                    // B908: Keep open goes round the menus with the lobby
-                    (true, true) => "Leave closes it for everyone. Keep open: to the menus, the lobby waits.",
-                    (true, false) => "Leave opens your seats for others. Keep open: to the menus, still in it.",
-                    (false, true) => "The lobby closes for everyone in it.",
-                    (false, false) => "Your seats open for others.",
-                };
+                let help = if m.net.hosting { "The lobby closes for everyone in it." } else { "Your seats open for others." };
                 rows_popup(d, "Leave the lobby?", m.leave_rows(), help, m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
                 return;
             }
@@ -440,6 +434,15 @@ pub(super) fn keep_popup(d: &mut Draw, keep: &[(PathBuf, String)], sel: usize) {
     let names: Vec<&str> = keep.iter().map(|(_, n)| n.as_str()).collect();
     let help = format!("Add {} to your installed mods, so you can pick them yourself?", names.join(", "));
     rows_popup(d, "Keep the mods you downloaded?", &KEEP_ROWS.map(|r| r.0), &help, sel, Some(Act::Press(Press { back: true, ..Default::default() })));
+}
+
+/// B929: Leave the lobby? over the Clubhouse (the Online toggle switched off), the screen under it dimmed; a press
+/// off the box is ○ (Cancel).
+pub(in crate::play::main_menu) fn leave_popup(d: &mut Draw, rows: &[&str], help: &str, sel: usize) {
+    d.anchor = super::super::Anchor::Span;
+    d.q(Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, 448.0], [0.0; 3], 64.0);
+    d.anchor = super::super::Anchor::Centre;
+    rows_popup(d, "Leave the lobby?", rows, help, sel, Some(Act::Press(Press { back: true, ..Default::default() })));
 }
 
 /// A centred box: `title`, a pill per row (`sel` gold), two lines of `help` under them.
