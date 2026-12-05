@@ -63,6 +63,17 @@ pub(super) fn of_window(w: &Window, k: f32) -> Reach {
     Reach::of(size, widescreen::view(size), share, vshare, row, super::super::touch_pad::face_left(size))
 }
 
+/// B936b: the menus' grid on a `size` window (logical px, no safe-area insets, the view all of it) with the touch pad
+/// on at Menu Size `k`, as `of_window` lays it out on a phone: the tests' phone on its side or upright.
+#[cfg(test)]
+pub(super) fn touch_grid(size: Vec2, k: f32) -> super::Grid {
+    let aspect = size.x / size.y;
+    let (share, vshare) = super::super::widescreen::menu_shares(aspect, k);
+    let (row, face) = super::super::touch_pad::pad_edges(size, [0.0; 4]);
+    let reach = Reach::of(size, Rect::from_corners(Vec2::ZERO, size), share, vshare, Some(row), Some(face));
+    super::Grid { reach, ..super::Grid::fit_at(aspect, k) }
+}
+
 /// Whether a quad at `dst` (left, top, width, height) is drawn out past the view to the window, as the Clubhouse's
 /// backdrop (`Reach::out_to_window`): across the whole window one way and past the view. The HUD's camera draws only
 /// the view; such a quad is copied onto the whole window under the UI (`widescreen::Bleed`), so the safe area's strips

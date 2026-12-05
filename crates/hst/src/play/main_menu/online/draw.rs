@@ -1,6 +1,7 @@
 use super::*;
 
 pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
+    let _room = UnderHeader::set(m);
     match m.screen {
         // F41: the Daily challenge's page
         Screen::Online if m.net.daily.open => super::super::daily_challenge::layout(d, m, hand_x),
@@ -168,7 +169,7 @@ pub(in crate::play::main_menu) fn top(d: &mut Draw, m: &Menu) {
     // B933: the name of the Clubhouse tile that opened it (Continue's, for a saved match's lobby), else its own
     let title = m.club.came.map_or(LOBBY_TITLE, super::super::clubhouse::tile_name);
     super::super::title_bar::chipped(None, || d.title_bar(title, LOBBY_BAND));
-    band(d, m, l + MARGIN * PX, t + super::super::look::TOP_BAR * PY, r - l - 2.0 * MARGIN * PX);
+    band(d, m, l + MARGIN * PX, t + super::super::look::TOP_BAR * PY + m.pad_drop(), r - l - 2.0 * MARGIN * PX);
 }
 
 /// B911: how much further down the online select's columns and lobby rows start than the local select's: its taller
@@ -179,7 +180,8 @@ pub(in crate::play::main_menu) fn top_h(m: &Menu) -> f32 {
     if !m.online() {
         return 0.0;
     }
-    TALLER * PY + band_h(m, r - l - 2.0 * MARGIN * PX)
+    // B936b: and under the touch pad's shoulder row
+    TALLER * PY + m.pad_drop() + band_h(m, r - l - 2.0 * MARGIN * PX)
 }
 
 /// M121: the lobby around the online select's columns (`lobby::over`).
@@ -445,27 +447,72 @@ pub(in crate::play::main_menu) fn leave_popup(d: &mut Draw, rows: &[&str], help:
     rows_popup(d, "Leave the lobby?", rows, help, sel, Some(Act::Press(Press { back: true, ..Default::default() })));
 }
 
+/// B936b: where a prompt over the lobby goes: its box (left, top, width, height) for `rows` rows, centred across the
+/// screen and down `room` (top, bottom), shrunk to fit it.
+pub(in crate::play::main_menu) fn popup_box(rows: usize, [top, bottom]: [f32; 2]) -> [f32; 4] {
+    // B523: as tall as its rows (four: 230)
+    let (sw, sh) = (260.0, 70.0 + 40.0 * rows as f32);
+    let k = ((bottom - top) / sh).min(1.0);
+    let (sw, sh) = (sw * k, sh * k);
+    [320.0 - sw / 2.0, (top + bottom) / 2.0 - sh / 2.0, sw, sh]
+}
+
+thread_local! {
+    /// B936b: the room (top, bottom) `rows_popup` centres its box down: the whole screen but while the lobby draws.
+    static POPUP_ROOM: std::cell::Cell<[f32; 2]> = const { std::cell::Cell::new(WHOLE) };
+}
+
+const WHOLE: [f32; 2] = [0.0, 448.0];
+
+/// B936b: while it lives, the prompts drawn go under the lobby's header (`Menu::popup_room`).
+struct UnderHeader;
+
+impl UnderHeader {
+    fn set(m: &Menu) -> UnderHeader {
+        POPUP_ROOM.set(if m.online() && m.net.room.is_some() && matches!(m.screen, Screen::Lobby | Screen::Chars) { m.popup_room() } else { WHOLE });
+        UnderHeader
+    }
+}
+
+impl Drop for UnderHeader {
+    fn drop(&mut self) {
+        POPUP_ROOM.set(WHOLE);
+    }
+}
+
+impl Menu {
+    /// B936b: the room a prompt over the lobby has: from under its header (the top bar, dropped under the touch pad's
+    /// shoulder row, and the relay's notice band) to the view's foot.
+    pub(in crate::play::main_menu) fn popup_room(&self) -> [f32; 2] {
+        use super::super::roster::{MARGIN, PX, PY};
+        let [l, t, r, b] = self.grid.view;
+        let head = t + super::super::look::TOP_BAR * PY + self.pad_drop() + band_h(self, r - l - 2.0 * MARGIN * PX);
+        [head + 4.0, b]
+    }
+}
+
 /// A centred box: `title`, a pill per row (`sel` gold), two lines of `help` under them.
 pub(super) fn rows_popup(d: &mut Draw, title: &str, rows: &[&str], help: &str, sel: usize, outside: Option<Act>) {
     d.popup(outside);
-    // B523: as tall as its rows (four: 230)
-    let (sw, sh) = (260.0, 70.0 + 40.0 * rows.len() as f32);
-    let (sx, sy) = (320.0 - sw / 2.0, 224.0 - sh / 2.0);
-    d.box3([sx, sy, sw, sh], 14.0, [Some(super::super::INK), Some(WHITE), Some(super::super::CREAM)], 128.0);
-    d.label(title, sx + sw / 2.0, sy + 14.0, 14.0, sw - 20.0, super::super::BROWN);
+    let [sx, sy, sw, sh] = popup_box(rows.len(), POPUP_ROOM.get());
+    // B936b: shrunk to fit under the lobby's header, all of it alike
+    let k = sw / 260.0;
+    d.box3([sx, sy, sw, sh], 14.0 * k, [Some(super::super::INK), Some(WHITE), Some(super::super::CREAM)], 128.0);
+    d.label(title, sx + sw / 2.0, sy + 14.0 * k, 14.0 * k, sw - 20.0 * k, super::super::BROWN);
     for (i, r) in rows.iter().enumerate() {
-        let rect = [sx + 10.0, sy + 40.0 + 40.0 * i as f32, sw - 20.0, 32.0];
+        let rect = [sx + 10.0 * k, sy + (40.0 + 40.0 * i as f32) * k, sw - 20.0 * k, 32.0 * k];
         super::super::side_button(d, rect, r, sel == i, false);
         d.hit(rect, Act::Row(i, OK));
     }
-    for (k, l) in super::super::wrap(help, 44).iter().take(2).enumerate() {
-        d.label(l, sx + sw / 2.0, sy + sh - 28.0 + 12.0 * k as f32, 10.0, sw - 20.0, super::super::BROWN);
+    for (j, l) in super::super::wrap(help, 44).iter().take(2).enumerate() {
+        d.label(l, sx + sw / 2.0, sy + sh - (28.0 - 12.0 * j as f32) * k, 10.0 * k, sw - 20.0 * k, super::super::BROWN);
     }
 }
 
 /// B484: the prompt over the select or the confirm (`mod_asking`), dimming what's under it; a press off the box is
 /// ○ (a stand-in this time).
 pub(in crate::play::main_menu) fn draw_ask_over(d: &mut Draw, m: &Menu) {
+    let _room = UnderHeader::set(m);
     cup_format::draw_page(d, m);
     let Some(room) = m.net.room.as_ref().filter(|_| m.mod_asking()) else { return };
     let Some((name, court)) = m.net.ask.and_then(|h| asked(room, h)) else { return };
