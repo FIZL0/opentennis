@@ -86,3 +86,22 @@ fn back_from_continue_zooms_into_its_tile() {
     assert_eq!(m.main_rows()[m.sel], Row::Continue);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The lobby's own title tab, with no slide label (a --shot of it): the name of the Clubhouse tile that opened it
+/// (Continue's for a saved match's lobby), its own words only with none.
+#[test]
+fn a_lobby_reads_its_tiles_name() {
+    use super::super::title_bar::labelled;
+    let mut m = Menu { screen: Screen::Lobby, ..Default::default() };
+    super::super::online::sample(&mut m);
+    m.seats[0] = Some(Dev::Keys);
+    assert!(m.online());
+    let own = labelled(None, || quads(&m));
+    assert_eq!(own, labelled(Some("Online lobby"), || quads(&m)), "no tile: its own words");
+    for (r, words) in [(Row::Continue, "Continue"), (Row::Local, "Match"), (Row::Tournament, "Tournament")] {
+        m.club.came = Some(r);
+        let own = labelled(None, || quads(&m));
+        assert_eq!(own, labelled(Some(words), || quads(&m)), "{r:?}");
+        assert_ne!(own, labelled(Some("Online lobby"), || quads(&m)), "{r:?}");
+    }
+}
