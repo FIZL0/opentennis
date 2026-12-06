@@ -1,11 +1,44 @@
 //! A bug report (Settings → Save Bug Report): one zip in the data folder's `bug-reports/` with `about.txt` (the build,
 //! the system, settings.txt and the mods with their versions as they are now) and the last few sessions' recordings
 //! (`recordings/*.hstrec`), for a player to send in. `HST_REPLAY=REPORT.zip#N` plays its N-th newest recording.
+//! B951: and the end of the log (`hst-log.txt`, and `hst-log-previous.txt` from the launch before), so trouble the
+//! recordings can't show (the network's, iroh's relay) can be read from it.
 
 use std::path::{Path, PathBuf};
 
 /// The folder in the data folder the reports go in.
 pub const DIR: &str = "bug-reports";
+
+/// The logs a report carries, from the log folder: this launch's and the one before's.
+const LOGS: [&str; 2] = ["hst-log.txt", "hst-log-previous.txt"];
+
+/// The most of each log a report carries: its last lines up to this many bytes.
+const LOG_TAIL: u64 = 512 * 1024;
+
+/// Where the logs are, if not the data folder (set at launch: [`log_dir`]).
+static LOG_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// B951: the folder the game's log is written to (`hst-log.txt`), for the reports to carry its end.
+pub fn log_dir(dir: &Path) {
+    let _ = LOG_DIR.set(dir.to_path_buf());
+}
+
+/// The last [`LOG_TAIL`] bytes of the log at `path`, from a line's start; None if there's none.
+fn log_tail(path: &Path) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let cut = len > LOG_TAIL;
+    f.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL))).ok()?;
+    let mut b = Vec::new();
+    f.read_to_end(&mut b).ok()?;
+    if cut {
+        // the first line's cut off: from the next one on
+        let start = b.iter().position(|&c| c == b'\n').map_or(b.len(), |i| i + 1);
+        b.drain(..start);
+    }
+    Some(b)
+}
 
 /// Writes a report from data folder `data`'s recordings (this session's written out first). Returns its path.
 pub fn save(data: &Path, build: &str) -> Result<PathBuf, String> {
@@ -23,6 +56,12 @@ pub fn save(data: &Path, build: &str) -> Result<PathBuf, String> {
     about.push_str("\n[settings.txt]\n");
     about.push_str(&std::fs::read_to_string(data.join("settings.txt")).unwrap_or_default());
     let mut entries = vec![("about.txt".to_string(), about.into_bytes())];
+    let logs = LOG_DIR.get().map_or(data, PathBuf::as_path);
+    for name in LOGS {
+        if let Some(b) = log_tail(&logs.join(name)) {
+            entries.push((name.to_string(), b));
+        }
+    }
     for p in super::file::listed(&data.join(super::DIR)) {
         if let Ok(b) = std::fs::read(&p) {
             entries.push((format!("recordings/{}", p.file_name().unwrap_or_default().to_string_lossy()), b));

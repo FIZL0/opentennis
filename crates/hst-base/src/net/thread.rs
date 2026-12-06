@@ -5,6 +5,7 @@ use super::*;
 pub(super) mod warm;
 pub(super) mod merge;
 pub(super) mod pack_path;
+pub(super) mod wake;
 
 // ---------------------------------------------------------------- the network thread
 
@@ -207,6 +208,10 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
     let mut dht_since = n0_future::time::Instant::now();
     // B909: the session code looked at now, so a lobby hosted later only puts it out (B907: put out already)
     warm::precheck(&dht, ep.as_ref(), cfg.relay != Relay::Off);
+    // B951: back in the foreground, the endpoint looks at the network again; its home relay's state to the log
+    if let Some(ep) = &ep {
+        wake::watch(ep);
+    }
     let lan = if warm::no_lan(&cfg.name) { Lan::default() } else { watch_lan(mdns) };
     let mut cx = Ctx { ep, dht, lan, ev, name: cfg.name.clone(), courts: Vec::new(), device, seat: None, relays: cfg.relay != Relay::Off };
     bevy::log::info!("online in {:?}", t0.elapsed());
@@ -933,6 +938,8 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
             // B549: the stage a host stuck on "Connecting to the relay" is at
             bevy::log::info!("short code: waiting for a home relay");
         }
+        // B951: said once, then waited on quietly (the log has each look)
+        let mut said = false;
         while wait && ep.addr().relay_urls().next().is_none() {
             if n0_future::time::timeout(Duration::from_secs(30), ep.online()).await.is_err() {
                 if ctx_.is_closed() {
@@ -947,7 +954,9 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
                     None if st.is_empty() => "no relay picked yet".into(),
                     None => "relay not connected yet".into(),
                 };
-                let _ = ev.send(Event::Status(format!("Waiting for a relay to put the code online (no internet?): {why}...")));
+                if !std::mem::replace(&mut said, true) {
+                    let _ = ev.send(Event::Status(format!("Waiting for a relay to put the code online (no internet?): {why}. The game keeps trying.")));
+                }
             }
         }
         // B114: relays off, right after bind the address can still be empty; a bare ID in the code fails
@@ -970,6 +979,8 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
         // host after a page load) is tried again; meanwhile the lobby shows its whole ticket as the link
         let shown = std::sync::Mutex::new(first);
         let mut pause = Duration::from_secs(2);
+        // B951: why the code isn't out is said once; the tries after it go on quietly (the log has each)
+        let mut said = false;
         let c = loop {
             let ticket = code_ticket(&ep, None);
             let code = shown.lock().unwrap().clone();
@@ -999,7 +1010,9 @@ pub(super) fn roll_code(cx: &Ctx, ep: &Endpoint, ctx_: amp::UnboundedSender<Opti
             let _ = ev.send(Event::Code(ticket));
             let _ = ev.send(Event::Joinable);
             // B467: the reason too, so a host whose friend can't find the lobby sees what's wrong
-            let _ = ev.send(Event::Status(format!("No short code yet (retrying: {why}): share the lobby's link meanwhile.")));
+            if !std::mem::replace(&mut said, true) {
+                let _ = ev.send(Event::Status(format!("No short code yet ({why}): share the lobby's link meanwhile. The game keeps trying.")));
+            }
             n0_future::time::sleep(pause).await;
             pause = (pause * 2).min(Duration::from_secs(30));
         };
@@ -1192,9 +1205,10 @@ impl Hosted {
                             Err(why) => {
                                 bevy::log::warn!("lobby: {why}");
                                 // B518: one miss leaves the last republish's record standing (a code is stale only
-                                // after `STALE`): the host hears of it from the second miss in a row on
-                                if unlisted.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 1 {
-                                    cx2.say(Event::Status(format!("Others may not find this lobby: {why}. Trying again in {} s.", REPUBLISH.as_secs())));
+                                // after `STALE`): the host hears of it at the second miss in a row; B951: only then,
+                                // the misses after it go on quietly until it's listed again
+                                if unlisted.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                                    cx2.say(Event::Status(format!("Others may not find this lobby: {why}. The game keeps trying every {} s.", REPUBLISH.as_secs())));
                                 }
                             }
                             Ok(()) if unlisted.swap(0, std::sync::atomic::Ordering::Relaxed) >= 2 => cx2.say(Event::Status("The lobby is listed again: Waiting for players...".into())),
