@@ -1619,7 +1619,7 @@ impl Menu {
     }
 
     /// M121: a tap on the lobby's item `i` while this machine's players pick (the lobby around the select): the
-    /// settings, the code, Copy link, Public, Chat as on the lobby, the select staying up; Leave leaves as the select's
+    /// settings, the code, Copy link, Public, the select staying up; Leave leaves as the select's
     /// Back does.
     pub(super) fn lobby_tap(&mut self, i: usize, k: Press) -> Vec<Effect> {
         let mut out = Vec::new();
@@ -1879,7 +1879,7 @@ fn name_of(r: &Room, peer: &str) -> String {
     r.names.get(peer).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| if peer == "host" { "Host".into() } else { peer.chars().take(6).collect() })
 }
 
-/// M122: who in the lobby is still downloading a mod's looks and how far ("you" for this machine), for the chat box
+/// M122: who in the lobby is still downloading a mod's looks and how far ("you" for this machine), for Start
 /// and Start / Ready; `None` when nobody is.
 pub(super) fn downloading(m: &Menu, r: &Room) -> Option<String> {
     let me = if m.net.hosting { "host" } else { m.net.me.as_str() };
@@ -1950,7 +1950,7 @@ pub(super) fn poll(
             menu.heard(e);
         }
         // B908: a lobby kept open while on other menus: its events only, nothing of the menus' players sent to it (nor
-        // its chat over them)
+        // over them)
         net.set_away(menu.lobby_kept());
         if menu.lobby_kept() {
             return super::over::back(&mut menu, held);

@@ -1,5 +1,5 @@
 //! What drives a player seat and which gamepads are read at all (`play::controls` re-exports both): here, below the
-//! match, for `Args` and the chat (P60).
+//! match, for `Args` (P60).
 
 use bevy::prelude::*;
 

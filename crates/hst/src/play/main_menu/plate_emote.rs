@@ -112,7 +112,7 @@ fn input(
             flicks.push((Dev::Pad(e), d));
         }
     }
-    // the keyboard's 1–4 are letters while a name is typed (the chat box takes the keys itself)
+    // the keyboard's 1–4 are letters while a name is typed
     if !covered
         && !(0..4).any(|q| menu.naming(q))
         && let Some(d) = KEYS.iter().position(|a| bind.key_just_pressed(&keys, *a))

@@ -400,7 +400,7 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
 }
 
 /// M121: the online select, which is the lobby: the relay's notice band (over the top bar), the columns, the lobby around them (its top
-/// bar's buttons, the strip, Leave, the chat box and Start: `lobby::over`), the name pickers over it all.
+/// bar's buttons, the strip, Leave and Start: `lobby::over`), the name pickers over it all.
 fn online_chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]) {
     let c = player_columns(d, m, text, bind, pads);
     super::online::lobby_over(d, m);

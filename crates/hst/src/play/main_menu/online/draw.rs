@@ -127,7 +127,7 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     }
 }
 
-/// What's happening in the lobby (the wait for a mod's answer, a guest being taken out), for its chat box.
+/// What's happening in the lobby (the wait for a mod's answer, a guest being taken out).
 pub(in crate::play::main_menu) fn status_line(m: &Menu) -> Option<String> {
     let room = m.net.room.as_ref();
     match () {

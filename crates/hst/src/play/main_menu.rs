@@ -419,7 +419,7 @@ fn default_aspect() -> u8 {
 }
 
 impl Default for Settings {
-    /// Texture replacements and menu music on, match music off (user 2026-10-12); key hints on (B301); chat on (M20);
+    /// Texture replacements and menu music on, match music off (user 2026-10-12); key hints on (B301);
     /// vibration on (B118); update check on (B374); emote voices on (B474); the umpire Random (B191).
     fn default() -> Self {
         Settings {

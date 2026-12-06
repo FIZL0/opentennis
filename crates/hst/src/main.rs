@@ -524,7 +524,7 @@ fn start(argv: Vec<String>) {
     if fbdev {
         app.add_plugins(fbdev::plugin);
     }
-    // every Text (chat, the description bar, the FPS counter) is set in the menus' own font, not Bevy's Fira Mono
+    // every Text (the description bar, the FPS counter) is set in the menus' own font, not Bevy's Fira Mono
     let _ = app.world_mut().resource_mut::<Assets<Font>>().insert(AssetId::default(), Font::from_bytes(play::menu_art::BOLD.to_vec()));
     if quiet {
         seats::ignore_input(&mut app);
@@ -581,7 +581,7 @@ fn start(argv: Vec<String>) {
     graphics::SHADING.store(gfx.shading && !gfx.original, std::sync::atomic::Ordering::Relaxed);
     let _ = graphics::SAVE.set(play::main_menu::save_graphics);
     app.add_plugins(graphics::plugin::<play::Game>).insert_resource(gfx);
-    app.add_plugins((noise::plugin, mash::plugin, spring::plugin, chat::plugin, vertex_patch::plugin));
+    app.add_plugins((noise::plugin, mash::plugin, spring::plugin, vertex_patch::plugin));
     app.add_plugins(device::plugin);
     // B870: the disc characters' back hair kept outside the body
     app.add_plugins(hst_base::hair_chain::plugin);

@@ -1204,10 +1204,6 @@ pub enum Msg {
     /// B162: a peer whose player switched away (its frames stopped: a hidden tab, a minimised window), about once a
     /// second from its `keeper::Keeper`, not its frame loop. The others hold the match for it longer than for a silent one.
     Hidden(String),
-    /// M20: a chat line (`chat.rs`), in the lobby and the match alike; never in the match's input. A guest's goes to
-    /// the host with `from` and `name` empty; the host fills them in (the sender's peer and lobby name), cleans and
-    /// rate-limits it and passes it to everyone else.
-    Chat { from: String, name: String, text: String },
     /// B460: in the lobby, the player in `seat` emotes (`dir`: the right stick's flick, 0..3 up / down / left / right)
     /// on its card's model. A guest's goes to the host, which checks the seat is that guest's, rate-limits it
     /// ([`EMOTE_GAP`]) and passes it to everyone else; never in the match's input.
@@ -1467,8 +1463,6 @@ pub enum Cmd {
     Vanilla(bool),
     /// The host's shot markers off (true) or on, for everyone.
     NoMarks(bool),
-    /// M20: a chat line to everyone else in the lobby or match.
-    Chat(String),
     /// B460: this machine's player in seat `.0` emotes (`.1`: the flick) in the lobby.
     Emote(u8, u8),
     /// M95: this machine's platform and input (any time: the next Hello carries it; in a lobby everyone hears it).
@@ -1545,9 +1539,6 @@ pub enum Event {
     Pack(u64, Vec<u8>),
     /// B537: a mod's looks on their way here: its hash, the bytes in so far and the pack's length.
     Progress(u64, u64, u64),
-    /// M20: another peer's chat line (sender's peer, name, text), cleaned by the host. `Net::poll` keeps these for
-    /// `Net::chats`.
-    Chat { from: String, name: String, text: String },
     /// B460: another peer's player in a seat emoted in the lobby (`Msg::Emote`). `Net::poll` keeps these for
     /// `Net::emotes`.
     Emote { seat: u8, dir: u8 },
@@ -1564,8 +1555,6 @@ pub enum Event {
 pub struct Net {
     cmd: amp::UnboundedSender<Cmd>,
     events: std::sync::Mutex<mpsc::Receiver<Event>>,
-    /// M20: the chat lines `poll` took out, for `chats`; whether this machine is in a lobby or match (chat is open).
-    chats: std::sync::Mutex<Vec<(String, String, String)>>,
     /// B460: the lobby emotes `poll` took out (seat, flick), for `emotes`.
     emotes: std::sync::Mutex<Vec<(u8, u8)>>,
     in_room: std::sync::atomic::AtomicBool,
@@ -1604,7 +1593,7 @@ impl Net {
         // the browser: a task on the page's event loop
         #[cfg(target_arch = "wasm32")]
         n0_future::task::spawn(run(cfg, cmd_rx, ev, d));
-        Net { cmd, events: events.into(), chats: Default::default(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device, ev: store, store: true }
+        Net { cmd, events: events.into(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device, ev: store, store: true }
     }
 
     /// A `Net` with no network behind it: what it's told to send comes out of the receiver (tests).
@@ -1612,7 +1601,7 @@ impl Net {
     pub fn wired() -> (Net, amp::UnboundedReceiver<Cmd>) {
         let (cmd, rx) = amp::unbounded_channel();
         let (ev, events) = mpsc::channel();
-        (Net { cmd, events: events.into(), chats: Default::default(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device: Default::default(), ev, store: false }, rx)
+        (Net { cmd, events: events.into(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device: Default::default(), ev, store: false }, rx)
     }
 
     /// This test `Net` in a lobby (`in_room`), as a `Room` or `Hosting` event would put it.
@@ -1628,7 +1617,7 @@ impl Net {
     }
 
     /// B908: this machine's lobby kept open while the player is on other menus (true), or its screens up again: the
-    /// lobby's chat (and whatever else follows [`Net::in_room`]) is off meanwhile.
+    /// lobby's emotes (and whatever else follows [`Net::in_room`]) is off meanwhile.
     pub fn set_away(&self, away: bool) {
         self.away.store(away, std::sync::atomic::Ordering::Relaxed);
     }
@@ -1676,11 +1665,6 @@ impl Net {
         keeper::Keeper::start(self.cmd.clone(), me, keeper::EVERY)
     }
 
-    /// M20: the chat lines heard since the last call (`poll` takes them out of the events).
-    pub fn chats(&self) -> Vec<(String, String, String)> {
-        std::mem::take(&mut self.chats.lock().unwrap())
-    }
-
     /// B460: the other peers' lobby emotes (seat, flick) heard since the last call.
     pub fn emotes(&self) -> Vec<(u8, u8)> {
         std::mem::take(&mut self.emotes.lock().unwrap())
@@ -1701,10 +1685,6 @@ impl Net {
                 Event::Room(_) | Event::Start(..) | Event::Hosting => self.in_room.store(true, std::sync::atomic::Ordering::Relaxed),
                 Event::Failed(_) | Event::Dropped(_) => self.in_room.store(false, std::sync::atomic::Ordering::Relaxed),
                 _ => {}
-            }
-            if let Event::Chat { from, name, text } = e {
-                self.chats.lock().unwrap().push((from, name, text));
-                continue;
             }
             if let Event::Emote { seat, dir } = e {
                 self.emotes.lock().unwrap().push((seat, dir));

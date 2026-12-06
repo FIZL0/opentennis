@@ -1074,7 +1074,6 @@ pub(super) struct Hosted {
     /// B920: the mods' packs that couldn't come, who refused and who was told.
     refusals: pack_path::Refusals,
     ready: std::collections::HashSet<String>,
-    rates: Rates,
     emoted: [Option<n0_future::time::Instant>; 4],
 }
 
@@ -1104,7 +1103,6 @@ impl Hosted {
             wants: Default::default(),
             refusals: Default::default(),
             ready: Default::default(),
-            rates: Rates::default(),
             emoted: [None; 4],
         }
     }
@@ -1370,9 +1368,6 @@ impl Hosted {
                 if let Err(why) = &ok {
                     let name = self.room.names.get(&peer).cloned().unwrap_or_else(|| short(&peer).into());
                     cx.say(Event::Status(format!("{name}'s pick was refused: {why}")));
-                    if let Some((_, l, _)) = self.joined.iter().find(|(p, ..)| *p == peer) {
-                        l.send(&Msg::Chat { from: "host".into(), name: "Lobby".into(), text: format!("Your pick was refused: {why}") });
-                    }
                 }
                 if self.starting.is_none() && ok.is_ok() && self.room.repick(&peer, &p) {
                     self.ready.clear();
@@ -1410,7 +1405,6 @@ impl Hosted {
             Guest::Said(peer, Msg::NoPack { looks, .. }) => pack_path::none(cx, &peer, looks, &self.room, &self.joined, &mut self.packs, &mut self.wants, &mut self.refusals),
             // B537: the host's own wait for a guest's mod shows how far it is
             Guest::Progress(h, got, n) if self.wants.get(&h).is_some_and(|w| w.iter().any(|p| p == "host")) => cx.say(Event::Progress(h, got, n)),
-            Guest::Said(peer, Msg::Chat { text, .. }) => chat(cx, &peer, &text, &self.room.names, &self.joined, &mut self.rates),
             Guest::Said(peer, Msg::Emote { seat, dir }) => emote(cx, &peer, seat, dir, &self.room, &self.joined, &mut self.emoted),
             // M95: a guest's input changed (shown only: no relisting, no ready reset)
             Guest::Said(peer, Msg::Device(d)) => {
@@ -1716,7 +1710,6 @@ impl Hosted {
                     self.dirty = true;
                 }
             }
-            Some(Cmd::Chat(t)) => chat(cx, "host", &t, &self.room.names, &self.joined, &mut self.rates),
             Some(Cmd::Emote(seat, dir)) => emote(cx, "host", seat, dir, &self.room, &self.joined, &mut self.emoted),
             Some(Cmd::Device(d)) if self.room.devices.get("host") != Some(&d) => {
                 self.room.devices.insert("host".into(), d);
@@ -1813,7 +1806,6 @@ pub(super) type Back = (Room, Vec<(String, Link, Conn)>, amp::UnboundedReceiver<
 
 pub(super) async fn relay(cx: &Ctx, mut room: Room, mut joined: Vec<(String, Link, Conn)>, gtx: amp::UnboundedSender<Guest>, mut guests: amp::UnboundedReceiver<Guest>, cmds: &mut amp::UnboundedReceiver<Cmd>) -> Option<Back> {
     let mut away: Vec<String> = Vec::new();
-    let mut rates = Rates::default();
     loop {
         let to = |peer: &str| joined.iter().find(|(p, ..)| p == peer).map(|(_, _, c)| c.clone());
         tokio::select! {
@@ -1828,7 +1820,6 @@ pub(super) async fn relay(cx: &Ctx, mut room: Room, mut joined: Vec<(String, Lin
                 });
             }
             Some(g) = guests.recv() => match g {
-                Guest::Said(peer, Msg::Chat { text, .. }) => chat(cx, &peer, &text, &room.names, &joined, &mut rates),
                 // only the host says who's away and restarts the match
                 Guest::Said(peer, m) if m.in_match() => {
                     if let Some(m) = from_guest(&room, &peer, m) {
@@ -1892,7 +1883,6 @@ pub(super) async fn relay(cx: &Ctx, mut room: Room, mut joined: Vec<(String, Lin
                         send_datagram(&c, "host", &data);
                     }
                 }
-                Some(Cmd::Chat(t)) => chat(cx, "host", &t, &room.names, &joined, &mut rates),
                 Some(Cmd::Leave) | None => {
                     // the goodbyes go out with the lag, then the connections close
                     n0_future::time::sleep(Duration::from_millis(LAG_MS.load(std::sync::atomic::Ordering::Relaxed) + 200)).await;
@@ -1942,26 +1932,6 @@ pub(super) fn send_datagram(c: &Conn, peer: &str, data: &[u8]) {
             n0_future::time::sleep(Duration::from_millis(lag)).await;
             c.send_datagram(d);
         });
-    }
-}
-
-/// M20: each peer's recent chat lines, for the rate limit.
-pub(super) type Rates = std::collections::HashMap<String, Vec<n0_future::time::Instant>>;
-
-/// M20: peer `from`'s chat line (`"host"`: this machine's), cleaned and rate-limited (`chat::clean`, `chat::allow`;
-/// one over the limit is dropped), to every other peer with the sender's lobby name, and a guest's to this app too.
-pub(super) fn chat(cx: &Ctx, from: &str, text: &str, names: &std::collections::BTreeMap<String, String>, joined: &[(String, Link, Conn)], rates: &mut Rates) {
-    let Some(text) = crate::chat::clean(text) else { return };
-    if !crate::chat::allow(rates.entry(from.into()).or_default(), n0_future::time::Instant::now()) {
-        return;
-    }
-    let name = names.get(from).and_then(|n| crate::chat::clean(n)).unwrap_or_else(|| short(from).into());
-    let m = Msg::Chat { from: from.into(), name, text };
-    joined.iter().filter(|(p, ..)| p != from).for_each(|(_, l, _)| l.send(&m));
-    if from != "host"
-        && let Msg::Chat { from, name, text } = m
-    {
-        cx.say(Event::Chat { from, name, text });
     }
 }
 
@@ -2392,7 +2362,6 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
                     cx.say(Event::Start(r, me.clone()));
                 }
                 Ok(Msg::Ping(t)) => link.send(&Msg::Pong(t)),
-                Ok(Msg::Chat { from, name, text }) if seated => cx.say(Event::Chat { from, name, text }),
                 Ok(Msg::Emote { seat, dir }) if seated && !playing => cx.say(Event::Emote { seat, dir }),
                 Ok(m) if playing && m.in_match() => cx.say(Event::Match("host".into(), m)),
                 Ok(Msg::Refused(why)) => {
@@ -2421,7 +2390,6 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
                 for m in behind.drain(..) {
                     match m {
                         Msg::Ping(t) => link.send(&Msg::Pong(t)),
-                        Msg::Chat { from, name, text } => cx.say(Event::Chat { from, name, text }),
                         m if m.in_match() => cx.say(Event::Match("host".into(), m)),
                         _ => {}
                     }
@@ -2445,7 +2413,6 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
                 Some(Cmd::SteppedAway(a)) => link.send(&Msg::SteppedAway(a)),
                 Some(Cmd::Cancel) => link.send(&Msg::Cancel),
                 Some(Cmd::Live(l)) => link.send(&Msg::Live(l)),
-                Some(Cmd::Chat(text)) => link.send(&Msg::Chat { from: String::new(), name: String::new(), text }),
                 Some(Cmd::Emote(seat, dir)) if !playing => link.send(&Msg::Emote { seat, dir }),
                 Some(Cmd::Device(d)) if !playing => link.send(&Msg::Device(d)),
                 Some(Cmd::Team(i)) if !playing => link.send(&Msg::Team(i as u8)),
