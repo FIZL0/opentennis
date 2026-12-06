@@ -390,7 +390,7 @@ fn lobby_taps_hit_items() {
     }
     // every item inside the 4:3 screen
     assert!(rects.iter().all(|r| r[0] >= 0.0 && r[0] + r[2] <= 640.0 && r[1] >= 0.0 && r[1] + r[3] <= 448.0), "{rects:?}");
-    // a guest: their own card, then Code, Copy Link, Leave, (Chat,) Ready
+    // a guest: their own card, then Code, Copy Link, Leave, Ready
     (m.net.hosting, m.net.me) = (false, "k51qzi5uqu5d".into());
     let items = m.items();
     assert_eq!((items[0], items[1], *items.last().unwrap()), (Item::Seat(1), Item::Button("Code"), Item::Button("Ready")));
@@ -700,7 +700,7 @@ fn remote_mod_asked_on_the_select() {
     b.net.wanted.insert(9);
     assert_eq!(b.fetching(), Some(25));
     b.net.wanted.remove(&9);
-    // every player sees who is still downloading and how far, on its card and in the chat box and Start
+    // every player sees who is still downloading and how far, on its card and in Start
     let r = b.net.room.as_mut().unwrap();
     let peer = r.seats[1].as_ref().unwrap().peer.clone();
     r.fetching.insert(peer.clone(), 45);
@@ -1358,7 +1358,7 @@ fn waits_for_the_hosts_lobby() {
     m.heard(Event::Match("host".into(), Msg::Lobby(Room { ver: 7, ..room })));
     assert_eq!((m.net.started, m.net.room.as_ref().map(|r| r.ver)), (false, Some(7)));
     // no seat of its own in this room yet: the buttons
-    assert_eq!(m.items().iter().filter(|it| **it != Item::Button("Chat")).copied().collect::<Vec<_>>(), GUEST_BUTTONS.map(Item::Button));
+    assert_eq!(m.items(), GUEST_BUTTONS.map(Item::Button));
 }
 
 /// M22: another build's lobby is listed greyed out; OK on it says why and doesn't join.

@@ -58,7 +58,7 @@ public class Files extends ContentProvider {
         return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
-    /** The name and size the receiving app shows (mail attachments, chat uploads). */
+    /** The name and size the receiving app shows (mail attachments, messenger uploads). */
     @Override
     public Cursor query(Uri uri, String[] columns, String selection, String[] args, String order) {
         File f;

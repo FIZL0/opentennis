@@ -53,7 +53,6 @@ pub mod mods_textures;
 pub mod court_mod;
 pub mod net;
 pub mod first_serve;
-pub mod chat;
 pub mod hud_gamma;
 pub mod inspect;
 pub mod lod;

@@ -54,7 +54,6 @@ fn the_host_drops_a_guests_forged_match_messages() {
         Msg::Restart { round: 1, tick: 3, room: r.clone(), last: [[0; 6]; 4], data: Vec::new(), end: true },
         Msg::Pads { tick: 5, seats: vec![(b, [1; 6]), (host, [1; 6])] },
         Msg::Intro { tick: 5, seats: vec![(9, [1; 6])] },
-        Msg::Chat { from: "a".into(), name: String::new(), text: "hi".into() },
     ] {
         assert_eq!(pass(m.clone()), None, "{m:?}");
     }
@@ -1214,7 +1213,6 @@ fn a_refused_mod_pick_keeps_the_guest() {
         next(&gev, |e| matches!(e, Event::Room(_))).await;
         gcmd.send(Cmd::Picks(vec![Pick { r#mod: Some(Box::new(bad)), ..Pick::disc(1, 0) }])).unwrap();
         next(&hev, |e| matches!(e, Event::Status(s) if s.contains("pick was refused"))).await;
-        next(&gev, |e| matches!(e, Event::Chat { text, .. } if text.starts_with("Your pick was refused"))).await;
     });
 }
 
@@ -1852,85 +1850,6 @@ fn three_peers_see_the_hosts_court_and_start_on_it() {
         }
         // F32b: the guests open with the host's first server
         assert!(first.iter().all(|&f| f == first[0]), "{first:?}");
-    });
-}
-
-/// M20: chat through the host in the lobby and in the match: everyone else hears a line with the sender's lobby
-/// name (a guest can't say it's someone else), cleaned, and a burst past the limit is dropped.
-#[test]
-fn chat_in_the_lobby_and_the_match() {
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(async {
-        let testnet = n0_mainline::Testnet::new(3).await.unwrap();
-        let cx = |name: &str| {
-            let name = name.to_string();
-            let bootstrap = testnet.bootstrap.clone();
-            async move {
-                let (ep, _) = endpoint(&Relay::Off).await.unwrap();
-                let (tx, rx) = mpsc::channel();
-                (Ctx { ep: Some(ep), dht: Dht::builder().bootstrap(&bootstrap).build().unwrap(), lan: Lan::default(), ev: tx, name, courts: Vec::new(), device: Default::default(), seat: None, relays: false }, rx)
-            }
-        };
-        async fn next(ev: &mpsc::Receiver<Event>, want: impl Fn(&Event) -> bool) -> Event {
-            for _ in 0..1500 {
-                while let Ok(e) = ev.try_recv() {
-                    if want(&e) {
-                        return e;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            panic!("timed out")
-        }
-        /// The chat lines heard within `ms` (name, text).
-        async fn heard(ev: &mpsc::Receiver<Event>, ms: u64) -> Vec<(String, String)> {
-            tokio::time::sleep(Duration::from_millis(ms)).await;
-            // two senders' lines can cross on the way: order doesn't matter here
-            let mut v: Vec<_> = ev.try_iter().filter_map(|e| if let Event::Chat { name, text, .. } = e { Some((name, text)) } else { None }).collect();
-            v.sort();
-            v
-        }
-        let ((hcx, hev), (acx, aev), (bcx, bev)) = (cx("Host").await, cx("Ann").await, cx("Bob").await);
-        let (hcmd, mut hrx) = amp::unbounded_channel();
-        let (acmd, mut arx) = amp::unbounded_channel();
-        let (bcmd, mut brx) = amp::unbounded_channel();
-        let mut r = room(true);
-        r.take("host", &[Pick::disc(0, 0)]);
-        tokio::spawn(async move { host(&hcx, r, &mut hrx).await });
-        let Event::Code(code) = next(&hev, |e| matches!(e, Event::Code(_))).await else { unreachable!() };
-        let c2 = code.clone();
-        tokio::spawn(async move { join(&acx, &code, vec![Pick::disc(1, 0)], &mut arx).await });
-        next(&aev, |e| matches!(e, Event::Room(_))).await;
-        tokio::spawn(async move { join(&bcx, &c2, vec![Pick::disc(2, 0)], &mut brx).await });
-        next(&hev, |e| matches!(e, Event::Room(r) if r.open() == 1)).await;
-        next(&bev, |e| matches!(e, Event::Room(_))).await;
-        // the lobby: a guest's line (claiming to be the host, with a bell and a newline) and the host's
-        acmd.send(Cmd::Send(Msg::Chat { from: "host".into(), name: "Host".into(), text: "hi\u{7} all\n".into() })).unwrap();
-        hcmd.send(Cmd::Chat("welcome".into())).unwrap();
-        let ann = ("Ann".to_string(), "hi all".to_string());
-        let host = ("Host".to_string(), "welcome".to_string());
-        assert_eq!(heard(&bev, 1500).await, [ann.clone(), host.clone()]);
-        assert_eq!(heard(&hev, 0).await, std::slice::from_ref(&ann));
-        assert_eq!(heard(&aev, 0).await, std::slice::from_ref(&host));
-        // a burst: only the first few get through
-        for i in 0..8 {
-            bcmd.send(Cmd::Chat(format!("spam {i}"))).unwrap();
-        }
-        assert_eq!(heard(&aev, 1500).await.len(), crate::chat::BURST);
-        // the match
-        acmd.send(Cmd::Prepared(true)).unwrap();
-        bcmd.send(Cmd::Prepared(true)).unwrap();
-        next(&hev, |e| matches!(e, Event::Room(r) if r.ready.len() == 2)).await;
-        hcmd.send(Cmd::Start).unwrap();
-        for ev in [&hev, &aev, &bev] {
-            next(ev, |e| matches!(e, Event::Start(..))).await;
-        }
-        acmd.send(Cmd::Chat("good luck".into())).unwrap();
-        hcmd.send(Cmd::Chat("you too".into())).unwrap();
-        let (ann, host) = (("Ann".to_string(), "good luck".to_string()), ("Host".to_string(), "you too".to_string()));
-        assert_eq!(heard(&bev, 1500).await, [ann.clone(), host.clone()]);
-        assert_eq!(heard(&hev, 0).await, [ann]);
-        assert_eq!(heard(&aev, 0).await, [host]);
     });
 }
 

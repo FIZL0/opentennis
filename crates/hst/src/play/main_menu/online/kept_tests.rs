@@ -324,7 +324,7 @@ fn opening_another_lobby_leaves_the_kept_one() {
     assert!(leave.is_some() && host.is_some() && leave < host, "Leave, then the new lobby: {sent:?}");
 }
 
-/// B915c: while the lobby is kept, the network doesn't count this machine as in it (its chat off over other menus,
+/// B915c: while the lobby is kept, the network doesn't count this machine as in it (its room off over other menus,
 /// `set_away` from the poll); open again, it is in it again.
 #[test]
 fn in_room_is_off_while_kept() {
