@@ -37,6 +37,14 @@ const SERVE_RANDOM: u8 = 5;
 /// F93: the match flag that turns the shot markers off.
 const MARKERS_OFF: &str = "--no-shot-markers";
 
+/// F93: match flags `a` with shot markers off (once).
+pub(in crate::play::main_menu) fn markers_off(mut a: Vec<String>) -> Vec<String> {
+    if !a.iter().any(|f| f == MARKERS_OFF) {
+        a.push(MARKERS_OFF.into());
+    }
+    a
+}
+
 /// F93: the conditions strip's cell for a run's fixed rule: shot markers off, as Challenge's conditions name it.
 pub(in crate::play::main_menu) const MARKERS_CELL: (&str, &str) = ("RULES", "Shot markers off");
 
@@ -143,12 +151,9 @@ impl Menu {
     }
 
     /// F93: a run's match flags `a` with shot markers off, whatever the player's own setting (a team-up run's
-    /// match, launched by its lobby, is left as it is).
-    pub(super) fn gauntlet_markers_off(&self, mut a: Vec<String>) -> Vec<String> {
-        if self.gauntlet.playing && !self.gauntlet.team && !a.iter().any(|f| f == MARKERS_OFF) {
-            a.push(MARKERS_OFF.into());
-        }
-        a
+    /// match gets them from its lobby's launch, `team_kept`).
+    pub(super) fn gauntlet_markers_off(&self, a: Vec<String>) -> Vec<String> {
+        if self.gauntlet.playing && !self.gauntlet.team { markers_off(a) } else { a }
     }
 
     /// Back from a run's match: Play's First serve as it was.

@@ -329,6 +329,7 @@ impl Menu {
             ("OPPONENTS", format!("{} rungs to {top}", l.len().saturating_sub(g.start))),
             ("RULE", "One loss ends the run".into()),
             ("BEST", best_line(g.best.as_ref()).trim_start_matches("Best run: ").to_string()),
+            (run_rules::MARKERS_CELL.0, run_rules::MARKERS_CELL.1.into()),
         ]
     }
 
