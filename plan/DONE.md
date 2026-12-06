@@ -1459,6 +1459,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **T62** (follow-up, critical) make the test `play::netplay::tests::a_cup_match_waits_for_its_watcher` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::a_cup_match_waits_for_its_watcher
 - [x] **T67** (follow-up, critical) make the test `play::netplay::tests::flags_carry_the_court_mod_id` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::flags_carry_the_court_mod_id
 - [x] **T68** (follow-up, critical) make the test `play::netplay::tests::flags_carry_the_handicaps` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::flags_carry_the_handicaps
+- [x] **T63** (follow-up, critical) make the test `play::netplay::tests::a_jittery_touch_stick_changes_its_pad_rarely` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::a_jittery_touch_stick_changes_its_pad_rarely
 
 
 ### Shots
