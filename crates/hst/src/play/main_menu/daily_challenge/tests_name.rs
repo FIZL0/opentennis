@@ -13,8 +13,7 @@ fn press(f: fn(&mut Press)) -> Press {
 
 /// The Daily page open with the online name `name`, today's Singles run finished (two tiers cleared).
 fn finished(name: &str) -> Menu {
-    let mut cfg = crate::net::Online::default();
-    cfg.name = name.into();
+    let cfg = crate::net::Online { name: name.into(), ..Default::default() };
     let net = super::super::online::View { cfg: Some(cfg), ..Default::default() };
     let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
     m.daily_open(&mut Vec::new());
