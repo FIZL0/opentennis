@@ -1456,6 +1456,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **T60** (follow-up, critical) make the test `net::thread::warm::tests::a_warmed_host_is_joinable_at_once` robust: it failed under load in F95's merge gate and passed alone. Find what it races (wall-clock time, shared ports or files, other processes) and remove that, rather than widening a timeout (filed 2026-12-06) | test: net::thread::warm::tests::a_warmed_host_is_joinable_at_once
 - [x] **T65** (follow-up, critical) make the test `play::netplay::tests::a_watcher_who_leaves_while_loading_doesnt_hold_the_cup_match` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::a_watcher_who_leaves_while_loading_doesnt_hold_the_cup_match
 - [x] **T66** (follow-up, critical) make the test `play::netplay::tests::flags_carry_markers_off` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::flags_carry_markers_off
+- [x] **T69** (follow-up, critical) make the test `play::netplay::tests::flags_carry_the_match_speed` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::flags_carry_the_match_speed
 
 
 ### Shots
