@@ -64,7 +64,8 @@ fn state(d: &Daily, t: usize) -> State {
 impl Menu {
     /// The tier the panel shows: the highlighted card's, else (Play) the next one's; `None` on the Leaderboard row.
     pub(in crate::play::main_menu) fn daily_panel_tier(&self) -> Option<usize> {
-        match self.sel {
+        // F85: under the name keys, the row they came from
+        match self.daily_row() {
             t if t < TIERS => Some(t),
             PLAY_ROW => Some(self.net.daily.next_tier().unwrap_or(TIERS - 1)),
             _ => None,
@@ -351,6 +352,9 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
         (_, Some(why), _) => Some(format!("Couldn't read the leaderboard: {why}")),
         _ => Some("Nobody has finished today's run yet.".to_string()),
     };
+    // F85: the name the runs go under, along the bottom
+    super::name::name_line(d, m, [x, y + h - super::name::NAME_H, w]);
+    let h = h - super::name::NAME_H;
     let (Some(list), None) = (&b.list, note.as_ref()) else {
         d.label(&reset, x + w / 2.0, y + 38.0, 11.0, w, MUTED);
         para(d, note.as_deref().unwrap_or_default(), x, y + 58.0, w, 12.0, 4, INK);

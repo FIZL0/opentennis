@@ -493,8 +493,19 @@ pub(super) fn typing(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut typed: MessageReader<bevy::input::keyboard::KeyboardInput>,
     gamepads: Query<(Entity, &Gamepad)>,
+    (mut was, mut pending): (Local<bool>, Option<ResMut<super::pointer::Pending>>),
 ) {
     use bevy::input::keyboard::Key;
+    // F85: the Daily page's name keys take the keyboard (and a phone's keyboard in the browser)
+    let daily = menu.daily_naming();
+    if daily != *was {
+        *was = daily;
+        #[cfg(target_arch = "wasm32")]
+        crate::web::code_entry(daily, false);
+    }
+    if daily {
+        return super::daily_challenge::name_keys(&mut menu, &mut keys, &mut typed, pending.as_deref_mut());
+    }
     let typing = |m: &Menu, d: Dev| (0..4).find(|&p| m.seats[p] == Some(d) && matches!(m.names.open[p], Some(Picker::Typing(..))));
     if !matches!(menu.screen, Screen::Chars | Screen::Confirm) {
         typed.clear();

@@ -14,7 +14,7 @@ fn press(f: fn(&mut Press)) -> Press {
 
 /// The Daily page open on today's runs, player 1 on the keyboard (the Doubles daily: `duo`), your picks made.
 fn page(duo: bool) -> Menu {
-    let net = super::super::online::View { cfg: Some(crate::net::Online::default()), ..Default::default() };
+    let net = super::super::online::View { cfg: Some(crate::net::Online { name: "Robin".into(), ..Default::default() }), ..Default::default() }; // F85: a set name (a default one asks first)
     let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
     m.daily_open(&mut Vec::new());
     let d = &mut m.net.daily;

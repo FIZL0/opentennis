@@ -32,6 +32,7 @@ mod results;
 mod sample;
 mod team;
 mod kinds;
+mod name;
 mod pick;
 mod store_foes;
 #[cfg(test)]
@@ -50,6 +51,8 @@ mod tests_board;
 mod tests_run;
 #[cfg(test)]
 mod tests_celebrate;
+#[cfg(test)]
+mod tests_name;
 
 use std::sync::{Arc, Mutex};
 
@@ -330,6 +333,11 @@ pub struct Daily {
     pub fetch: Option<store_foes::Fetch>,
     /// F84: the celebration is up over the page (every tier of the shown run won), its Leaderboard or Menu chosen.
     pub celebrate: bool,
+    /// F85: the name keys are up over the page (`name.rs`).
+    pub naming: Option<name::Naming>,
+    /// F85: the name keys a finished run opened were closed without a name: the run stays off its board this visit
+    /// until Refresh asks again.
+    pub name_later: bool,
 }
 
 impl Daily {
@@ -571,6 +579,6 @@ fn char_name(c: usize) -> &'static str {
     CHAR_NAMES.get(c).copied().unwrap_or("?")
 }
 
-pub(super) use draw::layout;
+pub(super) use name::{layout, name_keys};
 pub(super) use sample::sample;
 

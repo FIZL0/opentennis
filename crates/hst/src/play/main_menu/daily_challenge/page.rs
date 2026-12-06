@@ -38,6 +38,7 @@ impl Menu {
         d.open = true;
         d.drawn = false;
         d.celebrate = false;
+        (d.naming, d.name_later) = (None, false);
         self.sel = d.first_row();
         out.push(Effect::Sound(2));
         self.daily_refresh();
@@ -45,10 +46,11 @@ impl Menu {
 
     /// The shown board read again; a finished run not on it yet is put there first.
     pub(super) fn daily_refresh(&mut self) {
-        let name = self.daily_name();
+        // F85: a default name asks for one first (the run waits off the board)
+        self.daily_name_ask();
+        let post = self.daily_post();
         let d = &self.net.daily;
         let kind = d.kind();
-        let post = d.shown().filter(|r| r.over && !r.posted).map(|r| d.entry_of(r, kind, &name));
         fetch(d.board_of(kind), &d.saved.day, kind == Kind::Doubles, d.stock(kind), post);
     }
 
@@ -56,6 +58,10 @@ impl Menu {
     /// Play picks your player for it on the roster (the run over: reads the board again), ✕ on Leaderboard reads it
     /// again, □ Singles / Doubles, △ Stock / Modded (F70), ○ home.
     pub(in super::super) fn daily_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        // F85: the name keys' own presses, over the page or the celebration
+        if self.net.daily.naming.is_some() {
+            return self.daily_name_step(k, out);
+        }
         // F84: the celebration's own presses
         if self.net.daily.celebrate {
             return self.daily_celebrate_step(k, out);
@@ -65,6 +71,11 @@ impl Menu {
         }
         if k.card {
             return self.daily_swap_kind(out);
+        }
+        // F85: Start (N) changes the name the runs go under
+        if k.name && !self.net.daily.team {
+            out.push(Effect::Sound(0));
+            return self.daily_name_open(false);
         }
         if k.page {
             let d = &mut self.net.daily;
@@ -89,10 +100,12 @@ impl Menu {
         let next = self.net.daily.next_tier();
         match self.sel {
             BOARD_ROW => {
+                self.net.daily.name_later = false;
                 self.daily_refresh();
                 out.push(Effect::Sound(0));
             }
             PLAY_ROW if next.is_none() => {
+                self.net.daily.name_later = false;
                 self.daily_refresh();
                 out.push(Effect::Sound(0));
             }
@@ -122,6 +135,9 @@ impl Menu {
     pub(in super::super) fn daily_legend(&self) -> Vec<(super::super::legend::Act, &'static str)> {
         use super::super::legend::Act as L;
         let d = &self.net.daily;
+        if d.naming.is_some() {
+            return self.daily_name_legend();
+        }
         if d.celebrate {
             return vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Menu")];
         }
@@ -137,6 +153,7 @@ impl Menu {
         if !d.team {
             v.push((L::Page, "Singles / Doubles"));
             v.push((L::Card, "Stock / Modded"));
+            v.push((L::Name, "Change name"));
         }
         v.push((L::Back, if d.team { "Lobby" } else { "Back" }));
         v

@@ -38,6 +38,10 @@ pub(in super::super) fn sample(m: &mut Menu) {
     if std::env::var_os("HST_DAILY_STORE").is_some() {
         store_sample(m);
     }
+    // F85: `HST_DAILY_NAME=1` the name keys up over the page, as a finished run under the default name opens them
+    if std::env::var_os("HST_DAILY_NAME").is_some() {
+        m.daily_name_open(true);
+    }
 }
 
 /// F59: `HST_DAILY_STORE=1` beside any `HST_MENU=online-daily…`: the day's draw with this machine's first mod character
