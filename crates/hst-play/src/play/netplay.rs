@@ -1454,7 +1454,10 @@ mod tests {
 
         /// T62: how many of these tests hold match apps at once. Each holds 0.4-1 GB (two to four machines' matches
         /// with their disc data); all of them at once came to 8 GB and the merge's memory watch ended the run.
-        const MATCH_TURNS: usize = 3;
+        /// T64: `HST_NETPLAY_MATCHES` overrides it.
+        fn match_turns() -> usize {
+            std::env::var("HST_NETPLAY_MATCHES").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(3)
+        }
 
         /// T62: the match turns in use, and the wait for one.
         static MATCH_TURNS_USED: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
@@ -1476,13 +1479,13 @@ mod tests {
         }
 
         /// T62: waits for a match turn before this test's first match app (its later ones share it), so at most
-        /// [`MATCH_TURNS`] tests hold matches at once.
+        /// [`match_turns`] tests hold matches at once.
         fn take_match_turn() {
             if TURN.with_borrow(Option::is_some) {
                 return;
             }
             let (used, freed) = &MATCH_TURNS_USED;
-            let mut n = freed.wait_while(used.lock().unwrap_or_else(|e| e.into_inner()), |n| *n >= MATCH_TURNS).unwrap_or_else(|e| e.into_inner());
+            let mut n = freed.wait_while(used.lock().unwrap_or_else(|e| e.into_inner()), |n| *n >= match_turns()).unwrap_or_else(|e| e.into_inner());
             *n += 1;
             drop(n);
             TURN.set(Some(MatchTurn));
