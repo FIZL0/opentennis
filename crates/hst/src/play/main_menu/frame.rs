@@ -4,7 +4,7 @@
 //! court, the net down the middle with the VS badge, each player a plate on their half (the seat-coloured header with
 //! seat tag, owner and the host's X; the 3D model's well with a mod's stand-in note; the character, style · hand and one
 //! status chip). Under it the scoreboard strip (Court, Umpire, Sets, Games, Mods / Handicap), then the bottom row:
-//! Leave / Back, the chat box (online), the big Start with its ready count. The hints are the legend strip's alone.
+//! Leave / Back, the big Start with its ready count. The hints are the legend strip's alone.
 //!
 //! Sizes are the boards' pixels at 720 lines (`roster::PY` units down, `PX` across), all scaled by one factor so the
 //! lot fits any window: extra room goes to the court. A window taller than wide turns the court: the net across, one
@@ -20,7 +20,7 @@ pub(super) const fn hex(c: u32) -> [f32; 3] {
 
 /// The boards' colours: the navy ground, the panels and their rules, the soft captions, the ‹ › arrows, the grey
 /// buttons, the court's green surround and blue court, the net, the gold, Doubles' green and Singles' blue, the □'s
-/// pink, the ready chip's green, the chat's words.
+/// pink, the ready chip's green.
 pub(super) const NAVY: [f32; 3] = hex(0x0e1a2e);
 pub(super) const PANEL: [f32; 3] = hex(0x16253f);
 pub(super) const RULE: [f32; 3] = hex(0x2b3d5e);
@@ -75,26 +75,21 @@ const LABEL_H: f32 = 30.0;
 const TITLE_W: f32 = 104.0;
 const CODE_W: [f32; 2] = [254.0, 336.0];
 const MODE_W: f32 = 160.0;
-/// The bottom row's Back and Start, the chat box's least width.
+/// The bottom row's Back and Start.
 const BACK_W: f32 = 170.0;
 const START_W: f32 = 340.0;
-const CHAT_MIN: f32 = 220.0;
-/// B544: the chat box's most width and its height (smaller than the row's buttons: it's a glance, not a control).
-const CHAT_MAX: f32 = 380.0;
-const CHAT_H: f32 = 40.0;
 /// The strip's cells' shares (Court, Umpire, Sets, Games, Mods / Handicap, Markers) and its least width.
 const GROW: [f32; 6] = [2.2, 1.6, 1.0, 1.0, 1.3, 1.3];
 const STRIP_MIN: f32 = 680.0;
 /// A turned court's plates may grow this much past the board's (a tall window has the room).
 const GROW_MAX: f32 = 1.4;
 
-/// What a screen puts in the frame: `n` players, the lobby's code pill (with the host's Public), the chat box.
+/// What a screen puts in the frame: `n` players, the lobby's code pill (with the host's Public).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Spec {
     pub n: usize,
     pub code: bool,
     pub public: bool,
-    pub chat: bool,
 }
 
 /// Where the frame's parts go (640×448 units, `Grid::reach`); `k` scales the boards' px (with `PX` across and `PY`
@@ -122,9 +117,8 @@ pub(super) struct Geo {
     /// The strip and its cells: Court, Umpire, Sets, Games, Mods / Handicap.
     pub strip: [f32; 4],
     pub cells: [[f32; 4]; 6],
-    /// The bottom row: Leave / Back, the chat box (zero wide without one), Start.
+    /// The bottom row: Leave / Back, Start.
     pub back: [f32; 4],
-    pub chat: [f32; 4],
     pub start: [f32; 4],
     /// B616: the foot's panels (one a row of cells; the strip alone in the board's layout), and whether Sets, Games
     /// and Markers share one Match cell (`cells[2..5]` all its box: the local foot's 2×2).
@@ -165,7 +159,7 @@ fn layout_in([l, t, r, b]: [f32; 4], spec: Spec, turned: bool) -> Geo {
     let (pw, ph) = (team_w(per), plate_h(per));
     let rows = PAD_T + BAR_H + ROW_GAP + ROW_GAP + STRIP_H + ROW_GAP + FOOT_H + PAD_B;
     let bar_w = TITLE_W + if spec.code { CODE_W[spec.public as usize] + 14.0 } else { 0.0 } + 14.0 + MODE_W;
-    let foot_w = BACK_W + START_W + 12.0 + if spec.chat { CHAT_MIN + 12.0 } else { 0.0 };
+    let foot_w = BACK_W + START_W + 12.0;
     let (stage_w, stage_h) = if turned {
         (2.0 * INSET_X + pw + 40.0, 2.0 * INSET_Y + 2.0 * (LABEL_H + ph) + VS_COL)
     } else {
@@ -227,19 +221,7 @@ fn layout_in([l, t, r, b]: [f32; 4], spec: Spec, turned: bool) -> Geo {
     // the bottom row
     let back = [l, foot, x(BACK_W), y(FOOT_H)];
     let start = [r - x(START_W), foot, x(START_W), y(FOOT_H)];
-    let chat = chat_box(back, start, spec.chat, &x, &y);
-    Geo { k, s, turned, title, pill, code, copy, public, mode, stage, court, labels, vs, plates, strip, cells, back, chat, start, panels: vec![strip], merged: false }
-}
-
-/// B544: the chat box between Leave and Start: at most [`CHAT_MAX`] wide and [`CHAT_H`] high, centred in the gap
-/// (zero wide without one).
-fn chat_box(back: [f32; 4], start: [f32; 4], on: bool, x: &dyn Fn(f32) -> f32, y: &dyn Fn(f32) -> f32) -> [f32; 4] {
-    let (l, r) = (back[0] + back[2] + x(12.0), start[0] - x(12.0));
-    if !on {
-        return [back[0] + back[2], back[1], 0.0, 0.0];
-    }
-    let (w, h) = ((r - l).min(x(CHAT_MAX)), y(CHAT_H));
-    [l + (r - l - w) / 2.0, back[1] + (back[3] - h) / 2.0, w, h]
+    Geo { k, s, turned, title, pill, code, copy, public, mode, stage, court, labels, vs, plates, strip, cells, back, start, panels: vec![strip], merged: false }
 }
 
 /// M121: the lobby's lower rows alone along the bottom of `reach`, the online select's columns over them (`stage` is
@@ -270,7 +252,7 @@ pub(super) fn foot([l, t, r, b]: [f32; 4], local: bool) -> Geo {
     let top = b - (PAD_B + n * STRIP_H + (n - 1.0) * ROW_GAP) * PY;
     let stage = [l, t, r - l, top - ROW_GAP * PY - t];
     let none = [l, t, 0.0, 0.0];
-    let mut g = Geo { k: 1.0, s: 1.0, turned: false, title: none, pill: none, code: none, copy: none, public: none, mode: none, stage, court: stage, labels: [none; 2], vs: none, plates: Vec::new(), strip: none, cells: [none; 6], back: none, chat: none, start: none, panels: Vec::new(), merged };
+    let mut g = Geo { k: 1.0, s: 1.0, turned: false, title: none, pill: none, code: none, copy: none, public: none, mode: none, stage, court: stage, labels: [none; 2], vs: none, plates: Vec::new(), strip: none, cells: [none; 6], back: none, start: none, panels: Vec::new(), merged };
     for (j, (cells, start)) in rows.iter().enumerate() {
         let y = top + j as f32 * (STRIP_H + ROW_GAP) * PY;
         // Start: its own width at the end of a row of cells, else the whole row
@@ -305,7 +287,6 @@ pub(super) fn foot([l, t, r, b]: [f32; 4], local: bool) -> Geo {
         (g.cells[3], g.cells[4]) = (g.cells[2], g.cells[2]);
     }
     g.back = [l, g.start[1], 0.0, 0.0];
-    g.chat = g.back;
     g
 }
 
@@ -988,15 +969,12 @@ mod tests {
     #[test]
     fn fits_any_window_at_one_scale() {
         for aspect in [0.4, 9.0 / 16.0, 0.75, 1.0, 4.0 / 3.0, 1.6, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0] {
-            for (n, code, public, chat) in [(4, true, true, true), (2, true, false, true), (4, false, false, false), (2, false, false, false)] {
+            for (n, code, public) in [(4, true, true), (2, true, false), (4, false, false), (2, false, false)] {
                 let reach = super::super::Grid::fit(aspect).reach();
-                let g = layout(reach, Spec { n, code, public, chat });
+                let g = layout(reach, Spec { n, code, public });
                 let mut parts = vec![g.title, g.mode, g.stage, g.strip, g.back, g.start];
                 if code {
                     parts.push(g.pill);
-                }
-                if chat {
-                    parts.push(g.chat);
                 }
                 for (i, a) in parts.iter().enumerate() {
                     assert!(inside(*a, reach), "{aspect} {n}: part {i} {a:?} outside {reach:?}");
@@ -1031,10 +1009,10 @@ mod tests {
             }
         }
         // 16:9 is the board's own: scale 1, the plates its size
-        let g = layout(super::super::Grid::fit(16.0 / 9.0).reach(), Spec { n: 4, code: true, public: true, chat: true });
+        let g = layout(super::super::Grid::fit(16.0 / 9.0).reach(), Spec { n: 4, code: true, public: true });
         assert!(!g.turned && g.k > 0.99 && g.s > 0.99, "{} {}", g.k, g.s);
         // a tall window turns the court
-        let g = layout(super::super::Grid::fit(9.0 / 16.0).reach(), Spec { n: 4, code: true, public: true, chat: true });
+        let g = layout(super::super::Grid::fit(9.0 / 16.0).reach(), Spec { n: 4, code: true, public: true });
         assert!(g.turned);
     }
 }
