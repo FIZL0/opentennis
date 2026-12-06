@@ -186,8 +186,8 @@ fn settings_round_trip() {
     let a = Settings { online_mods: Ask::Never, ..Settings::default() };
     assert_eq!(Settings::parse(&a.text()), a);
     assert_eq!(Settings::parse("online_mods = maybe\n").online_mods, Ask::Each);
-    // M20: chat shown unless turned off
-    assert!(!Settings::parse("chat = off\n").chat && Settings::parse("").chat);
+    // an old file's `chat` line still loads, and changes nothing
+    assert!(Settings::parse("chat = on\n") == Settings::parse("") && Settings::parse("chat = off\n") == Settings::parse(""));
     // B474: emote voices default on, round-trip off
     let e = Settings::parse("emote_voices = off\n");
     assert!(!e.emote_voices && Settings::parse("").emote_voices && !Settings::parse(&e.text()).emote_voices);

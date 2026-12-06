@@ -19,10 +19,10 @@ fn lobby(s: Screen) -> bool {
 }
 
 impl Menu {
-    /// Whether `dev`'s Settings key opens the pages here: on the select (no name picker or chat typing) and the
+    /// Whether `dev`'s Settings key opens the pages here: on the select (no name picker typing) and the
     /// online lobby (no prompt over it, no card carried).
     pub(super) fn settings_here(&self, dev: Dev) -> bool {
-        let typing = crate::chat::OPEN.load(std::sync::atomic::Ordering::Relaxed) || (0..self.players()).any(|q| self.naming(q));
+        let typing = (0..self.players()).any(|q| self.naming(q));
         let chars = self.screen == Screen::Chars && (self.driven(dev).is_some() || self.online());
         let lobby = self.screen == Screen::Lobby && self.net.room.is_some() && !self.lobby_asking() && self.carrying().is_none();
         (chars || lobby) && !typing && !self.mod_asking() && !self.takeover_asking() && self.mode_local.is_none()

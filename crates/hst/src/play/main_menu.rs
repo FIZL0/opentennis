@@ -343,8 +343,6 @@ pub struct Settings {
     upscaled_downloads: bool,
     /// B301: the match's keyboard hints (`play::key_hints`).
     key_hints: bool,
-    /// M20: online chat shown (`crate::chat`).
-    chat: bool,
     /// B118: the on-screen pad's buzz on each press (`web/touch.js`).
     vibration: bool,
     /// B374: look for a newer release at start (`crate::update`).
@@ -430,7 +428,6 @@ impl Default for Settings {
             music: false,
             upscaled_downloads: true,
             key_hints: true,
-            chat: true,
             vibration: true,
             update_check: true,
             emote_voices: true,
@@ -460,14 +457,13 @@ impl Default for Settings {
 impl Settings {
     /// The on/off switches by their settings.txt names, in the file's order. Their rows are on the Settings screen's
     /// pages (`options.rs`).
-    fn switches(&mut self) -> [(&'static str, &mut bool); 11] {
+    fn switches(&mut self) -> [(&'static str, &mut bool); 10] {
         [
             ("upscaled_textures", &mut self.upscaled_textures),
             ("menu_music", &mut self.menu_music),
             ("music", &mut self.music),
             ("upscaled_downloads", &mut self.upscaled_downloads),
             ("key_hints", &mut self.key_hints),
-            ("chat", &mut self.chat),
             ("vibration", &mut self.vibration),
             ("update_check", &mut self.update_check),
             ("emote_voices", &mut self.emote_voices),
@@ -533,7 +529,6 @@ impl Settings {
         s.aspect = aspect.or(wide).unwrap_or(s.aspect);
         s.volumes = Volumes::parse(text);
         s.update_check &= !never;
-        crate::chat::HIDDEN.store(!s.chat, std::sync::atomic::Ordering::Relaxed);
         crate::update::CHECK.store(s.update_check, std::sync::atomic::Ordering::Relaxed);
         crate::update::ALWAYS.store(s.updates_always, std::sync::atomic::Ordering::Relaxed);
         crate::audio::EMOTE_VOICES.store(s.emote_voices, std::sync::atomic::Ordering::Relaxed);
@@ -2034,9 +2029,6 @@ pub fn plugin(app: &mut App) {
         Update,
         (online::poll.after(step).before(draw), online::typing.before(step), names::typing.before(step), names::persist.after(step), names::name_art.after(step).before(draw), pointer::pointer.before(step).run_if(|| std::env::var_os("HST_STRESS").is_none())),
     );
-    // B531: a finger on the lobby's Chat button readies the phone's keyboard for its lift
-    #[cfg(target_arch = "wasm32")]
-    app.add_systems(Update, online::chat_arm.before(step));
     previews::plugin(app);
     plate_emote::plugin(app);
     assign_shake::plugin(app);

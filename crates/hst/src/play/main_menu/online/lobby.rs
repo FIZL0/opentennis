@@ -162,7 +162,6 @@ impl Menu {
                 Item::Button("Code") => g.code,
                 Item::Button("Copy Link") => g.copy,
                 Item::Button("Public" | "Paste") => g.public,
-                Item::Button("Chat") => g.chat,
                 Item::Button("Match") => self.lobby_match(),
                 Item::Button(_) => g.back,
             })

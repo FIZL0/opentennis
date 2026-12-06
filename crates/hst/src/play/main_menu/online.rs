@@ -281,8 +281,7 @@ fn code_fit(g: &super::Grid, top: f32, rows: usize) -> CodeFit {
 /// B213: "Public" is the host's Public/Private switch (labelled with what the lobby is).
 /// B370: "Code" is the invite box's code (OK copies the link, as Copy Link).
 /// B526: a browser's LAN lobby (`lan_host`) has "Paste" (a guest's link back) where "Public" is: it's listed nowhere.
-/// B396: in the side panel's invite box and the bottom bar; "Chat" (when chat's on) goes before Start / Ready; a
-/// player's own seat card is where they pick again (no Characters button).
+/// B396: in the side panel's invite box and the bottom bar; a player's own seat card is where they pick again (no Characters button).
 const HOST_BUTTONS: [&str; 4] = ["Code", "Copy Link", "Public", "Start"];
 const GUEST_BUTTONS: [&str; 3] = ["Code", "Copy Link", "Ready"];
 
@@ -489,27 +488,21 @@ impl Menu {
     /// panel's settings (host), then the buttons.
     fn items(&self) -> Vec<Item> {
         let room = self.net.room.as_ref();
-        // Settings → Chat (what `chat::HIDDEN` follows)
-        // concept: chat is the in-game overlay (T), not a lobby item
-        let chat: Option<Item> = None;
-        let with_chat = |b: &[&'static str]| {
-            let (last, rest) = b.split_last().unwrap();
-            rest.iter().map(|b| Item::Button(b)).chain(chat).chain([Item::Button(last)]).collect::<Vec<_>>()
-        };
+        let buttons = |b: &[&'static str]| b.iter().map(|b| Item::Button(b)).collect::<Vec<_>>();
         // F69: a team-up lobby against the computer: 1P's and 2P's only
         let n = room.map_or(0, team_cards::shown);
         // no room yet ("Creating lobby...", or it failed): only Leave is drawn
         if self.net.hosting && room.is_some() {
             let seats = (0..n).map(Item::Seat);
             let lan = self.lan_host();
-            let mut items: Vec<Item> = seats.chain(lobby::SIDE).chain(with_chat(&HOST_BUTTONS)).map(|it| if lan && it == Item::Button("Public") { Item::Button("Paste") } else { it }).collect();
+            let mut items: Vec<Item> = seats.chain(lobby::SIDE).chain(buttons(&HOST_BUTTONS)).map(|it| if lan && it == Item::Button("Public") { Item::Button("Paste") } else { it }).collect();
             // M197: an unfinished match's Resume / New match picker leads the bottom bar, before Start
             if room.is_some_and(|r| r.resume.is_some()) {
                 items.insert(items.len() - 1, Item::Button("Match"));
             }
             items
         } else if room.is_some() && !self.net.started && !self.net.pick_next {
-            (0..n).filter(|&i| self.mine(i)).map(Item::Seat).chain(with_chat(&GUEST_BUTTONS)).collect()
+            (0..n).filter(|&i| self.mine(i)).map(Item::Seat).chain(buttons(&GUEST_BUTTONS)).collect()
         } else if !self.net.hosting && crate::net::rtc::is_answer(&self.net.code) {
             // B526: a browser's LAN guest waiting for the host: its answer goes back by Copy Link
             vec![Item::Button("Copy Link"), Item::Button("Leave")]
@@ -781,7 +774,6 @@ impl Menu {
             Item::Mode if self.can_cycle() => "Change mode",
             Item::Mode => return None,
             Item::Set(0 | 1) => "Choose",
-            Item::Button("Chat") => "Chat",
             Item::Set(_) => "Change",
             Item::Button("Copy Link" | "Code") if long_code(&self.net) => "Copy Long Code",
             Item::Button("Copy Link") => return shared(&self.net).map(|_| "Copy Link"),
@@ -1600,10 +1592,6 @@ impl Menu {
         } else if item == Item::Button("Start") {
             // B215: a countdown, ready or not
             self.start(out);
-        } else if item == Item::Button("Chat") {
-            // B396: the chat box; B512: the typed line on a pad or a touch screen too, a second press closes it
-            crate::chat::ASK.store(1, std::sync::atomic::Ordering::Relaxed);
-            out.push(Sound(2));
         } else if item == Item::Button("Ready") {
             self.net.prepared = !self.net.prepared;
             self.net.status.clear();
@@ -2167,19 +2155,6 @@ pub(super) fn typing(
 /// `osk`'s mobile keyboard mode, the iPhone and Android apps' system keyboard too).
 pub(super) fn touch_typing() -> bool {
     osk::mobile()
-}
-
-/// B531: a finger lands on the lobby's Chat button with the box closed: the page brings the phone's keyboard up from
-/// its lift (`web::chat_arm`), so one tap opens both (the button acts on the lift, a frame too late for the keyboard).
-#[cfg(target_arch = "wasm32")]
-pub(super) fn chat_arm(menu: Res<Menu>, touches: Res<Touches>, hits: Res<super::pointer::Hits>, window: Query<&Window, With<bevy::window::PrimaryWindow>>) {
-    if menu.screen != Screen::Lobby || crate::chat::OPEN.load(std::sync::atomic::Ordering::Relaxed) || touches.iter_just_pressed().next().is_none() {
-        return;
-    }
-    let (Some(k), Ok(win)) = (menu.items().iter().position(|i| *i == Item::Button("Chat")), window.single()) else { return };
-    if touches.iter_just_pressed().any(|t| super::pointer::touch_act(win, &hits, t.position()) == Some(Act::Row(k, OK))) {
-        crate::web::chat_arm();
-    }
 }
 
 /// A made-up lobby and lobby list for `HST_MENU=lobby|lobbies` shots: two seats taken, a code (for the link).

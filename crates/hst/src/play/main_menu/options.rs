@@ -55,8 +55,6 @@ pub(super) enum Opt {
     /// B289: what to do with an online lobby's mods.
     OnlineMods,
     KeepDownloads,
-    /// M20: online chat shown.
-    Chat,
     /// B737: this machine's own online input delay (`netplay::choose_delay`): Auto or 1–4 ticks.
     NetDelay,
     /// B273: the browser build's renderer.
@@ -126,7 +124,7 @@ const GRAPHICS: &[Opt] = &[Preset, Scale, Shadows, Msaa, Fps, Vsync, Original, S
 const ADVANCED: &[Opt] = &[Mesh, FewerShadows, Cull, CourtLife];
 const SOUND: &[Opt] = &[Volume(0), Volume(1), Volume(2), Volume(3), Volume(4), MenuMusic, MatchMusic, EmoteVoices, VoiceLanguage];
 /// F55: Name and Relay first (concept K10: they left the old Online menu for here).
-const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, Chat, NetDelay] } else { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, Chat, NetDelay, UpdateCheck] };
+const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, NetDelay] } else { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, NetDelay, UpdateCheck] };
 /// M167: Gameplay's rows: how a match plays (offline Rules, match rumble go before Vibration), then the on-screen
 /// pad's Vibration (B118, was the Mobile tab's), last since only a touch screen shows it (`gameplay`).
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
@@ -202,7 +200,6 @@ fn label(o: Opt) -> &'static str {
         AtOnce => "Downloads at Once",
         OnlineMods => "Online Mod Downloads",
         KeepDownloads => "Keep Online Downloads",
-        Chat => "Chat",
         NetDelay => "Netplay Delay",
         Name => "Name",
         Relay => "Relay",
@@ -264,7 +261,6 @@ fn about(o: Opt) -> &'static str {
         AtOnce => "How many mods the mod store downloads side by side (Download all, or several installs). Auto: 3 on a computer, 2 in a browser, 1 on a phone; a browser keeps each one in memory until it's saved, so it allows fewer.",
         OnlineMods => "When another player online picks a mod you don't have: ask each time, always download it, or never (you'll see the character it's based on instead).",
         KeepDownloads => "After an online match, the mods you downloaded for it: ask whether to add them to your mods, always add them, or never.",
-        Chat => "Show the online lobby's and match's text chat (T, or R2/L2 on a pad), or hide it.",
         NetDelay => "How long your own presses wait before they count in an online match, so they reach the other players in time. Higher: the other players warp (jump when your game corrects a guess) less often, but your controls feel later. Lower: quicker controls, more warping on a slow connection. A tick is 1/60 s. Auto is 2 ticks. Each player sets their own.",
         Renderer => "Auto: WebGPU when the browser has it, else WebGL2; the one in use shows in brackets, with Hardware (drawn by the graphics card) or Software (drawn by the CPU, much slower: turn on the browser's hardware acceleration). A change asks first: the page reloads into it.",
         Rendering => rendering_about(),
@@ -647,10 +643,6 @@ impl Settings {
                 self.net_delay = (self.net_delay as isize + d).rem_euclid(crate::play::netplay::MOST_DELAY as isize + 1) as u8;
                 crate::play::netplay::choose_delay(self.net_delay as usize);
             }
-            Chat => {
-                self.chat = !self.chat;
-                crate::chat::HIDDEN.store(!self.chat, std::sync::atomic::Ordering::Relaxed);
-            }
             Renderer => self.renderer = (self.renderer as isize + d).rem_euclid(RENDERERS.len() as isize) as u8,
             Rendering => self.software = !self.software,
             Vibration => self.vibration = !self.vibration,
@@ -749,7 +741,6 @@ impl Settings {
             Downloads => on_off(self.upscaled_downloads),
             AtOnce => at_once_name(self.downloads as usize),
             OnlineMods => ASK_VALUES.iter().find(|(a, _)| *a == self.online_mods).unwrap().1.into(),
-            Chat => on_off(self.chat),
             NetDelay => net_delay_name(self.net_delay as usize),
             Renderer => RENDERERS[self.renderer as usize].1.into(),
             Rendering => crate::render_mode::MODES[self.software as usize].1.into(),
@@ -810,7 +801,6 @@ impl Menu {
                 if self.settings != was {
                     let shown = self.settings.upscaled_textures && !self.settings.graphics.original;
                     self.settings = was;
-                    crate::chat::HIDDEN.store(!was.chat, std::sync::atomic::Ordering::Relaxed);
                     crate::audio::EMOTE_VOICES.store(was.emote_voices, std::sync::atomic::Ordering::Relaxed);
                     crate::play::rumble::ON.store(was.match_rumble, std::sync::atomic::Ordering::Relaxed);
                     crate::voices::choose(was.voice_language);

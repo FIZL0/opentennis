@@ -483,10 +483,6 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
     if m.settings_here(dev) {
         v.push((Act::Settings, "Settings"));
     }
-    // B320: chat works in an online room's lobby and character select (`chat.rs`, unless Settings turned it off)
-    if m.net.room.is_some() && matches!(m.screen, Screen::Lobby | Screen::Chars) && !crate::chat::HIDDEN.load(std::sync::atomic::Ordering::Relaxed) {
-        v.push((Act::Chat, "Chat"));
-    }
     v.into_iter().map(|(a, l)| (a, l.to_string())).collect()
 }
 
@@ -571,7 +567,7 @@ fn kind_ends(m: &Menu, act: Act, p: Option<usize>) -> [bool; 2] {
 /// group per player: each action once, in the select's order, its labels where players differ joined ("Cancel /
 /// Leave").
 fn shared(groups: Vec<Group>) -> Vec<Group> {
-    const ORDER: [Act; 7] = [Act::Move, Act::Costume, Act::Hand, Act::Page, Act::Ok, Act::Back, Act::Chat];
+    const ORDER: [Act; 6] = [Act::Move, Act::Costume, Act::Hand, Act::Page, Act::Ok, Act::Back];
     let rank = |a: Act| ORDER.iter().position(|&o| o == a).unwrap_or(ORDER.len());
     if groups.is_empty() {
         return groups;

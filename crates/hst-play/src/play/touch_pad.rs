@@ -1,7 +1,7 @@
 //! M91a1: the on-screen pad of the native iPhone app, as the browser's (`web/touch.js`, B247): a virtual gamepad the
 //! game reads like any controller, so menus and matches take it through the same bindings as a real pad (✕ = shot / OK,
 //! ○ = slice / back, △ = lob, □, L1/R1, Select = swap hand, Start = pause; in a match L1/R1 also emote, `emote::touch`
-//! knowing it by its name). Beside Select, while online chat is on, a speech bubble opens the chat box (`chat::BUTTON`). Face buttons in a diamond for the right thumb, the shoulders and Select/Start along the top,
+//! knowing it by its name). Face buttons in a diamond for the right thumb, the shoulders and Select/Start along the top,
 //! clear of the notch and the home indicator (the window's safe area). It shows while no real controller is connected:
 //! one connecting takes it away in the same frame, before any seat or slot sees both (B247). B656: unless it holds a
 //! seat (it pressed Start on the splash, `seats::hold_touch`): then it stays and keeps playing as 1P, and the
@@ -24,7 +24,7 @@
 //!
 //! M102: it draws on its own camera, straight on the window: the UI (`hud_gamma`) is drawn only into the Aspect
 //! Ratio's centred view, 16:9 by default on a phone, which would clip a pad laid out for the whole window (the
-//! touches are the window's). It hides under the loading screen; it covers the chat.
+//! touches are the window's). It hides under the loading screen.
 //!
 //! The base app's (`mode.rs`): its pad entity and resource outlive every mode switch. On with `target_os = "ios"` or
 //! `"android"`;
@@ -151,8 +151,6 @@ struct Layout {
     zone: Rect,
     /// The menus' fixed stick: its centre.
     corner: Vec2,
-    /// The chat button, left of Select.
-    chat: Rect,
 }
 
 impl Layout {
@@ -182,21 +180,19 @@ impl Layout {
             ],
             zone: Rect::from_corners(Vec2::new(0.0, size.y * 0.18), Vec2::new(size.x * 0.45, size.y)),
             corner: Vec2::new(l + u * 0.4 + u * 1.3, size.y - b - u * 0.4 - u * 1.3),
-            chat: Rect::from_corners(Vec2::new(size.x / 2.0 - u * 3.2, t + u * 0.3), Vec2::new(size.x / 2.0 - u * 2.3, t + u * 1.0)),
         }
     }
 
     /// B631: a portrait window (a phone held upright), as `web/touch.js`'s portrait rules: `u` from the short side,
     /// min(12 % of the width, 7 % of the height), thumb-sized as on its side; everything in the screen's lower part,
     /// under the picture: the face buttons as in landscape, the shoulders and Select/Start in a row over them (4.1 u up
-    /// from the safe area's bottom), the chat button centred under Select/Start, the match's stick in the lower half.
+    /// from the safe area's bottom), the match's stick in the lower half.
     fn upright(size: Vec2, [l, _, r, b]: [f32; 4]) -> Layout {
         let u = (size.x * 0.12).min(size.y * 0.07) * super::widescreen::pad_scale();
         let d = u * 1.25;
         let face = |x: f32, y: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
         let row = size.y - b - u * 4.1;
         let small = |left: f32| Rect::from_corners(Vec2::new(left, row - u * 0.7), Vec2::new(left + u * 1.5, row));
-        let chat = size.y - b - u * 3.2;
         Layout {
             u,
             keys: [
@@ -211,7 +207,6 @@ impl Layout {
             ],
             zone: Rect::from_corners(Vec2::new(0.0, size.y * 0.5), Vec2::new(size.x * 0.45, size.y)),
             corner: Vec2::new(l + u * 0.4 + u * 1.3, size.y - b - u * 0.4 - u * 1.3),
-            chat: Rect::from_corners(Vec2::new(size.x / 2.0 - u * 0.45, chat - u * 0.7), Vec2::new(size.x / 2.0 + u * 0.45, chat)),
         }
     }
 
@@ -237,7 +232,7 @@ impl Layout {
     }
 }
 
-/// B610: how far down the HUD's view the shoulder row (L1, R1, Select, Start, chat) reaches on a `size` window, in
+/// B610: how far down the HUD's view the shoulder row (L1, R1, Select, Start) reaches on a `size` window, in
 /// percent of the view's height; 0 without the pad. The score panel's top half drops below it.
 pub fn top_row(size: Vec2) -> f32 {
     if !on() {
@@ -258,13 +253,13 @@ pub fn face_left(size: Vec2) -> Option<f32> {
     on().then(|| Layout::new(size, super::widescreen::safe_insets(size)).keys[..FACE].iter().fold(size.x, |l, k| l.min(k.min.x)))
 }
 
-/// B924: the box round the shoulder row (L1, R1, Select, Start, chat) on a `size` window (logical px); `None` without
+/// B924: the box round the shoulder row (L1, R1, Select, Start) on a `size` window (logical px); `None` without
 /// the pad. On its side the row runs along the top (the Clubhouse's toggle and pills go under it), upright over the
 /// face buttons, the pad's top (the Clubhouse's header goes over it, B631).
 pub fn row_box(size: Vec2) -> Option<Rect> {
     on().then(|| {
         let l = Layout::new(size, super::widescreen::safe_insets(size));
-        l.keys[4..].iter().fold(l.chat, |b, k| b.union(*k))
+        l.keys[4..].iter().fold(l.keys[4], |b, k| b.union(*k))
     })
 }
 
@@ -272,7 +267,7 @@ pub fn row_box(size: Vec2) -> Option<Rect> {
 /// safe-area insets `safe` (left, top, right, bottom), whether or not the pad is on: the menus' tests lay a phone out.
 pub fn pad_edges(size: Vec2, safe: [f32; 4]) -> (Rect, f32) {
     let l = Layout::new(size, safe);
-    (l.keys[4..].iter().fold(l.chat, |b, k| b.union(*k)), l.keys[..FACE].iter().fold(size.x, |x, k| x.min(k.min.x)))
+    (l.keys[4..].iter().fold(l.keys[4], |b, k| b.union(*k)), l.keys[..FACE].iter().fold(size.x, |x, k| x.min(k.min.x)))
 }
 
 fn row_bottom(size: Vec2, safe: [f32; 4], view: Rect) -> f32 {
@@ -281,7 +276,7 @@ fn row_bottom(size: Vec2, safe: [f32; 4], view: Rect) -> f32 {
         return 0.0;
     }
     let l = Layout::new(size, safe);
-    let bottom = l.keys[4..].iter().fold(l.chat.max.y, |b, k| b.max(k.max.y));
+    let bottom = l.keys[4..].iter().fold(l.keys[4].max.y, |b, k| b.max(k.max.y));
     ((bottom - view.min.y) / view.height() * 100.0).max(0.0)
 }
 
@@ -479,8 +474,6 @@ struct KeyNode(usize);
 #[derive(Component)]
 struct Glyph(usize);
 #[derive(Component)]
-struct ChatKey;
-#[derive(Component)]
 enum StickNode {
     Base,
     Knob,
@@ -592,12 +585,6 @@ fn drive(
     let mut buzz = false;
     let landed: Vec<_> = touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect();
     for (id, p) in landed {
-        if crate::chat::BUTTON.load(Ordering::Relaxed) && l.chat.inflate(l.u * 0.2).contains(p) {
-            crate::chat::ASK.store(3, Ordering::Relaxed);
-            touches.clear_just_pressed(id);
-            buzz = true;
-            continue;
-        }
         let (took, pressed) = f.land(id, p, &l, menu, frame);
         if took {
             touches.clear_just_pressed(id);
@@ -685,16 +672,14 @@ fn draw(
     mut keys: Query<(&KeyNode, &mut Node, &mut BackgroundColor), (Without<Glyph>, Without<StickNode>)>,
     mut glyphs: Query<(&Glyph, &mut Node, &mut ImageNode), (Without<KeyNode>, Without<StickNode>)>,
     mut stick: Query<(&StickNode, &mut Node, &mut Visibility), (Without<KeyNode>, Without<Glyph>, Without<Root>)>,
-    mut chat: Query<(&mut Node, &mut Visibility), (With<ChatKey>, Without<KeyNode>, Without<Glyph>, Without<StickNode>, Without<Root>)>,
     // ponytail: every word ever shown stays baked (a few dozen menu words)
     mut words: Local<HashMap<String, Option<(Handle<Image>, f32)>>>,
 ) {
     let Ok(win) = window.single() else { return };
     let Ok(root) = root.single() else {
         if pad.shown {
-            let bubble = images.add(bubble());
             let syms = std::array::from_fn(|k| images.add(symbol(k)));
-            spawn(&mut commands, bubble, syms);
+            spawn(&mut commands, syms);
         }
         return;
     };
@@ -747,14 +732,6 @@ fn draw(
             (n.width, n.height) = (w, h);
         }
     }
-    for (mut n, mut v) in &mut chat {
-        v.set_if_neq(if crate::chat::BUTTON.load(Ordering::Relaxed) { Visibility::Inherited } else { Visibility::Hidden });
-        place(&mut n, l.chat);
-        let r = BorderRadius::all(px(l.u * 0.3));
-        if n.border_radius != r {
-            n.border_radius = r;
-        }
-    }
     let f = &pad.fingers;
     let centre = if pad.menu { Some(l.corner) } else { f.stick.map(|(_, c)| c) };
     for (s, mut n, mut v) in &mut stick {
@@ -771,7 +748,7 @@ fn draw(
 
 /// The pad's nodes: the stick's base and knob, then the buttons: a face button's symbol (`syms`), and each one's word
 /// (`draw` sets them).
-fn spawn(commands: &mut Commands, bubble: Handle<Image>, syms: [Handle<Image>; FACE]) {
+fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE]) {
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     let abs = || Node { position_type: PositionType::Absolute, border_radius: BorderRadius::MAX, ..default() };
     // over the composited picture, black bars included: its own (HDR) main texture cleared clear, blended on top (a
@@ -803,27 +780,7 @@ fn spawn(commands: &mut Commands, bubble: Handle<Image>, syms: [Handle<Image>; F
                 b.spawn((Glyph(k), Node::default(), ImageNode::default().with_color(Color::WHITE.with_alpha(a))));
             });
         }
-        // as the small buttons
-        let node = Node { border: UiRect::all(Val::Px(2.0)), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..abs() };
-        let glyph = Node { height: Val::Percent(80.0), aspect_ratio: Some(1.0), ..default() };
-        p.spawn((ChatKey, node, BackgroundColor(WASH), BorderColor::all(LINE.with_alpha(LINE.alpha() * 0.7)), Visibility::Hidden)).with_child((glyph, ImageNode::new(bubble).with_color(Color::WHITE.with_alpha(0.7))));
     });
-}
-
-/// The chat button's speech bubble, white on clear.
-fn bubble() -> Image {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    use tiny_skia::{PathBuilder, Pixmap, Transform};
-    const S: f32 = 96.0;
-    let mut p = Pixmap::new(S as u32, S as u32).expect("size");
-    let mut pb = PathBuilder::new();
-    pb.push_oval(tiny_skia::Rect::from_xywh(S * 0.1, S * 0.14, S * 0.8, S * 0.58).expect("rect"));
-    pb.move_to(S * 0.3, S * 0.68);
-    pb.line_to(S * 0.2, S * 0.88);
-    pb.line_to(S * 0.46, S * 0.72);
-    super::menu_art::stroke_rgb(&mut p, &pb.finish().expect("path"), [255; 3], S * 0.08, Transform::identity());
-    Image::new(Extent3d { width: S as u32, height: S as u32, depth_or_array_layers: 1 }, TextureDimension::D2, super::menu_art::unpremultiply(p), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD)
 }
 
 /// A face button's symbol, ✕ ○ □ △ by `KEYS` index, white on clear.
@@ -925,7 +882,7 @@ mod tests {
     }
 
     /// B610: with the pad on, the score panel's top Sets/Games strips (either corner, background and text) clear the
-    /// shoulder row and the chat button, landscape and portrait, with and without safe-area insets.
+    /// shoulder row, landscape and portrait, with and without safe-area insets.
     #[test]
     fn score_strip_clears_the_shoulders() {
         use super::super::{panel, widescreen};
@@ -948,7 +905,7 @@ mod tests {
             };
             for strip in [[0.0, 16.0, 240.0, 20.0], [16.0, 14.0, 184.0, 24.0], [400.0, 16.0, 240.0, 20.0], [440.0, 14.0, 184.0, 24.0]] {
                 let s = px(strip);
-                for k in lay.keys[4..].iter().chain([&lay.chat]) {
+                for k in lay.keys[4..].iter() {
                     assert!(s.intersect(*k).is_empty(), "{size} {strip:?} {k:?} {s:?}");
                 }
                 // and not pushed far into the court
@@ -977,8 +934,6 @@ mod tests {
             }
             assert_eq!(l.key_at(l.keys[i].center()), Some(i));
         }
-        // the chat button's touch area clear of every button's
-        assert!((0..8).all(|i| l.keys[i].inflate(l.u * 0.2).intersect(l.chat.inflate(l.u * 0.2)).is_empty()));
         // the shoulders sit above the stick's zone; the menus' stick circle inside the window
         assert!(l.keys[4].max.y < l.zone.min.y);
         assert!(l.corner.x - l.reach() >= 59.0 && l.corner.y + l.reach() <= SIZE.y - 21.0);
@@ -996,17 +951,15 @@ mod tests {
         // ✕ at the bottom of the diamond, as in landscape
         assert!((l.keys[0].max.x - (size.x - 1.4 * l.u)).abs() < 1e-3);
         assert!((l.keys[0].max.y - (size.y - 34.0 - 0.3 * l.u)).abs() < 1e-3);
-        // shoulders and Select/Start in one row 4.1 u up, over the face buttons; chat centred under Select/Start
+        // shoulders and Select/Start in one row 4.1 u up, over the face buttons
         for k in &l.keys[4..] {
             assert!((k.max.y - (size.y - 34.0 - 4.1 * l.u)).abs() < 1e-3 && k.max.y < l.keys[3].min.y);
         }
-        assert!((l.chat.center().x - size.x / 2.0).abs() < 1e-3 && l.chat.min.y > l.keys[6].max.y);
         // every button inside the window's lower half, each its own under its centre
         for i in 0..8 {
             assert!(l.keys[i].min.cmpge(Vec2::new(0.0, size.y / 2.0)).all() && l.keys[i].max.cmple(size).all(), "{i}");
             assert_eq!(l.key_at(l.keys[i].center()), Some(i));
         }
-        assert!(l.chat.min.y > size.y / 2.0 && (0..8).all(|i| l.keys[i].intersect(l.chat).is_empty()));
         assert!(l.zone.min.y == size.y / 2.0 && l.corner.y + l.reach() <= size.y - 34.0 && l.corner.x - l.reach() >= 0.0);
         // nothing at the top for the score panel to clear
         assert_eq!(row_bottom(size, safe, Rect::from_corners(Vec2::new(0.0, 59.0), size - Vec2::new(0.0, 34.0))), 0.0);

@@ -59,8 +59,6 @@ pub enum Act {
     Cancel,
     /// B301: a match key hint, keycaps only (`key_hints.rs`).
     Key,
-    /// B320: text chat in an online lobby (`chat.rs`): T (a pad has no chat key: the lobby's Chat button).
-    Chat,
     /// B373: L2 / R2 (keyboard 1 / 3): the Mods pages' kind tab; B382: the character select's sections.
     Kind,
     /// B463: the match's emote keys (1–4) and the right stick: the select's preview plays an emote (B475: its up / down
@@ -179,7 +177,6 @@ pub fn menu_keys(act: Act, bind: &Bindings, select: bool) -> Vec<String> {
         Act::Start | Act::Cancel => vec!["Esc".into()],
         Act::Name => vec!["N".into()],
         Act::Type => vec!["A-Z".into()],
-        Act::Chat => vec!["T".into()],
         Act::Kind => vec!["1".into(), "3".into()],
         Act::Settings => vec!["O".into()],
         Act::Mode => vec!["M".into()],
@@ -559,8 +556,8 @@ pub fn glyphs(style: Style, it: &Item) -> Vec<Glyph> {
         Act::Mode => vec![button_glyph_of(style, GamepadButton::LeftThumb)],
         Act::Hand => vec![Glyph::Small(if ps { "Create" } else if sw { "-" } else { "Select" })],
         Act::Start | Act::Name | Act::Go => vec![Glyph::Small(if ps { "Options" } else if sw { "+" } else if generic { "Start" } else { "Menu" })],
-        // the chat is the typed box (T, or the lobby's Chat button): no pad button
-        Act::Type | Act::Chat | Act::Cancel | Act::Key => vec![],
+        // typing has no pad button
+        Act::Type | Act::Cancel | Act::Key => vec![],
     }
 }
 
@@ -780,7 +777,7 @@ fn chip(styles: &[Style], it: &Item) -> Option<Pixmap> {
         }));
     }
     // a pad can't type: no entry for it
-    if parts.is_empty() && matches!(it.act, Act::Type | Act::Chat) && !styles.contains(&Style::Keys) {
+    if parts.is_empty() && matches!(it.act, Act::Type) && !styles.contains(&Style::Keys) {
         return None;
     }
     Some(row(parts, &it.label, WHITE))
@@ -996,8 +993,8 @@ mod tests {
         }
         let it = |act| Item { act, label: String::new(), keys: vec![], dim: [false; 2] };
         assert_eq!(glyphs(Style::Switch, &it(Act::Costume)), [Glyph::Shoulder("L"), Glyph::Shoulder("R")]);
-        assert_eq!(glyphs(Style::Switch, &it(Act::Chat)), [], "a pad has no chat button");
-        assert!(chip(&[Style::Ps], &it(Act::Chat)).is_none(), "nor a Chat entry for a pad alone");
+        assert_eq!(glyphs(Style::Switch, &it(Act::Type)), [], "a pad has no typing button");
+        assert!(chip(&[Style::Ps], &it(Act::Type)).is_none(), "nor a Type entry for a pad alone");
         assert_eq!(glyphs(Style::Switch, &it(Act::Kind)), [Glyph::Shoulder("ZL"), Glyph::Shoulder("ZR")]);
         assert_eq!(glyphs(Style::Ps, &it(Act::Kind)), [Glyph::Shoulder("L2"), Glyph::Shoulder("R2")]);
         assert_eq!(glyphs(Style::Switch, &it(Act::Hand)), [Glyph::Small("-")]);
