@@ -5,7 +5,7 @@ use super::super::gauntlet::Char;
 use super::*;
 
 fn foe(author: &str, id: &str, costumes: usize) -> StoreFoe {
-    StoreFoe { id: id.into(), key: format!("{author}/{id}"), name: id.to_uppercase(), costumes }
+    StoreFoe { id: id.into(), key: format!("{author}/{id}"), name: id.to_uppercase(), costumes, style: 0 }
 }
 
 fn fixed() -> Vec<StoreFoe> {

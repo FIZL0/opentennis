@@ -14,6 +14,8 @@ use super::home::{self, MUTED, OFF, ON, PAPER, fit_text, para};
 use super::{CHAR_NAMES, CHARS, COSTUMES, COURTS, Dev, Draw, Effect, GAMES, GOLD, INK, Menu, Player, Press, RANK_NAMES, SETS, Screen, Tex, UMPIRES, WHITE, Who, dice, face_frame, pointer};
 use crate::play::save_game;
 use crate::play::tournament::Dice;
+// F95: the computer teams' play styles, for the Daily challenge's draw too
+pub(super) use partner::{TeamStyle, TeamStyles, set_team_styles, team_allowed, team_styles};
 
 /// A Gauntlet player's character: a disc character, or (F30) a mod character by its id (kept by id, not by its place
 /// in the menu's mod list, which changes as mods come and go). Saved as the bare number or the id's text, so runs kept
@@ -209,16 +211,19 @@ impl Run {
 
     /// The next computer player: one of its rung's, drawn, another character than yours where the rung has one.
     pub(super) fn draw_foe(&mut self, l: &[Rung]) {
+        self.draw_foe_styled(l, &partner::team_styles());
+    }
+
+    /// [`Self::draw_foe`] with the play styles a doubles team is drawn by (F95: only an allowed pair).
+    pub(super) fn draw_foe_styled(&mut self, l: &[Rung], styles: &partner::TeamStyles) {
         let Some(rung) = l.get(rung_of(l, self.rank)) else { return };
         let mut d = Dice::new(self.seed ^ (self.wins() as u64 + 1).wrapping_mul(0x2545_F491_4F6C_DD1D));
         let others: Vec<_> = rung.picks.iter().filter(|p| !self.ours(&p.0)).cloned().collect();
         let from = if others.is_empty() { &rung.picks } else { &others };
+        let from = if self.pair.is_some() { self.team_foes(rung, from, styles) } else { from.clone() };
         self.foe = from[d.below(from.len())].clone();
         if self.pair.is_some() {
-            // F34: the foe's partner, another character of the same rung (yours and the foe's avoided where it can)
-            let apart: Vec<_> = rung.picks.iter().filter(|p| p.0 != self.foe.0 && !self.ours(&p.0)).cloned().collect();
-            let apart = if apart.is_empty() { rung.picks.iter().filter(|p| **p != self.foe).cloned().collect() } else { apart };
-            self.pair = Some(apart.get(d.below(apart.len().max(1))).cloned().unwrap_or_else(|| self.foe.clone()));
+            self.pair = Some(self.team_partner(l, rung_of(l, self.rank), styles, &mut d));
         }
     }
 
@@ -628,6 +633,8 @@ mod tests_play;
 mod tests_rung_play;
 #[cfg(test)]
 mod tests_focus;
+#[cfg(test)]
+mod tests_teams;
 
 pub(super) use draw::{layout, picture};
 pub(super) use run_rules::RunRules;
