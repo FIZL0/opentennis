@@ -44,6 +44,8 @@ mod tests_order;
 mod tests_page_first;
 #[cfg(test)]
 mod tests_profile;
+#[cfg(test)]
+mod tests_find_kept;
 mod tiles;
 
 use self::backdrop::*;
@@ -100,6 +102,8 @@ pub(super) struct Club {
     alone: bool,
     /// F88: the name chip's Profile pop-up is up: its row (`profile`).
     pub(in crate::play::main_menu) profile: Option<usize>,
+    /// B950: the ask came from Find a lobby (who pressed): Leave opens the lobby list instead of switching Online off.
+    find_ask: Option<Dev>,
 }
 
 /// F53: the Clubhouse's rows: Match, the other four mode tiles, the update
@@ -294,6 +298,8 @@ impl Menu {
             Row::Switch => {}
             // F88: the name chip opens its Profile pop-up, whoever's playing
             Row::Profile => self.profile_open(out),
+            // B950: the kept lobby with someone in it is left only once asked (as switching Online off asks)
+            Row::FindLobby if self.kept_with_others() => self.find_ask(dev, out),
             _ if online && !self.stale.1 && crate::update::latest().is_some() => {
                 (self.stale, self.club.pending) = ((Some(0), true), Some(r));
                 out.push(Effect::Sound(2));

@@ -131,7 +131,7 @@ fn a_guest_on_a_tournament_lobbys_page_keeps_it() {
     let fx = back_home(&mut m);
     assert!(m.lobby_kept(), "{fx:?}");
     assert_eq!(net(&fx), [Cmd::SteppedAway(true)], "{fx:?}");
-    let fx = tile_again(&mut m, Row::FindLobby);
+    let fx = tile_again(&mut m, Row::Local);
     assert_eq!(net(&fx), [Cmd::SteppedAway(false)], "{fx:?}");
     assert!(m.screen == Screen::Tournament && m.cup_page(), "the host's Who's playing? again");
 }
