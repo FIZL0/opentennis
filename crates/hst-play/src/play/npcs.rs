@@ -148,6 +148,11 @@ impl Npcs {
     pub(super) fn people(&self) -> impl Iterator<Item = Entity> + '_ {
         self.umpire.iter().map(|(e, _)| *e).chain(self.walkers.iter().map(|(e, ..)| *e))
     }
+
+    /// The umpire's rig, once she's seated (B944: `net_hide` hides her stand only with her).
+    pub(super) fn umpire(&self) -> Option<Entity> {
+        self.umpire.as_ref().map(|(e, _)| *e)
+    }
 }
 
 /// The umpire's animation controller: `frame` shown, `next` the one after.
