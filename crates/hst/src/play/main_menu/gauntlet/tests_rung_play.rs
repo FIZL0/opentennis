@@ -101,6 +101,12 @@ fn rungs_after_king_carry_rising_overrides() {
     let a = m.gauntlet_flags(vec!["--play".into()]);
     let i = a.iter().position(|f| f == "--cpu-overrides").expect("the override flag");
     assert_eq!(a[i + 1], ",SSSSS:16,,");
+    // doubles: both computer players (match slots 1 and 3)
+    m.doubles = true;
+    let a = m.gauntlet_flags(vec![]);
+    let i = a.iter().position(|f| f == "--cpu-overrides").expect("the override flag");
+    assert_eq!(a[i + 1], ",SSSSS:16,,SSSSS:16");
+    m.doubles = false;
     m.gauntlet.team = true;
     assert!(!m.gauntlet_flags(vec![]).contains(&"--cpu-overrides".to_string()), "a team-up run's lobby carries none");
 }
