@@ -18,6 +18,10 @@ impl Menu {
             return out.push(Effect::Sound(2));
         }
         let Some(s) = self.daily_next_setup() else { return out.push(Effect::Sound(1)) };
+        // F92: a run under way plays every tier on the pick its first tier made
+        if let Some(lock) = self.daily_locked_pick(s.doubles) {
+            return self.daily_play_locked(&s, lock, out);
+        }
         let d = &self.net.daily;
         let you = d.you.or_else(|| d.shown().and_then(|r| Some((self.gauntlet_who(&r.you_char())?, r.costume))));
         let mate = d.mate.or_else(|| d.shown().and_then(|r| Some((self.gauntlet_who(&r.partner_char()?)?, 0))));
@@ -41,6 +45,51 @@ impl Menu {
         self.contest = Some(super::super::contest::Contest::Daily);
         self.go(Screen::Chars, out);
         out.push(Effect::Sound(2));
+    }
+
+    /// F92: the shown run's locked pick, once its first tier was launched: each human's character, costume and hand
+    /// (`None`: no run yet, or one of its characters can't be seated here any more, a mod character uninstalled: the
+    /// roster opens on what's left).
+    fn daily_locked_pick(&self, doubles: bool) -> Option<Vec<(Who, usize, bool)>> {
+        let r = self.net.daily.shown()?;
+        let mut picks = vec![(r.you_char(), r.costume, r.swap)];
+        if doubles {
+            picks.push((r.partner_char()?, r.partner_costume, r.partner_swap));
+        }
+        picks
+            .into_iter()
+            .map(|(c, k, swap)| {
+                let w = self.gauntlet_who(&c)?;
+                let ok = match w {
+                    Who::Disc(ch) => ch < CHARS,
+                    Who::Mod(i) => i < self.own_mods() && !self.daily_barred(Some(w)),
+                };
+                ok.then_some((w, k.min(self.costumes(w).saturating_sub(1)), swap))
+            })
+            .collect()
+    }
+
+    /// F92: the next tier launched straight on the run's locked pick, no roster: the humans' seats as a pick would
+    /// leave them (a second human's device in the partner's seat), the tier's computer players drawn as usual.
+    fn daily_play_locked(&mut self, s: &Setup, lock: Vec<(Who, usize, bool)>, out: &mut Vec<Effect>) {
+        let mate_dev = self.net.daily.mate_dev;
+        self.contest_seat(s.doubles);
+        for (p, &(w, costume, swap)) in lock.iter().enumerate() {
+            self.players[p] = Player { ready: true, ..Player::default() };
+            self.put(p, Some(w));
+            (self.players[p].costume, self.players[p].swap) = (costume, swap);
+        }
+        if s.doubles {
+            let p1 = self.seats[0];
+            self.seats[1] = self.co_op_mate().or(mate_dev).filter(|&m| Some(m) != p1);
+        }
+        let d = &mut self.net.daily;
+        d.you = Some((lock[0].0, lock[0].1));
+        d.swap = lock[0].2;
+        if let Some(&(w, k, swap)) = lock.get(1) {
+            (d.mate, d.mate_swap) = (Some((w, k)), swap);
+        }
+        self.daily_launch(out);
     }
 
     /// Seat `p` on a kept pick (gone, or none: the Random card).
@@ -143,10 +192,11 @@ impl Menu {
             None => (0, None),
         };
         (run.you, run.you_mod) = disc(&chars[0]);
-        run.costume = picks[0].1;
+        (run.costume, run.swap) = (picks[0].1, picks[0].2);
         if human == 2 {
             let (ch, id) = disc(&chars[1]);
             (run.partner, run.partner_mod, run.team) = (Some(ch), id, Some(team));
+            (run.partner_costume, run.partner_swap) = (picks[1].1, picks[1].2);
         }
         run.names = modded.then(|| names.join(" & "));
         run.playing = true;
