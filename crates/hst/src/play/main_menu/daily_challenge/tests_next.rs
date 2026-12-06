@@ -50,7 +50,8 @@ fn played(m: &mut Menu, t: usize, won: bool) -> &'static [Next] {
 
 /// Singles and Doubles, Stock and Modded: a win with tiers left offers Next Match and Return to the Menu, and Next
 /// Match opens the next tier's pick (its computer players locked, as Play on the page would); a loss offers Return to
-/// the Menu only (the run over, Next Match goes nowhere); the last tier won offers Return to the Menu only.
+/// the Menu only (the run over, Next Match goes nowhere); the last tier won offers Return to the Menu only (F84: then
+/// the celebration).
 #[test]
 fn daily_next_match_after_win_loss_and_last_tier() {
     for duo in [false, true] {
@@ -71,8 +72,9 @@ fn daily_next_match_after_win_loss_and_last_tier() {
             }
             assert_eq!(played(&mut m, TIERS - 1, true), [Next::Menu], "{duo} {modded}: the last tier");
             assert!(m.net.daily.shown().unwrap().over);
+            // F84: the celebration, not home (`tests_celebrate`)
             m.daily_after_menu(Some(Next::Menu), &mut out);
-            assert_eq!((m.screen, m.net.daily.open), (Screen::Main, false), "Return to the Menu: home");
+            assert_eq!((m.screen, m.net.daily.open, m.net.daily.celebrate), (Screen::Online, true, true), "the celebration");
 
             // a loss: the run over, Return to the Menu only
             let mut m = page(duo, modded);

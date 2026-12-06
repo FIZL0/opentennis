@@ -24,6 +24,7 @@
 //! character picked). Each kind has its own runs and its own Singles and Doubles boards, so a Modded run never counts
 //! on a Stock board. A Team up lobby's team run is stock (its lineup and its board).
 
+mod celebrate;
 mod draw;
 mod duo;
 mod page;
@@ -47,6 +48,8 @@ mod tests_next;
 mod tests_board;
 #[cfg(test)]
 mod tests_run;
+#[cfg(test)]
+mod tests_celebrate;
 
 use std::sync::{Arc, Mutex};
 
@@ -325,6 +328,8 @@ pub struct Daily {
     /// F59: the day's lineup was drawn since the page opened; the store downloads the next tier waits on.
     pub drawn: bool,
     pub fetch: Option<store_foes::Fetch>,
+    /// F84: the celebration is up over the page (every tier of the shown run won), its Leaderboard or Menu chosen.
+    pub celebrate: bool,
 }
 
 impl Daily {

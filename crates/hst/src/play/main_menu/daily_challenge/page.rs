@@ -37,6 +37,7 @@ impl Menu {
         d.modded = false;
         d.open = true;
         d.drawn = false;
+        d.celebrate = false;
         self.sel = d.first_row();
         out.push(Effect::Sound(2));
         self.daily_refresh();
@@ -55,6 +56,10 @@ impl Menu {
     /// Play picks your player for it on the roster (the run over: reads the board again), ✕ on Leaderboard reads it
     /// again, □ Singles / Doubles, △ Stock / Modded (F70), ○ home.
     pub(in super::super) fn daily_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        // F84: the celebration's own presses
+        if self.net.daily.celebrate {
+            return self.daily_celebrate_step(k, out);
+        }
         if (k.page || k.card) && self.net.daily.fetch.is_some() {
             return out.push(Effect::Sound(1));
         }
@@ -117,6 +122,9 @@ impl Menu {
     pub(in super::super) fn daily_legend(&self) -> Vec<(super::super::legend::Act, &'static str)> {
         use super::super::legend::Act as L;
         let d = &self.net.daily;
+        if d.celebrate {
+            return vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Menu")];
+        }
         let ok = match self.sel {
             BOARD_ROW => Some("Refresh"),
             PLAY_ROW if d.next_tier().is_none() => Some("Refresh"),

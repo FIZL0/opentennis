@@ -73,7 +73,8 @@ impl Menu {
 
     /// The computer players the panel shows big in 3D (character, costume), in preview order.
     pub(in crate::play::main_menu) fn daily_big_picks(&self) -> Vec<(Who, usize)> {
-        let Some(t) = self.daily_panel_tier() else { return vec![] };
+        // F84: the celebration shows no computer players
+        let Some(t) = self.daily_panel_tier().filter(|_| !self.net.daily.celebrate) else { return vec![] };
         // F59: the lineup's (a store character not here yet has no preview: the ones after it move up)
         self.daily_shown(t).into_iter().filter_map(|f| Some((f.who?, f.costume))).collect()
     }
@@ -92,6 +93,10 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         d.title_bar("Daily Challenge", BAND);
         d.anchor = Anchor::Centre;
     });
+    // F84: every tier won: the celebration in the page's place
+    if m.net.daily.celebrate {
+        return super::celebrate::layout(d, m, hand_x);
+    }
     let (top, foot) = home::span(&m.grid);
     let [x, y, w, h] = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     let [l, t, r, b] = m.grid.view;
@@ -218,7 +223,7 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
 }
 
 /// The hand by a chosen row.
-fn hand(d: &mut Draw, x: f32, y: f32, h: f32, hand_x: f32) {
+pub(super) fn hand(d: &mut Draw, x: f32, y: f32, h: f32, hand_x: f32) {
     d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [x - 56.0 + hand_x, y + h / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
 }
 
