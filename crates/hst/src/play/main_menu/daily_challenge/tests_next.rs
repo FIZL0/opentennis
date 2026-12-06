@@ -66,10 +66,8 @@ fn daily_next_match_after_win_loss_and_last_tier() {
                 assert_eq!((m.screen, m.contest, m.doubles, m.net.daily.next_tier()), (Screen::Playing, None, duo, Some(t + 1)));
                 assert_eq!((m.who(0), (duo).then(|| m.who(1))), (Who::Disc(2), duo.then_some(Who::Disc(5))), "{duo} {modded} tier {t}: the run's pick");
                 let first = if duo { 2 } else { 1 };
-                if !modded {
-                    for (q, c) in s.cpus.iter().enumerate() {
-                        assert_eq!(m.players[first + q].char(), c.character as usize, "{duo} {modded} tier {t}");
-                    }
+                for (q, c) in s.cpus.iter().enumerate() {
+                    assert_eq!(m.players[first + q].char(), c.character as usize, "{duo} {modded} tier {t}");
                 }
                 assert!(m.daily_pick_title().contains(&format!("tier {}", t + 2)));
             }

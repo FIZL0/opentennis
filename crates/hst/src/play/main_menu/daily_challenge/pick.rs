@@ -10,7 +10,7 @@ use super::*;
 
 impl Menu {
     /// ✕ on the next tier: the roster opened for it, you (and the partner) on the last picks, the tier's computer
-    /// players locked.
+    /// players locked; F92: a run under way launches it on the run's locked pick instead.
     pub(in crate::play::main_menu) fn daily_pick(&mut self, out: &mut Vec<Effect>) {
         self.daily_today();
         // F59: the tier's mod characters not here yet: downloaded first (the page says so), the roster opened after
