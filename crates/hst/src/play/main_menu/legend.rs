@@ -89,6 +89,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             v.push((Act::Back, "Back"));
         }
         Screen::Main if m.stale.0.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Back")]),
+        // F88: the name chip's Profile pop-up
+        Screen::Main if m.club.profile.is_some() => v.extend(m.profile_legend().unwrap_or_default()),
         // B929: the Online toggle switched off with others in the kept lobby: Leave / Cancel
         Screen::Main if m.club.off_ask.is_some() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
         Screen::Main if m.update_ask.is_some() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "No")]),

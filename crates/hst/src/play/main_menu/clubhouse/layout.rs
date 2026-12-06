@@ -53,13 +53,15 @@ pub(super) fn pill_w(r: Row) -> f32 {
         Row::Quit => 64.0,
         Row::Extras => 72.0,
         Row::Settings => 86.0,
+        // F88: the name chip, room for a dot and Set your name
+        Row::Profile => 132.0,
         _ => 130.0,
     }
 }
 
 /// Whether row `r` is one of the pills (not a tile, not the toggle).
 pub(super) fn is_pill(r: Row) -> bool {
-    matches!(r, Row::Settings | Row::Extras | Row::Quit)
+    matches!(r, Row::Profile | Row::Settings | Row::Extras | Row::Quit)
 }
 
 /// F77: whether row `r` is one of the foot tiles, Find a lobby and (M209) Mods, a row of their own under the rest.
