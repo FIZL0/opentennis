@@ -76,6 +76,18 @@ static LABELS: Mutex<(bool, [String; 8])> = Mutex::new((false, [const { String::
 /// □'s index in `KEYS`.
 const SQUARE: usize = 2;
 
+/// Whether button `k` (`KEYS` order) is off the pad this frame: □ in a match (B765), and B952: on a menu, a shoulder
+/// row button (L1, R1, Select, Start) that does nothing there (no word), so no blank button sits over the page.
+fn hidden(k: usize) -> bool {
+    let labels = LABELS.lock().unwrap();
+    hidden_with(labels.0, &labels.1, k)
+}
+
+/// `hidden` in a match (`play`) or not, with the buttons' `words`.
+fn hidden_with(play: bool, words: &[String; 8], k: usize) -> bool {
+    (k == SQUARE && play) || (k >= FACE && !play && words[k].is_empty())
+}
+
 /// B662: the buttons' words: in a match (`play`: no menu over it) the pad's bindings, L1 / R1 the emotes (B271) and
 /// Select the camera where it switches one (`camera`); else what the menu's legend lists for the touch player (`items`).
 fn labels(items: &[Item], play: bool, camera: bool, bind: &Bindings) -> [String; 8] {
@@ -224,7 +236,7 @@ impl Layout {
     /// The control under `p`: a button, else the stick (`menu`: its corner circle; a match: the zone).
     fn control_at(&self, p: Vec2, menu: bool) -> Option<Control> {
         // B765: a hidden □ isn't there: no press, no haptic tick
-        if let Some(k) = self.key_at(p).filter(|&k| k != SQUARE || !LABELS.lock().unwrap().0) {
+        if let Some(k) = self.key_at(p).filter(|&k| !hidden(k)) {
             return Some(Control::Key(k));
         }
         let stick = if menu { p.distance(self.corner) <= self.reach() } else { self.zone.contains(p) };
@@ -268,6 +280,20 @@ pub fn row_box(size: Vec2) -> Option<Rect> {
 pub fn pad_edges(size: Vec2, safe: [f32; 4]) -> (Rect, f32) {
     let l = Layout::new(size, safe);
     (l.keys[4..].iter().fold(l.keys[4], |b, k| b.union(*k)), l.keys[..FACE].iter().fold(size.x, |x, k| x.min(k.min.x)))
+}
+
+/// B952: the touch pad's three parts on a `size` window with safe-area insets `safe` (left, top, right, bottom),
+/// whether or not the pad is on: the box round the shoulder row, round the face buttons, and round the menus' fixed
+/// stick (its base). The menus' tests lay a phone out with it; `zones` is the live window's.
+pub fn pad_zones(size: Vec2, safe: [f32; 4]) -> [Rect; 3] {
+    let l = Layout::new(size, safe);
+    let union = |keys: &[Rect]| keys.iter().fold(keys[0], |b, k| b.union(*k));
+    [union(&l.keys[FACE..]), union(&l.keys[..FACE]), Rect::from_center_size(l.corner, Vec2::splat(l.reach() * 2.0))]
+}
+
+/// B952: `pad_zones` on a `size` window with this device's safe area; `None` without the pad.
+pub fn zones(size: Vec2) -> Option<[Rect; 3]> {
+    on().then(|| pad_zones(size, super::widescreen::safe_insets(size)))
 }
 
 fn row_bottom(size: Vec2, safe: [f32; 4], view: Rect) -> f32 {
@@ -706,7 +732,7 @@ fn draw(
     };
     for (k, mut n, mut bg) in &mut keys {
         place(&mut n, l.keys[k.0]);
-        let display = if k.0 == SQUARE && LABELS.lock().unwrap().0 { Display::None } else { Display::Flex };
+        let display = if hidden(k.0) { Display::None } else { Display::Flex };
         if n.display != display {
             n.display = display;
         }
@@ -841,6 +867,10 @@ fn disc_waiting() -> bool {
 fn disc_waiting() -> bool {
     false
 }
+
+#[cfg(test)]
+#[path = "touch_pad_blank_tests.rs"]
+mod blank_tests;
 
 #[cfg(test)]
 mod tests {

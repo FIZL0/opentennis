@@ -74,15 +74,28 @@ impl Menu {
     /// M121: the lobby's rows under the select's columns (the strip; Leave, the chat box, Start), across the columns'
     /// width; its `stage` is the columns' view.
     pub(in super::super) fn lobby_foot(&self) -> frame::Geo {
-        let [l, t, r, b] = self.grid.view;
+        let [_, t, _, b] = self.grid.view;
         let band = super::top_h(self);
         // B616: local, the confirm screen's cells (Markers and Rules, no Mods)
-        let right = r - roster::MARGIN * PX;
-        let mut g = frame::foot([l + roster::MARGIN * PX, t + band, self.foot_right(right), b], !self.online());
+        let [left, right] = self.lobby_sides();
+        let mut g = frame::foot([left, t + band, self.foot_right(right), b], !self.online());
         // B936b: the columns over the rows still the whole width
         g.stage[2] = right - g.stage[0];
         g.court = g.stage;
         g
+    }
+
+    /// B952: the left and right edges of the lobby's columns and rows: the view's, in by the margin, and on a touch
+    /// screen on its side online, between the touch pad's stick and its face buttons (so no card, cell or Start sits
+    /// under them; the top bar over them keeps the whole width).
+    pub(in super::super) fn lobby_sides(&self) -> [f32; 2] {
+        let [l, _, r, _] = self.grid.view;
+        let (left, right) = (l + roster::MARGIN * PX, r - roster::MARGIN * PX);
+        let reach = &self.grid.reach;
+        match (reach.stick, reach.face) {
+            (Some(stick), Some(face)) if self.online() && reach.row.is_some() && reach.pad_top.is_none() => [left.max(stick[2] + 4.0), right.min(face[0] - 4.0)],
+            _ => [left, right],
+        }
     }
 
     /// B936b: where the lobby's rows (the cells and Start) end on a view whose room ends at `right`: left of the touch
@@ -92,11 +105,12 @@ impl Menu {
         face.map_or(right, |f| right.min(f - 4.0))
     }
 
-    /// B936b: how far the lobby's top bar drops on a touch screen on its side: its buttons just under the touch pad's
-    /// shoulder row (L1, R1, Select, Start, chat), so the pad's words aren't over them. 0 without the pad.
+    /// B936b: how far the lobby's top bar drops on a touch screen on its side, so the pad's words aren't over it; B952:
+    /// the title band and tab with it (`title_bar::dropped`), the band's top just under the touch pad's shoulder row
+    /// (L1, R1, Select, Start). 0 without the pad.
     pub(in super::super) fn pad_drop(&self) -> f32 {
         let Some(row) = self.grid.reach.row else { return 0.0 };
-        (row + 4.0 * PY - bar_top(self.grid.view[1])).max(0.0)
+        (row + 2.0 * PY - self.grid.view[1]).max(0.0)
     }
 
     /// M121: the top bar's buttons, right to left: Singles / Doubles, the code pill's place (the pill right-aligned
