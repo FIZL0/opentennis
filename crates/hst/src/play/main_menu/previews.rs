@@ -1537,7 +1537,7 @@ pub(super) struct Card(pub(super) usize);
 /// past half way, again once the stick has come back. B475: the keyboard has none (its R / F unbound; the emote keys
 /// are its hint's only caps).
 #[allow(clippy::too_many_arguments)]
-fn buttons(
+pub(super) fn buttons(
     menu: Res<Menu>,
     mut held: Local<HashMap<Entity, i8>>,
     pads: Query<&Gamepad>,
@@ -1582,6 +1582,10 @@ fn buttons(
             continue;
         }
         let d = rig.data.clone();
+        // B945: nor while the card's last reaction (an emote, a win / loss) still plays
+        if rigs.get(p.rig).is_ok_and(|(m, ..)| super::plate_emote::reacting(m, &d)) {
+            continue;
+        }
         inspect::apply(&mut p, act, &mut rigs, &d);
         let Some(s) = &sound else { continue };
         if let Some((bank, mut play)) = voice(act, menu.pick(*player).0, menu.pick(*player).1, &menu.mods, &mut voices.banks, Path::new(&args.iso)) {
@@ -1602,7 +1606,7 @@ fn buttons(
 
 /// Each card's last R2/L2 voice (play id), and the banks it came from.
 #[derive(Resource, Default)]
-struct Voices {
+pub(super) struct Voices {
     playing: [u64; 4],
     /// Each card's last lock-in line (an index into its [`pick_voice`] list), so the next one differs.
     last_line: [usize; 4],

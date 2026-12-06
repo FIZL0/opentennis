@@ -28,7 +28,7 @@ use hst_sim::sound;
 use super::previews::{Card, Hidden, Pending};
 use super::{Dev, Menu, Screen, Who};
 use crate::audio::{Sound, SoundBank};
-use crate::character::{self, Motion};
+use crate::character::{self, CharacterData, Motion};
 use crate::inspect::{self, Preview, UvClock};
 use crate::net::{Cmd, Net};
 use crate::play::controls::Bindings;
@@ -191,15 +191,17 @@ fn play(
             continue;
         }
         let Some((dir, _)) = plates.queued[i].take() else { continue };
+        // B945: the select's win / loss still playing: the flick is dropped, as one during an emote
+        if rigs.get(p.rig).is_ok_and(|(m, ..)| reacting(m, &d)) {
+            continue;
+        }
         let id = MOTIONS[dir as usize];
         if !inspect::react(&mut p, id, &mut rigs, &d) {
             continue;
         }
         // the take drawn plays to its end, a mod's own clip only until it stops moving (`emote_ticks`, as the match)
         let sets = rigs.get(p.rig).map_or(0, |(m, ..)| m.sets);
-        let length = d.drawn_take(id, sets).map_or(0.0, |c| c.length);
-        let end = d.emote_ticks(id, sets).map_or(length, |t| (t as f32).min(length));
-        plates.playing[i] = Some((sets, end));
+        plates.playing[i] = Some((sets, reaction_end(&d, id, sets)));
         // B474's mute covers these too
         if let Some(s) = sound.as_ref().filter(|_| crate::audio::EMOTE_VOICES.load(std::sync::atomic::Ordering::Relaxed)) {
             let who = menu.pick(i).0;
@@ -229,6 +231,19 @@ fn play(
             }
         }
     }
+}
+
+/// The frame a card's reaction `id` started by the `sets`-th motion set plays out on: the take drawn to its end, a
+/// mod's own clip only until it stops moving (`emote_ticks`, as the match).
+fn reaction_end(d: &CharacterData, id: usize, sets: u32) -> f32 {
+    let length = d.drawn_take(id, sets).map_or(0.0, |c| c.length);
+    d.emote_ticks(id, sets).map_or(length, |t| (t as f32).min(length))
+}
+
+/// B945: whether a card's model is still in a reaction (a plate emote, the select's win / loss) that hasn't played
+/// out: a new one waits for it to end, as an emote does in a match.
+pub(super) fn reacting(m: &Motion, d: &CharacterData) -> bool {
+    m.id != character::POSE && inspect::MOTIONS.contains(&m.id) && m.drawn.sampled < reaction_end(d, m.id, m.sets)
 }
 
 /// The emote's match voice line (`play::emote::voice_keys`), from the character's singles voice bank (set a); a mod's
@@ -407,5 +422,63 @@ mod tests {
             let got: Vec<_> = keys.iter().map(|_| voice(id, Who::Mod(0), &mods, &mut banks, &mut key, iso).map(|(_, p)| (p.program, p.key)).unwrap()).collect();
             assert_eq!(got, keys.iter().map(|&k| (program, k)).collect::<Vec<_>>(), "motion {id:#x}");
         }
+    }
+
+    /// B945: a card mid-reaction takes no other one until it has played out, whichever started it: a plate emote
+    /// (the right stick's left / right on the select) drops the select's stick up / down win or loss meanwhile, and a
+    /// win or loss playing drops a plate emote, and on the lobby an emote drops another; once played out the next one
+    /// goes.
+    #[test]
+    fn a_card_mid_reaction_takes_no_other() {
+        use super::super::previews::{Voices, buttons};
+        let Ok(mut iso) = hst_data::fixture::iso() else { return };
+        let (mut m, mut t, mut i, mut b) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default(), Assets::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>::default());
+        let Ok(data) = crate::character::load_disc_with(&mut iso, 2, 0, &mut m, &mut t, &mut i, &mut b, Some(&inspect::MOTIONS)) else { return };
+        let data = Arc::new(data);
+        let mut app = App::new();
+        app.init_resource::<Plates>().init_resource::<Pending>().init_resource::<Hidden>().init_resource::<Voices>().init_resource::<Time>();
+        app.insert_resource(crate::Args { iso: hst_data::fixture::ISO_PATH.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: false, singles: true, chars: vec![], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 4, pads: None });
+        app.insert_resource(Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], ..default() });
+        app.add_systems(Update, (play, buttons).chain());
+        let rig = app.world_mut().spawn((character::Rig { data: data.clone(), joints: vec![] }, Motion::default(), Transform::default(), UvClock(hst_sim::motion::Clock::start(1.0, false, None)))).id();
+        app.world_mut().spawn((Preview { rect: Rect::default(), crop: Rect::default(), n: 2, rig, centre: false }, Card(0)));
+        let motion = |app: &App| app.world().get::<Motion>(rig).unwrap().id;
+        let out = |app: &mut App| {
+            let mut m = app.world_mut().get_mut::<Motion>(rig).unwrap();
+            m.drawn.sampled = 1000.0;
+        };
+        // a plate emote (gu) starts, then the stick's up (the win) comes while it plays
+        app.world_mut().resource_mut::<Plates>().queued[0] = Some((2, 0.0));
+        app.update();
+        assert_eq!(motion(&app), MOTIONS[2]);
+        app.world_mut().resource_mut::<Pending>().0[0] = Some(inspect::Act::Win);
+        app.update();
+        assert_eq!(motion(&app), MOTIONS[2], "the win waits for the emote to end");
+        // played out (the next update returns it to the pose), the win goes
+        out(&mut app);
+        app.update();
+        app.world_mut().resource_mut::<Pending>().0[0] = Some(inspect::Act::Win);
+        app.update();
+        assert_eq!(motion(&app), 0x2e);
+        // a plate emote while the win plays is dropped
+        app.world_mut().resource_mut::<Plates>().queued[0] = Some((3, 0.0));
+        app.update();
+        assert_eq!(motion(&app), 0x2e, "the emote waits for the win to end");
+        assert_eq!(app.world().resource::<Plates>().queued[0], None);
+        out(&mut app);
+        app.world_mut().resource_mut::<Plates>().queued[0] = Some((3, 0.0));
+        app.update();
+        assert_eq!(motion(&app), MOTIONS[3]);
+        // the lobby: a second emote during one is dropped, even with the card's record of it gone (its model is
+        // what counts), and goes once it has played out
+        app.world_mut().resource_mut::<Menu>().screen = Screen::Lobby;
+        (app.world_mut().resource_mut::<Plates>().playing[0], app.world_mut().resource_mut::<Plates>().queued[0]) = (None, Some((0, 0.0)));
+        app.update();
+        assert_eq!(motion(&app), MOTIONS[3], "the second emote waits for the first to end");
+        out(&mut app);
+        app.update();
+        app.world_mut().resource_mut::<Plates>().queued[0] = Some((0, 0.0));
+        app.update();
+        assert_eq!(motion(&app), MOTIONS[0]);
     }
 }
