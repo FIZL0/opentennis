@@ -6,9 +6,11 @@ use bevy::log::{BoxedLayer, tracing_subscriber};
 use bevy::prelude::*;
 use std::os::fd::AsRawFd;
 
-/// stderr into `Documents/hst-log.txt`, fresh each launch. Call first thing in `main`.
+/// stderr into `Documents/hst-log.txt`, fresh each launch (the one before kept as `hst-log-previous.txt`). Call first thing in `main`.
 pub fn log_to_documents(docs: &std::path::Path) {
     let _ = std::fs::create_dir_all(docs);
+    // B951: the launch before's kept (a bug report sent after reopening the app carries it)
+    let _ = std::fs::rename(docs.join("hst-log.txt"), docs.join("hst-log-previous.txt"));
     if let Ok(f) = std::fs::File::create(docs.join("hst-log.txt")) {
         // SAFETY: plain dup2 of an open file over fd 2
         unsafe { libc::dup2(f.as_raw_fd(), 2) };
@@ -213,6 +215,10 @@ fn watch_focus() {
                 // only a screenshot's preview keeps the pad's input; the app switcher and Control Center hand it back
                 if name == "UIApplicationUserDidTakeScreenshotNotification" {
                     crate::needs_tap::notice(pads);
+                }
+                // B951: iOS takes a suspended app's sockets away: the online endpoint looks at the network again
+                if name == "UIApplicationDidBecomeActiveNotification" {
+                    crate::net::network_maybe_changed();
                 }
             });
             let center: *mut AnyObject = objc2::msg_send![objc2::class!(NSNotificationCenter), defaultCenter];

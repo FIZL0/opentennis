@@ -346,6 +346,8 @@ fn main() {
     #[cfg(target_os = "ios")]
     {
         ios::log_to_documents(&disc::data_dir());
+        // B951: a bug report carries the log's last lines
+        bug_record::report::log_dir(&disc::data_dir());
         // as on Android: files kept by bare name (saves/, the store's) go in Documents, not `/` (read-only)
         let _ = std::env::set_current_dir(disc::data_dir());
     }
@@ -375,6 +377,8 @@ fn main() {
     logfile::unwatched_to(&log_dir(&argv[0]));
     #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
     steam_log_to(&log_dir(&argv[0]));
+    #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+    bug_record::report::log_dir(&log_dir(&argv[0]));
     start(argv);
 }
 
@@ -392,6 +396,7 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
         modstore::keep_token_in(&private);
     }
     android::log_to_files(&dir);
+    bug_record::report::log_dir(&dir);
     let _ = bevy::android::ANDROID_APP.set(app);
     android::init_tls();
     // mods/ and the other paths the desktop build keeps beside the binary land in the same dir
@@ -500,7 +505,8 @@ fn start(argv: Vec<String>) {
     // iOS: the log goes to Documents/hst-log.txt too (`ios.rs`); winit logs every redraw at info there, a line a frame,
     // and warns of each event it hands over while redrawing (P49: 14.5k of a 4-minute log's 15.8k lines)
     #[cfg(target_os = "ios")]
-    let plugins = plugins.set(bevy::log::LogPlugin { custom_layer: ios::log_layer, filter: format!("{},winit=warn,winit::platform_impl::ios::app_state=error", bevy::log::DEFAULT_FILTER), ..default() });
+    // B951: and iroh's net report and relay connection at debug, so a bug report's log shows why the relay isn't up
+    let plugins = plugins.set(bevy::log::LogPlugin { custom_layer: ios::log_layer, filter: format!("{},winit=warn,winit::platform_impl::ios::app_state=error,iroh::net_report=debug,iroh::socket::transports::relay=debug", bevy::log::DEFAULT_FILTER), ..default() });
     // B515: iOS Safari never picks a home relay; iroh's net report and relay picking at debug show which probe stalls
     #[cfg(target_arch = "wasm32")]
     let plugins = plugins.set(bevy::log::LogPlugin { filter: format!("{},iroh::net_report=debug,iroh::socket=debug,iroh_relay=debug", bevy::log::DEFAULT_FILTER), ..default() });

@@ -2199,8 +2199,22 @@ async fn publish(_: &Dht, code: &str, ticket: &str) -> Result<(), String> {
     relay_put(code, ticket).await
 }
 
+/// B951: the network may have changed under the game (the app back in the foreground): the online endpoint looks
+/// again (its sockets, net report and relay connection) instead of failing on what the OS took away meanwhile.
+pub fn network_maybe_changed() {
+    thread::wake::POKE.notify_one();
+}
+
+/// B951 tests: the hosts (by endpoint) whose code servers (ours and the pkarr relay) are unreachable in [`relay_put`].
+#[cfg(test)]
+static CODE_SERVER_DOWN: std::sync::Mutex<Vec<EndpointId>> = std::sync::Mutex::new(Vec::new());
+
 /// Puts the code's record on the pkarr relay (which also puts it on the DHT); Err: why it didn't take it.
 async fn relay_put(code: &str, ticket: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if ticket.parse::<EndpointTicket>().is_ok_and(|t| CODE_SERVER_DOWN.lock().unwrap().contains(&EndpointAddr::from(t).id)) {
+        return Err(relay_trouble(None, "unreachable (test)"));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let key = code_key(code);
@@ -2440,3 +2454,5 @@ mod stepped_away_tests;
 mod host_stepped_away_tests;
 #[cfg(test)]
 mod code_lookup_tests;
+#[cfg(test)]
+mod relay_trouble_tests;
