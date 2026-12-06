@@ -92,7 +92,8 @@ fn shot_outcome() -> Option<bool> {
     })
 }
 
-/// B946: the match being played is a cup's (a Tournament's, offline or online), set by the front-end.
+/// B946: the match being played is a cup's (a Tournament's, offline or online), set by the front-end every frame
+/// (its menu's step runs during the match too).
 static CUP: AtomicBool = AtomicBool::new(false);
 
 /// B946: whether the match being played is a cup's: its result screen then offers Next Match only, the cup going on
@@ -154,8 +155,13 @@ pub fn choose(n: Next) {
 
 /// The pills, top to bottom.
 pub(super) fn pills(online: bool) -> &'static [Next] {
+    pills_in(online, CUP.load(Relaxed))
+}
+
+/// [`pills`] in a cup's match (`cup`) or not.
+fn pills_in(online: bool, cup: bool) -> &'static [Next] {
     // B946: a cup's match goes on to the cup's Standings, never Rematch
-    if CUP.load(Relaxed) {
+    if cup {
         return cup_pills();
     }
     // B849: a Challenge team-up's online match: your side 0 won or lost, as offline
@@ -524,6 +530,10 @@ mod tests {
     #[test]
     fn cup_pills_next_match_only() {
         assert_eq!(cup_pills(), [Next::NextMatch]);
+        for online in [false, true] {
+            assert_eq!(pills_in(online, true), [Next::NextMatch], "online {online}");
+        }
+        assert!(pills_in(false, false).contains(&Next::Rematch), "a match that isn't a cup's keeps Rematch");
         assert_eq!(NOTES[CUP_NOTE], "On to the cup's standings");
     }
 

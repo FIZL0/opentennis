@@ -55,7 +55,8 @@ impl Menu {
     pub(super) fn after_result(&mut self, out: &mut Vec<Effect>) {
         use crate::play::match_stats::next::{self, Next};
         use std::sync::atomic::Ordering::Relaxed;
-        // B946: a cup's match on (local or online): its result screen offers Next Match only, never Rematch
+        // B946: a cup's match on (local or online): its result screen offers Next Match only, never Rematch (set here
+        // every frame, the match's too: the menu's step runs during it)
         next::set_cup(self.cup_end_menu());
         // M195: the saved matches, read once the menu is up
         self.saved_refresh();

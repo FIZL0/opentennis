@@ -19,4 +19,6 @@ fn cup_match_result_screen_offers_next_match_not_rematch() {
     m.after_result(&mut Vec::new());
     assert_eq!((m.screen, m.tour.page, m.tour.playing), (Screen::Tournament, Page::Standings, None));
     assert!(!m.cup_end_menu());
+    // the flag `after_result` set while the cup's match was still marked, off for the other tests
+    next::set_cup(false);
 }
