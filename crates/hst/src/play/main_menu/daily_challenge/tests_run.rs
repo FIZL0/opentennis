@@ -61,6 +61,8 @@ fn daily_challenge_page_launch_and_back() {
     let a = m.daily_flags(m.args(&[]));
     assert_eq!(crate::play::challenge_setup::Flags::from_args(&a).cpus[1], t.over);
     assert!(a.contains(&"--singles".to_string()));
+    // F93: a tier always plays with shot markers off (Play's own setting on), and its conditions say so
+    assert!(!m.no_marks && a.contains(&"--no-shot-markers".to_string()), "{a:?}");
     m.screen = Screen::Main;
     let mut out = Vec::new();
     assert!(m.daily_frame(&mut out));
@@ -147,4 +149,19 @@ fn daily_challenge_run() {
     assert_eq!(left.into_iter().map(|(day, k, modded, r)| (day, k, modded, r.over, r.you)).collect::<Vec<_>>(), [("20261201".into(), Kind::Singles, false, true, 1)], "yesterday's run left off its board goes on it");
     d.saved.run = Some(Run { you: 1, over: true, posted: true, ..Run::default() });
     assert_eq!(d.today("20261203"), [], "a posted run isn't posted again");
+}
+
+/// F93: every tier, singles and doubles, plays with shot markers off, and its conditions rows list it.
+#[test]
+fn daily_tiers_play_with_shot_markers_off() {
+    for t in 0..TIERS {
+        let s = setup_of(&tiers("20261201")[t]);
+        let d = team_setup_of("20261201", t).unwrap();
+        for s in [s, d] {
+            assert!(s.markers_off);
+            assert!(super::super::challenge_match::challenge_rules(vec!["--play".into()], &s).contains(&"--no-shot-markers".to_string()));
+            let rows = super::pick::tier_rows(&Menu::default(), &super::super::pointer::tests::text_with_mods(0), t, &s);
+            assert!(rows.contains(&("RULES", "Shot markers off".to_string())), "{rows:?}");
+        }
+    }
 }
