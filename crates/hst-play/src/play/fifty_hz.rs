@@ -589,6 +589,8 @@ mod tests {
 
     /// [`european`] with the match's generators after each of the first `keep` ticks.
     fn european_rngs(n: Option<usize>, toss_ai: usize, keep: usize) -> Option<(Vec<Tick>, Vec<Tick>, Vec<hst_sim::rng::Rngs>)> {
+        // T54: the turn on the disc first, so tests waiting for it don't each hold the 266 MB recording
+        let _turn = super::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
         let iso = hst_data::fixture::path(EU);
         let Ok(data) = recording_from_set_up("fixtures/m169/eu-bot-match.bin", n) else {
             eprintln!("skipped: no eu-bot-match.bin");
@@ -598,7 +600,6 @@ mod tests {
             eprintln!("skipped: no {EU}");
             return None;
         }
-        let _turn = super::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
         hst_base::match_speed::test_sim_hz(50);
         let _sixty = Sixty;
         let args = Args { iso: iso.to_string_lossy().into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 6, stage: Some(6), play: true, singles: false, chars: vec![0, 1, 1, 0], outfits: vec![], viewer: None, sound: None, music: false, umpire: 0, sets: 1, games: 4, pads: None };
@@ -713,23 +714,19 @@ mod tests {
     #[test]
     fn the_european_generators_play_as_recorded() {
         use hst_sim::rng::Mt;
-        // the longer recording (7000 ticks from the same start, the first 1300 the same as eu-rng.bin) when it's there
-        let long = std::fs::read(hst_data::fixture::path("fixtures/m183a1/eu-rng-full.bin")).or_else(|_| std::fs::read(hst_data::fixture::path("fixtures/m183a1/eu-rng-long.bin")));
-        let Ok(d) = long.or_else(|_| std::fs::read(hst_data::fixture::path("fixtures/m169/eu-rng.bin"))) else {
+        // `HST_M183A1_KEEP=n`: play n ticks (the probes below reach past the asserted span)
+        let keep = std::env::var("HST_M183A1_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(1190);
+        // B768: the recorded generators by game tick, at the vsync each tick's sample was taken (the loading stalls
+        // are vsyncs with no tick: 2 behind from point 1's scoreboard pause end, 4 from point 2's set-up). T54: the
+        // match recording (266 MB) is let go once its vsyncs are read
+        let Some((start, vsyncs)) = eu_match_vsyncs() else { return };
+        // the longer recording (7000 ticks from the same start, the first 1300 the same as eu-rng.bin) when it's
+        // there; only the samples up to the last tick played are kept (T54: all of eu-rng-full.bin is 271 MB)
+        let last_vsync = vsyncs.iter().take(keep + 2).flatten().copied().max().unwrap_or(0).max(keep as i64) + 1;
+        let Some(rec) = eu_rng_samples(start, last_vsync) else {
             eprintln!("skipped: no fixtures/m169/eu-rng.bin");
             return;
         };
-        let Ok(m) = std::fs::read(hst_data::fixture::path("fixtures/m169/eu-bot-match.bin")) else { return };
-        let frames = hst_sim::replay::frames_live(&m);
-        let start = frames.iter().find(|f| f.gm()[0x55] == 2).unwrap().vsync() as i64;
-        let rec: Vec<(i64, Mt, Mt, Mt)> = d
-            .as_chunks::<{ 4 + 3 * 0x9d0 }>()
-            .0
-            .iter()
-            .map(|s| (u32::from_le_bytes(s[..4].try_into().unwrap()) as i64 - start, Mt::from_ram(&s[4..]), Mt::from_ram(&s[4 + 0x9d0..]), Mt::from_ram(&s[4 + 2 * 0x9d0..])))
-            .collect();
-        // `HST_M183A1_KEEP=n`: play n ticks (the probes below reach past the asserted span)
-        let keep = std::env::var("HST_M183A1_KEEP").ok().and_then(|v| v.parse().ok()).unwrap_or(1190);
         let Some((want, got, rngs)) = european_rngs(Some(keep), 0, keep) else { return };
         let mut last = None;
         for (k, r) in rngs.iter().enumerate() {
@@ -740,9 +737,6 @@ mod tests {
                 last = Some(got);
             }
         }
-        // B768: the recorded generators by game tick, at the vsync each tick's sample was taken (the loading stalls
-        // are vsyncs with no tick: 2 behind from point 1's scoreboard pause end, 4 from point 2's set-up)
-        let vsyncs = recorded_vsyncs(&m);
         let by_tick = |k: usize| vsyncs.get(k).copied().flatten().and_then(|v| rec.iter().find(|x| x.0 == v));
         // draws a tick around the return: the recording's and play's (a tick later)
         let steps = |a: &Mt, b: &Mt| {
@@ -794,6 +788,33 @@ mod tests {
         let kinds = |p: &[(u8, u32, [[f32; 3]; 4])]| p.iter().take(7).map(|p| (p.0, p.1)).collect::<Vec<_>>();
         assert_eq!(kinds(&phases(&want)), [(2, 135), (3, 303), (4, 134), (2, 164), (3, 84), (4, 134), (2, 221)], "the recording's phases");
         assert_eq!(kinds(&phases(&got[..=1180])), kinds(&phases(&want)), "the phases in play");
+    }
+
+    /// The European match recording's first set-up vsync and each game tick's sample vsync from it
+    /// ([`recorded_vsyncs`]), the 266 MB recording dropped before returning.
+    fn eu_match_vsyncs() -> Option<(i64, Vec<Option<i64>>)> {
+        let m = std::fs::read(hst_data::fixture::path("fixtures/m169/eu-bot-match.bin")).ok()?;
+        let start = hst_sim::replay::frames_live(&m).iter().find(|f| f.gm()[0x55] == 2)?.vsync() as i64;
+        Some((start, recorded_vsyncs(&m)))
+    }
+
+    /// The European generator recording's samples (vsync from `start`, then the shared, AI and court generators),
+    /// read a sample at a time and kept only up to vsync `last`, so the test holds a few MB of it, not the file.
+    fn eu_rng_samples(start: i64, last: i64) -> Option<Vec<(i64, hst_sim::rng::Mt, hst_sim::rng::Mt, hst_sim::rng::Mt)>> {
+        use hst_sim::rng::Mt;
+        use std::io::Read;
+        const SIZE: usize = 4 + 3 * 0x9d0;
+        let open = |f: &str| std::fs::File::open(hst_data::fixture::path(f));
+        let file = open("fixtures/m183a1/eu-rng-full.bin").or_else(|_| open("fixtures/m183a1/eu-rng-long.bin")).or_else(|_| open("fixtures/m169/eu-rng.bin")).ok()?;
+        let mut file = std::io::BufReader::new(file);
+        let (mut s, mut out) = ([0u8; SIZE], Vec::new());
+        while file.read_exact(&mut s).is_ok() {
+            let at = u32::from_le_bytes(s[..4].try_into().unwrap()) as i64 - start;
+            if at <= last {
+                out.push((at, Mt::from_ram(&s[4..]), Mt::from_ram(&s[4 + 0x9d0..]), Mt::from_ram(&s[4 + 2 * 0x9d0..])));
+            }
+        }
+        Some(out)
     }
 
     /// Slot 5's bot match (`fixtures/match_s05.bin`: doubles, characters 0/2/1/5, court 10, umpire 4, 1 set of 4

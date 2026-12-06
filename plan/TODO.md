@@ -9,7 +9,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Next (user priorities, in order)
 
 - [ ] **T52** (follow-up, critical) make the test `play::fifty_hz::tests::the_european_first_point_ends_as_recorded` stop growing: it held 3 GB in merge until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::fifty_hz::tests::the_european_first_point_ends_as_recorded
-- [ ] **T54** (follow-up, critical) make the test `play::fifty_hz::tests::the_european_generators_play_as_recorded` stop growing: it held 3 GB in merge until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::fifty_hz::tests::the_european_generators_play_as_recorded
 - [ ] **T56** (follow-up, critical) make the test `play::fifty_hz::tests::the_us_first_serve_set_up_plays_as_recorded` stop growing: it held 3 GB in merge until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::fifty_hz::tests::the_us_first_serve_set_up_plays_as_recorded
 - [ ] **T57** (follow-up, critical) make the test `play::first_server::tests::offbeat_first_server_comes_from_the_hosts_room` stop growing: it held 3 GB in merge until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::first_server::tests::offbeat_first_server_comes_from_the_hosts_room
 - [ ] **T58** (follow-up, critical) make the test `play::first_server::tests::offbeat_first_server_flag_round_trips` stop growing: it held 3 GB in merge until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::first_server::tests::offbeat_first_server_flag_round_trips
@@ -34,6 +33,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **T61** (follow-up, normal) Take the disc turn before reading match_s05.bin in the US 60 Hz test helper, so the US tests waiting on it don't each hold the 220 MB recording (T54 found the same in the European helper) | files: crates/hst-play/src/play/fifty_hz.rs | after: T54
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
