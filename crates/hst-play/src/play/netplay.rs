@@ -198,8 +198,8 @@ pub struct Netplay {
     report: Option<String>,
     note: Option<(String, f32)>,
     paused: bool,
-    /// The last hashed tick and its state's text (`snapshot::state_text`), for a desync's report.
-    pub(super) state: (u32, String),
+    /// The last hashed tick and its hash (its state is the newest `kept`, for a desync's report).
+    pub(super) state: (u32, u64),
     pub(super) stalled: f32,
     ended: f32,
     /// `HST_NET_MASH=seed`: this machine's seats press random buttons (unattended tests).
@@ -211,9 +211,9 @@ pub struct Netplay {
     pub(super) intro: Option<Lockstep>,
     /// A peer gone silent: waiting, a bot taking over, a rejoin (B196).
     pub recover: super::recover::Recover,
-    /// B738: the last [`KEEP`] hashed ticks' state text and state, for a desync's report (the last in-sync state to
-    /// replay from, this machine's text at the bad tick).
-    pub(super) kept: BTreeMap<u32, (String, Kept)>,
+    /// B738: the last [`KEEP`] hashed ticks' hash and state, for a desync's report (the last in-sync state to replay
+    /// from, this machine's text at the bad tick: B960 builds it from the state only then).
+    pub(super) kept: BTreeMap<u32, (u64, Kept)>,
     /// B738: the peers' state texts for their bad tick (`Msg::Diverged`), by peer: (tick, text, all pieces in).
     pub(super) theirs: BTreeMap<String, (u32, String, bool)>,
     /// B738: the desync report's file and contents, written again as the peers' texts come in.
@@ -250,7 +250,7 @@ impl Netplay {
             report: None,
             note: None,
             paused: false,
-            state: (0, String::new()),
+            state: (0, 0),
             stalled: 0.0,
             ended: 0.0,
             mash,
@@ -273,8 +273,8 @@ impl Netplay {
     }
 
     /// B738: the state hashed before tick `t` (a rollback's re-run replaces it), the oldest beyond [`KEEP`] dropped.
-    pub(super) fn keep(&mut self, t: u32, text: String, state: Kept) {
-        self.kept.insert(t, (text, state));
+    pub(super) fn keep(&mut self, t: u32, hash: u64, state: Kept) {
+        self.kept.insert(t, (hash, state));
         while self.kept.len() > KEEP {
             self.kept.pop_first();
         }
@@ -334,8 +334,11 @@ fn save_desync(w: &mut World, why: &str, bad: Option<u32>) -> String {
     };
     let pads: Vec<[[u8; 6]; 4]> = np.lock.log.iter().map(|t| t.map(wire)).collect();
     // the bad tick's state (else the last hashed) and the newest kept before it
-    let state = bad.and_then(|t| np.kept.get(&t).map(|k| (t, k.0.clone()))).unwrap_or_else(|| np.state.clone());
-    let before = np.kept.range(..bad.unwrap_or(u32::MAX)).next_back().map(|(&t, k)| (t, snapshot::fnv(&k.0), k.1.clone()));
+    let at = bad.filter(|t| np.kept.contains_key(t)).unwrap_or(np.state.0);
+    let now = np.kept.get(&at).map(|k| k.1.clone());
+    let before = np.kept.range(..bad.unwrap_or(u32::MAX)).next_back().map(|(&t, k)| (t, k.0, k.1.clone()));
+    let state = (at, now.map_or_else(String::new, |k| with_kept(w, &k, snapshot::state_text)));
+    let np = w.resource::<Netplay>();
     let mut json = serde_json::json!({ "why": why, "room": np.room, "me": np.me, "pads": pads, "state_tick": state.0, "state": state.1 });
     let from = np.me.clone();
     if let Some((t, hash, kept)) = before {
@@ -413,12 +416,17 @@ fn heard_text(w: &mut World, from: String, tick: u32, text: String, last: bool) 
 
 /// B738: a kept state as `snapshot::encode` bytes (the match is put back as it is now), as `rollback::confirmed`.
 fn encode_kept(w: &mut World, kept: &Kept) -> Vec<u8> {
+    with_kept(w, kept, snapshot::encode)
+}
+
+/// `f` of the world with a kept state in it; the match is put back as it is now.
+fn with_kept<T>(w: &mut World, kept: &Kept, f: impl FnOnce(&mut World) -> T) -> T {
     let (now, queue) = (snapshot::save(w), w.get_resource::<Replay>().cloned());
     snapshot::restore(w, &kept.0);
     if let Some(q) = &kept.1 {
         w.insert_resource(q.clone());
     }
-    let data = snapshot::encode(w);
+    let data = f(w);
     snapshot::restore(w, &now);
     if let Some(q) = queue {
         w.insert_resource(q);
@@ -614,15 +622,14 @@ pub fn gate(w: &mut World) -> bool {
     }
     let t = np.lock.tick;
     if t % HASH_EVERY == 0 {
-        let text = snapshot::state_text(w);
-        let h = snapshot::fnv(&text);
+        let h = snapshot::state_hash(w);
         if t % (HASH_EVERY * 60) == 0 {
             info!("online tick {t}: hash {h:016x}");
         }
         let kept = std::sync::Arc::new((snapshot::save(w), super::instant_replay::playing(w).then(|| w.get_resource::<Replay>().cloned()).flatten()));
         let mut np = w.resource_mut::<Netplay>();
-        np.keep(t, text.clone(), kept);
-        np.state = (t, text);
+        np.keep(t, h, kept);
+        np.state = (t, h);
         np.out.push(Msg::Hash { tick: t, hash: h });
         if let Some(bad) = np.lock.own_hash(t, h) {
             desync(w, bad);
@@ -1656,6 +1663,9 @@ mod tests {
                 let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("saved")).unwrap();
                 assert!(saved["pads"].as_array().unwrap().len() >= 120);
                 assert!(saved["why"].as_str().unwrap().starts_with("Out of sync at tick 120 "), "{}", saved["why"]);
+                // B960: the bad tick's state text, written from its kept state only now
+                assert_eq!(saved["state_tick"], 120);
+                assert!(saved["state"].as_str().unwrap().starts_with("Some(Game {"), "{}", &saved["state"].as_str().unwrap()[..40]);
                 std::fs::remove_file(&path).unwrap();
                 // B276: going out of sync again after the note is down notes it, but the match's report isn't saved again
                 let t = a.world().resource::<Netplay>().state.0 + 30;
@@ -1762,7 +1772,7 @@ mod tests {
                 CLOUDS.set(Some(clouds));
                 let mut b = app_in(&room, "replay", Some(&looks));
                 let text = super::super::snapshot::state_text(b.world_mut());
-                let h = super::super::snapshot::fnv(&text);
+                let h = super::super::snapshot::state_hash(b.world_mut());
                 if let Ok(f) = std::env::var("HST_DESYNC_START") {
                     std::fs::write(f, &text).unwrap();
                 }
@@ -1842,7 +1852,7 @@ mod tests {
             for (t, &hash) in hashes.iter().enumerate() {
                 let w = a.world_mut();
                 let now = snapshot::state_text(w);
-                if snapshot::fnv(&now) != hash {
+                if snapshot::state_hash(w) != hash {
                     let (mut b, _) = straight(t);
                     let text = snapshot::state_text(b.world_mut());
                     let at = text.bytes().zip(now.bytes()).position(|(x, y)| x != y).unwrap_or(text.len().min(now.len()));
@@ -1950,7 +1960,7 @@ mod tests {
             let mut a = app_in(room, "replay", looks);
             a.world_mut().remove_resource::<Netplay>();
             super::super::snapshot::decode(a.world_mut(), &data).expect("the snapshot loads");
-            let h = super::super::snapshot::fnv(&super::super::snapshot::state_text(a.world_mut()));
+            let h = super::super::snapshot::state_hash(a.world_mut());
             let logged = saved["snapshot_hash"].as_str().unwrap_or_default();
             println!("tick {t}: the saved in-sync state put in, hash {h:016x} (the saving machine's {logged})");
             assert_eq!(format!("{h:016x}"), logged, "the snapshot doesn't hash as it did on the saving machine");
@@ -2301,10 +2311,13 @@ mod tests {
             let save = us(600, &mut || s = snapshot::save(w));
             let restore = us(600, &mut || snapshot::restore(w, &s));
             let hash = us(60, &mut || _ = snapshot::fnv(&snapshot::state_text(w)));
+            // B960: the hash as the match takes it now, from the values (`hash via text`: B958's, FNV over the text)
+            let streamed = us(60, &mut || _ = snapshot::state_hash(w));
+            let text = snapshot::state_text(w).len();
             let tick = us(600, &mut || step(w));
             eprintln!(
-                "B958 µs: tick {tick:.0}, save {save:.0}, restore {restore:.0}, hash {hash:.0} (/30 ticks: {:.0}); rollback session {:.0} per tick ({ticks} ticks + {reruns} re-runs over 2 machines)",
-                hash / 30.0,
+                "B958 µs: tick {tick:.0}, save {save:.0}, restore {restore:.0}, hash via text {hash:.0}, hash {streamed:.0} ({text} bytes, /30 ticks: {:.0}); rollback session {:.0} per tick ({ticks} ticks + {reruns} re-runs over 2 machines)",
+                streamed / 30.0,
                 online / ticks as f64
             );
         }
