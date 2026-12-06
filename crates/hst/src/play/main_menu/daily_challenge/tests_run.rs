@@ -45,7 +45,8 @@ fn daily_challenge_page_launch_and_back() {
         f(&mut k);
         k
     };
-    let net = super::super::online::View { cfg: Some(crate::net::Online::default()), ..Default::default() };
+    // F85: a name set, so the run over doesn't ask for one
+    let net = super::super::online::View { cfg: Some(crate::net::Online { name: "ROBIN".into(), ..Default::default() }), ..Default::default() };
     let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
     m.daily_open(&mut Vec::new());
     assert!(m.net.daily.open && m.sel == 0);

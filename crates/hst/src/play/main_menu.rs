@@ -1717,6 +1717,15 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         // B451: the umpire picker over the players
         Screen::Confirm if m.picking.is_some() && m.sel == 4 => umpire_picker::draw_over(&mut d, m, text, bind, pads),
         Screen::Confirm | Screen::Playing => confirm(&mut d, m, text, bind, pads),
+        // F85/F88: the name's keys over the Daily challenge page or home (its name chip)
+        Screen::Code if m.net.naming && !m.net.url && m.names.edit_from.is_some() => {
+            let under = m.under_keys();
+            match under.screen {
+                Screen::Main => home::layout(&mut d, &under, text, controllers, hand_x),
+                _ => online::layout(&mut d, &under, hand_x),
+            }
+            online::layout(&mut d, m, hand_x);
+        }
         // F55: the name's keys over Settings' Online & Mods, Join by code's over the home screen
         Screen::Code if m.net.naming && !m.net.url => {
             options::page_layout(&mut d, &m.under_keys(), hand_x);

@@ -37,17 +37,20 @@ impl Menu {
         d.modded = false;
         d.open = true;
         d.drawn = false;
+        // F85: the name asked for again on this visit, when a run waits for it
+        d.asked = false;
         self.sel = d.first_row();
         out.push(Effect::Sound(2));
         self.daily_refresh();
     }
 
     /// The shown board read again; a finished run not on it yet is put there first.
+    /// F85: never under the default name: the run waits off the board for one (`daily_name_frame`).
     pub(super) fn daily_refresh(&mut self) {
-        let name = self.daily_name();
-        let d = &self.net.daily;
+        let (post, held) = (self.daily_post(), self.daily_name_wanted() || self.net.cfg.is_none());
+        let d = &mut self.net.daily;
         let kind = d.kind();
-        let post = d.shown().filter(|r| r.over && !r.posted).map(|r| d.entry_of(r, kind, &name));
+        (d.held, d.renamed) = (held && post.is_none(), false);
         fetch(d.board_of(kind), &d.saved.day, kind == Kind::Doubles, d.stock(kind), post);
     }
 
@@ -60,6 +63,10 @@ impl Menu {
         }
         if k.card {
             return self.daily_swap_kind(out);
+        }
+        // F85: Start types your name for the leaderboard
+        if k.name && !self.net.daily.team {
+            return self.daily_name_open(out);
         }
         if k.page {
             let d = &mut self.net.daily;
@@ -129,6 +136,7 @@ impl Menu {
         if !d.team {
             v.push((L::Page, "Singles / Doubles"));
             v.push((L::Card, "Stock / Modded"));
+            v.push((L::Name, "Change name"));
         }
         v.push((L::Back, if d.team { "Lobby" } else { "Back" }));
         v

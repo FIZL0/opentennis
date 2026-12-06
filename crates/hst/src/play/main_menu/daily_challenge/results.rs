@@ -8,6 +8,7 @@ impl Menu {
     /// one.
     pub(in super::super) fn daily_frame(&mut self, out: &mut Vec<Effect>) -> bool {
         self.daily_store_frame(out);
+        self.daily_name_frame(out);
         if !self.net.daily.playing || self.screen == Screen::Playing {
             return false;
         }

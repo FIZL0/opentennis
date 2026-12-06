@@ -4,6 +4,7 @@
 //! the ones there are, without the list. Neither changes while the pages are open over a lobby or a select: a relay
 //! change stops the network under it.
 
+use super::super::names::NameFrom;
 use super::super::options::{self, Opt};
 use super::super::{Effect, Menu, Press, Screen};
 use super::{Fx, NAME_MAX};
@@ -98,11 +99,12 @@ impl Menu {
             out.push(Sound(1));
             return true;
         }
-        let cfg = self.net.cfg.get_or_insert_with(Online::default);
         if name {
-            self.net.entry = cfg.name.to_ascii_uppercase().chars().take(NAME_MAX).collect();
-            self.keys_open(false, out);
-        } else if k.ok {
+            self.name_keys_open(None, out);
+            return true;
+        }
+        let cfg = self.net.cfg.get_or_insert_with(Online::default);
+        if k.ok {
             (self.editing, self.listing) = (Some(self.settings), Some(relay_at(cfg)));
             out.push(Sound(2));
         } else {
@@ -148,8 +150,25 @@ impl Menu {
         self.go(Screen::Code, out);
     }
 
-    /// Out of the name's or the relay URL's keys: back on its row of Online & Mods.
+    /// F85/F88: the online name's keys (Your name) over the page that opened them: Settings' Name row (`from` none),
+    /// or the Daily challenge page. One name (`online.txt`'s) and one keyboard for all of them.
+    pub(in super::super) fn name_keys_open(&mut self, from: Option<NameFrom>, out: &mut Vec<Effect>) {
+        let cfg = self.net.cfg.get_or_insert_with(Online::default);
+        self.net.entry = cfg.name.to_ascii_uppercase().chars().take(NAME_MAX).collect();
+        self.names.edit_from = from;
+        self.keys_open(false, out);
+    }
+
+    /// Out of the name's or the relay URL's keys: back on its row of Online & Mods (F85/F88: or on the page that
+    /// opened the name's keys).
     pub(super) fn keys_to_settings(&mut self, out: &mut Vec<Effect>) {
+        if let Some(from) = self.names.edit_from.take().filter(|_| !self.net.url) {
+            (self.net.naming, self.net.url) = (false, false);
+            self.net.status.clear();
+            out.push(Effect::Sound(1));
+            let NameFrom::Daily(was) = from;
+            return self.daily_name_back(&was);
+        }
         let row = if self.net.url { Opt::Relay } else { Opt::Name };
         (self.screen, self.sel) = (Screen::ModSettings, settings_row(row));
         (self.net.naming, self.net.url) = (false, false);
@@ -159,6 +178,10 @@ impl Menu {
 
     /// The page the name's keys are drawn over: Online & Mods on the Name row (Relay's while its URL is typed).
     pub(in super::super) fn under_keys(&self) -> Menu {
+        // F85: the Daily challenge page (still open under them)
+        if let Some(NameFrom::Daily(_)) = &self.names.edit_from {
+            return Menu { screen: Screen::Online, ..self.clone() };
+        }
         let row = if self.net.url { Opt::Relay } else { Opt::Name };
         Menu { screen: Screen::ModSettings, sel: settings_row(row), editing: None, listing: None, ..self.clone() }
     }

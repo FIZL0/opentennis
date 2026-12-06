@@ -41,6 +41,23 @@ pub(super) struct Names {
     dirty: bool,
     /// Each seat's grid types lower case (Caps off).
     pub(super) lower: [bool; 4],
+    /// F85/F88: where the online name's keys were opened from, to go back there (none: Settings' Name row).
+    pub(super) edit_from: Option<NameFrom>,
+}
+
+/// F85: a page that opens the online name's keys (Your name), besides Settings › Online & Mods' Name row. Each
+/// carries the name as it was, so going back can tell whether it changed.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum NameFrom {
+    /// The Daily challenge page (its Change name, or the prompt before a run goes on the leaderboard).
+    Daily(String),
+}
+
+/// F85: whether the online name is still the default one ("Player", or blank): the Daily challenge asks for a name
+/// before a run goes on its leaderboard.
+pub(super) fn default_name(name: &str) -> bool {
+    let n = name.trim();
+    n.is_empty() || n.eq_ignore_ascii_case(&crate::net::Online::default().name)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -166,7 +183,7 @@ impl Menu {
     fn online_tag(&self) -> Option<String> {
         let name = self.net.cfg.as_ref().map_or_else(|| crate::net::Online::default().name, |c| c.name.clone());
         let n = clean(&name);
-        (!n.is_empty() && !name.trim().eq_ignore_ascii_case(&crate::net::Online::default().name)).then_some(n)
+        (!n.is_empty() && !default_name(&name)).then_some(n)
     }
 
     /// The tag above seat `p`'s player: its name, else "1P".."4P".

@@ -206,6 +206,8 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
     let status = match run {
         // F59: the tier waits on the store
         _ if m.daily_fetch_note().is_some() => m.daily_fetch_note().unwrap_or_default(),
+        // F85: kept off the leaderboard until you have a name
+        Some(r) if r.over && m.daily_name_wanted() => format!("Run over: {} of {TIERS} tiers. Set your name (Change name) to put it on the leaderboard.", r.cleared),
         Some(r) if r.over => format!("Run over: {} of {TIERS} tiers, games {}-{}.", r.cleared, r.games[0], r.games[1]),
         Some(r) => format!("{} of {TIERS} tiers cleared, games {}-{}. Leaving a match is a loss.", r.cleared, r.games[0], r.games[1]),
         None if kind == Kind::Team => "Play lines tier 1 up for the lobby's first two players.".into(),

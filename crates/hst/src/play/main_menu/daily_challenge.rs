@@ -31,6 +31,9 @@ mod results;
 mod sample;
 mod team;
 mod kinds;
+mod name;
+#[cfg(test)]
+mod tests_name;
 mod pick;
 mod store_foes;
 #[cfg(test)]
@@ -325,6 +328,11 @@ pub struct Daily {
     /// F59: the day's lineup was drawn since the page opened; the store downloads the next tier waits on.
     pub drawn: bool,
     pub fetch: Option<store_foes::Fetch>,
+    /// F85: the name's keys opened by themselves this visit (a run waiting for a name); the shown run was kept off
+    /// its board for the default name; the name changed (the shown run goes on its board again under it).
+    pub asked: bool,
+    pub held: bool,
+    pub renamed: bool,
 }
 
 impl Daily {
@@ -396,7 +404,9 @@ impl Daily {
             Kind::Team => team_id(&self.saved.id),
         };
         let name = match (&r.team, kind) {
-            (Some(t), Kind::Doubles | Kind::Team) => t.clone(),
+            // F85: a Doubles daily's team under your name as it is now (the partner's kept)
+            (Some(t), Kind::Doubles) => team_name(name, t.split_once(" & ").map_or("Computer", |(_, b)| b)),
+            (Some(t), Kind::Team) => t.clone(),
             _ => name.chars().take(16).collect(),
         };
         // a doubles run always has a partner on the board (F59: a mod character by its id)
