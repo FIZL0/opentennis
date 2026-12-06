@@ -58,9 +58,12 @@ fn online_tiles_open_lobbies_and_come_home() {
     let mut out = Vec::new();
     m.main_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
     assert_eq!((m.club.came, m.doubles), (Some(Row::Local), false), "{out:?}");
+    assert_eq!(m.screen, Screen::Mode, "its Singles / Doubles pick");
+    // Back there comes home on the tile, the network let go
     let mut out = Vec::new();
-    m.chars_back(&mut out);
-    assert!(out.contains(&Effect::Online(Fx::Off)) || m.screen == Screen::Main, "{:?} {out:?}", m.screen);
+    m.quick_pick_step(Press { back: true, ..Default::default() }, &mut out);
+    assert_eq!((m.screen, m.main_rows()[m.sel], m.club.came), (Screen::Main, Row::Local, None), "{out:?}");
+    assert!(out.contains(&Effect::Online(Fx::Off)), "{out:?}");
 }
 
 /// F53: Just me, Tournament opens its cup and Daily the day's page; ○ there comes home on the tile.

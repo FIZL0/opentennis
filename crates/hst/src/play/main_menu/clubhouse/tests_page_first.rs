@@ -37,6 +37,10 @@ fn online_mode_tiles_open_their_own_page() {
     let mut m = online_home(Row::Daily);
     m.main_step(Dev::Keys, ok(), &mut Vec::new());
     assert!(m.net.daily.open && !m.online(), "the Daily page, offline");
+    // Tournament: the cup's Who's playing? (its lobby takes the joins there), never the lobby's roster
+    let mut m = online_home(Row::Tournament);
+    m.main_step(Dev::Keys, ok(), &mut Vec::new());
+    assert!(m.cup_page() && m.tour.page == super::super::tour::Page::Setup, "{:?} {:?}", m.screen, m.tour.page);
 }
 
 /// From those pages, the way on to the character select opens the lobby in that mode instead: Challenge and Gauntlet
@@ -100,6 +104,13 @@ fn the_chip_shows_the_code_when_online_is_on() {
     assert_eq!(m.page_chip(None), Some(code.as_str()), "its own lobby");
     m.net.hosting = false;
     assert_eq!(m.page_chip(None), Some("Online"), "another's lobby");
+    // the Daily page and Match's pick
+    for r in [Row::Daily, Row::Local] {
+        let mut m = online_home(r);
+        m.club_settle();
+        m.main_step(Dev::Keys, ok(), &mut Vec::new());
+        assert_eq!(m.page_chip(None), Some(code.as_str()), "{r:?} on {:?}", m.screen);
+    }
     let mut m = online_home(Row::Gauntlet);
     m.club.party = Party::Solo;
     assert_eq!(m.page_chip(Some("Gauntlet")), Some("Just me"));
