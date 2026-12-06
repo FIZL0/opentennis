@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **F91** Gauntlet: once the player beats the King rung, raise the remaining computer players' stats and skill level step by step the way the Daily's tiers do, ending at Superstar (rank 16, all S grades) for the last match. Use the cpu_override Override (stats + rank) as daily_challenge.rs tiers_for does. Show the raised grades on the ladder/conditions card. Check: a gauntlet test that the rungs after King carry rising overrides and the last is rank 16 with all S. | files: crates/hst/src/play/main_menu/gauntlet.rs, crates/hst/src/play/main_menu/gauntlet/step.rs, crates/hst/src/play/main_menu/gauntlet/draw.rs, crates/hst/src/play/main_menu/gauntlet/tests_rung_play.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
