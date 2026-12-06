@@ -27,23 +27,35 @@ assertion failed.
 
 - `crates/hst/src/play/main_menu/drop_in.rs`: `Menu::drop_in_open` now goes through a
   small `lineup_open(n)`. The real build still calls
-  `match_stats::next::drop_in_open(n, false)`. Under `cfg(test)` it uses the plain
-  local-match rule, `match_stats::next::open_seats(n, false, false)`.
+  `match_stats::next::drop_in_open(n, false)`. Under `cfg(test)` it reads a
+  thread-local match mode `(fixed, run)`, set per test with `set_test_lineup(fixed, run)`
+  (default: plain local match), and passes it to the shipped rule
+  `match_stats::next::open_seats`. Rust's test harness runs each test on its own
+  thread, so a test that starts a Challenge or Gauntlet elsewhere can't change another
+  test's line-up. The process-wide flags in `hst-play` stay, because the real game reads
+  them from Bevy systems on other threads.
 - `crates/hst-play/src/play/match_stats/next.rs`: `open_seats` made `pub` so the hst
   test can call it.
+
+The first version of this fix skipped the real rule in tests. A spec review on
+2026-12-06 flagged that, and this version fixes it: the tests now run the shipped
+`open_seats` rule with the line-up they set.
 
 No timeout was touched. Game behaviour is unchanged.
 
 ## Proof
 
-- With `set_challenge(true)` and `set_run(true)` forced at the start of
-  `reassign_in_a_match`, the old code fails (`pause.rs:753`, left `([], true)`,
-  right `([Sound(2)], false)`). The fixed code passes.
-- `tools/check.sh -p hst main_menu`: 704 tests passed.
+- New test `drop_in::tests::fixed_and_gauntlet_lineups_over_the_pause`: a Challenge-style
+  fixed line-up opens no seat on the paused controllers screen, and a Gauntlet run opens
+  only the doubles partner (seat 2P). This brings back hst-side coverage of those
+  line-ups.
+- Rebased onto main on 2026-12-06, which also added a Challenge team-up flag to the same
+  fixed check. After the rebase: `tools/check.sh -p hst main_menu` 811 passed;
+  `-p hst drop_in` passed; `reassign_in_a_match` passed.
+- Earlier, with `set_challenge(true)` and `set_run(true)` forced at the start of
+  `reassign_in_a_match`, the old code failed (`pause.rs:753`, left `([], true)`,
+  right `([Sound(2)], false)`). That is the race this task removes.
 
 ## Not verified / not 1:1
 
 None: test-only change, no gameplay behaviour involved.
-
-Note: hst's menu tests no longer exercise the Challenge/Gauntlet line-up through the
-controllers screen. That rule is covered by `hst-play`'s `open_seats` test.

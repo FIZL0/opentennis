@@ -53,12 +53,25 @@ fn lineup_open(n: usize) -> [bool; 4] {
     crate::play::match_stats::next::drop_in_open(n, false)
 }
 
-/// T39: tests see a plain local match's line-up. The match's mode is process-wide and tests that start a Challenge,
-/// Daily challenge or Gauntlet run set it while these run beside them (the line-up rules have their own tests, by
-/// `open_seats`'s arguments).
+/// T39: tests read the match's mode from their own thread ([`set_test_lineup`]; a plain local match unless set),
+/// not the process-wide one, which tests that start a Challenge, Daily challenge or Gauntlet run set while these run
+/// beside them. The line-up rule itself is the shipped one (`open_seats`).
 #[cfg(test)]
 fn lineup_open(n: usize) -> [bool; 4] {
-    crate::play::match_stats::next::open_seats(n, false, false)
+    let (fixed, run) = TEST_LINEUP.with(|m| m.get());
+    crate::play::match_stats::next::open_seats(n, fixed, run)
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_LINEUP: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+}
+
+/// T39: this test thread's match mode for the controllers screen: `fixed` a line-up nobody joins (online, a Challenge,
+/// a Daily challenge, a team-up), `run` a Gauntlet run's.
+#[cfg(test)]
+pub(super) fn set_test_lineup(fixed: bool, run: bool) {
+    TEST_LINEUP.with(|m| m.set((fixed, run)));
 }
 
 /// The assignment's seats as the match takes them (`pads`: the sorted pad list, for `Seat`'s index): a seat a person
@@ -134,5 +147,18 @@ mod tests {
         // online pauses never open a seat
         m.net_pause = Some([false; 4]);
         assert_eq!(m.drop_in_open(), [false; 4]);
+    }
+
+    /// F75: a Challenge's (or Daily challenge's) paused line-up opens no seat; a Gauntlet run's only its doubles
+    /// partner. T39: set on this test's own thread, so tests starting those modes beside it don't change its answer.
+    #[test]
+    fn fixed_and_gauntlet_lineups_over_the_pause() {
+        let m = Menu { screen: Screen::Assign, doubles: true, paused: true, seats: [Some(Dev::Keys), None, None, None], bots: [false, true, true, true], ..default() };
+        assert_eq!(m.drop_in_open(), [false, true, true, true]);
+        set_test_lineup(true, false);
+        assert_eq!(m.drop_in_open(), [false; 4]);
+        set_test_lineup(false, true);
+        assert_eq!(m.drop_in_open(), [false, true, false, false]);
+        set_test_lineup(false, false);
     }
 }
