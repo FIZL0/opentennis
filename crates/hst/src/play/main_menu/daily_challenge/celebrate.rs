@@ -81,8 +81,8 @@ fn confetti(d: &mut Draw, [l, t, r, b]: [f32; 4]) {
         let y = t - 20.0 + (hash(i, 2) * h + d.clock * speed) % h;
         let x = l + hash(i, 3) * (r - l) + 10.0 * (d.clock * (1.0 + hash(i, 4)) + 6.0 * hash(i, 5)).sin();
         // a flat piece turning: its width swings
-        let w = 3.0 + 5.0 * (d.clock * (2.0 + 2.0 * hash(i, 6)) + 6.0 * hash(i, 7)).cos().abs();
-        d.box3([x - w / 2.0, y, w, 7.0], 1.0, [None, None, Some(CONFETTI[i % CONFETTI.len()])], 128.0);
+        let w = 4.0 + 6.0 * (d.clock * (2.0 + 2.0 * hash(i, 6)) + 6.0 * hash(i, 7)).cos().abs();
+        d.box3([x - w / 2.0, y, w, 10.0], 1.5, [None, None, Some(CONFETTI[i % CONFETTI.len()])], 128.0);
     }
 }
 
@@ -93,7 +93,7 @@ fn trophy(d: &mut Draw, cx: f32, y: f32, s: f32) {
     for (o, fill) in [(2.0, INK), (0.0, GOLD)] {
         // handles: rings either side of the bowl
         for side in [-1.0, 1.0] {
-            let hx = cx + side * 22.0 * u - 9.0 * u;
+            let hx = cx + side * 25.0 * u - 9.0 * u;
             d.disc([hx - o, y + 4.0 * u - o, 18.0 * u + 2.0 * o, 18.0 * u + 2.0 * o], fill);
         }
         d.disc([cx - 22.0 * u - o, y - 10.0 * u - o, 44.0 * u + 2.0 * o, 44.0 * u + 2.0 * o], fill);
@@ -103,7 +103,7 @@ fn trophy(d: &mut Draw, cx: f32, y: f32, s: f32) {
     }
     // the handles' holes, and a shine on the bowl
     for side in [-1.0, 1.0] {
-        let hx = cx + side * 22.0 * u - 4.5 * u;
+        let hx = cx + side * 25.0 * u - 4.5 * u;
         d.disc([hx, y + 8.5 * u, 9.0 * u, 9.0 * u], PAPER);
     }
     d.box3([cx - 22.0 * u, y + 2.0 * u, 44.0 * u, 3.0 * u], 1.0, [None, None, Some(dark)], 128.0);
