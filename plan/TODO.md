@@ -28,7 +28,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B959** (follow-up, normal) Online runs launched with --fps 120 ran at 240 fps (logged 'fps cap 120'); offline honours it. Find why the online match ignores the frame cap and fix it (B958 journal) | files: crates/hst-base/src/graphics.rs, crates/hst/src/main.rs
 - [ ] **B960** (follow-up, normal) Online desync check formats the whole match state as text every 30 ticks (~130 us on desktop, a spike on phones): hash the state without building the text, keeping desync reports (B958 journal) | files: crates/hst-play/src/play/rollback.rs, crates/hst-play/src/play/snapshot.rs | test: rollback
 ### Stretch
 

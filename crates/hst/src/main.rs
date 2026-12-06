@@ -440,7 +440,9 @@ fn start(argv: Vec<String>) {
         modstore::keep_token_in(dir);
     }
     // the menu opens the window as settings.txt's graphics say, so it doesn't start fullscreen and then shrink
-    if menu && let Ok(t) = store::read_to_string(play::main_menu::Settings::path(&args.iso)) {
+    // B959: `hst net … --play` holds to its command line's graphics, as offline `--play` does, not settings.txt's
+    let net_play = play::netplay::PENDING.lock().unwrap().is_some();
+    if menu && !net_play && let Ok(t) = store::read_to_string(play::main_menu::Settings::path(&args.iso)) {
         for (k, v) in t.lines().filter_map(|l| l.split('#').next()?.split_once('=')) {
             gfx.set(k, v);
         }
@@ -586,6 +588,7 @@ fn start(argv: Vec<String>) {
     graphics::MESH.store(gfx.mesh, std::sync::atomic::Ordering::Relaxed);
     graphics::SHADING.store(gfx.shading && !gfx.original, std::sync::atomic::Ordering::Relaxed);
     let _ = graphics::SAVE.set(play::main_menu::save_graphics);
+    let cli_match = cli_match_flags(&gfx, upscale, args.music);
     app.add_plugins(graphics::plugin::<play::Game>).insert_resource(gfx);
     app.add_plugins((noise::plugin, mash::plugin, spring::plugin, vertex_patch::plugin));
     app.add_plugins(device::plugin);
@@ -624,7 +627,7 @@ fn start(argv: Vec<String>) {
             Some((net, room, me)) => {
                 use play::controls::Seat;
                 let devices: Vec<_> = (0..4).map(|j| Some(if j == 0 { Seat::Keys } else { Seat::Pad(j - 1) })).collect();
-                let flags = play::netplay::flags(&room, &me, &devices, &[]);
+                let flags = play::netplay::flags(&room, &me, &devices, &cli_match);
                 let back = mode::Mode::new(|app| {
                     // no lobby screen to go back to from here (B279's hand-over): the connection ends
                     play::netplay::LOBBY.lock().unwrap().take();
@@ -796,6 +799,13 @@ fn match_flags(argv: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// B959: what the menu's settings would add to a match's flags (`Settings::flags`), from the command line instead:
+/// `hst net … --play`'s match is a menu match (`match_mode`), whose graphics come from its flags alone.
+fn cli_match_flags(gfx: &graphics::Graphics, upscale: bool, music: bool) -> Vec<String> {
+    let on = [(!upscale, "--no-upscale"), (music, "--music")].into_iter().filter(|(on, _)| *on).map(|(_, f)| f.to_string());
+    on.chain(gfx.flags()).collect()
 }
 
 /// The menu's match in this app: `flags` read as on the command line (the settings' `--no-upscale` and
@@ -2095,6 +2105,16 @@ mod tests {
     /// M8f3: `--umpire-mod DIR` plays the mod over its donor (the donor in the chair unless `--umpire` says
     /// otherwise, as the menu's and the online room's always do); `--umpire-mod-id` of a mod not installed: none.
     /// M198: a command line's match flags leave the disc and the screenshot out.
+    #[test]
+    fn net_play_keeps_the_command_lines_graphics() {
+        // B959: `hst net … --play --fps 120 --no-vsync` played uncapped with vsync: its match parsed default graphics
+        let cli = parse(["x.iso", "--fps", "120", "--no-vsync", "--scale", "67", "--music"].map(String::from).into_iter());
+        let extra = cli_match_flags(&cli.gfx, cli.upscale, cli.args.music);
+        let m = parse(std::iter::once("x.iso".to_string()).chain(extra));
+        assert_eq!((m.gfx.fps, m.gfx.vsync, m.gfx.scale, m.args.music), (120, false, 67, true));
+        assert_eq!(m.gfx.flags(), cli.gfx.flags());
+    }
+
     #[test]
     fn match_flags_drop_the_shot() {
         let v = |f: &[&str]| f.iter().map(|s| s.to_string()).collect::<Vec<_>>();
