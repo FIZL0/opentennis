@@ -1,5 +1,5 @@
 //! F88: home's name chip (left of Settings) and its Profile pop-up: the chip asks for a name while it's the default
-//! one, its Name row opens the same name keys as Settings, Relay steps, More online settings
+//! one, its Name row opens the same name keys as Settings, More online settings
 //! opens Settings › Online & Mods.
 
 use super::*;
@@ -61,6 +61,9 @@ fn profile_name_row_edits_the_online_name() {
     assert_eq!((m.screen, m.net.naming, m.net.url), (Screen::Code, true, false));
     assert_eq!((m.names.from_home, m.net.entry.as_str()), (true, "PLAYER"));
     assert_eq!(m.under_keys().screen, Screen::Main, "drawn over home");
+    // the background stays home: no slide in (the slide runs only when the page changes)
+    use super::super::slide::Page;
+    assert_eq!(Page::of(&m), Page { screen: Screen::Main, saved: false }, "no slide over home");
     m.net.entry = "SUNNY".into();
     m.sel = super::super::osk::DONE;
     let out = ok(&mut m);
@@ -77,20 +80,17 @@ fn profile_name_row_edits_the_online_name() {
     assert_eq!((m.screen, m.club.profile, m.net.cfg.as_ref().unwrap().name.as_str()), (Screen::Main, Some(0), "SUNNY"));
 }
 
-/// Relay steps with ◀ ▶ (and ✕) as on Settings, saved; More online settings opens Settings › Online & Mods.
+/// The pop-up has no Relay row (user 2026-12-06): Name, then More online settings, which opens Settings › Online & Mods;
+/// ◀ ▶ there change nothing.
 #[test]
-fn profile_relay_and_more_settings() {
+fn profile_more_settings_no_relay() {
     let mut m = home("ROBIN");
     ok(&mut m);
     m.step(Dev::Keys, press(|k| k.down = true));
     assert_eq!(m.club.profile, Some(1));
-    let was = m.net.cfg.as_ref().unwrap().relay.clone();
-    let out = m.step(Dev::Keys, press(|k| k.right = true));
-    assert_ne!(m.net.cfg.as_ref().unwrap().relay, was);
-    assert!(out.contains(&Effect::Online(super::super::online::Fx::SaveCfg)), "{out:?}");
-    m.step(Dev::Keys, press(|k| k.left = true));
-    assert_eq!(m.net.cfg.as_ref().unwrap().relay, was);
-    m.step(Dev::Keys, press(|k| k.down = true));
+    let was = m.net.cfg.clone();
+    m.step(Dev::Keys, press(|k| k.right = true));
+    assert_eq!((m.net.cfg.clone(), m.club.profile), (was, Some(1)));
     ok(&mut m);
     assert_eq!((m.screen, m.club.profile), (Screen::ModSettings, None));
 }

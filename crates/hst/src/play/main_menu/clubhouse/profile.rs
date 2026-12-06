@@ -1,19 +1,16 @@
 //! F88 (concept K20, option A): the name chip on home's top bar and its Profile pop-up. The chip is a pill left of
 //! Settings: a dot and your online name (`online.txt`'s: the one Settings › Online & Mods and the Daily challenge edit),
 //! or Set your name in gold while it is still the default one. ✕ or a tap opens the Profile pop-up over home: Name
-//! (the same name keys as Settings' Name row), Relay (◀ ▶, ✕ or a tap step it, as on Settings) and More
+//! (the same name keys as Settings' Name row) and More
 //! online settings (Settings › Online & Mods). ○ or a tap off the box closes it.
 
 use super::super::names::default_name;
-use super::super::online::relay_name;
-use super::super::options::Opt;
 use super::*;
 
 /// The pop-up's rows.
 const NAME: usize = 0;
-const RELAY: usize = 1;
-const MORE: usize = 2;
-const ROWS: usize = 3;
+const MORE: usize = 1;
+const ROWS: usize = 2;
 
 /// The chip's words and whether they're the ask (Set your name, in gold): the name, else (still the default one, or
 /// not read yet) the ask.
@@ -39,7 +36,7 @@ impl Menu {
         out.push(Effect::Sound(2));
     }
 
-    /// A press while the Profile pop-up is up (it takes them all): ↑↓ a row, ✕ on Name types it, ✕ ◀ ▶ on Relay step it,
+    /// A press while the Profile pop-up is up (it takes them all): ↑↓ a row, ✕ on Name types it,
     /// ✕ on More online settings opens Settings › Online & Mods, ○ closes it. Whether it was up.
     pub(super) fn profile_step(&mut self, k: Press, out: &mut Vec<Effect>) -> bool {
         let Some(row) = self.club.profile else { return false };
@@ -50,10 +47,6 @@ impl Menu {
         } else if k.back {
             self.club.profile = None;
             out.push(Effect::Sound(1));
-        } else if row == RELAY && (k.ok || k.left || k.right) {
-            // ✕ steps on, as ▶ does (the list and Own relay's URL are Settings')
-            let step = Press { left: k.left, right: !k.left, ..Press::default() };
-            self.online_row_step(Opt::Relay, step, out);
         } else if k.ok && row == NAME && self.online_rows_locked() {
             out.push(Effect::Sound(1));
         } else if k.ok && row == NAME {
@@ -84,7 +77,6 @@ impl Menu {
         let row = self.club.profile?;
         let mut v = vec![(L::UpDown, "Move")];
         match row {
-            RELAY => v.push((L::LeftRight, "Change")),
             NAME => v.push((L::Ok, "Edit")),
             _ => v.push((L::Ok, "Open")),
         }
@@ -114,7 +106,7 @@ pub(super) fn chip(d: &mut Draw, m: &Menu, rows: &[Row], sel: usize, lay: &Lay) 
     d.hit(rect, pointer::Act::Row(i, pointer::OK));
 }
 
-/// The Profile pop-up over home: its rows (Name and Relay with their values), a line under them, home dimmed.
+/// The Profile pop-up over home: its rows (Name with its value), a line under them, home dimmed.
 pub(super) fn popup(d: &mut Draw, m: &Menu) {
     let Some(row) = m.club.profile else { return };
     d.anchor = super::super::Anchor::Span;
@@ -123,7 +115,7 @@ pub(super) fn popup(d: &mut Draw, m: &Menu) {
     d.popup(Some(pointer::Act::Press(Press { back: true, ..Press::default() })));
     let cfg = m.net.cfg.clone().unwrap_or_default();
     let name = if default_name(&cfg.name) { "Set your name".to_string() } else { cfg.name.trim().to_string() };
-    let rows = [format!("Name: {name}"), format!("Relay: < {} >", relay_name(&cfg)), "More online settings >".to_string()];
+    let rows = [format!("Name: {name}"), "More online settings >".to_string()];
     let (sw, sh) = (300.0, 74.0 + 40.0 * ROWS as f32 + 18.0);
     let [sx, sy] = [320.0 - sw / 2.0, 224.0 - sh / 2.0];
     d.box3([sx, sy, sw, sh], 14.0, [Some(INK), Some(WHITE), Some(super::super::CREAM)], 128.0);
@@ -136,8 +128,7 @@ pub(super) fn popup(d: &mut Draw, m: &Menu) {
     let help = match row {
         _ if m.online_rows_locked() => "Change these outside a lobby or a match's setup.",
         NAME => "Other players and the Daily leaderboard see this name.",
-        RELAY => "How online matches reach the internet.",
-        _ => "Chat, Netplay delay and your own relay in Settings.",
+        _ => "Relay, Chat and Netplay delay in Settings.",
     };
     d.label(help, sx + sw / 2.0, sy + sh - 30.0, 10.0, sw - 20.0, super::super::BROWN);
 }

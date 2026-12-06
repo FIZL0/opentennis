@@ -34,6 +34,8 @@ impl Page {
     /// a page of its own).
     pub(super) fn of(menu: &super::Menu) -> Self {
         let screen = if menu.screen == Screen::Confirm && !menu.online() { Screen::Chars } else { menu.screen };
+        // F88: the name keys opened from home's Profile pop-up are over home, unmoved: no slide in or out
+        let screen = if screen == Screen::Code && menu.names.from_home { Screen::Main } else { screen };
         Page { screen, saved: screen == Screen::Main && menu.saved.open }
     }
 

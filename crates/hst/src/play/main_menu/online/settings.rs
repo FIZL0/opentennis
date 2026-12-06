@@ -23,7 +23,7 @@ pub(in super::super) fn relay_hint(c: &str) -> &'static str {
 }
 
 /// The relay's words on its row: n0's, Off, or the own relay's host (its start).
-pub(in super::super) fn relay_name(cfg: &Online) -> String {
+pub(super) fn relay_name(cfg: &Online) -> String {
     match &cfg.relay {
         Relay::N0 => RELAY_CHOICES[0].into(),
         Relay::Own(url) => url.trim_start_matches("https://").trim_start_matches("http://").chars().take(18).collect(),

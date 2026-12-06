@@ -32,7 +32,7 @@ pub(super) use draw::*;
 mod team_cards;
 // F55: Settings › Online & Mods' Name and Relay
 mod settings;
-pub(super) use settings::{RELAY_CHOICES, relay_hint, relay_name};
+pub(super) use settings::{RELAY_CHOICES, relay_hint};
 // F27: Gauntlet's and Challenge's Open to online
 mod open;
 mod warm;
