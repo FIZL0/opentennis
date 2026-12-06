@@ -807,6 +807,9 @@ mod tests {
         let rand = hst_sim::rng::Rand(rand_back(rand_at(7565), draws + 1 + 394 * 24));
         let seed = hst_sim::rng::Seed { rand, shared: 0x28c7_c4a1 };
         let want = recorded_ticks(&data);
+        // T56: the recording (220 MB) and the generators' (15 MB) aren't read past here: let them go before the match
+        // plays, so the test holds only the ticks while it runs beside the other recording-heavy tests
+        drop((data, rng));
         // B775: the motions as the recording's start state has them (`anim_s05.bin`, vsync 7565): the server in its
         // serve stance and the others in their idle, run on from the screens before (the last player's idle is a
         // longer clip, near its end), so the doubles stand test reads the poses the game reads on idle ticks
