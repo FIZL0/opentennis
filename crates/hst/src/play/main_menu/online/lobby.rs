@@ -7,7 +7,7 @@
 //! lobby a seat's card takes the cursor (the host's △ on another's takes the player off, its hint on the card; a carried card says where it
 //! goes). Under the columns the scoreboard strip: Court (✕ opens the court select), Umpire (✕ opens the umpire
 //! select), Sets, Games and Mods (the host's ✕ steps them on; a tap on their ‹ › halves steps them back or on). Along
-//! the bottom Leave, the chat box (the last lines heard; ✕ types) and the host's big Start ("n of N ready · who is
+//! the bottom Leave, and the host's big Start ("n of N ready · who is
 //! still picking") or a guest's Ready / Not ready. What the buttons do is only in the legend strip.
 
 use super::super::frame::{self, Cell, Thumb};
@@ -71,7 +71,7 @@ fn bar_top(t: f32) -> f32 {
 const CODE_W: [f32; 2] = [100.0, 330.0];
 
 impl Menu {
-    /// M121: the lobby's rows under the select's columns (the strip; Leave, the chat box, Start), across the columns'
+    /// M121: the lobby's rows under the select's columns (the strip; Leave, Start), across the columns'
     /// width; its `stage` is the columns' view.
     pub(in super::super) fn lobby_foot(&self) -> frame::Geo {
         let [_, t, _, b] = self.grid.view;
@@ -184,7 +184,7 @@ impl Menu {
 }
 
 /// M121: the lobby around the select's columns (`roster::chars` draws them on both screens, then this): the top bar's
-/// buttons; on the lobby each seat's focus and a carried card; the strip; Leave, the chat box and Start.
+/// buttons; on the lobby each seat's focus and a carried card; the strip; Leave and Start.
 /// While this machine's players pick (`Screen::Chars`) none of it has the cursor, and a tap reaches the settings, the
 /// code and Leave (`Act::Lobby`), not the seats, Start or Ready (the players ready on the select first).
 pub(in super::super) fn over(d: &mut Draw, m: &Menu) {

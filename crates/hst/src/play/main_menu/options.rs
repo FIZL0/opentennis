@@ -420,7 +420,7 @@ fn save_bug_report() {
     *BUG_REPORT.lock().unwrap() = Some(r);
 }
 
-/// B874/B873: whether the last bug report went to the phone's share sheet (mail, chat, a drive: the player picks).
+/// B874/B873: whether the last bug report went to the phone's share sheet (mail, a messenger, a drive: the player picks).
 static BUG_REPORT_SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// B873: whether iOS showed the share sheet (it opens a moment after the save, on the main thread).
