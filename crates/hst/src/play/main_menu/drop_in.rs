@@ -18,10 +18,10 @@ impl Menu {
     }
 
     /// T38: the paused match's line-up from the menu's own state, as its launch told the match (`challenge_flags`,
-    /// `daily_flags`, `gauntlet_flags`), not the match's process-wide flags: (a Challenge's or Daily challenge's, nobody
-    /// joins; a Gauntlet run's).
+    /// `daily_flags`, `gauntlet_flags`, a team-up's challenge), not the match's process-wide flags: (a Challenge's, team-up
+    /// or not, or a Daily challenge's, nobody joins; a Gauntlet run's).
     fn drop_in_lineup(&self) -> (bool, bool) {
-        let challenge = self.challenge.setup.is_some() && self.challenge.playing && !self.challenge.team;
+        let challenge = self.challenge.setup.is_some() && self.challenge.playing;
         (challenge || self.daily_end_menu().is_some(), self.gauntlet.playing && !self.gauntlet.team)
     }
 
@@ -140,6 +140,29 @@ mod tests {
         m.gauntlet.playing = true;
         assert_eq!(m.drop_in_open(), [false, true, false, false]);
         m.gauntlet.team = true;
+        assert_eq!(m.drop_in_open(), [false, true, true, true]);
+        m.gauntlet.playing = false;
+        // a Challenge's line-up (a team-up's too) is the challenge's: nobody joins
+        let entry = crate::play::challenge::Entry { id: 2, rank: 0, wins_needed: 1, reward: None, was_cleared: false, cleared_count: 0 };
+        let setup = crate::play::challenge::Setup {
+            entry,
+            doubles: true,
+            court: 1,
+            umpire: 0,
+            sets: 1,
+            games: 4,
+            grade: None,
+            handicap: None,
+            fixed_camera: false,
+            markers_off: false,
+            cpus: vec![],
+        };
+        m.challenge.setup = Some(setup);
+        m.challenge.playing = true;
+        assert_eq!(m.drop_in_open(), [false; 4]);
+        m.challenge.team = true;
+        assert_eq!(m.drop_in_open(), [false; 4]);
+        m.challenge.playing = false;
         assert_eq!(m.drop_in_open(), [false, true, true, true]);
     }
 }
