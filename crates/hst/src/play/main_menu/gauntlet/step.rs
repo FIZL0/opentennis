@@ -466,7 +466,8 @@ impl Menu {
         if self.gauntlet.playing {
             save_game::clear_result();
         }
-        a
+        // F91: past the top rung, the computer players on the climb's override
+        self.gauntlet_raised_flags(a)
     }
 
     /// Every frame (`after_result`): back from a run's match, its result taken: a win is a rung up and the Ladder, a
