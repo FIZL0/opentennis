@@ -1457,6 +1457,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **T65** (follow-up, critical) make the test `play::netplay::tests::a_watcher_who_leaves_while_loading_doesnt_hold_the_cup_match` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::a_watcher_who_leaves_while_loading_doesnt_hold_the_cup_match
 - [x] **T66** (follow-up, critical) make the test `play::netplay::tests::flags_carry_markers_off` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::flags_carry_markers_off
 - [x] **T62** (follow-up, critical) make the test `play::netplay::tests::a_cup_match_waits_for_its_watcher` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::a_cup_match_waits_for_its_watcher
+- [x] **T67** (follow-up, critical) make the test `play::netplay::tests::flags_carry_the_court_mod_id` stop growing: it held 8 GB in s3 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::netplay::tests::flags_carry_the_court_mod_id
 
 
 ### Shots
