@@ -454,7 +454,7 @@ mod tests {
         app.world_mut().resource_mut::<Pending>().0[0] = Some(inspect::Act::Win);
         app.update();
         assert_eq!(motion(&app), MOTIONS[2], "the win waits for the emote to end");
-        // played out (back to the pose), the win goes
+        // played out (the next update returns it to the pose), the win goes
         out(&mut app);
         app.update();
         app.world_mut().resource_mut::<Pending>().0[0] = Some(inspect::Act::Win);
