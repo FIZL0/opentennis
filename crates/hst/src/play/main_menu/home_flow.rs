@@ -42,6 +42,12 @@ impl Menu {
         (self.screen, self.sel) = (Screen::Main, self.main_at(Row::Local));
     }
 
+    /// B946: whether the match being played is a cup's (its result screen's pills `next::cup_pills`): a Tournament's
+    /// match launched and not back yet, offline or in an online lobby's cup.
+    pub(super) fn cup_end_menu(&self) -> bool {
+        self.tour.playing.is_some()
+    }
+
     /// M196: what the match's result screen chose (`match_stats::next`), done once the menu is back: Rematch launches
     /// the same setup again (the court and umpire it drew too; online, `online_rematch`), New Match opens the select
     /// with everyone's picks kept, to be readied again; Return to the Menu / Back to Lobby are where it came back.
@@ -49,6 +55,9 @@ impl Menu {
     pub(super) fn after_result(&mut self, out: &mut Vec<Effect>) {
         use crate::play::match_stats::next::{self, Next};
         use std::sync::atomic::Ordering::Relaxed;
+        // B946: a cup's match on (local or online): its result screen offers Next Match only, never Rematch (set here
+        // every frame, the match's too: the menu's step runs during it)
+        next::set_cup(self.cup_end_menu());
         // M195: the saved matches, read once the menu is up
         self.saved_refresh();
         // F8: back from a cup's match: its Standings, whatever the result screen chose
@@ -88,3 +97,6 @@ impl Menu {
         }
     }
 }
+
+#[cfg(test)]
+mod cup_tests;

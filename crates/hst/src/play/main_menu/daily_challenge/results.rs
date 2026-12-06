@@ -32,9 +32,14 @@ impl Menu {
 
     /// B894: back from an offline Daily tier with its result in the run, the end-of-match menu's `pick` done: Next
     /// Match (the run going on) opens the next tier's player pick as Play on the page does, Return to the Menu goes
-    /// home as ○ on the page does; anything else (none, Next Match with the run over) leaves the page up.
+    /// home as ○ on the page does; anything else (none, Next Match with the run over) leaves the page up. F84: every
+    /// tier won opens the celebration instead.
     pub(super) fn daily_after_menu(&mut self, pick: Option<crate::play::match_stats::next::Next>, out: &mut Vec<Effect>) {
         use crate::play::match_stats::next::Next;
+        // F84: the day's last tier won: the celebration, whatever was picked
+        if self.net.daily.shown().is_some_and(|r| r.cleared as usize >= TIERS) {
+            return self.daily_celebrate_open(out);
+        }
         match pick {
             Some(Next::NextMatch) if self.net.daily.next_tier().is_some() => self.daily_pick(out),
             Some(Next::Menu) => {

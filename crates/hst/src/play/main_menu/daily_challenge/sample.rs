@@ -4,7 +4,8 @@ use super::*;
 
 /// `HST_MENU=online-daily`: the page with today's run two tiers in and a sample board (nothing read or written);
 /// F58 `online-daily-doubles` the Doubles daily's (a computer partner), `-board` after either the Leaderboard row
-/// chosen; F70 with `HST_DAILY_MODDED=1` the Modded daily's (the Stock daily's without).
+/// chosen; F70 with `HST_DAILY_MODDED=1` the Modded daily's (the Stock daily's without); F84 `-champion` after either
+/// every tier won, the celebration up.
 pub(in super::super) fn sample(m: &mut Menu) {
     let menu = std::env::var("HST_MENU").unwrap_or_default();
     let doubles = menu.contains("-doubles");
@@ -12,7 +13,11 @@ pub(in super::super) fn sample(m: &mut Menu) {
     let _ = d.today(&board::today());
     // F70: `HST_DAILY_MODDED` (or `HST_DAILY_STORE`) the Modded daily's page
     d.modded = ["HST_DAILY_MODDED", "HST_DAILY_STORE"].iter().any(|v| std::env::var_os(v).is_some());
-    let run = Run { you: 6, cleared: 2, games: [6, 3], ratings: vec![84, 71], ..Run::default() };
+    let champion = menu.ends_with("-champion");
+    let run = match champion {
+        true => Run { you: 6, cleared: TIERS as u8, games: [19, 6], ratings: vec![84, 71, 90, 77, 88], over: true, ..Run::default() },
+        false => Run { you: 6, cleared: 2, games: [6, 3], ratings: vec![84, 71], ..Run::default() },
+    };
     d.duo = doubles;
     let kind = d.kind();
     *d.run_mut(kind) = Some(if doubles { Run { team: Some(team_name("You", "Computer")), partner: Some(2), ..run } } else { run });
@@ -28,8 +33,8 @@ pub(in super::super) fn sample(m: &mut Menu) {
         .collect();
     list.push(d.shown().map(|r| d.entry_of(r, kind, "You")).unwrap());
     *d.board_of(kind).lock().unwrap() = Board { day: d.saved.day.clone(), list: Some(board::ranked(list)), ..Board::default() };
-    d.open = true;
-    m.sel = if menu.ends_with("-board") { BOARD_ROW } else { d.first_row() };
+    (d.open, d.celebrate) = (true, champion);
+    m.sel = if menu.ends_with("-board") { BOARD_ROW } else if champion { celebrate::LEADERBOARD } else { d.first_row() };
     if std::env::var_os("HST_DAILY_STORE").is_some() {
         store_sample(m);
     }
