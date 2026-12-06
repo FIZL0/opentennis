@@ -168,7 +168,8 @@ pub(in crate::play::main_menu) fn top(d: &mut Draw, m: &Menu) {
     let [l, t, r, _] = m.grid.view;
     // B933: the name of the Clubhouse tile that opened it (Continue's, for a saved match's lobby), else its own
     let title = m.club.came.map_or(LOBBY_TITLE, super::super::clubhouse::tile_name);
-    super::super::title_bar::chipped(None, || d.title_bar(title, LOBBY_BAND));
+    // B952: under the touch pad's shoulder row on a phone on its side
+    super::super::title_bar::dropped(m.pad_drop(), || super::super::title_bar::chipped(None, || d.title_bar(title, LOBBY_BAND)));
     band(d, m, l + MARGIN * PX, t + super::super::look::TOP_BAR * PY + m.pad_drop(), r - l - 2.0 * MARGIN * PX);
 }
 

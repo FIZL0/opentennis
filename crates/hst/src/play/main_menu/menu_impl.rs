@@ -267,6 +267,11 @@ impl Menu {
         // B616: the local confirm screen's cards carry the handicap stepper
         let stepper = !self.online() && matches!(self.screen, Screen::Confirm | Screen::Playing);
         let compact = std::array::from_fn(|p| self.compact(p));
+        // B952: online on a touch screen on its side, between the touch pad's stick and face buttons
+        let (l, r) = match self.lobby_sides() {
+            [left, right] if self.online() => (left - roster::MARGIN * roster::PX, right + roster::MARGIN * roster::PX),
+            _ => (l, r),
+        };
         if stepper { roster::columns_stepped([l, t + band, r, b], self.lobby_cards(), compact, true) } else { roster::columns_mixed([l, t + band, r, b], self.lobby_cards(), compact) }
     }
 

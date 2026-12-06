@@ -17,6 +17,10 @@ pub(super) struct Reach {
     pub(super) pad_top: Option<f32>,
     /// The face buttons' left edge.
     pub(super) face_left: Option<f32>,
+    /// B952: the boxes (left, top, right, bottom) round the face buttons and round the menus' fixed stick: the online
+    /// lobby's cards, strip and Start keep between them on a screen on its side.
+    pub(super) face: Option<[f32; 4]>,
+    pub(super) stick: Option<[f32; 4]>,
 }
 
 impl Reach {
@@ -34,7 +38,18 @@ impl Reach {
             row: row.filter(|_| !upright).map(|r| y(r.max.y)),
             pad_top: row.filter(|_| upright).map(|r| y(r.min.y)),
             face_left: face_left.map(x),
+            ..Default::default()
         }
+    }
+
+    /// B952: with the touch pad's face buttons' and stick's boxes (`touch_pad::pad_zones`, logical px) on the same
+    /// window and view as `of`.
+    pub(super) fn with_pad(self, view: Rect, share: f32, vshare: f32, face: Rect, stick: Rect) -> Reach {
+        let (vw, vh) = (view.width().max(1e-3), view.height().max(1e-3));
+        let x = |px: f32| ((px - view.min.x) / vw * 100.0 - 50.0 * (1.0 - share)) * 6.4 / share;
+        let y = |py: f32| ((py - view.min.y) / vh * 100.0 - 50.0 * (1.0 - vshare)) * 4.48 / vshare;
+        let unit = |r: Rect| [x(r.min.x), y(r.min.y), x(r.max.x), y(r.max.y)];
+        Reach { face: Some(unit(face)), stick: Some(unit(stick)), ..self }
     }
 
     /// `rect` (left, top, right, bottom) out to the window's edges where it reaches them.
@@ -60,7 +75,12 @@ pub(super) fn of_window(w: &Window, k: f32) -> Reach {
     let size = Vec2::new(w.width(), w.height());
     let (share, vshare) = widescreen::menu_shares(widescreen::aspect(w), k);
     let row = super::super::touch_pad::row_box(size);
-    Reach::of(size, widescreen::view(size), share, vshare, row, super::super::touch_pad::face_left(size))
+    let view = widescreen::view(size);
+    let reach = Reach::of(size, view, share, vshare, row, super::super::touch_pad::face_left(size));
+    match super::super::touch_pad::zones(size) {
+        Some([_, face, stick]) => reach.with_pad(view, share, vshare, face, stick),
+        None => reach,
+    }
 }
 
 /// B936b: the menus' grid on a `size` window (logical px) with the touch pad on at Menu Size `k`, the device's
@@ -72,7 +92,8 @@ pub(super) fn touch_grid(size: Vec2, safe: [f32; 4], k: f32) -> super::Grid {
     let aspect = view.width() / view.height();
     let (share, vshare) = super::super::widescreen::menu_shares(aspect, k);
     let (row, face) = super::super::touch_pad::pad_edges(size, safe);
-    let reach = Reach::of(size, view, share, vshare, Some(row), Some(face));
+    let [_, face_box, stick] = super::super::touch_pad::pad_zones(size, safe);
+    let reach = Reach::of(size, view, share, vshare, Some(row), Some(face)).with_pad(view, share, vshare, face_box, stick);
     super::Grid { reach, ..super::Grid::fit_at(aspect, k) }
 }
 
