@@ -26,11 +26,10 @@ use jni::{JNIEnv, JavaVM};
 static LOG: OnceLock<std::fs::File> = OnceLock::new();
 
 /// stdout and stderr into `dir/hst-log.txt` as well as logcat (android-activity's forwarder, which they went to
-/// before), fresh each launch. Call first thing in `android_main`.
+/// before), fresh each launch (older ones in `logs/`). Call first thing in `android_main`.
 pub fn log_to_files(dir: &std::path::Path) {
-    let path = dir.join("hst-log.txt");
-    let _ = std::fs::rename(&path, dir.join("hst-log-previous.txt"));
-    let Ok(file) = std::fs::File::create(&path) else { return };
+    // B958: each launch's own file in `logs/` too, as on the desktops (`logfile.rs`: hst-log.txt is it, hard-linked)
+    let Some(file) = crate::logfile::launch_log(dir) else { return };
     let file = LOG.get_or_init(|| file);
     // a pipe over fds 1 and 2; a thread copies what comes through into the file and on to the old fd 2 (logcat)
     let mut fds = [0; 2];

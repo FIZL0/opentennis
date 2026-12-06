@@ -2,13 +2,18 @@
 //! to /dev/null or the journal) logs into `hst-log.txt` beside settings.txt, the launch before's kept as
 //! `hst-log-previous.txt` (reopening after a crash would otherwise overwrite the crash's log), with the frame-rate log
 //! on: as the phones do (`android.rs`, `ios.rs`). A terminal, pipe or file on stderr keeps it.
-//! Each launch's log is its own file in `logs/` too ([`launch_log`], B850b), so a `--shot` run never rotates a player's out.
+//! Each launch's log is its own file in `logs/` too ([`launch_log`], B850b), so a `--shot` run never rotates a player's out;
+//! the phones' too (B958), and a launch that played online keeps its log apart ([`keep_online`]).
 
-use bevy::log::{BoxedFmtLayer, tracing_subscriber};
-use bevy::prelude::*;
-use std::os::fd::AsRawFd;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use {
+    bevy::log::{BoxedFmtLayer, tracing_subscriber},
+    bevy::prelude::*,
+    std::os::fd::AsRawFd,
+};
 
 /// stdout and stderr into `dir/hst-log.txt` when nobody reads them. Call before the app's threads start.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn unwatched_to(dir: &std::path::Path) {
     // SAFETY: isatty/fstat on fd 2 and dup2 of a file this function opened, before any thread of ours writes
     unsafe {
@@ -27,14 +32,62 @@ pub fn unwatched_to(dir: &std::path::Path) {
 }
 
 /// `LogPlugin::fmt_layer`: the engine's log on stderr, coloured only on a terminal (the codes would litter the file).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn layer(_: &mut App) -> Option<BoxedFmtLayer> {
     // SAFETY: isatty only reads fd 2's state
     let tty = unsafe { libc::isatty(2) } == 1;
     Some(Box::new(tracing_subscriber::fmt::Layer::default().with_ansi(tty).with_writer(std::io::stderr)))
 }
 
-/// How many launches' logs `logs/` keeps.
+/// How many launches' logs `logs/` keeps of each kind (players', `--shot` runs', online matches').
 const KEEP_LOGS: usize = 20;
+
+/// This launch's file in `logs/`.
+static OWN: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// What ends a launch log's name, by kind: a player's launch has none.
+const SHOT: &str = "-shot.txt";
+const ONLINE: &str = "-online.txt";
+
+/// B958: this launch played an online match: its log in `logs/` becomes `…-online.txt`, a kind of its own, so however
+/// many launches come after, the newest [`KEEP_LOGS`] online ones stay (an online report's log had been pushed out).
+/// The file's renamed while it's written to (`hst-log.txt`, its hard link, goes on as it was).
+pub fn keep_online() {
+    let mut own = OWN.lock().unwrap();
+    // a `--shot` run's stays a shot run's (it mustn't push a player's online logs out)
+    let Some(path) = own.as_ref().filter(|p| Kind::of(p) == Some(Kind::Player)) else { return };
+    let Some(stem) = path.to_string_lossy().strip_suffix(".txt").map(str::to_owned) else { return };
+    let to = std::path::PathBuf::from(format!("{stem}{ONLINE}"));
+    if std::fs::rename(path, &to).is_ok() {
+        if let Some(dir) = to.parent() {
+            prune(dir, KEEP_LOGS, Kind::Online);
+        }
+        *own = Some(to);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Player,
+    Shot,
+    Online,
+}
+
+impl Kind {
+    fn of(p: &std::path::Path) -> Option<Kind> {
+        let name = p.to_string_lossy();
+        if !name.ends_with(".txt") {
+            return None;
+        }
+        Some(if name.ends_with(SHOT) {
+            Kind::Shot
+        } else if name.ends_with(ONLINE) {
+            Kind::Online
+        } else {
+            Kind::Player
+        })
+    }
+}
 
 /// B850b: this launch's log file: a new `dir/logs/<UTC time>-<pid>.txt` each launch, the newest [`KEEP_LOGS`] of each
 /// kind (players' launches, `--shot` runs) kept.
@@ -48,7 +101,8 @@ pub fn launch_log(dir: &std::path::Path) -> Option<std::fs::File> {
     let name = format!("{}-{}{}.txt", crate::utc_stamp::now(), std::process::id(), if shot { "-shot" } else { "" });
     let own = logs.join(name);
     let file = std::fs::File::create(&own).ok();
-    prune(&logs, KEEP_LOGS, shot);
+    prune(&logs, KEEP_LOGS, if shot { Kind::Shot } else { Kind::Player });
+    *OWN.lock().unwrap() = file.is_some().then(|| own.clone());
     if shot {
         return file;
     }
@@ -58,17 +112,17 @@ pub fn launch_log(dir: &std::path::Path) -> Option<std::fs::File> {
         Some(f) if std::fs::hard_link(&own, &path).is_ok() => Some(f),
         _ => {
             let _ = std::fs::remove_file(&own);
+            *OWN.lock().unwrap() = None;
             std::fs::File::create(&path).ok()
         }
     }
 }
 
-/// The newest `keep` launch logs in `dir` of one kind (`--shot` runs' or players', so shot runs never push a player's
-/// out) by name (a UTC time first, so by when they were made), the rest deleted.
-fn prune(dir: &std::path::Path, keep: usize, shot: bool) {
+/// The newest `keep` launch logs in `dir` of one kind (`--shot` runs', players' or online matches', so one kind never
+/// pushes another's out) by name (a UTC time first, so by when they were made), the rest deleted.
+fn prune(dir: &std::path::Path, keep: usize, kind: Kind) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let kind = |p: &std::path::Path| p.extension().is_some_and(|x| x == "txt") && p.to_string_lossy().ends_with("-shot.txt") == shot;
-    let mut names: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| kind(p)).collect();
+    let mut names: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| Kind::of(p) == Some(kind)).collect();
     names.sort();
     let extra = names.len().saturating_sub(keep);
     for p in &names[..extra] {
@@ -86,12 +140,32 @@ mod tests {
             std::fs::write(dir.join(format!("2026-12-0{n}_00-00-00-1.txt")), "x").unwrap();
             std::fs::write(dir.join(format!("2026-12-0{n}_00-00-01-2-shot.txt")), "x").unwrap();
         }
-        // shot runs' logs pruned on their own: a player's are all still there
-        super::prune(&dir, 2, true);
-        super::prune(&dir, 2, false);
+        std::fs::write(dir.join("2026-12-00_00-00-02-3-online.txt"), "x").unwrap();
+        // shot runs' logs pruned on their own: a player's are all still there; an online match's outlives both
+        super::prune(&dir, 2, super::Kind::Shot);
+        super::prune(&dir, 2, super::Kind::Player);
         let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
-        assert_eq!(left, ["2026-12-03_00-00-00-1.txt", "2026-12-03_00-00-01-2-shot.txt", "2026-12-04_00-00-00-1.txt", "2026-12-04_00-00-01-2-shot.txt"]);
+        assert_eq!(left, ["2026-12-00_00-00-02-3-online.txt", "2026-12-03_00-00-00-1.txt", "2026-12-03_00-00-01-2-shot.txt", "2026-12-04_00-00-00-1.txt", "2026-12-04_00-00-01-2-shot.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_online_launch_keeps_its_log() {
+        let dir = std::env::temp_dir().join(format!("hst-logs-online-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let own = dir.join("2026-12-06_00-00-00-1.txt");
+        let mut f = std::fs::File::create(&own).unwrap();
+        *super::OWN.lock().unwrap() = Some(own.clone());
+        super::keep_online();
+        super::keep_online();
+        // renamed once, and the open file goes on writing into it
+        std::io::Write::write_all(&mut f, b"after").unwrap();
+        let to = dir.join("2026-12-06_00-00-00-1-online.txt");
+        assert!(!own.exists());
+        assert_eq!(std::fs::read(&to).unwrap(), b"after");
+        assert_eq!(super::Kind::of(&to), Some(super::Kind::Online));
+        *super::OWN.lock().unwrap() = None;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -46,7 +46,8 @@ struct Snap {
 
 #[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct ReplayCamera {
-    shots: Vec<CameraShot>,
+    /// Shared, as the director's (B958).
+    shots: std::sync::Arc<[CameraShot]>,
     pub(super) picks: ReplayPicks,
     /// The last point played (its shots and the tick it ended), and the one a replay shows.
     live: Vec<Rec>,
@@ -83,7 +84,7 @@ pub(super) struct ReplayCamera {
 impl ReplayCamera {
     pub(super) fn new(shots: Vec<CameraShot>, lists: ReplayCameras) -> Self {
         ReplayCamera {
-            shots,
+            shots: shots.into(),
             picks: ReplayPicks::new(lists),
             live: vec![],
             live_end: 0,

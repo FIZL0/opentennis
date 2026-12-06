@@ -6,12 +6,13 @@ use bevy::log::{BoxedLayer, tracing_subscriber};
 use bevy::prelude::*;
 use std::os::fd::AsRawFd;
 
-/// stderr into `Documents/hst-log.txt`, fresh each launch (the one before kept as `hst-log-previous.txt`). Call first thing in `main`.
+/// stderr into `Documents/hst-log.txt`, fresh each launch (the one before kept as `hst-log-previous.txt`, older ones in
+/// `logs/`). Call first thing in `main`.
 pub fn log_to_documents(docs: &std::path::Path) {
     let _ = std::fs::create_dir_all(docs);
-    // B951: the launch before's kept (a bug report sent after reopening the app carries it)
-    let _ = std::fs::rename(docs.join("hst-log.txt"), docs.join("hst-log-previous.txt"));
-    if let Ok(f) = std::fs::File::create(docs.join("hst-log.txt")) {
+    // B951: the launch before's kept (a bug report sent after reopening the app carries it); B958: and each launch's
+    // in Documents/logs/ as on the desktops, the newest of each kind (an online match's apart) kept (`logfile.rs`)
+    if let Some(f) = crate::logfile::launch_log(docs) {
         // SAFETY: plain dup2 of an open file over fd 2
         unsafe { libc::dup2(f.as_raw_fd(), 2) };
     }

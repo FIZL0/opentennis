@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B958** (follow-up, high) Online matches run at a lower frame rate than offline ones on the same PC (user 2026-12-06; 9070 XT, 1080p, 120 fps cap, vsync off, doubles, 1 human + 3 CPU, match report ~/.local/share/hst/match-debug/2026-12-05_19-37-41.txt; that session's full log was pruned from logs/). Reproduce with a local host+join online match (as in context/r21), run with HST_FPS on both, compare frame times to the same setup offline; find what costs the time per frame (rollback resims, snapshot save/restore, net polling on the main thread, per-frame allocations) and cut it so an online match holds the same fps as offline. Sim results must stay bit-exact (replay and netplay tests). Journal before/after frame-time numbers. Also keep more launch logs in logs/ (or never prune a log of a session that played an online match) so the next report has its full log. | files: crates/hst-play/src/play/netplay.rs, crates/hst-play/src/play/rollback.rs, crates/hst-play/src/play/snapshot.rs, crates/hst-base/src/net.rs, crates/hst-base/src/net/**, crates/hst-base/src/logfile.rs, crates/hst-base/src/stall.rs
 - [ ] **V8** Release: bump the version where the project keeps it, per its versioning rules (agent-runner's: docs/SETUP.md#versions), move CHANGELOG.md's Unreleased entries under the new version heading, commit to main so the release workflow tags and publishes it. Check: the release workflow passed (gh run list) and gh release view shows the new tag | after: all | held: yes
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
@@ -28,6 +27,8 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **B959** (follow-up, normal) Online runs launched with --fps 120 ran at 240 fps (logged 'fps cap 120'); offline honours it. Find why the online match ignores the frame cap and fix it (B958 journal) | files: crates/hst-base/src/graphics.rs, crates/hst/src/main.rs
+- [ ] **B960** (follow-up, normal) Online desync check formats the whole match state as text every 30 ticks (~130 us on desktop, a spike on phones): hash the state without building the text, keeping desync reports (B958 journal) | files: crates/hst-play/src/play/rollback.rs, crates/hst-play/src/play/snapshot.rs | test: rollback
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
