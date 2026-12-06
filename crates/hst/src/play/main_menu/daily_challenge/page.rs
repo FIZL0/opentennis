@@ -98,6 +98,11 @@ impl Menu {
             return;
         }
         let next = self.net.daily.next_tier();
+        // F87: opened with Online on: Play opens the lobby teaming up on the Daily challenge (its roster the select)
+        let play = next.is_some() && (self.sel == PLAY_ROW || next == Some(self.sel)) && self.net.daily.fetch.is_none();
+        if play && self.club_lobby_at_select(crate::net::daily::TEAM_DAILY, out) {
+            return;
+        }
         match self.sel {
             BOARD_ROW => {
                 self.net.daily.name_later = false;

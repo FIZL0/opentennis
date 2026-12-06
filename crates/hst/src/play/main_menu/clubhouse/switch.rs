@@ -2,7 +2,7 @@
 //! toggle top left: off, the mode tiles play here (a second controller joins on the character select); on, they play
 //! in a lobby, and the toggle shows the session's code, the one every lobby it hosts gives friends. L1 / R1 (Q / E on the
 //! keyboard) flip it from anywhere on home, ✕ on it or a tap too; ↑ from the top tiles reaches it. A page a mode tile
-//! opens names who's playing in a chip on its title band (`chip`).
+//! opens names who's playing in a chip on its title band (`chip`); F87: with Online on, "Joinable:" and the code.
 
 use super::*;
 
@@ -35,7 +35,32 @@ pub(super) const MODES: [Row; 5] = [Row::Local, Row::Tournament, Row::Challenge,
 /// The chip a page opened from the Clubhouse tile `label` shows on its title band: who's playing, for a mode tile.
 pub(in crate::play::main_menu) fn chip(m: &Menu, label: Option<&'static str>) -> Option<&'static str> {
     let label = label?;
-    (on() && MODES.iter().any(|&r| name(r) == label)).then(|| m.club.party.words())
+    (on() && MODES.iter().any(|&r| name(r) == label)).then(|| m.party_chip())
+}
+
+impl Menu {
+    /// F87: who's playing in the chip's words: with Online on, "Joinable: " and the session's code (the one the
+    /// lobby it hosts gives friends) until a lobby someone else hosts is joined (that lobby says Online).
+    pub(in crate::play::main_menu) fn party_chip(&self) -> &'static str {
+        match self.club.party {
+            Party::Online if self.net.room.is_none() || self.net.hosting => joinable(&crate::net::session_code()),
+            Party::Online => Party::Online.words(),
+            p => p.words(),
+        }
+    }
+}
+
+/// F87: "Joinable: CODE", kept for the frames that draw it (the chip's words live as long as the menu; one per code).
+fn joinable(code: &str) -> &'static str {
+    static WORDS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let want = format!("Joinable: {code}");
+    let mut all = WORDS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(w) = all.iter().find(|w| **w == want) {
+        return w;
+    }
+    let w: &'static str = Box::leak(want.into_boxed_str());
+    all.push(w);
+    w
 }
 
 impl Menu {

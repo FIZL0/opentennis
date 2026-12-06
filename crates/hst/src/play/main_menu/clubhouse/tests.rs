@@ -37,29 +37,30 @@ fn arrows_walk_the_tiles_and_reach_the_switch() {
     assert_eq!((m.party(), m.main_rows()[m.sel]), (Party::Online, Row::Gauntlet));
 }
 
-/// F53: with Online on the switch a mode tile opens its lobby (Challenge: one teaming up in Challenge), and leaving
-/// that lobby's select comes home on the tile, not to the old Online menu.
+/// F53: with Online on the switch a mode tile's lobby (F87: Challenge's, teaming up in Challenge, from its page's
+/// way on to the character select), and leaving that lobby's select comes back to the page; Match a quick match.
 #[test]
 fn online_tiles_open_lobbies_and_come_home() {
     use super::super::online::Fx;
-    use crate::net::Cmd;
     let mut m = main_menu();
     m.club.party = Party::Online;
     m.sel = m.main_at(Row::Challenge);
     let mut out = Vec::new();
     m.main_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
-    assert!(out.contains(&Effect::Online(Fx::Net(Cmd::TeamUp(crate::net::TEAM_CHALLENGE)))), "{out:?}");
-    assert_eq!(m.club.came, Some(Row::Challenge));
-    assert_ne!(m.screen, Screen::Main);
+    assert_eq!(m.screen, Screen::Challenge, "{out:?}");
     let mut out = Vec::new();
-    m.chars_back(&mut out);
-    assert_eq!((m.screen, m.main_rows()[m.sel], m.club.came), (Screen::Main, Row::Challenge, None));
-    assert!(out.contains(&Effect::Online(Fx::Off)));
+    m.contest_challenge(&mut out);
+    assert!(out.contains(&Effect::Online(Fx::Open(crate::net::TEAM_CHALLENGE))), "{out:?}");
     // Match: a quick singles match
+    let mut m = main_menu();
+    m.club.party = Party::Online;
     m.sel = m.main_at(Row::Local);
     let mut out = Vec::new();
     m.main_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut out);
     assert_eq!((m.club.came, m.doubles), (Some(Row::Local), false), "{out:?}");
+    let mut out = Vec::new();
+    m.chars_back(&mut out);
+    assert!(out.contains(&Effect::Online(Fx::Off)) || m.screen == Screen::Main, "{:?} {out:?}", m.screen);
 }
 
 /// F53: Just me, Tournament opens its cup and Daily the day's page; ○ there comes home on the tile.

@@ -23,6 +23,8 @@ mod bar;
 mod co_op;
 mod contest;
 mod layout;
+// F87: Online on, a mode tile's own page first
+mod page_first;
 // M203: the Find a lobby tile's live count
 mod lobby_count;
 mod player_card;
@@ -37,6 +39,8 @@ mod tests_back;
 mod tests_hover;
 #[cfg(test)]
 mod tests_order;
+#[cfg(test)]
+mod tests_page_first;
 mod tiles;
 
 use self::backdrop::*;
@@ -88,6 +92,9 @@ pub(super) struct Club {
     count: lobby_count::Count,
     /// B929: the Online toggle switched off with another person in the kept lobby: Leave / Cancel asked, its row.
     pub(in crate::play::main_menu) off_ask: Option<usize>,
+    /// F87: the host played alone from a lobby a mode's page opened (nobody joined): that page's next character
+    /// selects open here, not a lobby, until home (`club_lobby_at_select`).
+    alone: bool,
 }
 
 /// F53: the Clubhouse's rows: Match, the other four mode tiles, the update
@@ -274,7 +281,8 @@ impl Menu {
 
     /// F53: ✕ on row `r` as who's playing has it. Just me and Friends here: Tournament its cup, Daily the day's page.
     /// Online (after the newer-version popup, once): Match a quick match, Tournament a lobby cup, Challenge, Gauntlet
-    /// and Daily a lobby teaming up against the computer in that mode; Find a lobby the lobbies found.
+    /// and Daily their own page (F87: the lobby teaming up in that mode at its character select; a kept lobby at
+    /// once); Find a lobby the lobbies found.
     pub(super) fn club_open(&mut self, dev: Dev, r: Row, out: &mut Vec<Effect>) {
         let online = self.club.party == Party::Online || r == Row::FindLobby;
         match r {
@@ -283,6 +291,8 @@ impl Menu {
                 (self.stale, self.club.pending) = ((Some(0), true), Some(r));
                 out.push(Effect::Sound(2));
             }
+            // F87: Challenge, Gauntlet and Daily open their own page first; the lobby comes at the character select
+            _ if online && self.club_page_first(r) => self.club_page_open(r, out),
             _ if online => {
                 self.online_prep(dev, out);
                 self.club.came = Some(r);
@@ -326,6 +336,7 @@ impl Menu {
     pub(super) fn club_settle(&mut self) {
         let home = self.screen == Screen::Main && !self.saved.open;
         if home {
+            self.club.alone = false;
             let rows = self.main_rows();
             self.club.mode = rows.get(self.sel).copied().filter(|r| switch::MODES.contains(r));
         }
@@ -361,7 +372,7 @@ impl Menu {
         if !on() || !deeper || self.club.mode.is_none() {
             return None;
         }
-        Some(if self.online() { Party::Online.words() } else { self.club.party.words() })
+        Some(if self.online() && self.club.party != Party::Online { Party::Online.words() } else { self.party_chip() })
     }
 
     /// B815: ✕ on home row `r`: the page it opens comes back to it (`club_return`).
