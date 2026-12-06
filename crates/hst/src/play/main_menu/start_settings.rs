@@ -20,6 +20,8 @@ impl Menu {
             && !self.mod_asking()
             && self.switch.is_none()
             && self.reset_ask.is_none()
+            // F88: the name chip's Profile pop-up takes every press
+            && self.club.profile.is_none()
     }
 
     /// Start on the main menu: Settings, back from it to the highlighted tile (`club_chose`). Whether it took the press.

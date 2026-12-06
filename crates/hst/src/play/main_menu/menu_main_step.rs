@@ -71,7 +71,7 @@ impl Menu {
                 #[cfg(not(target_arch = "wasm32"))]
                 Row::Quit => out.push(Quit),
                 // the list menu has none of these (the Clubhouse's own, `club_opens`)
-                Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => {}
+                Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode | Row::Profile => {}
             }
         }
     }

@@ -38,6 +38,8 @@ pub(super) enum Row {
     /// F53: with Online on the switch, the open lobbies, and Join by code.
     FindLobby,
     JoinCode,
+    /// F88: the Clubhouse's name chip (left of Settings): your online name, its Profile pop-up (`clubhouse::profile`).
+    Profile,
 }
 
 
@@ -226,7 +228,7 @@ fn backdrop(r: Row) -> [f32; 3] {
         Row::ModUpdates => [114.0, 104.0, 122.0],
         Row::Quit => [100.0; 3],
         // F53: the Clubhouse's own rows (the list menu shows none of them)
-        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => [100.0; 3],
+        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode | Row::Profile => [100.0; 3],
     }
 }
 
@@ -511,7 +513,7 @@ fn name(r: Row) -> &'static str {
         Row::ModUpdates => "Update all",
         Row::Quit if cfg!(target_arch = "wasm32") => "Back to launcher",
         Row::Quit => "Quit",
-        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => "",
+        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode | Row::Profile => "",
     }
 }
 
@@ -581,7 +583,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
         Row::Quit if cfg!(target_arch = "wasm32") => "Leave the game for the launcher page: your disc, settings, mods and files. Play there comes back here.".into(),
         Row::Quit => "Close the game.".into(),
         Row::ModUpdates => "The mod store has newer versions of mods you installed. Update all downloads and installs every one; Reload afterwards to play them.".into(),
-        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => String::new(),
+        Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode | Row::Profile => String::new(),
     };
     let on = |b: bool| if b { "On" } else { "Off" }.to_string();
     let facts: Vec<(&str, String)> = match r {
@@ -640,7 +642,7 @@ fn preview(d: &mut Draw, m: &Menu, text: &Text, r: Row, pads: usize, [x, y, w, h
             Some(s) => vec![("Prompts", super::extras::short(s.prompts)), ("Tokens", super::extras::short(s.tokens)), ("Commits", super::extras::short(s.commits))],
             None => vec![("Donate", "ko-fi.com/fizlo".into())],
         },
-        Row::Quit | Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => vec![],
+        Row::Quit | Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode | Row::Profile => vec![],
     };
     // B695: on a short view the picture gives way, then the facts, then the words' last lines
     let lines = lines_in(d, &words, w - 36.0, 17.0).min(4);
@@ -743,7 +745,7 @@ fn picture(d: &mut Draw, m: &Menu, r: Row, pads: usize, [x, y, w, h]: [f32; 4]) 
             d.outlined(|d| d.centred("Ko-fi", x + w / 2.0, y + 40.0, 48.0, WHITE));
             d.centred("ko-fi.com/fizlo", x + w / 2.0, y + 96.0, 20.0, WHITE);
         }
-        Row::Quit | Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode => {}
+        Row::Quit | Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode | Row::Profile => {}
     }
 }
 

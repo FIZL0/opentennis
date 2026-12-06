@@ -193,6 +193,8 @@ pub(super) fn step(
         // M203: the Find a lobby tile's count looked for now and again while Online is on
         if dev == Dev::Keys {
             menu.lobby_count_due(time.elapsed_secs(), &mut fx);
+            // F88: the name chip's name, read once home is up
+            menu.profile_due(&mut fx);
         }
         // F22: a Clubhouse tile's press, opened once its squash has played
         if dev == Dev::Keys && let Some((d, k)) = menu.club_due(dt) {

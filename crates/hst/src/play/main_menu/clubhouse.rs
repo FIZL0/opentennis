@@ -28,6 +28,7 @@ mod page_first;
 // M203: the Find a lobby tile's live count
 mod lobby_count;
 mod player_card;
+mod profile;
 mod switch;
 #[cfg(test)]
 mod tests;
@@ -41,6 +42,8 @@ mod tests_hover;
 mod tests_order;
 #[cfg(test)]
 mod tests_page_first;
+#[cfg(test)]
+mod tests_profile;
 mod tiles;
 
 use self::backdrop::*;
@@ -95,6 +98,8 @@ pub(super) struct Club {
     /// F87: the host played alone from a lobby a mode's page opened (nobody joined): that page's next character
     /// selects open here, not a lobby, until home (`club_lobby_at_select`).
     alone: bool,
+    /// F88: the name chip's Profile pop-up is up: its row (`profile`).
+    pub(in crate::play::main_menu) profile: Option<usize>,
 }
 
 /// F53: the Clubhouse's rows: Match, the other four mode tiles, the update
@@ -114,7 +119,7 @@ pub(super) fn rows(m: &Menu) -> Vec<Row> {
     }
     // F77: Find a lobby and (M209) Mods, tiles on a line of their own under the rest, whatever the Online toggle
     v.extend([Row::FindLobby, Row::Mods]);
-    v.extend([Row::Switch, Row::Settings, Row::Extras]);
+    v.extend([Row::Switch, Row::Profile, Row::Settings, Row::Extras]);
     if cfg!(not(any(target_os = "ios", target_os = "android"))) {
         v.push(Row::Quit);
     }
@@ -216,7 +221,7 @@ impl Menu {
         if !on() {
             return false;
         }
-        if self.club.press.is_some() || self.off_ask_step(k, out) {
+        if self.club.press.is_some() || self.off_ask_step(k, out) || self.profile_step(k, out) {
             return true;
         }
         // F77: L1 / R1 (Q / E on the keyboard) flip the Online toggle
@@ -275,7 +280,7 @@ impl Menu {
     /// F53: whether ✕ on row `r` is the Clubhouse's to open (`club_open`): the tiles and pills that are new with it, and
     /// every mode tile with Online on the switch.
     pub(super) fn club_opens(&self, r: Row) -> bool {
-        on() && (matches!(r, Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby)
+        on() && (matches!(r, Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::Profile)
             || self.club.party == Party::Online && matches!(r, Row::Local | Row::Challenge | Row::Gauntlet))
     }
 
@@ -287,6 +292,8 @@ impl Menu {
         let online = self.club.party == Party::Online || r == Row::FindLobby;
         match r {
             Row::Switch => {}
+            // F88: the name chip opens its Profile pop-up, whoever's playing
+            Row::Profile => self.profile_open(out),
             _ if online && !self.stale.1 && crate::update::latest().is_some() => {
                 (self.stale, self.club.pending) = ((Some(0), true), Some(r));
                 out.push(Effect::Sound(2));
@@ -465,6 +472,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     tiles(d, m, text, &rows, sel, &lay, t);
     switch::draw(d, m, &lay, rows[sel] == Row::Switch, t);
     pills(d, &rows, sel, &lay);
+    profile::chip(d, m, &rows, sel, &lay);
     header(d, m, pads);
     switch::off_ask_draw(d, m);
+    profile::popup(d, m);
 }

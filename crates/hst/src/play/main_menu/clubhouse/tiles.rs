@@ -11,6 +11,7 @@ pub(super) fn name(r: Row) -> &'static str {
         Row::FindLobby => "Find a lobby",
         Row::JoinCode => "Join by code",
         Row::Switch => "Online",
+        Row::Profile => "Profile",
         Row::Gauntlet => "Gauntlet",
         Row::Challenge => "Challenge",
         Row::Online => "Online",
@@ -83,7 +84,7 @@ pub(super) fn tagline(m: &Menu, r: Row) -> String {
         // M203: with Online on, how many are open now (`lobby_count`)
         Row::FindLobby => m.lobby_count_line().unwrap_or_else(|| "See who's hosting, here and online".into()),
         Row::JoinCode => "A friend's 4 letters".into(),
-        Row::Quit | Row::Switch => String::new(),
+        Row::Quit | Row::Switch | Row::Profile => String::new(),
     }
 }
 
@@ -145,7 +146,8 @@ pub(super) fn shown(rows: &[Row]) -> Vec<(usize, Row)> {
 
 /// F53: the pills: Settings, Extras and Quit top right; the chosen one in gold.
 pub(super) fn pills(d: &mut Draw, rows: &[Row], sel: usize, lay: &Lay) {
-    for &(i, rect @ [x, y, w, h]) in &lay.pills {
+    // F88: the name chip is drawn by `profile::chip`
+    for &(i, rect @ [x, y, w, h]) in lay.pills.iter().filter(|p| rows[p.0] != Row::Profile) {
         let on = i == sel;
         d.pill_at(
             rect,

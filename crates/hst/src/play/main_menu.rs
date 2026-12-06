@@ -1722,6 +1722,11 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         // B451: the umpire picker over the players
         Screen::Confirm if m.picking.is_some() && m.sel == 4 => umpire_picker::draw_over(&mut d, m, text, bind, pads),
         Screen::Confirm | Screen::Playing => confirm(&mut d, m, text, bind, pads),
+        // F88: the name's keys over home (opened from the name chip's Profile pop-up)
+        Screen::Code if m.net.naming && !m.net.url && m.names.from_home => {
+            home::layout(&mut d, &m.under_keys(), text, controllers, hand_x);
+            online::layout(&mut d, m, hand_x);
+        }
         // F55: the name's keys over Settings' Online & Mods, Join by code's over the home screen
         Screen::Code if m.net.naming && !m.net.url => {
             options::page_layout(&mut d, &m.under_keys(), hand_x);

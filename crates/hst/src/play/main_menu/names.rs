@@ -41,6 +41,15 @@ pub(super) struct Names {
     dirty: bool,
     /// Each seat's grid types lower case (Caps off).
     pub(super) lower: [bool; 4],
+    /// F88: the online name's keys were opened from home's Profile pop-up (back there when they close; else Settings'
+    /// Name row).
+    pub(super) from_home: bool,
+}
+
+/// F88: whether the online name is still the default one ("Player", or blank): the name chip asks for one.
+pub(super) fn default_name(name: &str) -> bool {
+    let n = name.trim();
+    n.is_empty() || n.eq_ignore_ascii_case(&crate::net::Online::default().name)
 }
 
 #[derive(Clone, Debug, PartialEq)]
