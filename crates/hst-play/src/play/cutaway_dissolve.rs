@@ -9,6 +9,8 @@
 //! Back to the court it is the shot's last frame, held, as the original's is: while a shot is on screen a pass copies
 //! each frame of the scene into the image, and stops at the cut (by the serve the player shown has gone to his spot,
 //! so the shot can't be drawn on).
+//! That frame stays whole for [`HOLD`] ticks before it fades (B963), as the original's does, so the next point's
+//! set-up starts out of sight.
 //!
 //! Presentation only: nothing here writes the match, its random numbers or its timing.
 
@@ -26,6 +28,12 @@ use crate::dissolve::DissolveMaterial;
 
 /// Ticks the outgoing picture takes to fade out: the original's dissolves run about 14 frames.
 pub(super) const TICKS: u32 = 14;
+
+/// B963: ticks the shot's last frame stays on screen whole after the serve takes over, before it starts to fade: the
+/// original's picture stands still through the serve's first two ticks (`point_in` frames 5–9; its score panel is
+/// two of its five slide-in steps in on the dissolve's first frame), so the next point's set-up starts out of sight
+/// and the markers and the panel come on faded with the court.
+pub(super) const HOLD: u32 = 2;
 
 /// The composite quad's render layer and the copying pass's (clear of the scene's, the menus', the split view's,
 /// `shadow::EYE_HIDDEN` and `hud_gamma`'s).
@@ -68,6 +76,8 @@ struct Run {
     from: Source,
     /// Ticks since the cut (0 on its tick).
     k: u32,
+    /// Ticks the outgoing picture stays whole before it fades ([`HOLD`] back to the court, else 0).
+    hold: u32,
     /// It dissolves back into the court (else out of it).
     to_court: bool,
 }
@@ -82,7 +92,7 @@ enum Source {
 impl Run {
     /// The incoming picture's share of the screen at `a` of the way from the last tick to this one.
     fn share(&self, a: f32) -> f32 {
-        ((self.k as f32 + a) / TICKS as f32).clamp(0.0, 1.0)
+        ((self.k as f32 + a - self.hold as f32) / TICKS as f32).clamp(0.0, 1.0)
     }
 }
 
@@ -137,7 +147,7 @@ fn step(g: Res<Game>, d: Res<Director>, mut dis: ResMut<Dissolve>) {
     }
     if let Some(r) = &mut dis.run {
         r.k += 1;
-        if r.k >= TICKS {
+        if r.k >= r.hold + TICKS {
             dis.run = None;
         } else if let Source::Court { cam, prev, now } = &mut r.from {
             let next = match cam {
@@ -158,13 +168,13 @@ fn step(g: Res<Game>, d: Res<Director>, mut dis: ResMut<Dissolve>) {
             (None, Some((c, prev))) => Source::Court { cam: Some(Box::new(c)), prev, now: c.view },
             (None, None) => return,
         };
-        dis.run = Some(Run { from, k: 0, to_court: false });
+        dis.run = Some(Run { from, k: 0, hold: 0, to_court: false });
         dis.kept = false;
     } else if was && was_post && g.phase == Phase::Serve && dis.run.is_none() {
         // back to the court from the serve's first tick: the shot may still show it, but the player it shows has gone
         // to his spot, so the frame held is the post-point phase's last (none kept: a plain cut)
         if std::mem::take(&mut dis.kept) {
-            dis.run = Some(Run { from: Source::Held, k: 0, to_court: true });
+            dis.run = Some(Run { from: Source::Held, k: 0, hold: HOLD, to_court: true });
         }
     }
     dis.keep = on && g.phase == Phase::Post && dis.run.is_none();
@@ -325,7 +335,7 @@ mod tests {
     }
 
     fn running(k: u32, to_court: bool) -> Dissolve {
-        Dissolve { run: Some(Run { from: Source::Court { cam: None, prev: view(), now: view() }, k, to_court }), ..default() }
+        Dissolve { run: Some(Run { from: Source::Court { cam: None, prev: view(), now: view() }, k, hold: 0, to_court }), ..default() }
     }
 
     /// Parked (F66): with no dissolve resource the panel and the pop-ups show in full.
@@ -350,6 +360,22 @@ mod tests {
         assert!((running(7, false).court_share(0.0) - 0.5).abs() < 1e-6);
         assert!((running(6, true).court_share(1.0) - 0.5).abs() < 1e-6);
         assert!(running(3, true).court_share(0.0) < running(4, true).court_share(0.0));
+    }
+
+    /// B963: back to the court the shot's last frame covers the whole screen for the hold's ticks (the court and its
+    /// panel and markers out of sight while the next point is set up), then fades out over the dissolve's ticks.
+    #[test]
+    fn back_to_court_holds_then_fades() {
+        let back = |k: u32| Dissolve { run: Some(Run { from: Source::Held, k, hold: HOLD, to_court: true }), ..default() };
+        for k in 0..HOLD {
+            assert_eq!(back(k).court_share(0.0), 0.0, "court shows {k} ticks into the hold");
+            assert_eq!(back(k).shot_share(0.99), 1.0, "shot fades {k} ticks into the hold");
+        }
+        assert_eq!(back(HOLD).court_share(0.0), 0.0);
+        assert!((back(HOLD).court_share(1.0) - 1.0 / TICKS as f32).abs() < 1e-6);
+        assert!((back(HOLD + TICKS - 1).court_share(1.0) - 1.0).abs() < 1e-6);
+        // out of the court there is no hold: the shot starts to show on the cut's tick
+        assert!(running(0, false).court_share(0.5) < 1.0);
     }
 
     /// Without a dissolve, or outside a match, the court's overlays show in full.
