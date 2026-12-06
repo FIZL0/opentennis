@@ -193,28 +193,29 @@ fn hide_around_eye(g: Option<Res<Game>>, off: Option<Res<crate::cull::Off>>, cam
     }
 }
 
-/// B944: the umpire's stand (the cut-away-only structure under her seat) is hidden only with her: when a cut-away's
-/// lens comes in front of either, both go, so she never floats over a missing chair nor sits on an empty one.
+/// B944: the umpire's stand (the cut-away-only structure under her seat) is never hidden on its own: it goes with
+/// her, hidden while a cut-away's lens comes in front of her, shown otherwise, so she never floats over a missing
+/// chair.
 #[allow(clippy::type_complexity)]
 fn stand_with_umpire(npcs: Option<Res<super::npcs::Npcs>>, mut q: Query<(Entity, &NearBox, &mut EyeHidden), With<CutawayOnly>>) {
-    if let Some(umpire) = npcs.and_then(|n| n.umpire()) {
-        hide_together(umpire, &mut q);
+    let Some(npcs) = npcs else { return };
+    if let Some(umpire) = npcs.umpire() {
+        hide_together(umpire, &npcs.people().collect::<Vec<_>>(), &mut q);
     }
 }
 
-/// Link the umpire's `IN_FRONT` hiding with her stand's: the cut-away-only box (not hers) holding her seat's ground
-/// spot (the middle of her box), the nearest if several do. Nothing without her box (no cut-away yet) or a stand.
+/// Give the umpire's stand her `IN_FRONT` hiding: the stand is the cut-away-only box (none of the court's `people`)
+/// holding her seat's ground spot (the middle of her box), the nearest if several do. Nothing without her box (no
+/// cut-away yet) or a stand.
 #[allow(clippy::type_complexity)]
-fn hide_together(umpire: Entity, q: &mut Query<(Entity, &NearBox, &mut EyeHidden), With<CutawayOnly>>) {
+fn hide_together(umpire: Entity, people: &[Entity], q: &mut Query<(Entity, &NearBox, &mut EyeHidden), With<CutawayOnly>>) {
     let Ok((_, b, _)) = q.get(umpire) else { return };
     let seat = (b.lo + b.hi) / 2.0;
     let under = |s: &NearBox| (s.lo.x..=s.hi.x).contains(&seat.x) && (s.lo.z..=s.hi.z).contains(&seat.z);
     let off = |s: &NearBox| ((s.lo + s.hi) / 2.0 - seat).with_y(0.0).length();
-    let Some(stand) = q.iter().filter(|(e, s, _)| *e != umpire && under(s)).min_by(|a, b| off(a.1).total_cmp(&off(b.1))).map(|(e, ..)| e) else { return };
-    let Ok([(_, _, mut u), (_, _, mut s)]) = q.get_many_mut([umpire, stand]) else { return };
-    let gone = u.has(EyeHidden::IN_FRONT) || s.has(EyeHidden::IN_FRONT);
-    EyeHidden::set(&mut u, EyeHidden::IN_FRONT, gone);
-    EyeHidden::set(&mut s, EyeHidden::IN_FRONT, gone);
+    let Some(stand) = q.iter().filter(|(e, s, _)| *e != umpire && !people.contains(e) && under(s)).min_by(|a, b| off(a.1).total_cmp(&off(b.1))).map(|(e, ..)| e) else { return };
+    let Ok([(_, _, u), (_, _, mut s)]) = q.get_many_mut([umpire, stand]) else { return };
+    EyeHidden::set(&mut s, EyeHidden::IN_FRONT, u.has(EyeHidden::IN_FRONT));
 }
 
 /// B887: the `NearBox` of each of the court's people (`Npcs::people`; cut-aways only), kept on its pose while a
@@ -365,33 +366,32 @@ mod tests {
         assert!(in_front(&low, chair.0, chair.1) && !in_front(&low, umpire.0, umpire.1));
     }
 
-    /// B944: the cut-away test hiding only the umpire's stand (the low lens above) hides her with it, and hiding only
-    /// her hides it; a structure beside the chair, not under her seat, is left alone.
+    /// B944: the cut-away test hiding only the umpire's stand (the low lens above) leaves it shown with her; hiding
+    /// her hides it too; a structure beside the chair or a walker under her seat is left alone.
     #[test]
     fn the_umpires_stand_hides_only_with_her() {
         #[derive(Resource)]
-        struct Umpire(Entity);
+        struct Umpire(Entity, Vec<Entity>);
         let mut app = App::new();
-        app.add_systems(Update, |u: Res<Umpire>, mut q: Query<(Entity, &NearBox, &mut EyeHidden), With<CutawayOnly>>| hide_together(u.0, &mut q));
+        app.add_systems(Update, |u: Res<Umpire>, mut q: Query<(Entity, &NearBox, &mut EyeHidden), With<CutawayOnly>>| hide_together(u.0, &u.1, &mut q));
         let w = app.world_mut();
         let chair = w.spawn((NearBox { lo: Vec3::new(6.092, -2.186, -0.439), hi: Vec3::new(7.358, 0.001, 0.307) }, CutawayOnly, EyeHidden::of(EyeHidden::IN_FRONT))).id();
         let umpire = w.spawn((NearBox { lo: Vec3::new(6.55, -2.65, -0.3), hi: Vec3::new(7.0, -1.3, 0.2) }, CutawayOnly)).id();
         let beside = w.spawn((NearBox { lo: Vec3::new(6.5, -1.0, -1.6), hi: Vec3::new(7.5, 0.0, -0.8) }, CutawayOnly)).id();
-        w.insert_resource(Umpire(umpire));
+        let walker = w.spawn((NearBox { lo: Vec3::new(6.6, -1.7, -0.2), hi: Vec3::new(6.9, 0.0, 0.1) }, CutawayOnly)).id();
+        w.insert_resource(Umpire(umpire, vec![umpire, walker]));
         let hidden = |app: &App, e: Entity| app.world().get::<EyeHidden>(e).unwrap().hidden();
         assert!(hidden(&app, chair) && !hidden(&app, umpire), "the bug: the chair hides alone");
         app.update();
-        assert!(hidden(&app, chair) && hidden(&app, umpire) && !hidden(&app, beside));
-        // the lens moves off both: both back
-        for e in [chair, umpire] {
-            EyeHidden::set(&mut app.world_mut().get_mut::<EyeHidden>(e).unwrap(), EyeHidden::IN_FRONT, false);
-        }
-        app.update();
-        assert!(!hidden(&app, chair) && !hidden(&app, umpire));
-        // only she is in front: the chair goes with her
+        assert!(!hidden(&app, chair) && !hidden(&app, umpire), "the stand stays under her");
+        // she is in front (the lens in the chair at the net post): the chair goes with her, nothing else does
         EyeHidden::set(&mut app.world_mut().get_mut::<EyeHidden>(umpire).unwrap(), EyeHidden::IN_FRONT, true);
         app.update();
-        assert!(hidden(&app, chair) && hidden(&app, umpire) && !hidden(&app, beside));
+        assert!(hidden(&app, chair) && hidden(&app, umpire) && !hidden(&app, beside) && !hidden(&app, walker));
+        // the lens moves off her: the chair is back too
+        EyeHidden::set(&mut app.world_mut().get_mut::<EyeHidden>(umpire).unwrap(), EyeHidden::IN_FRONT, false);
+        app.update();
+        assert!(!hidden(&app, chair) && !hidden(&app, umpire));
     }
 
     /// B510: the gimmick test at the widest lens' reach (`hide_near_pieces`): Dubno's helicopter cabin (its box at rest)
