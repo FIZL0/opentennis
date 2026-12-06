@@ -406,14 +406,10 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
         line(d, &format!("{} set{} · Rules: {}", SETS[r.rules.sets.min(SETS.len() - 1)], if r.rules.sets == 0 { "" } else { "s" }, r.rules.rules_list(n)), MUTED);
     }
     if let Some(b) = r.beaten.last() {
-        line(d, &format!("Last: beat {} ({}) {}-{}", foes_named(m, &b.foe, b.pair.as_ref()), rank_name(if m.gauntlet.team { b.rank } else { r.beat_rank(l, r.wins() - 1) }), b.games[0], b.games[1]), MUTED);
+        line(d, &format!("Last: beat {} ({}) {}-{}", foes_named(m, &b.foe, b.pair.as_ref()), rank_name(r.beat_rank(l, r.wins() - 1)), b.games[0], b.games[1]), MUTED);
     }
-    // F91: the climb past the top rung (a team-up run's lobby carries no overrides: it stays at the top as it was)
-    if m.gauntlet.team {
-        if l.last().is_some_and(|t| t.rank == r.rank) && r.wins() > 0 && r.beaten.last().is_some_and(|b| b.rank == r.rank) {
-            line(d, "Top of the ladder: every win from here stays at the top", MUTED);
-        }
-    } else if let Some(s) = super::climb::line(r, l) {
+    // F91: the climb past the top rung (F94: a team-up run's too)
+    if let Some(s) = super::climb::line(r, l) {
         line(d, &s, MUTED);
     }
     line(d, &best_line(m.gauntlet.best.as_ref()), MUTED);

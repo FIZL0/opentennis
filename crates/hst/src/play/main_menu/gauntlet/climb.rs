@@ -25,7 +25,7 @@ impl Run {
     }
 
     /// The override the next match's computer players play on (none below the climb).
-    pub(super) fn raised(&self, l: &[Rung]) -> Override {
+    pub(in crate::play::main_menu) fn raised(&self, l: &[Rung]) -> Override {
         let Some(s) = self.climb_step(l) else { return Override::default() };
         let mut d = Dice::new(self.seed ^ 0x636C_696D_62F9_1000);
         let stats = std::array::from_fn(|_| {
@@ -67,20 +67,25 @@ pub(super) fn line(r: &Run, l: &[Rung]) -> Option<String> {
 }
 
 impl Menu {
-    /// The override the run's next match hands its computer players (none below the climb, or on a team-up run,
-    /// whose lobby carries no overrides).
-    pub(super) fn gauntlet_raised(&self) -> Override {
-        match self.gauntlet.run.as_ref() {
-            Some(r) if !self.gauntlet.team => r.raised(&self.gauntlet_ladder()),
-            _ => Override::default(),
-        }
+    /// The override the run's next match hands its computer players (none below the climb). F94: a team-up run's too,
+    /// on every machine (the host's run, the same ladder); its launch takes the one the host's wire carries.
+    pub(in crate::play::main_menu) fn gauntlet_raised(&self) -> Override {
+        self.gauntlet.run.as_ref().map_or_else(Override::default, |r| r.raised(&self.gauntlet_ladder()))
     }
 
     /// At the launch: a climbing run's match flags with its computer players' override in their match slots (1, and
-    /// 3 in doubles).
-    pub(super) fn gauntlet_raised_flags(&self, mut a: Vec<String>) -> Vec<String> {
-        let o = self.gauntlet_raised();
-        if !self.gauntlet.playing || o.is_none() {
+    /// 3 in doubles); a team-up run's come from the lobby's wire (`team_kept`).
+    pub(super) fn gauntlet_raised_flags(&self, a: Vec<String>) -> Vec<String> {
+        if !self.gauntlet.playing || self.gauntlet.team {
+            return a;
+        }
+        Self::gauntlet_raised_into(a, self.gauntlet_raised(), self.doubles)
+    }
+
+    /// Match flags `a` with override `o` on the computer players' match slots (1, and 3 in doubles), in place of any
+    /// earlier `--cpu-overrides`; `a` as it is when `o` is none.
+    pub(in crate::play::main_menu) fn gauntlet_raised_into(mut a: Vec<String>, o: Override, doubles: bool) -> Vec<String> {
+        if o.is_none() {
             return a;
         }
         if let Some(i) = a.iter().position(|f| f == "--cpu-overrides") {
@@ -88,7 +93,7 @@ impl Menu {
         }
         let mut slots = [Override::default(); 4];
         slots[1] = o;
-        if self.doubles {
+        if doubles {
             slots[3] = o;
         }
         if let Some(f) = crate::play::cpu_override::flag(&slots) {

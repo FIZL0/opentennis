@@ -41,7 +41,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **F94** (follow-up, normal) Gauntlet team-up (online lobby) runs: once King is beaten, raise the computer pair step by step to Superstar all S like local runs do (F91). The lobby's gauntlet wire has to carry the override to every machine. | files: crates/hst/src/play/main_menu/online/team.rs, crates/hst/src/play/main_menu/gauntlet/climb.rs | after: F91
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

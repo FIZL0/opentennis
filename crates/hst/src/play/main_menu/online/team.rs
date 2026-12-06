@@ -85,6 +85,10 @@ struct Wire {
     own: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     doubles: bool,
+    /// F94: a Gauntlet run past its top rung: the climb's override for the next match's computer pair, so every
+    /// machine plays the same one (none below the climb).
+    #[serde(default, skip_serializing_if = "crate::play::cpu_override::Override::is_none")]
+    raised: crate::play::cpu_override::Override,
 }
 
 /// A Challenge match as the host's start built it: every machine plays it under the same rules.
@@ -473,6 +477,7 @@ impl Menu {
                 challenge: None,
                 own: self.net.team.own,
                 doubles: self.net.team.own && g.doubles,
+                raised: self.gauntlet_raised(),
             },
             TEAM_CHALLENGE | TEAM_DAILY => Wire { challenge: self.team_rules().map(Match::of), own: self.net.team.own, ..Wire::default() },
             _ => return String::new(),
@@ -603,6 +608,9 @@ impl Menu {
         let Ok(w) = serde_json::from_str::<Wire>(&room.run) else { return flags };
         if room.team == TEAM_GAUNTLET {
             self.gauntlet.playing = self.net.hosting && self.gauntlet.team && self.gauntlet.run.is_some();
+            // F94: past the top rung, the computer pair on the climb's override the host sent (a team-up match is
+            // always doubles)
+            let flags = Menu::gauntlet_raised_into(flags, w.raised, true);
             // F93: a team-up run's match plays with shot markers off on every machine too
             return super::super::gauntlet::markers_off(flags);
         }
@@ -858,6 +866,36 @@ mod tests {
         for hosting in [true, false] {
             let f = lobby(TEAM_GAUNTLET, hosting).team_kept(&room, vec!["--play".into()]);
             assert_eq!(f, ["--play", "--no-shot-markers"], "hosting {hosting}");
+        }
+    }
+
+    /// F94: past the top rung, the host's wire carries the climb's override for the computer pair, and every machine's
+    /// launch puts it on both computer players' match slots (1 and 3); below the climb nothing goes out.
+    #[test]
+    fn gauntlet_wire_carries_the_climb() {
+        gauntlet::set_ranks(&gauntlet::test_ranks());
+        let mut m = lobby(TEAM_GAUNTLET, true);
+        m.net.team.on = true;
+        m.gauntlet = gauntlet::Gauntlet { team: true, page: Page::Ladder, ..Default::default() };
+        let l = m.gauntlet_ladder();
+        let mut r = Run::team(&l, l.len() - 1, (3, 1), 4, 9);
+        m.gauntlet.run = Some(r.clone());
+        let w: Wire = serde_json::from_str(&m.team_wire()).unwrap();
+        assert!(w.raised.is_none() && !m.team_wire().contains("raised"), "the top rung's first match plays as it is");
+        r.won(&l, [4, 1]); // the top rung beaten
+        let want = r.raised(&l);
+        assert!(!want.is_none());
+        m.gauntlet.run = Some(r);
+        let wire = m.team_wire();
+        assert_eq!(serde_json::from_str::<Wire>(&wire).unwrap().raised, want);
+        let room = Room { team: TEAM_GAUNTLET, run: wire, ..Room::default() };
+        let mut guest = lobby(TEAM_GAUNTLET, false);
+        for at in [&mut m, &mut guest] {
+            let stale = vec!["--play".to_string(), "--cpu-overrides".into(), "A:,,,".into()];
+            let flags = at.team_kept(&room, stale);
+            assert_eq!(flags.iter().filter(|f| *f == "--cpu-overrides").count(), 1, "{flags:?}");
+            let f = crate::play::challenge_setup::Flags::from_args(&flags);
+            assert_eq!((f.cpus[0], f.cpus[1], f.cpus[2], f.cpus[3]), (Default::default(), want, Default::default(), want));
         }
     }
 }
