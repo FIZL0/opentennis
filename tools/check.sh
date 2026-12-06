@@ -9,6 +9,12 @@ mkdir -p context/notes
 # cores: five uncapped at once (each using every core) took ~30 min apiece, one at a time left cores idle
 # during links and long single-threaded tests
 n=${HST_CHECK_SLOTS:-3} jobs=$(( $(nproc) / ${HST_CHECK_SLOTS:-3} )); [ "$jobs" -ge 1 ] || jobs=1
+# T46: and to its share of the RAM. A big crate's rustc holds ~3 GB (hst-base's lib and its test build), so five of
+# them per slot came to ~45 GB across three slots on a 30 GB machine; the runner's memory guard ([run]
+# min_free_mem_gb) then SIGKILLed the biggest one, a gate's hst-base rustc, and the gate failed with nothing but
+# "could not compile" (B945, 2026-12-06). build_jobs: rustc processes at once, at most RAM / slots / HST_CHECK_JOB_GB
+build_jobs=$(( $(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo 2>/dev/null || echo 0) / n / ${HST_CHECK_JOB_GB:-3} ))
+[ "$build_jobs" -ge 1 ] || build_jobs=1; [ "$build_jobs" -le "$jobs" ] || build_jobs=$jobs
 lock="$(git rev-parse --git-common-dir)/check.lock"
 # T7: the wait for a slot is bounded (HST_CHECK_WAIT seconds, default 3600) and gives up at once when sccache holds
 # every slot (a server started by a cargo that inherited fd 9, before the 9>&- below: it never lets go)
@@ -86,14 +92,23 @@ export TMPDIR="$PWD/target/test-tmp"
 mkdir -p "$TMPDIR"
 # every recording a test reads, for tools/context_prune.py (the main checkout's context/, which slots link to)
 # nice: builds yield to the desktop and PCSX2
-nice -n 10 cargo test -j "$jobs" -q --message-format=short "${args[@]}" >"$log" 2>&1 9>&- && {
-  echo "TESTS PASSED: $(grep -ao '[0-9]* passed' "$log" | awk '{s+=$1} END{print s+0}') tests"; exit 0; }
+# T46: a compiler ended by a signal (the runner's memory guard or the kernel's OOM killer, never our code) before any
+# test ran is built once more, the log of the first try kept beside the log; a test killed by a signal is a failure
+killed() { grep -a "process didn't exit successfully: .*rustc .*(signal: " "$1" | sed -E 's/.*--crate-name ([^ ]+).*\(signal: ([^)]*)\).*/rustc for \1 ended by signal \2/'; }
+for try in 1 2; do
+  nice -n 10 cargo test -j "$build_jobs" -q --message-format=short "${args[@]}" >"$log" 2>&1 9>&- && {
+    echo "TESTS PASSED: $(grep -ao '[0-9]* passed' "$log" | awk '{s+=$1} END{print s+0}') tests"; exit 0; }
+  [ "$try" = 1 ] && ! grep -q '^running [0-9]' "$log" && k=$(killed "$log" | sort -u | paste -sd ";" -) && [ -n "$k" ] || break
+  cp "$log" "$log.killed"
+  echo "$k (free memory ran low; first try's log: $log.killed): building once more" >&2
+done
 if grep -q '^test result: FAILED' "$log"; then
   echo "TESTS FAILED (this is a test result, the build is fine):"
   awk '/^failures:$/{f++; next} f==1 && !/^note: run with/ && NF' "$log"
 else
   echo "BUILD FAILED (treat this as a build failure, no tests ran):"
   grep -E '(^|: )error(\[E[0-9]+\])?:' "$log"
+  killed "$log" | sort -u | sed 's/$/: free memory ran low (the runner'"'"'s min_free_mem_gb guard or the OOM killer), not a code error/'
 fi | cut -c1-300 | head -60
 echo "(full log: $log)"
 exit 1

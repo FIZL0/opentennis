@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **T46** (follow-up, critical) make the test `hst-base build` robust: it failed under load in B945's merge gate and passed alone. Find what it races (wall-clock time, shared ports or files, other processes) and remove that, rather than widening a timeout (filed 2026-12-06) | test: hst-base build
 - [ ] **B958** (follow-up, high) Online matches run at a lower frame rate than offline ones on the same PC (user 2026-12-06; 9070 XT, 1080p, 120 fps cap, vsync off, doubles, 1 human + 3 CPU, match report ~/.local/share/hst/match-debug/2026-12-05_19-37-41.txt; that session's full log was pruned from logs/). Reproduce with a local host+join online match (as in context/r21), run with HST_FPS on both, compare frame times to the same setup offline; find what costs the time per frame (rollback resims, snapshot save/restore, net polling on the main thread, per-frame allocations) and cut it so an online match holds the same fps as offline. Sim results must stay bit-exact (replay and netplay tests). Journal before/after frame-time numbers. Also keep more launch logs in logs/ (or never prune a log of a session that played an online match) so the next report has its full log. | files: crates/hst-play/src/play/netplay.rs, crates/hst-play/src/play/rollback.rs, crates/hst-play/src/play/snapshot.rs, crates/hst-base/src/net.rs, crates/hst-base/src/net/**, crates/hst-base/src/logfile.rs, crates/hst-base/src/stall.rs
 - [ ] **V8** Release: bump the version where the project keeps it, per its versioning rules (agent-runner's: docs/SETUP.md#versions), move CHANGELOG.md's Unreleased entries under the new version heading, commit to main so the release workflow tags and publishes it. Check: the release workflow passed (gh run list) and gh release view shows the new tag | after: all | held: yes
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
@@ -29,6 +28,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **T47** (follow-up, normal) keep the shared sccache server alive across sessions: the runner's end_orphans ends it when the session that happened to start it exits (08:58:57 2026-12-06, pid left by a fix session), so other builds' cacheable compiles see 'server shut down unexpectedly' and its TMPDIR points into one worktree's target/test-tmp; start it from tools/check.sh without AGENT_RUNNER/CLAUDE_CODE_SESSION_ID/TMPDIR and with SCCACHE_IDLE_TIMEOUT=0 | files: tools/check.sh
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
