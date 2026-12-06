@@ -716,6 +716,9 @@ pub(super) fn run_on(w: &mut World, now: [Pad; 4], last: [Pad; 4]) {
 
 fn setup(mut commands: Commands, np: Option<Res<Netplay>>) {
     let Some(np) = np else { return };
+    // B958: this launch's log outlives the launches after it, for a report about the match
+    #[cfg(unix)]
+    hst_base::logfile::keep_online();
     if np.room.lockstep {
         commands.insert_resource(crate::mode::Gate(gate));
     } else {
@@ -2267,6 +2270,43 @@ mod tests {
             let replays = apps[0].world().resource::<Game>().instant.replays;
             assert!(to_the_end || replays > 1, "{replays} instant replays");
             eprintln!("in sync over {n} ticks, {reruns:?} ticks re-run, {replays} instant replays, {:.0?}", t0.elapsed());
+        }
+
+        /// B958: what a tick costs online beyond the tick itself, on this machine (µs): the tick, a state save (every
+        /// tick), a restore (each rollback), the state hash (every [`super::super::HASH_EVERY`]th tick), and a whole
+        /// rollback session's ticks at 150 ms round trip. `cargo test --release -p hst-play online_tick_costs --
+        /// --ignored --nocapture`
+        #[test]
+        #[ignore]
+        fn online_tick_costs() {
+            if !hst_data::fixture::has_iso() {
+                return;
+            }
+            use super::super::super::snapshot;
+            REPLAYS.set(false);
+            let mut t0 = None;
+            let mut apps = play_rollback_with(5, 1800, false, 0..0, |r, _| _ = (r == 0).then(|| t0 = Some(std::time::Instant::now())));
+            let online = t0.unwrap().elapsed().as_secs_f64() * 1e6;
+            let ticks: usize = apps.iter().map(|a| a.world().resource::<Netplay>().lock.log.len()).sum();
+            let reruns: u64 = apps.iter().map(|a| a.world().resource::<Rollback>().reruns).sum();
+            let w = apps[0].world_mut();
+            let us = |n: u32, f: &mut dyn FnMut()| {
+                let t = std::time::Instant::now();
+                for _ in 0..n {
+                    f();
+                }
+                t.elapsed().as_secs_f64() * 1e6 / n as f64
+            };
+            let mut s = snapshot::save(w);
+            let save = us(600, &mut || s = snapshot::save(w));
+            let restore = us(600, &mut || snapshot::restore(w, &s));
+            let hash = us(60, &mut || _ = snapshot::fnv(&snapshot::state_text(w)));
+            let tick = us(600, &mut || step(w));
+            eprintln!(
+                "B958 µs: tick {tick:.0}, save {save:.0}, restore {restore:.0}, hash {hash:.0} (/30 ticks: {:.0}); rollback session {:.0} per tick ({ticks} ticks + {reruns} re-runs over 2 machines)",
+                hash / 30.0,
+                online / ticks as f64
+            );
         }
 
         /// B737: Netplay Delay is each machine's own: Auto is [`rollback::MAX_DELAY`] whatever the host measured,

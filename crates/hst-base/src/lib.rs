@@ -25,7 +25,7 @@ pub mod needs_tap;
 pub mod install_info;
 #[cfg(target_os = "android")]
 pub mod android;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(unix)]
 pub mod logfile;
 pub mod utc_stamp;
 #[cfg(not(target_arch = "wasm32"))]

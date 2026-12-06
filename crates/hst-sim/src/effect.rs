@@ -25,8 +25,9 @@ use crate::{
 pub(crate) struct Track {
     /// Morph target or material index.
     target: usize,
-    ticks: Vec<i32>,
-    values: Vec<[f32; 4]>,
+    /// The keys never change once loaded: shared, as `Effect`'s skeleton and clip (B958).
+    ticks: std::sync::Arc<[i32]>,
+    values: std::sync::Arc<[[f32; 4]]>,
     cursor: usize,
 }
 
@@ -44,7 +45,7 @@ impl Channel {
         let tracks: Vec<Track> = t
             .tracks
             .iter()
-            .filter_map(|tr| Some(Track { target: bind(&tr.name)?, ticks: tr.ticks.clone(), values: tr.values.clone(), cursor: 0 }))
+            .filter_map(|tr| Some(Track { target: bind(&tr.name)?, ticks: tr.ticks[..].into(), values: tr.values[..].into(), cursor: 0 }))
             .collect();
         let length = face::length(tracks.iter().map(|t| &t.ticks[..]), t.ticks_per_frame);
         Channel { tracks, ticks_per_frame: t.ticks_per_frame as f32, length, clock: Clock::start(1.0, false, None) }
@@ -61,8 +62,10 @@ impl Channel {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Effect {
-    pub skeleton: Skeleton,
-    pub clip: Clip,
+    /// The model's bones and animation never change once loaded: shared, so copying an effect (a rollback's state
+    /// save, every tick online) doesn't copy them (B958).
+    pub skeleton: std::sync::Arc<Skeleton>,
+    pub clip: std::sync::Arc<Clip>,
     model: Clock,
     morph: Channel,
     alpha: Channel,
@@ -86,8 +89,8 @@ impl Effect {
         let morph = Channel::new(mor, |n| mdl.morph_names.iter().position(|m| m == n));
         let alpha = Channel::new(mta, |n| materials.iter().position(|m| m.name == n));
         Effect {
-            skeleton,
-            clip,
+            skeleton: skeleton.into(),
+            clip: clip.into(),
             model: Clock::start(1.0, false, None),
             morph,
             alpha,

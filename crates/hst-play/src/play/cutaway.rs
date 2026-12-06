@@ -14,7 +14,9 @@ use crate::character::{CharacterData, Motion};
 
 #[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Director {
-    pub(super) shots: Vec<CameraShot>,
+    /// The disc's camera shots, shared: copying the director (a rollback's state save, every tick online) doesn't
+    /// copy them (B958).
+    pub(super) shots: std::sync::Arc<[CameraShot]>,
     lists: [Vec<u8>; 3],
     /// Each list's own counter.
     counters: [usize; 3],
@@ -57,7 +59,7 @@ fn setup(mut commands: Commands, args: Res<Args>) {
     let (cnf, bin) = (iso.read("SYSTEM.CNF").expect("SYSTEM.CNF"), iso.read("ZZBIN/GAME.BIN").expect("GAME.BIN"));
     let game = hst_data::exe::Game::new(&cnf, &bin).expect("supported disc");
     commands.insert_resource(Director {
-        shots: game.camera_shots(),
+        shots: game.camera_shots().into(),
         lists: game.cutaway_lists(),
         counters: [0; 3],
         mirror: true,
