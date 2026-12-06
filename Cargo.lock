@@ -3922,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "hst"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "bevy",
  "chrono",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "hst-base"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "bevy",
  "block2 0.6.2",
@@ -4027,7 +4027,7 @@ dependencies = [
 
 [[package]]
 name = "hst-play"
-version = "2.0.1"
+version = "2.1.0"
 dependencies = [
  "ab_glyph",
  "bevy",
