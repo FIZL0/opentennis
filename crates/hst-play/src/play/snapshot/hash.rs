@@ -25,12 +25,12 @@ impl State {
 
     fn bytes(&mut self, b: &[u8]) {
         self.word(b.len() as u64);
-        let mut words = b.chunks_exact(8);
-        for w in &mut words {
-            self.word(u64::from_le_bytes(w.try_into().unwrap()));
+        let (words, rest) = b.as_chunks::<8>();
+        for w in words {
+            self.word(u64::from_le_bytes(*w));
         }
         let mut last = [0; 8];
-        last[..words.remainder().len()].copy_from_slice(words.remainder());
+        last[..rest.len()].copy_from_slice(rest);
         self.word(u64::from_le_bytes(last));
     }
 
