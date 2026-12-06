@@ -560,6 +560,28 @@ mod tests {
         }
     }
 
+    /// T53: a live recording (`frames_live` samples) from its first serve set-up on, enough of it for `ticks` played
+    /// ticks (twice as many samples: the loading stalls are samples with no tick), or all of it (`None`). The
+    /// European recording is 266 MB and a test playing its first point needs a few MB of it; each test reading it
+    /// whole held a quarter of a GB, a few of them at once over a GB.
+    fn recording_from_set_up(file: &str, ticks: Option<usize>) -> std::io::Result<Vec<u8>> {
+        use std::io::Read;
+        let size = hst_sim::replay::SAMPLE_LIVE;
+        let mut f = std::io::BufReader::new(std::fs::File::open(hst_data::fixture::path(file))?);
+        let mut sample = vec![0; size];
+        let mut out = Vec::new();
+        while f.read_exact(&mut sample).is_ok() {
+            if out.is_empty() && hst_sim::replay::Frame(&sample).gm()[0x55] != 2 {
+                continue;
+            }
+            out.extend_from_slice(&sample);
+            if ticks.is_some_and(|t| out.len() >= 2 * t * size) {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     /// The European bot match (doubles, characters 0/1/1/0, court 6, 1 set of 4 games; M177's recording) in play.
     fn european(n: Option<usize>, toss_ai: usize) -> Option<(Vec<Tick>, Vec<Tick>)> {
         european_rngs(n, toss_ai, 0).map(|(w, g, _)| (w, g))
@@ -568,7 +590,7 @@ mod tests {
     /// [`european`] with the match's generators after each of the first `keep` ticks.
     fn european_rngs(n: Option<usize>, toss_ai: usize, keep: usize) -> Option<(Vec<Tick>, Vec<Tick>, Vec<hst_sim::rng::Rngs>)> {
         let iso = hst_data::fixture::path(EU);
-        let Ok(data) = std::fs::read(hst_data::fixture::path("fixtures/m169/eu-bot-match.bin")) else {
+        let Ok(data) = recording_from_set_up("fixtures/m169/eu-bot-match.bin", n) else {
             eprintln!("skipped: no eu-bot-match.bin");
             return None;
         };
