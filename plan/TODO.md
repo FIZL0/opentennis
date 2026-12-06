@@ -28,7 +28,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **T47** (follow-up, normal) keep the shared sccache server alive across sessions: the runner's end_orphans ends it when the session that happened to start it exits (08:58:57 2026-12-06, pid left by a fix session), so other builds' cacheable compiles see 'server shut down unexpectedly' and its TMPDIR points into one worktree's target/test-tmp; start it from tools/check.sh without AGENT_RUNNER/CLAUDE_CODE_SESSION_ID/TMPDIR and with SCCACHE_IDLE_TIMEOUT=0 | files: tools/check.sh
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

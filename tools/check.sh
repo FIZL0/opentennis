@@ -74,6 +74,30 @@ for t in target target-*; do
   over "$t" && { echo "$t still over, cleaning it"; cargo clean -q --target-dir "$t" 9>&-; }
 done
 moved_checkout
+# T47: one sccache server is shared by every checkout's builds, and the first cargo to compile starts it with its
+# own environment. Started from an agent session (AGENT_RUNNER=1 + CLAUDE_CODE_SESSION_ID), the runner's
+# end_orphans ended it once that session exited (2026-12-06), and every other build's cacheable compiles failed
+# with "server shut down unexpectedly"; started from here it also kept TMPDIR in one worktree's target/test-tmp.
+# So the server is started from here first: detached (setsid, cwd /, no lock fd), without those variables, and
+# with SCCACHE_IDLE_TIMEOUT=0 so it never exits on its own. A running server that carries them is swapped for a
+# clean one only while nothing compiles through it (no sccache client running), so no build loses a compile.
+sccache_tainted() { tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null | grep -qE '^(TMPDIR=|CLAUDE_CODE_SESSION_ID=|AGENT_RUNNER=1$)'; }
+shared_sccache() {
+  [ "${RUSTC_WRAPPER##*/}" = sccache ] && command -v sccache >/dev/null || return 0
+  local pids pid
+  pids=$(pgrep -u "$(id -u)" -fx '\S*sccache')
+  for pid in $pids; do
+    sccache_tainted "$pid" || return 0
+  done
+  if [ -n "$pids" ]; then
+    pgrep -u "$(id -u)" -f '^\S*sccache \S' >/dev/null && return 0
+    echo "restarting the shared sccache server outside any session (it carried a session's environment)" >&2
+    sccache --stop-server >/dev/null 2>&1 9>&-
+  fi
+  (cd / && env -u AGENT_RUNNER -u CLAUDE_CODE_SESSION_ID -u TMPDIR -u SCCACHE_STARTUP_NOTIFY SCCACHE_IDLE_TIMEOUT=0 \
+    setsid sccache --start-server) </dev/null >/dev/null 2>&1 9>&- || true
+}
+shared_sccache
 # 9>&-: cargo mustn't inherit the lock, or the sccache server it starts holds it forever
 # The netplay match tests (two-to-four Apps playing thousands of ticks, minutes each) are skipped unless asked for:
 # HST_NETPLAY=1, or a test filter naming netplay/rollback/synctest. Touch netplay, net or the snapshot → run them.
