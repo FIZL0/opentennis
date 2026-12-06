@@ -77,7 +77,7 @@ fn stage(d: &mut Draw, [l, t0, r, b]: [f32; 4], t: f32, sky: &Sky) {
     }
 }
 
-/// A trophy, `s` tall, its top centre at (`cx`, `y`), in gold (F89): a flat lip over a bowl that rounds off at the
+/// A trophy, `s` tall, its top centre at (`cx`, `y`), in gold: a flat lip over a bowl that rounds off at the
 /// foot, a ring handle either side, a knot and short stem, a collar and a two-step base, all in one dark outline so
 /// it reads on any backdrop and at a few pixels tall.
 pub(super) fn trophy(d: &mut Draw, cx: f32, y: f32, s: f32) {
@@ -115,7 +115,7 @@ pub(super) fn trophy(d: &mut Draw, cx: f32, y: f32, s: f32) {
     }
     // the bowl's gold over its deep shade, nudged left so a crescent of shade shows down the right side; a shine down
     // the left, the lip's lit top edge, the base's plaque
-    corners(d, [cx - 3.2 * u, y + 0.8 * u, 5.4 * u, 4.75 * u], [0.0, 0.0, 2.6 * u, 2.6 * u], GOLD);
+    corners(d, [cx - 3.2 * u, y + 1.0 * u, 5.4 * u, 4.55 * u], [0.0, 0.0, 2.6 * u, 2.6 * u], GOLD);
     rounded(d, [cx - 2.4 * u, y + 1.5 * u, 0.8 * u, 2.6 * u], 0.4 * u, WHITE, 90.0);
     rounded(d, [cx - 3.4 * u, y + 0.15 * u, 6.8 * u, 0.3 * u], 0.15 * u, LIGHT, 128.0);
     rounded(d, [cx - 1.8 * u, y + 9.1 * u, 3.6 * u, 0.5 * u], 0.2 * u, GOLD, 128.0);
