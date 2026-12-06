@@ -52,7 +52,7 @@ fn store_sample(m: &mut Menu) {
     if let Some(i) = (0..m.own_mods()).find(|&i| m.mods[i].costume_of.is_none() && !m.mods[i].joke()) {
         l.foes[t] = (Char::Mod(m.mods[i].id.clone()), 0);
     }
-    let far = store_foes::StoreFoe { id: "f59_sample".into(), key: "sample/f59_sample".into(), name: "Store Player".into(), costumes: 1 };
+    let far = store_foes::StoreFoe { id: "f59_sample".into(), key: "sample/f59_sample".into(), name: "Store Player".into(), costumes: 1, style: 0 };
     l.foes[(t + 1) % TIERS] = (Char::Mod(far.id.clone()), 0);
     l.store.push(far);
     let d = &mut m.net.daily;

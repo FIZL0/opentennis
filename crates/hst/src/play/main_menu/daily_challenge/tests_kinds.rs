@@ -154,3 +154,120 @@ fn daily_kinds_runs_and_boards_apart() {
     got.sort();
     assert_eq!(got, [(false, false, 1), (false, true, 2), (true, true, 3)]);
 }
+
+// F95: the computer teams pair by play style.
+
+use super::super::gauntlet::{TeamStyle, TeamStyles, team_allowed};
+use super::store_foes::{StoreFoe, lineup_styled};
+
+/// The disc's play styles (none without the disc).
+fn disc_styles() -> Option<TeamStyles> {
+    let csv = crate::mods::tparam_csv(&mut hst_data::fixture::iso().ok()?).ok()?;
+    Some(TeamStyles { disc: super::super::styles(&csv).to_vec(), mods: Vec::new() })
+}
+
+/// Play-style tables drawn by `seed`, each with an all-rounder (without one a net player may have nobody to pair with).
+fn drawn_styles(seed: u64) -> TeamStyles {
+    let mut d = Dice::new(seed);
+    let mut disc: Vec<usize> = (0..CHARS).map(|_| d.below(4)).collect();
+    disc[d.below(CHARS)] = 0;
+    TeamStyles { disc, mods: Vec::new() }
+}
+
+/// The style tables the draws are checked over: the disc's, lopsided ones and drawn ones.
+fn style_tables() -> Vec<TeamStyles> {
+    let mut v: Vec<TeamStyles> = disc_styles().into_iter().collect();
+    // all net players but one all-rounder; all baseliners but one; two of each
+    let mut lop = vec![2; CHARS];
+    lop[13] = 0;
+    v.push(TeamStyles { disc: lop, mods: Vec::new() });
+    let mut lop = vec![1; CHARS];
+    lop[0] = 3;
+    v.push(TeamStyles { disc: lop, mods: Vec::new() });
+    v.push(TeamStyles { disc: (0..CHARS).map(|c| c % 3).collect(), mods: Vec::new() });
+    v.extend((0..12).map(|s| drawn_styles(0xF95 + s)));
+    v
+}
+
+fn days(n: u32) -> impl Iterator<Item = String> {
+    (0..n).map(|i| format!("{}{:02}{:02}", 2026 + i / 372, 1 + i / 31 % 12, 1 + i % 31))
+}
+
+#[test]
+fn team_styles_pair_as_asked() {
+    use TeamStyle::*;
+    for (a, b, ok) in [(Net, AllRound, true), (Net, Baseline, true), (AllRound, AllRound, true), (Baseline, AllRound, true), (Baseline, Baseline, false), (Net, Net, false)] {
+        assert_eq!(team_allowed(a, b), ok, "{a:?} + {b:?}");
+        assert_eq!(team_allowed(b, a), ok, "{b:?} + {a:?}");
+    }
+    // a big server pairs as an all-rounder
+    assert_eq!(TeamStyle::of(3), AllRound);
+    assert_eq!((TeamStyle::of(0), TeamStyle::of(1), TeamStyle::of(2)), (AllRound, Baseline, Net));
+}
+
+#[test]
+fn daily_computer_teams_are_allowed_pairs() {
+    for st in style_tables() {
+        for day in days(800) {
+            for modded in [false, true] {
+                let ts = tiers_for(&day, modded);
+                let pairs = super::team_pairs_styled(&day, modded, &st);
+                assert_eq!(pairs, super::team_pairs_styled(&day, modded, &st), "{day}: the same draw every time");
+                for (t, (tier, (c, _))) in ts.iter().zip(&pairs).enumerate() {
+                    let f = tier.foe.0;
+                    assert_ne!(f, *c, "{day} tier {t}: two characters");
+                    assert!(team_allowed(st.disc(f), st.disc(*c)), "{day} modded {modded} tier {t}: {:?} + {:?} ({st:?})", st.disc(f), st.disc(*c));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn daily_teams_unchanged_without_styles() {
+    // no styles read: any pair is allowed, so the draw is the one from before (the day's shuffled characters in order)
+    for day in days(60) {
+        let ts = tiers_for(&day, false);
+        let pairs = super::team_pairs_styled(&day, false, &TeamStyles::default());
+        let mut seen = Vec::new();
+        for (t, (c, _)) in pairs.iter().enumerate() {
+            assert!(ts.iter().all(|x| x.foe.0 != *c) && !seen.contains(c), "{day} tier {t}");
+            seen.push(*c);
+        }
+    }
+}
+
+#[test]
+fn modded_daily_teams_are_allowed_pairs() {
+    let style = |st: &TeamStyles, l: &super::store_foes::Lineup, c: &Char| match c {
+        Char::Disc(d) => st.disc(*d),
+        Char::Mod(m) => TeamStyle::of(l.store_foe(m).map_or(0, |f| f.style as usize)),
+    };
+    for (n, st) in style_tables().into_iter().enumerate() {
+        let mut d = Dice::new(0x5F95 + n as u64);
+        // catalogs of 1 to 30 store characters, their styles drawn (one catalog all net players)
+        for size in [1, 2, 3, 5, 8, 13, 30] {
+            let all_net = size == 3;
+            let catalog: Vec<StoreFoe> = (0..size)
+                .map(|i| StoreFoe { id: format!("c{i}"), key: format!("a/c{i}"), name: format!("C{i}"), costumes: 1 + d.below(3), style: if all_net { 2 } else { d.below(4) as u8 } })
+                .collect();
+            for day in days(120) {
+                let l = lineup_styled(&day, &catalog, &st);
+                assert_eq!(l, lineup_styled(&day, &catalog, &st), "{day}: the same draw every time");
+                let check = |l: &super::store_foes::Lineup, what: &str| {
+                    for t in 0..TIERS {
+                        let [a, b] = &l.at(t, true)[..] else { panic!("{day} tier {t}: two players") };
+                        assert!(team_allowed(style(&st, l, &a.0), style(&st, l, &b.0)), "{day} size {size} tier {t} {what}: {a:?} + {b:?}");
+                    }
+                };
+                check(&l, "drawn");
+                // store characters that can't be fetched: stock characters in their place still pair
+                let mut gone = l.clone();
+                for f in l.store.iter().take(1 + d.below(l.store.len())) {
+                    gone.stock_for_styled(&f.id, &st);
+                }
+                check(&gone, "with stock stand-ins");
+            }
+        }
+    }
+}

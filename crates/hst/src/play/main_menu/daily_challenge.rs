@@ -60,6 +60,7 @@ use bevy::log::warn;
 use serde::{Deserialize, Serialize};
 
 use super::gauntlet::Char;
+use super::gauntlet::{TeamStyle, TeamStyles, team_allowed, team_styles};
 use super::{CHAR_NAMES, CHARS, COSTUMES, COURTS, Effect, Menu, Press, Screen, UMPIRES, Who};
 use crate::net::daily::{self as board, Entry};
 use crate::play::challenge::{self, Cpu, Setup};
@@ -127,12 +128,32 @@ pub(super) fn team_pairs(day: &str) -> Vec<(usize, usize)> {
 
 /// F79: [`team_pairs`] of the Stock daily, or (`modded`) of the Modded daily's own draw ([`tiers_for`]).
 pub(super) fn team_pairs_for(day: &str, modded: bool) -> Vec<(usize, usize)> {
+    team_pairs_styled(day, modded, &team_styles())
+}
+
+/// F95: [`team_pairs_for`] by the play styles `styles` (the disc's, so the same on every machine): each tier's second
+/// player the first of the day's shuffled characters not yet drawn whose style pairs with the tier's player (none
+/// left: one drawn already, else any other character that pairs).
+pub(super) fn team_pairs_styled(day: &str, modded: bool, styles: &TeamStyles) -> Vec<(usize, usize)> {
     let ts = tiers_for(day, modded);
     let seed = if modded { format!("hst-daily/modded/team/1/{day}") } else { format!("hst-daily/team/1/{day}") };
     let mut d = Dice::new(seed_of(&seed));
     let mut chars: Vec<usize> = (0..CHARS).filter(|c| ts.iter().all(|t| t.foe.0 != *c)).collect();
     d.shuffle(&mut chars);
-    (0..TIERS).map(|t| (chars[t % chars.len()], d.below(COSTUMES))).collect()
+    let mut drawn: Vec<usize> = Vec::new();
+    (0..TIERS)
+        .map(|t| {
+            let foe = ts[t].foe.0;
+            let fits = |c: &usize| *c != foe && team_allowed(styles.disc(foe), styles.disc(*c));
+            let c = chars.iter().find(|c| fits(c) && !drawn.contains(c))
+                .or_else(|| chars.iter().find(|c| fits(c)))
+                .copied()
+                .or_else(|| (0..CHARS).find(fits))
+                .unwrap_or(chars[t % chars.len()]);
+            drawn.push(c);
+            (c, d.below(COSTUMES))
+        })
+        .collect()
 }
 
 /// F43: tier `t` of day `day` as a Team up lobby's doubles match: the tier's computer player and the day's second one,

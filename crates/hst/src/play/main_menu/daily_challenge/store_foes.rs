@@ -28,6 +28,10 @@ pub(in crate::play::main_menu) struct StoreFoe {
     pub key: String,
     pub name: String,
     pub costumes: usize,
+    /// F95: its play style as the store lists it (0 all-round, 1 baseline, 2 net, 3 big server; unlisted: 0), the same
+    /// for every player, so the day's teams pair the same on every machine.
+    #[serde(default)]
+    pub style: u8,
 }
 
 impl StoreFoe {
@@ -40,6 +44,7 @@ impl StoreFoe {
             key: e.key(),
             name: m.name.clone(),
             costumes: m.costumes.map_or(1, |n| n.max(1) as usize),
+            style: m.style.unwrap_or(0),
         })
     }
 }
@@ -74,6 +79,13 @@ pub(in crate::play::main_menu) struct Lineup {
 /// while there are two, nor in the same costume while it has two). An empty catalog: the Modded daily's own stock
 /// draw ([`fallback`]).
 pub(super) fn lineup(day: &str, catalog: &[StoreFoe]) -> Lineup {
+    lineup_styled(day, catalog, &team_styles())
+}
+
+/// F95: [`lineup`] with the disc characters' play styles `styles`: a tier's second player the first after its place in
+/// the draw whose style pairs with the tier's first player's (the store's styles); none in the catalog: a stock
+/// character that pairs ([`stock_mate`]).
+pub(super) fn lineup_styled(day: &str, catalog: &[StoreFoe], styles: &TeamStyles) -> Lineup {
     if catalog.is_empty() {
         return fallback(day);
     }
@@ -82,10 +94,11 @@ pub(super) fn lineup(day: &str, catalog: &[StoreFoe]) -> Lineup {
     let n = pool.len();
     let costume = |f: &StoreFoe, place: usize| Dice::new(seed_of(&format!("hst-daily/modded/1/{day}/mod/{}/costume/{place}", f.key))).below(f.costumes.max(1));
     let foes: Vec<&StoreFoe> = (0..TIERS).map(|t| pool[t % n].1).collect();
-    let pairs: Vec<&StoreFoe> = (0..TIERS)
+    let pairs: Vec<Option<&StoreFoe>> = (0..TIERS)
         .map(|t| {
             let i = (TIERS + t) % n;
-            pool[if i == t % n { (i + 1) % n } else { i }].1
+            let fits = |f: &StoreFoe| (n == 1 || f.id != foes[t].id) && team_allowed(TeamStyle::of(foes[t].style as usize), TeamStyle::of(f.style as usize));
+            (0..n).map(|k| pool[(i + k) % n].1).find(|f| fits(f))
         })
         .collect();
     let foe_picks: Vec<(Char, usize)> = foes.iter().enumerate().map(|(t, f)| (Char::Mod(f.id.clone()), costume(f, t))).collect();
@@ -93,6 +106,7 @@ pub(super) fn lineup(day: &str, catalog: &[StoreFoe]) -> Lineup {
         .iter()
         .enumerate()
         .map(|(t, f)| {
+            let Some(f) = f else { return stock_mate(day, t, TeamStyle::of(foes[t].style as usize), styles) };
             let k = costume(f, TIERS + t);
             // the tier's first player is the same character: another costume when it has one
             let k = if foes[t].id == f.id && foe_picks[t].1 == k { (k + 1) % f.costumes.max(1) } else { k };
@@ -100,12 +114,20 @@ pub(super) fn lineup(day: &str, catalog: &[StoreFoe]) -> Lineup {
         })
         .collect();
     let mut store: Vec<StoreFoe> = Vec::new();
-    for f in foes.iter().chain(&pairs) {
+    for f in foes.iter().copied().chain(pairs.iter().flatten().copied()) {
         if !store.iter().any(|s| s.id == f.id) {
-            store.push((*f).clone());
+            store.push(f.clone());
         }
     }
     Lineup { day: day.to_string(), foes: foe_picks, pairs: pair_picks, store }
+}
+
+/// F95: tier `t`'s second player when no store character pairs with its first (of style `with`): the Modded daily's
+/// stock draw's own for that tier if it pairs, else the first stock character that does, on that draw's costume.
+fn stock_mate(day: &str, t: usize, with: TeamStyle, styles: &TeamStyles) -> (Char, usize) {
+    let own = team_pairs_styled(day, true, styles)[t];
+    let c = Some(own.0).into_iter().chain(0..CHARS).find(|&c| team_allowed(with, styles.disc(c))).unwrap_or(own.0);
+    (Char::Disc(c), own.1)
 }
 
 /// A character's place in the day's draw: its name's hash, well mixed (names that differ only at their end, as
@@ -140,6 +162,12 @@ impl Lineup {
     /// character the date picks: the Modded daily's stock draw's own for that place ([`fallback`]), unless the
     /// lineup has it already, else that draw's first that isn't in it; on its costume of that draw.
     pub(super) fn stock_for(&mut self, id: &str) {
+        self.stock_for_styled(id, &team_styles());
+    }
+
+    /// F95: [`Self::stock_for`] by the disc characters' play styles `styles`: a stock character that pairs with its
+    /// teammate, where one does.
+    pub(super) fn stock_for_styled(&mut self, id: &str, styles: &TeamStyles) {
         let st = fallback(&self.day);
         let order: Vec<(Char, usize)> = st.foes.iter().chain(&st.pairs).cloned().chain((0..CHARS).map(|c| (Char::Disc(c), 0))).collect();
         for i in 0..2 * TIERS {
@@ -149,7 +177,11 @@ impl Lineup {
             }
             let own = if i < TIERS { st.foes.get(i) } else { st.pairs.get(i - TIERS) };
             let taken = |c: &Char| self.foes.iter().chain(&self.pairs).any(|(x, _)| x == c);
-            let pick = own.filter(|(c, _)| !taken(c)).or_else(|| order.iter().find(|(c, _)| !taken(c))).cloned().unwrap_or((Char::Disc(0), 0));
+            // F95: only one whose play style pairs with its teammate's
+            let fits = |c: &Char| self.mate_fits(i, c, styles);
+            let free = |c: &Char| !taken(c) && fits(c);
+            let pick = own.filter(|(c, _)| free(c)).or_else(|| order.iter().find(|(c, _)| free(c))).or_else(|| order.iter().find(|(c, _)| fits(c)));
+            let pick = pick.cloned().unwrap_or((Char::Disc(0), 0));
             if i < TIERS {
                 self.foes[i] = pick;
             } else {
@@ -157,6 +189,17 @@ impl Lineup {
             }
         }
         self.store.retain(|f| f.id != id);
+    }
+
+    /// F95: whether `c` in place `i` (a tier's first player, then the second players) pairs with its teammate (a store
+    /// character by the store's style, a stock one by the disc's).
+    fn mate_fits(&self, i: usize, c: &Char, styles: &TeamStyles) -> bool {
+        let mate = if i < TIERS { self.pairs.get(i) } else { self.foes.get(i - TIERS) };
+        let style = |c: &Char| match c {
+            Char::Disc(d) => styles.disc(*d),
+            Char::Mod(m) => TeamStyle::of(self.store_foe(m).map_or(0, |f| f.style as usize)),
+        };
+        mate.is_none_or(|(m, _)| team_allowed(style(m), style(c)))
     }
 
     /// Tier `t`'s computer players (the first; a doubles tier's second too).

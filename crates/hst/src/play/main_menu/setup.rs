@@ -76,6 +76,8 @@ pub(super) fn read_text(mut commands: Commands, args: Res<Args>, mut sheets: Res
         })
         .collect();
     info!("{} custom characters in {}", roster.len(), mods_dir.display());
+    // F95: the computer teams' play styles (the disc's and the mod characters')
+    gauntlet::set_team_styles(&style, roster.iter().map(|((st, _), m)| (m.id.clone(), *st)));
     let (mod_text, mods) = roster.into_iter().unzip();
     art.push(super::super::menu_art::pill_layers(&mut images));
     commands.insert_resource(Art(art, bank, Text { msg, glyphs, grades, style, hands: hands(&csv), ranks, mods: mod_text }));
