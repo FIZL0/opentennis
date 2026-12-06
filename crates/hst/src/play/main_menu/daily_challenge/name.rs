@@ -23,7 +23,7 @@ impl Menu {
         if kind != Kind::Team && (self.net.cfg.is_none() || default_name(&self.daily_name())) {
             return None;
         }
-        d.shown().filter(|r| r.over && (!r.posted || d.renamed)).map(|r| d.entry_of(r, kind, &self.daily_name()))
+        d.shown().filter(|r| r.over && (!r.posted || d.renamed.contains(&kind))).map(|r| d.entry_of(r, kind, &self.daily_name()))
     }
 
     /// Every frame, the page up: the online name read when it isn't yet; a run held off the board for the name goes up
@@ -54,7 +54,8 @@ impl Menu {
     }
 
     /// Out of the name's keys, back on the page: a changed name (it was `was`) goes on the page's finished runs'
-    /// boards again (the shown one's read back), a run that waited for a name with them.
+    /// boards again (the shown one's read back), a run that waited for a name with them. The page is never a Team up
+    /// lobby's here (Change name is off there).
     pub(in super::super) fn daily_name_back(&mut self, was: &str) {
         self.screen = Screen::Online;
         self.sel = self.net.daily.first_row();
@@ -63,14 +64,12 @@ impl Menu {
             return;
         }
         let d = &mut self.net.daily;
-        d.renamed = true;
-        let shown = d.kind();
-        // the page's other finished run (Singles or Doubles) under the new name too
-        if !d.team {
-            let other = if shown == Kind::Doubles { Kind::Singles } else { Kind::Doubles };
-            if let Some(e) = d.run_of(other).filter(|r| r.over).map(|r| d.entry_of(r, other, &name)) {
-                fetch(d.board_of(other), &d.saved.day, other == Kind::Doubles, d.stock(other), Some(e));
-            }
+        d.renamed = vec![Kind::Singles, Kind::Doubles];
+        // the page's other finished run (Singles or Doubles) under the new name too (else when it's next shown)
+        let other = if d.kind() == Kind::Doubles { Kind::Singles } else { Kind::Doubles };
+        let post = d.run_of(other).filter(|r| r.over).map(|r| d.entry_of(r, other, &name));
+        if post.is_none() || fetch(d.board_of(other), &d.saved.day, other == Kind::Doubles, d.stock(other), post) {
+            d.renamed.retain(|&k| k != other);
         }
         self.daily_refresh();
     }

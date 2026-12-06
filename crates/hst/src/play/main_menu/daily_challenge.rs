@@ -329,10 +329,14 @@ pub struct Daily {
     pub drawn: bool,
     pub fetch: Option<store_foes::Fetch>,
     /// F85: the name's keys opened by themselves this visit (a run waiting for a name); the shown run was kept off
-    /// its board for the default name; the name changed (the shown run goes on its board again under it).
+    /// its board for the default name; the runs to go on their boards again under a changed name (Singles, Doubles),
+    /// each till its post goes.
     pub asked: bool,
     pub held: bool,
-    pub renamed: bool,
+    pub renamed: Vec<Kind>,
+    /// F85: the tests' look at the last entry put on a board.
+    #[cfg(test)]
+    pub last_post: Option<Entry>,
 }
 
 impl Daily {
@@ -532,15 +536,16 @@ fn board_day(day: &str, stock: bool) -> String {
 
 /// Reads one of day `day`'s boards (F58: `doubles` the Doubles board; F70: `stock` the Stock daily's), or (`post`)
 /// puts the entry on it first, in the background.
-fn fetch(b: &Arc<Mutex<Board>>, day: &str, doubles: bool, stock: bool, post: Option<Entry>) {
+/// Whether it went (F85: not while the board's last read is still under way).
+fn fetch(b: &Arc<Mutex<Board>>, day: &str, doubles: bool, stock: bool, post: Option<Entry>) -> bool {
     // the tests never reach the network
     if cfg!(test) {
-        return;
+        return true;
     }
     {
         let mut s = b.lock().unwrap();
         if s.busy {
-            return;
+            return false;
         }
         (s.busy, s.why) = (true, None);
         if s.day != day {
@@ -568,6 +573,7 @@ fn fetch(b: &Arc<Mutex<Board>>, day: &str, doubles: bool, stock: bool, post: Opt
             Err(e) => s.why = Some(e),
         }
     });
+    true
 }
 
 

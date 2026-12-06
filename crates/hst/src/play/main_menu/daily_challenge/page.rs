@@ -50,8 +50,15 @@ impl Menu {
         let (post, held) = (self.daily_post(), self.daily_name_wanted() || self.net.cfg.is_none());
         let d = &mut self.net.daily;
         let kind = d.kind();
-        (d.held, d.renamed) = (held && post.is_none(), false);
-        fetch(d.board_of(kind), &d.saved.day, kind == Kind::Doubles, d.stock(kind), post);
+        d.held = held && post.is_none();
+        #[cfg(test)]
+        if post.is_some() {
+            d.last_post.clone_from(&post);
+        }
+        // a re-post under a changed name kept for the next read when this one can't go (the board busy)
+        if fetch(d.board_of(kind), &d.saved.day, kind == Kind::Doubles, d.stock(kind), post) {
+            d.renamed.retain(|&k| k != kind);
+        }
     }
 
     /// A press on the Daily challenge page: ↑↓ a row (a tier's card, Play, Leaderboard), ✕ on the next tier's card or

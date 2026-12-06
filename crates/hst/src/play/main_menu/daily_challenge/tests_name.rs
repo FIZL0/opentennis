@@ -40,8 +40,8 @@ fn daily_default_name_prompts_and_the_new_name_is_posted() {
     assert_eq!((m.screen, m.net.daily.open, m.names.edit_from.clone()), (Screen::Online, true, None));
     assert_eq!(m.net.cfg.as_ref().unwrap().name, "SUNNY");
     assert!(!m.daily_name_wanted());
-    let posted = m.net.daily.entry(&m.daily_name()).unwrap();
-    assert_eq!((posted.name.as_str(), posted.id.as_str()), ("SUNNY", m.net.daily.saved.id.as_str()));
+    let posted = m.net.daily.last_post.clone().expect("posted back on the page");
+    assert_eq!((posted.name.as_str(), posted.id.as_str(), posted.tiers), ("SUNNY", m.net.daily.saved.id.as_str(), 2));
 }
 
 /// ○ out of the ask leaves the run off the board and the page doesn't ask again this visit; the next visit does.
@@ -69,7 +69,8 @@ fn daily_change_name_from_the_page() {
     let mut m = finished("ROBIN");
     m.daily_frame(&mut Vec::new());
     assert_eq!(m.screen, Screen::Online);
-    assert_eq!(m.daily_post().map(|e| e.name), Some("ROBIN".into()));
+    m.daily_refresh();
+    assert_eq!(m.net.daily.last_post.take().map(|e| e.name), Some("ROBIN".into()));
     m.net.daily.saved.run.as_mut().unwrap().posted = true;
     assert!(m.daily_post().is_none(), "on the board already");
     assert!(m.daily_legend().iter().any(|&(a, w)| a == super::super::legend::Act::Name && w == "Change name"));
@@ -78,9 +79,11 @@ fn daily_change_name_from_the_page() {
     save_name(&mut m, "KIM");
     assert_eq!(m.screen, Screen::Online);
     // the shown run went up again under the new name when the page came back (`daily_refresh`)
-    assert!(!m.net.daily.renamed && !m.net.daily.held);
-    let e = m.net.daily.entry_of(m.net.daily.saved.run.as_ref().unwrap(), Kind::Singles, &m.daily_name());
+    let e = m.net.daily.last_post.take().expect("posted again");
     assert_eq!((e.name.as_str(), e.id.as_str()), ("KIM", m.net.daily.saved.id.as_str()));
+    assert!(m.net.daily.renamed.is_empty() && !m.net.daily.held);
+    m.daily_refresh();
+    assert!(m.net.daily.last_post.is_none(), "once");
     let duo = Run { over: true, team: Some(team_name("ROBIN", "Computer")), partner: Some(3), ..Run::default() };
     assert_eq!(m.net.daily.entry_of(&duo, Kind::Doubles, "KIM").name, "KIM & Compute", "the partner cut short as before");
 }
