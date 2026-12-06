@@ -568,19 +568,22 @@ mod tests {
     /// [`european`] with the match's generators after each of the first `keep` ticks.
     fn european_rngs(n: Option<usize>, toss_ai: usize, keep: usize) -> Option<(Vec<Tick>, Vec<Tick>, Vec<hst_sim::rng::Rngs>)> {
         let iso = hst_data::fixture::path(EU);
-        let Ok(data) = std::fs::read(hst_data::fixture::path("fixtures/m169/eu-bot-match.bin")) else {
+        let rec = hst_data::fixture::path("fixtures/m169/eu-bot-match.bin");
+        if !rec.exists() {
             eprintln!("skipped: no eu-bot-match.bin");
             return None;
-        };
+        }
         if !iso.exists() {
             eprintln!("skipped: no {EU}");
             return None;
         }
+        // T52: the European tests take turns; the 266 MB recording is read only once it's this test's turn and let go
+        // once its ticks are out, so tests waiting their turn (or the match playing) don't each hold a copy
         let _turn = super::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
+        let want = recorded_ticks(&std::fs::read(rec).ok()?);
         hst_base::match_speed::test_sim_hz(50);
         let _sixty = Sixty;
         let args = Args { iso: iso.to_string_lossy().into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 6, stage: Some(6), play: true, singles: false, chars: vec![0, 1, 1, 0], outfits: vec![], viewer: None, sound: None, music: false, umpire: 0, sets: 1, games: 4, pads: None };
-        let want = recorded_ticks(&data);
         // B778: the motions as the recording's start state has them (`eu-bot-anim.bin`, vsync 37921, the frame before
         // the first set-up): the server in its serve stance and the others in their idle, all run on from the screens
         // before to the same fractional 50 Hz clock (23.6664, sampled 22.6664)
