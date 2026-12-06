@@ -4,8 +4,7 @@ use crate::play::tournament::{Cup, Entrant, Entry};
 
 /// A cup on its Standings, the next match's select opened with ✕ (16:9 cards).
 fn cup_select(entry: Entry) -> (Menu, [usize; 2]) {
-    let mut m = Menu::default();
-    m.grid = Grid::fit(16.0 / 9.0);
+    let mut m = Menu { grid: Grid::fit(16.0 / 9.0), ..Default::default() };
     m.tour.cup = Some(Cup::draw(entry, 7));
     (m.screen, m.tour.page) = (Screen::Tournament, tour::Page::Standings);
     let (_, sides) = m.tour_next().expect("a match to play");
