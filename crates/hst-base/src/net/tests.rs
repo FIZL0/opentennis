@@ -2000,6 +2000,8 @@ fn short_code_parts() {
 /// record rather than rolling past it as taken.
 #[test]
 fn one_short_code_per_session() {
+    // T60: a test that needs the session's code to stay the same waits for this one
+    let _held = crate::net::thread::warm::SESSION_CODE_HELD.lock().unwrap_or_else(|e| e.into_inner());
     let kept = SESSION_CODE.lock().unwrap().take();
     let c = session_code();
     assert!(is_short(&c) && session_code_is(&c) && !session_wrote("ticket1"), "made once, nothing written yet");
