@@ -100,7 +100,14 @@ impl Menu {
         } else if k.ok || k.back {
             let leave = k.ok && *row == 0;
             self.club.off_ask = None;
-            if leave {
+            // B950: from Find a lobby: Leave leaves the lobby and opens the list, Online still on
+            if let Some(dev) = self.club.find_ask.take() {
+                if leave {
+                    self.find_leave(dev, out);
+                } else {
+                    out.push(Effect::Sound(1));
+                }
+            } else if leave {
                 // nobody else is asked about now: the lobby left (told first), Online off
                 out.push(Effect::Online(super::super::online::Fx::Net(crate::net::Cmd::Leave)));
                 self.kept_drop();
@@ -110,6 +117,19 @@ impl Menu {
             }
         }
         true
+    }
+
+    /// B950: Find a lobby pressed by `dev` with others in the kept lobby: Leave / Cancel asked first, the cursor on Cancel.
+    pub(super) fn find_ask(&mut self, dev: Dev, out: &mut Vec<Effect>) {
+        (self.club.off_ask, self.club.find_ask) = (Some(OFF_ROWS.len() - 1), Some(dev));
+        out.push(Effect::Sound(2));
+    }
+
+    /// B950: the ask's Leave from Find a lobby: the kept lobby left (told first), then the lobby list opened.
+    fn find_leave(&mut self, dev: Dev, out: &mut Vec<Effect>) {
+        out.push(Effect::Online(super::super::online::Fx::Net(crate::net::Cmd::Leave)));
+        self.kept_drop();
+        self.club_open(dev, Row::FindLobby, out);
     }
 
     /// Who's playing set to `to`: the hover kept on its row. Whether it changed.
@@ -132,7 +152,13 @@ const OFF_ROWS: [&str; 2] = ["Leave", "Cancel"];
 /// B929: the Leave the lobby? ask over the Clubhouse, dimming it (a press off the box: Cancel).
 pub(super) fn off_ask_draw(d: &mut Draw, m: &Menu) {
     let Some(row) = m.club.off_ask else { return };
-    let help = if m.net.hosting { "Online off: the lobby closes for everyone in it." } else { "Online off: your seats open for others." };
+    let help = match (m.club.find_ask.is_some(), m.net.hosting) {
+        (false, true) => "Online off: the lobby closes for everyone in it.",
+        (false, false) => "Online off: your seats open for others.",
+        // B950: Find a lobby leaves the kept lobby to look for others
+        (true, true) => "Find a lobby: your lobby closes for everyone in it.",
+        (true, false) => "Find a lobby: your seats open for others.",
+    };
     super::super::online::leave_popup(d, &OFF_ROWS, help, row);
 }
 

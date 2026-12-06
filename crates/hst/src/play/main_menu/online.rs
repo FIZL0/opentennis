@@ -1307,8 +1307,8 @@ impl Menu {
     /// Find a lobby the open lobbies, Join by code its entry.
     pub(super) fn club_online(&mut self, r: super::home::Row, out: &mut Vec<Effect>) {
         use super::home::Row;
-        // B908: a lobby kept open: any online tile opens it again
-        if self.reopen_kept(out) {
+        // B908: a lobby kept open: any online tile opens it again; B950: but Find a lobby, which looks for others
+        if r != super::home::Row::FindLobby && self.reopen_kept(out) {
             return;
         }
         match r {
@@ -1330,6 +1330,12 @@ impl Menu {
             Row::Gauntlet => self.team_host(Cmd::TeamUp(crate::net::TEAM_GAUNTLET), out),
             Row::Daily => self.team_host(Cmd::TeamUp(crate::net::daily::TEAM_DAILY), out),
             Row::FindLobby => {
+                // B950: a kept lobby is left (told first) so the search can run: hosting or seated, the network
+                // looks for no other lobby
+                if self.lobby_kept() {
+                    out.push(Effect::Online(Fx::Net(Cmd::Leave)));
+                    self.kept_drop();
+                }
                 (self.net.go, self.net.fit) = (Some(Go::Find), 0);
                 self.net.list.clear();
                 self.net.lobby_page = 0;

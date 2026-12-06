@@ -67,7 +67,8 @@ fn back_out_keeps_the_lobby_with_no_prompt() {
 fn another_online_tile_reopens_the_same_lobby() {
     let mut m = in_lobby();
     back_home(&mut m);
-    for tile in [Row::Tournament, Row::FindLobby, Row::Local] {
+    // B950: not Find a lobby, which opens the list (`clubhouse/tests_find_kept.rs`)
+    for tile in [Row::Tournament, Row::Local] {
         let mut fx = Vec::new();
         m.online_prep(Dev::Keys, &mut fx);
         m.club.came = Some(tile);
