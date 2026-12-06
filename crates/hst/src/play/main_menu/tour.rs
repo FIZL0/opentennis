@@ -4,7 +4,6 @@
 //! on the usual select (any controller, their names on the cards), a computer player's side picked at random.
 //! The cup itself (draw, bracket, save text) is `play::tournament`; the pages' layout is `tour_screen.rs`.
 
-
 use bevy::prelude::*;
 use web_time::{Duration, Instant};
 
