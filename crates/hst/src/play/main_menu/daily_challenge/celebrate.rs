@@ -1,6 +1,7 @@
 //! F84: the Daily challenge's celebration: every tier of the day's run won opens it over the page, in place of the
 //! main menu: a trophy, confetti falling, and the run's results (tiers, games won and lost, your place on today's
-//! board once it's read). From it, Leaderboard (the page on its board) or Return to the Menu (home).
+//! board once it's read). From it, Leaderboard (the page on its board) or Return to the Menu (home). A Team up lobby's
+//! team run goes back to the lobby's page, never the main menu, so it has none.
 
 use super::super::home::{self, MUTED, OFF, ON, PAPER, fit_text};
 use super::super::{Draw, GOLD, INK, WHITE, pointer};
@@ -10,9 +11,9 @@ use super::*;
 pub(super) const LEADERBOARD: usize = 0;
 pub(super) const MENU: usize = 1;
 const ROWS: usize = 2;
-/// The card's most size, and the gap it keeps from the view's sides.
+/// The card's own size (a smaller view scales it down whole).
 const CARD_W: f32 = 420.0;
-const CARD_H: f32 = 340.0;
+const CARD_H: f32 = 306.0;
 /// The confetti's colours: gold, the page's teal, red, green, blue, white.
 const CONFETTI: [[f32; 3]; 6] = [[128.0, 102.0, 16.0], [40.0, 110.0, 120.0], [120.0, 40.0, 40.0], [50.0, 110.0, 55.0], [50.0, 70.0, 125.0], [128.0, 128.0, 128.0]];
 const PIECES: usize = 48;
@@ -126,7 +127,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     d.box3([x, y, w, h], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     trophy(d, x + w / 2.0, y + 22.0, 64.0);
     let kind = dl.kind();
-    let title = if kind == Kind::Doubles { "Your team won every tier!" } else { "You won every tier!" };
+    let title = if kind != Kind::Singles { "Your team won every tier!" } else { "You won every tier!" };
     d.label(title, x + w / 2.0, y + 94.0, 22.0, w - 24.0, INK);
     let day = if dl.modded { "Today's Modded daily challenge, cleared" } else { "Today's daily challenge, cleared" };
     d.label(day, x + w / 2.0, y + 120.0, 12.0, w - 24.0, MUTED);
@@ -155,6 +156,5 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             super::draw::hand(d, rr[0], rr[1], 32.0, hand_x);
         }
     }
-    d.label("One run a day: a new challenge after the reset.", x + w / 2.0, y + h - 30.0, 11.0, w - 24.0, MUTED);
     d.scale_since(mark, [x, y], s);
 }
