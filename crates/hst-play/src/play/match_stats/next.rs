@@ -6,7 +6,8 @@
 //! The pick goes to the front-end the match goes back to ([`take`]): the match itself only fades out as Continue
 //! did. B834: a Gauntlet run's match ([`set_run`]) has only Next Match and Return to the Menu. B837: a Challenge
 //! match ([`set_challenge`]) Next Match and Return to the Menu after a win, Try Again and Return to the Menu after a loss. B894: a Daily challenge match ([`set_daily`]) Next Match and Return to the Menu after a win with tiers
-//! left, Return to the Menu only after a loss or the last tier. Presentation only: nothing here reads or moves the sim, its RNG or the match's clock.
+//! left, Return to the Menu only after a loss or the last tier. B946: a cup's match ([`set_cup`]) Next Match only (on to the
+//! cup's Standings), never Rematch. Presentation only: nothing here reads or moves the sim, its RNG or the match's clock.
 
 use super::{Quad, Tex, WHITE};
 use bevy::prelude::*;
@@ -91,6 +92,20 @@ fn shot_outcome() -> Option<bool> {
     })
 }
 
+/// B946: the match being played is a cup's (a Tournament's, offline or online), set by the front-end.
+static CUP: AtomicBool = AtomicBool::new(false);
+
+/// B946: whether the match being played is a cup's: its result screen then offers Next Match only, the cup going on
+/// from its Standings (a cup has no Rematch, New Match or Return to the Menu: Quit is on the Standings).
+pub fn set_cup(on: bool) {
+    CUP.store(on, Relaxed);
+}
+
+/// B946: a cup's match's pills, offline or online: Next Match.
+pub fn cup_pills() -> &'static [Next] {
+    &[Next::NextMatch]
+}
+
 /// B894: whether the match about to start is an offline Daily challenge tier's, and `Some(true)` its last tier (its
 /// result screen then offers Next Match after a win with tiers left, and Return to the Menu).
 pub fn set_daily(last: Option<bool>) {
@@ -139,6 +154,10 @@ pub fn choose(n: Next) {
 
 /// The pills, top to bottom.
 pub(super) fn pills(online: bool) -> &'static [Next] {
+    // B946: a cup's match goes on to the cup's Standings, never Rematch
+    if CUP.load(Relaxed) {
+        return cup_pills();
+    }
     // B849: a Challenge team-up's online match: your side 0 won or lost, as offline
     if let Some(host) = team().filter(|_| online) {
         return team_challenge_pills(host, shot_outcome().unwrap_or_else(|| super::super::save_game::peek_result().is_some_and(|r| r.winner == 0)));
@@ -169,7 +188,7 @@ pub fn pills_for(online: bool, run: bool) -> &'static [Next] {
 /// The words on the pills and the notes, in [`label`]'s order: a pill's own (local, online Rematch differs only in its
 /// note).
 pub(super) const LABELS: [&str; 6] = ["Rematch", "New Match", "Return to the Menu", "Back to Lobby", "Next Match", "Try Again"];
-pub(super) const NOTES: [&str; 16] = [
+pub(super) const NOTES: [&str; 17] = [
     "Same players, court and rules",
     "Change picks, court or rules",
     "Back to the main menu",
@@ -187,9 +206,13 @@ pub(super) const NOTES: [&str; 16] = [
     "2P goes back to the computer",
     "3P goes back to the computer",
     "4P goes back to the computer",
+    // B946: a cup's Next Match
+    "On to the cup's standings",
 ];
 /// F75: where the drop-in notices start in [`NOTES`].
 const DROP_NOTES: usize = 10;
+/// B946: a cup's Next Match note in [`NOTES`].
+const CUP_NOTE: usize = 16;
 /// The notes' sheets are this wide (the pills' are 256).
 pub(super) const NOTE_W: usize = 448;
 
@@ -200,6 +223,7 @@ fn words(n: Next, online: bool) -> (usize, usize) {
         Next::NewMatch => (1, 1),
         Next::Menu => (2, if run() && !online { 6 } else { 2 }),
         Next::Lobby => (3, 4),
+        Next::NextMatch if CUP.load(Relaxed) => (4, CUP_NOTE),
         Next::NextMatch if daily().is_some() && !online => (4, 9),
         Next::NextMatch => (4, if (challenge().is_some() && !online) || (online && team().is_some()) { 7 } else { 5 }),
         Next::TryAgain => (5, 8),
@@ -494,6 +518,13 @@ mod tests {
         for won in [true, false] {
             assert_eq!(team_challenge_pills(false, won), [Next::Lobby]);
         }
+    }
+
+    /// B946: a cup's match offers Next Match only, offline and online, never Rematch; its note says where it goes.
+    #[test]
+    fn cup_pills_next_match_only() {
+        assert_eq!(cup_pills(), [Next::NextMatch]);
+        assert_eq!(NOTES[CUP_NOTE], "On to the cup's standings");
     }
 
     /// The pills stacked in the box, the hand at the chosen one, the note under them inside the box; fitted with a
