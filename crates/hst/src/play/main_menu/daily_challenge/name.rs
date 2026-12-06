@@ -98,7 +98,9 @@ impl Menu {
         let Some(text) = self.net.daily.naming.as_ref().map(|n| n.text.trim().to_string()) else { return };
         if !savable(&text) {
             // Save's sound taken back: nothing kept
-            out.pop();
+            if out.last() == Some(&Effect::Sound(2)) {
+                out.pop();
+            }
             return out.push(Effect::Sound(1));
         }
         let old = self.daily_name();
@@ -117,7 +119,10 @@ impl Menu {
             }
         }
         save(&d.saved);
-        self.daily_repost();
+        // the same name: the boards already have it (a run waiting on a name had the default one, never this)
+        if text != old {
+            self.daily_repost();
+        }
     }
 
     /// The day's finished Singles and Doubles daily runs (Stock and Modded) put on their boards again under the name
