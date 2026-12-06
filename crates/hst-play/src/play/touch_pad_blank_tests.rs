@@ -14,3 +14,14 @@ fn blank_shoulder_buttons_hide_on_menus() {
     let play: Vec<usize> = (0..8).filter(|&k| hidden_with(true, &words, k)).collect();
     assert_eq!(play, vec![SQUARE], "in a match only □ is off the pad");
 }
+
+/// Every pad button is wholly on the window on phones on their side (B952: "every button fully on screen").
+#[test]
+fn pad_buttons_on_screen() {
+    use bevy::math::Vec2;
+    for (w, h, safe) in [(852.0, 393.0, [59.0, 0.0, 59.0, 21.0]), (852.0, 393.0, [0.0, 59.0, 0.0, 34.0]), (874.0, 402.0, [0.0; 4]), (1280.0, 720.0, [48.0, 0.0, 48.0, 20.0])] {
+        for z in super::pad_zones(Vec2::new(w, h), safe) {
+            assert!(z.min.x >= -0.01 && z.min.y >= -0.01 && z.max.x <= w + 0.01 && z.max.y <= h + 0.01, "{w}x{h} {safe:?}: {z:?}");
+        }
+    }
+}
