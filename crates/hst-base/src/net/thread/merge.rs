@@ -55,11 +55,13 @@ pub(super) fn keep<'a>(
                         .filter(|l| l.id != me)
                         .collect();
                     while let Some(to) = Listing::merge_target(&list, &me, &room, &passed) {
-                        // a listing lingers after its host left (`STALE`): only a host that answers is joined
+                        // a listing lingers after its host left (`STALE`): only a host that answers is joined,
+                        // and by the ID it answered on, not a board slot's short code: a code is looked up again
+                        // and can lead elsewhere by then (T124: two hosts of one game session share its code)
                         if let Ok(id) = to.id.parse::<EndpointId>()
                             && ping(&ep, id).await.is_some()
                         {
-                            return to;
+                            return Listing { code: String::new(), ..to };
                         }
                         passed.push(to.id);
                     }
