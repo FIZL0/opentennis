@@ -14,7 +14,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 - [ ] **T57** (follow-up, critical) make the test `play::first_server::tests::offbeat_first_server_comes_from_the_hosts_room` stop growing: it held 3 GB in merge until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::first_server::tests::offbeat_first_server_comes_from_the_hosts_room
 - [ ] **T58** (follow-up, critical) make the test `play::first_server::tests::offbeat_first_server_flag_round_trips` stop growing: it held 3 GB in merge until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::first_server::tests::offbeat_first_server_flag_round_trips
 - [ ] **T59** (follow-up, critical) make the test `play::first_server::tests::offbeat_first_server_reaches_the_match` stop growing: it held 3 GB in merge until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-06) | test: play::first_server::tests::offbeat_first_server_reaches_the_match
-- [ ] **T60** (follow-up, critical) make the test `net::thread::warm::tests::a_warmed_host_is_joinable_at_once` robust: it failed under load in F95's merge gate and passed alone. Find what it races (wall-clock time, shared ports or files, other processes) and remove that, rather than widening a timeout (filed 2026-12-06) | test: net::thread::warm::tests::a_warmed_host_is_joinable_at_once
 - [ ] **B962** Settings > Save Bug Report works only once per launch: pressing it again does nothing (no new zip, no message). Make every press save a fresh report and show its outcome. Also the folder window it opens (modstore::open, xdg-open) takes focus away from the game: open it without raising/focusing it (or don't open it again if already shown) so the game keeps focus. Check: an options test that two saves in a row each write a report; by hand on desktop the game window stays focused. | files: crates/hst/src/play/main_menu/options.rs, crates/hst/src/play/main_menu/legend.rs, crates/hst-base/src/modstore.rs, crates/hst-base/src/bug_record/report.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
@@ -34,6 +33,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **T124** (follow-up, normal) make the test net::thread::merge::tests::two_lone_quickplay_lobbies_merge robust: it failed once in T60's full hst-base run (still two lobbies of one after 30 s, both hosted) and passed alone and in two more full runs. Find what it races (other tests' lobbies, shared statics, wall-clock) and remove that rather than widening the 30 s | files: crates/hst-base/src/net/thread/merge/tests.rs, crates/hst-base/src/net/thread/merge.rs | test: two_lone_quickplay_lobbies_merge
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
