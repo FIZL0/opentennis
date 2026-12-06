@@ -129,6 +129,11 @@ impl EyeHidden {
     pub fn hidden(&self) -> bool {
         self.0 != 0
     }
+
+    /// Hidden by `pass` (among others, maybe).
+    pub fn has(&self, pass: u8) -> bool {
+        self.0 & pass != 0
+    }
 }
 
 /// A mesh [`eye_layers`] moved to [`EYE_HIDDEN`], with the layers it had before.
