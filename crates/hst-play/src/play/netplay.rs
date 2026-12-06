@@ -1963,7 +1963,9 @@ mod tests {
             let h = super::super::snapshot::state_hash(a.world_mut());
             let logged = saved["snapshot_hash"].as_str().unwrap_or_default();
             println!("tick {t}: the saved in-sync state put in, hash {h:016x} (the saving machine's {logged})");
-            assert_eq!(format!("{h:016x}"), logged, "the snapshot doesn't hash as it did on the saving machine");
+            // B960: a report from before B960 logged FNV over the state text
+            let old = super::super::snapshot::fnv(&super::super::snapshot::state_text(a.world_mut()));
+            assert!(format!("{h:016x}") == logged || format!("{old:016x}") == logged, "the snapshot doesn't hash as it did on the saving machine");
             a
         }
 
