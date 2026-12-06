@@ -671,7 +671,7 @@ fn draw(
     };
     // named players' slot labels give way to their names; the points sit 48 px past a label
     let label = |q: &Quad| matches!(q.tex, Tex::Slot).then(|| (q.src[0] / 40.0) as usize);
-    plates.0[super::name_tags::PANEL] = super::name_tags::take(&mut quads, names.as_deref(), &view.slots[..n], 8.0, label, |q| (q.dst, q.src, q.rgb, q.alpha));
+    plates.0[super::name_tags::PANEL] = super::name_tags::take(&mut quads, names.as_deref(), &view.slots[..n], 8.0, label, |q| (q.dst, q.src, q.rgb, q.alpha * shown));
     let room = Room::of(&window);
     for (Slot(i), mut img, mut node, mut vis, mut bleed) in &mut q {
         let Some(quad) = quads.get(*i) else {
