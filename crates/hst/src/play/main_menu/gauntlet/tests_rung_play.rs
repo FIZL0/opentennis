@@ -62,3 +62,45 @@ fn select_on_the_ladder_changes_characters() {
     assert_eq!((m.screen, m.gauntlet.page), (Screen::Gauntlet, Page::Ladder));
     assert_eq!(m.gauntlet.run.as_ref().unwrap().you, (Char::Disc(0), 0));
 }
+
+/// F91: once the top rung (King) is beaten, each next match's computer players play on a rising override (stats and
+/// skill level, never lower than the step before), the last step Superstar (rank 16) with all S grades, and every
+/// match after it stays there; the launch hands it to the computer player's match slot.
+#[test]
+fn rungs_after_king_carry_rising_overrides() {
+    set_ranks(&ranks());
+    let l = ladder(&ranks());
+    let top = l.len() - 1;
+    let mut r = Run::new(&l, top - 1, Some(Char::Disc(0)), 4, 11);
+    assert!(r.raised(&l).is_none(), "below the top: as the ladder plays");
+    r.won(&l, [4, 1]);
+    assert_eq!(r.rank, l[top].rank);
+    assert!(r.raised(&l).is_none(), "the top rung's first match plays as it is");
+    r.won(&l, [4, 2]); // King beaten
+    let mut was = (0u8, [0u8; 5]);
+    let mut steps = Vec::new();
+    for step in 0..climb::STEPS + 2 {
+        let o = r.raised(&l);
+        let (rank, stats) = (o.rank.expect("a skill level"), o.stats.expect("grades"));
+        assert!(rank >= was.0 && stats.iter().zip(was.1).all(|(&g, w)| g >= w), "step {step} rises: {o:?} after {was:?}");
+        assert!(step == 0 || step >= climb::STEPS || (rank, stats) != was, "step {step} raises something");
+        was = (rank, stats);
+        steps.push(o);
+        r.won(&l, [4, 0]);
+    }
+    let last = steps[climb::STEPS - 1];
+    assert_eq!((last.rank, last.stats), (Some(16), Some([6; 5])), "the last step: Superstar, all S");
+    assert!(steps[climb::STEPS..].iter().all(|o| *o == last), "it stays at Superstar");
+    assert!(steps[0].rank.unwrap() < 16 && steps[0].stats.unwrap() != [6; 5], "the first step is below Superstar");
+    assert_eq!(r.beat_rank(&l, r.wins() - 1), 16, "a Superstar match won reads as Superstar");
+
+    // the launch: the computer player's slot on the override, yours none
+    let mut m = Menu::default();
+    m.gauntlet.run = Some(r);
+    m.gauntlet.playing = true;
+    let a = m.gauntlet_flags(vec!["--play".into()]);
+    let i = a.iter().position(|f| f == "--cpu-overrides").expect("the override flag");
+    assert_eq!(a[i + 1], ",SSSSS:16,,");
+    m.gauntlet.team = true;
+    assert!(!m.gauntlet_flags(vec![]).contains(&"--cpu-overrides".to_string()), "a team-up run's lobby carries none");
+}

@@ -601,6 +601,7 @@ impl Menu {
     }
 }
 
+mod climb;
 mod draw;
 mod mod_foes;
 mod partner;

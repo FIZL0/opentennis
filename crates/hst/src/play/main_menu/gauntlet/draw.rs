@@ -374,12 +374,22 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     let card_h = (ch - 32.0 - lines * 19.0 - 10.0).max(140.0);
     let bw = (cw - 60.0) / 2.0;
     // F34: a team-up run's next match is its two computer players, your team named over them
-    let cards = match &r.pair {
-        Some(p) => [(&foe.0, format!("COM - {}", rank_name(r.rank))), (&p.0, format!("COM - {}", rank_name(r.rank)))],
-        None => [(&you.0, "You".to_string()), (&foe.0, format!("COM - {}", rank_name(r.rank)))],
+    // F91: past the top rung, the computer players' raised skill level and grades
+    let raised = m.gauntlet_raised();
+    let com = match raised.rank {
+        Some(rank) => format!("COM - {} - {}", rank_name(rank), super::climb::letters(&raised)),
+        None => format!("COM - {}", rank_name(r.rank)),
     };
-    for (k, (who, words)) in cards.into_iter().enumerate() {
-        super::super::clubhouse::big_card_named(d, k, m.gauntlet_face(who), &m.gauntlet_name(who), &words, [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h]);
+    let cards = match &r.pair {
+        Some(p) => [(&foe.0, com.clone(), true), (&p.0, com, true)],
+        None => [(&you.0, "You".to_string(), false), (&foe.0, com, true)],
+    };
+    for (k, (who, words, is_com)) in cards.into_iter().enumerate() {
+        let rect = [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h];
+        match raised.stats.filter(|_| is_com) {
+            Some(stats) => raised_card(d, m, k, who, &words, stats, rect),
+            None => super::super::clubhouse::big_card_named(d, k, m.gauntlet_face(who), &m.gauntlet_name(who), &words, rect),
+        }
     }
     let vs = if r.pair.is_some() { "&" } else { "vs" };
     d.label(vs, cx + cw / 2.0, y + 30.0 + card_h * 0.3, 20.0, 40.0, INK);
@@ -396,16 +406,39 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
         line(d, &format!("{} set{} · Rules: {}", SETS[r.rules.sets.min(SETS.len() - 1)], if r.rules.sets == 0 { "" } else { "s" }, r.rules.rules_list(n)), MUTED);
     }
     if let Some(b) = r.beaten.last() {
-        line(d, &format!("Last: beat {} ({}) {}-{}", foes_named(m, &b.foe, b.pair.as_ref()), rank_name(b.rank), b.games[0], b.games[1]), MUTED);
+        line(d, &format!("Last: beat {} ({}) {}-{}", foes_named(m, &b.foe, b.pair.as_ref()), rank_name(if m.gauntlet.team { b.rank } else { r.beat_rank(l, r.wins() - 1) }), b.games[0], b.games[1]), MUTED);
     }
-    if l.last().is_some_and(|t| t.rank == r.rank) && r.wins() > 0 && r.beaten.last().is_some_and(|b| b.rank == r.rank) {
-        line(d, "Top of the ladder: every win from here stays at the top", MUTED);
+    // F91: the climb past the top rung (a team-up run's lobby carries no overrides: it stays at the top as it was)
+    if m.gauntlet.team {
+        if l.last().is_some_and(|t| t.rank == r.rank) && r.wins() > 0 && r.beaten.last().is_some_and(|b| b.rank == r.rank) {
+            line(d, "Top of the ladder: every win from here stays at the top", MUTED);
+        }
+    } else if let Some(s) = super::climb::line(r, l) {
+        line(d, &s, MUTED);
     }
     line(d, &best_line(m.gauntlet.best.as_ref()), MUTED);
     let pw = (cw - 40.0) / 2.0;
     for (i, words) in ["Play", "Give up"].into_iter().enumerate() {
         pill(d, [cx + 10.0 + (pw + 20.0) * i as f32, y + ch + 16.0, pw, 36.0], words, i == m.sel, i, hand_x);
     }
+}
+
+/// F91: a computer player's match card on the climb past the top rung: as [`big_card_named`] draws it, with the
+/// grades its row plays at on the raised `stats` (Everyone's stats, when on, still wins).
+///
+/// [`big_card_named`]: super::super::clubhouse::big_card_named
+fn raised_card(d: &mut Draw, m: &Menu, i: usize, who: &Char, sub: &str, stats: [u8; 5], [x, y, w, h]: [f32; 4]) {
+    let face = m.gauntlet_face(who);
+    let wide = w > h * 1.3;
+    let stats_h = if wide { h - 44.0 } else { (h * 0.3).clamp(40.0, 80.0) };
+    let model = if wide { [x, y, h * 0.8, h] } else { [x, y, w, h - stats_h - 40.0] };
+    d.box3(model, 12.0, [Some(INK), Some(WHITE), Some([80.0, 100.0, 120.0])], 128.0);
+    d.q(Tex::Preview(i), super::super::previews::FIT, [model[0] + 4.0, model[1] + 4.0, model[2] - 8.0, model[3] - 8.0], WHITE, 128.0);
+    let [ix, ny, iw] = if wide { [x + model[2] + 12.0, y, w - model[2] - 12.0] } else { [x, y + model[3] + 4.0, w] };
+    d.label(&m.gauntlet_name(who), ix + iw / 2.0, ny, 16.0, iw, INK);
+    d.label(sub, ix + iw / 2.0, ny + 18.0, 11.0, iw, MUTED);
+    let grades = super::super::played_grades::daily_foe(m, d.text, face, Some(stats));
+    super::super::roster::stats(d, Some(grades), [ix, ny + 36.0, iw, stats_h]);
 }
 
 /// Run over: who ended it and by what, the wins and the rank reached, the best run (New best!); Try again, New start
