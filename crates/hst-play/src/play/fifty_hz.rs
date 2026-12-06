@@ -567,6 +567,8 @@ mod tests {
 
     /// [`european`] with the match's generators after each of the first `keep` ticks.
     fn european_rngs(n: Option<usize>, toss_ai: usize, keep: usize) -> Option<(Vec<Tick>, Vec<Tick>, Vec<hst_sim::rng::Rngs>)> {
+        // T54: the turn on the disc first, so tests waiting for it don't each hold the 266 MB recording
+        let _turn = super::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
         let iso = hst_data::fixture::path(EU);
         let Ok(data) = std::fs::read(hst_data::fixture::path("fixtures/m169/eu-bot-match.bin")) else {
             eprintln!("skipped: no eu-bot-match.bin");
@@ -576,7 +578,6 @@ mod tests {
             eprintln!("skipped: no {EU}");
             return None;
         }
-        let _turn = super::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
         hst_base::match_speed::test_sim_hz(50);
         let _sixty = Sixty;
         let args = Args { iso: iso.to_string_lossy().into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 6, stage: Some(6), play: true, singles: false, chars: vec![0, 1, 1, 0], outfits: vec![], viewer: None, sound: None, music: false, umpire: 0, sets: 1, games: 4, pads: None };

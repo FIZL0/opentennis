@@ -26,6 +26,11 @@ binary, with the `fifty_hz` tests running in parallel, and this test was one of 
 
 The asserts are unchanged.
 
+`european_rngs` used to read `eu-bot-match.bin` (266 MB) and only then wait for its turn on the European disc
+(`EU_DISC`). In the merge gate, every European test waiting for that turn held its own copy, which fits the 2.8 GB
+the memory watch saw. It now takes the turn first, so only one copy exists at a time. The US helper `us()` does the
+same with `match_s05.bin` (220 MB); that is filed as a follow-up.
+
 Result: the test now peaks at **382 MB** (down from 1139 MB), passes, and takes 0.63 s instead of 1.3 s. The memory
 left is mostly the 266 MB read inside the shared `european_rngs`, which T51–T53 cover.
 

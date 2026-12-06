@@ -40,6 +40,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **T61** (follow-up, normal) Take the disc turn before reading match_s05.bin in the US 60 Hz test helper, so the US tests waiting on it don't each hold the 220 MB recording (T54 found the same in the European helper) | files: crates/hst-play/src/play/fifty_hz.rs | after: T54
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
