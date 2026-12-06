@@ -4,7 +4,6 @@
 //! on the usual select (any controller, their names on the cards), a computer player's side picked at random.
 //! The cup itself (draw, bracket, save text) is `play::tournament`; the pages' layout is `tour_screen.rs`.
 
-use std::sync::Mutex;
 
 use bevy::prelude::*;
 use web_time::{Duration, Instant};
@@ -114,10 +113,24 @@ pub(super) enum QuitChoice {
 pub(super) const QUIT_CHOICES: [QuitChoice; 3] = [QuitChoice::Save, QuitChoice::Drop, QuitChoice::Cancel];
 
 /// The saved cup's text, read at start and kept as written (the main menu's Continue line reads it every frame).
-static SAVED: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(not(test))]
+static SAVED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// T41: the saved cup's text, changed or read in `f`. In tests each test (its own thread) keeps its own copy, so one
+/// test saving a cup never shows up in another's Tournament screen.
+#[cfg(not(test))]
+fn with_saved<R>(f: impl FnOnce(&mut Option<String>) -> R) -> R {
+    f(&mut SAVED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[cfg(test)]
+fn with_saved<R>(f: impl FnOnce(&mut Option<String>) -> R) -> R {
+    thread_local!(static SAVED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });
+    SAVED.with_borrow_mut(f)
+}
 
 fn saved() -> Option<Cup> {
-    SAVED.lock().unwrap_or_else(|e| e.into_inner()).as_deref().and_then(Cup::from_text)
+    with_saved(|s| s.as_deref().and_then(Cup::from_text))
 }
 
 /// The saved cup's next match for Local's Tournament row ("Semifinals: Sam vs Ana"), if one is under way.
@@ -145,13 +158,13 @@ pub(super) fn saved_cup() -> Option<Cup> {
 /// B803: the saved cup deleted (the Continue screen's Delete).
 pub(super) fn forget() {
     save_game::cup::clear();
-    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    with_saved(|s| *s = None);
     changed();
 }
 
 /// Startup: the saved cup read once.
 pub(super) fn load() {
-    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = save_game::cup::read();
+    with_saved(|s| *s = save_game::cup::read());
     changed();
 }
 
@@ -160,8 +173,7 @@ pub(super) fn save(m: &Menu) {
     if m.tour.online {
         return;
     }
-    let mut s = SAVED.lock().unwrap_or_else(|e| e.into_inner());
-    match m.tour.cup.as_ref().filter(|c| c.champion().is_none()) {
+    with_saved(|s| match m.tour.cup.as_ref().filter(|c| c.champion().is_none()) {
         Some(c) => {
             let t = c.to_text();
             if let Err(e) = save_game::cup::write(&t) {
@@ -173,7 +185,7 @@ pub(super) fn save(m: &Menu) {
             save_game::cup::clear();
             *s = None;
         }
-    }
+    });
     changed();
 }
 
