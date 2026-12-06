@@ -85,8 +85,10 @@ fn a_warmed_host_is_joinable_at_once() {
         let ((mut hcx, hev), (gcx, gev)) = (cx().await, cx().await);
         let ep = hcx.ep.clone().unwrap();
         super::precheck(&hcx.dht, Some(&ep), false);
-        // the look ahead ends by itself (its lookup and put each have their own cap)
+        // the look ahead ends by itself (its lookup and put each have their own cap, 15 s and 60 s): this bound is past both
+        let t = tokio::time::Instant::now();
         while super::warming(&ep) {
+            assert!(t.elapsed() < Duration::from_secs(90), "the look ahead never ended");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(super::put_out(&session_code(), &ep).await, "the code never went out ahead");
