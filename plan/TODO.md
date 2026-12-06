@@ -28,7 +28,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B960** (follow-up, normal) Online desync check formats the whole match state as text every 30 ticks (~130 us on desktop, a spike on phones): hash the state without building the text, keeping desync reports (B958 journal) | files: crates/hst-play/src/play/rollback.rs, crates/hst-play/src/play/snapshot.rs | test: rollback
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
