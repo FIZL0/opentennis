@@ -106,7 +106,7 @@ fn daily_doubles_own_run_and_board() {
 }
 
 /// A mod character in any of its costumes plays the Daily as itself; its name goes on the board; your next pick
-/// starts on it. Another machine's mod character and a costume pack stay closed. (F70: on the Modded daily.)
+/// plays on it (F92: locked). Another machine's mod character and a costume pack stay closed. (F70: on the Modded daily.)
 #[test]
 fn daily_pick_plays_a_mod_character() {
     let mut m = page();
@@ -127,8 +127,9 @@ fn daily_pick_plays_a_mod_character() {
     assert_eq!(m.net.daily.entry("You").unwrap().names.as_deref(), Some("Mod hst_m"));
     m.screen = Screen::Main;
     m.daily_record(Some((true, [3, 0], Some(90))));
+    // F92: tier 2 plays straight on it
     m.step(Dev::Keys, ok());
-    assert_eq!((m.screen, m.who(0), m.players[0].costume), (Screen::Chars, Who::Mod(0), 2));
+    assert_eq!((m.screen, m.who(0), m.players[0].costume), (Screen::Playing, Who::Mod(0), 2));
 }
 
 /// On the Doubles daily a second controller's ✕ on the page takes the partner's seat (they pick on the roster), and
@@ -198,4 +199,60 @@ fn daily_modded_tiers_differ_from_stock() {
     let l = m.daily_lineup();
     assert!(l.foes.iter().chain(&l.pairs).all(|(c, _)| matches!(c, super::super::gauntlet::Char::Mod(_))), "{l:?}");
     assert!(l.store.iter().any(|f| f.id == "char_01"), "an open upload draws in too: {l:?}");
+}
+
+/// F92: once tier 1 is launched the run's pick is locked: ✕ on tier 2 launches it straight on tier 1's character,
+/// costume and hand (no roster to change it), on the run kept across a restart too; a new run picks again.
+#[test]
+fn daily_tier_two_plays_tier_one_pick() {
+    let mut m = page();
+    m.step(Dev::Keys, ok());
+    assert_eq!(m.screen, Screen::Chars);
+    m.put(0, Some(Who::Disc(3)));
+    (m.players[0].costume, m.players[0].swap) = (1, true);
+    assert!(m.step(Dev::Keys, ok()).contains(&Effect::Launch));
+    let r = m.net.daily.saved.run.clone().unwrap();
+    assert_eq!((r.you, r.costume, r.swap), (3, 1, true));
+    m.screen = Screen::Main;
+    m.daily_record(Some((true, [4, 1], Some(88))));
+    assert_eq!(m.sel, 1);
+    // another pick remembered on this machine changes nothing; the run's saved pick is what plays
+    m.net.daily.you = Some((Who::Disc(7), 0));
+    m.net.daily.swap = false;
+    let out = m.step(Dev::Keys, ok());
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    assert_ne!(m.screen, Screen::Chars, "no roster: the pick is the run's");
+    assert_eq!((m.screen, m.contest, m.who(0), m.players[0].swap), (Screen::Playing, None, Who::Disc(3), true));
+    let s = m.net.daily.setup.clone().unwrap();
+    assert_eq!(s.cpus[0].character, tiers(&m.net.daily.saved.day)[1].foe.0 as u8, "tier 2's computer player");
+    let r = m.net.daily.saved.run.as_ref().unwrap();
+    assert_eq!((r.you, r.costume, r.swap, r.cleared), (3, 1, true, 1));
+    // a new run (none started): the roster opens to pick again
+    let mut m = page();
+    m.step(Dev::Keys, ok());
+    assert_eq!(m.screen, Screen::Chars);
+}
+
+/// F92: the Doubles daily locks both humans' picks the same way: tier 2 launches on tier 1's two characters,
+/// costumes and hands, the second human still in the partner's seat.
+#[test]
+fn daily_doubles_tier_two_plays_both_picks() {
+    let mut m = page();
+    m.net.daily.duo = true;
+    assert!(m.daily_duo_press(pad(), ok(), &mut Vec::new()));
+    m.step(Dev::Keys, ok());
+    assert_eq!((m.screen, m.seats[1]), (Screen::Chars, Some(pad())));
+    m.put(0, Some(Who::Disc(1)));
+    m.step(Dev::Keys, ok());
+    m.put(1, Some(Who::Disc(5)));
+    (m.players[1].costume, m.players[1].swap) = (2, true);
+    assert!(m.step(pad(), ok()).contains(&Effect::Launch));
+    m.screen = Screen::Main;
+    m.daily_record(Some((true, [4, 1], Some(88))));
+    let out = m.step(Dev::Keys, ok());
+    assert!(out.contains(&Effect::Launch), "{out:?}");
+    assert_eq!((m.screen, m.doubles, m.who(0), m.who(1), m.players[1].swap), (Screen::Playing, true, Who::Disc(1), Who::Disc(5), true));
+    assert_eq!(m.seats[1], Some(pad()));
+    let r = m.net.daily.saved.doubles.as_ref().unwrap();
+    assert_eq!((r.you, r.partner, r.partner_costume, r.partner_swap, r.cleared), (1, Some(5), 2, true, 1));
 }

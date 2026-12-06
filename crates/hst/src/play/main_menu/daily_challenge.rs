@@ -211,6 +211,14 @@ pub(super) struct Run {
     /// F58: the players' characters' names for the board, when a mod character played (`Entry::names`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub names: Option<String>,
+    /// F92: your hand, and the partner's costume and hand: with the characters above, the run's locked pick (every
+    /// tier after the first plays on it).
+    #[serde(default)]
+    pub swap: bool,
+    #[serde(default)]
+    pub partner_costume: usize,
+    #[serde(default)]
+    pub partner_swap: bool,
 }
 
 impl Run {

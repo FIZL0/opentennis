@@ -1,8 +1,7 @@
 //! B894: the end-of-match menu after a Daily challenge tier: Next Match (a win, tiers left) and Return to the Menu,
-//! Return to the Menu only after a loss or the last tier; Next Match opens the next tier's player pick.
+//! Return to the Menu only after a loss or the last tier; Next Match plays the next tier (F92: on the run's locked pick).
 
 use super::super::Dev;
-use super::super::contest::Contest;
 use super::*;
 use crate::play::match_stats::next::{Next, daily_pills};
 
@@ -49,7 +48,8 @@ fn played(m: &mut Menu, t: usize, won: bool) -> &'static [Next] {
 }
 
 /// Singles and Doubles, Stock and Modded: a win with tiers left offers Next Match and Return to the Menu, and Next
-/// Match opens the next tier's pick (its computer players locked, as Play on the page would); a loss offers Return to
+/// Match launches the next tier against its computer players, as Play on the page would (F92: on the run's locked
+/// pick, no roster); a loss offers Return to
 /// the Menu only (the run over, Next Match goes nowhere); the last tier won offers Return to the Menu only (F84: then
 /// the celebration).
 #[test]
@@ -63,10 +63,11 @@ fn daily_next_match_after_win_loss_and_last_tier() {
                 assert_eq!(played(&mut m, t, true), [Next::NextMatch, Next::Menu], "{duo} {modded} tier {t}");
                 m.daily_after_menu(Some(Next::NextMatch), &mut out);
                 let s = m.daily_next_setup().unwrap();
-                assert_eq!((m.screen, m.contest, m.doubles, m.net.daily.next_tier()), (Screen::Chars, Some(Contest::Daily), duo, Some(t + 1)));
+                assert_eq!((m.screen, m.contest, m.doubles, m.net.daily.next_tier()), (Screen::Playing, None, duo, Some(t + 1)));
+                assert_eq!((m.who(0), (duo).then(|| m.who(1))), (Who::Disc(2), duo.then_some(Who::Disc(5))), "{duo} {modded} tier {t}: the run's pick");
                 let first = if duo { 2 } else { 1 };
                 for (q, c) in s.cpus.iter().enumerate() {
-                    assert!(m.contest_locked(first + q) && m.players[first + q].char() == c.character as usize, "{duo} {modded} tier {t}");
+                    assert_eq!(m.players[first + q].char(), c.character as usize, "{duo} {modded} tier {t}");
                 }
                 assert!(m.daily_pick_title().contains(&format!("tier {}", t + 2)));
             }
