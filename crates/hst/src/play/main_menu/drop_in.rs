@@ -13,7 +13,7 @@ impl Menu {
         if !self.paused || self.net_pause.is_some() || self.online() {
             return [false; 4];
         }
-        crate::play::match_stats::next::drop_in_open(self.players(), false)
+        lineup_open(self.players())
     }
 
     /// A free controller's ✕: the first computer seat open to it is its own (true: taken).
@@ -44,6 +44,21 @@ impl Menu {
         }
         self.drop_in_leave(p)
     }
+}
+
+/// The seats a match's line-up lets change hands (none in a Challenge or Daily challenge, a Gauntlet's partner): read
+/// from the match's mode, which is kept process-wide.
+#[cfg(not(test))]
+fn lineup_open(n: usize) -> [bool; 4] {
+    crate::play::match_stats::next::drop_in_open(n, false)
+}
+
+/// T39: tests see a plain local match's line-up. The match's mode is process-wide and tests that start a Challenge,
+/// Daily challenge or Gauntlet run set it while these run beside them (the line-up rules have their own tests, by
+/// `open_seats`'s arguments).
+#[cfg(test)]
+fn lineup_open(n: usize) -> [bool; 4] {
+    crate::play::match_stats::next::open_seats(n, false, false)
 }
 
 /// The assignment's seats as the match takes them (`pads`: the sorted pad list, for `Seat`'s index): a seat a person

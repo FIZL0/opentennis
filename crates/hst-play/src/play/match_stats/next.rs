@@ -369,7 +369,7 @@ pub fn drop_in_open(n: usize, online: bool) -> [bool; 4] {
 }
 
 /// [`drop_in_open`]: `fixed` a line-up nobody joins, `run` a Gauntlet run's.
-fn open_seats(n: usize, fixed: bool, run: bool) -> [bool; 4] {
+pub fn open_seats(n: usize, fixed: bool, run: bool) -> [bool; 4] {
     std::array::from_fn(|s| !fixed && s > 0 && s < n && (!run || n == 4 && s == 1))
 }
 
