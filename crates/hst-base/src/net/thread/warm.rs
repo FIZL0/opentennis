@@ -20,8 +20,8 @@ static PRECHECK: std::sync::Mutex<Option<(String, n0_future::time::Instant, bool
 const PUT_FRESH: Duration = Duration::from_secs(100);
 
 /// B907: the session code put out ahead, the endpoint its ticket dials and when (a network started again after an
-/// online quit is a new endpoint).
-static PUT: std::sync::Mutex<Option<(String, EndpointId, n0_future::time::Instant)>> = std::sync::Mutex::new(None);
+/// online quit is a new endpoint), one per endpoint: one endpoint's put never stands in for another's.
+static PUT: std::sync::Mutex<Vec<(String, EndpointId, n0_future::time::Instant)>> = std::sync::Mutex::new(Vec::new());
 
 /// B907: the looks ahead (and their puts) under way, by the endpoint they put out (None: a look only).
 static WARMING: std::sync::Mutex<Vec<Option<EndpointId>>> = std::sync::Mutex::new(Vec::new());
@@ -61,7 +61,9 @@ async fn look_ahead(dht: &Dht, code: String, ep: Option<Endpoint>, relays: bool)
     match n0_future::time::timeout(ROLL_CAP, publish_code(dht, code.clone(), &ticket)).await {
         Ok(Ok(_)) => {
             bevy::log::info!("short code {code} put out ahead in {:?}", t.elapsed());
-            *PUT.lock().unwrap() = Some((code, ep.id(), n0_future::time::Instant::now()));
+            let mut put = PUT.lock().unwrap();
+            put.retain(|(_, id, at)| *id != ep.id() && at.elapsed() < PUT_FRESH);
+            put.push((code, ep.id(), n0_future::time::Instant::now()));
         }
         r => bevy::log::info!("short code {code} not put out ahead: {:?}", r.map(|r| r.err())),
     }
@@ -70,7 +72,7 @@ async fn look_ahead(dht: &Dht, code: String, ep: Option<Endpoint>, relays: bool)
 /// B907: while the menu searches (each Find), the code put out ahead again once it's a `REPUBLISH` old, so it's
 /// still out when the player hosts.
 pub(in crate::net) fn refresh(dht: &Dht, ep: Option<&Endpoint>, relays: bool) {
-    let due = PUT.lock().unwrap().as_ref().is_none_or(|(_, id, at)| Some(*id) != ep.map(|e| e.id()) || at.elapsed() >= REPUBLISH);
+    let due = !PUT.lock().unwrap().iter().any(|(_, id, at)| Some(*id) == ep.map(|e| e.id()) && at.elapsed() < REPUBLISH);
     if due {
         precheck(dht, ep, relays);
     }
@@ -79,8 +81,18 @@ pub(in crate::net) fn refresh(dht: &Dht, ep: Option<&Endpoint>, relays: bool) {
 /// B907: whether `code` was put out ahead lately with endpoint `ep`'s ticket (one still under way isn't waited for:
 /// the host puts the code out itself, the same record).
 pub(in crate::net) async fn put_out(code: &str, ep: &Endpoint) -> bool {
-    PUT.lock().unwrap().as_ref().is_some_and(|(c, id, at)| c == code && *id == ep.id() && at.elapsed() < PUT_FRESH)
+    PUT.lock().unwrap().iter().any(|(c, id, at)| c == code && *id == ep.id() && at.elapsed() < PUT_FRESH)
 }
+
+/// Tests: whether a look ahead (and its put) for endpoint `ep` is still under way.
+#[cfg(test)]
+pub(in crate::net) fn warming(ep: &Endpoint) -> bool {
+    WARMING.lock().unwrap().contains(&Some(ep.id()))
+}
+
+/// Tests: held by a test that changes this session's short code, and by one that needs it to stay the same.
+#[cfg(test)]
+pub(in crate::net) static SESSION_CODE_HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Whether `code` was looked at ahead, lately, and found free: the host puts it out at once.
 pub(in crate::net) fn prechecked_free(code: &str) -> bool {
