@@ -1452,12 +1452,52 @@ mod tests {
             app_in(room, me, None)
         }
 
+        /// T64: how many match tests may hold their Apps at once (`HST_NETPLAY_MATCHES`, 4 by default). Each one
+        /// holds 0.5–1 GB of Apps for its whole run, so on a many-core gate all 40-odd running together held 8 GB.
+        fn match_turns() -> usize {
+            std::env::var("HST_NETPLAY_MATCHES").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(4)
+        }
+
+        /// The match turns in use, and the wake-up for a test waiting for one.
+        static TURNS: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+        /// A match turn held by this test's thread. It is given back when the thread ends, which is when its test ends.
+        struct Turn;
+
+        impl Drop for Turn {
+            fn drop(&mut self) {
+                let (used, freed) = &TURNS;
+                *used.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                freed.notify_one();
+            }
+        }
+
+        thread_local! {
+            static TURN: std::cell::RefCell<Option<Turn>> = const { std::cell::RefCell::new(None) };
+        }
+
+        /// T64: wait for a match turn before the test's first App. Later Apps of the same test use the same turn.
+        fn match_turn() {
+            if TURN.with_borrow(|t| t.is_some()) {
+                return;
+            }
+            let (used, freed) = &TURNS;
+            let mut n = used.lock().unwrap_or_else(|e| e.into_inner());
+            while *n >= match_turns() {
+                n = freed.wait(n).unwrap_or_else(|e| e.into_inner());
+            }
+            *n += 1;
+            drop(n);
+            TURN.set(Some(Turn));
+        }
+
         /// The folder with a mod's looks, if this machine has it (`None`: the stand-in, as a peer that declined them).
         type Looks<'a> = &'a dyn Fn(&crate::mods_online::Wire) -> Option<std::path::PathBuf>;
 
         /// `app`, or with `looks` the room's own line-up as `flags` starts it (court, costumes, sets, the seats' mods by
         /// `looks`); the setup's seed and weather stay the harness's (`main.rs` draws those).
         fn app_in(room: &Room, me: &str, looks: Option<Looks>) -> App {
+            match_turn();
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, AssetPlugin::default()));
             app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
