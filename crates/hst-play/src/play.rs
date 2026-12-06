@@ -4159,6 +4159,7 @@ fn simulate(mut g: ResMut<Game>, hits: Option<Res<bodyhit::Hits>>, posed: Option
                     redraw_effects_seed(g);
                     reseed_sound(g);
                     g.gallery.hush();
+                    g.whistle.0 = false;
                     g.umpire.start(true, g.flight.ball.pos);
                     // the change-ends tune, cued as the phase is entered
                     g.jingle = Some(0);
@@ -4400,6 +4401,8 @@ fn next_point(g: &mut Game, fresh: bool) {
     g.umpire.serve(fresh, false, g.flight.ball.pos);
     g.music_hold = false;
     g.gallery.hush();
+    // B943: a ball struck after the call (a fault's return) may still be in the air: its whistle ends here
+    g.whistle.0 = false;
     for e in &mut g.emitters {
         e.reset(None);
     }
