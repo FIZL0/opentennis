@@ -29,5 +29,8 @@ test, and the fix is already on main, so this task adds no code.
 
 ## Not verified / not 1:1
 
-- The GitHub `pages.yml` run on c9650237 had not finished when this was written. Local runs of the same commands pass.
+- On GitHub, `pages.yml` run 47616356451 on c9650237 shows `ci / test`, `ci / deny` and `ci / ios-source` as success
+  (build/deploy skipped). The CI test step (`cargo test --locked -p hst-sim -p hst-data`) passes locally too.
+- The wip/B956 branch was not rebased (it would revert other work), and the full `tools/gate.sh` was left to the
+  runner's merge gate.
 - Nothing gameplay-related, so no 1:1 check applies.
