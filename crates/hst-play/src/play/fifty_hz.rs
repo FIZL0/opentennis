@@ -823,6 +823,8 @@ mod tests {
     /// Slot 5's bot match (`fixtures/match_s05.bin`: doubles, characters 0/2/1/5, court 10, umpire 4, 1 set of 4
     /// games) in play at 60 Hz from its match seed, with the generators after each of the first `keep` ticks.
     fn us(n: Option<usize>, keep: usize, toss_ai: usize) -> Option<(Vec<Tick>, Vec<Tick>, Vec<hst_sim::rng::Rngs>)> {
+        // T61: the turn on the disc first, so tests waiting for it don't each hold the 220 MB recording
+        let _turn = super::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(data) = hst_data::fixture::read("fixtures/match_s05.bin") else {
             eprintln!("skipped: no match_s05.bin");
             return None;
@@ -834,7 +836,6 @@ mod tests {
         if !hst_data::fixture::has_iso() {
             return None;
         }
-        let _turn = super::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
         let args = Args { iso: hst_data::fixture::ISO_PATH.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 10, stage: Some(10), play: true, singles: false, chars: vec![0, 2, 1, 5], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 4, pads: None };
         let size = 4 + 8 + 4 * 0x9d0;
         let rand_at = |v: u32| rng.chunks_exact(size).find(|s| u32::from_le_bytes(s[..4].try_into().unwrap()) == v).map(|s| u64::from_le_bytes(s[4..12].try_into().unwrap())).unwrap();
