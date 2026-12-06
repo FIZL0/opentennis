@@ -1,7 +1,7 @@
 //! F75: drop-in players over a paused local match's controller assignment (`pause.rs`). A free controller's ✕ takes
 //! a computer player's seat, a person's ○ (not 1P's) hands theirs back to the computer, 1P's △ on a seat does either;
 //! Done hands the new seats to the match, which plays them from the moment it resumes (B949, `pause::seat_now`). Which seats may change
-//! hands: `match_stats::next::drop_in_open` (none online, in a Challenge or a Daily challenge; a Gauntlet's partner).
+//! hands: `match_stats::next::open_seats` for the menu's own match (none online, in a Challenge or a Daily challenge; a Gauntlet's partner).
 
 use super::*;
 use crate::play::controls::{PadSlots, Seat};
@@ -13,7 +13,16 @@ impl Menu {
         if !self.paused || self.net_pause.is_some() || self.online() {
             return [false; 4];
         }
-        crate::play::match_stats::next::drop_in_open(self.players(), false)
+        let (fixed, run) = self.drop_in_lineup();
+        crate::play::match_stats::next::open_seats(self.players(), fixed, run)
+    }
+
+    /// T38: the paused match's line-up from the menu's own state, as its launch told the match (`challenge_flags`,
+    /// `daily_flags`, `gauntlet_flags`, a team-up's challenge), not the match's process-wide flags: (a Challenge's, team-up
+    /// or not, or a Daily challenge's, nobody joins; a Gauntlet run's).
+    fn drop_in_lineup(&self) -> (bool, bool) {
+        let challenge = self.challenge.setup.is_some() && self.challenge.playing;
+        (challenge || self.daily_end_menu().is_some(), self.gauntlet.playing && !self.gauntlet.team)
     }
 
     /// A free controller's ✕: the first computer seat open to it is its own (true: taken).
@@ -119,5 +128,41 @@ mod tests {
         // online pauses never open a seat
         m.net_pause = Some([false; 4]);
         assert_eq!(m.drop_in_open(), [false; 4]);
+    }
+
+    /// T38: which seats open is the paused menu's own match's line-up, not the process-wide flags another menu's
+    /// launch sets (tests running alongside launch Challenge, Daily and Gauntlet matches).
+    #[test]
+    fn drop_in_seats_follow_the_menus_own_match() {
+        let mut m = Menu { doubles: true, paused: true, ..default() };
+        assert_eq!(m.drop_in_open(), [false, true, true, true]);
+        // a Gauntlet run's: only the partner's seat
+        m.gauntlet.playing = true;
+        assert_eq!(m.drop_in_open(), [false, true, false, false]);
+        m.gauntlet.team = true;
+        assert_eq!(m.drop_in_open(), [false, true, true, true]);
+        m.gauntlet.playing = false;
+        // a Challenge's line-up (a team-up's too) is the challenge's: nobody joins
+        let entry = crate::play::challenge::Entry { id: 2, rank: 0, wins_needed: 1, reward: None, was_cleared: false, cleared_count: 0 };
+        let setup = crate::play::challenge::Setup {
+            entry,
+            doubles: true,
+            court: 1,
+            umpire: 0,
+            sets: 1,
+            games: 4,
+            grade: None,
+            handicap: None,
+            fixed_camera: false,
+            markers_off: false,
+            cpus: vec![],
+        };
+        m.challenge.setup = Some(setup);
+        m.challenge.playing = true;
+        assert_eq!(m.drop_in_open(), [false; 4]);
+        m.challenge.team = true;
+        assert_eq!(m.drop_in_open(), [false; 4]);
+        m.challenge.playing = false;
+        assert_eq!(m.drop_in_open(), [false, true, true, true]);
     }
 }
