@@ -368,8 +368,8 @@ pub fn drop_in_open(n: usize, online: bool) -> [bool; 4] {
     open_seats(n, fixed, run())
 }
 
-/// [`drop_in_open`]: `fixed` a line-up nobody joins, `run` a Gauntlet run's.
-fn open_seats(n: usize, fixed: bool, run: bool) -> [bool; 4] {
+/// [`drop_in_open`]: `fixed` a line-up nobody joins, `run` a Gauntlet run's (T38: the menu passes its own match's).
+pub fn open_seats(n: usize, fixed: bool, run: bool) -> [bool; 4] {
     std::array::from_fn(|s| !fixed && s > 0 && s < n && (!run || n == 4 && s == 1))
 }
 
