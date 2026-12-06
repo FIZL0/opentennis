@@ -266,11 +266,16 @@ impl Menu {
 /// Tier `t`'s match conditions as rows (label, value): the page's panel and the roster's strip.
 pub(super) fn tier_rows(m: &Menu, text: &Text, t: usize, s: &Setup) -> Vec<(&'static str, String)> {
     let format = if s.doubles { "Doubles" } else { "Singles" };
-    vec![
+    let mut v = vec![
         ("FORMAT", format!("{format} - tier {} of {TIERS}", t + 1)),
         ("LENGTH", format!("1 set, {} games", s.games)),
         ("COURT", m.court_short(text, s.court as usize)),
         ("UMPIRE", m.umpire_name(text, s.umpire as usize)),
         ("RANK", s.cpus.first().and_then(|c| c.over.rank).map_or("-".to_string(), |r| rank_name(r).to_string())),
-    ]
+    ];
+    // F93: the tier's fixed rule, as Challenge's conditions name it
+    if s.markers_off {
+        v.push(("RULES", "Shot markers off".into()));
+    }
+    v
 }

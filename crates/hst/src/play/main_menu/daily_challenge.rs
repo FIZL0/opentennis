@@ -167,7 +167,8 @@ fn setup_of(t: &Tier) -> Setup {
         grade: None,
         handicap: None,
         fixed_camera: false,
-        markers_off: false,
+        // F93: every tier plays with shot markers off
+        markers_off: true,
         cpus: vec![Cpu { character: ch, costume: Some(co), setup: u32::from_le_bytes([row, 0, 0, 0]), over: t.over }],
     }
 }

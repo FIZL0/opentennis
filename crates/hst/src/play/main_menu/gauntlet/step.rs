@@ -319,6 +319,7 @@ impl Menu {
                 ("SETS", SETS[r.sets.min(SETS.len() - 1)].to_string()),
                 ("GAMES", value(self, &l, 1)),
                 ("OFFBEAT RULES", r.rules_list(n)),
+                (run_rules::MARKERS_CELL.0, run_rules::MARKERS_CELL.1.into()),
             ];
         }
         vec![
@@ -328,6 +329,7 @@ impl Menu {
             ("OPPONENTS", format!("{} rungs to {top}", l.len().saturating_sub(g.start))),
             ("RULE", "One loss ends the run".into()),
             ("BEST", best_line(g.best.as_ref()).trim_start_matches("Best run: ").to_string()),
+            (run_rules::MARKERS_CELL.0, run_rules::MARKERS_CELL.1.into()),
         ]
     }
 
@@ -467,7 +469,9 @@ impl Menu {
             save_game::clear_result();
         }
         // F91: past the top rung, the computer players on the climb's override
-        self.gauntlet_raised_flags(a)
+        let a = self.gauntlet_raised_flags(a);
+        // F93: a run's matches play with shot markers off
+        self.gauntlet_markers_off(a)
     }
 
     /// Every frame (`after_result`): back from a run's match, its result taken: a win is a rung up and the Ladder, a

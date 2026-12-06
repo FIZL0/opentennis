@@ -603,7 +603,8 @@ impl Menu {
         let Ok(w) = serde_json::from_str::<Wire>(&room.run) else { return flags };
         if room.team == TEAM_GAUNTLET {
             self.gauntlet.playing = self.net.hosting && self.gauntlet.team && self.gauntlet.run.is_some();
-            return flags;
+            // F93: a team-up run's match plays with shot markers off on every machine too
+            return super::super::gauntlet::markers_off(flags);
         }
         let Some(m) = w.challenge else { return flags };
         if room.team == TEAM_DAILY {
@@ -815,6 +816,7 @@ mod tests {
         let gf = lobby(TEAM_DAILY, false).team_kept(&room, vec!["--play".into()]);
         assert_eq!(hf, gf, "host and guest play the same match");
         assert_eq!(hf, challenge_rules(vec!["--play".into()], &team_setup_of(&day, 0).unwrap()));
+        assert!(hf.contains(&"--no-shot-markers".to_string()), "F93: a Daily team-up's tier plays with shot markers off");
         let f = crate::play::challenge_setup::Flags::from_args(&hf);
         assert_eq!((f.cpus[1], f.cpus[3]), (t.over, t.over));
         assert!(kept.net.daily.playing && kept.net.daily.saved.team.as_ref().unwrap().playing, "the host's launch takes the result");
@@ -847,5 +849,15 @@ mod tests {
         assert_eq!(Match::of(&s), m);
         let f = crate::play::challenge_setup::Flags::from_args(&challenge_rules(vec![], &s));
         assert_eq!(f.cpus[3], over);
+    }
+
+    /// F93: a team-up Gauntlet run's match plays with shot markers off on the host's and a guest's machine alike.
+    #[test]
+    fn team_gauntlet_match_plays_with_shot_markers_off() {
+        let room = Room { team: TEAM_GAUNTLET, run: serde_json::to_string(&Wire { page: 1, ..Wire::default() }).unwrap(), ..Room::default() };
+        for hosting in [true, false] {
+            let f = lobby(TEAM_GAUNTLET, hosting).team_kept(&room, vec!["--play".into()]);
+            assert_eq!(f, ["--play", "--no-shot-markers"], "hosting {hosting}");
+        }
     }
 }

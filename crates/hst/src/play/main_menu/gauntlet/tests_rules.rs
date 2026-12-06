@@ -69,7 +69,7 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     let want = RunRules { sets: 1, offbeat: Offbeat { irregular: true, ..default() }, first_serve: 2, mods: true };
     assert_eq!(m.gauntlet.rules, want);
     assert_eq!((m.offbeat, m.first_serve), (Offbeat::default(), 0), "Play's own rules untouched");
-    assert_eq!(m.gauntlet_strip_rows()[2..], [("SETS", "3".to_string()), ("GAMES", "4".into()), ("OFFBEAT RULES", "2P serves, Bounce".into())]);
+    assert_eq!(m.gauntlet_strip_rows()[2..], [("SETS", "3".to_string()), ("GAMES", "4".into()), ("OFFBEAT RULES", "2P serves, Bounce".into()), ("RULES", "Shot markers off".into())]);
     // ↓ to Start, ✕: the select; 1P on the mod character, ready: the run starts with the rules
     m.step(Dev::Keys, press(|p| p.down = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Go);
@@ -183,4 +183,24 @@ fn first_serve_shows_1p_and_random_draws_the_court() {
     m.gauntlet_rules_apply();
     let drawn: std::collections::BTreeSet<_> = (0..32u64).map(|d| { m.serve_dice = d << 24; m.first_server().0 }).collect();
     assert_eq!(drawn, [0, 1, 2, 3].into(), "doubles: all four");
+}
+
+/// F93: a run's match plays with shot markers off whatever Play's own setting (on or off), and the conditions strip
+/// lists it; Play's own matches keep the player's setting.
+#[test]
+fn a_runs_match_plays_with_shot_markers_off() {
+    for no_marks in [false, true] {
+        let mut m = menu_with_mods();
+        m.no_marks = no_marks;
+        let mut run = Run::new(&m.gauntlet_ladder(), 0, Some(Char::Disc(2)), 4, 1);
+        run.rules = RunRules::kept();
+        m.gauntlet.run = Some(run);
+        m.gauntlet_launch(&mut Vec::new());
+        assert!(m.gauntlet.playing);
+        let a = m.gauntlet_flags(m.args(&[]));
+        assert_eq!(a.iter().filter(|f| *f == "--no-shot-markers").count(), 1, "{a:?}");
+        assert!(m.gauntlet_strip_rows().contains(&("RULES", "Shot markers off".to_string())));
+        m.gauntlet.playing = false;
+        assert_eq!(m.gauntlet_flags(m.args(&[])).contains(&"--no-shot-markers".to_string()), no_marks, "Play's own match");
+    }
 }
