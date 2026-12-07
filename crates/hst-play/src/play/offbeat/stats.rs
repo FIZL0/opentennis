@@ -1,4 +1,4 @@
-//! M147: Everyone's stats, the offbeat rule that gives every player one grade, F through A, in each of the character
+//! M147: Everyone's stats, the offbeat rule that gives every player one grade, F through A or S (F96), in each of the character
 //! select's five categories (Serve, Stroke, Volley, Impact, Footwork). A grade stands for the TParam.csv cells behind
 //! its category: player `i` keeps their own row (build, reach, heights, collision, hand) with each category's cells
 //! replaced by the mean of the stock characters' cells at that grade in it (the select screen's grades, read from the
@@ -12,7 +12,7 @@ use hst_sim::swing;
 
 use super::super::{Game, aim_of, mod_match, serve_character, serve_data, stats_of, tparam};
 
-/// Every player takes `grade` (0 F … 5 A) in every category: their row (a mod's own in its slot) graded, fed to the
+/// Every player takes `grade` (0 F … 5 A, `grades::S` above A, as the gauntlet's computer overrides grade it) in every category: their row (a mod's own in its slot) graded, fed to the
 /// run, stamina, aim, power, shot timing and serve.
 pub(in crate::play) fn apply(g: &mut Game, iso: &mut Iso, mm: Option<&crate::mods::MatchMod>, grade: u8) {
     let Some(grades) = disc_grades(iso) else { return };
