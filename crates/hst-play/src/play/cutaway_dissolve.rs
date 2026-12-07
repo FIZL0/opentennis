@@ -8,7 +8,8 @@
 //! the match steps it (the one shown moves on to the cut-away), so the court keeps moving under the incoming shot.
 //! Back to the court it is the shot's last frame, held, as the original's is: while a shot is on screen a pass copies
 //! each frame of the scene into the image, and stops at the cut (by the serve the player shown has gone to his spot,
-//! so the shot can't be drawn on).
+//! so the shot can't be drawn on). Only a frame that drew that pass is held: with none yet, or with the shot gone
+//! before the dissolve into it ended, the cut back is plain (B965).
 //! That frame stays whole for [`HOLD`] ticks before it fades (B963), as the original's does, so the next point's
 //! set-up starts out of sight.
 //!
@@ -65,7 +66,8 @@ pub(super) struct Dissolve {
     was_post: bool,
     /// The copying pass is on: a shot on screen through the post-point phase, with no dissolve under way.
     keep: bool,
-    /// The copying pass has run since the last cut into a shot: there is a frame of it to hold.
+    /// A frame has drawn the copying pass since the last cut into a shot: there is a frame of it to hold (set by `draw`,
+    /// not by the tick that wants it, which a second tick can follow before any frame draws).
     kept: bool,
     run: Option<Run>,
 }
@@ -137,10 +139,7 @@ fn before_cut(g: Res<Game>, d: Res<Director>, own: Option<Res<OwnCam>>, mut dis:
 fn step(g: Res<Game>, d: Res<Director>, mut dis: ResMut<Dissolve>) {
     let dis = &mut *dis;
     let on = d.on_screen();
-    let was = std::mem::replace(&mut dis.was_on, on);
-    let was_post = std::mem::replace(&mut dis.was_post, g.phase == Phase::Post);
-    dis.kept |= dis.keep;
-    dis.keep = false;
+    let (was, was_post) = dis.begin(on, g.phase == Phase::Post);
     if g.instant.replaying {
         dis.run = None;
         return;
@@ -161,23 +160,47 @@ fn step(g: Res<Game>, d: Res<Director>, mut dis: ResMut<Dissolve>) {
             *prev = std::mem::replace(now, next);
         }
     }
-    if on && !was && g.phase == Phase::Post {
-        // out of the court: its view this tick as the match camera had it before the shot took it
-        let from = match (dis.own, dis.court) {
-            (Some((prev, now)), _) => Source::Court { cam: None, prev, now },
-            (None, Some((c, prev))) => Source::Court { cam: Some(Box::new(c)), prev, now: c.view },
-            (None, None) => return,
-        };
-        dis.run = Some(Run { from, k: 0, hold: 0, to_court: false });
-        dis.kept = false;
-    } else if was && was_post && g.phase == Phase::Serve && dis.run.is_none() {
-        // back to the court from the serve's first tick: the shot may still show it, but the player it shows has gone
-        // to his spot, so the frame held is the post-point phase's last (none kept: a plain cut)
-        if std::mem::take(&mut dis.kept) {
-            dis.run = Some(Run { from: Source::Held, k: 0, hold: HOLD, to_court: true });
-        }
+    dis.cut(on, was, was_post, g.phase == Phase::Post, g.phase == Phase::Serve);
+}
+
+impl Dissolve {
+    /// A tick's start, after the cut-away's step: whether a shot was on screen and the post-point phase ran last tick.
+    fn begin(&mut self, on: bool, post: bool) -> (bool, bool) {
+        let was = std::mem::replace(&mut self.was_on, on);
+        let was_post = std::mem::replace(&mut self.was_post, post);
+        self.keep = false;
+        (was, was_post)
     }
-    dis.keep = on && g.phase == Phase::Post && dis.run.is_none();
+
+    /// A frame has drawn the copying pass: the picture holds the shot's frame, to hold at the cut back.
+    fn copy_drawn(&mut self) {
+        self.kept = true;
+    }
+
+    /// After the run under way has stepped: a cut into or out of a shot starts a dissolve; then the copying pass's want.
+    fn cut(&mut self, on: bool, was: bool, was_post: bool, post: bool, serve: bool) {
+        if was && !on && self.run.as_ref().is_some_and(|r| !r.to_court) {
+            // the shot went before the court had faded out under it: the old court stops with it (a plain cut back)
+            self.run = None;
+        }
+        if on && !was && post {
+            // out of the court: its view this tick as the match camera had it before the shot took it
+            let from = match (self.own, self.court) {
+                (Some((prev, now)), _) => Source::Court { cam: None, prev, now },
+                (None, Some((c, prev))) => Source::Court { cam: Some(Box::new(c)), prev, now: c.view },
+                (None, None) => return,
+            };
+            self.run = Some(Run { from, k: 0, hold: 0, to_court: false });
+            self.kept = false;
+        } else if was && was_post && serve && self.run.is_none() {
+            // back to the court from the serve's first tick: the shot may still show it, but the player it shows has gone
+            // to his spot, so the frame held is the post-point phase's last (none kept: a plain cut)
+            if std::mem::take(&mut self.kept) {
+                self.run = Some(Run { from: Source::Held, k: 0, hold: HOLD, to_court: true });
+            }
+        }
+        self.keep = on && post && self.run.is_none();
+    }
 }
 
 /// The outgoing picture, the camera drawing the court into it, the pass copying the scene into it and the composite.
@@ -256,7 +279,7 @@ fn setup(world: &mut World) {
 /// their pipelines compile behind the cover.
 #[allow(clippy::too_many_arguments)]
 fn draw(
-    dis: Res<Dissolve>,
+    mut dis: ResMut<Dissolve>,
     rig: Option<Res<Rig>>,
     time: Res<Time<Fixed>>,
     window: Query<&Window>,
@@ -285,6 +308,10 @@ fn draw(
         {
             c.is_active = want && shown;
         }
+    }
+    // this frame copies the shot into the picture (its render comes before any frame the composite shows it in)
+    if dis.keep && shown && !dis.kept {
+        dis.copy_drawn();
     }
     let Some((main, main_tf, msaa)) = main.filter(|_| shown) else { return };
     let a = time.overstep_fraction();
@@ -376,6 +403,43 @@ mod tests {
         assert!((back(HOLD + TICKS - 1).court_share(1.0) - 1.0).abs() < 1e-6);
         // out of the court there is no hold: the shot starts to show on the cut's tick
         assert!(running(0, false).court_share(0.5) < 1.0);
+    }
+
+    /// One tick of the dissolve's state as `step` runs it (the run under way not stepped).
+    fn tick(d: &mut Dissolve, on: bool, post: bool, serve: bool) {
+        let (was, was_post) = d.begin(on, post);
+        d.cut(on, was, was_post, post, serve);
+    }
+
+    /// B965: back to the court the held frame is one the copying pass drew. On the tick the pass is first wanted no
+    /// frame has drawn it yet (two ticks can run before a frame): a serve then cuts plainly, as the picture still
+    /// holds the court the dissolve into the shot drew.
+    #[test]
+    fn no_held_frame_without_a_drawn_copy() {
+        // the dissolve into the shot ended on the post-point phase's last tick: the pass wanted, not drawn
+        let mut d = Dissolve { was_on: true, was_post: true, keep: true, ..default() };
+        tick(&mut d, true, false, true);
+        assert!(d.run.is_none(), "held a frame no copy drew");
+        // a frame drew the pass before the serve: that frame is held
+        let mut d = Dissolve { was_on: true, was_post: true, keep: true, ..default() };
+        d.copy_drawn();
+        tick(&mut d, true, false, true);
+        assert!(d.run.as_ref().is_some_and(|r| r.to_court && matches!(r.from, Source::Held)), "no held frame");
+    }
+
+    /// B965: a close-up that ends while the court still fades out under it (skipped early) leaves no court behind: the
+    /// dissolve stops at the cut back, which is plain (nothing of the shot was copied).
+    #[test]
+    fn close_up_cut_short_cuts_back_plainly() {
+        let mut d = Dissolve { own: Some((view(), view())), ..default() };
+        tick(&mut d, true, true, false);
+        assert!(d.run.as_ref().is_some_and(|r| !r.to_court), "no dissolve into the shot");
+        tick(&mut d, true, true, false);
+        // the serve's first tick still shows the shot, the next the court
+        tick(&mut d, true, false, true);
+        tick(&mut d, false, false, true);
+        assert!(d.run.is_none(), "the court before the close-up still fades out over the court");
+        assert_eq!(d.court_share(0.5), 1.0);
     }
 
     /// Without a dissolve, or outside a match, the court's overlays show in full.
