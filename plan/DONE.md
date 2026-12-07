@@ -1545,6 +1545,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **T131** (follow-up, critical) make the test `hst-base build (rustc killed by OOM)` robust: it failed under load in B974's merge gate and passed alone. Find what it races (wall-clock time, shared ports or files, other processes) and remove that, rather than widening a timeout (filed 2026-12-07) | test: hst-base build (rustc killed by OOM)
 - [x] **T133** (follow-up, critical) make the test `play::snapshot::hash::tests::values_hash_apart` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::hash::tests::values_hash_apart
 - [x] **T132** (follow-up, critical) make the test `play::snapshot::b742::a_rollback_over_a_weather_change_draws_the_clouds_again` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::b742::a_rollback_over_a_weather_change_draws_the_clouds_again
+- [x] **T134** (follow-up, critical) make the test `play::snapshot::tests::a_bot_taking_over_plays_on` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_bot_taking_over_plays_on
 
 
 ### Shots
