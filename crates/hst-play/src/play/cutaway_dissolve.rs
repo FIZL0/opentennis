@@ -177,6 +177,15 @@ impl Dissolve {
         self.kept = true;
     }
 
+    /// B967: the picture was made anew (resized with the screen or the render scale) and holds nothing: no frame to hold,
+    /// and a held frame on screen is gone (the rest of the cut back is plain).
+    fn picture_lost(&mut self) {
+        self.kept = false;
+        if self.run.as_ref().is_some_and(|r| matches!(r.from, Source::Held)) {
+            self.run = None;
+        }
+    }
+
     /// After the run under way has stepped: a cut into or out of a shot starts a dissolve; then the copying pass's want.
     fn cut(&mut self, on: bool, was: bool, was_post: bool, post: bool, serve: bool) {
         if ((was && !on) || (was_post && !post)) && self.run.as_ref().is_some_and(|r| !r.to_court) {
@@ -212,6 +221,9 @@ struct Rig {
     composite: Entity,
     picture: Handle<Image>,
     material: Handle<DissolveMaterial>,
+    /// The composite's quad, the copying pass's and the scene image it reads (B967).
+    quads: [Entity; 2],
+    scene: Handle<Image>,
 }
 
 /// The rig's cameras.
@@ -226,7 +238,7 @@ fn setup(world: &mut World) {
     let quad = world.resource_mut::<Assets<Mesh>>().add(Rectangle::new(2.0, 2.0));
     let mut materials = world.resource_mut::<Assets<DissolveMaterial>>();
     let material = materials.add(DissolveMaterial { weight: Vec4::ZERO, picture: picture.clone() });
-    let copy = materials.add(DissolveMaterial { weight: Vec4::ONE, picture: scene });
+    let copy = materials.add(DissolveMaterial { weight: Vec4::ONE, picture: scene.clone() });
     let target = RenderTarget::Image(ImageRenderTarget { handle: picture.clone(), scale_factor: 1.0 });
     // as the scene cameras (`main.rs`, `hud_gamma::retarget`)
     let raw = (bevy::core_pipeline::tonemapping::Tonemapping::Linear, bevy::core_pipeline::tonemapping::DebandDither::Disabled);
@@ -259,19 +271,21 @@ fn setup(world: &mut World) {
             bevy::pbr::ReusesShadowMaps,
         ))
         .id();
-    for (material, layer) in [(material.clone(), COMPOSITE), (copy, KEEP)] {
-        world.spawn((
-            Mesh3d(quad.clone()),
-            MeshMaterial3d(material),
-            Transform::default(),
-            Visibility::default(),
-            RenderLayers::layer(layer),
-            NoFrustumCulling,
-            bevy::light::NotShadowCaster,
-            bevy::light::NotShadowReceiver,
-        ));
-    }
-    world.insert_resource(Rig { source, keep, composite, picture, material });
+    let quads = [(material.clone(), COMPOSITE), (copy, KEEP)].map(|(material, layer)| {
+        world
+            .spawn((
+                Mesh3d(quad.clone()),
+                MeshMaterial3d(material),
+                Transform::default(),
+                Visibility::default(),
+                RenderLayers::layer(layer),
+                NoFrustumCulling,
+                bevy::light::NotShadowCaster,
+                bevy::light::NotShadowReceiver,
+            ))
+            .id()
+    });
+    world.insert_resource(Rig { source, keep, composite, picture, material, quads, scene });
 }
 
 /// Each frame, after the match camera: the copying pass on while a shot is on screen; in a dissolve the composite at
@@ -281,7 +295,7 @@ fn setup(world: &mut World) {
 #[allow(clippy::too_many_arguments)]
 fn draw(
     mut dis: ResMut<Dissolve>,
-    rig: Option<Res<Rig>>,
+    rig: Option<ResMut<Rig>>,
     time: Res<Time<Fixed>>,
     window: Query<&Window>,
     loading: Query<&crate::mode::Loading>,
@@ -289,8 +303,18 @@ fn draw(
     mut cams: Query<(&mut Camera, &mut Transform, &mut Projection, &mut Msaa), With<RigCam>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<DissolveMaterial>>,
+    mut image_events: MessageReader<AssetEvent<Image>>,
+    mut quads: Query<&mut MeshMaterial3d<DissolveMaterial>>,
 ) {
-    let Some(rig) = rig else { return };
+    let Some(mut rig) = rig else { return };
+    // B967: a resized image is a new texture, but a material goes on reading the one it was first bound to: the copying
+    // pass would copy the scene image's old texture (the picture left holding an old frame). A new material binds the
+    // new one.
+    if image_events.read().filter(|e| matches!(e, AssetEvent::Modified { id } if *id == rig.scene.id())).count() > 0
+        && let Ok(mut m) = quads.get_mut(rig.quads[1])
+    {
+        m.0 = materials.add(DissolveMaterial { weight: Vec4::ONE, picture: rig.scene.clone() });
+    }
     let warming = loading.iter().any(|l| l.built);
     let main = main.single().ok().filter(|_| super::split_view::split_shown().is_none());
     let court = dis.run.as_ref().and_then(|r| match &r.from {
@@ -325,6 +349,17 @@ fn draw(
         && images.get(&rig.picture).is_some_and(|i| i.size() != size)
     {
         images.get_mut(&rig.picture).expect("checked").resize(Extent3d { width: size.x.max(1), height: size.y.max(1), depth_or_array_layers: 1 });
+        // B967: the composite reads the new picture (a new material, as the copy's above), which this frame's copy (if on)
+        // is the first to draw into
+        dis.picture_lost();
+        let weight = dis.run.as_ref().map_or(0.0, |r| 1.0 - r.share(a));
+        rig.material = materials.add(DissolveMaterial { weight: Vec4::new(weight, 0.0, 0.0, 0.0), picture: rig.picture.clone() });
+        if let Ok(mut m) = quads.get_mut(rig.quads[0]) {
+            m.0 = rig.material.clone();
+        }
+        if dis.keep {
+            dis.copy_drawn();
+        }
     }
     let (clear, msaa) = (main.clear_color, *msaa);
     let Ok((mut c, mut tf, mut proj, mut m)) = cams.get_mut(rig.source) else { return };
@@ -442,6 +477,30 @@ mod tests {
         tick(&mut d, false, false, true);
         assert!(d.run.is_none(), "the court before the close-up still fades out over the court");
         assert_eq!(d.court_share(0.5), 1.0);
+    }
+
+    /// B967: a picture made anew (the screen or the render scale changed) holds no frame of the shot: the cut back after
+    /// it is plain unless a copy draws into it again, and a held frame already on screen stops there.
+    #[test]
+    fn remade_picture_holds_nothing() {
+        let mut d = Dissolve { was_on: true, was_post: true, keep: true, ..default() };
+        d.copy_drawn();
+        d.picture_lost();
+        tick(&mut d, true, false, true);
+        assert!(d.run.is_none(), "held a frame from before the picture was made anew");
+        // a copy drawn after it is held
+        let mut d = Dissolve { was_on: true, was_post: true, keep: true, ..default() };
+        d.picture_lost();
+        d.copy_drawn();
+        tick(&mut d, true, false, true);
+        assert!(d.run.as_ref().is_some_and(|r| matches!(r.from, Source::Held)), "no held frame");
+        // made anew during the hold: the cut back goes on plain
+        d.picture_lost();
+        assert!(d.run.is_none(), "kept showing a picture that holds nothing");
+        // a dissolve out of the court redraws its picture every frame: it goes on
+        let mut d = running(3, false);
+        d.picture_lost();
+        assert!(d.run.is_some());
     }
 
     /// Without a dissolve, or outside a match, the court's overlays show in full.
