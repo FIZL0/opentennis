@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F101** Build the option a person approves on concept K22's page: Player card names and stats: legible names (shared size, wrap before shrink), tight aligned digits, one lettering style on the pause scoreboard, stats panel and point pop-up | files: crates/hst-play/src/play/name_tags.rs, crates/hst-play/src/play/panel.rs, crates/hst-play/src/play/match_stats.rs, crates/hst-play/src/play/popups.rs — approved (https://claude.ai/artifact/1d3DAWX3uCJUB5fsBjwJbX): B · Name ribbon recommended
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

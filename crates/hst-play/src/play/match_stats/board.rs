@@ -1,7 +1,7 @@
 //! F1: the stats board as one widget; B764 builds it from the game's own parts: the "Game, Set, Match!" banner (the
 //! `i_gameset_00` model's own art, flat), the original's final board under it (`popups::final_board`: frame, each
 //! side's stripes, each set's games in its outlined digits, the sets won) with the pause board's plates (face in the
-//! white ring; F3: the character's name where the slot label was, [`super::plate`]), then the stats board
+//! white ring; F101: the face up top, the name on a ribbon along the card's foot, [`super::plate`]), then the stats board
 //! ([`super::layout`]: the plates in its header read the player, every value in the outlined digits) and
 //! its Longest Rally / Match Time bar. Laid out from y 0 down, centred on x 320 as the 640×448 screen; the end screen
 //! puts the menu box beside it and fits the two on the screen ([`super::next::fit`]); F5: the pause screen draws it too
@@ -85,7 +85,7 @@ fn shift(quads: &mut [Quad], dy: f32) {
 }
 
 /// The original's final board for the match (every set settled, the winner's stripes pulsing with the header), its
-/// slot labels set as the characters' names (F3). A match ended mid-set (as `HST_STATS` does) shows that set too.
+/// slot labels set as the players' names on their ribbons (F101). A match ended mid-set (as `HST_STATS` does) shows that set too.
 pub(super) fn score_board(v: &View) -> Vec<Quad> {
     let cur = v.table.score.set.clamp(0, 4) as usize;
     let games = v.table.score.set_games[0][cur] + v.table.score.set_games[1][cur];
@@ -113,13 +113,9 @@ pub(super) fn score_board_of(v: &View, shown: usize) -> Vec<Quad> {
         if tex == Tex::Slot {
             let p = labels;
             labels += 1;
-            // the pause board's plate: the ring 44 left of the label on the left team, its top 6 above the label's;
-            // F3: the character's name beside the face, across the ring's middle
-            let left = p & 1 == 0;
-            let ring = [if left { 100.0 } else { 496.0 }, dst[1] - 6.0];
-            let room = if left { [146.0, 183.0] } else { [457.0, 494.0] };
-            if let Some([_, w]) = v.words.get(p).copied().flatten() {
-                out.push(Quad { tex: Tex::Chara(p), src: [0.0; 4], dst: super::plate::place(left, ring[1] + 24.0, room, w), rgb: WHITE, alpha });
+            // F101: the label's quad is the card's name ribbon: the player's name (else the character's) in it
+            if let Some(s) = v.words.get(p).copied().flatten() {
+                out.push(Quad { tex: Tex::Chara(p), src: [0.0; 4], dst: s.board.centred(dst), rgb: WHITE, alpha });
                 continue;
             }
         }
@@ -134,7 +130,12 @@ mod tests {
     use super::*;
 
     fn view(t: &hst_sim::stats::Table, players: usize, sets_to_win: i32) -> View<'_> {
-        View { table: t, players, slots: [0, 4, 4, 4], pill: [[128; 3]; 4], ranks: [None; 4], rank_rgb: [[128; 3]; 4], pulse: 0, sets_to_win, words: [Some([40.0, 50.0]); 4] }
+        // F101: the board's names as set: a long one in this board's ribbon room
+        let fit = &crate::play::name_tags::fit::fit_all(&[("Anastasia Romanova", crate::play::popups::board_ribbon_room(players, sets_to_win))], crate::play::name_tags::RIBBON_LINE)[0];
+        let (_, size, top) = crate::play::name_tags::fit::image(fit, 0.5);
+        let board = super::super::plate::Set { size, top, words: fit.h * fit.lines.len() as f32 };
+        let words = super::super::plate::Sizes { board, ..super::super::plate::Sizes::sample() };
+        View { table: t, players, slots: [0, 4, 4, 4], pill: [[128; 3]; 4], ranks: [None; 4], rank_rgb: [[128; 3]; 4], pulse: 0, sets_to_win, words: [Some(words); 4] }
     }
 
     /// 6-4 3-6 7-5 of a best of five: each set's games on the settled (green) digits in its row, the sets won on the
@@ -157,10 +158,12 @@ mod tests {
             assert_eq!(sets, [2.0, 1.0]);
             assert!(!q.iter().any(|q| matches!(q.tex, Tex::Name(_))));
             assert_eq!(q.iter().filter(|q| matches!(q.tex, Tex::Chara(_))).count(), players);
-            // beside the face, across the ring's middle
+            // F101: on its card's stripes, clear of every face ring (under it in singles, beside it in doubles)
             for c in q.iter().filter(|q| matches!(q.tex, Tex::Chara(_))) {
-                let ring = q.iter().find(|r| r.tex == Tex::Board(0) && (r.dst[1] + 24.0 - c.dst[1] - c.dst[3] / 2.0).abs() < 1e-3);
-                assert!(ring.is_some_and(|r| c.dst[0] >= r.dst[0] + 46.0 || c.dst[0] + c.dst[2] <= r.dst[0] - 1.0), "{c:?}");
+                let rings = q.iter().filter(|r| r.tex == Tex::Board(0) && r.src == [80.0, 0.0, 48.0, 48.0]);
+                let over = |r: &Quad| c.dst[0] < r.dst[0] + 47.0 && c.dst[0] + c.dst[2] > r.dst[0] + 1.0 && c.dst[1] + 1.0 < r.dst[1] + 47.0 && c.dst[1] + c.dst[3] > r.dst[1] + 1.0;
+                assert!(!rings.clone().any(&over), "{c:?}");
+                assert!(c.dst[0] >= 96.0 && c.dst[0] + c.dst[2] <= 544.0, "{c:?}");
             }
             assert!(!q.iter().any(|q| q.tex == Tex::Slot));
             // nothing from the stats sheet: every digit is the board's
