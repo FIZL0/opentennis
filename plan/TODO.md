@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **F96** Offbeat rules: Everyone's stats offers F–A but not S. Add S as the last choice (after A), so every player gets S in Serve, Stroke, Volley, Impact and Footwork. S (grade 6) already exists for the gauntlet's CPU overrides (gauntlet/climb.rs, cpu_override.rs): reuse that grading, don't invent values. Add 'stats-s' to the parse/flag list, the S chip in the pause tab and Confirm strip, and netplay rule strings. Check: extend everyones_stats_are_one_grade (offbeat.rs) with stats-s parse/flag and an S apply where every player's run/aim/serve match one another and are at least A's. | files: crates/hst/src/play/main_menu/offbeat.rs, crates/hst-play/src/play/offbeat.rs, crates/hst-play/src/play/offbeat/stats.rs, crates/hst-play/src/play/cpu_override.rs | test: everyones_stats_are_one_grade
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
@@ -27,6 +26,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **T130** (follow-up, normal) The SDL3 C build (sdl3-src 3.4.20, via sdl3-sys) fails on this machine since GCC 16.2 / glibc 2.44: SDL_posixprocess.c calls posix_spawn_file_actions_addchdir, which glibc's spawn.h does not declare (only the _np variant), so every check.sh and gate build stops before tests. Workaround that works: CFLAGS="-Dposix_spawn_file_actions_addchdir=posix_spawn_file_actions_addchdir_np". Fix properly: bump sdl3-src/sdl3-sys to a release that handles it, or set that define for the sdl3 build in the repo's build config. | files: Cargo.toml, tools/check.sh
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

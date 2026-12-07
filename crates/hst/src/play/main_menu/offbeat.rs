@@ -14,7 +14,7 @@ const RULES: [(&str, &[&str], &str); 8] = [
     ("Player size", &["Normal", "Tiny", "Big"], "Players shrink to half their height, or grow into giants. Their reach stays the same."),
     ("Player speed", &["Normal", "Fast", "Slow"], "Everyone runs 60% faster, or a good deal slower. The computer players plan for it too."),
     ("Sweet spot", ON_OFF, "Every hit, serve and dive lands on the sweet spot: no mistimed or mis-hit shots."),
-    ("Everyone's stats", &["None", "F", "E", "D", "C", "B", "A"], "Every player gets the same grade in Serve, Stroke, Volley, Impact and Footwork."),
+    ("Everyone's stats", &["None", "F", "E", "D", "C", "B", "A", "S"], "Every player gets the same grade in Serve, Stroke, Volley, Impact and Footwork."),
 ];
 const ON_OFF: &[&str] = &["Off", "On"];
 /// F32b: the box's last pill, First serve (`first_serve.rs`), after the rules; the box's pill count.
@@ -32,7 +32,7 @@ pub(in crate::play) fn chips(o: &crate::play::offbeat::Offbeat) -> Vec<&'static 
             (_, 0) => None,
             (4, c) => Some(["Tiny", "Big"][(c as usize - 1).min(1)]),
             (5, c) => Some(["Fast", "Slow"][(c as usize - 1).min(1)]),
-            (7, c) => Some(["All F", "All E", "All D", "All C", "All B", "All A"][(c as usize - 1).min(5)]),
+            (7, c) => Some(["All F", "All E", "All D", "All C", "All B", "All A", "All S"][(c as usize - 1).min(6)]),
             _ => Some(CHIPS[i]),
         })
         .collect()
