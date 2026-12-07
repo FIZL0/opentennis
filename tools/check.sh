@@ -3,7 +3,10 @@
 # Passing: one line. Build error: the error lines only. Failing tests: their panic messages only.
 # Every line cut to 300 chars, at most 60 lines. Full output: context/notes/check.log.
 cd "$(dirname "$(realpath "$0")")/.." || exit 1
-log=context/notes/check.log
+# T129: one log per checkout. context/ is a link to the main checkout's, so with one shared name a slot's or the merge
+# gate's run read another checkout's log (the kill check, the failure summary) while that one was still writing it
+if [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then log=context/notes/check.log
+else log="context/notes/check.$(basename "$PWD").log"; fi
 mkdir -p context/notes
 # HST_CHECK_SLOTS test runs at once across main and every worktree (default 3: 30 GB RAM fits three Bevy links; more swaps), each capped to its share of the
 # cores: five uncapped at once (each using every core) took ~30 min apiece, one at a time left cores idle
@@ -118,13 +121,28 @@ mkdir -p "$TMPDIR"
 # nice: builds yield to the desktop and PCSX2
 # T46: a compiler ended by a signal (the runner's memory guard or the kernel's OOM killer, never our code) before any
 # test ran is built once more, the log of the first try kept beside the log; a test killed by a signal is a failure
-killed() { grep -a "process didn't exit successfully: .*rustc .*(signal: " "$1" | sed -E 's/.*--crate-name ([^ ]+).*\(signal: ([^)]*)\).*/rustc for \1 ended by signal \2/'; }
+# T129: under sccache (RUSTC_WRAPPER) the compiler is the sccache server's child, so cargo never sees the signal: the
+# client prints "sccache: Compile terminated by signal 9" and exits with status 2, and the next "could not compile"
+# names the crate. Matching only cargo's "(signal: …)" missed every such kill, so the rebuild below never ran (V9's gate)
+killed() {
+  grep -a "process didn't exit successfully: .*rustc .*(signal: " "$1" | sed -E 's/.*--crate-name ([^ ]+).*\(signal: ([^)]*)\).*/rustc for \1 ended by signal \2/'
+  awk '/^sccache: Compile terminated by signal / { sig = $NF; next }
+    sig != "" && match($0, /could not compile `[^`]+`( \([^)]*\))?/) {
+      c = substr($0, RSTART + 19, RLENGTH - 19); sub(/`/, "", c); print "rustc for " c " ended by signal " sig; sig = "" }' "$1"
+}
+# before the rebuild, wait (bounded) until the memory the build gets is free again, and build with half the jobs
+mem_free_gb() { awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo 2>/dev/null || echo 0; }
+wait_for_memory() {
+  local need=$(( ${HST_CHECK_JOB_GB:-3} * 2 + 4 )) w=0
+  while [ "$(mem_free_gb)" -lt "$need" ] && [ "$w" -lt "${HST_CHECK_MEM_WAIT:-300}" ]; do sleep 5; w=$((w + 5)); done
+}
 for try in 1 2; do
   nice -n 10 cargo test -j "$build_jobs" -q --message-format=short "${args[@]}" >"$log" 2>&1 9>&- && {
     echo "TESTS PASSED: $(grep -ao '[0-9]* passed' "$log" | awk '{s+=$1} END{print s+0}') tests"; exit 0; }
   [ "$try" = 1 ] && ! grep -q '^running [0-9]' "$log" && k=$(killed "$log" | sort -u | paste -sd ";" -) && [ -n "$k" ] || break
   cp "$log" "$log.killed"
   echo "$k (free memory ran low; first try's log: $log.killed): building once more" >&2
+  wait_for_memory; build_jobs=$(( (build_jobs + 1) / 2 ))
 done
 if grep -q '^test result: FAILED' "$log"; then
   echo "TESTS FAILED (this is a test result, the build is fine):"
