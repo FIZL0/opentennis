@@ -439,15 +439,17 @@ mod tests {
     use crate::play::main_menu::Screen;
 
     /// B976: Controllers wears the shared top bar (the blue band, the title tab that is Back), its subtitle pill right
-    /// of the tab in the bar's row and the cards under the bar, at any aspect, singles or doubles, paused or not.
+    /// of the tab in the bar's row and the cards under the bar, at any aspect, singles or doubles, paused or not, and
+    /// over an online match (its longer "Only your own controllers can move").
     #[test]
     fn controllers_have_the_shared_top_bar() {
         use super::super::{Anchor, Quad, Tex, title_bar};
         let t = super::super::pointer::tests::text_with_mods(0);
         let band = |q: &[Quad]| q.iter().any(|q| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst == [0.0, 0.0, 640.0, title_bar::BAND_FILL]);
         for a in [4.0, 21.0 / 9.0, 16.0 / 9.0, 4.0 / 3.0, 9.0 / 16.0] {
-            for (doubles, paused) in [(false, false), (true, false), (true, true)] {
-                let mut m = Menu { screen: Screen::Assign, doubles, paused, seats: [Some(Dev::Keys), None, None, None], grid: super::super::Grid::fit(a), ..Default::default() };
+            for (doubles, paused, online) in [(false, false, false), (true, false, false), (true, true, false), (true, true, true)] {
+                let net_pause = online.then_some([true, false, true, false]);
+                let mut m = Menu { screen: Screen::Assign, doubles, paused, net_pause, seats: [Some(Dev::Keys), None, None, None], grid: super::super::Grid::fit(a), ..Default::default() };
                 m.bots[1] = true;
                 let d = super::super::drawn(&m, &t, &super::super::controls::Bindings::default(), &[], 0, 0.0);
                 assert!(band(&d.out), "{a} {doubles}: no band");
@@ -457,7 +459,7 @@ mod tests {
                 let [_, top, r, _] = m.grid.view;
                 if let Some([x, y, w, h]) = pill {
                     assert!(x >= tab_end && x + w <= r, "{a} {doubles}: pill {x}..{} vs tab to {tab_end}, view to {r}", x + w);
-                    assert!(y >= top + title_bar::BAND_FILL && y + h <= top + look::TOP_BAR * PY, "{a}: pill {y}+{h} out of the bar");
+                    assert!(y == look::bar_y(top) && y + h <= top + look::TOP_BAR * PY, "{a}: pill {y}+{h} out of the bar");
                 } else {
                     assert!(a < 1.0, "{a} {doubles}: subtitle left out on a wide view");
                 }
