@@ -567,3 +567,14 @@ fn report_carries_the_log() {
     // the recordings still read back past the logs
     assert!(super::report::recordings(&std::fs::read(&path).unwrap()).unwrap().iter().all(|(n, _)| n.starts_with("recordings/")));
 }
+
+/// B962: two reports saved in a row (the same second) are two files, the first kept.
+#[test]
+fn reports_in_a_row_are_each_kept() {
+    let d = scratch("twice");
+    let a = super::report::save(&d, "0.1 test").unwrap();
+    let b = super::report::save(&d, "0.1 test").unwrap();
+    assert_ne!(a, b, "the second report overwrote the first");
+    assert!(a.exists() && b.exists());
+    assert_eq!(std::fs::read_dir(d.join(super::report::DIR)).unwrap().count(), 2);
+}

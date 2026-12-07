@@ -71,9 +71,20 @@ pub fn save(data: &Path, build: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // (shown to the player and opened: a whole path)
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
-    let path = dir.join(format!("bug-report-{stamp}.zip"));
-    std::fs::write(&path, zip(&entries)).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
+    // B962: a fresh file each time, even for two saves in one second (one already there is kept)
+    let bytes = zip(&entries);
+    for n in 1u32.. {
+        let path = dir.join(if n == 1 { format!("bug-report-{stamp}.zip") } else { format!("bug-report-{stamp}-{n}.zip") });
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                use std::io::Write;
+                return f.write_all(&bytes).map(|()| path.clone()).map_err(|e| format!("{}: {e}", path.display()));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    unreachable!()
 }
 
 /// Whether `bytes` are a report (a zip).

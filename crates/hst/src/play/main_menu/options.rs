@@ -400,16 +400,36 @@ fn add_voices_note() -> Option<String> {
 /// T35: the last Save Bug Report's outcome: the file, or why there isn't one.
 static BUG_REPORT: std::sync::Mutex<Option<Result<std::path::PathBuf, String>>> = std::sync::Mutex::new(None);
 
+/// B962: how many bug reports this launch saved (each press writes a fresh one).
+static BUG_REPORTS_SAVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// B962: the folder this launch already opened for a bug report: not opened again, so the game keeps the focus.
+static BUG_REPORT_FOLDER: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
 /// T35: writes the bug report; on a desktop its folder opens for the player to send the file (phones show the path).
 fn save_bug_report() {
-    let r = crate::bug_record::save_report(crate::handshake::build());
+    #[cfg(test)]
+    if let Some(data) = tests::BUG_REPORT_DATA.lock().unwrap().clone() {
+        return save_bug_report_with(|| crate::bug_record::report::save(&data, "test"));
+    }
+    save_bug_report_with(|| crate::bug_record::save_report(crate::handshake::build()));
+}
+
+/// T35/B962: a Save Bug Report press: `save` writes the report, then its outcome is shown (and on a desktop its folder
+/// opened, the first time only).
+fn save_bug_report_with(save: impl FnOnce() -> Result<std::path::PathBuf, String>) {
+    let r = save();
     match &r {
         Ok(p) => {
             bevy::log::info!("bug report: {}", p.display());
+            BUG_REPORTS_SAVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let first = p.parent().is_some_and(|dir| BUG_REPORT_FOLDER.lock().unwrap().replace(dir.to_path_buf()).as_deref() != Some(dir));
             #[cfg(not(any(test, target_os = "ios", target_os = "android")))]
-            if let Some(dir) = p.parent() {
+            if let Some(dir) = p.parent().filter(|_| first) {
                 crate::modstore::open(&dir.to_string_lossy());
             }
+            #[cfg(any(test, target_os = "ios", target_os = "android"))]
+            let _ = first;
             #[cfg(target_os = "android")]
             BUG_REPORT_SHARED.store(crate::android::share(p, "application/zip"), std::sync::atomic::Ordering::Relaxed);
             #[cfg(target_os = "ios")]
@@ -431,19 +451,24 @@ fn ios_shared() -> bool {
     false
 }
 
-/// T35: the Save Bug Report row's value: what ✕ does, or how the last one went.
-fn bug_report_value() -> &'static str {
+/// T35: the Save Bug Report row's value: what ✕ does, or how the last one went; B962: from the second report on, with
+/// how many were saved, so each press shows.
+fn bug_report_value() -> String {
     match &*BUG_REPORT.lock().unwrap() {
-        None => "Save",
-        Some(Ok(_)) => "Saved",
-        Some(Err(_)) => "Not saved",
+        None => "Save".into(),
+        Some(Ok(_)) => match BUG_REPORTS_SAVED.load(std::sync::atomic::Ordering::Relaxed) {
+            0 | 1 => "Saved".into(),
+            n => format!("Saved ({n})"),
+        },
+        Some(Err(_)) => "Not saved".into(),
     }
 }
 
 /// T35: the side panel's line under Save Bug Report: where the file is, or why it isn't.
 fn bug_report_note() -> Option<String> {
     let shown = if !cfg!(any(target_os = "ios", target_os = "android")) {
-        " (its folder is open)"
+        // B962: the folder opens with the first report only
+        if BUG_REPORTS_SAVED.load(std::sync::atomic::Ordering::Relaxed) > 1 { " (its folder opened with the first one)" } else { " (its folder is open)" }
     } else if BUG_REPORT_SHARED.load(std::sync::atomic::Ordering::Relaxed) || cfg!(target_os = "ios") && ios_shared() {
         " (the share sheet opened with it)"
     } else {
@@ -755,7 +780,7 @@ impl Settings {
             // F55: `online.txt`'s, shown by `Menu::row_value`
             Name | Relay => String::new(),
             AddVoices => add_voices_value(),
-            SaveBugReport => bug_report_value().into(),
+            SaveBugReport => bug_report_value(),
         }
     }
 }
@@ -2520,8 +2545,15 @@ mod tests {
 
     /// T35: Gameplay's Save Bug Report row (not in the browser): a button, never picked or changed with ◀ ▶, before
     /// Vibration; ✕ writes the report at once (none in tests: no data folder, so "Not saved" with the reason under it).
+    /// B962: the bug report statics are shared: their tests take turns.
+    static BUG_REPORT_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// B962: the data folder a test's Save Bug Report press writes to (the game's own isn't set in tests).
+    pub(super) static BUG_REPORT_DATA: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
     #[test]
     fn save_bug_report_row() {
+        let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        *BUG_REPORT.lock().unwrap() = None;
         let rows = [GAMEPLAY, GAMEPLAY_60, GAMEPLAY_BASE, GAMEPLAY_60_BASE];
         assert!(rows.iter().all(|r| r[r.len() - 2] == SaveBugReport && r[r.len() - 1] == Vibration));
         assert!(choices(SaveBugReport).is_empty() && !listed(SaveBugReport) && !fixed(SaveBugReport));
@@ -2536,6 +2568,34 @@ mod tests {
         assert!(m.editing.is_none() && m.settings == was && fx.contains(&Effect::Sound(2)), "{fx:?}");
         assert_eq!(m.settings.value(SaveBugReport), "Not saved");
         assert!(bug_report_note().is_some_and(|n| n.contains("no data folder")));
+    }
+
+    /// B962: two Save Bug Report presses in a row each write a report of their own, and the row shows the second.
+    #[test]
+    fn bug_reports_in_a_row() {
+        let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let data = std::env::temp_dir().join(format!("hst-b962-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let saved = || std::fs::read_dir(data.join(crate::bug_record::report::DIR)).map_or(0, |d| d.count());
+        let before = BUG_REPORTS_SAVED.load(std::sync::atomic::Ordering::Relaxed);
+        *BUG_REPORT_DATA.lock().unwrap() = Some(data.clone());
+        let i = page(Screen::Gameplay).iter().position(|&o| o == SaveBugReport).unwrap();
+        let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
+        let mut notes = Vec::new();
+        for n in 1..=2 {
+            let fx = m.step(Dev::Keys, press(|k| &mut k.ok));
+            assert!(fx.contains(&Effect::Sound(2)), "press {n}: {fx:?}");
+            assert_eq!(saved(), n, "press {n} wrote no report of its own");
+            notes.push(bug_report_note().unwrap());
+        }
+        assert_ne!(notes[0], notes[1], "the second press showed nothing new");
+        assert_eq!(BUG_REPORTS_SAVED.load(std::sync::atomic::Ordering::Relaxed), before + 2);
+        assert!(bug_report_value().starts_with("Saved ("), "{}", bug_report_value());
+        assert!(notes[1].contains("its folder opened with the first one") || cfg!(any(target_os = "ios", target_os = "android")), "{}", notes[1]);
+        assert_eq!(BUG_REPORT_FOLDER.lock().unwrap().as_deref(), Some(std::fs::canonicalize(data.join(crate::bug_record::report::DIR)).unwrap().as_path()));
+        *BUG_REPORT_DATA.lock().unwrap() = None;
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     /// added3: the Sound page's Voice Language row: the disc's voices (English) until another release's are added, so ◀ ▶
