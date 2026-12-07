@@ -144,7 +144,7 @@ pub fn eastern_day_of(secs: i64) -> String {
 
 /// F97: US Eastern time's offset east of UTC at unix time `secs`: EDT (-4 h) from the second Sunday of March at
 /// 2:00 AM EST to the first Sunday of November at 2:00 AM EDT, else EST (-5 h).
-pub fn eastern_offset(secs: i64) -> i32 {
+fn eastern_offset(secs: i64) -> i32 {
     let year: i64 = day_of(secs)[..4].parse().unwrap_or(1970);
     // both switches happen at 2:00 AM local: 07:00 UTC in March (from EST), 06:00 UTC in November (from EDT)
     let start = days_from_civil(year, 3, nth_sunday(year, 3, 2)) * 86_400 + 7 * 3600;
