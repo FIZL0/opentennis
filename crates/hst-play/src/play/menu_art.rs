@@ -134,6 +134,7 @@ pub(crate) struct Look {
     pub slant: f32,
 }
 
+#[cfg(test)]
 const fn look(top: [u8; 3], bottom: [u8; 3], edge: [u8; 3], ew: f32, slant: f32) -> Look {
     Look { top, bottom, edge, ring: [255; 3], ew, rw: ew * 0.75, slant }
 }
