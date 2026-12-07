@@ -43,6 +43,8 @@ mod hosts;
 mod code_page;
 mod find_page;
 pub(super) use find_page::faces as lobby_faces;
+// B975: the lobby's Menu Size from the window alone
+pub(super) use lobby::scale as lobby_scale;
 // B831: the lobby's prompts keep its focus
 #[cfg(test)]
 mod popup_focus;

@@ -157,7 +157,7 @@ pub(in crate::play::main_menu) const LOBBY_TITLE: &str = "Online lobby";
 pub(in crate::play::main_menu) const LOBBY_BAND: [f32; 3] = [32.0, 67.0, 98.0];
 /// B911: how much taller the online select's top bar is than the local select's (60 mockup px): the shared band and
 /// title tab (`look::TOP_BAR`, as the other menu pages) with the lobby's buttons under the band right of the tab.
-const TALLER: f32 = super::super::look::TOP_BAR - 60.0;
+pub(super) const TALLER: f32 = super::super::look::TOP_BAR - 60.0;
 
 /// B911: the online select's top bar: the shared band and title tab every menu page wears (`title_bar`), so the
 /// Clubhouse's zoom morphs its tile into that tab and back out of it; a tap on the tab is Back (B819's back pill's
