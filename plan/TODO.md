@@ -31,7 +31,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **T145** (follow-up, normal) play::match_stats::tests::singles fails only beside other tests (the 12:34 match-time digits assertion at its line ~933; it passed 3 of 3 alone, failed once in a parallel play:: run on 2026-12-07). Find the shared state it reads and make it pass in any company. | files: crates/hst-play/src/play/match_stats.rs | test: play::match_stats::tests::singles
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
