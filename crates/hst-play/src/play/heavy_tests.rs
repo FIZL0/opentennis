@@ -18,7 +18,7 @@
 //! and when they took its free memory under the runner's floor (`[run] min_free_mem_gb`, 4 GB) its guard ended the
 //! run's biggest process: this test binary at 1.2 GB (M213's merge, 2026-12-07), though no test misbehaved. So a heavy
 //! turn also waits until the machine has its size free over that floor ([`machine_has_room`]), for at most
-//! `HST_CHECK_MEM_WAIT` s (300), and then goes anyway: a machine that never has the room still runs its tests.
+//! `HST_TEST_MEM_WAIT` s (300), and then goes anyway: a machine that never has the room still runs its tests.
 
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -87,10 +87,12 @@ pub(super) fn take(mb: u32) {
     }
     let mb = mb.min(BUDGET_MB);
     let (used, freed) = &IN_USE;
-    let give_up = Instant::now() + Duration::from_secs(env_u64("HST_CHECK_MEM_WAIT", 300));
+    // The memory wait's clock starts once the turn first fits the budget, so the budget's queue doesn't use it up.
+    let mut give_up = None;
     let mut n = used.lock().unwrap_or_else(|e| e.into_inner());
     loop {
         n = freed.wait_while(n, |n| *n + mb > BUDGET_MB).unwrap_or_else(|e| e.into_inner());
+        let give_up = *give_up.get_or_insert_with(|| Instant::now() + Duration::from_secs(env_u64("HST_TEST_MEM_WAIT", 300)));
         let just_given = JUST_GIVEN.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(at, _)| at.elapsed() < SETTLE).map(|(_, mb)| mb).sum();
         if Instant::now() >= give_up || machine_has_room(available_mb(), floor_mb(), mb, just_given) {
             break;
