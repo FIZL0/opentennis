@@ -18,6 +18,9 @@ use super::{Act, Item, OK, SETTINGS, long_code, shared};
 use crate::net::Room;
 use bevy::prelude::default;
 
+#[path = "lobby_scale.rs"]
+pub(in super::super) mod scale;
+
 /// The strip's settings in its order: court, umpire, sets, games, mods; then the top bar's Singles / Doubles.
 pub(in super::super) const SIDE: [Item; SETTINGS + 1] = [Item::Set(0), Item::Set(1), Item::Set(2), Item::Set(3), Item::Set(4), Item::Set(5), Item::Mode];
 

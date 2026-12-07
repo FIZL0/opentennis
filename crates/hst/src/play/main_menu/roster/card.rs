@@ -12,25 +12,74 @@ pub(super) fn open_seat(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize, join: 
 
 /// [`open_seat`] with its own words for "Waiting for a player" (wrapped to the card).
 pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize, join: bool, wait: &str) {
-    let [x, y, w, h] = card;
+    let [x, _, w, _] = card;
     rounded(d, card, 14.0, s.tile, 100.0);
     dashed(d, card, 14.0, 2.0, s.soft, s.tile);
-    let big = (64.0 * PY).min(w * 0.4);
-    let cy = y + h / 2.0;
+    let (max, size) = (w - 24.0 * PX, 17.0 * PY);
+    // B975: the words wrapped by their drawn width (one line wherever they fit), the seat's number and them kept
+    // inside the card
+    let lines = if join { Vec::new() } else { wrap_drawn(d, wait, size, max) };
+    let rows = lines.len().max(1) as f32;
+    let place = open_seat_place(card, size, size * (1.3 * (rows - 1.0) + 1.0), (64.0 * PY).min(w * 0.4));
     let start = d.out.len();
-    d.centred(&format!("{}P", p + 1), x + w / 2.0, cy - big - 8.0 * PY, big, s.ring);
+    d.centred(&format!("{}P", p + 1), x + w / 2.0, place.big_y, place.big, s.ring);
     d.out[start..].iter_mut().for_each(|q| q.alpha = 45.0);
     let start = d.out.len();
     if join {
-        home::press_hint(d, " to join", x + w / 2.0, cy + 8.0 * PY, 17.0 * PY, w - 24.0 * PX, hex(look::INK));
+        home::press_hint(d, " to join", x + w / 2.0, place.words_y, place.size, max, hex(look::INK));
     } else {
-        let size = 17.0 * PY;
-        let cols = ((w - 24.0 * PX) / (size * 0.55)).max(6.0) as usize;
-        for (i, l) in super::super::wrap(wait, cols).iter().enumerate() {
-            d.label(l, x + w / 2.0, cy + 8.0 * PY + size * 1.3 * i as f32, size, w - 24.0 * PX, hex(look::INK));
+        for (i, l) in lines.iter().enumerate() {
+            d.label(l, x + w / 2.0, place.words_y + place.size * 1.3 * i as f32, place.size, max, hex(look::INK));
         }
     }
     d.out[start..].iter_mut().for_each(|q| q.alpha = 110.0);
+}
+
+/// B975: where an open seat's card puts its number and its words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct OpenPlace {
+    /// The number's top and height.
+    pub big_y: f32,
+    pub big: f32,
+    /// The words' first line's top and their size.
+    pub words_y: f32,
+    pub size: f32,
+}
+
+/// B975: an open seat's number (`big` high at most) over its words (`text_h` high at `size`) in `card`: the number
+/// just over the card's middle and the words just under it, as on a tall card; on a short one the number smaller
+/// and the two centred together, so neither leaves the card (before, the number rose into the header over the cards
+/// and a second line of words fell out of the bottom).
+pub(super) fn open_seat_place([_, y, _, h]: [f32; 4], size: f32, text_h: f32, big: f32) -> OpenPlace {
+    let (gap, pad) = (8.0 * PY, 6.0 * PY);
+    let cy = y + h / 2.0;
+    let room = (h - 2.0 * pad).max(0.0);
+    // the words shrink only when not even they fit
+    let k = (room / text_h.max(1e-3)).min(1.0);
+    let (size, text_h) = (size * k, text_h * k);
+    if cy - gap - big >= y + pad && cy + gap + text_h <= y + h - pad {
+        return OpenPlace { big_y: cy - gap - big, big, words_y: cy + gap, size };
+    }
+    let gap = gap.min(((room - text_h) / 2.0).max(0.0));
+    let big = big.min((room - text_h - 2.0 * gap).max(0.0));
+    let top = cy - (big + 2.0 * gap + text_h) / 2.0;
+    OpenPlace { big_y: top, big, words_y: top + big + 2.0 * gap, size }
+}
+
+/// `s` broken into lines of whole words, each at most `max` wide at `size` as drawn (a word longer than that alone
+/// on its line).
+pub(super) fn wrap_drawn(d: &Draw, s: &str, size: f32, max: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in s.split_whitespace() {
+        match lines.last_mut() {
+            Some(l) if d.width(&format!("{l} {word}"), size) <= max => {
+                l.push(' ');
+                l.push_str(word);
+            }
+            _ => lines.push(word.to_string()),
+        }
+    }
+    lines
 }
 
 /// B573: computer player `p`'s line under its character on a full card: "COM - Lv 3", its rank for the character
@@ -262,3 +311,7 @@ pub(super) fn add_com_card(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: 
     cx += iw;
     d.text(tail, cx, cy - size / 2.0, size, hex(look::INK));
 }
+
+#[cfg(test)]
+#[path = "card_tests.rs"]
+mod tests;

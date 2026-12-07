@@ -262,6 +262,8 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
     let k = menu.settings.apply_menu_scale_on(w, menu.screen);
     // B952: the online lobby a size smaller on a phone on its side, so it fits between the touch pad's stick and face buttons
     let aspect = super::widescreen::aspect(w);
+    // B975: the online lobby and select at one size from the window alone, whatever the room holds
+    let k = online::lobby_scale::scale(&menu, aspect, k);
     let k = pad_lane::scale(menu.bypass_change_detection(), k, |t| Grid { reach: safe_reach::of_window(w, t), ..Grid::fit_at(aspect, t) });
     super::widescreen::MENU_SCALE.store(k.to_bits(), std::sync::atomic::Ordering::Relaxed);
     let g = Grid { reach: safe_reach::of_window(w, k), ..Grid::fit_at(super::widescreen::aspect(w), k) };
