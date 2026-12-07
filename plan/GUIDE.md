@@ -33,7 +33,7 @@ flow, VU0 and rendering still need PCSX2 recordings.
 
 ## Tests in detail
 
-`tools/check.sh [-p crate --test name]`, not bare `cargo test`; full log in `context/notes/check.log`. Three check
+`tools/check.sh [-p crate --test name]`, not bare `cargo test`; full log in `context/notes/check.log` in the main checkout and `context/notes/check.<worktree dir>.log` in a worktree (e.g. `check.s2.log`), since `context/` is shared by all checkouts. Three check
 slots serve every agent, and a full-suite run holds one for many minutes: while working run only the tests you
 touched (`tools/check.sh -p hst <filter>`); the full suite runs once, in `tools/done.sh`.
 
