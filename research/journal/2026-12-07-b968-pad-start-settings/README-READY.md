@@ -14,12 +14,14 @@ keyboard first, so its ✕ opens (or squashes) the highlighted tile before the p
 `Menu::start_wins` (start_settings.rs), called in `step_sys` for every device after its presses are read:
 when a controller's Start went down this frame on the main menu (`start_opens_settings`), a pad's Start
 press loses its ✕ (Settings only) and the keyboard's ✕ that frame is dropped. A pad's ✕ (no Start) still
-chooses the tile; keyboard Enter = ✕ and N = Start are unchanged.
+chooses the tile; keyboard Enter = ✕ and N = Start are unchanged. Whether it's the main menu is read once
+as the frame begins, so N + a pad's Start together don't let the pad's ✕ reach the Settings page (review).
 
 ## Before / after
 `start_settings_pad_start_only`: one frame of keyboard ✕ + pad Start. With `start_wins` emptied (= main):
 `the keyboard ✕ typed with the pad's Start: left: Chars, right: Display` (Gauntlet tile opened). With it:
-passes; the pad's ✕ and the keyboard's ✕ still open the tile.
+passes; the pad's ✕ and the keyboard's ✕ still open the tile. (`Chars`: the keyboard ✕ opened Gauntlet,
+then the pad's Start + ✕ went on from Gauntlet's page to its character select.)
 
 ## Not verified / not 1:1
 - reproduced: no on the real controller — no gamepad was connected during the run, so which key the

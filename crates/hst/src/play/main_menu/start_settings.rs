@@ -16,9 +16,10 @@ pub(super) fn main_menu_keys(keys: &bevy::prelude::ButtonInput<bevy::prelude::Ke
 impl Menu {
     /// B968: on the main menu a pad's Start is Settings only, never ✕ too; and a keyboard ✕ in the same frame (a
     /// controller that also types a key for its Start, as a Steam Controller's keyboard mode does) gives way to it.
-    /// `pad_start`: some controller's Start went down this frame.
-    pub(super) fn start_wins(&self, pad: bool, pad_start: bool, k: &mut Press) {
-        if pad_start && self.start_opens_settings() && (k.name || !pad) {
+    /// `pad_start`: some controller's Start went down this frame; `on_main`: [`Menu::start_opens_settings`] as the
+    /// frame began (before an earlier device's press opened Settings).
+    pub(super) fn start_wins(on_main: bool, pad: bool, pad_start: bool, k: &mut Press) {
+        if pad_start && on_main && (k.name || !pad) {
             k.ok = false;
         }
     }
@@ -153,9 +154,9 @@ mod tests {
         let frame = |keys: Press, pads: Press| {
             let mut m = Menu { screen: Screen::Main, ..Default::default() };
             m.sel = m.main_at(Row::Gauntlet);
-            let pad_start = pads.name;
+            let (pad_start, on_main) = (pads.name, m.start_opens_settings());
             for (dev, mut k) in [(Dev::Keys, keys), (pad, pads)] {
-                m.start_wins(dev != Dev::Keys, pad_start, &mut k);
+                Menu::start_wins(on_main, dev != Dev::Keys, pad_start, &mut k);
                 if k != Press::default() {
                     m.step(dev, k);
                 }
@@ -169,8 +170,10 @@ mod tests {
         assert_eq!(frame(cross, start), Screen::Display, "the keyboard ✕ typed with the pad's Start");
         assert_eq!(frame(Press::default(), cross), Screen::Gauntlet, "the pad's ✕");
         assert_eq!(frame(cross, Press::default()), Screen::Gauntlet, "the keyboard's ✕");
+        // the keyboard's N and a pad's Start together: Settings, and the pad's ✕ doesn't reach it
+        assert_eq!(frame(press(|p| p.name = true), start), Screen::Display, "N with the pad's Start");
         let mut k = start;
-        Menu { screen: Screen::Main, ..Default::default() }.start_wins(true, true, &mut k);
+        Menu::start_wins(true, true, true, &mut k);
         assert!(k.name && !k.ok, "{k:?}");
     }
 
