@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Quiet `cargo test` for agents: tools/check.sh [cargo test args, e.g. -p hst-sim --test flights].
 # Passing: one line. Build error: the error lines only. Failing tests: their panic messages only.
-# Every line cut to 300 chars, at most 60 lines. Full output: context/notes/check.log.
+# Every line cut to 300 chars, at most 60 lines. Full output: context/notes/check.log (a worktree: check.<dir>.log).
 cd "$(dirname "$(realpath "$0")")/.." || exit 1
 # T129: one log per checkout. context/ is a link to the main checkout's, so with one shared name a slot's or the merge
 # gate's run read another checkout's log (the kill check, the failure summary) while that one was still writing it
@@ -131,7 +131,7 @@ killed() {
       c = substr($0, RSTART + 19, RLENGTH - 19); sub(/`/, "", c); print "rustc for " c " ended by signal " sig; sig = "" }' "$1"
 }
 # before the rebuild, wait (bounded) until the memory the build gets is free again, and build with half the jobs
-mem_free_gb() { awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo 2>/dev/null || echo 0; }
+mem_free_gb() { awk '/^MemAvailable:/ { g = int($2 / 1048576) } END { print g + 0 }' /proc/meminfo 2>/dev/null || echo 0; }
 wait_for_memory() {
   local need=$(( ${HST_CHECK_JOB_GB:-3} * 2 + 4 )) w=0
   while [ "$(mem_free_gb)" -lt "$need" ] && [ "$w" -lt "${HST_CHECK_MEM_WAIT:-300}" ]; do sleep 5; w=$((w + 5)); done

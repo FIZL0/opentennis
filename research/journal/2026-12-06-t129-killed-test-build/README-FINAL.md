@@ -29,7 +29,8 @@ release builds were running. The gate reported BUILD FAILED; the rerun passed al
 
 ## Not verified / not 1:1
 
-I did not drive the full `check.sh` retry path end to end with a real kill of a workspace rustc. I ran `killed()` on
-the reproduced logs and `bash -n` on the script only. A second kill during the rebuild still fails the run; that is
+Driven end to end once: `tools/check.sh -p hst-sim` with `SCCACHE_RECACHE=1`, `kill -9` on that build's hst_sim
+rustc; it printed `rustc for hst-sim (lib) ended by signal 9 … building once more` and then passed. The memory wait was
+not exercised (memory was free). A second kill during the rebuild still fails the run; that is
 real memory exhaustion, and the guard's call. Nothing here touches gameplay, so there is nothing to match against the
 original.
