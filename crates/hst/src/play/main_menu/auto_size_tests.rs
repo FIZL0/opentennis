@@ -19,8 +19,8 @@ fn menu_size_auto_is_continuous() {
     assert!((k(1440.0) - k(1441.0)).abs() < 0.001);
 }
 
-/// B969: resizing the window puts Auto's size for the new window in force (`widescreen::MENU_SCALE`) that frame;
-/// with no resize the system leaves it alone.
+/// B969: resizing the window puts Auto's size for the new window in force (`widescreen::MENU_SCALE`, through the
+/// menus' own layout system `fit_grid`) on the next frame.
 #[test]
 fn menu_size_follows_a_resize() {
     use super::super::Menu;
@@ -30,13 +30,10 @@ fn menu_size_follows_a_resize() {
     use std::sync::atomic::Ordering::Relaxed;
 
     let mut app = App::new();
-    app.add_message::<WindowResized>().init_resource::<Menu>().add_systems(Update, super::refit_on_resize);
+    app.add_message::<WindowResized>().init_resource::<Menu>().add_systems(Update, super::super::fit_grid);
     // a tall desktop window: Auto between 80% and 100%
     let win = app.world_mut().spawn((Window { resolution: (2400, 1500).into(), ..default() }, PrimaryWindow)).id();
-    let sentinel = 0.5f32;
-    MENU_SCALE.store(sentinel.to_bits(), Relaxed);
-    app.update();
-    assert_eq!(menu_scale(), sentinel, "no resize, no re-apply");
+    MENU_SCALE.store(0.5f32.to_bits(), Relaxed);
     app.world_mut().write_message(WindowResized { window: win, width: 2400.0, height: 1500.0 });
     app.update();
     let k = menu_scale();

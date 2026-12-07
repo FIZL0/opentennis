@@ -2014,7 +2014,6 @@ fn pad_heard(pad: bool, online: bool, focused: bool) -> bool {
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Update, track_focus.before(step));
-    app.add_systems(Update, auto_size::refit_on_resize.before(fit_grid));
     // P137: the menus draw only while something moves
     app.add_systems(Update, (|| hst_base::calm::want(), home::breath_marks.after(draw)));
     app.add_plugins((controls::plugin, super::widescreen::plugin))

@@ -1,11 +1,6 @@
 //! B969: Settings › Display › Menu Size's Auto on a desktop window follows the window live: a smooth function of the
 //! view's logical height (100% up to `FULL_UP_TO`, easing down to 80% by `SMALL_FROM`, so no step as a window is
-//! dragged across a size), re-applied the moment the window is resized (`refit_on_resize`).
-
-use bevy::prelude::*;
-use bevy::window::{PrimaryWindow, WindowResized};
-
-use super::Menu;
+//! dragged across a size). `fit_grid` puts it in force every frame, so a resize takes effect the frame it lands.
 
 /// Logical px tall a desktop view keeps the menus at 100% up to.
 const FULL_UP_TO: f32 = 1080.0;
@@ -19,22 +14,6 @@ const SMALL: f32 = 0.8;
 pub(super) fn desktop(screen_h: f32) -> f32 {
     let t = ((screen_h - FULL_UP_TO) / (SMALL_FROM - FULL_UP_TO)).clamp(0.0, 1.0);
     1.0 - (1.0 - SMALL) * t * t * (3.0 - 2.0 * t)
-}
-
-/// Re-applies the Menu Size (`Settings::apply_menu_scale_on`, `widescreen::MENU_SCALE`) the frame the primary window
-/// is resized, before the menus lay out (`fit_grid`) and draw.
-pub(super) fn refit_on_resize(
-    mut resized: MessageReader<WindowResized>,
-    window: Query<(Entity, &Window), With<PrimaryWindow>>,
-    menu: Res<Menu>,
-) {
-    let Ok((id, w)) = window.single() else {
-        resized.clear();
-        return;
-    };
-    if resized.read().any(|r| r.window == id) {
-        menu.settings.apply_menu_scale_on(w, menu.screen);
-    }
 }
 
 #[cfg(test)]
