@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **T137** (follow-up, critical) make the test `play::snapshot::tests::a_rollback_with_other_cosmetics_keeps_the_hash` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_rollback_with_other_cosmetics_keeps_the_hash
 - [ ] **T138** (follow-up, critical) make the test `play::snapshot::tests::approach_runs_its_frames_then_locks` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::approach_runs_its_frames_then_locks
 - [ ] **T143** (follow-up, critical) make the test `play::snapshot::tests::state_hash_follows_the_text` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::state_hash_follows_the_text
 - [ ] **T144** (follow-up, critical) make the test `play::snapshot::tests::tiebreak_points_sound` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::tiebreak_points_sound
