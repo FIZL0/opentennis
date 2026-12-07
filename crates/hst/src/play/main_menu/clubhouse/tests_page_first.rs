@@ -113,5 +113,5 @@ fn the_chip_shows_the_code_when_online_is_on() {
     }
     let mut m = online_home(Row::Gauntlet);
     m.club.party = Party::Solo;
-    assert_eq!(m.page_chip(Some("Gauntlet")), Some("Just me"));
+    assert_eq!(m.page_chip(Some("Gauntlet")), Some("Local"));
 }

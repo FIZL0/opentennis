@@ -10,7 +10,7 @@ use super::*;
 
 /// The legend's word for Challenge's □ while Friends here is off (it turns it on) and on (back to Just me).
 pub(in crate::play::main_menu) const FRIENDS_ON: &str = "Friends here";
-pub(in crate::play::main_menu) const FRIENDS_OFF: &str = "Just me";
+pub(in crate::play::main_menu) const FRIENDS_OFF: &str = "Local";
 
 impl Menu {
     /// Whether Friends here can be chosen here: Online off, no lobby up, not in a team-up.
