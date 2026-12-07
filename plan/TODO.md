@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B980** Phone home screen (iOS/Android): the chosen tile's description line under the tiles is missing, and the tiles sit lower than on desktop. It stays that way with a controller in hand (user screenshot 2026-12-07, iPhone landscape, 1 pad). Wanted: lay out the Clubhouse home like desktop (tiles at the desktop height, the description shown) whenever a controller is driving the menu; keep the touch layout only while playing by touch. Check: phone-sized --shot with a pad seat shows the description and matches desktop's layout; touch-only still lays out as now; clubhouse layout tests pass at every aspect. | files: crates/hst/src/play/main_menu/clubhouse/**, crates/hst/src/play/main_menu/clubhouse.rs, crates/hst/src/play/main_menu/legend.rs, crates/hst/src/play/main_menu/step_sys.rs, crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/osk.rs | test: clubhouse
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
