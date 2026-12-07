@@ -10,8 +10,8 @@ Verdict: **NO.** Smears and ghost irises in blink and joy; mouths never open. No
 - Mod: `getagrip_pc00_emi` (Emi). Face textures are 64x128 RGBA, half-face mirrored.
 - Channels used: `blink_eye`, `joy_eye`, `anger_eye`, `sorrow_eye`, `doki_eye`. As the game keeps them, an
   emotion's `_mouth` is skipped when its `_eye` has a texture.
-- Offline script: `research/b974_face_flow.py`
-  (`uv run --no-project --with opencv-python-headless --with pillow python research/b974_face_flow.py MOD_DIR OUT_DIR`).
+- Offline script: `research/journal/2026-12-07-b974-warp-face/scripts/b974_face_flow.py`
+  (`uv run --no-project --with opencv-python-headless --with pillow python research/journal/2026-12-07-b974-warp-face/scripts/b974_face_flow.py MOD_DIR OUT_DIR`).
   Per channel it computes a flow field from neutral to that channel's face on a 4x upscale (OpenCV DIS medium by
   default; `B974_FLOW=farneback` for Farneback). Writes `neutral.png`, `<channel>.flow` (f32 pairs per texel),
   and `preview.png` (2D warp rows against snap rows).

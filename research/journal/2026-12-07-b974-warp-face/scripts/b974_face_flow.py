@@ -4,7 +4,7 @@ flow field from the neutral face to that channel's face, so the game can draw a 
 texture sampled at uv + w * flow (a blink that closes, a smile that grows) instead of swapping whole textures.
 
 Usage (OpenCV is not in the base python; uv fetches it):
-  uv run --no-project --with opencv-python-headless --with pillow python research/b974_face_flow.py MOD_DIR OUT_DIR
+  uv run --no-project --with opencv-python-headless --with pillow python research/journal/2026-12-07-b974-warp-face/scripts/b974_face_flow.py MOD_DIR OUT_DIR
 
 B974_FLOW=farneback picks OpenCV's Farneback flow (smoother) over DIS.
 

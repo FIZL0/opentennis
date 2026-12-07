@@ -1,5 +1,5 @@
 //! B974 prototype, debug only: a warp face. A texture face (standard §4b) normally swaps whole-face textures at half
-//! weight ([`super::TextureFace::show`]); with `HST_FACE_WARP=DIR` (made by `research/b974_face_flow.py` from the
+//! weight ([`super::TextureFace::show`]); with `HST_FACE_WARP=DIR` (made by `research/journal/2026-12-07-b974-warp-face/scripts/b974_face_flow.py` from the
 //! mod's face.json) its face draws the neutral texture read at each texel + Σ weightₖ · flowₖ instead, so a channel
 //! grows with its weight, with no hold or blink-gap pacing. `HST_FACE_WEIGHTS=blink_eye=0.33,joy_eye=1` holds those
 //! channels at those weights (snap or warp) for `--shot` frames. The folder is one mod's and every texture-face rig
