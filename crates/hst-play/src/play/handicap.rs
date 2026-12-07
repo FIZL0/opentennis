@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use crate::grades::{CHARACTERS, Handicap, disc_grades, grades_of};
+use crate::grades::{CHARACTERS, Handicap, disc_grades, grades_of, power_gain};
 use hst_data::iso::Iso;
 use hst_data::xb::Archive;
 
@@ -66,15 +66,16 @@ pub(super) fn apply(g: &mut Game, iso: &mut Iso, mm: Option<&crate::mods::MatchM
     g.players[i].body.handicap = hst_sim::player::Handicap { weights: h.weights(own), assist: h.assist };
 }
 
-/// The grades player `i` (disc character `c`, a mod in its slot of `mm`) plays at by their own row: a stock
-/// character's from the select screen, a mod's read from its row (its shots' power from whoever's it hits).
+/// The grades player `i` (disc character `c`, a mod in its slot of `mm`) plays at by their own row, as their select
+/// card shows them: a stock character's from the select screen, a mod's read from its row (its shots' power from
+/// whoever's it hits, and what its own shot tables fly faster).
 fn own_grades(iso: &mut Iso, mm: Option<&crate::mods::MatchMod>, i: usize, c: usize) -> Option<[u8; 5]> {
     let grades = disc_grades(iso)?;
     let Some(m) = mm.and_then(|m| m.get(i)) else { return grades.get(c).copied() };
     let rows: Vec<Vec<String>> = (0..CHARACTERS).map(|k| tparam(iso, k)).collect();
     let row = mod_match::row(iso, mm, i, c);
     let power = [0, 1, 2].map(|k| &rows[m.build.shots[k].map_or(m.donor, usize::from)][..]);
-    Some(grades_of(&row, power, [0.0; 3], &rows, &grades))
+    Some(grades_of(&row, power, power_gain(iso, m), &rows, &grades))
 }
 
 /// Once every player is set up and the match's rules applied: each handicapped player's row graded in the categories
@@ -89,8 +90,10 @@ pub(super) fn grade(game: Option<ResMut<Game>>, handicaps: Option<Res<Handicaps>
         if h.0[i].is_none() {
             continue;
         }
-        let Some(own) = own_grades(&mut iso, mm.as_deref(), i, g.chars[i] as usize) else { return };
-        super::offbeat::regrade(&mut g, &mut iso, mm.as_deref(), i, h.0[i].grades(own));
+        let Some(own) = own_grades(&mut iso, mm.as_deref(), i, g.chars[i] as usize) else { continue };
+        // over Everyone's stats a grade set to their own puts their own back; else it leaves the row as it is
+        let set = if g.offbeat.stats > 0 { h.0[i].chosen(own) } else { h.0[i].grades(own) };
+        super::offbeat::regrade(&mut g, &mut iso, mm.as_deref(), i, set);
     }
 }
 
@@ -273,6 +276,11 @@ mod tests {
         let want = graded_some(&rows[6], &rows, &grades, h.0[0].grades(ashley));
         assert_eq!(h.0[0].grades(ashley)[1..4], [None; 3]);
         assert_eq!(g.players[0].stats, super::super::stats_of(&want));
+        // Footwork A is JJ's (the one A mover), Serve F the F servers' mean
+        assert_eq!(want[40..44], rows[5][40..44], "Footwork A: JJ's cells");
+        let f: Vec<usize> = (0..CHARACTERS).filter(|&c| grades[c][0] == 0).collect();
+        let serve: f64 = f.iter().map(|&c| rows[c][12].parse::<f64>().unwrap()).sum::<f64>() / f.len() as f64;
+        assert_eq!(want[12].parse::<f64>().unwrap(), serve.round(), "Serve F: the F servers' mean Serv POW");
         assert_eq!(g.finish.power[0], [13, 14].map(|k| want[k].parse::<i32>().unwrap()));
         assert_eq!(format!("{:?}", g.aim_stats[0]), format!("{:?}", super::super::aim_of(&want)));
         assert_ne!(g.players[0].stats, a.players[0].stats, "Footwork A runs as A");

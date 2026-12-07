@@ -104,13 +104,17 @@ impl Handicap {
     /// The grade each category plays at for a character whose own grades are `own`, None where that is their own
     /// (so the row keeps its own cells, [`graded_some`]).
     pub fn grades(&self, own: [u8; 5]) -> [Option<u8>; 5] {
-        std::array::from_fn(|k| {
-            let at = match self.grades[k] {
-                Grade::Own => own[k],
-                Grade::At(g) => g.min(S),
-                Grade::Down(n) => own[k].saturating_sub(n),
-            };
-            (at != own[k]).then_some(at)
+        let chosen = self.chosen(own);
+        std::array::from_fn(|k| chosen[k].filter(|&g| g != own[k]))
+    }
+
+    /// The grade each category is set to for a character whose own grades are `own`, None only where it is left as
+    /// [`Grade::Own`] (a grade set to their own still counts: over a rule that grades everyone, it puts theirs back).
+    pub fn chosen(&self, own: [u8; 5]) -> [Option<u8>; 5] {
+        std::array::from_fn(|k| match self.grades[k] {
+            Grade::Own => None,
+            Grade::At(g) => Some(g.min(S)),
+            Grade::Down(n) => Some(own[k].saturating_sub(n)),
         })
     }
 
@@ -449,6 +453,8 @@ mod tests {
         assert_eq!([Grade::Own, Grade::Down(1), Grade::Down(2), Grade::Down(3), Grade::At(0), Grade::At(5)].map(|g| fw(g).weights(own)), [0, 1, 1, 2, 2, 0]);
         assert_eq!(fw(Grade::Down(3)).weights([0, 0, 0, 0, 1]), 1, "never below F");
         assert_eq!(fw(Grade::Down(1)).grades([0; 5]), [None; 5], "F Footwork one down is still their own");
+        assert_eq!((fw(Grade::At(3)).grades(own)[4], fw(Grade::At(3)).chosen(own)[4]), (None, Some(3)), "set to their own: chosen");
+        assert_eq!(Handicap::default().chosen(own), [None; 5]);
         // saves and the lobby: a word, or the old weights' number
         assert_eq!(serde_json::to_string(&h).unwrap(), "\"FB-2S+\"");
         assert_eq!(serde_json::from_str::<[Handicap; 2]>("[2, \"-----+\"]").unwrap(), [fw(Grade::Down(3)), Handicap { assist: true, ..Handicap::default() }]);
