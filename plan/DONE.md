@@ -1556,6 +1556,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **T142** (follow-up, critical) make the test `play::snapshot::tests::save_run_restore_rerun` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::save_run_restore_rerun
 - [x] **T137** (follow-up, critical) make the test `play::snapshot::tests::a_rollback_with_other_cosmetics_keeps_the_hash` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_rollback_with_other_cosmetics_keeps_the_hash
 - [x] **T143** (follow-up, critical) make the test `play::snapshot::tests::state_hash_follows_the_text` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::state_hash_follows_the_text
+- [x] **T144** (follow-up, critical) make the test `play::snapshot::tests::tiebreak_points_sound` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::tiebreak_points_sound
 
 
 ### Shots
