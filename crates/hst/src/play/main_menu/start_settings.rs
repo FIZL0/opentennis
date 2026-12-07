@@ -1,12 +1,17 @@
-//! B817: Start on the main menu (a pad's Start, the keyboard's Enter or N (B842); the legend shows it) opens
-//! Settings, and back from Settings comes home on the tile that was highlighted. On the keyboard Enter is Start there, so the bound ✕
-//! key (J) and Space choose the tile, as on the Controllers screen.
+//! B817: Start on the main menu (a pad's Start, the keyboard's N (B842); the legend shows it) opens Settings, and
+//! back from Settings comes home on the tile that was highlighted. B966: on the keyboard Enter, Space and the bound
+//! ✕ key (J) choose the tile there, as on every other menu.
 
 use super::{Effect, Menu, Press, Screen};
 
-/// B842: the keyboard's Start on the main menu: N (Start everywhere else) and Enter.
-pub(super) const START_KEYS: [bevy::prelude::KeyCode; 3] =
-    [bevy::prelude::KeyCode::KeyN, bevy::prelude::KeyCode::Enter, bevy::prelude::KeyCode::NumpadEnter];
+/// B842: the keyboard's Start on the main menu: N, as everywhere else (B966: Enter is ✕ there, as on other menus).
+pub(super) const START_KEYS: [bevy::prelude::KeyCode; 1] = [bevy::prelude::KeyCode::KeyN];
+
+/// The keyboard's presses on the main menu (`step_sys`, while [`Menu::start_opens_settings`]): Start is [`START_KEYS`].
+pub(super) fn main_menu_keys(keys: &bevy::prelude::ButtonInput<bevy::prelude::KeyCode>, k: &mut Press) {
+    k.name = keys.any_just_pressed(START_KEYS);
+    k.ok &= !k.name;
+}
 
 impl Menu {
     /// Whether Start opens Settings now: on the main menu with nothing open over it (the Continue screen, a popup).
@@ -74,17 +79,17 @@ mod tests {
     fn legend_and_donate_name() {
         let m = Menu { screen: Screen::Main, ..Default::default() };
         let acts = super::super::legend::acts(&m, Dev::Keys);
-        assert!(acts.contains(&(super::super::legend::Act::Go, "Settings".into())), "{acts:?}");
+        assert!(acts.contains(&(super::super::legend::Act::Name, "Settings".into())), "{acts:?}");
         assert_eq!(super::super::clubhouse::tile_name(Row::Extras), "Donate");
         assert_eq!(super::super::TITLES[10].0, "Donate");
     }
 
     /// B842: Start opens Settings from every row of the main menu (a pad's Start, which is ✕ too, and the
-    /// keyboard's N / Enter).
+    /// keyboard's N; B966: not Enter).
     #[test]
     fn start_settings_every_row() {
         use bevy::prelude::KeyCode;
-        assert!(START_KEYS.contains(&KeyCode::KeyN) && START_KEYS.contains(&KeyCode::Enter));
+        assert!(START_KEYS.contains(&KeyCode::KeyN) && !START_KEYS.contains(&KeyCode::Enter) && !START_KEYS.contains(&KeyCode::NumpadEnter));
         let rows = Menu { screen: Screen::Main, ..Default::default() }.main_rows();
         assert!(rows.len() > 4, "{rows:?}");
         for (dev, start) in [
@@ -98,6 +103,36 @@ mod tests {
                 assert_eq!(m.screen, Screen::Display, "{dev:?} on {r:?}");
             }
         }
+    }
+
+    /// B966: on the keyboard Enter / NumpadEnter choose the highlighted tile on the main menu, N opens Settings.
+    #[test]
+    fn enter_chooses_tile() {
+        use bevy::prelude::{ButtonInput, KeyCode};
+        // the keyboard's base reading in `step_sys`: Enter, Space and the bound ✕ are ✕, N is Start
+        let read = |key: KeyCode| {
+            let mut keys = ButtonInput::<KeyCode>::default();
+            keys.press(key);
+            let mut k = press(|p| (p.ok, p.name) = (matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space | KeyCode::KeyJ), key == KeyCode::KeyN));
+            main_menu_keys(&keys, &mut k);
+            k
+        };
+        for key in [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space, KeyCode::KeyJ] {
+            let mut m = Menu { screen: Screen::Main, ..Default::default() };
+            m.sel = m.main_at(Row::Gauntlet);
+            let k = read(key);
+            assert!(k.ok && !k.name, "{key:?}: {k:?}");
+            m.step(Dev::Keys, k);
+            m.club_return();
+            assert_eq!(m.screen, Screen::Gauntlet, "{key:?}");
+        }
+        let mut m = Menu { screen: Screen::Main, ..Default::default() };
+        m.sel = m.main_at(Row::Gauntlet);
+        let k = read(KeyCode::KeyN);
+        assert!(k.name && !k.ok, "{k:?}");
+        m.step(Dev::Keys, k);
+        m.club_return();
+        assert_eq!(m.screen, Screen::Display);
     }
 
     /// Not while the Continue screen is open over the main menu: Start is its ✕ there.
