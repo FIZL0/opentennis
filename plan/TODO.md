@@ -35,6 +35,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **T146** (follow-up, normal) match_stats::tests::singles failed once under a full test run (match time digits at 489,359 / 510,359 missing) and passed alone: find what makes it flaky under load and fix it | files: crates/hst-play/src/play/match_stats.rs | test: match_stats
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
