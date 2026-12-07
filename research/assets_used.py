@@ -29,11 +29,16 @@ def norm(archive, entry):
 # them would never be seen, so they aren't "missing". Matched against the dump name's last part (no `.N`), case-insensitive.
 STAMPED = re.compile(r"/(i_gameinfo_00|inpane_team|inpane_p|inpane_dani|inpane_pause02)$", re.I)
 
+# F103: textures with alpha 0 in every texel (court 9's teppan.2 and tombo.1): nothing shows, and the mod store refuses
+# a pack picture that equals the disc's, so they need none.
+INVISIBLE = {"53ae2ebca3524bf7", "e2beb0552f0c5d88"}
+
 
 def missing_from_pack(drawn, have, full_of):
-    """[(dump names, key)] of the drawn texture keys with no `-KEY.png` in the pack, minus STAMPED, sorted by name."""
+    """[(dump names, key)] of the drawn texture keys with no `-KEY.png` in the pack, minus STAMPED and INVISIBLE,
+    sorted by name."""
     out = []
-    for k in drawn - have:
+    for k in drawn - have - INVISIBLE:
         ns = sorted(full_of.get(k, {f"(not on the disc: {k})"}))
         if not any(STAMPED.search(n.rsplit(".", 1)[0]) for n in ns):
             out.append((ns, k))
