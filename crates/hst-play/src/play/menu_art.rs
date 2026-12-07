@@ -1281,7 +1281,11 @@ mod tests {
     /// F102: the in-match pop-ups are the disc's (or a texture pack's) pictures, not stamps of ours.
     #[test]
     fn pop_ups_are_the_discs() {
-        for name in ["result_game", "result_set", "result_verblue", "result_gameset03", "inpane_mini0", "inpane_finish", "inpane_match", "inpane_speed00", "inpane_start02"] {
+        for name in [
+            "result_game", "result_set", "result_verblue", "result_verred", "result_gameset03", "inpane_mini0", "inpane_mini1", "inpane_tiebreak02",
+            "inpane_finish00", "inpane_finish01", "inpane_finish02", "inpane_finish03", "inpane_finish", "inpane_match", "inpane_set", "inpane_counter",
+            "inpane_speed00", "inpane_start02",
+        ] {
             assert!(SHEETS.iter().all(|s| s.name != name), "{name} rebuilt");
         }
     }
