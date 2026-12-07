@@ -29,7 +29,7 @@ fonts there any more. Menu letters are unchanged.
   `inpane_pause01` and `inpane_pause02` back into the installed pack (`~/.local/share/hst/mods/hst_hd`) from
   `context/archive/hst_hd-1.0-store/textures`, at the same paths.
 - Version bumped 1.5 to 1.6.
-- Uploaded with the store_upload ignored test, as one commit on the uploader's open PR. Outcome: UPLOAD_RESULT
+- Uploaded with the store_upload ignored test, as one commit on the uploader's open PR. Outcome: test passed; the store PR #151 got one commit "Update mod Hot Shots Tennis HD (hst_hd)" (2026-12-07 04:46 UTC), its meta.json says version 1.6 (1 635 955 097 bytes).
 
 ## Checks
 
@@ -52,3 +52,10 @@ fonts there any more. Menu letters are unchanged.
   only through the point pop-up and the code path, not on the board itself.
 - (c) The white face circles in the no-pack shots come from the empty scratch data folder, not from this change.
 - (d) The results board no longer sweeps a shine across Game, Set, Match!. That sweep was ours, not the original's board.
+
+## Review
+
+- The spec review asked whether the other in-match pop-up words (Game, Set, Match Point, Ace, Counter, speed digits…)
+  count as "point words / umpire calls". F100's retire list and pack list name only the score digits, points and
+  banners, so those stamps stay; filed as F102 (ask the person, then retire them and restore their HD pictures).
+- The results board's shine sweep went with banner_art.rs: it was drawn onto our banner, so it can't stay without it.
