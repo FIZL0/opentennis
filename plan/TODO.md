@@ -27,7 +27,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B964** (follow-up, normal) Menus: a click that opens another window (Save Bug Report's folder, a link) can leave the left mouse button held in the game, so the next click does nothing: release mouse buttons when the game window loses focus, as Bevy already does for keys. Check: a pointer test that a press, focus loss, then a press again acts both times. | files: crates/hst/src/play/main_menu/pointer/system.rs, crates/hst/src/play/main_menu/pointer/tests.rs
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
