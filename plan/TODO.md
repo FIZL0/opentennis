@@ -34,7 +34,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Follow-ups
 
 - [ ] **B977** (follow-up, normal) Find a lobby: the bottom info line (e.g. "Lobby 0's lobby: OK joins, then you pick your characters.") is drawn over the navy lobby bar and Join at 16:9, 4:3 and 21:9; move the bar and Join above the info line, or the line below them, so both read clearly at any aspect | files: crates/hst/src/play/main_menu/online/find_page.rs
-- [ ] **T145** (follow-up, normal) play::match_stats::tests::singles fails only beside other tests (the 12:34 match-time digits assertion at its line ~933; it passed 3 of 3 alone, failed once in a parallel play:: run on 2026-12-07). Find the shared state it reads and make it pass in any company. | files: crates/hst-play/src/play/match_stats.rs | test: play::match_stats::tests::singles
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

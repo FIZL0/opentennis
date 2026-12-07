@@ -906,6 +906,10 @@ mod tests {
     /// Singles: the values' digits tight and right-aligned down each column (F101), the bests highlighted, ties not.
     #[test]
     fn singles() {
+        // T145: the match time is in the match's own ticks a second (`match_speed::current`, process-wide); the
+        // European-disc tests set it to 50 while they hold this turn, so wait for it to read the 60 Hz clock
+        let _turn = super::super::fifty_hz::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(crate::match_speed::current(), 60);
         let t = table();
         let rank_rgb = [[127, 105, 112], [82, 107, 121], [0; 3], [0; 3]];
         let pill = [[98, 46, 61], [33, 74, 97], [0; 3], [0; 3]];
