@@ -97,8 +97,13 @@ struct Quad {
 
 const WHITE: [f32; 3] = [128.0; 3];
 /// B764: the header is this much taller than the original's 40 (F101: the face and its tag over the name ribbon),
-/// the rows and the bar this much lower.
-const HEAD: i32 = 44;
+/// the rows and the bar this much lower. B970: no taller than the ring and the ribbon need, so the rows get the room.
+const HEAD: i32 = 26;
+/// B970: the face's ring box in the header (the board's 48-px ring art drawn this size), its top, and how much of
+/// the box the ring's circle fills from its left (the art's circle is 44 px, against the box's left edge).
+const RING: f32 = 40.0;
+const RING_TOP: f32 = 82.0;
+const RING_CIRCLE: f32 = RING * 44.0 / 48.0;
 /// B822: the Sweet Spot Hits row (of the nine), and its balloon's box: where the disc sheet's note icon stood before
 /// the name (its row's x 0..22, y 2..24), the balloon art's whole 64×64.
 const SWEET_ROW: i32 = 5;
@@ -189,15 +194,10 @@ fn layout(v: &View) -> Vec<Quad> {
     for p in 0..n {
         let vv = 0x110 + 0x28 * p as i32;
         let x = [x0, 408][p & 1] + if p >= 2 { 96 } else { 0 };
-        if p & 1 == 0 {
-            q(Tex::Frame, [0, vv, 8, 40], [x, 80, 24, hh], WHITE, 128);
-            q(Tex::Frame, [8, vv, 16, 40], [x + 24, 80, 16, hh], WHITE, 128);
-            q(Tex::Frame, [24, vv, 7, 40], [x + 40, 80, 56, hh], WHITE, 128);
-        } else {
-            q(Tex::Frame, [0, vv, 8, 40], [x, 80, 56, hh], WHITE, 128);
-            q(Tex::Frame, [8, vv, 16, 40], [x + 56, 80, 16, hh], WHITE, 128);
-            q(Tex::Frame, [24, vv, 7, 40], [x + 72, 80, 24, hh], WHITE, 128);
-        }
+        // B970: only the pill's striped end, across the whole header: its plain half disc (where the original's
+        // portrait sat) left out, so the stripes run on under the face's ring
+        let su = if p & 1 == 0 { 25 } else { 1 };
+        q(Tex::Frame, [su, vv, 6, 40], [x, 80, 96, hh], WHITE, 128);
     }
     let wx = match (t.winner, singles) {
         (0, true) => 0x88,
@@ -302,15 +302,19 @@ fn plates(v: &View, x0: i32) -> Vec<Quad> {
     for p in 0..v.players.min(4) {
         let left = p & 1 == 0;
         let cx = ([x0, 408][p & 1] + if p >= 2 { 96 } else { 0 }) as f32;
-        let ring = [if left { cx + 2.0 } else { cx + 46.0 }, 82.0];
-        out.push(q(Tex::Board(0), [80.0, 0.0, 48.0, 48.0], [ring[0], ring[1], 48.0, 48.0], WHITE));
-        out.push(q(Tex::Face(p), [0.0, 0.0, 64.0, 64.0], [ring[0] + 2.0, ring[1] + 2.0, 64.0, 64.0], WHITE));
+        // B970: the circle (not its box) 2 px in from the column's outer end on both sides, so the two faces mirror
+        let ring = [if left { cx + 2.0 } else { cx + 94.0 - RING_CIRCLE }, RING_TOP];
+        let k = RING / 48.0;
+        out.push(q(Tex::Board(0), [80.0, 0.0, 48.0, 48.0], [ring[0], ring[1], RING, RING], WHITE));
+        out.push(q(Tex::Face(p), [0.0, 0.0, 64.0, 64.0], [ring[0] + 2.0 * k, ring[1] + 2.0 * k, 64.0 * k, 64.0 * k], WHITE));
         let room = if left { [cx + 52.0, cx + 94.0] } else { [cx + 2.0, cx + 44.0] };
         let rank = v.ranks[p];
-        let tag_y = if rank.is_some() { 96.0 } else { 106.0 };
+        // the tag (and the rank under it) about the circle's middle
+        let mid = RING_TOP + RING_CIRCLE / 2.0;
+        let tag_y = if rank.is_some() { mid - 8.0 } else { mid };
         if let Some(r) = rank {
             let w = room[1] - room[0];
-            out.push(q(Tex::Rank, [0.0, r as f32 * 24.0, 64.0, 24.0], [room[0], 108.0, w, w * 24.0 / 64.0], v.rank_rgb[p].map(f32::from)));
+            out.push(q(Tex::Rank, [0.0, r as f32 * 24.0, 64.0, 24.0], [room[0], mid + 1.0, w, w * 24.0 / 64.0], v.rank_rgb[p].map(f32::from)));
         }
         let Some(words) = v.words[p] else { continue };
         out.push(q(Tex::Name(p), [0.0; 4], plate::place(left, tag_y, room, words.tag), v.pill[p].map(f32::from)));
@@ -933,7 +937,7 @@ mod tests {
         // the dark background; the COM's rank under its "COM", in the room beside the face
         assert_eq!((quads[0].tex, quads[0].alpha), (Tex::Back, board::BACK_ALPHA));
         let ranks: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Rank).map(|q| (q.src, q.dst, q.rgb)).collect();
-        assert_eq!(ranks, vec![([0.0, 120.0, 64.0, 24.0], [410.0, 108.0, 42.0, 15.75], [82.0, 107.0, 121.0])]);
+        assert_eq!(ranks, vec![([0.0, 120.0, 64.0, 24.0], [410.0, RING_TOP + RING_CIRCLE / 2.0 + 1.0, 42.0, 15.75], [82.0, 107.0, 121.0])]);
         // each plate: the ring, the face in it, the tag and the name ribbon (the board's own name words only on the
         // score board)
         for p in 0..2 {
@@ -948,8 +952,15 @@ mod tests {
         assert_eq!(quads.iter().filter(|q| q.tex == Tex::Rating).count(), 1);
         // the ribbons under the rings, inside the header
         for r in quads.iter().filter(|q| matches!(q.tex, Tex::Ribbon(_))) {
-            assert!(r.dst[1] >= 132.0 && r.dst[1] + r.dst[3] <= (120 + HEAD) as f32 + 1.0, "{r:?}");
+            assert!(r.dst[1] >= RING_TOP + RING_CIRCLE && r.dst[1] + r.dst[3] <= (120 + HEAD) as f32 + 1.0, "{r:?}");
         }
+        // B970: the two faces' circles mirror each other about the screen's middle, the same size and height
+        let rings: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Board(0) && q.src == [80.0, 0.0, 48.0, 48.0]).map(|q| q.dst).collect();
+        assert!((rings[0][0] + (rings[1][0] + RING_CIRCLE) - 640.0).abs() < 1e-3, "{rings:?}");
+        assert!(rings[0][1] == rings[1][1] && rings[0][2] == rings[1][2]);
+        // B970: each header pill is only its striped end, across its whole column (under the ring too)
+        let pills: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Frame && q.dst[1] == 80.0 && q.src[3] == 40.0).map(|q| (q.src[0], q.dst)).collect();
+        assert_eq!(pills, vec![(25.0, [136.0, 80.0, 96.0, (40 + HEAD) as f32]), (1.0, [408.0, 80.0, 96.0, (40 + HEAD) as f32])]);
         assert!(quads.iter().filter(|q| q.dst[0] == 240.0 && q.dst[1] >= 120.0 && q.dst[3] == 24.0).all(|q| q.rgb == WHITE));
     }
 
@@ -959,7 +970,7 @@ mod tests {
         let t = table();
         let v = View { table: &t, players: 2, slots: [4, 0, 4, 4], pill: [[0; 3]; 4], ranks: [Some(2), None, None, None], rank_rgb: [[1; 3]; 4], pulse: 0, sets_to_win: 1, words: [None; 4] };
         let q = layout(&v).into_iter().find(|q| q.tex == Tex::Rank).unwrap();
-        assert_eq!((q.src, q.dst), ([0.0, 48.0, 64.0, 24.0], [188.0, 108.0, 42.0, 15.75]));
+        assert_eq!((q.src, q.dst), ([0.0, 48.0, 64.0, 24.0], [188.0, RING_TOP + RING_CIRCLE / 2.0 + 1.0, 42.0, 15.75]));
     }
 
     /// One screen: the pills take ✕ from tick 120; choosing stops at the row's ends.

@@ -11,7 +11,7 @@ use super::super::{Game, Pads};
 use crate::Args;
 
 /// F101: the stats header's ribbon: its top below the header's, its height, and the tallest a name line gets in it.
-pub(super) const HEAD_RIBBON: [f32; 2] = [52.0, 32.0];
+pub(super) const HEAD_RIBBON: [f32; 2] = [40.0, 26.0];
 const HEAD_LINE: f32 = 16.0;
 
 /// The disc's characters by the select's order, as the character select names them.
