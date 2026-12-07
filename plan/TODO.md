@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B962** Settings > Save Bug Report works only once per launch: pressing it again does nothing (no new zip, no message). Make every press save a fresh report and show its outcome. Also the folder window it opens (modstore::open, xdg-open) takes focus away from the game: open it without raising/focusing it (or don't open it again if already shown) so the game keeps focus. Check: an options test that two saves in a row each write a report; by hand on desktop the game window stays focused. | files: crates/hst/src/play/main_menu/options.rs, crates/hst/src/play/main_menu/legend.rs, crates/hst-base/src/modstore.rs, crates/hst-base/src/bug_record/report.rs — Retry from wip/B962: the merge failed clippy (useless String .into() at options.rs:783); a repair commit fixed that, but the build still failed after it. Get tools/check.sh and clippy -D warnings clean on the merge with main.
 - [ ] **V9** Release: bump the version where the project keeps it, per its versioning rules (agent-runner's: docs/SETUP.md#versions), move CHANGELOG.md's Unreleased entries under the new version heading, commit to main so the release workflow tags and publishes it. Check: the release workflow passed (gh run list) and gh release view shows the new tag | after: all | held: yes
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
@@ -28,6 +27,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **B964** (follow-up, normal) Menus: a click that opens another window (Save Bug Report's folder, a link) can leave the left mouse button held in the game, so the next click does nothing: release mouse buttons when the game window loses focus, as Bevy already does for keys. Check: a pointer test that a press, focus loss, then a press again acts both times. | files: crates/hst/src/play/main_menu/pointer/system.rs, crates/hst/src/play/main_menu/pointer/tests.rs
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
