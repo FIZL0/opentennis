@@ -59,6 +59,22 @@ fn in_area(item: super::super::Item) -> bool {
     !matches!(item, Item::Mode | Item::Button("Code" | "Copy Link" | "Public" | "Paste"))
 }
 
+/// Whether `y..y + h` shows in the area `top..bottom`: whole, or from its top when it's taller than the area.
+fn on_view(y: f32, h: f32, top: f32, bottom: f32) -> bool {
+    match h > bottom - top {
+        true => y >= top - 0.01 && y <= top + super::EDGE * super::PY + 0.01,
+        false => y >= top - 0.01 && y + h <= bottom + 0.01,
+    }
+}
+
+/// What the rows area keeps on view of item `i`: a card down to its tiles, anything else whole.
+fn shown(m: &Menu, i: usize, item: super::super::Item) -> [f32; 4] {
+    match item {
+        super::super::Item::Seat(p) => m.lobby_card_view(p),
+        _ => m.lobby_rects_geo()[i],
+    }
+}
+
 /// The cursor on any card, setting or button under the top bar brings it whole into the rows area (the keys, the pad,
 /// and the wheel and drags that step the cursor); on the top bar's buttons the area stays where it was.
 #[test]
@@ -76,8 +92,8 @@ fn follows_the_cursor() {
                 assert_eq!(m.lobby_top, was, "{what}: {item:?} on the top bar scrolled the rows");
                 continue;
             }
-            let [_, y, _, h] = m.lobby_rects_geo()[i];
-            assert!(y >= top - 0.01 && y + h <= bottom + 0.01, "{what}: {item:?} at {y}..{} out of {top}..{bottom}", y + h);
+            let [_, y, _, h] = shown(&m, i, item);
+            assert!(on_view(y, h, top, bottom), "{what}: {item:?} at {y}..{} out of {top}..{bottom}", y + h);
             assert!(m.columns().whole, "{what}: the cards lose their tiles");
         }
         assert!(moved, "{what}: never scrolled");
@@ -101,7 +117,7 @@ fn taps_cut_to_the_area() {
                     continue;
                 }
                 let [_, y, _, hh] = h.rect;
-                assert!(y >= top - 0.01 && y + hh <= bottom + 0.01, "{what}: {:?}'s tap at {y}..{} out of {top}..{bottom}", items[j], y + hh);
+                assert!(on_view(y, hh, top, bottom), "{what}: {:?}'s tap at {y}..{} out of {top}..{bottom}", items[j], y + hh);
             }
         }
     }
@@ -136,4 +152,41 @@ fn the_select_keeps_its_own_card() {
         let [top, bottom] = m.lobby_area();
         assert!(parts.card[1] >= top - 0.01 && parts.grid[1] + parts.grid[3] <= bottom + 0.01, "{what}: {:?} / {:?} out of {top}..{bottom}", parts.card, parts.grid);
     }
+}
+
+/// The other cases the window-only size leaves out: the touch pad lane on a phone on its side (the relay band up too,
+/// a big Menu Size) and the host's Match picker in the bottom row. Every card keeps a row of tiles, and the cursor on
+/// any item under the top bar brings it whole into the rows area.
+#[test]
+fn touch_lane_and_match_picker() {
+    use super::super::super::super::safe_reach::touch_grid;
+    let phones = [(874.0, 402.0, [62.0, 0.0, 62.0, 21.0]), (874.0, 402.0, [0.0; 4]), (1280.0, 720.0, [0.0; 4])];
+    let mut scrolled = 0;
+    for (w, h, safe) in phones {
+        for k in [1.0, 1.5, 2.0] {
+            for resume in [false, true] {
+                let mut m = relay(16.0 / 9.0, 1.0, true);
+                if resume {
+                    let r = m.net.room.as_mut().unwrap();
+                    r.resume = Some(crate::net::Resume { chip: "3-5".into(), score: "3-5".into(), on: true, saved: Box::new(r.clone()) });
+                }
+                m.grid = touch_grid(bevy::math::Vec2::new(w, h), safe, k);
+                let what = format!("{w}x{h} {safe:?} {k} resume {resume}");
+                scrolled += (m.lobby_rows().extra > 0.0) as usize;
+                let items = m.items();
+                for (i, &item) in items.iter().enumerate() {
+                    m.sel = i;
+                    super::follow(&mut m);
+                    assert!(m.columns().whole, "{what}: the cards lose their tiles");
+                    if !in_area(item) {
+                        continue;
+                    }
+                    let [top, bottom] = m.lobby_area();
+                    let [_, y, _, hh] = shown(&m, i, item);
+                    assert!(on_view(y, hh, top, bottom), "{what}: {item:?} at {y}..{} out of {top}..{bottom}", y + hh);
+                }
+            }
+        }
+    }
+    assert!(scrolled > 0, "no touch lobby scrolls");
 }

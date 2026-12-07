@@ -45,24 +45,26 @@ impl Menu {
     }
 
     /// What the rows area keeps on view, as drawn: on the lobby the chosen seat's card, setting or bottom-row button
-    /// (none for the top bar's); on the select this machine's first player's card, down to its tiles.
+    /// (none for the top bar's), a card down to its tiles; on the select this machine's first player's card, alike.
     fn lobby_followed(&self) -> Option<[f32; 4]> {
         match self.screen {
             Screen::Lobby => {
                 let item = *self.items().get(self.sel)?;
-                if matches!(item, Item::Mode | Item::Button("Code" | "Copy Link" | "Public" | "Paste")) {
-                    return None;
+                match item {
+                    Item::Mode | Item::Button("Code" | "Copy Link" | "Public" | "Paste") => None,
+                    Item::Seat(p) => Some(self.lobby_card_view(p)),
+                    _ => self.lobby_rects_geo().get(self.sel).copied(),
                 }
-                self.lobby_rects_geo().get(self.sel).copied()
             }
-            _ => {
-                let c = self.columns();
-                let p = (0..c.n).find(|&p| !self.compact(p))?;
-                let parts = c.parts(p);
-                let [x, y, w, _] = parts.card;
-                Some([x, y, w, parts.grid[1] + parts.grid[3] - y])
-            }
+            _ => (0..self.columns().n).find(|&p| !self.compact(p)).map(|p| self.lobby_card_view(p)),
         }
+    }
+
+    /// Seat `p`'s card down to its row of tiles (what the rows area keeps on view of it), as drawn.
+    pub(in crate::play::main_menu) fn lobby_card_view(&self, p: usize) -> [f32; 4] {
+        let parts = self.columns().parts(p);
+        let [x, y, w, _] = parts.card;
+        [x, y, w, parts.grid[1] + parts.grid[3] - y]
     }
 }
 
