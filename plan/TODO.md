@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B966** Keyboard Enter/NumpadEnter on the main menu chooses the highlighted tile instead of opening Settings (user 2026-12-07; reverses B842's Enter=Start there). Drop Enter/NumpadEnter from START_KEYS (N stays Start), fix the module doc and the legend so it no longer shows Enter as Settings, and update tests (start_settings tests, step_sys k.name). Check: test that Enter on the main menu selects the tile and N still opens Settings; other menus already treat Enter as select. | files: crates/hst/src/play/main_menu/start_settings.rs, crates/hst/src/play/main_menu/step_sys.rs, crates/hst/src/play/main_menu/** | test: start_settings
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
