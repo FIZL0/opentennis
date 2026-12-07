@@ -50,6 +50,7 @@ pub(crate) mod legend;
 mod child;
 mod safe_reach;
 mod pad_lane;
+mod auto_size;
 mod confirm;
 /// M195: the main menu's Continue card's saves and the Continue screen.
 mod continue_cup;
@@ -569,7 +570,8 @@ impl Settings {
         }
     }
 
-    /// The Menu Size factor for a 640×448 screen `screen_h` logical px tall at 100%: Auto is 100%, 80% past 1440.
+    /// The Menu Size factor for a 640×448 screen `screen_h` logical px tall at 100%: Auto is 100%, easing to 80% on a
+    /// tall view (B969: `auto_size::desktop`, continuous, so the menus follow a window being resized with no jump).
     /// B570: logical px (the OS's DPI scale taken out) on the screen as the view letterboxes it, so a phone or a HiDPI
     /// laptop, whose window is many physical px tall but small to the eye, keeps its menus at full size; only a
     /// big monitor gets them smaller.
@@ -583,8 +585,7 @@ impl Settings {
     fn menu_scale_on(&self, screen_h: f32, touch: bool) -> f32 {
         match self.menu_size {
             0 if touch => (PHONE_SCREEN / screen_h.max(1.0)).clamp(1.0, 1.3),
-            0 if screen_h > 1440.0 => 0.8,
-            0 => 1.0,
+            0 => auto_size::desktop(screen_h),
             t => t as f32 / 10.0,
         }
     }
