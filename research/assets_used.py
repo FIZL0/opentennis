@@ -6,7 +6,9 @@ usage: research/assets_used.py TEXKEYS LOG... [--pack DIR]
 TEXKEYS is `target/release/texkeys <iso>` output (every disc texture's key and `--dump-textures` name). Prints, per
 disc archive: entries decoded; texture entries (MTL/tm2) none of whose textures was ever drawn; models whose sibling
 MTL was never drawn; sound banks never played; and with --pack, a texture pack's files whose key was never even looked
-up (`tex-key`) or looked up but never drawn. "Never" means in these logs: only as good as the runs behind them.
+up (`tex-key`) or looked up but never drawn, and (F103) the textures drawn with no file in the pack: by dump name,
+minus the sheets our own lettering stamps over (STAMPED; their pack picture would never show). "Never" means in
+these logs: only as good as the runs behind them. Log with the pack on: unset HST_BG (runner slots set it).
 """
 import collections
 import os
@@ -22,6 +24,27 @@ def norm(archive, entry):
     return (base + "/" + "/".join(parts)).lower()
 
 
+# F103: sheets whose drawn picture is our own lettering stamped over the disc's (menu_art.rs): the menus' word sheet
+# and labels, player names, COM, A/B Team (inpane_team) and the "Score to win…" hints (i_gameinfo_00). A pack file for
+# them would never be seen, so they aren't "missing". Matched against the dump name's last part (no `.N`), case-insensitive.
+STAMPED = re.compile(r"/(i_gameinfo_00|inpane_team|inpane_p|inpane_dani|inpane_pause02)$", re.I)
+
+# F103: textures with alpha 0 in every texel (court 9's teppan.2 and tombo.1): nothing shows, and the mod store refuses
+# a pack picture that equals the disc's, so they need none.
+INVISIBLE = {"53ae2ebca3524bf7", "e2beb0552f0c5d88"}
+
+
+def missing_from_pack(drawn, have, full_of):
+    """[(dump names, key)] of the drawn texture keys with no `-KEY.png` in the pack, minus STAMPED and INVISIBLE,
+    sorted by name."""
+    out = []
+    for k in drawn - have - INVISIBLE:
+        ns = sorted(full_of.get(k, {f"(not on the disc: {k})"}))
+        if not any(STAMPED.search(n.rsplit(".", 1)[0]) for n in ns):
+            out.append((ns, k))
+    return sorted(out)
+
+
 def main():
     args = sys.argv[1:]
     pack = None
@@ -32,9 +55,11 @@ def main():
     if len(args) < 2:
         sys.exit(__doc__)
     names_of = collections.defaultdict(set)  # dump name stem -> keys
+    full_of = collections.defaultdict(set)  # key -> dump names with `.N`
     for line in open(args[0]):
         k, p = line.rstrip("\n").split("\t")
         names_of[p.rsplit(".", 1)[0].lower()].add(k)
+        full_of[k].add(p)
     seen = collections.defaultdict(set)
     for log in args[1:]:
         for line in open(log, errors="replace"):
@@ -74,19 +99,26 @@ def main():
         for u in us:
             print("   ", u)
     if pack:
-        never, undrawn, n = [], [], 0
+        never, undrawn, n, have = [], [], 0, set()
         for root, _, files in os.walk(pack):
             for f in files:
                 m = re.search(r"-([0-9a-f]{16})\.png$", f, re.I)
                 if not m:
                     continue
                 n += 1
-                k, path = m.group(1), os.path.join(root, f)
+                k, path = m.group(1).lower(), os.path.join(root, f)
+                have.add(k)
                 if k not in looked:
                     never.append(path)
                 elif k not in drawn:
                     undrawn.append(path)
         print(f"\npack {pack}: {n} files, {len(never)} never looked up, {len(undrawn)} looked up but never drawn")
+        if not seen["tex-pack"]:
+            print("  warning: no tex-pack lines, so no pack was on in these runs (HST_BG=1 or --original turn it off)")
+        missing = missing_from_pack(drawn, have, full_of)
+        print(f"\ndrawn with no pack file: {len(missing)} textures")
+        for ns, k in missing:
+            print("   ", k, " ".join(ns))
         out = os.environ.get("Z2_PACK_LIST")
         if out:
             with open(out, "w") as f:
