@@ -354,11 +354,7 @@ fn board(v: &View, out: &mut Vec<Quad>) {
         let (x, y, w) = (x as f32, y as f32, w as f32);
         [x + w / 2.0 - w * s / 2.0, y + w / 2.0 - w * s / 2.0, w * s, w * s]
     };
-    let (x0, mid_w, centre_x, centre_w, stripe_x, plate_x, label_x) = if game {
-        (152, 304, 248, 144, [160, 392], [164, 432], [208, 392])
-    } else {
-        (88, 432, 184, 272, [96, 456], [100, 496], [144, 456])
-    };
+    let (x0, mid_w, centre_x, centre_w, stripe_x) = if game { (152, 304, 248, 144, [160, 392]) } else { (88, 432, 184, 272, [96, 456]) };
     let short = (1..=2).contains(&v.sets_to_win);
     let (rows, edge_h, top, y0, centre_h, diag_y) =
         if short { (6, 80, 320, 328, 96, 368) } else { (10, 144, 256, 264, 160, 336) };
@@ -391,15 +387,21 @@ fn board(v: &View, out: &mut Vec<Quad>) {
     for &x in bars {
         q(b0, [64, 9, 8, 22], rect(x, y0, 8, centre_h), WHITE, a);
     }
-    // plates: pill, face, slot label in the player's colour
-    let (y1, y2) = if short { (328, 380) } else { (272, 372) };
-    let plate_y = if n < 3 { [y1 + (y2 - y1) / 2; 2] } else { [y1, y2] };
+    // plates: ring, face, and (F101, concept K22 option B) the name ribbon: the slot label's quad drawn to the
+    // ribbon's rect, where `name_tags` sets the name
     for p in 0..n {
-        let (x, y) = (plate_x[p & 1], plate_y[p / 2]);
-        q(b0, [80, 0, 48, 48], rect(x, y, 48, 48), WHITE, a);
-        q(Tex::Face(p), [0, 0, 64, 64], rect(x + 2, y + 2, 64, 64), WHITE, a);
-        let tint = v.pill[p].map(f32::from);
-        q(Tex::Slot, [v.slots[p] as i32 * 40, 0, 40, 24], rect(label_x[p & 1], y + 6, 40, 24), tint, a);
+        let (side, tint) = (p & 1, v.pill[p].map(f32::from));
+        let ([x, y, ring], band) = card(n, short, stripe_x[side], y0, rows * 16, side, p / 2);
+        let k = ring as f32 / 48.0;
+        q(b0, [80, 0, 48, 48], rect(x, y, ring, ring), WHITE, a);
+        q(Tex::Face(p), [0, 0, 64, 64], [x as f32 + 2.0 * k, y as f32 + 2.0 * k, 64.0 * k, 64.0 * k], WHITE, a);
+        let [bx, by, bw, bh] = band;
+        // the band: the stripes' own colour, darker, under a light rule
+        q(b0, [1 + 16 * p as i32 + 7, 41, 1, 1], rect(bx, by, bw, bh), RIBBON_SHADE, a);
+        q(b0, [97, 17, 2, 2], rect(bx, by, bw, 2), WHITE, a * 3 / 4);
+        let room = ribbon_room(bw, bh);
+        let at = [bx as f32 + (bw as f32 - room[0]) / 2.0, by as f32 + 2.0 + (bh as f32 - 2.0 - room[1]) / 2.0, room[0], room[1]];
+        q(Tex::Slot, [v.slots[p] as i32 * 40, 0, 40, 24], at, tint, a);
     }
     // each set's games; the set in play on the bright sheet, a set lost at half alpha
     let cur = if game { v.set } else { v.set - 1 };
@@ -456,6 +458,38 @@ fn board(v: &View, out: &mut Vec<Quad>) {
         Tex::Face(_) => 4,
         _ => 5,
     });
+}
+
+/// F101: a board card's name ribbon's darker shade of the stripes.
+const RIBBON_SHADE: [f32; 3] = [72.0; 3];
+
+/// F101 (concept K22 option B): a player's face ring (left, top, size) and name ribbon (x, y, w, h) on a board card
+/// of `players`, its stripes from `stripe_x` (88 wide), its rows from `y0` (`card_h` tall), the player on team
+/// `side`'s `half` (doubles). Singles: the face up in the middle, a 40-px ribbon along the foot. Doubles on a tall
+/// card (80 a player): the same in each half, a 28-px ribbon. On a short one (48 a player): no room under a face,
+/// so the ring shrinks to 36 at the card's outer end and the ribbon fills the stripes beside it.
+fn card(players: usize, short: bool, stripe_x: i32, y0: i32, card_h: i32, side: usize, half: usize) -> ([i32; 3], [i32; 4]) {
+    if players < 3 || !short {
+        let (h, ribbon) = if players < 3 { (card_h, 40) } else { (card_h / 2, 28) };
+        let top = y0 + h * half as i32;
+        let gap = (h - ribbon - 48) / 2;
+        return ([stripe_x + 20, top + gap.max(1), 48], [stripe_x, top + h - ribbon, 88, ribbon]);
+    }
+    let top = y0 + card_h / 2 * half as i32;
+    if side == 0 { ([stripe_x + 2, top + 6, 36], [stripe_x + 40, top, 48, 48]) } else { ([stripe_x + 50, top + 6, 36], [stripe_x, top, 48, 48]) }
+}
+
+/// F101: the name's room in a `w`×`h` ribbon (disc px): under its 2-px rule, 3 px in from either end, 2 off the
+/// foot.
+pub(super) fn ribbon_room(w: i32, h: i32) -> [f32; 2] {
+    [w as f32 - 6.0, h as f32 - 6.0]
+}
+
+/// F101: the name's room in each player's board ribbon for a match of `players` to `sets_to_win` sets ([`card`]).
+pub(super) fn board_ribbon_room(players: usize, sets_to_win: i32) -> [f32; 2] {
+    let short = (1..=2).contains(&sets_to_win);
+    let [_, _, w, h] = card(players, short, 0, 0, if short { 96 } else { 160 }, 0, 0).1;
+    ribbon_room(w, h)
 }
 
 /// The sheets the panel doesn't load, in `ART` order.

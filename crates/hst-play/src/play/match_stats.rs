@@ -27,7 +27,8 @@ mod hold;
 pub mod next;
 /// F2: the stats board on the pause screen.
 pub mod pause_board;
-mod plate;
+pub(super) mod plate;
+mod values;
 /// F23: player `i`'s character in words, for the career stats.
 pub(super) use plate::character as character_name;
 
@@ -74,6 +75,11 @@ enum Tex {
     /// B764: player `p`'s plate name (the stats header's) and, F3, character name (the score board's): [`plate::Words`].
     Name(usize),
     Chara(usize),
+    /// F101: player `p`'s name on the stats header's ribbon, "Stats" over the header and the last row's name
+    /// ([`plate::Words`]).
+    Ribbon(usize),
+    Title,
+    Rating,
     /// B764: the pause menu's pointing hand ([`next::Pointer`]).
     Hand,
     /// B822: the in-match sweet-spot balloon (`BalloonArt`'s), before the Sweet Spot Hits row's name.
@@ -90,9 +96,9 @@ struct Quad {
 }
 
 const WHITE: [f32; 3] = [128.0; 3];
-/// B764: the header is this much taller than the original's 40 (the pause board's plates: ring, name, pill under the
-/// face), the rows and the bar this much lower.
-const HEAD: i32 = 16;
+/// B764: the header is this much taller than the original's 40 (F101: the face and its tag over the name ribbon),
+/// the rows and the bar this much lower.
+const HEAD: i32 = 44;
 /// B822: the Sweet Spot Hits row (of the nine), and its balloon's box: where the disc sheet's note icon stood before
 /// the name (its row's x 0..22, y 2..24), the balloon art's whole 64×64.
 const SWEET_ROW: i32 = 5;
@@ -150,7 +156,7 @@ struct View<'a> {
     pulse: i32,
     /// B764: the rules' sets to win (the score board's length) and each player's plate words' widths (name, pill).
     sets_to_win: i32,
-    words: [Option<[f32; 2]>; 4],
+    words: [Option<plate::Sizes>; 4],
 }
 
 fn layout(v: &View) -> Vec<Quad> {
@@ -172,23 +178,13 @@ fn layout(v: &View) -> Vec<Quad> {
     q(Tex::Frame, [32, 472, 16, 40], [584, bar, 16, 40], WHITE, 128);
     let rally = t.longest_rally.min(999);
     q(Tex::Text, [0, 320, 104, 24], [88, by, 104, 24], WHITE, 128);
+    // F101: the digits tight ([`values`])
     let mut cells = Vec::new();
-    for (k, d) in [rally / 100, rally / 10 % 10, rally % 10].into_iter().enumerate() {
-        if (k == 0 && rally < 100) || (k == 1 && rally < 10) {
-            continue;
-        }
-        cells.push(cell(d, 216 + 16 * k as i32, by));
-    }
+    values::left(&mut cells, &rally.to_string(), 216.0, by as f32);
     q(Tex::Text, [0, 344, 80, 24], [352, by, 80, 24], WHITE, 128);
     // M176: in the match's own ticks a second
-    for (k, part) in hst_sim::stats::hms_at(t.frames, crate::match_speed::current()).into_iter().enumerate() {
-        let x = 440 + 40 * k as i32;
-        cells.push(cell(part / 10 % 10, x, by));
-        cells.push(cell(part % 10, x + 16, by));
-        if k < 2 {
-            q(Tex::Text, [80, 344, 8, 24], [x + 32, by, 8, 24], WHITE, 128);
-        }
-    }
+    let [h, m, sec] = hst_sim::stats::hms_at(t.frames, crate::match_speed::current());
+    values::left(&mut cells, &format!("{:02}:{:02}:{:02}", h % 100, m % 100, sec % 100), 440.0, by as f32);
     // each player's header pill, in the player's stripe
     for p in 0..n {
         let vv = 0x110 + 0x28 * p as i32;
@@ -254,72 +250,55 @@ fn layout(v: &View) -> Vec<Quad> {
         let h = if k == 0 || k == 3 { 232 } else { 256 };
         q(Tex::Frame, [40, 273, 2, 14], [x, 80, 2, h + HEAD], WHITE, 128);
     }
-    // "Stats" (white, as the original's sheet has it) and the row names
-    q(Tex::Text, [0, 64, 160, 40], [240, 80 + HEAD / 2, 160, 40], WHITE, 128);
-    for k in 0..9 {
+    // F101: "Stats" in the plate tag's lettering over the header's middle, and the row names (the last one's ours,
+    // its unit in the value column)
+    let title = plate::label_set(plate::TITLE).centred([232.0, 80.0, 176.0, (40 + HEAD) as f32]);
+    let mut words = vec![Quad { tex: Tex::Title, src: [0.0; 4], dst: title, rgb: WHITE, alpha: 128.0 }];
+    for k in 0..8 {
         q(Tex::Text, [0, 104 + 24 * k, 160, 24], [240, 120 + HEAD + 24 * k, 160, 24], WHITE, 128);
     }
+    let rating = plate::label_set(plate::RATING).centred([240.0, (120 + HEAD + 24 * 8) as f32, 160.0, 24.0]);
+    words.push(Quad { tex: Tex::Rating, src: [0.0; 4], dst: rating, rgb: WHITE, alpha: 128.0 });
     let [ix, iy, iw, ih] = SWEET_ICON;
     q(Tex::Sweet, [0, 0, 64, 64], [240 + ix, 120 + HEAD + 24 * SWEET_ROW + iy, iw, ih], WHITE, 128);
-    // the values
-    let (a, b, d, e): (&[i32], &[i32], &[i32], &[i32]) = if singles {
-        (&[0xd2, 0x1e2], &[0x8a, 0x19a], &[0x92, 0x1a2], &[0x92, 0x1a2])
-    } else {
-        (&[0x70, 0x1e0, 0xd2, 0x242], &[0x28, 0x198, 0x8a, 0x1fa], &[0x30, 0x1a0, 0x92, 0x202], &[0x58, 0x1c8])
-    };
-    // `digits` digits right-aligned at x, leading zeros hidden
-    let number = |out: &mut Vec<Quad>, value: u32, digits: u32, x: i32, y: i32| {
-        for k in 0..digits {
-            let place = 10u32.pow(digits - 1 - k);
-            if k + 1 < digits && value < place {
-                continue;
-            }
-            out.push(cell(value / place % 10, x + 16 * k as i32, y));
-        }
-    };
+    // the values (F101: tight, right-aligned down each column, the units in a narrow column past them)
     let mut values = Vec::new();
     for r in 0..9 {
-        let y = 120 + HEAD + 24 * r as i32;
+        let y = (120 + HEAD + 24 * r as i32) as f32;
         for p in 0..n {
             let v = t.rows[p][r];
+            let end = column(x0, p).1;
             match r {
-                0 => {
-                    values.push(text([0, 24, 48, 24], b[p] + 48, y));
-                    number(&mut values, v as u32, 3, b[p], y);
-                }
-                1..=4 => number(&mut values, v as u32, 4, d[p], y),
-                5..=7 => {
-                    values.push(text([72, 24, 24, 24], a[p], y));
-                    percent(&mut values, v, b[p], y);
-                }
-                _ if p < 2 => {
-                    let at = if singles { a[p] } else { [152, 520][p] };
-                    values.push(text([96, 24, 24, 24], at, y));
-                    number(&mut values, v as u32, 3, e[p], y);
-                }
+                0 => values::value(&mut values, &(v as u32).min(999).to_string(), Some(values::Unit::Mph), end, y),
+                1..=4 => values::value(&mut values, &(v as u32).min(9999).to_string(), None, end, y),
+                5..=7 => values::value(&mut values, &values::rate(v), Some(values::Unit::Percent), end, y),
+                _ if p < 2 => values::value(&mut values, &(v as u32).min(999).to_string(), Some(values::Unit::Pts), end, y),
                 _ => {}
             }
         }
     }
     out.extend(plates(v, x0));
     out.extend(values);
+    out.extend(words);
     out.extend(cells);
     out
 }
 
-/// Digit `d` in the stats sheet's own plain white 16×24 cell at `x, y` (B765: the board's orange outlined digits
-/// stay on the score board; the values read in the sheet's font, as before B764).
-fn cell(d: u32, x: i32, y: i32) -> Quad {
-    text([(d % 10) as i32 * 16, 0, 16, 24], x, y)
+/// F101: player `p`'s value column (from, to; 640 px): its header's 96 px less the frame's 8-px edge on the outer
+/// side. `x0`: the first column's left.
+fn column(x0: i32, p: usize) -> (f32, f32) {
+    let cx = ([x0, 408][p & 1] + if p >= 2 { 96 } else { 0 }) as f32;
+    if p & 1 == 0 { (cx + 8.0, cx + 96.0) } else { (cx, cx + 88.0) }
 }
 
-/// B764: the header's plates, as the pause board's: each player's face in the board's white ring at the column's
-/// outer end, the player's name or 1P..4P / COM tag ([`plate::place`]) beside it on the stripes (F3: as the concept,
-/// no character here; the score board names them), a CPU's rank (in the rank colour) under its "COM". `x0`: the first
-/// column's left.
+/// The header's plates (F101, concept K22 option B): each player's face in the board's white ring at the column's
+/// outer end, the seat's tag ("1P".."4P", a CPU's "COM", its rank under it in the rank colour) beside it on the
+/// stripes, and under them the name ribbon: a darker band of the player's stripes with the player's name (else the
+/// character's, [`plate`]). `x0`: the first column's left.
 fn plates(v: &View, x0: i32) -> Vec<Quad> {
     let mut out = Vec::new();
     let q = |tex, src: [f32; 4], dst: [f32; 4], rgb: [f32; 3]| Quad { tex, src, dst, rgb, alpha: 128.0 };
+    let [ribbon_y, ribbon_h] = plate::HEAD_RIBBON;
     for p in 0..v.players.min(4) {
         let left = p & 1 == 0;
         let cx = ([x0, 408][p & 1] + if p >= 2 { 96 } else { 0 }) as f32;
@@ -328,43 +307,25 @@ fn plates(v: &View, x0: i32) -> Vec<Quad> {
         out.push(q(Tex::Face(p), [0.0, 0.0, 64.0, 64.0], [ring[0] + 2.0, ring[1] + 2.0, 64.0, 64.0], WHITE));
         let room = if left { [cx + 52.0, cx + 94.0] } else { [cx + 2.0, cx + 44.0] };
         let rank = v.ranks[p];
-        let name_y = if rank.is_some() { 94.0 } else { 100.0 };
-        if let Some([w, _]) = v.words[p] {
-            out.push(q(Tex::Name(p), [0.0; 4], plate::place(left, name_y, room, w), WHITE));
-        }
+        let tag_y = if rank.is_some() { 96.0 } else { 106.0 };
         if let Some(r) = rank {
             let w = room[1] - room[0];
-            out.push(q(Tex::Rank, [0.0, r as f32 * 24.0, 64.0, 24.0], [room[0], 106.0, w, w * 24.0 / 64.0], v.rank_rgb[p].map(f32::from)));
+            out.push(q(Tex::Rank, [0.0, r as f32 * 24.0, 64.0, 24.0], [room[0], 108.0, w, w * 24.0 / 64.0], v.rank_rgb[p].map(f32::from)));
         }
+        let Some(words) = v.words[p] else { continue };
+        out.push(q(Tex::Name(p), [0.0; 4], plate::place(left, tag_y, room, words.tag), v.pill[p].map(f32::from)));
+        // the ribbon across the column, under a light rule
+        let band = [cx, 80.0 + ribbon_y, 96.0, ribbon_h];
+        out.push(q(Tex::Board(0), [1.0 + 16.0 * p as f32 + 7.0, 41.0, 1.0, 1.0], band, RIBBON_SHADE));
+        out.push(Quad { alpha: 96.0, ..q(Tex::Board(0), [97.0, 17.0, 2.0, 2.0], [band[0], band[1], band[2], 2.0], WHITE) });
+        let [w, h] = plate::head_room();
+        out.push(q(Tex::Ribbon(p), [0.0; 4], words.head.centred([cx + (96.0 - w) / 2.0, band[1] + 2.0 + (ribbon_h - 2.0 - h) / 2.0, w, h]), WHITE));
     }
     out
 }
 
-fn text(src: [i32; 4], x: i32, y: i32) -> Quad {
-    Quad {
-        tex: Tex::Text,
-        src: src.map(|c| c as f32),
-        dst: [x as f32, y as f32, src[2] as f32, src[3] as f32],
-        rgb: WHITE,
-        alpha: 128.0,
-    }
-}
-
-/// A rate with one decimal: hundreds only from 100, tens only from 10, the point after the units.
-fn percent(out: &mut Vec<Quad>, v: f32, x: i32, y: i32) {
-    let tenths = (v * 10.0) as u32;
-    let whole = tenths / 10;
-    if whole >= 100 {
-        out.push(cell(whole / 100 % 10, x, y));
-    }
-    if whole >= 10 {
-        out.push(cell(whole / 10 % 10, x + 16, y));
-    }
-    out.push(cell(whole % 10, x + 32, y));
-    out.push(text([160, 0, 8, 24], x + 48, y));
-    out.push(cell(tenths % 10, x + 56, y));
-}
-
+/// F101: the header ribbon's darker shade of the stripes (the board cards' ribbons' too).
+const RIBBON_SHADE: [f32; 3] = [72.0; 3];
 
 /// The winner's header pulse: 0 up to 102 and back over 21 ticks each way.
 #[derive(Default)]
@@ -825,8 +786,7 @@ fn draw(
             Tex::Rank => panel_art.0[6].clone(),
             Tex::Board(k) => board_art.0[5 + k as usize].clone(),
             Tex::Slot => panel_art.0[1].clone(),
-            Tex::Name(p) => words.name[p].as_ref().map_or_else(Handle::default, |w| w.0.clone()),
-            Tex::Chara(p) => words.chara[p].as_ref().map_or_else(Handle::default, |w| w.0.clone()),
+            Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating => words.image(quad.tex).unwrap_or_default(),
             Tex::Sweet => match &sweet {
                 Some(h) => h.clone(),
                 None => {
@@ -844,7 +804,7 @@ fn draw(
         };
         let [u, v, w, h] = quad.src;
         // B160: a face is its whole image (INPANE's 64×64, or a baked one's larger square); our words and the hand too
-        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Hand | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
+        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating | Tex::Hand | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = quad.rgb.map(|c| c / 128.0);
         img.color = Color::srgba(r, g, b, quad.alpha / 128.0);
         let [x, y, w, h] = quad.dst;
@@ -939,26 +899,26 @@ mod tests {
         assert!(name < i && quads[name].dst[1] + 2.0 == q.dst[1]);
     }
 
-    /// Singles: the values' digits where the original draws them (B764: the board's outlined digits, 20 px round
-    /// each cell's middle; the rows `HEAD` lower), the bests highlighted, ties not.
+    /// Singles: the values' digits tight and right-aligned down each column (F101), the bests highlighted, ties not.
     #[test]
     fn singles() {
         let t = table();
         let rank_rgb = [[127, 105, 112], [82, 107, 121], [0; 3], [0; 3]];
         let pill = [[98, 46, 61], [33, 74, 97], [0; 3], [0; 3]];
-        let v = View { table: &t, players: 2, slots: [0, 4, 4, 4], pill, ranks: [None, Some(5), None, None], rank_rgb, pulse: 51, sets_to_win: 1, words: [Some([30.0, 40.0]); 4] };
+        let v = View { table: &t, players: 2, slots: [0, 4, 4, 4], pill, ranks: [None, Some(5), None, None], rank_rgb, pulse: 51, sets_to_win: 1, words: [Some(plate::Sizes::sample()); 4] };
         let quads = layout(&v);
         let at = |x: i32, y: i32| quads.iter().filter(|q| q.dst[0] == x as f32 && q.dst[1] == y as f32).map(|q| q.src).collect::<Vec<_>>();
         // the cell at (x, y) holds digit d
         let digit = |x: i32, y: i32, d: u32| at(x, y + HEAD) == vec![[d as f32 * 16.0, 0.0, 16.0, 24.0]];
-        // fastest serve: 161 km/h is 100 mph at 0x8a
-        assert!(digit(0x8a, 120, 1) && digit(0x8a + 32, 120, 0));
-        // points won 24 right-aligned in 4 digits from 0x92: "2" at +32, "4" at +48
-        assert!(digit(0x92 + 32, 144, 2) && digit(0x92 + 48, 144, 4));
-        assert!(at(0x92, 144 + HEAD).is_empty());
-        // 12.25 %: "1" "2" "." "2" from 0x19a (no hundreds); the point is the stats sheet's
-        assert!(digit(0x19a + 16, 240, 1) && digit(0x19a + 56, 240, 2));
-        assert_eq!(at(0x19a + 48, 240 + HEAD), vec![[160.0, 0.0, 8.0, 24.0]]);
+        // F101: every value's last digit ends a px before its column's unit column (the left column ends at 232,
+        // the right at 496), digits 14 apart, the point 7. Fastest serve: 161 km/h is 100 mph
+        assert!(digit(158, 120, 1) && digit(172, 120, 0) && digit(186, 120, 0));
+        // points won 24
+        assert!(digit(172, 144, 2) && digit(186, 144, 4));
+        assert!(at(158, 144 + HEAD).is_empty());
+        // 12.25 %: "1" "2" "." "2"; the point is the stats sheet's
+        assert!(digit(415, 240, 1) && digit(429, 240, 2) && digit(450, 240, 2));
+        assert_eq!(at(443, 240 + HEAD), vec![[160.0, 0.0, 8.0, 24.0]]);
         // highlights: player 0 for points (row 1), missed (2); double faults tie (3); never net play (6)
         let lit = |r: i32| quads.iter().filter(|q| q.src == [49.0, 273.0, 6.0, 8.0] && q.dst[1] == (120 + HEAD + 24 * r) as f32).map(|q| q.dst[0]).collect::<Vec<_>>();
         assert_eq!(lit(1), vec![136.0]);
@@ -966,23 +926,30 @@ mod tests {
         assert!(lit(3).is_empty());
         assert!(lit(6).is_empty());
         // 12:34 match time: 00:12:34, in the bar
-        assert!(digit(480 + 16, 359, 2) && digit(520, 359, 3));
+        assert!(digit(489, 359, 2) && digit(510, 359, 3));
         assert!(quads.len() <= POOL);
         // B765: the values in the sheet's white digits, none in the board's orange outlined ones
         assert!(!quads.iter().any(|q| q.tex == Tex::Board(2)));
         // the dark background; the COM's rank under its "COM", in the room beside the face
         assert_eq!((quads[0].tex, quads[0].alpha), (Tex::Back, board::BACK_ALPHA));
         let ranks: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Rank).map(|q| (q.src, q.dst, q.rgb)).collect();
-        assert_eq!(ranks, vec![([0.0, 120.0, 64.0, 24.0], [410.0, 106.0, 42.0, 15.75], [82.0, 107.0, 121.0])]);
-        // each plate: the ring, the face in it and the name (F3: the character's only on the score board)
+        assert_eq!(ranks, vec![([0.0, 120.0, 64.0, 24.0], [410.0, 108.0, 42.0, 15.75], [82.0, 107.0, 121.0])]);
+        // each plate: the ring, the face in it, the tag and the name ribbon (the board's own name words only on the
+        // score board)
         for p in 0..2 {
-            assert_eq!(quads.iter().filter(|q| matches!(q.tex, Tex::Name(k) | Tex::Face(k) if k == p)).count(), 2);
+            assert_eq!(quads.iter().filter(|q| matches!(q.tex, Tex::Name(k) | Tex::Face(k) | Tex::Ribbon(k) if k == p)).count(), 3);
             assert!(!quads.iter().any(|q| matches!(q.tex, Tex::Chara(_))));
         }
         assert_eq!(quads.iter().filter(|q| q.tex == Tex::Board(0) && q.src == [80.0, 0.0, 48.0, 48.0]).count(), 2);
-        // "Stats" white; the row names plain
-        let stats: Vec<_> = quads.iter().filter(|q| q.dst[0] == 240.0 && q.dst[1] < 120.0).map(|q| (q.src, q.dst, q.rgb)).collect();
-        assert_eq!(stats, [([0.0, 64.0, 160.0, 40.0], [240.0, 88.0, 160.0, 40.0], WHITE)]);
+        // F101: "Stats" in our lettering, centred over the header; the sheet's "Stats" and "Match Rating/100 pts" gone
+        let title: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Title).collect();
+        assert!(title.len() == 1 && (title[0].dst[0] + title[0].dst[2] / 2.0 - 320.0).abs() < 1e-3, "{title:?}");
+        assert!(!quads.iter().any(|q| q.tex == Tex::Text && (q.src[1] == 64.0 || q.src[1] == 296.0) && q.src[2] == 160.0));
+        assert_eq!(quads.iter().filter(|q| q.tex == Tex::Rating).count(), 1);
+        // the ribbons under the rings, inside the header
+        for r in quads.iter().filter(|q| matches!(q.tex, Tex::Ribbon(_))) {
+            assert!(r.dst[1] >= 132.0 && r.dst[1] + r.dst[3] <= (120 + HEAD) as f32 + 1.0, "{r:?}");
+        }
         assert!(quads.iter().filter(|q| q.dst[0] == 240.0 && q.dst[1] >= 120.0 && q.dst[3] == 24.0).all(|q| q.rgb == WHITE));
     }
 
@@ -992,7 +959,7 @@ mod tests {
         let t = table();
         let v = View { table: &t, players: 2, slots: [4, 0, 4, 4], pill: [[0; 3]; 4], ranks: [Some(2), None, None, None], rank_rgb: [[1; 3]; 4], pulse: 0, sets_to_win: 1, words: [None; 4] };
         let q = layout(&v).into_iter().find(|q| q.tex == Tex::Rank).unwrap();
-        assert_eq!((q.src, q.dst), ([0.0, 48.0, 64.0, 24.0], [188.0, 106.0, 42.0, 15.75]));
+        assert_eq!((q.src, q.dst), ([0.0, 48.0, 64.0, 24.0], [188.0, 108.0, 42.0, 15.75]));
     }
 
     /// One screen: the pills take ✕ from tick 120; choosing stops at the row's ends.
@@ -1018,7 +985,7 @@ mod tests {
         t.score.set = 5;
         t.score.set_games[0] = [6, 4, 6, 3, 7];
         t.score.set_games[1] = [4, 6, 3, 6, 6];
-        let v = View { table: &t, players: 4, slots: [0, 4, 4, 4], pill: [[128; 3]; 4], ranks: [Some(0); 4], rank_rgb: [[128; 3]; 4], pulse: 0, sets_to_win: 3, words: [Some([40.0, 50.0]); 4] };
+        let v = View { table: &t, players: 4, slots: [0, 4, 4, 4], pill: [[128; 3]; 4], ranks: [Some(0); 4], rank_rgb: [[128; 3]; 4], pulse: 0, sets_to_win: 3, words: [Some(plate::Sizes::sample()); 4] };
         let (quads, _) = next::compose(board::widget(&v, board::Kind::End), true, 0);
         assert!(quads.len() <= POOL, "{}", quads.len());
     }

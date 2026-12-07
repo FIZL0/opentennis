@@ -95,12 +95,8 @@ pub(super) fn build(
             Tex::Rank => panel_art.0[6].clone(),
             Tex::Board(k) => board_art.0[5 + k as usize].clone(),
             Tex::Slot => panel_art.0[1].clone(),
-            Tex::Name(p) => match &words.name[p] {
-                Some(w) => w.0.clone(),
-                None => continue,
-            },
-            Tex::Chara(p) => match &words.chara[p] {
-                Some(w) => w.0.clone(),
+            Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating => match words.image(q.tex) {
+                Some(h) => h,
                 None => continue,
             },
             Tex::Sweet => match super::sweet_image(balloons.as_deref(), sweet_ours.as_deref()) {
@@ -110,7 +106,7 @@ pub(super) fn build(
             Tex::Hand => continue,
         };
         let [u, v, w, h] = q.src;
-        let rect = (!matches!(q.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
+        let rect = (!matches!(q.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = q.rgb.map(|c| c / 128.0);
         board.quads.push(BoardQuad { image, rect, dst: q.dst, color: Color::srgba(r, g, b, q.alpha / 128.0) });
     }
@@ -122,7 +118,7 @@ mod tests {
     use super::*;
 
     fn view(t: &hst_sim::stats::Table, players: usize, sets_to_win: i32) -> View<'_> {
-        View { table: t, players, slots: [0, 4, 4, 4], pill: [[128; 3]; 4], ranks: [None; 4], rank_rgb: [[128; 3]; 4], pulse: 0, sets_to_win, words: [Some([40.0, 50.0]); 4] }
+        View { table: t, players, slots: [0, 4, 4, 4], pill: [[128; 3]; 4], ranks: [None; 4], rank_rgb: [[128; 3]; 4], pulse: 0, sets_to_win, words: [Some(super::super::plate::Sizes::sample()); 4] }
     }
 
     /// 6-4, 2-3 into the second set of a best of three: the first set settled, the set in play bright at full
