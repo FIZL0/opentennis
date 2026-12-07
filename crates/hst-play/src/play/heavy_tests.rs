@@ -13,8 +13,15 @@
 //! heavy test's freed memory stays in its threads' heaps, so the test binary still reached 3 GB on 5 test threads with
 //! never more than one or two heavy tests at a time. So the test binary keeps to two heaps (as `MALLOC_ARENA_MAX=2`
 //! would) and hands freed memory back to the system when a heavy turn ends.
+//!
+//! T147: the budget only counts this binary. Under the merge gate other slots' builds and tests share the machine,
+//! and when they took its free memory under the runner's floor (`[run] min_free_mem_gb`, 4 GB) its guard ended the
+//! run's biggest process: this test binary at 1.2 GB (M213's merge, 2026-12-07), though no test misbehaved. So a heavy
+//! turn also waits until the machine has its size free over that floor ([`machine_has_room`]), for at most
+//! `HST_TEST_MEM_WAIT` s (300), and then goes anyway: a machine that never has the room still runs its tests.
 
 use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 /// The turns' budget in MB: the most the heavy tests running at once may hold together.
 const BUDGET_MB: u32 = 1200;
@@ -80,10 +87,59 @@ pub(super) fn take(mb: u32) {
     }
     let mb = mb.min(BUDGET_MB);
     let (used, freed) = &IN_USE;
-    let mut n = freed.wait_while(used.lock().unwrap_or_else(|e| e.into_inner()), |n| *n + mb > BUDGET_MB).unwrap_or_else(|e| e.into_inner());
+    // The memory wait's clock starts once the turn first fits the budget, so the budget's queue doesn't use it up.
+    let mut give_up = None;
+    let mut n = used.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        n = freed.wait_while(n, |n| *n + mb > BUDGET_MB).unwrap_or_else(|e| e.into_inner());
+        let give_up = *give_up.get_or_insert_with(|| Instant::now() + Duration::from_secs(env_u64("HST_TEST_MEM_WAIT", 300)));
+        let just_given = JUST_GIVEN.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(at, _)| at.elapsed() < SETTLE).map(|(_, mb)| mb).sum();
+        if Instant::now() >= give_up || machine_has_room(available_mb(), floor_mb(), mb, just_given) {
+            break;
+        }
+        // Lets go of the turns' lock while it waits, so a turn that ends (or a smaller one that fits) isn't held up.
+        n = freed.wait_timeout(n, Duration::from_millis(250)).unwrap_or_else(|e| e.into_inner()).0;
+    }
     *n += mb;
     drop(n);
+    let mut given = JUST_GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    given.retain(|(at, _)| at.elapsed() < SETTLE);
+    given.push((Instant::now(), mb));
+    drop(given);
     HELD.set(Some(Turn(mb)));
+}
+
+/// How long a new heavy test takes to build what it holds, about: until then the machine's free memory doesn't show
+/// it yet, so the next turn counts it as taken.
+const SETTLE: Duration = Duration::from_secs(5);
+
+/// The turns given in the last [`SETTLE`]: when, and their MB.
+static JUST_GIVEN: Mutex<Vec<(Instant, u32)>> = Mutex::new(Vec::new());
+
+/// Whether a heavy turn of `mb` fits the machine: `available` MB free now, less the `just_given` MB of turns whose tests
+/// haven't built their memory yet, keeps `floor` MB free after it. With no reading (`None`: not Linux) it fits.
+fn machine_has_room(available: Option<u64>, floor: u64, mb: u32, just_given: u32) -> bool {
+    available.is_none_or(|free| free >= floor + u64::from(mb) + u64::from(just_given))
+}
+
+/// The runner's free-memory floor in MB: `HST_CHECK_MEM_FLOOR` GB (`tools/slot.sh` sets it from `runner.toml`), else 4.
+fn floor_mb() -> u64 {
+    env_u64("HST_CHECK_MEM_FLOOR", 4) * 1024
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+}
+
+/// The machine's free memory in MB (the kernel's `MemAvailable`), if it can be read.
+fn available_mb() -> Option<u64> {
+    meminfo_available_mb(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+/// `MemAvailable` in MB from the text of `/proc/meminfo` (which gives it in kB).
+fn meminfo_available_mb(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    Some(line.split_whitespace().next()?.parse::<u64>().ok()? / 1024)
 }
 
 #[cfg(test)]
@@ -113,5 +169,17 @@ mod tests {
             t.join().unwrap();
         }
         assert_eq!(MOST.load(Ordering::SeqCst), 1, "turns over half the budget one at a time");
+    }
+
+    /// T147: a turn fits the machine only with its own size and the turns just given free over the floor.
+    #[test]
+    fn heavy_turns_leave_the_floor_free() {
+        assert!(machine_has_room(Some(4096 + 470), 4096, 470, 0));
+        assert!(!machine_has_room(Some(4096 + 469), 4096, 470, 0));
+        assert!(!machine_has_room(Some(4096 + 470), 4096, 470, 1), "a turn just given counts as taken");
+        assert!(machine_has_room(None, 4096, 1200, 0), "no reading: no wait");
+        let meminfo = "MemTotal:       31457280 kB\nMemFree:          524288 kB\nMemAvailable:   14680064 kB\n";
+        assert_eq!(meminfo_available_mb(meminfo), Some(14336));
+        assert_eq!(meminfo_available_mb("MemTotal: 1 kB\n"), None);
     }
 }
