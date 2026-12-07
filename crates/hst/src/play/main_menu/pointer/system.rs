@@ -46,7 +46,7 @@ pub(super) fn splash_middle(p: Vec2, size: Vec2) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub(in crate::play) fn pointer(
     window: Query<&Window, With<PrimaryWindow>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    (mut mouse, mut focus): (ResMut<ButtonInput<MouseButton>>, Option<MessageReader<bevy::window::WindowFocused>>),
     touches: Res<Touches>,
     mut wheel: MessageReader<MouseWheel>,
     hits: Res<Hits>,
@@ -55,6 +55,12 @@ pub(in crate::play) fn pointer(
     mut st: Local<State>,
     menu: Option<Res<Menu>>,
 ) {
+    // B964: a click that opens another window (a folder, a link) hands it the focus before the button comes up, so
+    // its release never arrives: let go of every button as the focus goes (Bevy does this for keys), or the next press
+    // of a button still held would never count as a fresh press
+    if focus.as_mut().is_some_and(|f| f.read().any(|f| !f.focused)) {
+        mouse.release_all();
+    }
     let Ok(win) = window.single() else { return };
     // (its fields borrowed apart)
     let st = &mut *st;

@@ -494,3 +494,39 @@ fn click_on_an_open_card_adds_a_computer() {
     assert!(m.players[2].ready);
     assert_eq!(m.driven(Dev::Keys), Some(0));
 }
+
+/// B964: a click that opens another window (Save Bug Report's folder, a link) takes the focus before the button comes
+/// up, so the game never hears the release: the next click must still act, not be lost to a button held down.
+#[test]
+fn a_click_after_the_window_lost_focus_acts() {
+    use bevy::input::ButtonState;
+    use bevy::input::mouse::MouseButtonInput;
+    use bevy::window::WindowFocused;
+    let _one = MOUSE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+    app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
+    app.add_message::<WindowFocused>();
+    // the mouse counts 0.6 s after the last touch: past that from the first frame
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+    (0..4).for_each(|_| app.update());
+    let win = app.world_mut().spawn((Window { resolution: (800, 448).into(), ..default() }, PrimaryWindow)).id();
+    app.insert_resource(Hits(vec![Hit { rect: [220.0, 100.0, 200.0, 40.0], anchor: Anchor::Centre, act: Act::Row(3, OK) }], None));
+    app.world_mut().get_mut::<Window>(win).unwrap().set_cursor_position(Some(Vec2::new(400.0, 120.0)));
+    app.update();
+    std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0);
+    let press = |app: &mut App| {
+        app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window: win });
+        app.update();
+        std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0)
+    };
+    assert_eq!(press(&mut app), [(Act::Row(3, OK), true)]);
+    // another window takes the focus; the release goes to it
+    app.world_mut().write_message(WindowFocused { window: win, focused: false });
+    app.update();
+    app.update();
+    app.world_mut().write_message(WindowFocused { window: win, focused: true });
+    app.update();
+    std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0);
+    assert_eq!(press(&mut app), [(Act::Row(3, OK), true)]);
+}
