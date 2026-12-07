@@ -20,6 +20,8 @@ use bevy::prelude::default;
 
 #[path = "lobby_scale.rs"]
 pub(in super::super) mod scale;
+#[path = "lobby_scroll.rs"]
+pub(in super::super) mod scroll;
 
 /// The strip's settings in its order: court, umpire, sets, games, mods; then the top bar's Singles / Doubles.
 pub(in super::super) const SIDE: [Item; SETTINGS + 1] = [Item::Set(0), Item::Set(1), Item::Set(2), Item::Set(3), Item::Set(4), Item::Set(5), Item::Mode];
@@ -77,7 +79,13 @@ impl Menu {
     /// M121: the lobby's rows under the select's columns (the strip; Leave, Start), across the columns'
     /// width; its `stage` is the columns' view.
     pub(in super::super) fn lobby_foot(&self) -> frame::Geo {
+        self.lobby_foot_at(self.lobby_rows())
+    }
+
+    /// B975a: [`Self::lobby_foot`] in the rows area laid out as `rows` (`scroll`): `extra` taller, `off` scrolled up.
+    pub(in super::super) fn lobby_foot_at(&self, rows: scroll::Rows) -> frame::Geo {
         let [_, t, _, b] = self.grid.view;
+        let b = b + rows.extra;
         let band = super::top_h(self);
         // B616: local, the confirm screen's cells (Markers and Rules, no Mods)
         let [left, right] = self.lobby_sides();
@@ -85,6 +93,7 @@ impl Menu {
         // B936b: the columns over the rows still the whole width
         g.stage[2] = right - g.stage[0];
         g.court = g.stage;
+        scroll::shift(&mut g, rows.off);
         g
     }
 
@@ -215,6 +224,8 @@ pub(in super::super) fn over(d: &mut Draw, m: &Menu) {
         }
     };
     top_bar(d, m, r, &g, &on, &hit);
+    // B975a: under the top bar, cut to the rows area where it scrolls
+    let from = scroll::mark(d);
     // the seats: on the lobby the cursor, a carried card over the select's own columns
     let s = g.k * g.s;
     for (i, &rect) in g.plates.iter().enumerate().filter(|_| lobby) {
@@ -232,6 +243,8 @@ pub(in super::super) fn over(d: &mut Draw, m: &Menu) {
     if let Some(r) = rm {
         resume(d, m, r, &g, &on, &hit);
     }
+    scroll::clip(d, m, from);
+    scroll::bar(d, m);
 }
 
 /// M197: the Match picker's width (mockup px) at the head of the bottom bar.

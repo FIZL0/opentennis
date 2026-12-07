@@ -232,6 +232,16 @@ impl Columns {
         Parts { card: [x, top, w, h], head, top: top_, preview, info, pills, grid: [ix, grid[1], iw - (BAR + TILE_GAP) * PX, gh], bar, foot }
     }
 
+    /// B975a: how much taller the view would have to be for every card to keep its least height ([`Self::whole`]):
+    /// 0 when they do; twice a card's shortfall with the cards in two rows of two.
+    pub fn short(&self) -> f32 {
+        let h = self.ys[0][1];
+        let fixed = (BAND + 2.0 * PAD + TOP_H + 2.0 * ROW_GAP) * PY + self.foot;
+        let room = h - fixed - (HEADING * PY + self.gap[1]);
+        let stacked = self.n >= 3 && self.ys[2][0] > self.ys[0][0];
+        (self.tile[1] - room).max(0.0) * if stacked { 2.0 } else { 1.0 }
+    }
+
     /// The grid's height: at least `rows` rows of tiles and a heading.
     fn grid_h(&self) -> f32 {
         self.grid
@@ -402,7 +412,10 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
 /// M121: the online select, which is the lobby: the relay's notice band (over the top bar), the columns, the lobby around them (its top
 /// bar's buttons, the strip, Leave and Start: `lobby::over`), the name pickers over it all.
 fn online_chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]) {
+    // B975a: the cards cut to the lobby's rows area where it scrolls
+    let from = super::online::lobby_scroll::mark(d);
     let c = player_columns(d, m, text, bind, pads);
+    super::online::lobby_scroll::clip(d, m, from);
     super::online::lobby_over(d, m);
     super::card_remove::raise_taps(d);
     names(d, m, &c);

@@ -284,6 +284,10 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
             }
         }
     }
+    // B975a: the online lobby's rows area keeps the cursor on view where it scrolls
+    if online::lobby_scroll::follow(menu.bypass_change_detection()) {
+        menu.set_changed();
+    }
     // B297: the main screen's New in the store column, on a window wide enough for it
     // (and for the Mods row's Updates and Store facts while it's highlighted: the listing is cached an hour)
     // (M135: and whenever a store mod is installed, for the Update all card)
@@ -775,6 +779,8 @@ struct Menu {
     /// B609: the Controls table's first action on view (`options::controls_top`); a Settings page's first row
     /// (`options::page_top`).
     rows_top: usize,
+    /// B975a: how far up the online lobby's rows area is scrolled (menu units; `online::lobby_scroll`).
+    lobby_top: f32,
     /// The custom roster.
     mods: Vec<crate::mods::Mod>,
     /// M8f3: the installed umpire mods, on the umpire select after the disc five (`umpire_mods`).
@@ -932,6 +938,7 @@ impl Default for Menu {
             rebinding: None,
             keys_tab: false,
             rows_top: 0,
+            lobby_top: 0.0,
             mods: Vec::new(),
             umpire_mods: Vec::new(),
             court_mods: Vec::new(),
