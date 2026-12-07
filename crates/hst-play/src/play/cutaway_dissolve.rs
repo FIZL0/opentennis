@@ -179,8 +179,9 @@ impl Dissolve {
 
     /// After the run under way has stepped: a cut into or out of a shot starts a dissolve; then the copying pass's want.
     fn cut(&mut self, on: bool, was: bool, was_post: bool, post: bool, serve: bool) {
-        if was && !on && self.run.as_ref().is_some_and(|r| !r.to_court) {
-            // the shot went before the court had faded out under it: the old court stops with it (a plain cut back)
+        if ((was && !on) || (was_post && !post)) && self.run.as_ref().is_some_and(|r| !r.to_court) {
+            // the shot (or the post-point phase) ended before the court had faded out under it: the old court stops
+            // with it (a plain cut back)
             self.run = None;
         }
         if on && !was && post {
@@ -435,8 +436,9 @@ mod tests {
         tick(&mut d, true, true, false);
         assert!(d.run.as_ref().is_some_and(|r| !r.to_court), "no dissolve into the shot");
         tick(&mut d, true, true, false);
-        // the serve's first tick still shows the shot, the next the court
+        // the serve's first tick still shows the shot (the old court no longer over it), the next the court
         tick(&mut d, true, false, true);
+        assert!(d.run.is_none(), "the court before the close-up still fades out over the shot");
         tick(&mut d, false, false, true);
         assert!(d.run.is_none(), "the court before the close-up still fades out over the court");
         assert_eq!(d.court_share(0.5), 1.0);
