@@ -873,6 +873,8 @@ mod tests {
     /// same state every tick as the match that went on.
     #[test]
     fn save_game() {
+        // T123: a heavy turn (its peak alone, MB) before the recording and the match
+        crate::play::heavy_tests::take(600);
         let (Ok(rec), true) = (hst_data::fixture::read("fixtures/round1.bin"), hst_data::fixture::has_iso()) else {
             return;
         };

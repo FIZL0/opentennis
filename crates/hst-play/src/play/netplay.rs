@@ -1459,6 +1459,13 @@ mod tests {
             std::env::var("HST_NETPLAY_MATCHES").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(3)
         }
 
+        /// T123: a match test's heavy turn (`heavy_tests`), MB: most of them peak at 500-600 alone. The bigger ones
+        /// take theirs at their start with [`BIG_MATCH_MB`].
+        const MATCH_MB: u32 = 600;
+
+        /// T123: the heavy turn of the match tests that peak at 700 MB to 1 GB alone (T58's measures).
+        const BIG_MATCH_MB: u32 = 1000;
+
         /// T62: the match turns in use, and the wait for one.
         static MATCH_TURNS_USED: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
 
@@ -1484,6 +1491,8 @@ mod tests {
             if TURN.with_borrow(Option::is_some) {
                 return;
             }
+            // T123: the heavy turn first (`heavy_tests`' lock order); the tests bigger than this took theirs already
+            crate::play::heavy_tests::take(MATCH_MB);
             let (used, freed) = &MATCH_TURNS_USED;
             let mut n = freed.wait_while(used.lock().unwrap_or_else(|e| e.into_inner()), |n| *n >= match_turns()).unwrap_or_else(|e| e.into_inner());
             *n += 1;
@@ -2802,12 +2811,14 @@ mod tests {
         /// sync, in lockstep and with rollback; without the data they go apart (the control).
         #[test]
         fn a_japanese_disc_plays_a_us_hosts_match() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             crossplay(false);
         }
 
         /// M171: the other way round: a Japanese host, a guest on the US disc, the Japanese rules on both.
         #[test]
         fn a_us_disc_plays_a_japanese_hosts_match() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             crossplay(true);
         }
 
@@ -3000,6 +3011,7 @@ mod tests {
 
         #[test]
         fn a_slow_peer_leaves_three_others_at_full_speed() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             a_slow_peer(false);
         }
 
@@ -3191,6 +3203,7 @@ mod tests {
         /// and they play on from it in step.
         #[test]
         fn a_dropped_match_resumes_from_the_lobby() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             if !hst_data::fixture::has_iso() {
                 return;
             }
@@ -3273,6 +3286,7 @@ mod tests {
         /// (its own data, not the save's) from the save's score, in step.
         #[test]
         fn a_resumed_match_takes_a_changed_character_at_the_saved_score() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             if !hst_data::fixture::has_iso() {
                 return;
             }
@@ -3531,6 +3545,7 @@ mod tests {
 
         #[test]
         fn four_peers_on_a_bad_network() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             on_a_bad_network(false, false);
         }
 
