@@ -63,7 +63,7 @@ fn deeper_mode_pages_wear_the_chip() {
     assert_eq!(m.page_chip(None), None, "home");
     for screen in [Screen::Mode, Screen::Chars, Screen::Confirm] {
         m.screen = screen;
-        assert_eq!(m.page_chip(None), Some("Just me"), "{screen:?}");
+        assert_eq!(m.page_chip(None), Some("Local"), "{screen:?}");
     }
     m.club.party = Party::Friends;
     assert_eq!(m.page_chip(None), Some("Friends here"));
@@ -82,7 +82,7 @@ fn deeper_mode_pages_wear_the_chip() {
     m.screen = Screen::Chars;
     assert_eq!(m.page_chip(None), None);
     // the first page's label still gives it
-    assert_eq!(m.page_chip(Some("Gauntlet")), Some("Just me"));
+    assert_eq!(m.page_chip(Some("Gauntlet")), Some("Local"));
 }
 
 /// The header's lines sit inside the view, over its foot (the legend strip), and under every tile and pill, on every

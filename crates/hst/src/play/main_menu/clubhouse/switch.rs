@@ -22,7 +22,7 @@ impl Party {
     /// Its words on the switch and on a page's chip.
     pub(in crate::play::main_menu) fn words(self) -> &'static str {
         match self {
-            Party::Solo => "Just me",
+            Party::Solo => "Local",
             Party::Friends => "Friends here",
             Party::Online => "Online",
         }
@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn only_mode_pages_wear_the_chip() {
         let mut m = home();
-        assert_eq!(chip(&m, Some("Gauntlet")), Some("Just me"));
+        assert_eq!(chip(&m, Some("Gauntlet")), Some("Local"));
         m.club.party = Party::Friends;
         assert_eq!(chip(&m, Some("Match")), Some("Friends here"));
         assert_eq!(chip(&m, Some("Continue")), None);
