@@ -9,7 +9,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Next (user priorities, in order)
 
 - [ ] **T131** (follow-up, critical) make the test `hst-base build (rustc killed by OOM)` robust: it failed under load in B974's merge gate and passed alone. Find what it races (wall-clock time, shared ports or files, other processes) and remove that, rather than widening a timeout (filed 2026-12-07) | test: hst-base build (rustc killed by OOM)
-- [ ] **T132** (follow-up, critical) make the test `play::snapshot::b742::a_rollback_over_a_weather_change_draws_the_clouds_again` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::b742::a_rollback_over_a_weather_change_draws_the_clouds_again
 - [ ] **T133** (follow-up, critical) make the test `play::snapshot::hash::tests::values_hash_apart` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::hash::tests::values_hash_apart
 - [ ] **T134** (follow-up, critical) make the test `play::snapshot::tests::a_bot_taking_over_plays_on` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_bot_taking_over_plays_on
 - [ ] **T135** (follow-up, critical) make the test `play::snapshot::tests::a_net_touch_sounds` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_net_touch_sounds
@@ -48,6 +47,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **T145** (follow-up, normal) play::match_stats::tests::singles fails only beside other tests (the 12:34 match-time digits assertion at its line ~933; it passed 3 of 3 alone, failed once in a parallel play:: run on 2026-12-07). Find the shared state it reads and make it pass in any company. | files: crates/hst-play/src/play/match_stats.rs | test: play::match_stats::tests::singles
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
