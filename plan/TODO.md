@@ -28,7 +28,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **T123** (follow-up, normal) keep the hst-play test binary under about 1.5 GB when the gate runs it: its heavy tests (netplay match tests, fifty_hz recording tests, save_game, each 500 MB to 1.2 GB when run alone) overlap and reach 2.6-3 GB, which made the merge's memory watch end the run (T48-T59 found no single test growing); let at most one or two of them run at once through a shared test lock (like fifty_hz's existing EU_DISC lock) in a new heavy_tests module; measured per-test peaks are in T58's journal | files: crates/hst-play/src/play/netplay.rs, crates/hst-play/src/play/fifty_hz.rs, crates/hst-play/src/play/save_game.rs, crates/hst-play/src/play/heavy_tests.rs — Retry: the first pass landed as part and T128 finished its follow-up. Finish what is left (the heavy_tests lock across netplay, fifty_hz and save_game) or tick it if that is already done.
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
