@@ -424,6 +424,9 @@ mod tests {
     const FIXTURE: &str = "fixtures/round1.bin";
 
     fn app() -> App {
+        // T135: a heavy turn too (`heavy_tests`): these tests peak at 300-390 MB alone, and taking none they overlapped
+        // freely with each other and the match tests, taking the test binary to 1.2 GB
+        crate::play::heavy_tests::take(390);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();

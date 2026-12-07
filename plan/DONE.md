@@ -1547,6 +1547,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **T132** (follow-up, critical) make the test `play::snapshot::b742::a_rollback_over_a_weather_change_draws_the_clouds_again` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::b742::a_rollback_over_a_weather_change_draws_the_clouds_again
 - [x] **T134** (follow-up, critical) make the test `play::snapshot::tests::a_bot_taking_over_plays_on` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_bot_taking_over_plays_on
 - [x] **T136** (follow-up, critical) make the test `play::snapshot::tests::a_resync_keeps_the_local_marker_views` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_resync_keeps_the_local_marker_views
+- [x] **T135** (follow-up, critical) make the test `play::snapshot::tests::a_net_touch_sounds` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_net_touch_sounds
 
 
 ### Shots
