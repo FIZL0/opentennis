@@ -170,6 +170,8 @@ fn parse(mut a: impl Iterator<Item = String>) -> Cli {
             "--no-hud" => play::no_hud::OFF.store(true, std::sync::atomic::Ordering::Relaxed),
             // B505: F10 toggles the HUD only with this
             "--hud-key" => play::no_hud::KEY.store(true, std::sync::atomic::Ordering::Relaxed),
+            // F104: mod test mode, the free camera and the test menu in the match
+            "--mod-test" => play::mod_test::ON.store(true, std::sync::atomic::Ordering::Relaxed),
             // B374: no check for a newer release this run
             "--no-update-check" => update::NO_CHECK_FLAG.store(true, std::sync::atomic::Ordering::Relaxed),
             "--sound" => {
@@ -1958,7 +1960,7 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
     let fed = script.strip_prefix('@').map(|f| std::fs::read_to_string(f).unwrap_or_default());
     let script = fed.clone().unwrap_or(script);
     let steps: Vec<_> = script.split_whitespace().filter_map(|s| s.split_once(':')).collect();
-    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10] {
+    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10, KeyCode::F6, KeyCode::F7] {
         // held through at least one 60 Hz menu tick (a fast display's frame may fall between two)
         if keys.pressed(k) && !keys.just_pressed(k) && time.elapsed_secs() - *pressed_at >= hold.max(1.0 / 30.0) {
             keys.release(k);
@@ -2003,6 +2005,9 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
         "KeyE" => KeyCode::KeyE,
         // the camera switch (Select, B651)
         "KeyC" => KeyCode::KeyC,
+        // F104: mod test mode's free camera and test menu
+        "F6" => KeyCode::F6,
+        "F7" => KeyCode::F7,
         // the HUD on/off (M98); a scripted F10 turns the key on (B505)
         "F10" => {
             play::no_hud::KEY.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2113,6 +2118,15 @@ mod tests {
         let m = parse(std::iter::once("x.iso".to_string()).chain(extra));
         assert_eq!((m.gfx.fps, m.gfx.vsync, m.gfx.scale, m.args.music), (120, false, 67, true));
         assert_eq!(m.gfx.flags(), cli.gfx.flags());
+    }
+
+    /// F104: `--mod-test` turns mod test mode on (its binds: `play::mod_test`'s own test).
+    #[test]
+    fn mod_test_flag() {
+        let c = parse(["x.iso", "--mod", "starter", "--play", "--court", "4", "--mod-test"].iter().map(|s| s.to_string()));
+        assert!(play::mod_test::ON.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(c.viewer_mod.as_deref(), Some("starter"));
+        play::mod_test::ON.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[test]

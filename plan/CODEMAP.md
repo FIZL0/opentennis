@@ -105,6 +105,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
   state (`PointStart`, `capture`/`resume`), `Saves` (data dir `saves/`, one per line-up+mode, newest 5), `Head::check` · `play/player_stats.rs` career stats per player name (F23): match-end counts summed, saves/career.json, read by the Clubhouse card · `mode.rs` mode switches/teardown · `debug_report.rs` the match debug report (B850b): one file per match in the data folder's `match-debug/` (what was played, how it ended, graphics/GPU, mods, the menu hand back at the menu via `menu_hand`) · `preload.rs` · `stage.rs` court models/layout/sky (from main.rs)
 - `play/cpu_override.rs` CPU overrides (F40): `--cpu-overrides`, a computer player's own stats (select grades) and skill level (AI rank) on a stock costume, applied at match setup
 - `play/drop_in.rs` drop-in seat changes applied at the next point's set-up (F75)
+- `play/mod_test.rs` `--mod-test`: F6 free camera and F7 face/emote test menu for the 1P character; freezes the match while up, restores motions on close
 - `play/cutaway_dissolve.rs` the post-point cut-away's dissolve (F63, K14): court ↔ close-up alpha blend over 14 ticks, its render rig (court camera, held frame copy, composite via `hst_base::dissolve`), score panel/pop-up fade shares
 - `play/npcs/intro_figures.rs` the court figures through the court intro (B853): walkers' cheer, court 5's creature crowd and marks tick once per intro tick on the intro's own generator copy (`intro.rs`)
 

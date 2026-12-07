@@ -126,6 +126,7 @@ mod court_mod_match;
 mod replay_pace;
 mod weather;
 pub mod no_hud;
+pub mod mod_test;
 mod phase_code;
 mod court_load;
 mod carts;
@@ -728,6 +729,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(key_hints::plugin);
     app.add_plugins(umpire_mod::plugin);
     app.add_plugins(no_hud::plugin);
+    app.add_plugins(mod_test::plugin);
     app.add_plugins(save_game::plugin);
     app.add_systems(Update, hair_after_match.before(hst_base::hair_chain::bend));
     #[cfg(target_arch = "wasm32")]
