@@ -8,35 +8,9 @@ cd "$(dirname "$(realpath "$0")")/.." || exit 1
 if [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then log=context/notes/check.log
 else log="context/notes/check.$(basename "$PWD").log"; fi
 mkdir -p context/notes
-# HST_CHECK_SLOTS test runs at once across main and every worktree (default 3: 30 GB RAM fits three Bevy links; more swaps), each capped to its share of the
-# cores: five uncapped at once (each using every core) took ~30 min apiece, one at a time left cores idle
-# during links and long single-threaded tests
-n=${HST_CHECK_SLOTS:-3} jobs=$(( $(nproc) / ${HST_CHECK_SLOTS:-3} )); [ "$jobs" -ge 1 ] || jobs=1
-# T46: and to its share of the RAM. A big crate's rustc holds ~3 GB (hst-base's lib and its test build), so five of
-# them per slot came to ~45 GB across three slots on a 30 GB machine; the runner's memory guard ([run]
-# min_free_mem_gb) then SIGKILLed the biggest one, a gate's hst-base rustc, and the gate failed with nothing but
-# "could not compile" (B945, 2026-12-06). build_jobs: rustc processes at once, at most RAM / slots / HST_CHECK_JOB_GB
-build_jobs=$(( $(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo 2>/dev/null || echo 0) / n / ${HST_CHECK_JOB_GB:-3} ))
-[ "$build_jobs" -ge 1 ] || build_jobs=1; [ "$build_jobs" -le "$jobs" ] || build_jobs=$jobs
-lock="$(git rev-parse --git-common-dir)/check.lock"
-# T7: the wait for a slot is bounded (HST_CHECK_WAIT seconds, default 3600) and gives up at once when sccache holds
-# every slot (a server started by a cargo that inherited fd 9, before the 9>&- below: it never lets go)
-grab() { for i in $(seq 0 $((n - 1))); do exec 9>"$lock.$i"; flock -n 9 && return 0; done; exec 9>&-; return 1; }
-holders() { lslocks -n -o COMMAND,PID,PATH 2>/dev/null | awk -v l="$lock." 'index($3, l) == 1 { print $1, $2, $3 }'; }
-waited=0
-until grab; do
-  h=$(holders)
-  if [ -n "$h" ] && [ "$(awk '$1 ~ /^sccache/ { print $3 }' <<<"$h" | sort -u | wc -l)" -ge "$n" ]; then
-    echo "CHECK FAILED: sccache holds every test slot lock (it inherited one from an old check.sh and never exits):"
-    echo "$h"; echo "fix: sccache --stop-server; sccache --start-server (from a shell holding no lock), then rerun"; exit 1
-  fi
-  if [ "$waited" -ge "${HST_CHECK_WAIT:-3600}" ]; then
-    echo "CHECK FAILED: no free test slot after ${waited}s (HST_CHECK_WAIT); holders (command, pid, lock):"
-    echo "${h:-(lslocks shows none)}"; exit 1
-  fi
-  [ "$waited" = 0 ] && echo "waiting for a test slot (all $n busy, up to ${HST_CHECK_WAIT:-3600}s)" >&2
-  sleep 5; waited=$((waited + 5))
-done
+# the test slot, its share of cores and RAM, and the memory checks (wait_for_memory, fit_jobs): tools/slot.sh
+. tools/slot.sh
+take_slot || exit 1
 export RUST_TEST_THREADS=${RUST_TEST_THREADS:-$jobs}
 # cargo never deletes stale artifacts (target/ reached 230 GB, 1.2 TB across the slots): any target dir of this
 # checkout (target/, target-wasm/, ...) past HST_TARGET_CAP_GB is started over; sccache makes the rebuild cheap.
@@ -130,19 +104,17 @@ killed() {
     sig != "" && match($0, /could not compile `[^`]+`( \([^)]*\))?/) {
       c = substr($0, RSTART + 19, RLENGTH - 19); sub(/`/, "", c); print "rustc for " c " ended by signal " sig; sig = "" }' "$1"
 }
-# before the rebuild, wait (bounded) until the memory the build gets is free again, and build with half the jobs
-mem_free_gb() { awk '/^MemAvailable:/ { g = int($2 / 1048576) } END { print g + 0 }' /proc/meminfo 2>/dev/null || echo 0; }
-wait_for_memory() {
-  local need=$(( ${HST_CHECK_JOB_GB:-3} * 2 + 4 )) w=0
-  while [ "$(mem_free_gb)" -lt "$need" ] && [ "$w" -lt "${HST_CHECK_MEM_WAIT:-300}" ]; do sleep 5; w=$((w + 5)); done
-}
-for try in 1 2; do
+# T131: before each try, wait (bounded) until the memory its compilers need is free and run only as many as fit;
+# a try killed before any test ran is built again with half the jobs, down to one compiler (sccache and cargo keep
+# what the killed try finished)
+for try in 1 2 3; do
+  wait_for_memory; fit_jobs
   nice -n 10 cargo test -j "$build_jobs" -q --message-format=short "${args[@]}" >"$log" 2>&1 9>&- && {
     echo "TESTS PASSED: $(grep -ao '[0-9]* passed' "$log" | awk '{s+=$1} END{print s+0}') tests"; exit 0; }
-  [ "$try" = 1 ] && ! grep -q '^running [0-9]' "$log" && k=$(killed "$log" | sort -u | paste -sd ";" -) && [ -n "$k" ] || break
+  [ "$try" -lt 3 ] && ! grep -q '^running [0-9]' "$log" && k=$(killed "$log" | sort -u | paste -sd ";" -) && [ -n "$k" ] || break
   cp "$log" "$log.killed"
   echo "$k (free memory ran low; first try's log: $log.killed): building once more" >&2
-  wait_for_memory; build_jobs=$(( (build_jobs + 1) / 2 ))
+  build_jobs=$(( build_jobs / 2 )); [ "$build_jobs" -ge 1 ] || build_jobs=1
 done
 if grep -q '^test result: FAILED' "$log"; then
   echo "TESTS FAILED (this is a test result, the build is fine):"
