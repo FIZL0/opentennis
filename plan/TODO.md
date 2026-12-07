@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B978** Desktop Auto Menu Size is sized from the screen's physical pixels, not logical, so a 4K screen at 1.6x OS scaling gets 80% like an unscaled 4K did; restore B969's 100%-to-80% easing that B976a removed | files: crates/hst/src/play/main_menu.rs, crates/hst/src/play/main_menu/auto_size.rs, crates/hst/src/play/main_menu/auto_size_tests.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
