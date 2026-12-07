@@ -1,5 +1,6 @@
 //! F41: the Daily challenge, on the Online menu beside Team up. One challenge a day, the same for every player: the
-//! UTC date seeds it, so any two machines build the same day's tiers. A run is [`TIERS`] singles matches against the
+//! US Eastern date seeds it (F97: the day rolls over at 12:00 AM New York time, EST or EDT), so any two machines build
+//! the same day's tiers. A run is [`TIERS`] singles matches against the
 //! computer, one tier after another, each on a stock character and costume with its own stats and skill level (CPU
 //! overrides, `cpu_override`), and every tier is already a hard one. A loss, or a match left before its end, ends the
 //! run; one run a day. A finished run goes on the day's online leaderboard (`net::daily`): how far each player got,

@@ -3,7 +3,8 @@
 //! from the day, so every player reads and writes the same ones. A player's entry always goes in the same slot (its
 //! id picks it), replacing their own older one; a full slot keeps its best entries.
 //!
-//! The day is the UTC date, so two machines anywhere read the same board and play the same challenge.
+//! The day is the US Eastern date (F97: it rolls over at 12:00 AM in New York, EST or EDT), so two machines anywhere
+//! read the same board and play the same challenge.
 //!
 //! F58: each day has two boards, Singles and Doubles, on records of their own: a doubles run's entry (one with a
 //! partner: a local Doubles daily's or a Team up lobby's) goes on the Doubles board.
@@ -130,10 +131,50 @@ fn record(day: &str, i: usize, doubles: bool) -> String {
     format!("{}{}{day}{i}", if cfg!(test) { "t" } else { "" }, if doubles { "dd1" } else { "dc1" })
 }
 
-/// Today's UTC date as YYYYMMDD.
+/// Today's US Eastern date as YYYYMMDD (F97: the day rolls over at 12:00 AM in New York).
 pub fn today() -> String {
     // T35: the bug recording's clock (a replay plays the recorded day)
-    day_of(crate::bug_record::unix_micros() / 1_000_000)
+    eastern_day_of(crate::bug_record::unix_micros() / 1_000_000)
+}
+
+/// F97: the US Eastern date (America/New_York) of unix time `secs` as YYYYMMDD.
+pub fn eastern_day_of(secs: i64) -> String {
+    day_of(secs + i64::from(eastern_offset(secs)))
+}
+
+/// F97: US Eastern time's offset east of UTC at unix time `secs`: EDT (-4 h) from the second Sunday of March at
+/// 2:00 AM EST to the first Sunday of November at 2:00 AM EDT, else EST (-5 h).
+pub fn eastern_offset(secs: i64) -> i32 {
+    let year: i64 = day_of(secs)[..4].parse().unwrap_or(1970);
+    // both switches happen at 2:00 AM local: 07:00 UTC in March (from EST), 06:00 UTC in November (from EDT)
+    let start = days_from_civil(year, 3, nth_sunday(year, 3, 2)) * 86_400 + 7 * 3600;
+    let end = days_from_civil(year, 11, nth_sunday(year, 11, 1)) * 86_400 + 6 * 3600;
+    if (start..end).contains(&secs) { -4 * 3600 } else { -5 * 3600 }
+}
+
+/// F97: the unix time of the next US Eastern midnight after `secs` (the day's rollover).
+pub fn next_reset(secs: i64) -> i64 {
+    let local = secs + i64::from(eastern_offset(secs));
+    let midnight = (local.div_euclid(86_400) + 1) * 86_400;
+    // a switch is at 2:00 AM, so the offset at midnight is the one an hour or so later still
+    midnight - i64::from(eastern_offset(midnight + 5 * 3600))
+}
+
+/// Days since 1970-01-01 of a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The day of the month of month `m`'s `n`th Sunday in year `y`.
+fn nth_sunday(y: i64, m: i64, n: i64) -> i64 {
+    // 1970-01-01 was a Thursday: weekday 0 = Sunday
+    let first = (days_from_civil(y, m, 1) + 4).rem_euclid(7);
+    1 + (7 - first) % 7 + 7 * (n - 1)
 }
 
 /// The UTC date of unix time `secs` as YYYYMMDD.
@@ -217,9 +258,10 @@ pub fn slashed(day: &str, order: DateOrder) -> String {
     }
 }
 
-/// F78: the local time the day rolls over (00:00 UTC) in a zone `offset` seconds east of UTC (-5 h: 7:00 PM or 19:00).
-pub fn reset_time(offset: i32, clock12: bool) -> String {
-    let mins = (i64::from(offset) / 60).rem_euclid(24 * 60);
+/// F78: the local time the day next rolls over (F97: the next US Eastern midnight after unix time `secs`) in a zone
+/// `offset` seconds east of UTC at that moment (-8 h in winter: 9:00 PM or 21:00).
+pub fn reset_time(secs: i64, offset: i32, clock12: bool) -> String {
+    let mins = ((next_reset(secs) + i64::from(offset)) / 60).rem_euclid(24 * 60);
     let (h, m) = (mins / 60, mins % 60);
     if clock12 {
         let h12 = if h % 12 == 0 { 12 } else { h % 12 };
@@ -229,10 +271,10 @@ pub fn reset_time(offset: i32, clock12: bool) -> String {
     }
 }
 
-/// F86: how long until the day rolls over (00:00 UTC) from unix time `secs`: "Resets in 5h 12m", "Resets in 12m",
-/// "Resets in under a minute".
+/// F86: how long until the day rolls over (F97: the next US Eastern midnight; 23 or 25 hours apart on a clock change)
+/// from unix time `secs`: "Resets in 5h 12m", "Resets in 12m", "Resets in under a minute".
 pub fn reset_in(secs: i64) -> String {
-    let mins = (86_400 - secs.rem_euclid(86_400)) / 60;
+    let mins = (next_reset(secs) - secs) / 60;
     match (mins / 60, mins % 60) {
         (0, 0) => "Resets in under a minute".into(),
         (0, m) => format!("Resets in {m}m"),
@@ -336,17 +378,12 @@ mod tests {
         assert_eq!(day_of(1_709_164_800), "20240229");
     }
 
-    /// F78: the day in each date order, and the UTC rollover in local time either side of UTC and on a half hour.
+    /// F78: the day in each date order, and the locale styles.
     #[test]
-    fn daily_board_local_date_and_reset() {
+    fn daily_board_local_date() {
         assert_eq!(slashed("20261204", DateOrder::Mdy), "12/04/2026");
         assert_eq!(slashed("20261204", DateOrder::Dmy), "04/12/2026");
         assert_eq!(slashed("20261204", DateOrder::Ymd), "2026/12/04");
-        assert_eq!(reset_time(-5 * 3600, true), "7:00 PM");
-        assert_eq!(reset_time(-5 * 3600, false), "19:00");
-        assert_eq!(reset_time(0, true), "12:00 AM");
-        assert_eq!(reset_time(9 * 3600 + 1800, false), "09:30");
-        assert_eq!(reset_time(12 * 3600, true), "12:00 PM");
         assert_eq!(LocalStyle::of("en_US.UTF-8"), LocalStyle { order: DateOrder::Mdy, clock12: true });
         assert_eq!(LocalStyle::of("de-DE"), LocalStyle { order: DateOrder::Dmy, clock12: false });
         assert_eq!(LocalStyle::of("en-GB"), LocalStyle { order: DateOrder::Dmy, clock12: false });
@@ -356,15 +393,89 @@ mod tests {
         assert_eq!(LocalStyle::of("C.UTF-8"), LocalStyle::of("en_US"));
     }
 
-    /// F86: the countdown to the next UTC day.
+    /// Unix time of a UTC date and time.
+    fn at(y: i64, m: i64, d: i64, h: i64, min: i64) -> i64 {
+        days_from_civil(y, m, d) * 86_400 + h * 3600 + min * 60
+    }
+
+    /// F97: the day rolls over at Eastern midnight: 05:00 UTC in winter, 04:00 UTC in summer.
+    #[test]
+    fn daily_board_eastern_rollover() {
+        assert_eq!(at(2025, 12, 1, 0, 0), 1_764_547_200);
+        // winter (EST)
+        assert_eq!(eastern_day_of(at(2026, 12, 6, 4, 59)), "20261205");
+        assert_eq!(eastern_day_of(at(2026, 12, 6, 5, 0)), "20261206");
+        assert_eq!(eastern_day_of(at(2026, 1, 1, 4, 59)), "20251231", "the year's rollover");
+        assert_eq!(eastern_day_of(at(2026, 1, 1, 5, 0)), "20260101");
+        // summer (EDT)
+        assert_eq!(eastern_day_of(at(2026, 7, 15, 3, 59)), "20260714");
+        assert_eq!(eastern_day_of(at(2026, 7, 15, 4, 0)), "20260715");
+        // the plain UTC day stays for the bug report
+        assert_eq!(day_of(at(2026, 7, 15, 3, 59)), "20260715");
+    }
+
+    /// F97: the US clock changes: the 2nd Sunday of March and the 1st Sunday of November, at 2:00 AM local.
+    #[test]
+    fn daily_board_eastern_dst_days() {
+        assert_eq!((nth_sunday(2026, 3, 2), nth_sunday(2026, 11, 1)), (8, 1));
+        assert_eq!((nth_sunday(2025, 3, 2), nth_sunday(2025, 11, 1)), (9, 2));
+        assert_eq!((nth_sunday(2027, 3, 2), nth_sunday(2027, 11, 1)), (14, 7));
+        // 2026-03-08: 1:59 AM EST is 06:59 UTC, 3:00 AM EDT is 07:00 UTC
+        assert_eq!(eastern_offset(at(2026, 3, 8, 6, 59)), -5 * 3600);
+        assert_eq!(eastern_offset(at(2026, 3, 8, 7, 0)), -4 * 3600);
+        // 2026-11-01: 1:59 AM EDT is 05:59 UTC, then 1:00 AM EST at 06:00 UTC
+        assert_eq!(eastern_offset(at(2026, 11, 1, 5, 59)), -4 * 3600);
+        assert_eq!(eastern_offset(at(2026, 11, 1, 6, 0)), -5 * 3600);
+        // the switch days' own midnights: still EST on March 8 (05:00 UTC), still EDT on November 1 (04:00 UTC)
+        assert_eq!(eastern_day_of(at(2026, 3, 8, 4, 59)), "20260307");
+        assert_eq!(eastern_day_of(at(2026, 3, 8, 5, 0)), "20260308");
+        assert_eq!(eastern_day_of(at(2026, 3, 9, 3, 59)), "20260308");
+        assert_eq!(eastern_day_of(at(2026, 3, 9, 4, 0)), "20260309");
+        assert_eq!(eastern_day_of(at(2026, 11, 1, 3, 59)), "20261031");
+        assert_eq!(eastern_day_of(at(2026, 11, 1, 4, 0)), "20261101");
+        assert_eq!(eastern_day_of(at(2026, 11, 2, 4, 59)), "20261101");
+        assert_eq!(eastern_day_of(at(2026, 11, 2, 5, 0)), "20261102");
+        assert_eq!(next_reset(at(2026, 3, 8, 12, 0)), at(2026, 3, 9, 4, 0));
+        assert_eq!(next_reset(at(2026, 11, 1, 12, 0)), at(2026, 11, 2, 5, 0));
+    }
+
+    /// F97: the rollover in local time for zones either side of New York, in both seasons, and on a half hour.
+    #[test]
+    fn daily_board_reset_time_zones() {
+        let (winter, summer) = (at(2026, 12, 6, 12, 0), at(2026, 7, 15, 12, 0));
+        let h = |n: i32| n * 3600;
+        // New York itself
+        assert_eq!(reset_time(winter, h(-5), true), "12:00 AM");
+        assert_eq!(reset_time(summer, h(-4), true), "12:00 AM");
+        // Los Angeles
+        assert_eq!(reset_time(winter, h(-8), true), "9:00 PM");
+        assert_eq!(reset_time(summer, h(-7), false), "21:00");
+        // London
+        assert_eq!(reset_time(winter, 0, false), "05:00");
+        assert_eq!(reset_time(summer, h(1), false), "05:00");
+        // in March's gap, when New York has changed and London not yet
+        assert_eq!(reset_time(at(2026, 3, 20, 12, 0), 0, false), "04:00");
+        // Tokyo (no clock change) and India (half hour)
+        assert_eq!(reset_time(winter, h(9), true), "2:00 PM");
+        assert_eq!(reset_time(summer, h(9), true), "1:00 PM");
+        assert_eq!(reset_time(winter, h(5) + 1800, false), "10:30");
+        assert_eq!(reset_time(summer, h(5) + 1800, false), "09:30");
+    }
+
+    /// F86: the countdown to the next Eastern midnight (F97), 23 and 25 hours long over a clock change.
     #[test]
     fn daily_board_reset_in() {
-        let day = 20_000 * 86_400;
-        assert_eq!(reset_in(day), "Resets in 24h 0m");
-        assert_eq!(reset_in(day + 86_400 - 5 * 3600 - 12 * 60 - 30), "Resets in 5h 12m");
-        assert_eq!(reset_in(day + 86_400 - 12 * 60), "Resets in 12m");
-        assert_eq!(reset_in(day + 86_400 - 59), "Resets in under a minute");
-        assert_eq!(reset_in(-60), "Resets in 1m");
+        let mid = at(2026, 12, 6, 5, 0);
+        assert_eq!(reset_in(mid), "Resets in 24h 0m");
+        assert_eq!(reset_in(mid + 86_400 - 5 * 3600 - 12 * 60 - 30), "Resets in 5h 12m");
+        assert_eq!(reset_in(mid + 86_400 - 12 * 60), "Resets in 12m");
+        assert_eq!(reset_in(mid + 86_400 - 59), "Resets in under a minute");
+        assert_eq!(reset_in(mid - 60), "Resets in 1m");
+        // March 8 2026 is 23 hours long, November 1 2026 25
+        assert_eq!(reset_in(at(2026, 3, 8, 5, 0)), "Resets in 23h 0m");
+        assert_eq!(reset_in(at(2026, 3, 8, 6, 0)), "Resets in 22h 0m");
+        assert_eq!(reset_in(at(2026, 11, 1, 4, 0)), "Resets in 25h 0m");
+        assert_eq!(reset_in(at(2026, 11, 1, 7, 0)), "Resets in 22h 0m");
     }
 
     /// Furthest first, then the game difference; a player's second run keeps only their better one.
