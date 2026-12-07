@@ -16,7 +16,7 @@
 //! - **Fast / slow players**: every run 1.6× or 0.6× as fast (the run pace a mod sets, `Stats::paced`; the CPUs plan
 //!   with it too).
 //! - **Sweet spot**: every hit, serve and dive is a sweet one: no timing or height error, never a mis-hit.
-//! - **Everyone's stats** (M147): every player plays with one grade, F through A, in all five of the select screen's
+//! - **Everyone's stats** (M147): every player plays with one grade, F through A or S (F96), in all five of the select screen's
 //!   categories (`stats.rs`).
 //!
 //! Irregular bounce, player speed, sweet spot and everyone's stats change the sim; the others change the clock or the picture, so the ticks, inputs and
@@ -39,7 +39,7 @@ pub struct Offbeat {
     pub pace: u8,
     /// Every hit on the sweet spot.
     pub sweet: bool,
-    /// Everyone's stats: 0 each their own, 1 all F … 6 all A (`stats.rs`).
+    /// Everyone's stats: 0 each their own, 1 all F … 6 all A, 7 all S (`stats.rs`).
     #[serde(default)]
     pub stats: u8,
 }
@@ -61,7 +61,7 @@ impl Offbeat {
         &["tiny", "big"],
         &["fast", "sluggish"],
         &["sweet"],
-        &["stats-f", "stats-e", "stats-d", "stats-c", "stats-b", "stats-a"],
+        &["stats-f", "stats-e", "stats-d", "stats-c", "stats-b", "stats-a", "stats-s"],
     ];
 
     pub fn parse(s: &str) -> Self {
@@ -310,6 +310,25 @@ mod tests {
         }
         let hits: u32 = app.world().resource::<Game>().match_stats.players.iter().map(|p| p.hits).sum();
         assert!(hits > 20, "{hits} hits");
+        // F96: S, the last choice: everyone alike again, running, serving and hitting at least as hard as at A
+        assert_eq!(Offbeat::parse("stats-s"), Offbeat { stats: 7, ..default() });
+        assert_eq!(Offbeat { stats: 7, ..default() }.flag().as_deref(), Some("stats-s"));
+        let mut a = set_up(Offbeat { stats: 6, ..default() });
+        stats::apply(&mut a.world_mut().resource_mut::<Game>(), &mut iso, None, 5);
+        let mut s = set_up(Offbeat { stats: 7, ..default() });
+        stats::apply(&mut s.world_mut().resource_mut::<Game>(), &mut iso, None, crate::grades::S);
+        let (a, g) = (a.world().resource::<Game>(), s.world().resource::<Game>());
+        for i in 0..4 {
+            assert_eq!(g.players[i].stats, g.players[0].stats, "player {i}'s run and stamina at S");
+            assert_eq!(g.aim_stats[i].con, g.aim_stats[0].con);
+            assert_eq!(g.reaches[i].grades, g.reaches[0].grades);
+            assert_eq!(g.finish.power[i], g.finish.power[0]);
+            assert_eq!((g.serve_data[i].power, g.serve_data[i].strong_grades.clone()), (g.serve_data[0].power, g.serve_data[0].strong_grades.clone()));
+            assert!(g.players[i].stats.speed >= a.players[i].stats.speed, "player {i}'s run at S vs A");
+            assert!(g.serve_data[i].power >= a.serve_data[i].power, "player {i}'s serve at S vs A");
+            let (gs, as_) = (g.finish.power[i], a.finish.power[i]);
+            assert!(gs[0] >= as_[0] && gs[1] >= as_[1], "player {i}'s stroke and volley power at S {gs:?} vs A {as_:?}");
+        }
     }
 
     /// A doubles match of computer players with `rules`.
