@@ -2416,7 +2416,7 @@ mod tests {
         assert_eq!(at(0.14, 0.02, 0.6), None);
         assert_eq!(at(0.14, 0.02, 1.0), Some(pointer::Act::Tab(0)));
         let mut set = Settings::default();
-        assert_eq!((set.menu_scale(1080.0), set.menu_scale(2160.0), set.value(MenuSize).as_str()), (1.0, 1.0, "Auto"));
+        assert_eq!((set.menu_scale(1080.0), set.menu_scale(2160.0), set.value(MenuSize).as_str()), (1.0, 0.8, "Auto"));
         set.step(MenuSize, 1);
         assert_eq!((set.menu_scale(2160.0), set.value(MenuSize).as_str()), (0.5, "50%"));
         set.step(MenuSize, -1);

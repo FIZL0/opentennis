@@ -574,11 +574,10 @@ impl Settings {
         }
     }
 
-    /// The Menu Size factor for a 640×448 screen `screen_h` logical px tall at 100%: Auto is 100% on a desktop at
-    /// any size (B976a: `auto_size::desktop`; B969's easing to 80% on a tall view made a 4K fullscreen too small).
-    /// B570: logical px (the OS's DPI scale taken out) on the screen as the view letterboxes it, so a phone or a HiDPI
-    /// laptop, whose window is many physical px tall but small to the eye, keeps its menus at full size; only a
-    /// big monitor gets them smaller.
+    /// The Menu Size factor for a 640×448 screen `screen_h` px tall at 100%: Auto is 100%, easing to 80% on a tall
+    /// view (B969: `auto_size::desktop`, continuous, so the menus follow a window being resized with no jump).
+    /// B978: on a desktop `screen_h` is the screen's physical px (`auto_size::measured_h`), so a 4K screen gets 80%
+    /// at any OS display scaling; on a touch screen it is logical px (B570, the OS's DPI scale taken out).
     /// B608: on a touch screen Auto is the size that gives the 448 units at least `PHONE_SCREEN` logical px (a
     /// phone's logical px are about 1/160 in on Android and 1/163 in on iOS, so ~2.75 in of glass), up to 130%:
     /// a phone held sideways (~390 px) gets ~113%, a small one (360 px) ~122%, a tablet 100%.
@@ -598,7 +597,7 @@ impl Settings {
     /// drawing and pointer read) and returns it: B608, no bigger than that screen's layout fits (`fit_scale`).
     fn apply_menu_scale_on(&self, w: &Window, screen: Screen) -> f32 {
         let a = super::widescreen::aspect(w);
-        let k = fit_scale(screen, a, self.menu_scale(super::widescreen::view_size(w).y * super::widescreen::vshare(a)));
+        let k = fit_scale(screen, a, self.menu_scale(auto_size::measured_h(super::widescreen::view_size(w).y * super::widescreen::vshare(a), w.scale_factor(), touch_page())));
         super::widescreen::MENU_SCALE.store(k.to_bits(), std::sync::atomic::Ordering::Relaxed);
         k
     }
