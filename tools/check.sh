@@ -104,17 +104,15 @@ killed() {
     sig != "" && match($0, /could not compile `[^`]+`( \([^)]*\))?/) {
       c = substr($0, RSTART + 19, RLENGTH - 19); sub(/`/, "", c); print "rustc for " c " ended by signal " sig; sig = "" }' "$1"
 }
-# T131: before each try, wait (bounded) until the memory its compilers need is free and run only as many as fit;
-# a try killed before any test ran is built again with half the jobs, down to one compiler (sccache and cargo keep
-# what the killed try finished)
-for try in 1 2 3; do
-  wait_for_memory; fit_jobs
-  nice -n 10 cargo test -j "$build_jobs" -q --message-format=short "${args[@]}" >"$log" 2>&1 9>&- && {
+# T131: each try waits (bounded) until a compiler's memory is free and runs only as many as fit (admit_run,
+# tools/slot.sh); a try killed before any test ran is built once more with half the jobs
+for try in 1 2; do
+  admit_run nice -n 10 cargo test -q --message-format=short "${args[@]}" >"$log" 2>&1 && {
     echo "TESTS PASSED: $(grep -ao '[0-9]* passed' "$log" | awk '{s+=$1} END{print s+0}') tests"; exit 0; }
-  [ "$try" -lt 3 ] && ! grep -q '^running [0-9]' "$log" && k=$(killed "$log" | sort -u | paste -sd ";" -) && [ -n "$k" ] || break
+  [ "$try" = 1 ] && ! grep -q '^running [0-9]' "$log" && k=$(killed "$log" | sort -u | paste -sd ";" -) && [ -n "$k" ] || break
   cp "$log" "$log.killed"
   echo "$k (free memory ran low; first try's log: $log.killed): building once more" >&2
-  build_jobs=$(( build_jobs / 2 )); [ "$build_jobs" -ge 1 ] || build_jobs=1
+  build_jobs=$(( (build_jobs + 1) / 2 ))
 done
 if grep -q '^test result: FAILED' "$log"; then
   echo "TESTS FAILED (this is a test result, the build is fine):"

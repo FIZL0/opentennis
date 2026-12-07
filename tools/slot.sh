@@ -39,7 +39,8 @@ take_slot() {
 # So a build waits (bounded, HST_CHECK_MEM_WAIT s) until one compiler fits over that floor and then runs only as many
 # compilers as the memory free right now holds, never more than its share.
 mem_free_gb() { awk '/^MemAvailable:/ { g = int($2 / 1048576) } END { print g + 0 }' /proc/meminfo 2>/dev/null || echo 0; }
-mem_floor=${HST_CHECK_MEM_FLOOR:-4}
+mem_floor=${HST_CHECK_MEM_FLOOR:-$(sed -nE 's/^min_free_mem_gb *= *([0-9]+).*/\1/p' runner.toml 2>/dev/null | head -1)}
+mem_floor=${mem_floor:-4}
 wait_for_memory() {
   local need=$(( ${HST_CHECK_JOB_GB:-3} + mem_floor )) w=0
   while [ "$(mem_free_gb)" -lt "$need" ] && [ "$w" -lt "${HST_CHECK_MEM_WAIT:-300}" ]; do sleep 5; w=$((w + 5)); done
@@ -48,4 +49,18 @@ fit_jobs() {
   local fit=$(( ($(mem_free_gb) - mem_floor) / ${HST_CHECK_JOB_GB:-3} ))
   [ "$fit" -ge 1 ] || fit=1
   [ "$build_jobs" -le "$fit" ] || build_jobs=$fit
+}
+# Slots that read MemAvailable at the same moment would each count the same free memory as theirs. So the reading
+# and the build's start are taken under one more lock (fd 8), held HST_CHECK_ADMIT_HOLD s (default 30) after the
+# build starts, so the next slot's reading already sees this build's compilers. admit_run CMD...: runs CMD that way, with
+# CARGO_BUILD_JOBS set to the compilers that fit (so CMD passes no -j).
+admit_run() {
+  local pid rc
+  exec 8>"$lock.admit"; flock -w "${HST_CHECK_MEM_WAIT:-300}" 8
+  wait_for_memory; fit_jobs
+  CARGO_BUILD_JOBS=$build_jobs "$@" 8>&- 9>&- & pid=$!
+  timeout "${HST_CHECK_ADMIT_HOLD:-30}" tail --pid="$pid" -f /dev/null 2>/dev/null
+  exec 8>&-
+  wait "$pid"; rc=$?
+  return $rc
 }
