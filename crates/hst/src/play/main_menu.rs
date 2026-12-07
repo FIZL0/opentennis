@@ -574,8 +574,8 @@ impl Settings {
         }
     }
 
-    /// The Menu Size factor for a 640×448 screen `screen_h` logical px tall at 100%: Auto is 100%, easing to 80% on a
-    /// tall view (B969: `auto_size::desktop`, continuous, so the menus follow a window being resized with no jump).
+    /// The Menu Size factor for a 640×448 screen `screen_h` logical px tall at 100%: Auto is 100% on a desktop at
+    /// any size (B976a: `auto_size::desktop`; B969's easing to 80% on a tall view made a 4K fullscreen too small).
     /// B570: logical px (the OS's DPI scale taken out) on the screen as the view letterboxes it, so a phone or a HiDPI
     /// laptop, whose window is many physical px tall but small to the eye, keeps its menus at full size; only a
     /// big monitor gets them smaller.
