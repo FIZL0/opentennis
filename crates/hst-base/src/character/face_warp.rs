@@ -2,8 +2,9 @@
 //! weight ([`super::TextureFace::show`]); with `HST_FACE_WARP=DIR` (made by `research/b974_face_flow.py` from the
 //! mod's face.json) its face draws the neutral texture read at each texel + Σ weightₖ · flowₖ instead, so a channel
 //! grows with its weight, with no hold or blink-gap pacing. `HST_FACE_WEIGHTS=blink_eye=0.33,joy_eye=1` holds those
-//! channels at those weights (snap or warp) for `--shot` frames. Neither changes the sim, stock faces or replays: both
-//! only pick the texture a texture face's draws show.
+//! channels at those weights (snap or warp) for `--shot` frames. The folder is one mod's and every texture-face rig
+//! drawn takes it, so use it with the one-character viewer (`--mod DIR`) on that mod. Neither changes the sim, stock
+//! faces or replays: both only pick the texture a texture face's draws show.
 
 use std::collections::HashMap;
 use std::path::Path;
