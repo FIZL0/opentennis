@@ -18,9 +18,10 @@ const GAP: f32 = 8.0;
 /// The foot: the navy bar's and Join's height, Join's width.
 const FOOT_H: f32 = 40.0;
 const START_W: f32 = 190.0;
-/// The most cards a page is laid out for, and the most a card grows.
+/// The most cards a page is laid out for, and the most a card grows (M213: a page of one to a few grows its cards to
+/// fill the room, up to this; the card's words grow with it and stay well under a heading's size).
 const SLOTS: usize = 6;
-const MAX_SCALE: f32 = 1.25;
+const MAX_SCALE: f32 = 2.0;
 /// M205: the room under the cards kept for the "Page N of M" line when there's more than a page, and its words' size.
 const LINE_H: f32 = 18.0;
 const LINE_SIZE: f32 = 12.0;
@@ -35,6 +36,8 @@ pub(super) struct Page {
     /// How many a page shows, and how many across a full page.
     pub per: usize,
     pub cols: usize,
+    /// M213: a full page's card scale, which the cards off this page keep (where the arrows reach them).
+    pub full: f32,
     /// M205: where the cards go (the room, less the page line's when there's more than a page) and the page line's
     /// box (none on a single page).
     pub cards: [f32; 4],
@@ -78,13 +81,16 @@ pub(super) fn geo(m: &Menu) -> Page {
     // the page with the chosen card; a pill chosen, the page last shown
     let last = n.saturating_sub(1) / per * per;
     let first = if m.sel < n { m.sel / per * per } else { (m.net.lobby_page / per * per).min(last) };
-    // this page's cards centred in the room at a full page's scale
+    // M213: a full page at a full page's grid; fewer cards laid out for just them, so they grow to fill the room
     let shown = n.saturating_sub(first).min(per).max(1);
-    let across = cols.min(shown);
-    let used = |cols: usize, rows: usize| [cols as f32 * W * s + (cols - 1) as f32 * GAP, rows as f32 * H * s + (rows - 1) as f32 * GAP];
-    let [uw, uh] = used(across, shown.div_ceil(across));
-    let grid = (across, s, [cards[0] + (cards[2] - uw) / 2.0, cards[1] + (cards[3] - uh) / 2.0]);
-    Page { pills: [back, join, refresh], grid, first, per, cols, cards, line, bar, start, room }
+    let grid = if shown < per {
+        match_card::grid(shown, shown, MAX_SCALE, cards)
+    } else {
+        let rows = per.div_ceil(cols);
+        let [uw, uh] = [cols as f32 * W * s + (cols - 1) as f32 * GAP, rows as f32 * H * s + (rows - 1) as f32 * GAP];
+        (cols, s, [cards[0] + (cards[2] - uw) / 2.0, cards[1] + (cards[3] - uh) / 2.0])
+    };
+    Page { pills: [back, join, refresh], grid, first, per, cols, full: s, cards, line, bar, start, room }
 }
 
 /// M205: the page line's words ("Page 2 of 3").
@@ -110,6 +116,9 @@ fn card_rect(g: &Page, i: usize) -> [f32; 4] {
         let k = i - g.first;
         return [x0 + (k % across) as f32 * pw, y0 + (k / across) as f32 * ph, W * s, H * s];
     }
+    // off this page: a full page's scale and columns (a later page only follows a full page, so its grid is that)
+    let s = g.full;
+    let (pw, ph) = (W * s + GAP, H * s + GAP);
     let x = g.cards[0] + (g.cards[2] - (g.cols as f32 * pw - GAP)) / 2.0 + (i % g.cols) as f32 * pw;
     let y = if i > g.first {
         y0 + ((i - g.first) / g.cols) as f32 * ph
@@ -361,6 +370,42 @@ mod tests {
                 m.sel = page * per - 1;
                 let to = walk(&mut m, down);
                 assert_eq!(to / per, page, "{aspect} page {page}: down went to {to}");
+            }
+        }
+    }
+
+    /// M213: one to a few lobbies grow their cards past a full page's, inside the cards' room and clear of each other,
+    /// the pills, the bar and the page line, never past the cap; the arrows still walk them.
+    #[test]
+    fn a_few_lobbies_fill_the_room() {
+        for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0] {
+            for n in [1, 2, 3, 6, 8, 13] {
+                let mut m = Menu { screen: Screen::Lobbies, grid: Grid::fit(aspect), ..Default::default() };
+                m.net.list = (0..n).map(|i| lobby(&format!("P{i}"))).collect();
+                // the last page (partial when n isn't a whole number of pages)
+                m.sel = n - 1;
+                let g = geo(&m);
+                let shown: Vec<[f32; 4]> = (g.first..(g.first + g.per).min(n)).map(|i| card_rect(&g, i)).collect();
+                let s = g.grid.1;
+                assert!(s >= g.full - 0.001 && s <= MAX_SCALE + 0.001, "{aspect} {n}: {s} vs full {}", g.full);
+                if shown.len() < 3 && g.first == 0 {
+                    assert!(s > g.full * 1.2, "{aspect} {n}: {s} hardly bigger than a full page's {}", g.full);
+                }
+                for (k, c) in shown.iter().enumerate() {
+                    assert!((c[2] / c[3] - W / H).abs() < 0.001, "{aspect} {n}: stretched {c:?}");
+                    let [rx, ry, rw, rh] = g.cards;
+                    assert!(c[0] >= rx - 0.01 && c[0] + c[2] <= rx + rw + 0.01, "{aspect} {n}: {c:?} {:?}", g.cards);
+                    assert!(c[1] - 3.0 * s >= g.pills[0][1] + PILL_H, "{aspect} {n}: lifted card over the pills {c:?}");
+                    assert!(c[1] >= ry - 0.01 && c[1] + c[3] <= ry + rh + 0.01, "{aspect} {n}: {c:?} {:?}", g.cards);
+                    assert!(c[1] + c[3] <= g.bar[1].min(g.start[1]), "{aspect} {n}: {c:?} on the foot");
+                    if let Some(line) = g.line {
+                        assert!(c[1] + c[3] <= line[1] + 0.01, "{aspect} {n}: {c:?} on the page line");
+                    }
+                    for d in &shown[k + 1..] {
+                        let apart = c[0] + c[2] <= d[0] + 0.01 || d[0] + d[2] <= c[0] + 0.01 || c[1] + c[3] <= d[1] + 0.01 || d[1] + d[3] <= c[1] + 0.01;
+                        assert!(apart, "{aspect} {n}: {c:?} overlaps {d:?}");
+                    }
+                }
             }
         }
     }
