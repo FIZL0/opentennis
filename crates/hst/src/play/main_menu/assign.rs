@@ -18,8 +18,9 @@ use super::super::controls::Bindings;
 use super::roster::{BG, PX, PY, Seat, band, dashed, ellipsis, hex, ringed, rounded, seat, stats};
 use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, Press, RANDOM_TILE, STYLE_NAMES, Text, WHITE, Who, dev_name, legend, look, pointer};
 
-/// The top bar's height, the margins round the cards and the gap between them, a card's padding (mockup px).
-const TOP_BAR: f32 = 60.0;
+/// The top bar's height (B976: the shared title band and tab's, `look::top`), the margins round the cards and the gap
+/// between them, a card's padding (mockup px).
+const TOP_BAR: f32 = look::TOP_BAR;
 const MARGIN: f32 = 64.0;
 /// Room between the cards for the pointing hand on the focused one's left.
 const GAP: f32 = 64.0;
@@ -85,25 +86,8 @@ impl Menu {
 
 /// The assignment screen.
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, _bind: &Bindings, pads: &[Entity]) {
-    let [l, t, r, _] = m.grid.view;
     super::look::backdrop(d);
-    let size = 30.0 * PY;
-    let title = "Controllers";
-    d.outlined(|d| d.text(title, l + 32.0, t + 16.0 * PY, size, WHITE));
-    d.hit([l, t, d.width(title, size) + 40.0, TOP_BAR * PY], pointer::press(|k| k.back = true));
-    // no Start / Done button: the key legend carries Start
-    let (bx, by) = (r - MARGIN * PX, t + 16.0 * PY);
-    let what = if m.net_pause.is_some() {
-        "Only your own controllers can move".to_string()
-    } else {
-        format!("{} - characters stay on their seats", if m.doubles { "Doubles" } else { "Singles" })
-    };
-    let ws = 14.0 * PY;
-    let room = bx - 12.0 * PX - (l + 40.0 + d.width(title, size));
-    let ww = d.width(&what, ws).min(room);
-    if ww > 20.0 {
-        d.outlined(|d| d.label(&what, bx - 12.0 * PX - ww / 2.0, by + 8.0 * PY, ws, ww, WHITE));
-    }
+    header(d, m);
     let n = m.players();
     let focus = m.sel.min(n - 1);
     let pending = m.lead_pending().flatten();
@@ -127,6 +111,31 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, _bind: &Bindings, pads
     d.out.extend(sliding);
     d.out.extend(lifted);
     keep_layout(d, m);
+}
+
+/// B976: the top bar every menu page wears (`look::top`): the blue band with the "Controllers" tab hanging from it (a
+/// tap on it is Back, its arrow before the words), and what the screen does in a white pill at the right of the bar's
+/// row, as the lobby's pills sit there; left out where the row has no room for it. Returns where the tab ends and the
+/// pill's rect, if drawn.
+fn header(d: &mut Draw, m: &Menu) -> (f32, Option<[f32; 4]>) {
+    use super::look::{INK, PILL, bar_y, c, top};
+    let [_, t, r, _] = m.grid.view;
+    let tab_end = top(d, m.grid.view, "Controllers", super::online::LOBBY_BAND);
+    let what = if m.net_pause.is_some() {
+        "Only your own controllers can move".to_string()
+    } else {
+        format!("{} - characters stay on their seats", if m.doubles { "Doubles" } else { "Singles" })
+    };
+    let (size, h, pad) = (14.0 * PY, PILL * PY, 12.0 * PX);
+    let right = r - MARGIN * PX;
+    let w = (d.width(&what, size) + 2.0 * pad).min(right - tab_end);
+    if w < 80.0 * PX {
+        return (tab_end, None);
+    }
+    let (x, y) = (right - w, bar_y(t));
+    d.pill_at([x, y, w, h], [c(INK), WHITE, WHITE], 128.0);
+    d.label(&what, x + w / 2.0, y + (h - size) / 2.0, size, w - 2.0 * pad, c(INK));
+    (tab_end, Some([x, y, w, h]))
 }
 
 /// Over a match, ○ after a change: Keep / Undo, in the newer-version popup's style (`home::stale_layout`).
@@ -428,6 +437,36 @@ pub(super) fn can_join(m: &Menu, p: usize) -> bool {
 mod tests {
     use super::*;
     use crate::play::main_menu::Screen;
+
+    /// B976: Controllers wears the shared top bar (the blue band, the title tab that is Back), its subtitle pill right
+    /// of the tab in the bar's row and the cards under the bar, at any aspect, singles or doubles, paused or not.
+    #[test]
+    fn controllers_have_the_shared_top_bar() {
+        use super::super::{Anchor, Quad, Tex, title_bar};
+        let t = super::super::pointer::tests::text_with_mods(0);
+        let band = |q: &[Quad]| q.iter().any(|q| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst == [0.0, 0.0, 640.0, title_bar::BAND_FILL]);
+        for a in [4.0, 21.0 / 9.0, 16.0 / 9.0, 4.0 / 3.0, 9.0 / 16.0] {
+            for (doubles, paused) in [(false, false), (true, false), (true, true)] {
+                let mut m = Menu { screen: Screen::Assign, doubles, paused, seats: [Some(Dev::Keys), None, None, None], grid: super::super::Grid::fit(a), ..Default::default() };
+                m.bots[1] = true;
+                let d = super::super::drawn(&m, &t, &super::super::controls::Bindings::default(), &[], 0, 0.0);
+                assert!(band(&d.out), "{a} {doubles}: no band");
+                assert!(super::super::slide::tab_of(&d.out).is_some(), "{a} {doubles}: no title tab");
+                let mut probe = super::super::drawn(&m, &t, &super::super::controls::Bindings::default(), &[], 0, 0.0);
+                let (tab_end, pill) = header(&mut probe, &m);
+                let [_, top, r, _] = m.grid.view;
+                if let Some([x, y, w, h]) = pill {
+                    assert!(x >= tab_end && x + w <= r, "{a} {doubles}: pill {x}..{} vs tab to {tab_end}, view to {r}", x + w);
+                    assert!(y >= top + title_bar::BAND_FILL && y + h <= top + look::TOP_BAR * PY, "{a}: pill {y}+{h} out of the bar");
+                } else {
+                    assert!(a < 1.0, "{a} {doubles}: subtitle left out on a wide view");
+                }
+                for c in cards(m.grid.view, if doubles { 4 } else { 2 }) {
+                    assert!(c[1] >= top + look::TOP_BAR * PY - 0.01, "{a}: card {c:?} under the bar's row");
+                }
+            }
+        }
+    }
 
     /// The pause overlay draws on a smaller quad pool than the menu: four full cards fit it on every aspect, all four
     /// flashing (B564).
