@@ -147,7 +147,24 @@ pub(super) fn step(m: &Menu, k: Press) -> usize {
         let only: Vec<[f32; 4]> = near.iter().map(|&i| all[i]).collect();
         return near[super::pill_step(&only, 0, k)];
     }
-    super::pill_step(&all, m.sel, k)
+    let to = super::pill_step(&all, m.sel, k);
+    if to == m.sel && m.sel < n && (k.left || k.right) {
+        return aside(&g, &all, m.sel, k.right).unwrap_or(to);
+    }
+    to
+}
+
+/// M213: ←→ from a card with none beside it in its row (a short last row of a page laid out for its own cards): the
+/// nearest card of this page that way, in another row.
+fn aside(g: &Page, all: &[[f32; 4]], from: usize, right: bool) -> Option<usize> {
+    let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    let f = mid(all[from]);
+    let page = g.first..(g.first + g.per).min(all.len().saturating_sub(3));
+    page.filter(|&i| i != from)
+        .map(|i| (i, mid(all[i])))
+        .filter(|(_, c)| if right { c[0] > f[0] + 1.0 } else { c[0] < f[0] - 1.0 })
+        .min_by(|a, b| ((a.1[0] - f[0]).hypot(a.1[1] - f[1])).total_cmp(&(b.1[0] - f[0]).hypot(b.1[1] - f[1])))
+        .map(|(i, _)| i)
 }
 
 /// M205: `step`, remembering the page shown (the card it leaves, or lands on), so going up to the pills keeps it.
@@ -379,35 +396,53 @@ mod tests {
     #[test]
     fn a_few_lobbies_fill_the_room() {
         for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0] {
-            for n in [1, 2, 3, 6, 8, 13] {
+            for n in [1usize, 2, 3, 6, 8, 13] {
                 let mut m = Menu { screen: Screen::Lobbies, grid: Grid::fit(aspect), ..Default::default() };
                 m.net.list = (0..n).map(|i| lobby(&format!("P{i}"))).collect();
-                // the last page (partial when n isn't a whole number of pages)
-                m.sel = n - 1;
-                let g = geo(&m);
-                let shown: Vec<[f32; 4]> = (g.first..(g.first + g.per).min(n)).map(|i| card_rect(&g, i)).collect();
-                let s = g.grid.1;
-                assert!(s >= g.full - 0.001 && s <= MAX_SCALE + 0.001, "{aspect} {n}: {s} vs full {}", g.full);
-                if shown.len() < 3 && g.first == 0 {
-                    assert!(s > g.full * 1.2, "{aspect} {n}: {s} hardly bigger than a full page's {}", g.full);
-                }
-                for (k, c) in shown.iter().enumerate() {
-                    assert!((c[2] / c[3] - W / H).abs() < 0.001, "{aspect} {n}: stretched {c:?}");
-                    let [rx, ry, rw, rh] = g.cards;
-                    assert!(c[0] >= rx - 0.01 && c[0] + c[2] <= rx + rw + 0.01, "{aspect} {n}: {c:?} {:?}", g.cards);
-                    assert!(c[1] - 3.0 * s >= g.pills[0][1] + PILL_H, "{aspect} {n}: lifted card over the pills {c:?}");
-                    assert!(c[1] >= ry - 0.01 && c[1] + c[3] <= ry + rh + 0.01, "{aspect} {n}: {c:?} {:?}", g.cards);
-                    assert!(c[1] + c[3] <= g.bar[1].min(g.start[1]), "{aspect} {n}: {c:?} on the foot");
-                    if let Some(line) = g.line {
-                        assert!(c[1] + c[3] <= line[1] + 0.01, "{aspect} {n}: {c:?} on the page line");
+                // every page (the last one partial when n isn't a whole number of pages)
+                let per = geo(&m).per;
+                for page in 0..n.div_ceil(per) {
+                    m.sel = page * per;
+                    let g = geo(&m);
+                    let shown: Vec<[f32; 4]> = (g.first..(g.first + g.per).min(n)).map(|i| card_rect(&g, i)).collect();
+                    let s = g.grid.1;
+                    assert!(s >= g.full - 0.001 && s <= MAX_SCALE + 0.001, "{aspect} {n}: {s} vs full {}", g.full);
+                    if shown.len() < 3 && g.first == 0 {
+                        assert!(s > g.full * 1.2, "{aspect} {n}: {s} hardly bigger than a full page's {}", g.full);
                     }
-                    for d in &shown[k + 1..] {
-                        let apart = c[0] + c[2] <= d[0] + 0.01 || d[0] + d[2] <= c[0] + 0.01 || c[1] + c[3] <= d[1] + 0.01 || d[1] + d[3] <= c[1] + 0.01;
-                        assert!(apart, "{aspect} {n}: {c:?} overlaps {d:?}");
+                    for (k, c) in shown.iter().enumerate() {
+                        assert!((c[2] / c[3] - W / H).abs() < 0.001, "{aspect} {n}: stretched {c:?}");
+                        let [rx, ry, rw, rh] = g.cards;
+                        assert!(c[0] >= rx - 0.01 && c[0] + c[2] <= rx + rw + 0.01, "{aspect} {n}: {c:?} {:?}", g.cards);
+                        assert!(c[1] - 3.0 * s >= g.pills[0][1] + PILL_H, "{aspect} {n}: lifted card over the pills {c:?}");
+                        assert!(c[1] >= ry - 0.01 && c[1] + c[3] <= ry + rh + 0.01, "{aspect} {n}: {c:?} {:?}", g.cards);
+                        assert!(c[1] + c[3] <= g.bar[1].min(g.start[1]), "{aspect} {n}: {c:?} on the foot");
+                        if let Some(line) = g.line {
+                            assert!(c[1] + c[3] <= line[1] + 0.01, "{aspect} {n}: {c:?} on the page line");
+                        }
+                        for d in &shown[k + 1..] {
+                            let apart = c[0] + c[2] <= d[0] + 0.01 || d[0] + d[2] <= c[0] + 0.01 || c[1] + c[3] <= d[1] + 0.01 || d[1] + d[3] <= c[1] + 0.01;
+                            assert!(apart, "{aspect} {n}: {c:?} overlaps {d:?}");
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// M213: a short last row's card still goes ←→ (to the nearest card that way in the row above) when nothing is
+    /// beside it.
+    #[test]
+    fn a_lone_card_still_goes_sideways() {
+        let mut m = Menu { screen: Screen::Lobbies, grid: Grid::fit(4.0 / 3.0), ..Default::default() };
+        m.net.list = (0..3).map(|i| lobby(&format!("P{i}"))).collect();
+        let g = geo(&m);
+        assert_eq!(g.grid.0, 2, "4:3 lays three lobbies out two across");
+        m.sel = 2;
+        let left = step(&m, Press { left: true, ..Default::default() });
+        let right = step(&m, Press { right: true, ..Default::default() });
+        assert!(left != 2 || right != 2, "{left} {right}");
+        assert!(left < 3 && right < 3, "{left} {right}");
     }
 
     /// More lobbies than a page holds: the page with the chosen one shows.
