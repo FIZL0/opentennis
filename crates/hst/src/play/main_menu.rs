@@ -574,14 +574,16 @@ impl Settings {
         }
     }
 
-    /// The Menu Size factor for a 640×448 screen `screen_h` logical px tall at 100%: Auto is 100% on a desktop at
-    /// any size (B976a: `auto_size::desktop`; B969's easing to 80% on a tall view made a 4K fullscreen too small).
+    /// The Menu Size factor for a 640×448 screen `screen_h` logical px tall at 100%: Auto is 100%, easing to 80% on a
+    /// tall view (B969: `auto_size::desktop`, continuous; B979: a desktop passes physical px, so OS scaling doesn't
+    /// make a 4K screen read as a small one).
     /// B570: logical px (the OS's DPI scale taken out) on the screen as the view letterboxes it, so a phone or a HiDPI
     /// laptop, whose window is many physical px tall but small to the eye, keeps its menus at full size; only a
     /// big monitor gets them smaller.
     /// B608: on a touch screen Auto is the size that gives the 448 units at least `PHONE_SCREEN` logical px (a
     /// phone's logical px are about 1/160 in on Android and 1/163 in on iOS, so ~2.75 in of glass), up to 130%:
     /// a phone held sideways (~390 px) gets ~113%, a small one (360 px) ~122%, a tablet 100%.
+    #[cfg(test)]
     fn menu_scale(&self, screen_h: f32) -> f32 {
         self.menu_scale_on(screen_h, touch_page())
     }
@@ -598,7 +600,11 @@ impl Settings {
     /// drawing and pointer read) and returns it: B608, no bigger than that screen's layout fits (`fit_scale`).
     fn apply_menu_scale_on(&self, w: &Window, screen: Screen) -> f32 {
         let a = super::widescreen::aspect(w);
-        let k = fit_scale(screen, a, self.menu_scale(super::widescreen::view_size(w).y * super::widescreen::vshare(a)));
+        let touch = touch_page();
+        // B979: a desktop's Auto reads real pixels, so a 4K screen at 1.6x OS scaling gets 80% like an unscaled one
+        let px = if touch { 1.0 } else { w.scale_factor() };
+        let h = super::widescreen::view_size(w).y * super::widescreen::vshare(a) * px;
+        let k = fit_scale(screen, a, self.menu_scale_on(h, touch));
         super::widescreen::MENU_SCALE.store(k.to_bits(), std::sync::atomic::Ordering::Relaxed);
         k
     }
