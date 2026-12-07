@@ -39,7 +39,7 @@ fn shown(on: bool, last: Last, keys_seat: bool, autoplay: bool) -> bool {
     on && last != Last::Touch && keys_seat && !autoplay
 }
 
-fn fill(
+pub(super) fn fill(
     bind: Res<Bindings>,
     last: Res<Last>,
     slots: Res<PadSlots>,
