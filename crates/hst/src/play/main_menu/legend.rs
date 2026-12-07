@@ -46,6 +46,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
     let mut v: Vec<(Act, &str)> = Vec::new();
     let host = if m.screen == Screen::Confirm { m.drives_foot(dev) } else { m.hosts(dev) };
     let s = m.sel;
+    // F105b: the handicap sheet's keys while it's open
+    if let Some(sheet) = super::handicap::legend(m) {
+        return sheet.into_iter().map(|(a, l)| (a, l.to_string())).collect();
+    }
     match m.screen {
         // B516: the splash's one press (none once 1P is taken)
         // B581: and △ for the New version card's button
@@ -438,9 +442,9 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.lobby_own() {
                 v.extend([(Act::Costume, "Costume"), (Act::Hand, "Hand")]);
             }
-            // B40g3: the host's L2 / R2 on any player's card
+            // B40g3 / F105b: the host's △ on any player's card opens its handicap sheet
             if m.lobby_handicap_seat().is_some() {
-                v.push((Act::Kind, "Handicap"));
+                v.push((Act::Card, "Handicap"));
             }
             if let Some(ok) = m.lobby_ok() {
                 v.push((Act::Ok, ok));

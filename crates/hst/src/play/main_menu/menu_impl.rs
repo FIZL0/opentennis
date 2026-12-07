@@ -755,6 +755,10 @@ impl Menu {
         if self.rules_note_step(k, &mut out) {
             return out;
         }
+        // F105b: the handicap sheet takes every press while it's open
+        if self.sheet_step(dev, k, &mut out) {
+            return out;
+        }
         if self.switch_step(k, &mut out) || self.reset_step(k, &mut out) {
             return out;
         }

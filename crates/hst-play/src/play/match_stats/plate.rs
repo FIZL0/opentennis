@@ -41,6 +41,8 @@ pub(super) struct Sizes {
     pub(super) tag: [f32; 2],
     pub(super) head: Set,
     pub(super) board: Set,
+    /// F105b: the player played with a handicap (the plate says so under the tag, [`HANDICAP`]).
+    pub(super) handicap: bool,
 }
 
 /// Each player's words as set (F101, concept K22 option B): the tag ("1P".."4P", a CPU's "COM") and the name on
@@ -55,6 +57,7 @@ pub(super) struct Words {
     sizes: [Option<Sizes>; 4],
     title: Option<Handle<Image>>,
     rating: Option<Handle<Image>>,
+    handicap: Option<Handle<Image>>,
 }
 
 impl Sizes {
@@ -62,7 +65,7 @@ impl Sizes {
     #[cfg(test)]
     pub(super) fn sample() -> Self {
         let set = Set { size: [50.0, 20.0], top: 1.0, words: 18.0 };
-        Sizes { tag: [40.0, 19.0], head: set, board: set }
+        Sizes { tag: [40.0, 19.0], head: set, board: set, handicap: false }
     }
 }
 
@@ -81,6 +84,7 @@ impl Words {
             Tex::Chara(p) => self.chara.get(p)?.clone(),
             Tex::Title => self.title.clone(),
             Tex::Rating => self.rating.clone(),
+            Tex::Handicap => self.handicap.clone(),
             _ => None,
         }
     }
@@ -89,6 +93,8 @@ impl Words {
 /// F101: the stats board's own words, in the plate tag's lettering: "Stats" over the header, and the last row's name
 /// without the disc sheet's "/100 pts" (its unit stands in the value column).
 pub(super) const TITLE: (&str, f32) = ("Stats", 30.0);
+/// F105b: the mark under a handicapped player's tag.
+pub(super) const HANDICAP: (&str, f32) = ("Handicap", 12.0);
 pub(super) const RATING: (&str, f32) = ("Match Rating", 16.0);
 
 /// `words` on one line `h` disc px tall.
@@ -146,6 +152,7 @@ pub(super) fn refresh(
     mut words: ResMut<Words>,
     mut images: ResMut<Assets<Image>>,
     pause: Option<Res<super::pause_board::PauseBoard>>,
+    handicaps: Option<Res<crate::play::handicap::Handicaps>>,
 ) {
     // F2: the pause screen's board shows them too
     if g.match_stats.result.is_none() && !pause.is_some_and(|p| p.open) {
@@ -156,6 +163,9 @@ pub(super) fn refresh(
     }
     if words.rating.is_none() {
         words.rating = Some(images.add(name_tags::fit::image(&one_line(RATING), 0.5).0));
+    }
+    if words.handicap.is_none() {
+        words.handicap = Some(images.add(name_tags::fit::image(&one_line(HANDICAP), 0.5).0));
     }
     let n = g.players.len().min(4);
     let want: Vec<[String; 2]> = (0..n)
@@ -179,7 +189,8 @@ pub(super) fn refresh(
         let (hi, hs) = set(&mut images, &head[p]);
         let (bi, bs) = set(&mut images, &board[p]);
         (words.ribbon[p], words.chara[p]) = (Some(hi), Some(bi));
-        words.sizes[p] = Some(Sizes { tag: [w, h], head: hs, board: bs });
+        let handicap = handicaps.as_deref().is_some_and(|h| h.0.get(p).is_some_and(|h| !h.is_none()));
+        words.sizes[p] = Some(Sizes { tag: [w, h], head: hs, board: bs, handicap });
     }
     words.made = Some((want, n));
 }

@@ -133,8 +133,7 @@ impl Menu {
             // doubles with more than two people here can't be singles
             out.push(Sound(1));
         } else if k.card && self.can_handicap(dev) {
-            self.step_handicap(k.kind_prev);
-            out.push(Sound(0));
+            self.open_sheet(self.sel - CONFIRM_ROWS, out);
         } else if (k.back || k.ok && self.sel >= CONFIRM_ROWS) && self.online() {
             self.go(Screen::Lobby, out);
         } else if k.ok && self.sel >= CONFIRM_ROWS && !(self.seats[self.sel - CONFIRM_ROWS] == Some(dev) || self.bot(self.sel - CONFIRM_ROWS)) {

@@ -1062,13 +1062,16 @@ fn a_guests_square_swaps_team() {
     full.align();
     assert!(!in_lobby(&full));
     assert_eq!(full.step(dev, card), vec![Effect::Sound(1)]);
-    // F81: the host's △ is nothing here; L3 is the Mode menu, never a team swap
+    // F81: the host's △ never swaps team (F105b: it opens the seat's handicap sheet; ○ closes it); L3 is the Mode
+    // menu
     let mut h = Menu { screen: Screen::Lobby, ..default() };
     sample(&mut h);
     (h.net.hosting, h.net.me, h.net.go, h.seats[0]) = (true, "host".into(), Some(Go::Host), Some(dev));
     h.net.room.as_mut().unwrap().seats[2] = None;
     let fx = h.step(dev, card);
     assert!(!h.net.team.ask && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(_)))), "△: {fx:?}");
+    h.step(dev, Press { back: true, ..default() });
+    assert!(h.sheet.is_none());
     let fx = h.step(dev, Press { mode: true, ..default() });
     assert!(h.net.team.ask && !fx.iter().any(|e| matches!(e, Effect::Online(Fx::Net(_)))), "{fx:?}");
     // B938: the Mode menu, its Tournament under the lobby's Match

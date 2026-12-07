@@ -139,7 +139,7 @@ impl Menu {
         self.sets = r.sets.min(SETS.len() - 1);
         let n = self.players();
         for p in 0..n {
-            self.players[p].handicap = 0;
+            self.players[p].handicap = Default::default();
         }
         self.offbeat = r.offbeat;
         self.gauntlet.play_serve.get_or_insert(self.first_serve);

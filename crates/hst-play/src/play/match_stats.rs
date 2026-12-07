@@ -80,6 +80,8 @@ enum Tex {
     Ribbon(usize),
     Title,
     Rating,
+    /// F105b: [`plate::HANDICAP`], under a handicapped player's tag.
+    Handicap,
     /// B764: the pause menu's pointing hand ([`next::Pointer`]).
     Hand,
     /// B822: the in-match sweet-spot balloon (`BalloonArt`'s), before the Sweet Spot Hits row's name.
@@ -308,10 +310,17 @@ fn plates(v: &View, x0: i32) -> Vec<Quad> {
         out.push(q(Tex::Board(0), [80.0, 0.0, 48.0, 48.0], [ring[0], ring[1], RING, RING], WHITE));
         out.push(q(Tex::Face(p), [0.0, 0.0, 64.0, 64.0], [ring[0] + 2.0 * k, ring[1] + 2.0 * k, 64.0 * k, 64.0 * k], WHITE));
         let room = if left { [cx + 52.0, cx + 94.0] } else { [cx + 2.0, cx + 44.0] };
-        let rank = v.ranks[p];
-        // the tag (and the rank under it) about the circle's middle
+        // F105b: a handicapped player's plate says so under the tag, where a computer's rank goes
+        let handicap = v.words[p].is_some_and(|w| w.handicap);
+        let rank = v.ranks[p].filter(|_| !handicap);
+        // the tag (and the rank or the handicap mark under it) about the circle's middle
         let mid = RING_TOP + RING_CIRCLE / 2.0;
-        let tag_y = if rank.is_some() { mid - 8.0 } else { mid };
+        let tag_y = if rank.is_some() || handicap { mid - 8.0 } else { mid };
+        if handicap {
+            let size = plate::label_set(plate::HANDICAP).size;
+            let [x, y, w, h] = plate::place(left, mid + 8.0, room, size);
+            out.push(q(Tex::Handicap, [0.0; 4], [x, y, w, h], [255.0, 160.0, 90.0]));
+        }
         if let Some(r) = rank {
             let w = room[1] - room[0];
             out.push(q(Tex::Rank, [0.0, r as f32 * 24.0, 64.0, 24.0], [room[0], mid + 1.0, w, w * 24.0 / 64.0], v.rank_rgb[p].map(f32::from)));
@@ -790,7 +799,7 @@ fn draw(
             Tex::Rank => panel_art.0[6].clone(),
             Tex::Board(k) => board_art.0[5 + k as usize].clone(),
             Tex::Slot => panel_art.0[1].clone(),
-            Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating => words.image(quad.tex).unwrap_or_default(),
+            Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating | Tex::Handicap => words.image(quad.tex).unwrap_or_default(),
             Tex::Sweet => match &sweet {
                 Some(h) => h.clone(),
                 None => {
@@ -808,7 +817,7 @@ fn draw(
         };
         let [u, v, w, h] = quad.src;
         // B160: a face is its whole image (INPANE's 64×64, or a baked one's larger square); our words and the hand too
-        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating | Tex::Hand | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
+        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating | Tex::Handicap | Tex::Hand | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = quad.rgb.map(|c| c / 128.0);
         img.color = Color::srgba(r, g, b, quad.alpha / 128.0);
         let [x, y, w, h] = quad.dst;
@@ -966,6 +975,25 @@ mod tests {
         let pills: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Frame && q.dst[1] == 80.0 && q.src[3] == 40.0).map(|q| (q.src[0], q.dst)).collect();
         assert_eq!(pills, vec![(25.0, [136.0, 80.0, 96.0, (40 + HEAD) as f32]), (1.0, [408.0, 80.0, 96.0, (40 + HEAD) as f32])]);
         assert!(quads.iter().filter(|q| q.dst[0] == 240.0 && q.dst[1] >= 120.0 && q.dst[3] == 24.0).all(|q| q.rgb == WHITE));
+    }
+
+    /// F105b: a handicapped player's plate says so under its tag, in the room beside the face (a computer's rank
+    /// gives way to it); nobody handicapped, no mark.
+    #[test]
+    fn a_handicapped_player_is_marked() {
+        let t = table();
+        let plain = plate::Sizes::sample();
+        let marked = plate::Sizes { handicap: true, ..plain };
+        let v = View { table: &t, players: 2, slots: [0, 4, 4, 4], pill: [[128; 3]; 4], ranks: [None, Some(5), None, None], rank_rgb: [[128; 3]; 4], pulse: 0, sets_to_win: 1, words: [Some(plain), Some(marked), None, None] };
+        let quads = layout(&v);
+        let marks: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Handicap).collect();
+        assert_eq!(marks.len(), 1, "{marks:?}");
+        let [x, y, w, h] = marks[0].dst;
+        assert!(x >= 408.0 + 2.0 && x + w <= 408.0 + 44.0 + 1e-3, "beside 2P's face: {:?}", marks[0].dst);
+        assert!(y > RING_TOP + RING_CIRCLE / 2.0 && h > 4.0, "under the tag: {:?}", marks[0].dst);
+        assert!(!quads.iter().any(|q| q.tex == Tex::Rank), "the rank gives way");
+        let v = View { words: [Some(plain); 4], ..v };
+        assert!(!layout(&v).iter().any(|q| q.tex == Tex::Handicap));
     }
 
     /// The player on the left half: the rank in the room right of the face.

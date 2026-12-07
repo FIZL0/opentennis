@@ -729,8 +729,8 @@ struct Player {
     /// B800: on the Random card, a computer player's picked difficulty, a rank (`None`: Random, any rank);
     /// readying draws a character and costume that play at it ([`Menu::random_rank`]).
     random_rank: Option<u8>,
-    /// B40g1: the handicap, 0 none, 1 or 2 weights (△ on the confirm screen's plate, `handicap.rs`).
-    handicap: u8,
+    /// B40g1 / F105b: the handicap, five grades and the sweet-spot assist (1P's handicap sheet, `handicap.rs`).
+    handicap: crate::grades::Handicap,
     /// B369 / B382: the roster section the cursor is in (`tabs.rs`: a favorite is in two).
     tab: u8,
 }
@@ -816,6 +816,8 @@ struct Menu {
     flame: flame::Flame,
     /// B64: the court or umpire picker is open (on row `sel`), with the value it opened on (○ puts it back).
     picking: Option<usize>,
+    /// F105b: the handicap sheet, open on a player's card (`handicap.rs`).
+    sheet: Option<handicap::Sheet>,
     /// Concept: the device besides 1P's that tapped the local select's court / umpire strip and drives it.
     foot: Option<Dev>,
     /// B190: the custom grid's fit to the window.
@@ -956,6 +958,7 @@ impl Default for Menu {
             net: online::View::default(),
             flame: flame::Flame::default(),
             picking: None,
+            sheet: None,
             foot: None,
             grid: Grid::default(),
             add: default(),
@@ -1758,6 +1761,8 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         Screen::Gauntlet => gauntlet::layout(&mut d, m, hand_x),
         Screen::Challenge => challenge_screen::layout(&mut d, m, hand_x),
     }
+    // F105b: the handicap sheet over its player's card
+    handicap::sheet_draw(&mut d, m, text);
     // M136: the mod downloads / uploads under way, and the Reload popup once they've changed the mods (any screen)
     mods_screen::transfers_layout(&mut d, m);
     mods_screen::ask_layout(&mut d, m, hand_x);
@@ -2041,6 +2046,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, touch_seat::hold.after(step));
     app.add_systems(Update, takeover::updated.before(takeover::watch));
     app.add_systems(Update, last_picks::track.before(step));
+    app.add_systems(Update, handicap::own_grades.before(step));
     app.add_systems(Update, played_grades::keep_csv.run_if(resource_exists_and_changed::<TParam>));
     app.init_resource::<umpire_mods::Pics>().add_systems(Update, umpire_mods::load.before(draw));
     app.init_resource::<court_mods::Pics>().add_systems(Update, court_mods::load.before(draw));

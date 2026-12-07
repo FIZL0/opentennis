@@ -82,11 +82,11 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     let check = |a: &[String], m: &Menu| {
         assert_eq!(flag(a, "--sets").as_deref(), Some("2"), "best of 3: {a:?}");
         assert_eq!(flag(a, "--offbeat").as_deref(), Some("irregular"), "{a:?}");
-        assert_eq!((m.players[0].handicap, m.players[1].handicap), (0, 0), "{a:?}");
+        assert_eq!((m.players[0].handicap, m.players[1].handicap), (Default::default(), Default::default()), "{a:?}");
         assert_eq!(m.first_server(), (1, true), "2P (the computer player) serves first");
         assert!(a.windows(3).any(|w| w[0] == "--slot-mod" && w[2] == "mods/hst_m"), "the mod character plays: {a:?}");
     };
-    m.players[0].handicap = 2;
+    m.players[0].handicap = crate::grades::Handicap::from_weights(2);
     let a = play_rung(&mut m);
     check(&a, &m);
     // back from the match won (Play's rules back as they were); the next rung's match the same
@@ -136,10 +136,10 @@ fn a_run_saved_with_handicaps_plays_with_none() {
     let back: Run = serde_json::from_value(v).expect("loads");
     assert_eq!(back.rules, RunRules { sets: 1, mods: true, ..default() });
     let mut m = Menu { seats: [Some(Dev::Keys), None, None, None], ..default() };
-    m.players[1].handicap = 1;
+    m.players[1].handicap = crate::grades::Handicap::from_weights(1);
     m.gauntlet.run = Some(back);
     m.gauntlet_rules_apply();
-    assert_eq!((m.players[0].handicap, m.players[1].handicap), (0, 0));
+    assert_eq!((m.players[0].handicap, m.players[1].handicap), (Default::default(), Default::default()));
 }
 
 /// B826: Setup's First serve shows 1P by default (the run is against the computer) and lists no rule; ✕ steps 1P → 2P

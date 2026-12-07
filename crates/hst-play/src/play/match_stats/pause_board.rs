@@ -95,7 +95,7 @@ pub(super) fn build(
             Tex::Rank => panel_art.0[6].clone(),
             Tex::Board(k) => board_art.0[5 + k as usize].clone(),
             Tex::Slot => panel_art.0[1].clone(),
-            Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating => match words.image(q.tex) {
+            Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating | Tex::Handicap => match words.image(q.tex) {
                 Some(h) => h,
                 None => continue,
             },
@@ -106,7 +106,7 @@ pub(super) fn build(
             Tex::Hand => continue,
         };
         let [u, v, w, h] = q.src;
-        let rect = (!matches!(q.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
+        let rect = (!matches!(q.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Ribbon(_) | Tex::Title | Tex::Rating | Tex::Handicap | Tex::Sweet)).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = q.rgb.map(|c| c / 128.0);
         board.quads.push(BoardQuad { image, rect, dst: q.dst, color: Color::srgba(r, g, b, q.alpha / 128.0) });
     }
