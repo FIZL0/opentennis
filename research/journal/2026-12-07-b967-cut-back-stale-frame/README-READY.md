@@ -66,7 +66,7 @@ In crates/hst-play/src/play/cutaway_dissolve.rs:
 
 ## After
 
-Same resize run on the fix (context/b967/after6): both cut backs hold
+Same resize run on the fix (context/b967/after6; after7 after the review change): both cut backs hold
 the close-up's last frame, then fade into the next point's set-up.
 
 ## Not verified / not 1:1
@@ -80,3 +80,8 @@ the close-up's last frame, then fade into the next point's set-up.
   it is ours, and it was not checked against the original.
 - Needs a human look: the before/after page for the person is waiting on
   approval of the fix.
+- After the spec review, a picture resized in a frame no longer counts as
+  holding a frame until a later frame's copy draws into it. So a resize
+  in the frame or two before the serve gives a plain cut back with no
+  fade (seen once in after7, first point). That is a plain cut, not an
+  old picture.

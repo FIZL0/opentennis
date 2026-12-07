@@ -349,16 +349,13 @@ fn draw(
         && images.get(&rig.picture).is_some_and(|i| i.size() != size)
     {
         images.get_mut(&rig.picture).expect("checked").resize(Extent3d { width: size.x.max(1), height: size.y.max(1), depth_or_array_layers: 1 });
-        // B967: the composite reads the new picture (a new material, as the copy's above), which this frame's copy (if on)
-        // is the first to draw into
+        // B967: the composite reads the new picture (a new material, as the copy's above); it holds a frame once a later
+        // frame's copy has drawn into it (this frame's may still read the scene image's old texture)
         dis.picture_lost();
         let weight = dis.run.as_ref().map_or(0.0, |r| 1.0 - r.share(a));
         rig.material = materials.add(DissolveMaterial { weight: Vec4::new(weight, 0.0, 0.0, 0.0), picture: rig.picture.clone() });
         if let Ok(mut m) = quads.get_mut(rig.quads[0]) {
             m.0 = rig.material.clone();
-        }
-        if dis.keep {
-            dis.copy_drawn();
         }
     }
     let (clear, msaa) = (main.clear_color, *msaa);
