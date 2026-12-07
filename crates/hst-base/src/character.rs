@@ -15,6 +15,8 @@ use hst_data::{ani, iso::Iso, mdl, mor, mtl, xb::Archive};
 use hst_sim::pose::{arm_table, ArmTable, Clip, Path, Skeleton};
 use hst_sim::motion::{Clock, Fade};
 
+pub mod face_warp;
+
 /// Where the loaders put their assets: the world's `Assets`, or a [`Staged`] set built off the main thread.
 pub trait Store<A: Asset> {
     fn add(&mut self, asset: A) -> Handle<A>;
@@ -478,21 +480,55 @@ pub fn texture_faces(
     mut gs: ResMut<Assets<crate::gs::GsMaterial>>,
     time: Res<Time>,
     mut shown: Local<HashMap<Entity, FaceShown>>,
+    mut images: ResMut<Assets<Image>>,
+    mut warped: Local<HashMap<Entity, (Handle<Image>, Handle<Image>, Vec<f32>)>>,
 ) {
     shown.retain(|e, _| rigs.contains(*e));
+    warped.retain(|e, _| rigs.contains(*e));
+    let mut held = Vec::new();
     for (e, rig, w, children) in &rigs {
         let Some(face) = &rig.data.texture_face else { continue };
-        let (srgb, raw) = face.show(w.weights(), shown.entry(e).or_default(), time.elapsed_secs());
+        let w = face_warp::force(&rig.data.morph_names, w.weights(), &mut held);
+        let (srgb, raw) = match face_warp::warp() {
+            Some(warp) => warp_face(warp, face, &rig.data.morph_names, w, warped.entry(e).or_default(), &mut images),
+            None => face.show(w, shown.entry(e).or_default(), time.elapsed_secs()).clone(),
+        };
+        let (srgb, raw) = (&srgb, &raw);
+        let ours = |t: &Handle<Image>| face.holds(t) || warped.get(&e).is_some_and(|x| x.0 == *t || x.1 == *t);
         for (s, g) in parts.iter_many(children).flatten() {
             // only the face's draws carry a face texture; touch them only on a change
-            if let Some(m) = s.filter(|m| std_materials.get(&m.0).and_then(|m| m.base_color_texture.as_ref()).is_some_and(|t| t != srgb && face.holds(t))) {
+            if let Some(m) = s.filter(|m| std_materials.get(&m.0).and_then(|m| m.base_color_texture.as_ref()).is_some_and(|t| t != srgb && ours(t))) {
                 std_materials.get_mut(&m.0).unwrap().base_color_texture = Some(srgb.clone());
             }
-            if let Some(m) = g.filter(|m| gs.get(&m.0).and_then(|m| m.texture.as_ref()).is_some_and(|t| t != raw && face.holds(t))) {
+            if let Some(m) = g.filter(|m| gs.get(&m.0).and_then(|m| m.texture.as_ref()).is_some_and(|t| t != raw && ours(t))) {
                 gs.get_mut(&m.0).unwrap().texture = Some(raw.clone());
             }
         }
     }
+}
+
+/// B974 (debug, `HST_FACE_WARP`): the rig's warp-face textures (sRGB, raw), redrawn when its channel weights change.
+fn warp_face(warp: &face_warp::Warp, face: &TextureFace, names: &[String], w: &[f32], rig: &mut (Handle<Image>, Handle<Image>, Vec<f32>), images: &mut Assets<Image>) -> (Handle<Image>, Handle<Image>) {
+    let now: Vec<f32> = face.channels.iter().map(|c| w.get(c.0).copied().unwrap_or(0.0)).collect();
+    if rig.0 == Handle::default() || rig.2 != now {
+        let px = warp.draw(face.channels.iter().zip(&now).filter_map(|(c, x)| Some((names.get(c.0)?.as_str(), *x))));
+        let size = bevy::render::render_resource::Extent3d { width: warp.width, height: warp.height, depth_or_array_layers: 1 };
+        let sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor { address_mode_u: bevy::image::ImageAddressMode::Repeat, address_mode_v: bevy::image::ImageAddressMode::Repeat, ..bevy::image::ImageSamplerDescriptor::linear() });
+        let image = |format| {
+            let mut i = Image::new(size, bevy::render::render_resource::TextureDimension::D2, px.clone(), format, RenderAssetUsages::RENDER_WORLD);
+            i.sampler = sampler.clone();
+            i
+        };
+        let (srgb, raw) = (image(bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb), image(bevy::render::render_resource::TextureFormat::Rgba8Unorm));
+        if rig.0 == Handle::default() {
+            *rig = (images.add(srgb), images.add(raw), now);
+        } else {
+            _ = images.insert(&rig.0, srgb);
+            _ = images.insert(&rig.1, raw);
+            rig.2 = now;
+        }
+    }
+    (rig.0.clone(), rig.1.clone())
 }
 
 /// A motion's face: per bound track its morph target, ticks and weights, and the face clock's length; its `.UVA`
