@@ -422,8 +422,14 @@ mod tests {
 
     const ISO: &str = hst_data::fixture::ISO_PATH;
     const FIXTURE: &str = "fixtures/round1.bin";
+    /// T138: the MB one test match app peaks at alone, and a test that runs two of them side by side.
+    const APP_MB: u32 = 310;
+    const TWO_APPS_MB: u32 = 390;
 
     fn app() -> App {
+        // T138: a heavy turn (`heavy_tests`): a match app holds ~310 MB, flat over the ticks; a dozen of these tests
+        // building theirs at once took the test binary past 1 GB. A test with two apps takes its bigger turn first.
+        crate::play::heavy_tests::take(APP_MB);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -662,6 +668,7 @@ mod tests {
             return;
         };
         let pads: Vec<_> = hst_sim::replay::frames(&data).iter().take(900).map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
+        crate::play::heavy_tests::take(TWO_APPS_MB);
         let sounding = || {
             let mut app = app();
             let mut iso = hst_data::fixture::iso().unwrap();
@@ -705,6 +712,7 @@ mod tests {
             return;
         };
         let pads: Vec<_> = hst_sim::replay::frames(&data).iter().take(1200).map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
+        crate::play::heavy_tests::take(TWO_APPS_MB);
         let (mut a, mut b) = (app(), app());
         assert_eq!(run(&mut a, &pads[..300]), run(&mut b, &pads[..300]));
         {
