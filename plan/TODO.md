@@ -29,7 +29,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **T130** (follow-up, normal) The SDL3 C build (sdl3-src 3.4.20, via sdl3-sys) fails on this machine since GCC 16.2 / glibc 2.44: SDL_posixprocess.c calls posix_spawn_file_actions_addchdir, which glibc's spawn.h does not declare (only the _np variant), so every check.sh and gate build stops before tests. Workaround that works: CFLAGS="-Dposix_spawn_file_actions_addchdir=posix_spawn_file_actions_addchdir_np". Fix properly: bump sdl3-src/sdl3-sys to a release that handles it, or set that define for the sdl3 build in the repo's build config. | files: Cargo.toml, tools/check.sh
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
