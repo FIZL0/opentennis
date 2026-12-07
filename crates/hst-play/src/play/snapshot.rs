@@ -424,6 +424,9 @@ mod tests {
     const FIXTURE: &str = "fixtures/round1.bin";
 
     fn app() -> App {
+        // T137: a heavy turn (`heavy_tests`): one of these worlds played through a rally peaks at about 320 MB alone;
+        // free to overlap, three snapshot tests at once held 1 GB (charged to one of them by the memory watch)
+        crate::play::heavy_tests::take(320);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -662,6 +665,8 @@ mod tests {
             return;
         };
         let pads: Vec<_> = hst_sim::replay::frames(&data).iter().take(900).map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
+        // T137: two worlds at once peak at about 400 MB: the bigger turn first (`app` keeps the one held)
+        crate::play::heavy_tests::take(400);
         let sounding = || {
             let mut app = app();
             let mut iso = hst_data::fixture::iso().unwrap();
@@ -705,6 +710,8 @@ mod tests {
             return;
         };
         let pads: Vec<_> = hst_sim::replay::frames(&data).iter().take(1200).map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
+        // T137: two worlds at once peak at about 400 MB alone: the bigger turn first (`app` keeps the one held)
+        crate::play::heavy_tests::take(400);
         let (mut a, mut b) = (app(), app());
         assert_eq!(run(&mut a, &pads[..300]), run(&mut b, &pads[..300]));
         {
