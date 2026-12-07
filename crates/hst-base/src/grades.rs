@@ -46,6 +46,155 @@ pub fn graded_row(own: &[String], rows: &[Vec<String>], grades: &[[u8; 5]], grad
     out
 }
 
+/// K23: [`graded_row`] with only some categories graded: a `None` category keeps `own`'s cells. All `None` gives `own`
+/// back untouched.
+pub fn graded_some(own: &[String], rows: &[Vec<String>], grades: &[[u8; 5]], grade: [Option<u8>; 5]) -> Vec<String> {
+    let full = graded_row(own, rows, grades, grade.map(|g| g.unwrap_or(0)));
+    let mut out = own.to_vec();
+    for (_, cells) in CATEGORIES.iter().enumerate().filter(|&(k, _)| grade[k].is_some()) {
+        for &c in cells.iter().filter(|&&c| c < own.len()) {
+            out[c] = full[c].clone();
+        }
+    }
+    out
+}
+
+/// The grade letters, F (0) to [`S`].
+pub const LETTERS: [char; 7] = ['F', 'E', 'D', 'C', 'B', 'A', 'S'];
+
+/// K23: one category of a player's handicap: the character's own grade, a grade (0 F … [`S`]), or so many grades
+/// below their own (never below F).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Grade {
+    #[default]
+    Own,
+    At(u8),
+    Down(u8),
+}
+
+/// K23: a player's match handicap: a [`Grade`] in each of the select's five categories (Serve, Stroke, Volley,
+/// Impact, Footwork) and the sweet-spot assist (every hit of theirs a sweet one). The default is none: the player
+/// plays exactly as their character. Written as a `--handicap` word ([`Handicap::word`]), which is also how it is
+/// kept in saves and sent online.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Handicap {
+    pub grades: [Grade; 5],
+    pub assist: bool,
+}
+
+impl Handicap {
+    /// The old Set Handicap's weights (`--handicap 0,1,2`): one weight is Footwork one grade down, two weights
+    /// three grades down (so the player still wears as many); anything else none.
+    pub fn from_weights(level: u8) -> Handicap {
+        let down = match level {
+            1 => 1,
+            2 => 3,
+            _ => return Handicap::default(),
+        };
+        let mut h = Handicap::default();
+        h.grades[4] = Grade::Down(down);
+        h
+    }
+
+    /// No handicap: every grade the character's own, no assist.
+    pub fn is_none(&self) -> bool {
+        *self == Handicap::default()
+    }
+
+    /// The grade each category plays at for a character whose own grades are `own`, None where that is their own
+    /// (so the row keeps its own cells, [`graded_some`]).
+    pub fn grades(&self, own: [u8; 5]) -> [Option<u8>; 5] {
+        std::array::from_fn(|k| {
+            let at = match self.grades[k] {
+                Grade::Own => own[k],
+                Grade::At(g) => g.min(S),
+                Grade::Down(n) => own[k].saturating_sub(n),
+            };
+            (at != own[k]).then_some(at)
+        })
+    }
+
+    /// The weights worn on the calves for a character whose own grades are `own`: none unless Footwork is lowered,
+    /// one for one or two grades down, two for three or more.
+    pub fn weights(&self, own: [u8; 5]) -> u8 {
+        let at = self.grades(own)[4].unwrap_or(own[4]);
+        match own[4].saturating_sub(at) {
+            0 => 0,
+            1 | 2 => 1,
+            _ => 2,
+        }
+    }
+
+    /// One player's `--handicap` word: `0`, `1` or `2` (the old weights, [`Handicap::from_weights`]), or five
+    /// characters, one a category, each `-` (own), a grade letter `F`…`A`/`S`, or a digit 1–6 (that many grades
+    /// down), with `+` after for the assist (`-----+`: the assist alone). None for anything else.
+    pub fn parse(word: &str) -> Option<Handicap> {
+        let word = word.trim();
+        let (body, assist) = match word.strip_suffix('+') {
+            Some(b) => (b, true),
+            None => (word, false),
+        };
+        if !assist && let Ok(level) = body.parse::<u8>() {
+            return (level <= 2).then(|| Handicap::from_weights(level));
+        }
+        let chars: Vec<char> = body.chars().collect();
+        if chars.len() != 5 {
+            return None;
+        }
+        let mut grades = [Grade::Own; 5];
+        for (g, c) in grades.iter_mut().zip(chars) {
+            *g = match c.to_ascii_uppercase() {
+                '-' => Grade::Own,
+                d @ '1'..='6' => Grade::Down(d as u8 - b'0'),
+                l => Grade::At(LETTERS.iter().position(|&x| x == l)? as u8),
+            };
+        }
+        Some(Handicap { grades, assist })
+    }
+
+    /// The `--handicap` word [`Handicap::parse`] reads back: `0` for none, else the five characters (and `+`).
+    pub fn word(&self) -> String {
+        if self.is_none() {
+            return "0".into();
+        }
+        let mut w: String = self
+            .grades
+            .iter()
+            .map(|g| match *g {
+                Grade::Own => '-',
+                Grade::At(g) => LETTERS[g.min(S) as usize],
+                Grade::Down(n) => (b'0' + n.clamp(1, 6)) as char,
+            })
+            .collect();
+        if self.assist {
+            w.push('+');
+        }
+        w
+    }
+}
+
+impl serde::Serialize for Handicap {
+    fn serialize<Ser: serde::Serializer>(&self, s: Ser) -> Result<Ser::Ok, Ser::Error> {
+        s.serialize_str(&self.word())
+    }
+}
+
+/// Reads a word ([`Handicap::parse`]) or the old weights' number (saves from before K23).
+impl<'de> serde::Deserialize<'de> for Handicap {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Weights(u8),
+            Word(String),
+        }
+        Ok(match Wire::deserialize(d)? {
+            Wire::Weights(level) => Handicap::from_weights(level),
+            Wire::Word(w) => Handicap::parse(&w).ok_or_else(|| serde::de::Error::custom(format!("handicap {w:?}")))?,
+        })
+    }
+}
+
 /// Serv POW, Strk POW, Voley POW: the columns a character's shots fly by (its trajectory tables and shot records are
 /// authored from them), so a mod's come from whoever's serve, strokes and volleys it hits.
 pub const POWER: [usize; 3] = [12, 13, 14];
@@ -252,6 +401,57 @@ mod tests {
         for c in [0, 11, 23, 55, 64] {
             assert_eq!(out[c], own[c], "cell {c} is the character's own");
         }
+    }
+
+    /// K23: a handicap's graded categories take the stock grade row's cells and leave the rest as the character's;
+    /// own grades (or a grade equal to their own) leave the row untouched.
+    #[test]
+    fn handicap_grades_some_categories() {
+        let num = |n: i32| -> Vec<String> { (0..67).map(|c| (n * 100 + c).to_string()).collect() };
+        let rows = vec![num(1), num(3), num(9)];
+        let grades = [[5, 0, 0, 0, 0], [5, 0, 1, 0, 0], [0, 5, 2, 3, 4]];
+        let own = num(7);
+        assert_eq!(graded_some(&own, &rows, &grades, [None; 5]), own);
+        let own_grades = [2, 2, 2, 2, 4];
+        assert_eq!(Handicap::default().grades(own_grades), [None; 5]);
+        let mut h = Handicap::default();
+        h.grades[4] = Grade::At(4);
+        assert_eq!(h.grades(own_grades), [None; 5], "B Footwork for a B mover is their own");
+        h.grades[0] = Grade::At(0);
+        let out = graded_some(&own, &rows, &grades, h.grades(own_grades));
+        let stock = graded_row(&own, &rows, &grades, [0, 0, 0, 0, 0]);
+        for c in SERVE {
+            assert_eq!(out[*c], stock[*c], "Serve F: the F servers' cell {c}");
+        }
+        for c in STROKE.iter().chain(VOLLEY).chain(IMPACT).chain(FOOTWORK) {
+            assert_eq!(out[*c], own[*c], "cell {c} is the character's own");
+        }
+        assert_eq!(out[0], own[0]);
+    }
+
+    /// K23: the `--handicap` word, the old 0/1/2 weights as Footwork down, and the weights a lowered Footwork wears.
+    #[test]
+    fn handicap_words_and_weights() {
+        let fw = |g: Grade| Handicap { grades: [Grade::Own, Grade::Own, Grade::Own, Grade::Own, g], assist: false };
+        assert_eq!(Handicap::parse("0"), Some(Handicap::default()));
+        assert_eq!(Handicap::parse("1"), Some(fw(Grade::Down(1))));
+        assert_eq!(Handicap::parse("2"), Some(fw(Grade::Down(3))));
+        assert_eq!(Handicap::parse("3"), None);
+        let h = Handicap::parse("Fb-2S+").unwrap();
+        assert_eq!(h, Handicap { grades: [Grade::At(0), Grade::At(4), Grade::Own, Grade::Down(2), Grade::At(S)], assist: true });
+        assert_eq!(h.word(), "FB-2S+");
+        assert_eq!(Handicap::parse("-----+").unwrap().word(), "-----+");
+        for bad in ["", "----", "------", "--x--", "1+", "-----++"] {
+            assert_eq!(Handicap::parse(bad), None, "{bad:?}");
+        }
+        assert_eq!(Handicap::default().word(), "0");
+        let own = [3, 3, 3, 3, 3];
+        assert_eq!([Grade::Own, Grade::Down(1), Grade::Down(2), Grade::Down(3), Grade::At(0), Grade::At(5)].map(|g| fw(g).weights(own)), [0, 1, 1, 2, 2, 0]);
+        assert_eq!(fw(Grade::Down(3)).weights([0, 0, 0, 0, 1]), 1, "never below F");
+        assert_eq!(fw(Grade::Down(1)).grades([0; 5]), [None; 5], "F Footwork one down is still their own");
+        // saves and the lobby: a word, or the old weights' number
+        assert_eq!(serde_json::to_string(&h).unwrap(), "\"FB-2S+\"");
+        assert_eq!(serde_json::from_str::<[Handicap; 2]>("[2, \"-----+\"]").unwrap(), [fw(Grade::Down(3)), Handicap { assist: true, ..Handicap::default() }]);
     }
 
     /// Every stock row reads back as its own grades, and a row past the roster's best is an S.

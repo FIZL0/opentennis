@@ -266,9 +266,9 @@ pub struct Setup {
     pub outfits: Vec<usize>,
     /// Seats 1P..4P with a person at them (the rest are the computer).
     pub humans: [bool; 4],
-    /// The hand toggle and handicap, by match player.
+    /// The hand toggle and handicap (K23: a `--handicap` word; old saves' weights read as Footwork down), by match player.
     pub swap_hands: [bool; 4],
-    pub handicaps: [u8; 4],
+    pub handicaps: [crate::grades::Handicap; 4],
     pub court: usize,
     pub stage: Option<u32>,
     pub umpire: u8,
@@ -329,7 +329,7 @@ impl Setup {
             outfits: args.outfits.clone(),
             humans,
             swap_hands: w.get_resource::<super::hand_swap::SwapHands>().map_or([false; 4], |s| s.0),
-            handicaps: w.get_resource::<super::handicap::Handicaps>().map_or([0; 4], |h| h.0),
+            handicaps: w.get_resource::<super::handicap::Handicaps>().map_or_else(Default::default, |h| h.0),
             court: args.court,
             stage: args.stage,
             umpire: args.umpire,

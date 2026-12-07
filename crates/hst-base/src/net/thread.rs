@@ -1577,7 +1577,7 @@ impl Hosted {
         // change (characters, costumes, hands, people or the computer), the match picks up at its score with them
         let locked = matches!(
             c,
-            Some(Cmd::Venue(..) | Cmd::UmpireMod(_) | Cmd::CourtMod(_) | Cmd::RandomCourt(_) | Cmd::Doubles(_) | Cmd::Swap(..) | Cmd::Handicap(..) | Cmd::Vanilla(_) | Cmd::NoMarks(_) | Cmd::Team(_))
+            Some(Cmd::Venue(..) | Cmd::UmpireMod(_) | Cmd::CourtMod(_) | Cmd::RandomCourt(_) | Cmd::Doubles(_) | Cmd::Swap(..) | Cmd::Handicap(..) | Cmd::Grades(..) | Cmd::Vanilla(_) | Cmd::NoMarks(_) | Cmd::Team(_))
         );
         if locked && self.room.resuming() && self.starting.is_none() {
             return true;
@@ -1629,13 +1629,14 @@ impl Hosted {
                 broadcast(&self.joined, &Msg::Room(self.room.clone()));
                 cx.say(Event::Room(self.room.clone()));
             }
-            Some(c @ (Cmd::Bot(..) | Cmd::Doubles(_) | Cmd::Swap(..) | Cmd::Handicap(..))) if self.starting.is_none() => {
+            Some(c @ (Cmd::Bot(..) | Cmd::Doubles(_) | Cmd::Swap(..) | Cmd::Handicap(..) | Cmd::Grades(..))) if self.starting.is_none() => {
                 let changed = match c {
                     Cmd::Bot(i, p) => self.room.bot(i, p),
                     // F9: singles or doubles leaves a tournament
                     Cmd::Doubles(d) => std::mem::take(&mut self.room.tour) | self.room.leave_team() | self.room.set_doubles(d),
                     Cmd::Swap(a, b) => self.room.swap(a, b),
                     Cmd::Handicap(i, h) => self.room.set_handicap(i, h),
+                    Cmd::Grades(i, h) => self.room.set_grades(i, h),
                     _ => false,
                 };
                 if changed {

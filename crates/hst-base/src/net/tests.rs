@@ -289,6 +289,30 @@ fn handicaps_are_the_hosts_and_stay_on_their_seats() {
     assert!(!serde_json::to_string(&Pick::disc(0, 0)).unwrap().contains("handicap"), "none: not on the wire");
 }
 
+/// K23: the host's handicap grades stay on their seats as the old weights do: through a peer's new picks, a
+/// computer's new pick and going vanilla; a guest's picks bring none; the room carries them to every peer.
+#[test]
+fn handicap_grades_are_the_hosts_and_stay_on_their_seats() {
+    use crate::grades::Handicap;
+    let fb = Handicap::parse("F---B+").unwrap();
+    let mut r = room(true);
+    assert!(r.take("host", &[Pick::disc(0, 0)]));
+    assert!(r.take("g", &[Pick { grades: fb, ..Pick::disc(0, 0) }]), "seated");
+    let set = |r: &Room| r.seats.iter().map(|s| s.as_ref().map(|s| s.pick.grades)).collect::<Vec<_>>();
+    assert_eq!(set(&r)[1], Some(Handicap::default()), "a joining guest brings none");
+    let v = r.ver;
+    assert!(r.set_grades(1, fb) && r.ver == v + 1);
+    assert!(!r.set_grades(1, fb) && !r.set_grades(3, fb), "no change, an open seat");
+    assert!(r.repick("g", &[Pick::disc(5, 0)]));
+    assert_eq!(set(&r)[1], Some(fb), "the guest's own pick doesn't change it");
+    assert!(r.bot(2, Some(Pick::disc(6, 0))) && r.set_grades(2, fb) && r.bot(2, Some(Pick::disc(7, 1))));
+    assert_eq!(set(&r)[2], Some(fb), "a computer picked again keeps it");
+    assert!(r.set_vanilla(true) && set(&r)[1] == Some(fb));
+    let wire: Room = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+    assert_eq!(set(&wire), set(&r));
+    assert!(!serde_json::to_string(&Pick::disc(0, 0)).unwrap().contains("grades"), "none: not on the wire");
+}
+
 /// F32b: the host's first server: Random over the four by its dice with a person on each team (the computer
 /// partner too), 1P's with a team all computer players; it rides the room to every guest.
 #[test]

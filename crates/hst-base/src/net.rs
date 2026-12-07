@@ -213,6 +213,10 @@ pub struct Pick {
     /// ([`Cmd::Handicap`]): the seat keeps it through its peer's new picks, and a guest's own picks come in without one.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub handicap: u8,
+    /// K23: the player's handicap grades and assist (`--handicap`'s word). The host's alone ([`Cmd::Grades`]), kept on
+    /// the seat as `handicap` is; a set one stands in for `handicap` in the match.
+    #[serde(default, skip_serializing_if = "crate::grades::Handicap::is_none")]
+    pub grades: crate::grades::Handicap,
 }
 
 fn is_zero(h: &u8) -> bool {
@@ -221,7 +225,7 @@ fn is_zero(h: &u8) -> bool {
 
 impl Pick {
     pub fn disc(char: usize, costume: usize) -> Pick {
-        Pick { char, costume, r#mod: None, random: false, swap: false, handicap: 0 }
+        Pick { char, costume, r#mod: None, random: false, swap: false, handicap: 0, grades: Default::default() }
     }
 }
 
@@ -512,7 +516,7 @@ impl Room {
     fn rejoin_saved(&mut self, peer: &str, pick: &Pick) -> bool {
         let Some(i) = self.rejoin_seat() else { return false };
         let saved = self.resume.as_ref().and_then(|r| r.saved.seats.get(i).cloned().flatten()).map(|s| s.pick);
-        self.seats[i] = Some(Seat { peer: peer.into(), pick: saved.unwrap_or_else(|| Pick { handicap: 0, ..pick.clone() }) });
+        self.seats[i] = Some(Seat { peer: peer.into(), pick: saved.unwrap_or_else(|| Pick { handicap: 0, grades: Default::default(), ..pick.clone() }) });
         self.picking.remove(peer);
         self.ready.remove(peer);
         self.ver += 1;
@@ -603,8 +607,8 @@ impl Room {
             return false;
         }
         // B40g3: a computer picked again keeps its handicap
-        let handicap = self.seats[i].as_ref().map_or(0, |s| s.pick.handicap);
-        self.seats[i] = pick.map(|pick| Seat { peer: CPU.into(), pick: Pick { handicap, ..pick } });
+        let (handicap, grades) = self.seats[i].as_ref().map_or((0, Default::default()), |s| (s.pick.handicap, s.pick.grades));
+        self.seats[i] = pick.map(|pick| Seat { peer: CPU.into(), pick: Pick { handicap, grades, ..pick } });
         self.ver += 1;
         true
     }
@@ -633,6 +637,19 @@ impl Room {
         match self.seats.get_mut(i).and_then(Option::as_mut) {
             Some(s) if h <= 2 && s.pick.handicap != h => {
                 s.pick.handicap = h;
+                self.ver += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// K23: the host's handicap grades and assist for the player in seat `i`; false (no change) for an open seat or
+    /// the ones it has.
+    fn set_grades(&mut self, i: usize, h: crate::grades::Handicap) -> bool {
+        match self.seats.get_mut(i).and_then(Option::as_mut) {
+            Some(s) if s.pick.grades != h => {
+                s.pick.grades = h;
                 self.ver += 1;
                 true
             }
@@ -805,7 +822,7 @@ impl Room {
         let mut free = first.iter().copied().chain(rest).filter(|&i| self.seats[i].is_none()).collect::<Vec<_>>().into_iter();
         for pick in picks {
             // B40g3: the host sets handicaps, a joining peer brings none
-            self.seats[free.next().unwrap()] = Some(Seat { peer: peer.into(), pick: Pick { handicap: 0, ..pick.clone() } });
+            self.seats[free.next().unwrap()] = Some(Seat { peer: peer.into(), pick: Pick { handicap: 0, grades: Default::default(), ..pick.clone() } });
         }
         self.ver += 1;
         true
@@ -821,7 +838,7 @@ impl Room {
             return self.rejoin_saved(peer, &picks[0]);
         }
         if held > 0 && picks.len() == held + 1 && !self.team_full(1) && let Some(i) = self.seats.iter().position(Option::is_none) {
-            self.seats[i] = Some(Seat { peer: peer.into(), pick: Pick { handicap: 0, ..picks[0].clone() } });
+            self.seats[i] = Some(Seat { peer: peer.into(), pick: Pick { handicap: 0, grades: Default::default(), ..picks[0].clone() } });
         }
         let mut held: Vec<&mut Seat> = self.seats.iter_mut().flatten().filter(|s| s.peer == peer).collect();
         if held.len() != picks.len() || picks.is_empty() {
@@ -829,7 +846,7 @@ impl Room {
         }
         for (s, p) in held.iter_mut().zip(picks) {
             // B40g3: the seat's handicap is the host's, whatever the peer picks
-            s.pick = Pick { handicap: s.pick.handicap, ..p.clone() };
+            s.pick = Pick { handicap: s.pick.handicap, grades: s.pick.grades, ..p.clone() };
         }
         self.picking.remove(peer);
         self.ready.remove(peer);
@@ -854,7 +871,7 @@ impl Room {
         for s in self.seats.iter_mut().flatten() {
             if let Some(w) = s.pick.r#mod.take() {
                 // B520: a Random draw stays Random, the hand toggle stays
-                s.pick = Pick { random: s.pick.random, swap: s.pick.swap, handicap: s.pick.handicap, ..Pick::disc(w.donor, 0) };
+                s.pick = Pick { random: s.pick.random, swap: s.pick.swap, handicap: s.pick.handicap, grades: s.pick.grades, ..Pick::disc(w.donor, 0) };
             }
         }
         self.ver += 1;
@@ -1457,6 +1474,8 @@ pub enum Cmd {
     Swap(usize, usize),
     /// B40g3: the host's Set Handicap (0..=2 weights) for the player in a seat, a person's or the computer's.
     Handicap(usize, u8),
+    /// K23: the host's handicap grades and assist for the player in a seat, a person's or the computer's.
+    Grades(usize, crate::grades::Handicap),
     /// B213: the host's lobby private (unlisted) or public.
     Private(bool),
     /// The host's lobby vanilla (no mods) or not.

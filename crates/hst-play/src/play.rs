@@ -721,6 +721,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(tornado::plugin);
     app.add_plugins(replay_pace::plugin);
     app.add_plugins(offbeat::plugin);
+    app.add_plugins(handicap::plugin);
     app.add_plugins(weather::plugin);
     app.add_plugins(widescreen::plugin);
     app.add_plugins(heard::plugin);
@@ -1482,7 +1483,7 @@ pub fn setup(
             mod_match::apply(&mut game, i, &mut iso, &shot_params, m, outfit, &mut voices);
         }
         hand_swap::apply(&mut game, i, swap.as_deref());
-        handicap::apply(&mut game, i, handicaps.as_deref());
+        handicap::apply(&mut game, &mut iso, match_mod.as_deref(), i, handicaps.as_deref());
         challenge_setup::apply(&mut game, &mut iso, i, c);
         // a CPU gets an AI object, and so does a human beside a CPU partner; making one restarts the AI generator
         // ponytail: who is human is taken from the pads at setup
@@ -2368,7 +2369,7 @@ fn serve_turn(g: &mut Game, i: usize, stick: Vec2, press: Option<i32>) {
                         } else {
                             press.unwrap_or(0)
                         };
-                        let (grade, offset) = offbeat::sweet(g, grades[k], k as i32 - SWEET_FRAME);
+                        let (grade, offset) = offbeat::sweet(g, i, grades[k], k as i32 - SWEET_FRAME);
                         s.swing = Some(ServeSwing { left: k as u32, frames: k as u32, offset, grade, kind, from: pos });
                         whoosh(g, i, 0, kind);
                     }
@@ -2814,7 +2815,7 @@ fn find_contact(g: &Game, i: usize) -> Option<Contact> {
     let p = &g.players[i];
     let path = recorded_path(g, swing::whiff_horizon(&g.reaches[i]));
     let s = swing::search(&g.reaches[i], &path, p.pos, p.end, p.kind)?;
-    let (grade, offset) = offbeat::sweet(g, g.reaches[i].grades[s.frame], s.frame as i32 - SWEET_FRAME);
+    let (grade, offset) = offbeat::sweet(g, i, g.reaches[i].grades[s.frame], s.frame as i32 - SWEET_FRAME);
     Some(Contact { frames: s.frame as u32, swing: s, grade, offset, cancelled: false })
 }
 
@@ -3240,7 +3241,7 @@ fn dive_frame(g: &mut Game, i: usize, aim: &impl Fn(&mut Game) -> Vec2) {
         let stick = aim(g);
         let kind = hst_sim::shot::stick_kind(branch::DIVE, g.players[i].kind, [stick.x, stick.y], end);
         let (grade, offset) = swing::dive_lock(d.frame);
-        let (grade, offset) = offbeat::sweet(g, grade, offset);
+        let (grade, offset) = offbeat::sweet(g, i, grade, offset);
         let target = aim_target(g, i, stick, branch::DIVE, kind, offset, false, 0.0);
         g.timing_error = Some(timing::dive_error(g, i, &d, g.players[i].kind == kind::LOB));
         g.mis_hit = Some(timing::mis_hit(g, i, (branch::DIVE, grade, kind), true));

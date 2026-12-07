@@ -58,7 +58,7 @@ struct Cli {
     swap_hands: play::hand_swap::SwapHands,
     /// `--names a,,b`: the players' names by match slot (B371, `play::name_tags`).
     names: play::name_tags::Names,
-    /// B40g1: `--handicap 0,1,2,0`: each match slot's weights (`play::handicap`).
+    /// K23: `--handicap F---B+,0,…`: each match slot's handicap grades and assist, or the old 0/1/2 weights (`play::handicap`).
     handicaps: play::handicap::Handicaps,
     /// B40g2: `--offbeat irregular,slow,turbo,ghost`: the match's offbeat rules (`play::offbeat`).
     offbeat: play::offbeat::Offbeat,

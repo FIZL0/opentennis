@@ -14,11 +14,13 @@ pub(super) fn label(h: u8) -> &'static str {
     ["No handicap", "1 weight", "2 weights"][h.min(2) as usize]
 }
 
-/// B616: what a level does to the player in the match: "runs N% slower", N from the run-speed size the match really
-/// uses (`hst_sim::player::handicap_size`); none without weights.
+/// B616: what a level does to the player in the match: K23 lowers their Footwork ("Footwork N down", N the grades the
+/// match really takes, `grades::Handicap::from_weights`); none without weights.
 pub(super) fn effect(h: u8) -> Option<String> {
-    let slower = 100 - hst_sim::player::handicap_size(h);
-    (slower != 0).then(|| format!("runs {slower}% slower"))
+    match crate::grades::Handicap::from_weights(h).grades[4] {
+        crate::grades::Grade::Down(n) => Some(format!("Footwork {n} down")),
+        _ => None,
+    }
 }
 
 /// B616: a level's words, the level and what it does ("1 weight · runs 20% slower"), as the cards and the lobby's
@@ -349,7 +351,7 @@ mod tests {
         app.add_systems(Startup, super::super::super::setup);
         app.update();
         let g = app.world().resource::<super::super::super::Game>();
-        assert_eq!([0, 1].map(|i| crate::play::handicap::size(g, i)), [80, 70]);
+        assert_eq!([0, 1].map(|i| crate::play::handicap::weights(g, i)), [1, 2]);
         let parts = app.world_mut().query_filtered::<Entity, With<crate::character::WornGs>>().iter(app.world()).count();
         assert!(parts > 0 && parts.is_multiple_of(3), "one weight's parts on Ashley, two on Carol: {parts}");
     }

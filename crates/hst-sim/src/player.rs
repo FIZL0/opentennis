@@ -779,28 +779,27 @@ pub struct Body {
     /// Where the body should face and where it faces.
     pub target: [f32; 4],
     pub face: Facing,
-    /// The match's handicap for this player (0 none, 1 or 2 weights, [`handicap_size`]), fixed for the match.
+    /// The match's handicap for this player ([`Handicap`]), fixed for the match.
     #[serde(default)]
-    pub handicap: u8,
+    pub handicap: Handicap,
     /// The game build whose timing the body runs by: its run speed and stamina second (`crate::build::Build`).
     #[serde(default)]
     pub build: crate::build::Build,
 }
 
-/// The run-speed size percentage a handicap gives (`run_speed`'s `size`): none 100, one weight 80, two 70;
-/// anything else counts as none.
-pub fn handicap_size(handicap: u8) -> i32 {
-    match handicap {
-        1 => 80,
-        2 => 70,
-        _ => 100,
-    }
+/// What a player's match handicap leaves on the body for the whole match, past its graded stats: the weights worn on
+/// the calves (0, 1 or 2; only a look, the run is the stats') and the sweet-spot assist (every hit of theirs a sweet
+/// one).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Handicap {
+    pub weights: u8,
+    pub assist: bool,
 }
 
 impl Body {
-    /// The size percentage this body runs at ([`handicap_size`]).
+    /// The size percentage this body runs at: always the full 100 (a handicap lowers Footwork instead).
     pub fn size(&self) -> i32 {
-        handicap_size(self.handicap)
+        100
     }
 
     /// A body standing at `pos` squarely facing `forward`, with full stamina.
