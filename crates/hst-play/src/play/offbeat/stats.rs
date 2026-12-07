@@ -6,7 +6,7 @@
 //! power, shot timing and the serve's. Trajectory tables, shot records and the computer's AI row stay the
 //! character's.
 
-use crate::grades::{CHARACTERS, disc_grades, graded_row};
+use crate::grades::{CHARACTERS, disc_grades, graded_row, graded_some};
 use hst_data::iso::Iso;
 use hst_sim::swing;
 
@@ -20,18 +20,44 @@ pub(in crate::play) fn apply(g: &mut Game, iso: &mut Iso, mm: Option<&crate::mod
     for i in 0..g.players.len() {
         let c = g.chars[i] as usize;
         let row = graded_row(&mod_match::row(iso, mm, i, c), &rows, &grades, [grade; 5]);
-        let p = &mut g.players[i];
-        p.stats = stats_of(&row);
-        p.body.stamina = p.stats.stamina;
-        g.aim_stats[i] = aim_of(&row);
-        g.finish.power[i] = [13, 14].map(|k| row[k].parse().expect("TParam power"));
-        let s = hst_sim::player::ReachStats::from_tparam(&row.join(","));
-        g.reaches[i].grades = swing::timing(s.after, s.before).0;
-        g.timing[i].restat(&row);
-        let mut serve = serve_data(&row, &g.data[i]);
-        serve_character(iso, c, g.aim_stats[i], &mut serve);
-        g.serve_data[i] = serve;
+        feed(g, iso, i, c, &row);
     }
+}
+
+/// K23: player `i`'s handicap grades (`grade`, None: their own in that category) on their row, the same way: a
+/// category the handicap leaves takes Everyone's stats' grade when that rule is on, else keeps the row's own cells;
+/// the run pace the match's rules set (`apply`) stays. Nothing to grade leaves the player as they are.
+pub(in crate::play) fn regrade(g: &mut Game, iso: &mut Iso, mm: Option<&crate::mods::MatchMod>, i: usize, grade: [Option<u8>; 5]) {
+    let everyone = g.offbeat.stats.checked_sub(1);
+    let grade = grade.map(|k| k.or(everyone));
+    if grade.iter().all(Option::is_none) {
+        return;
+    }
+    let Some(grades) = disc_grades(iso) else { return };
+    let rows: Vec<Vec<String>> = (0..CHARACTERS).map(|c| tparam(iso, c)).collect();
+    let c = g.chars[i] as usize;
+    let row = graded_some(&mod_match::row(iso, mm, i, c), &rows, &grades, grade);
+    feed(g, iso, i, c, &row);
+    if g.offbeat.pace != 0 {
+        let p = &mut g.players[i];
+        p.stats = p.stats.paced(super::PACES[g.offbeat.pace as usize]);
+    }
+}
+
+/// Player `i` (disc character `c`) plays by TParam.csv row `row`: run, stamina, aim, power, shot timing and serve.
+fn feed(g: &mut Game, iso: &mut Iso, i: usize, c: usize, row: &[String]) {
+    let row = row.to_vec();
+    let p = &mut g.players[i];
+    p.stats = stats_of(&row);
+    p.body.stamina = p.stats.stamina;
+    g.aim_stats[i] = aim_of(&row);
+    g.finish.power[i] = [13, 14].map(|k| row[k].parse().expect("TParam power"));
+    let s = hst_sim::player::ReachStats::from_tparam(&row.join(","));
+    g.reaches[i].grades = swing::timing(s.after, s.before).0;
+    g.timing[i].restat(&row);
+    let mut serve = serve_data(&row, &g.data[i]);
+    serve_character(iso, c, g.aim_stats[i], &mut serve);
+    g.serve_data[i] = serve;
 }
 
 #[cfg(test)]

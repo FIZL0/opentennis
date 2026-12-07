@@ -912,8 +912,9 @@ pub fn flags(room: &Room, me: &str, devices: &[Option<super::controls::Seat>], e
     if order.iter().any(|&s| pick(s).is_some_and(|p| p.swap)) {
         a.extend(["--swap-hands".into(), order.iter().map(|&s| if pick(s).is_some_and(|p| p.swap) { "1" } else { "0" }).collect::<Vec<_>>().join(",")]);
     }
-    // B40g3: the host's handicaps, by match slot
-    if let Some(h) = super::handicap::Handicaps::flag(&order.iter().map(|&s| pick(s).map_or(0, |p| p.handicap)).collect::<Vec<_>>()) {
+    // B40g3, K23: the host's handicaps (grades, else the old weights), by match slot
+    let handicaps: Vec<(u8, crate::grades::Handicap)> = order.iter().map(|&s| pick(s).map_or((0, Default::default()), |p| (p.handicap, p.grades))).collect();
+    if let Some(h) = super::handicap::Handicaps::seats(&handicaps) {
         a.extend(["--handicap".into(), h]);
     }
     a.extend(extra.iter().cloned());
@@ -1136,6 +1137,26 @@ mod tests {
         room.seats[2].as_mut().unwrap().pick.handicap = 2;
         // seats 0 2 1 3 are match slots 0 1 2 3; every peer reads the same
         assert_eq!((flag(&room, "g"), flag(&room, "host")), (Some("0,2,1,0".into()), Some("0,2,1,0".into())));
+    }
+
+    /// K23: the host's handicap grades and assist reach every peer's match by match slot, in place of a seat's old
+    /// weights; they read back as the same handicaps.
+    #[test]
+    fn flags_carry_the_handicap_grades() {
+        use crate::grades::Handicap;
+        use crate::net::{Pick, Seat};
+        let s = |peer: &str| Some(Seat { peer: peer.into(), pick: Pick::disc(0, 0) });
+        let mut room = Room { doubles: true, seats: vec![s("host"), s("g"), s("cpu"), s("g")], ..Default::default() };
+        let flag = |room: &Room, me| {
+            let a = flags(room, me, &[None, None], &[]);
+            a.iter().position(|x| x == "--handicap").map(|i| a[i + 1].clone())
+        };
+        let fb = Handicap::parse("F---B+").unwrap();
+        room.seats[1].as_mut().unwrap().pick.handicap = 1;
+        room.seats[2].as_mut().unwrap().pick.grades = fb;
+        assert_eq!((flag(&room, "g"), flag(&room, "host")), (Some("0,F---B+,----1,0".into()), Some("0,F---B+,----1,0".into())));
+        let back = super::super::handicap::Handicaps::parse(&flag(&room, "g").unwrap());
+        assert_eq!(back.0, [Handicap::default(), fb, Handicap::from_weights(1), Handicap::default()]);
     }
 
     /// The host's Markers Off reaches every peer's match.

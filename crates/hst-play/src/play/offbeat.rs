@@ -45,6 +45,7 @@ pub struct Offbeat {
 }
 
 mod stats;
+pub(super) use stats::regrade;
 
 /// The players' drawn scale by `Offbeat::size`.
 const SIZES: [f32; 3] = [1.0, 0.45, 1.8];
@@ -115,7 +116,7 @@ pub(super) fn plugin(app: &mut App) {
 
 /// The match takes its rules; with irregular bounce on, the drawn ball becomes the irregular one.
 #[allow(clippy::too_many_arguments)]
-fn start(
+pub(super) fn start(
     mut commands: Commands,
     rules: Option<Res<Offbeat>>,
     game: Option<ResMut<Game>>,
@@ -166,9 +167,15 @@ pub(super) fn launch(g: &mut Game) -> Option<[f32; 2]> {
     g.offbeat.irregular.then(|| hst_sim::ball::irregular(g.shot.kind, pitch, yaw))
 }
 
-/// A hit's timing (grade, offset from the sweet frame), the sweet one under the sweet-spot rule.
-pub(super) fn sweet(g: &Game, grade: u8, offset: i32) -> (u8, i32) {
-    if g.offbeat.sweet { (hst_sim::swing::grade::SWEET, 0) } else { (grade, offset) }
+/// Player `i`'s hit's timing (grade, offset from the sweet frame), the sweet one under the sweet-spot rule or their
+/// handicap's assist.
+pub(super) fn sweet(g: &Game, i: usize, grade: u8, offset: i32) -> (u8, i32) {
+    if all_sweet(g, i) { (hst_sim::swing::grade::SWEET, 0) } else { (grade, offset) }
+}
+
+/// Every hit of player `i`'s a sweet one: the sweet-spot rule, or their handicap's assist (K23).
+pub(super) fn all_sweet(g: &Game, i: usize) -> bool {
+    g.offbeat.sweet || super::handicap::assist(g, i)
 }
 
 /// Turbo rally's step per shot after the serve's return, and its top speed.

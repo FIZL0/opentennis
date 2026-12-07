@@ -208,7 +208,7 @@ pub fn header(w: &mut World, stamp: &str) -> String {
                     i + 1,
                     st.outfits.get(i).copied().unwrap_or(0),
                     st.swap_hands.get(i).copied().unwrap_or(false),
-                    st.handicaps.get(i).copied().unwrap_or(0)
+                    st.handicaps.get(i).copied().unwrap_or_default().word()
                 );
             }
             let pin = |m: &Option<crate::play::save_game::ModPin>| m.as_ref().map_or_else(String::new, |m| format!(", mod {} {}", m.folder, m.version));

@@ -52,7 +52,7 @@ mod tests {
             Setup { chars: vec![3, 11, 7, 9], ..a.clone() },
             Setup { outfits: vec![1, 2, 0, 0], ..a.clone() },
             Setup { swap_hands: [false, true, false, false], ..a.clone() },
-            Setup { handicaps: [0, 1, 0, 0], ..a.clone() },
+            Setup { handicaps: [0, 1, 0, 0].map(crate::grades::Handicap::from_weights), ..a.clone() },
         ] {
             assert!(!same_players(&a, &b), "{b:?}");
         }
