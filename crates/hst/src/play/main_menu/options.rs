@@ -2543,13 +2543,13 @@ mod tests {
         assert_eq!(m.settings.value(AddVoices), "Choose disc");
     }
 
-    /// T35: Gameplay's Save Bug Report row (not in the browser): a button, never picked or changed with ◀ ▶, before
-    /// Vibration; ✕ writes the report at once (none in tests: no data folder, so "Not saved" with the reason under it).
     /// B962: the bug report statics are shared: their tests take turns.
     static BUG_REPORT_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
     /// B962: the data folder a test's Save Bug Report press writes to (the game's own isn't set in tests).
     pub(super) static BUG_REPORT_DATA: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
+    /// T35: Gameplay's Save Bug Report row (not in the browser): a button, never picked or changed with ◀ ▶, before
+    /// Vibration; ✕ writes the report at once (none in tests: no data folder, so "Not saved" with the reason under it).
     #[test]
     fn save_bug_report_row() {
         let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
