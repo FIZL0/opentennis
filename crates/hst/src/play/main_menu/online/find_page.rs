@@ -25,6 +25,8 @@ const MAX_SCALE: f32 = 2.0;
 /// M205: the room under the cards kept for the "Page N of M" line when there's more than a page, and its words' size.
 const LINE_H: f32 = 18.0;
 const LINE_SIZE: f32 = 12.0;
+/// B977: the top of the bottom info line's bar (`Draw::info`), on the 448-unit screen.
+const INFO_TOP: f32 = 404.0;
 
 /// Where the page's parts go.
 pub(super) struct Page {
@@ -51,8 +53,10 @@ pub(super) struct Page {
 
 /// The page's layout for `m`'s lobbies on its view.
 pub(super) fn geo(m: &Menu) -> Page {
-    let (top, foot) = super::super::home::span(&m.grid);
-    let (top, foot) = (top + m.grid.view[1].min(0.0), foot + (m.grid.view[3] - 432.0).max(0.0));
+    let (top, _) = super::super::home::span(&m.grid);
+    let top = top + m.grid.view[1].min(0.0);
+    // B977: the foot ends above the bottom info line (its bar is 404..436 of the 448-unit screen, pinned to its foot)
+    let foot = INFO_TOP - m.grid.view[1] - 4.0;
     let (l, r) = (m.grid.view[0] + 16.0, m.grid.view[2] - 16.0);
     let py = top - 8.0;
     let back = [l, py, PILL_W[0], PILL_H];
@@ -434,15 +438,46 @@ mod tests {
     /// beside it.
     #[test]
     fn a_lone_card_still_goes_sideways() {
-        let mut m = Menu { screen: Screen::Lobbies, grid: Grid::fit(4.0 / 3.0), ..Default::default() };
-        m.net.list = (0..3).map(|i| lobby(&format!("P{i}"))).collect();
-        let g = geo(&m);
-        assert_eq!(g.grid.0, 2, "4:3 lays three lobbies out two across");
-        m.sel = 2;
-        let left = step(&m, Press { left: true, ..Default::default() });
-        let right = step(&m, Press { right: true, ..Default::default() });
-        assert!(left != 2 || right != 2, "{left} {right}");
-        assert!(left < 3 && right < 3, "{left} {right}");
+        // every aspect and count whose one page ends in a row of one card (B977: which counts do moves with the room)
+        let mut lone = 0;
+        for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0] {
+            for n in 2..=6usize {
+                let mut m = Menu { screen: Screen::Lobbies, grid: Grid::fit(aspect), ..Default::default() };
+                m.net.list = (0..n).map(|i| lobby(&format!("P{i}"))).collect();
+                let g = geo(&m);
+                if g.grid.0 < 2 || n > g.per || n % g.grid.0 != 1 {
+                    continue;
+                }
+                lone += 1;
+                m.sel = n - 1;
+                let left = step(&m, Press { left: true, ..Default::default() });
+                let right = step(&m, Press { right: true, ..Default::default() });
+                assert!(left != n - 1 || right != n - 1, "{aspect} {n}: {left} {right}");
+                assert!(left < n && right < n, "{aspect} {n}: {left} {right}");
+            }
+        }
+        assert!(lone > 0, "no layout ends in a lone card");
+    }
+
+    /// B977: the navy bar and Join end above the bottom info line (`Draw::info`'s bar, 404..436 of the 448-unit screen,
+    /// pinned to its foot), with the cards still above them, at every aspect.
+    #[test]
+    fn the_foot_clears_the_info_line() {
+        for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 9.0 / 16.0] {
+            for n in [1usize, 3, 9] {
+                let mut m = Menu { screen: Screen::Lobbies, grid: Grid::fit(aspect), ..Default::default() };
+                m.net.list = (0..n).map(|i| lobby(&format!("P{i}"))).collect();
+                let g = geo(&m);
+                let info_top = INFO_TOP - m.grid.view[1];
+                for p in [g.bar, g.start] {
+                    assert!(p[1] + p[3] <= info_top - 2.0, "{aspect} {n}: {p:?} under the info line at {info_top}");
+                }
+                for i in g.first..(g.first + g.per).min(n) {
+                    let c = card_rect(&g, i);
+                    assert!(c[1] + c[3] <= g.bar[1].min(g.start[1]), "{aspect} {n}: card {c:?} on the foot");
+                }
+            }
+        }
     }
 
     /// More lobbies than a page holds: the page with the chosen one shows.
