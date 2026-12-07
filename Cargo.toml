@@ -4,7 +4,7 @@ members = ["crates/*"]
 
 # hst and hst-base share it (`net::BUILD` and the handshake read it): tools/release.sh bumps it here
 [workspace.package]
-version = "2.1.0"
+version = "2.2.0"
 
 # B791: bevy's default features less `bevy_gilrs` (bevy 0.20's `default` spelled out), shared by hst, hst-base and hst-play:
 # the desktops read pads through SDL3 (`hst-base/src/sdl_pad.rs`). hst turns `bevy_gilrs` back on for iOS, Android and the
