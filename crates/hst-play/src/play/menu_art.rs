@@ -56,10 +56,8 @@ const SHEETS: &[Sheet] = &[
     sheet("inpane_team", TEAMS),
     sheet("result_status01", STATS),
     sheet("keyassign_inpane", RESULT_KEYS),
-    stamped("result_gameset01", &[], &DIGITS_PAST),
-    stamped("result_gameset02", &[], &DIGITS_NOW),
-    stamped("inpane_pause00", &[], POINTS),
-    stamped("inpane_pause01", &[], TIEBREAK),
+    // F100: the score board's digits (`result_gameset01`/`02`) and the pause board's points (`inpane_pause00`/`01`)
+    // are the disc's own pictures (or a texture pack's), not stamps of ours
     // the match's pop-ups: the game/set result words, the result board's sets, the shot banners
     stamped("result_game", &[], &two_rows((12, 7, 120, 47), "Game", ORANGE)),
     stamped("result_set", &[], &two_rows((29, 3, 92, 56), "Set", RED_UP)),
@@ -266,45 +264,6 @@ const fn look(top: [u8; 3], bottom: [u8; 3], edge: [u8; 3], ew: f32, slant: f32)
 
 /// A stamp: its cell on the disc sheet (x, y, w, h: the outer edge of its ring), its words and look.
 type Stamp = ((u16, u16, u16, u16), &'static str, Look);
-
-/// The score digits: a past set's games (green) and the set in play (orange), 32-px cells, "-" after the 9.
-const DIGITS_PAST: [Stamp; 11] = digits(look([200, 250, 160], [50, 150, 50], [20, 70, 20], 2.0, 0.0));
-const DIGITS_NOW: [Stamp; 11] = digits(look([255, 225, 160], [220, 100, 30], [95, 40, 10], 2.0, 0.0));
-
-const fn digits(l: Look) -> [Stamp; 11] {
-    const S: [&str; 11] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "-"];
-    let mut out = [((0, 0, 0, 0), "", l); 11];
-    let mut d = 0;
-    while d < 11 {
-        out[d] = ((d as u16 * 32 + 2, 2, if d == 10 { 20 } else { 28 }, 28), S[d], l);
-        d += 1;
-    }
-    out
-}
-
-/// The pause board's points (64×48 cells as `menu::POINT_U`/`POINT_V` place them): gold, the tiebreak's red.
-const GOLD: Look = look([255, 240, 130], [230, 160, 20], [90, 50, 10], 2.5, 0.15);
-const RED: Look = look([255, 160, 160], [190, 35, 50], [80, 10, 20], 2.5, 0.15);
-const POINTS: &[Stamp] = &[
-    ((4, 4, 56, 40), "0", GOLD),
-    ((68, 4, 56, 40), "15", GOLD),
-    ((4, 52, 56, 40), "30", GOLD),
-    ((68, 52, 56, 40), "40", GOLD),
-    ((4, 100, 56, 40), "D", GOLD),
-    ((68, 100, 56, 40), "A", GOLD),
-];
-const TIEBREAK: &[Stamp] = &[
-    ((4, 4, 56, 40), "0", RED),
-    ((68, 4, 56, 40), "1", RED),
-    ((4, 52, 56, 40), "2", RED),
-    ((68, 52, 56, 40), "3", RED),
-    ((4, 100, 56, 40), "4", RED),
-    ((68, 100, 56, 40), "5", RED),
-    ((4, 148, 56, 40), "6", RED),
-    ((68, 148, 56, 40), "7", RED),
-    ((4, 196, 56, 40), "D", RED),
-    ((68, 196, 56, 40), "A", RED),
-];
 
 /// The attribute card: play styles, stat names and the A–F grades.
 const ATTRS: &[Label<'static>] = &[
@@ -1409,12 +1368,13 @@ mod tests {
         assert!(white < (9 * k * k) as usize, "a small fill: {white} px");
     }
 
-    /// B141a: a stamp inks only inside its cell; the digit cells don't overlap; the meter icons ink their rects.
+    /// B141a: a stamp inks only inside its cell; the speed digit cells don't overlap; the meter icons ink their rects.
     #[test]
     fn stamps_and_icons_ink_their_cells() {
         let font = ab_glyph::FontRef::try_from_slice(HEAVY).unwrap();
         let mut out = Pixmap::new(128 * K, 64 * K).unwrap();
-        stamp(&mut out, &font, [20.0, 10.0, 64.0, 41.0], "VS", &GOLD);
+        let gold = look([255, 240, 130], [230, 160, 20], [90, 50, 10], 2.5, 0.15);
+        stamp(&mut out, &font, [20.0, 10.0, 64.0, 41.0], "VS", &gold);
         let ink = |out: &Pixmap, [x, y, w, h]: [f32; 4]| {
             let k = K as f32;
             (0..out.height()).flat_map(|py| (0..out.width()).map(move |px| (px, py))).filter(|&(px, py)| out.pixel(px, py).unwrap().alpha() > 0).all(|(px, py)| {
@@ -1423,7 +1383,7 @@ mod tests {
             })
         };
         assert!(ink(&out, [20.0, 10.0, 64.0, 41.0]), "VS stays in its cell");
-        let cells: Vec<_> = DIGITS_NOW.iter().map(|s| s.0).collect();
+        let cells: Vec<_> = SPEED_DIGITS.iter().map(|s| s.0).collect();
         for (i, a) in cells.iter().enumerate() {
             for b in &cells[i + 1..] {
                 assert!(a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0, "{a:?} overlaps {b:?}");

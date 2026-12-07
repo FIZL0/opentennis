@@ -19,7 +19,6 @@
 //!
 //! Before it, the original's first state: the winners' ceremony ([`ceremony`]), the banner already up.
 
-pub(super) mod banner_art;
 mod board;
 mod ceremony;
 pub(super) use ceremony::END_JINGLE;
@@ -484,9 +483,6 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, banner_space.after(ceremony::show))
         .add_systems(Update, ceremony::warm.before(ceremony::begin))
         .add_systems(Update, legend.after(step))
-        .add_systems(Update, banner_art::redraw.before(draw))
-        .add_systems(Update, banner_art::dress.after(banner_art::redraw))
-        .add_systems(Update, banner_art::sweep.after(banner_art::redraw).before(draw))
         .add_systems(Update, ceremony::pose.after(crate::character::animate).after(crate::character::uv_offsets).before(crate::character::texture_faces))
         .add_systems(PostUpdate, ceremony::hide.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         // in Update after the match camera: written in PostUpdate the fov never reached the camera's clip matrix (B246)
@@ -518,7 +514,7 @@ fn setup(
 ) {
     let mut iso = Iso::open(&args.iso).expect("open iso");
     let mut art = Vec::new();
-    let mut banner_art = None;
+    let mut banner = None;
     for (xb, names) in [("AZUMA/PRIZE/OTHER.XB0", &TEXTURES[..]), ("AZUMA/INPANE/INPANE.XB0", &INPANE[..])] {
         let data = iso.read(xb).expect("archive on disc");
         let arc = Archive::parse(&data).expect("xb archive");
@@ -526,10 +522,6 @@ fn setup(
             // the Japanese disc keeps the info sheet in another folder
             let e = super::release_art::entry(&arc, name).unwrap_or_else(|| panic!("{name} in {xb}"));
             let bytes = arc.read(e).expect("archive bytes");
-            // F52: a texture pack's rows sheet wins over our rows
-            if name.ends_with("/result_gameset05.tm2") {
-                banner_art::know_rows(&bytes);
-            }
             if name.ends_with("/result_status01.tm2") {
                 commands.insert_resource(SweetOurs(super::menu_art::rebuilds(&bytes, name)));
             }
@@ -548,23 +540,12 @@ fn setup(
                 }
             }
             commands.entity(root).insert_recursive::<Children>((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
-            let model_mats = shown.materials.clone();
             commands.insert_resource(Banner(effect, shown));
             // B764: the model's own art, flat, for the end screen's banner
             let get = |n: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(n)).and_then(|e| arc.read(e).ok());
             let mtl = get("i_gameset_00.mtl").and_then(|m| hst_data::mtl::parse(&m, get("i_gameset_00.mti").as_deref()).ok()).expect("i_gameset_00 art");
-            // F52: as texture packs know it, so a pack's banner wins over ours
-            let disc = crate::textures::add_mtl(&mut images, crate::character::texture_image(&mtl.textures[0]), &mtl.textures[0]);
-            banner_art::know_banner(&mtl.textures[0]);
-            // F51: the model's materials, to wear our banner and its glow (`banner_art::dress`); `effects::model`
-            // makes them in the MTL's order
-            let layers = model_mats.into_iter().zip(&mtl.materials).map(|(h, m)| {
-                let disc = materials.get(&h).and_then(|x| x.base.base_color_texture.clone());
-                (h, disc, m.texture)
-            }).collect();
-            commands.insert_resource(banner_art::Model::new(layers));
-            commands.insert_resource(banner_art::DiscBanner(disc.clone()));
-            banner_art = Some(disc);
+            // F52: keyed as texture packs know it, so a pack's banner (hst_hd's) shows in its place
+            banner = Some(crate::textures::add_mtl(&mut images, crate::character::texture_image(&mtl.textures[0]), &mtl.textures[0]));
         }
     }
     art.push(super::menu_art::pill_layers(&mut images));
@@ -575,14 +556,8 @@ fn setup(
     for s in next::NOTES {
         art.push(super::word_label::label_w(&mut iso, &mut images, s, next::NOTE_W));
     }
-    // F39: our crisp banners in place of the disc's (the end screen's, then the ceremony's rows), unless `--original`
-    if banner_art::on() {
-        let crisp = banner_art::reserve(&mut images);
-        art.extend(crisp.images.iter().cloned());
-        commands.insert_resource(crisp);
-    } else {
-        art.extend(banner_art);
-    }
+    // F100: the end screen's Game, Set, Match! is the disc's own picture (or a texture pack's), as the ceremony's rows are
+    art.extend(banner);
     let bank = crate::audio::SoundBank::load(&mut iso, "SND/SE/SYS/SYS_SE00.XB", "data/sound/SE/sys/sys_se00.hd");
     commands.insert_resource(Art(art, bank.map(std::sync::Arc::new)));
     commands
@@ -790,7 +765,7 @@ fn draw(
         ResMut<next::Hits>,
         Query<&Window, With<bevy::window::PrimaryWindow>>,
     ),
-    (disc_banner, balloons, sweet_ours): (Option<Res<banner_art::DiscBanner>>, Option<Res<super::BalloonArt>>, Option<Res<SweetOurs>>),
+    (balloons, sweet_ours): (Option<Res<super::BalloonArt>>, Option<Res<SweetOurs>>),
 ) {
     let sweet = sweet_image(balloons.as_deref(), sweet_ours.as_deref());
     for mut c in &mut fade {
@@ -845,8 +820,6 @@ fn draw(
             Tex::Back => art.0[5].clone(),
             Tex::Team => art.0[7].clone(),
             Tex::Pill => art.0[8].clone(),
-            // F52: the disc's (or a texture pack's) banner when it isn't ours
-            Tex::Own(board::BANNER) if !banner_art::banner_ours() && disc_banner.is_some() => disc_banner.as_ref().map(|d| d.0.clone()).unwrap_or_default(),
             Tex::Own(k) => art.0[9 + k as usize].clone(),
             Tex::Face(p) => panel_art.0[panel::FACES + p].clone(),
             Tex::Rank => panel_art.0[6].clone(),

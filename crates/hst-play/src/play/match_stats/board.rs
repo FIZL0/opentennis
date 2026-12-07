@@ -12,8 +12,8 @@ use super::{Quad, Tex, View, WHITE};
 
 /// The dark sprite behind the cells: the stats board draws it this strong too, over the end screen's dim.
 pub(super) const BACK_ALPHA: f32 = 112.0;
-/// The banner's art (256×64, its words' ink 52 high from the top; F39: ours, [`super::banner_art`], drawn at the
-/// screen's resolution, the disc's with `--original`) and its index among the screen's own sheets.
+/// The banner's art (256×64, its words' ink 52 high from the top; F100: the disc's `i_gameset_00` picture, or a
+/// texture pack's) and its index among the screen's own sheets.
 pub(super) const BANNER: u8 = (super::next::LABELS.len() + super::next::NOTES.len()) as u8;
 const BANNER_SIZE: [f32; 2] = [256.0, 64.0];
 /// The gaps under the banner and between the two boards.
