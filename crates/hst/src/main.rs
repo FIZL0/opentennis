@@ -2126,6 +2126,7 @@ mod tests {
         let c = parse(["x.iso", "--mod", "starter", "--play", "--court", "4", "--mod-test"].iter().map(|s| s.to_string()));
         assert!(play::mod_test::ON.load(std::sync::atomic::Ordering::Relaxed));
         assert_eq!(c.viewer_mod.as_deref(), Some("starter"));
+        play::mod_test::ON.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[test]

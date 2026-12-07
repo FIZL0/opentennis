@@ -2,7 +2,7 @@
 //! adds two keys, both shown in the bottom key bar:
 //!
 //! - [`FREE_KEY`] (F6): a free camera. Fly with the movement keys (W A S D by default), Q / E down / up, Shift faster,
-//!   look by dragging the mouse; a pad's left stick flies and its right stick looks. The same key goes back to the
+//!   look by dragging the mouse or with the arrow keys; a pad's left stick flies and its right stick looks. The same key goes back to the
 //!   match camera. Play is paused while it's on (the key bar says so): the movement keys fly instead of running.
 //! - [`MENU_KEY`] (F7): the test menu, a list of 1P's face channels (each held at full strength until picked again),
 //!   faces (each played once) and emote and reaction motions (each played once; a mod's further takes come in
@@ -33,7 +33,10 @@ pub const FREE_KEY: KeyCode = KeyCode::F6;
 pub const MENU_KEY: KeyCode = KeyCode::F7;
 /// The free camera's flying speed (metres a second; Shift: four times).
 const SPEED: f32 = 6.0;
-/// Radians the view turns per pixel the mouse is dragged, and per second at a full stick.
+/// The free camera's field of view (vertical, radians): wider than the match camera's long lens, for looking
+/// round close up.
+const FOV: f32 = 0.9;
+/// Radians the view turns per pixel the mouse is dragged, and per second at a full stick or an arrow key.
 const MOUSE_TURN: f32 = 0.004;
 const STICK_TURN: f32 = 2.0;
 /// The menu's lines shown at once.
@@ -41,9 +44,10 @@ const ROWS: usize = 18;
 /// The player the menu plays on: 1P.
 const PLAYER: usize = 0;
 
-/// The emote and reaction motions the menu lists (those the character has): hit by the ball, won and lost a point,
-/// won and lost a game (the four emotes), then the doubles team reactions.
-const MOVES: [usize; 11] = [0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35];
+/// The reaction motions the menu lists first (those the character has): hit by the ball, won and lost a point, won
+/// and lost a game (the four emotes); the doubles team reactions (`TEAM` on) follow.
+const MOVES: [usize; 5] = [0x2b, 0x2c, 0x2d, 0x2e, 0x2f];
+const TEAM: usize = 0x30;
 
 /// A menu line.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -116,10 +120,13 @@ fn usable(w: &World) -> bool {
 pub fn entries(d: &CharacterData) -> Vec<Entry> {
     let mut faces: Vec<usize> = d.faces.keys().copied().collect();
     faces.sort_unstable();
+    let mut team: Vec<usize> = d.motions.keys().chain(d.visual.keys()).copied().filter(|&m| m >= TEAM).collect();
+    team.sort_unstable();
+    team.dedup();
     (0..d.morph_names.len())
         .map(Entry::Channel)
         .chain(faces.into_iter().map(Entry::Face))
-        .chain(MOVES.into_iter().filter(|m| d.drawn(*m).is_some()).map(Entry::Move))
+        .chain(MOVES.into_iter().filter(|m| d.drawn(*m).is_some()).chain(team).map(Entry::Move))
         .collect()
 }
 
@@ -150,7 +157,7 @@ fn motion_name(id: usize) -> String {
         0x2d => "lost point (re_di, emote 4)",
         0x2e => "won game (re_gu_set, emote 1)",
         0x2f => "lost game (re_di_set, emote 2)",
-        0x30.. => return format!("team reaction {}", id - 0x30),
+        TEAM.. => return format!("team reaction {} {id:#04x}", id - TEAM),
         _ => "motion",
     };
     format!("{n} {id:#04x}")
@@ -231,13 +238,22 @@ fn menu_keys(
             }
             Playing::Motion(id)
         }
+        Entry::Face(id) => {
+            // the face's texture offsets (`.UVA`) play on the motion's UV clock, its weights below (`weights`)
+            if let Some((.., mut m, _)) = rigs.iter_mut().find(|r| r.1.0 == PLAYER) {
+                m.face = id;
+                m.face_clock = hst_sim::motion::Clock::start(1.0, false, None);
+                m.uv_clock = m.face_clock;
+            }
+            Playing::Weights(e, 0.0)
+        }
         e => Playing::Weights(e, 0.0),
     });
     t.acc = 0.0;
 }
 
-/// Ends what the menu plays: a held channel's or a face's weights back as they were (before `animate`, which writes
-/// them again only if the motion's face changes), a motion back to where play left it.
+/// Ends what the menu plays: 1P's motion back to where play left it, and the face weights as they were (before
+/// `animate`, which writes them again only if the motion's face changes).
 fn stop(t: &mut ModTest, rigs: &mut Query<(Entity, &Figure, &Rig, &mut Motion, Option<&mut MorphWeights>)>) {
     let Some(p) = t.playing.take() else { return };
     let Some(held) = &t.held else { return };
@@ -245,17 +261,11 @@ fn stop(t: &mut ModTest, rigs: &mut Query<(Entity, &Figure, &Rig, &mut Motion, O
         if f.0 != PLAYER {
             continue;
         }
-        match p {
-            Playing::Motion(_) => {
-                if let Some((_, kept)) = held.motions.iter().find(|k| k.0 == e) {
-                    *m = *kept;
-                }
-            }
-            Playing::Weights(..) => {
-                if let (Some(mut w), Some(kept)) = (w, &held.weights) {
-                    restore(&mut w, kept);
-                }
-            }
+        if let Some((_, kept)) = held.motions.iter().find(|k| k.0 == e) {
+            *m = *kept;
+        }
+        if let (Playing::Weights(..), Some(mut w), Some(kept)) = (p, w, &held.weights) {
+            restore(&mut w, kept);
         }
     }
 }
@@ -283,6 +293,11 @@ fn step(time: Res<Time<Real>>, mut t: ResMut<ModTest>, mut rigs: Query<(Entity, 
         Playing::Weights(Entry::Face(id), tick) => {
             let end = rig.data.faces.get(&id).map_or(0.0, |f| f.length);
             t.playing = Some(Playing::Weights(Entry::Face(id), (tick + steps as f32).min(end)));
+            let uv = rig.data.faces.get(&id).map_or(0.0, |f| f.uv_length);
+            for _ in 0..steps {
+                m.face_clock.tick(end);
+                m.uv_clock.tick(uv);
+            }
         }
         Playing::Weights(..) => {}
     }
@@ -339,7 +354,7 @@ fn fly(
     bind: Option<Res<Bindings>>,
     pads: Query<&Gamepad>,
     mut t: ResMut<ModTest>,
-    mut cam: Query<&mut Transform, With<crate::Orbit>>,
+    mut cam: Query<(&mut Transform, &mut Projection), With<crate::Orbit>>,
 ) {
     let menu = t.menu.is_some();
     let (Some(keys), Some(bind)) = (keys, bind) else { return };
@@ -355,7 +370,9 @@ fn fly(
         let k = |a: Action| if bind.key_pressed(&keys, a) { 1.0 } else { 0.0 };
         go.x += k(Action::Right) - k(Action::Left);
         go.z += k(Action::Down) - k(Action::Up);
-        go.y += [KeyCode::KeyE, KeyCode::Space].iter().any(|c| keys.pressed(*c)) as u8 as f32 - keys.pressed(KeyCode::KeyQ) as u8 as f32;
+        go.y += keys.pressed(KeyCode::KeyE) as u8 as f32 - keys.pressed(KeyCode::KeyQ) as u8 as f32;
+        let a = |c: KeyCode| keys.pressed(c) as u8 as f32;
+        look += Vec2::new(a(KeyCode::ArrowRight) - a(KeyCode::ArrowLeft), a(KeyCode::ArrowDown) - a(KeyCode::ArrowUp)) * STICK_TURN * dt;
     }
     for g in pads.iter().filter(|g| super::controls::readable(g)) {
         let (l, r) = (g.left_stick(), g.right_stick());
@@ -371,8 +388,11 @@ fn fly(
     let rot = Quat::from_euler(EulerRot::YXZ, *yaw, *pitch, 0.0);
     let fast = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { 4.0 } else { 1.0 };
     *eye += rot * go.clamp_length_max(1.0) * SPEED * fast * dt;
-    if let Ok(mut tf) = cam.single_mut() {
+    if let Ok((mut tf, mut proj)) = cam.single_mut() {
         *tf = Transform { translation: *eye, rotation: rot, scale: Vec3::ONE };
+        if let Projection::Perspective(p) = &mut *proj {
+            p.fov = FOV;
+        }
     }
 }
 
@@ -412,10 +432,10 @@ fn hold(world: &mut World) {
         let over = fixed.overstep();
         fixed.discard_overstep(over);
     }
-    // a shot or serve key pressed meanwhile doesn't wait for the first tick
+    // a shot, serve or emote (a right stick looking round) pressed meanwhile doesn't wait for the first tick
     if let Some(mut pads) = world.get_resource_mut::<Pads>() {
         for s in &mut pads.slots {
-            (s.shot, s.serve) = (None, false);
+            (s.shot, s.serve, s.emote) = (None, false, None);
         }
     }
     let figures: Vec<Entity> = world.query_filtered::<Entity, With<Figure>>().iter(world).collect();
@@ -481,7 +501,8 @@ pub fn items(bind: &Bindings, free: bool, menu: bool) -> Vec<Item> {
     } else if free {
         v.push(Item { act: Act::Key, label: "Fly".into(), keys: vec![k(Action::Up), k(Action::Left), k(Action::Down), k(Action::Right)], dim: [false; 2] });
         v.push(legend::item(Act::Key, "Down / Up", &["Q", "E"]));
-        v.push(legend::item(Act::Key, "Look (drag)", &["Mouse"]));
+        v.push(legend::item(Act::Key, "Look", &["Mouse drag", "Arrows"]));
+        v.push(legend::item(Act::Key, "Pad fly / look", &["L stick", "R stick"]));
     }
     v.push(legend::item(Act::Key, if free { "Match camera" } else { "Free camera (pauses)" }, &["F6"]));
     v.push(legend::item(Act::Key, if menu { "Close test menu" } else { "Test menu (pauses)" }, &["F7"]));
@@ -514,13 +535,13 @@ mod tests {
         let (b, _) = Bindings::parse("");
         let line = |free, menu| items(&b, free, menu).into_iter().map(|i| format!("{} {}", i.label, i.keys.join(" "))).collect::<Vec<_>>();
         assert_eq!(line(false, false), ["Free camera (pauses) F6", "Test menu (pauses) F7"]);
-        assert_eq!(line(true, false), ["Fly W A S D", "Down / Up Q E", "Look (drag) Mouse", "Match camera F6", "Test menu (pauses) F7"]);
+        assert_eq!(line(true, false), ["Fly W A S D", "Down / Up Q E", "Look Mouse drag Arrows", "Pad fly / look L stick R stick", "Match camera F6", "Test menu (pauses) F7"]);
         assert_eq!(line(false, true), ["Choose Up Down", "Play Enter", "Free camera (pauses) F6", "Close test menu F7"]);
     }
 
     #[test]
     fn motion_names_say_the_emotes() {
         assert_eq!(motion_name(0x2c), "won point (re_gu, emote 3) 0x2c");
-        assert_eq!(motion_name(0x31), "team reaction 1");
+        assert_eq!(motion_name(0x31), "team reaction 1 0x31");
     }
 }
