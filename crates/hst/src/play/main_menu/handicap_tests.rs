@@ -209,3 +209,16 @@ fn a_tap_on_a_confirm_pill_opens_the_sheet() {
     m.point(pad, Act::Row(CONFIRM_ROWS + 1, open()), true);
     assert_eq!(m.sheet, None, "2P's tap opens nothing");
 }
+
+/// F105b: another device's pointer can't work 1P's open sheet.
+#[test]
+fn only_1ps_pointer_works_the_sheet() {
+    let pad = Dev::Pad(Entity::from_raw_u32(7).unwrap());
+    let mut m = Menu { screen: Screen::Confirm, seats: [Some(Dev::Keys), Some(pad), None, None], ..default() };
+    m.players.iter_mut().for_each(|p| p.ready = true);
+    m.open_sheet(1, &mut vec![]);
+    m.point(pad, super::super::pointer::Act::Press(press(|k| k.back = true)), true);
+    assert!(m.sheet.is_some(), "2P's tap on Cancel does nothing");
+    m.point(Dev::Keys, super::super::pointer::Act::Press(press(|k| k.back = true)), true);
+    assert!(m.sheet.is_none());
+}

@@ -319,13 +319,17 @@ impl Menu {
 
     /// F105b: a pointer act while the sheet is open: its rows' (hovering one moves the cursor to it, a tap presses
     /// its arrow or switch) and buttons', nothing else's.
-    pub(super) fn sheet_point(&mut self, _dev: Dev, act: pointer::Act, tap: bool) -> Option<Vec<Effect>> {
+    pub(super) fn sheet_point(&mut self, dev: Dev, act: pointer::Act, tap: bool) -> Option<Vec<Effect>> {
         self.sheet?;
         if !self.sheet_here() {
             self.sheet = None;
             return None;
         }
         let mut out = Vec::new();
+        // only 1P's (the host's) pointer works it
+        if !self.sets_handicaps(dev) {
+            return Some(out);
+        }
         match act {
             pointer::Act::Row(r, k) if r < ROWS => {
                 if let Some(s) = self.sheet.as_mut() {
@@ -555,7 +559,7 @@ fn rows(d: &mut Draw, s: &Sheet, base: [u8; 5], [ix, y, iw, rh]: [f32; 4], x: f3
     let size = ls * (lw / widest).min(1.0);
     let aw = d.width("<", size) + 6.0 * PX;
     let lt = rh * 0.9 * PX / PY;
-    let ow = if narrow { 0.0 } else { lt * 0.75 };
+    let ow = lt * if narrow { 0.55 } else { 0.75 };
     let bx = ix + lw + 6.0 * PX + aw;
     let bw = (iw - lw - 6.0 * PX - 2.0 * aw - lt - ow - 4.0 * PX).max(0.0);
     let bh = (rh * 0.34).clamp(3.0 * PY, 10.0 * PY);
@@ -604,7 +608,7 @@ fn rows(d: &mut Draw, s: &Sheet, base: [u8; 5], [ix, y, iw, rh]: [f32; 4], x: f3
             Some(g) => letter(d, g, [lx, ry, lt, rh]),
             None => d.centred("–", lx + lt / 2.0, ry + (rh - size) / 2.0, size, hex(SOFT)),
         }
-        if let Some(o) = own.filter(|_| ow > 0.0) {
+        if let Some(o) = own {
             let n0 = d.out.len();
             letter(d, o, [lx + lt, ry + rh * 0.2, ow, rh * 0.6]);
             d.out[n0..].iter_mut().for_each(|q| q.alpha *= 0.35);
