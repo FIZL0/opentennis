@@ -1555,6 +1555,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **T141** (follow-up, critical) make the test `play::snapshot::tests::run_restarts_after_a_whiff` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::run_restarts_after_a_whiff
 - [x] **T142** (follow-up, critical) make the test `play::snapshot::tests::save_run_restore_rerun` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::save_run_restore_rerun
 - [x] **T137** (follow-up, critical) make the test `play::snapshot::tests::a_rollback_with_other_cosmetics_keeps_the_hash` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::a_rollback_with_other_cosmetics_keeps_the_hash
+- [x] **T138** (follow-up, critical) make the test `play::snapshot::tests::approach_runs_its_frames_then_locks` stop growing: it held 1 GB in merge2 until the run's memory watch ended it. Find what it allocates without bound (a walk that loops, a list grown per case) and bound it (filed 2026-12-07) | test: play::snapshot::tests::approach_runs_its_frames_then_locks
 
 
 ### Shots

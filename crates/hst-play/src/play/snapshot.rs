@@ -422,12 +422,18 @@ mod tests {
 
     const ISO: &str = hst_data::fixture::ISO_PATH;
     const FIXTURE: &str = "fixtures/round1.bin";
+    /// T138: the MB one test match app peaks at alone, and a test that runs two of them side by side (sizes from T135/T137's
+    /// measurements: up to 390 MB for one world through a rally, about 400 MB for two).
+    const APP_MB: u32 = 390;
+    const TWO_APPS_MB: u32 = 400;
 
     fn app() -> App {
         // T135: a heavy turn too (`heavy_tests`): these tests peak at 300-390 MB alone, and taking none they overlapped
         // freely with each other and the match tests, taking the test binary to 1.2 GB
         // T137: one of these worlds played through a rally peaks at about 320 MB; three snapshot tests at once held 1 GB
-        crate::play::heavy_tests::take(390);
+        // T138: a dozen of these tests building theirs at once took the test binary past 1 GB. A test with two apps takes
+        // its bigger turn first.
+        crate::play::heavy_tests::take(APP_MB);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -667,7 +673,7 @@ mod tests {
         };
         let pads: Vec<_> = hst_sim::replay::frames(&data).iter().take(900).map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
         // T137: two worlds at once peak at about 400 MB: the bigger turn first (`app` keeps the one held)
-        crate::play::heavy_tests::take(400);
+        crate::play::heavy_tests::take(TWO_APPS_MB);
         let sounding = || {
             let mut app = app();
             let mut iso = hst_data::fixture::iso().unwrap();
@@ -712,7 +718,7 @@ mod tests {
         };
         let pads: Vec<_> = hst_sim::replay::frames(&data).iter().take(1200).map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
         // T137: two worlds at once peak at about 400 MB alone: the bigger turn first (`app` keeps the one held)
-        crate::play::heavy_tests::take(400);
+        crate::play::heavy_tests::take(TWO_APPS_MB);
         let (mut a, mut b) = (app(), app());
         assert_eq!(run(&mut a, &pads[..300]), run(&mut b, &pads[..300]));
         {
