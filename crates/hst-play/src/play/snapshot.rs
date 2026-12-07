@@ -483,6 +483,8 @@ mod tests {
 
     /// A singles match on the disc, 1P a person (`autoplay`: a bot too), its sound the test's.
     fn match_app(autoplay: bool) -> (App, crate::audio::Sound) {
+        // T123: a heavy turn (`heavy_tests`): these match tests peak at 340-470 MB alone
+        crate::play::heavy_tests::take(470);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();

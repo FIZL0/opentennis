@@ -88,6 +88,13 @@ mod tests {
     use crate::{Args, GameSpace};
     use hst_sim::build::Build;
 
+    /// T123: the European recording tests' heavy turn (`heavy_tests`), MB: the biggest one's peak alone (1.16 GB, T58's
+    /// journal), so they run with no other heavy test.
+    const EU_MB: u32 = 1200;
+
+    /// T123: the US recording tests' heavy turn, MB (the first serve's peak alone: 319 MB).
+    const US_MB: u32 = 350;
+
     const EU: &str = "fixtures/discs/SCES-54535.iso";
 
     struct Sixty;
@@ -601,6 +608,7 @@ mod tests {
             eprintln!("skipped: no {EU}");
             return None;
         }
+        crate::play::heavy_tests::take(EU_MB);
         // T52: the 266 MB recording is read only once it's this test's turn (the lock above) and let go once its ticks
         // are out, so the match playing doesn't hold a copy
         let want = recorded_ticks(&recording_from_set_up("fixtures/m169/eu-bot-match.bin", n).ok()?);
@@ -825,6 +833,7 @@ mod tests {
     fn us(n: Option<usize>, keep: usize, toss_ai: usize) -> Option<(Vec<Tick>, Vec<Tick>, Vec<hst_sim::rng::Rngs>)> {
         // T61: the turn on the disc first, so tests waiting for it don't each hold the 220 MB recording
         let _turn = super::EU_DISC.lock().unwrap_or_else(|e| e.into_inner());
+        crate::play::heavy_tests::take(US_MB);
         let Ok(data) = hst_data::fixture::read("fixtures/match_s05.bin") else {
             eprintln!("skipped: no match_s05.bin");
             return None;
