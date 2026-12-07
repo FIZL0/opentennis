@@ -41,6 +41,8 @@ take_slot() {
 mem_free_gb() { awk '/^MemAvailable:/ { g = int($2 / 1048576) } END { print g + 0 }' /proc/meminfo 2>/dev/null || echo 0; }
 mem_floor=${HST_CHECK_MEM_FLOOR:-$(sed -nE 's/^min_free_mem_gb *= *([0-9]+).*/\1/p' runner.toml 2>/dev/null | head -1)}
 mem_floor=${mem_floor:-4}
+# T147: the hst-play test binary's heavy turns wait for this floor too (heavy_tests.rs).
+export HST_CHECK_MEM_FLOOR=$mem_floor
 wait_for_memory() {
   local need=$(( ${HST_CHECK_JOB_GB:-3} + mem_floor )) w=0
   while [ "$(mem_free_gb)" -lt "$need" ] && [ "$w" -lt "${HST_CHECK_MEM_WAIT:-300}" ]; do sleep 5; w=$((w + 5)); done
