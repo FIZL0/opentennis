@@ -859,9 +859,14 @@ impl Style {
         let bright = |c: &[f32; 4]| c[3] > 0.6 && (flat || luma(c) > lo + 0.6 * (hi - lo));
         let dark = |c: &[f32; 4]| c[3] > 0.6 && !flat && luma(c) < lo + 0.4 * (hi - lo);
         let mut rows = vec![];
+        // B971: a row's colour comes from its fill's inside (all four neighbours bright): a stroke's anti-aliased top
+        // or bottom pixels pass `bright` too, and averaged in they striped a white label grey. A row with no inside
+        // is left out and the gradient blends past it; a glyph too thin to have any inside keeps every bright pixel.
+        let mut inner = vec![];
         let (mut edge, mut nd, mut border) = ([0.0f32; 3], 0.0f32, 0.0f32);
         for y in y0..y1 {
             let (mut sum, mut n) = ([0.0; 3], 0.0);
+            let (mut isum, mut ni) = ([0.0; 3], 0.0);
             for x in x0..x1 {
                 let c = at(x, y);
                 if bright(&c) {
@@ -870,16 +875,24 @@ impl Style {
                     let nb = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)];
                     if nb.iter().any(|&(u, v)| u >= w || v >= h || !bright(&at(u, v))) {
                         border += 1.0;
+                    } else {
+                        (0..3).for_each(|i| isum[i] += c[i]);
+                        ni += 1.0;
                     }
                 } else if dark(&c) {
                     (0..3).for_each(|i| edge[i] += c[i]);
                     nd += 1.0;
                 }
             }
+            let t = ((y - y0) as f32 + 0.5) / (y1 - y0) as f32;
             if n > 0.0 {
-                rows.push((((y - y0) as f32 + 0.5) / (y1 - y0) as f32, sum.map(|s| s / n)));
+                rows.push((t, sum.map(|s| s / n)));
+            }
+            if ni > 0.0 {
+                inner.push((t, isum.map(|s| s / ni)));
             }
         }
+        let rows = if inner.is_empty() { rows } else { inner };
         // under 10 px (the hand tags' words) the dark round the letters is the tag, not an outline
         let rows = if rows.is_empty() { vec![(0.5, [1.0; 3])] } else { rows };
         Style { rows, edge: if nd > 0.0 { edge.map(|e| e / nd) } else { [0.0; 3] }, width: if nd > 0.0 && lh >= 10 { (nd / border.max(1.0)).clamp(0.5, 4.0) } else { 0.0 } }
@@ -1216,6 +1229,29 @@ mod tests {
         assert!(minx >= 8 * K - 2 && maxx <= 56 * K + 2, "fits its box: {minx}..{maxx}");
         assert!(inked.iter().any(|&(x, y)| px(x, y).red() > 240), "white fill");
         assert!(inked.iter().any(|&(x, y)| px(x, y).red() < 20), "black ring");
+    }
+
+    /// B971: a white letter on a dark ring samples white on every row, though its strokes' anti-aliased top and
+    /// bottom pixels (grey, but brighter than the threshold) fill rows of their own.
+    #[test]
+    fn white_label_samples_solid_white() {
+        let (w, h) = (40usize, 20usize);
+        let mut px = vec![[0.0, 0.0, 0.0, 1.0f32]; w * h];
+        let mut put = |x: usize, y: usize, v: f32| px[y * w + x] = [v, v, v, 1.0];
+        // a "T": crossbar rows 5..8, stem x 18..22 down to row 16, a grey half-covered row above and below the bar
+        for x in 5..35 {
+            put(x, 4, 0.75);
+            put(x, 8, 0.7);
+            (5..8).for_each(|y| put(x, y, 1.0));
+        }
+        for y in 8..16 {
+            (18..22).for_each(|x| put(x, y, 1.0));
+        }
+        let st = Style::sample(&px, w, h, &(0, 0, w as u16, h as u16, "T"));
+        for &(t, c) in &st.rows {
+            assert!(c.iter().all(|&v| v > 0.97), "row at {t}: {c:?}");
+        }
+        assert!(st.width > 0.0, "still has its ring");
     }
 
     /// B508: the stats sheet's point and units lie inside the cells `match_stats` cuts them from, and the point is
