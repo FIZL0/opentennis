@@ -91,20 +91,21 @@ impl Bucket {
     /// HST (B973): allocate one set from the first pool with room, creating a
     /// pool when none has any. A pool the driver refuses with
     /// `ERROR_FRAGMENTED_POOL` / `ERROR_OUT_OF_POOL_MEMORY` is marked full and
-    /// the next one is tried. Ends: every refusal empties a pool's `available`
-    /// (so it isn't picked again), and a refusal from a freshly created pool
-    /// returns `OutOfMemory` instead of creating another.
+    /// the next one is tried. A pool holding no sets can't be fragmented, so its
+    /// refusal is real exhaustion: `OutOfMemory`, nothing withheld (a pool
+    /// created by this call is destroyed again), so every pool still empties
+    /// and unregisters normally. Ends: every other refusal empties a non-empty
+    /// pool's `available` (so it isn't picked again), and at most one pool is
+    /// created per call.
     fn alloc_set(
         &mut self,
         mut create_pool: impl FnMut(u32) -> Result<Pool, crate::DeviceError>,
         mut allocate: impl FnMut(vk::DescriptorPool) -> Result<vk::DescriptorSet, vk::Result>,
+        mut destroy_pool: impl FnMut(vk::DescriptorPool),
     ) -> Result<(usize, vk::DescriptorSet), crate::DeviceError> {
         loop {
-            // Prefer smaller/older/fuller pools for new allocations to prevent
-            // fragmentation and possibly fragmentation of hardware resources
-            // (VK_ERROR_FRAGMENTATION)
+            // Prefer older pools for new allocations to prevent fragmentation
             let found = self.pools.iter().position(|pool| pool.available != 0);
-            let fresh = found.is_none();
             let pool_index = match found {
                 Some(index) => index,
                 None => {
@@ -122,6 +123,16 @@ impl Bucket {
                     self.allocated_sets += 1;
                     return Ok((pool_index, raw));
                 }
+                Err(vk::Result::ERROR_FRAGMENTED_POOL | vk::Result::ERROR_OUT_OF_POOL_MEMORY)
+                    if pool.available + pool.withheld == pool.capacity =>
+                {
+                    if found.is_none() {
+                        let pool = self.pools.pop().unwrap();
+                        self.available_sets -= pool.available;
+                        destroy_pool(pool.raw);
+                    }
+                    return Err(crate::DeviceError::OutOfMemory);
+                }
                 Err(vk::Result::ERROR_FRAGMENTED_POOL | vk::Result::ERROR_OUT_OF_POOL_MEMORY) => {
                     log::warn!(
                         "Vulkan descriptor pool refused an allocation with {} free sets; marking it full",
@@ -130,9 +141,6 @@ impl Bucket {
                     pool.withheld += pool.available;
                     self.available_sets -= pool.available;
                     pool.available = 0;
-                    if fresh {
-                        return Err(crate::DeviceError::OutOfMemory);
-                    }
                 }
                 Err(err) => return Err(super::map_host_device_oom_err(err)),
             }
@@ -236,6 +244,7 @@ impl DescriptorAllocator {
                     .set_layouts(core::slice::from_ref(&layout.raw));
                 unsafe { device.allocate_descriptor_sets(&vk_info) }.map(|sets| sets[0])
             },
+            |pool| unsafe { device.destroy_descriptor_pool(pool, None) },
         )?;
 
         if update_after_bind {
@@ -386,6 +395,14 @@ mod tests {
         }
     }
 
+    /// A pool with `used` sets already handed out.
+    fn used_pool(id: u64, capacity: u32, used: u32) -> Pool {
+        Pool {
+            available: capacity - used,
+            ..pool(id, capacity)
+        }
+    }
+
     fn bucket(pools: Vec<Pool>) -> Bucket {
         let available_sets = pools.iter().map(|p| p.available).sum();
         Bucket {
@@ -397,7 +414,7 @@ mod tests {
 
     #[test]
     fn fragmented_pool_moves_on_to_a_new_pool() {
-        let mut b = bucket(vec![pool(1, 64)]);
+        let mut b = bucket(vec![used_pool(1, 64, 10)]);
         let mut created = 0;
         let (index, set) = b
             .alloc_set(
@@ -409,16 +426,17 @@ mod tests {
                     1 => Err(vk::Result::ERROR_FRAGMENTED_POOL),
                     _ => Ok(vk::DescriptorSet::from_raw(7)),
                 },
+                |_| panic!("nothing to destroy"),
             )
             .unwrap();
         assert_eq!((index, set.as_raw(), created), (1, 7, 1));
-        assert_eq!((b.pools[0].available, b.pools[0].withheld), (0, 64));
+        assert_eq!((b.pools[0].available, b.pools[0].withheld), (0, 54));
         assert_eq!((b.available_sets, b.allocated_sets), (63, 1));
     }
 
     #[test]
     fn out_of_pool_memory_tries_the_next_existing_pool() {
-        let mut b = bucket(vec![pool(1, 64), pool(2, 64)]);
+        let mut b = bucket(vec![used_pool(1, 64, 1), pool(2, 64)]);
         let (index, _) = b
             .alloc_set(
                 |_| panic!("no new pool needed"),
@@ -426,6 +444,7 @@ mod tests {
                     1 => Err(vk::Result::ERROR_OUT_OF_POOL_MEMORY),
                     _ => Ok(vk::DescriptorSet::from_raw(7)),
                 },
+                |_| panic!("nothing to destroy"),
             )
             .unwrap();
         assert_eq!(index, 1);
@@ -434,24 +453,37 @@ mod tests {
 
     #[test]
     fn refusing_driver_ends_in_out_of_memory() {
-        let mut b = bucket(vec![pool(1, 64), pool(2, 64)]);
+        let mut b = bucket(vec![used_pool(1, 64, 5), used_pool(2, 64, 7)]);
         let mut tries = 0;
-        let mut created = 0;
+        let mut destroyed = Vec::new();
         let result = b.alloc_set(
-            |_| {
-                created += 1;
-                Ok(pool(10 + created, 64))
-            },
+            |_| Ok(pool(10, 64)),
             |_| {
                 tries += 1;
                 Err(vk::Result::ERROR_FRAGMENTED_POOL)
             },
+            |p| destroyed.push(p.as_raw()),
         );
         assert!(matches!(result, Err(crate::DeviceError::OutOfMemory)));
-        // both old pools, then one fresh pool, then give up
-        assert_eq!((tries, created), (3, 1));
-        assert!(b.pools.iter().all(|p| p.available == 0));
+        // both old pools, then one fresh pool (destroyed again), then give up
+        assert_eq!((tries, destroyed), (3, vec![10]));
+        assert_eq!(b.pools.len(), 2);
+        assert_eq!((b.pools[0].withheld, b.pools[1].withheld), (59, 57));
         assert_eq!(b.available_sets, 0);
+    }
+
+    #[test]
+    fn refused_empty_pool_is_out_of_memory_and_withholds_nothing() {
+        let mut b = bucket(vec![pool(1, 64)]);
+        let result = b.alloc_set(
+            |_| panic!("no new pool"),
+            |_| Err(vk::Result::ERROR_OUT_OF_POOL_MEMORY),
+            |_| panic!("an existing pool is not destroyed"),
+        );
+        assert!(matches!(result, Err(crate::DeviceError::OutOfMemory)));
+        // still empty: it can be destroyed / unregistered as usual
+        assert_eq!((b.pools[0].available, b.pools[0].withheld), (64, 0));
+        assert_eq!(b.available_sets, 64);
     }
 
     #[test]
@@ -464,6 +496,7 @@ mod tests {
                 tries += 1;
                 Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)
             },
+            |_| panic!("nothing to destroy"),
         );
         assert!(matches!(result, Err(crate::DeviceError::OutOfMemory)));
         assert_eq!(tries, 1);
