@@ -3440,9 +3440,11 @@ mod tests {
         /// B198: rollback peers (as `paced`, one gate call a round) over a bad network: each datagram lost with
         /// probability `loss`, the rest `lag` rounds on their way (the match's messages too, never lost: a stream),
         /// one bigger than [`crate::net::DATAGRAM_MAX`] lost always (as iroh's), and nothing at all through the
-        /// rounds in `outage`. A round in which no peer runs a tick takes a 60th of a second of real time (ggrs
-        /// resends on its clock). Each peer's ticks run after every round, and the biggest datagram sent.
+        /// rounds in `outage`. A round is a 60th of a second by ggrs' clock (B494, T128: driven, not real time, so
+        /// a round that runs slow on a loaded machine changes nothing the peers see). Each peer's ticks run after
+        /// every round, and the biggest datagram sent.
         fn lossy(two: bool, loss: f64, lag: u32, down: u32, oneway: bool) -> (Vec<App>, Vec<Vec<usize>>, usize, std::ops::Range<u32>) {
+            ggrs::clock::drive(true);
             let mut room = room(0);
             let names: &[&str] = if two { &["host", "g"] } else { &["host", "h", "g", "k"] };
             if !two {
@@ -3473,7 +3475,7 @@ mod tests {
                 if round == outage.end.saturating_add(300) {
                     break;
                 }
-                let t0 = std::time::Instant::now();
+                ggrs::clock::advance(std::time::Duration::from_micros(16_667));
                 for (to, at, e) in std::mem::take(&mut wire) {
                     if at <= round {
                         take(apps[to].world_mut(), e);
@@ -3481,7 +3483,6 @@ mod tests {
                         wire.push((to, at, e));
                     }
                 }
-                let before: Vec<usize> = apps.iter().map(|a| a.world().resource::<Rollback>().frame()).collect();
                 for i in 0..apps.len() {
                     let w = apps[i].world_mut();
                     rollback::gate(w);
@@ -3500,10 +3501,8 @@ mod tests {
                     }
                     ran[i].push(apps[i].world().resource::<Rollback>().frame());
                 }
-                if apps.iter().zip(&before).all(|(a, &b)| a.world().resource::<Rollback>().frame() == b) {
-                    std::thread::sleep(std::time::Duration::from_micros(16_667).saturating_sub(t0.elapsed()));
-                }
             }
+            ggrs::clock::drive(false);
             (apps, ran, big, outage)
         }
 
