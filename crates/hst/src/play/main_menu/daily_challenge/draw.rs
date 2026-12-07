@@ -18,10 +18,10 @@ const WIDE: f32 = 560.0;
 const PANEL_H: f32 = 300.0;
 const CARD: f32 = 34.0;
 
-/// F78: the player's zone at the next day's start (00:00 UTC; a clock change before then counted), in seconds east of
-/// UTC.
-fn reset_offset() -> i32 {
-    let next = (crate::bug_record::unix_micros() / 1_000_000).div_euclid(86_400) * 86_400 + 86_400;
+/// F78: the player's zone at the next day's start (F97: the next US Eastern midnight; a clock change before then
+/// counted), in seconds east of UTC.
+fn reset_offset(now: i64) -> i32 {
+    let next = crate::net::daily::next_reset(now);
     #[cfg(not(target_arch = "wasm32"))]
     {
         use chrono::{Local, Offset, TimeZone};
@@ -39,7 +39,8 @@ fn reset_offset() -> i32 {
 fn day_words(day: &str) -> (String, String) {
     use crate::net::daily::{LocalStyle, reset_time, slashed};
     let style = LocalStyle::system();
-    (slashed(day, style.order), format!("Resets {}", reset_time(reset_offset(), style.clock12)))
+    let now = crate::bug_record::unix_micros() / 1_000_000;
+    (slashed(day, style.order), format!("Resets {}", reset_time(now, reset_offset(now), style.clock12)))
 }
 
 /// A tier's state in the shown run.
