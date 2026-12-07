@@ -250,16 +250,22 @@ impl Menu {
 
     /// B368: the select's player columns on this window.
     pub(super) fn columns(&self) -> roster::Columns {
+        self.columns_at(self.lobby_rows())
+    }
+
+    /// B975a: [`Self::columns`] over the online lobby's rows area laid out as `rows` (taller and scrolled up where the
+    /// cards wouldn't keep a row of tiles; `online::lobby_scroll`).
+    pub(super) fn columns_at(&self, rows: online::lobby_scroll::Rows) -> roster::Columns {
         // B519: online, the relay's notice band pushes the columns down; B911: and the taller top bar over it
         let [l, t, r, b] = self.grid.view;
         let band = online::top_h(self);
         // B854: a doubles cup's team names over the cards
-        let band = band + roster::teams::team_line_h(self);
+        let band = band + roster::teams::team_line_h(self) - rows.off;
         // M121: online, the lobby's strip and bottom row under them; local, the strip too, also while the match
         // starts (the confirm screen stays up under the switch's zoom-out as `Playing`)
         let b = match self.online() || matches!(self.screen, Screen::Chars | Screen::Confirm | Screen::Playing) {
             true => {
-                let [_, y, _, h] = self.lobby_foot().stage;
+                let [_, y, _, h] = self.lobby_foot_at(rows).stage;
                 y + h
             }
             false => b,
