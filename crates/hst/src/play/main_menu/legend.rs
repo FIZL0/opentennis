@@ -96,10 +96,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Main if m.update_ask.is_some() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "No")]),
         _ if m.mod_asking() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Stand-in")]),
         _ if m.switch.is_some() || m.reset_ask.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
-        Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::ModUpdates) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Select, "Update all"), (Act::Back, "Back")]),
-        Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::Update) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Select, crate::update::button()), (Act::Back, "Later")]),
+        Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::ModUpdates) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, "Update all"), (Act::Back, "Back")]),
+        Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::Update) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, crate::update::button()), (Act::Back, "Later")]),
         Screen::Main => {
-            v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Select, if m.main_rows().get(s) == Some(&super::home::Row::Quit) { if cfg!(target_arch = "wasm32") { "Launcher" } else { "Quit" } } else { "Choose" }), (Act::Back, "Back")]);
+            v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, if m.main_rows().get(s) == Some(&super::home::Row::Quit) { if cfg!(target_arch = "wasm32") { "Launcher" } else { "Quit" } } else { "Choose" }), (Act::Back, "Back")]);
             // F77: L1 / R1 (Q / E) flip the Online toggle
             if super::clubhouse::card_flips(m) {
                 v.push((Act::Costume, "Online on/off"));
@@ -477,9 +477,9 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Challenge => v.extend(m.challenge_legend()),
         _ => {}
     }
-    // B817: Start on the main menu opens Settings (Enter on the keyboard, so ✕ above is the bound key alone)
+    // B817: Start on the main menu opens Settings (the keyboard's N; B966: Enter is ✕ there, as on other menus)
     if m.start_opens_settings() {
-        v.push((Act::Go, "Settings"));
+        v.push((Act::Name, "Settings"));
     }
     // B558: the Settings pages over the select and the lobby
     if m.settings_here(dev) {
