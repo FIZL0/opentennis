@@ -1,12 +1,13 @@
 //! T123: the heavy tests' turns. The tests that play whole matches (online matches, the 50 Hz recordings, the saved
 //! match) each hold 0.5-1.2 GB while they run; overlapping freely they took the test binary to 3 GB and the merge's
 //! memory watch ended the run. Each one takes a heavy turn of its own size before it builds anything big, and the
-//! turns in use add up to at most a budget (1200 MB, `HST_HEAVY_MB` overrides it): two of the 500-600 MB tests at
-//! once, the bigger ones alone.
+//! turns in use add up to at most a budget ([`BUDGET_MB`]): two of the 500-600 MB tests at once, the bigger ones alone.
 //!
 //! A turn belongs to the test's thread and is given back when the thread ends (pass, fail or panic): libtest runs each
-//! test on a thread of its own. Lock order, so turns can't wait on each other in a ring: the European disc's lock
-//! (`fifty_hz::EU_DISC`) before the heavy turn, the heavy turn before an online match turn.
+//! test on a thread of its own (a harness that ran tests one after another on one thread would hold the first turn to
+//! the end). Lock order, so turns can't wait on each other in a ring: a test that takes the European disc's lock
+//! (`fifty_hz::EU_DISC`) takes it before its heavy turn and never again after (the turn outlives the lock); the heavy
+//! turn comes before an online match turn.
 //!
 //! The turns alone don't do it: glibc gives each thread that allocates a heap of its own (up to 8 per core), and a
 //! heavy test's freed memory stays in its threads' heaps, so the test binary still reached 3 GB on 5 test threads with
@@ -16,9 +17,7 @@
 use std::sync::{Condvar, Mutex};
 
 /// The turns' budget in MB: the most the heavy tests running at once may hold together.
-fn budget() -> u32 {
-    std::env::var("HST_HEAVY_MB").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(1200)
-}
+const BUDGET_MB: u32 = 1200;
 
 /// The MB the heavy tests running now hold, and the wait for room.
 static IN_USE: (Mutex<u32>, Condvar) = (Mutex::new(0), Condvar::new());
@@ -79,9 +78,9 @@ pub(super) fn take(mb: u32) {
     if HELD.with_borrow(Option::is_some) {
         return;
     }
-    let mb = mb.min(budget());
+    let mb = mb.min(BUDGET_MB);
     let (used, freed) = &IN_USE;
-    let mut n = freed.wait_while(used.lock().unwrap_or_else(|e| e.into_inner()), |n| *n + mb > budget()).unwrap_or_else(|e| e.into_inner());
+    let mut n = freed.wait_while(used.lock().unwrap_or_else(|e| e.into_inner()), |n| *n + mb > BUDGET_MB).unwrap_or_else(|e| e.into_inner());
     *n += mb;
     drop(n);
     HELD.set(Some(Turn(mb)));
@@ -90,27 +89,29 @@ pub(super) fn take(mb: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
-    /// Turns over the budget wait for room, and a thread's turn comes back when its thread ends (else the six
-    /// threads' turns, never given back, would leave the binary's other heavy tests waiting).
+    /// Turns that don't fit the budget together wait for room, and a thread's turn comes back when its thread ends
+    /// (else the six threads' turns, never given back, would leave the later ones and the binary's heavy tests waiting).
     #[test]
     fn heavy_turns_stay_within_the_budget() {
-        let peak = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        static HERE: AtomicU32 = AtomicU32::new(0);
+        static MOST: AtomicU32 = AtomicU32::new(0);
         let threads: Vec<_> = (0..6)
             .map(|_| {
-                let peak = peak.clone();
-                std::thread::spawn(move || {
-                    take(1);
-                    take(budget()); // already holds one: keeps it
-                    let now = *IN_USE.0.lock().unwrap();
-                    peak.fetch_max(now, std::sync::atomic::Ordering::Relaxed);
+                std::thread::spawn(|| {
+                    take(BUDGET_MB / 2 + 1); // two never fit at once
+                    take(1); // already holds one: keeps it
+                    assert!(*IN_USE.0.lock().unwrap() <= BUDGET_MB);
+                    MOST.fetch_max(HERE.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                     std::thread::sleep(std::time::Duration::from_millis(5));
+                    HERE.fetch_sub(1, Ordering::SeqCst);
                 })
             })
             .collect();
         for t in threads {
             t.join().unwrap();
         }
-        assert!(peak.load(std::sync::atomic::Ordering::Relaxed) <= budget());
+        assert_eq!(MOST.load(Ordering::SeqCst), 1, "turns over half the budget one at a time");
     }
 }

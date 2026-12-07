@@ -873,11 +873,11 @@ mod tests {
     /// same state every tick as the match that went on.
     #[test]
     fn save_game() {
-        // T123: a heavy turn (its peak alone, MB) before the recording and the match
-        crate::play::heavy_tests::take(600);
         let (Ok(rec), true) = (hst_data::fixture::read("fixtures/round1.bin"), hst_data::fixture::has_iso()) else {
             return;
         };
+        // T123: a heavy turn (its peak alone, MB) before the match
+        crate::play::heavy_tests::take(600);
         let pads: Vec<_> = hst_sim::replay::frames(&rec).iter().map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
         let setup = Setup { singles: true, chars: vec![6, 1], outfits: vec![], humans: [true, false, false, false], court: 0, umpire: 4, sets: 1, games: 4, hz: 60, ..default() };
         let mut a = app(&setup);

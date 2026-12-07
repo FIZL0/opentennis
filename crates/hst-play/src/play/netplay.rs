@@ -3203,10 +3203,10 @@ mod tests {
         /// and they play on from it in step.
         #[test]
         fn a_dropped_match_resumes_from_the_lobby() {
-            crate::play::heavy_tests::take(BIG_MATCH_MB);
             if !hst_data::fixture::has_iso() {
                 return;
             }
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             let (kill, s) = (600, |x: f32| (x * 60.0) as u32);
             let mut apps = peers(true, kill + s(recover::SILENT) + 240, |round, apps, live| {
                 if round == kill {
@@ -3286,10 +3286,10 @@ mod tests {
         /// (its own data, not the save's) from the save's score, in step.
         #[test]
         fn a_resumed_match_takes_a_changed_character_at_the_saved_score() {
-            crate::play::heavy_tests::take(BIG_MATCH_MB);
             if !hst_data::fixture::has_iso() {
                 return;
             }
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             // a save of the match at a point's start, its score moved on to 3-2 · 30-15
             let mut apps = peers(true, 240, |_, _, _| {});
             let w = apps[0].world_mut();
