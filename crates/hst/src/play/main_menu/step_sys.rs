@@ -78,6 +78,8 @@ pub(super) fn step(
     let pointed = pointer::device(&menu, &pads);
     let mut devices = vec![(Dev::Keys, None)];
     devices.extend(pads.iter().map(|&e| (Dev::Pad(e), Some(e))));
+    // B968: a controller's Start this frame (a pad that also types a key for it: Start wins on the main menu)
+    let pad_start = pads.iter().any(|&e| gamepads.get(e).is_ok_and(|(_, g)| g.just_pressed(GamepadButton::Start)));
     for (dev, id) in devices {
         let held: [bool; 4];
         let mut k = Press::default();
@@ -137,6 +139,7 @@ pub(super) fn step(
                 k.mode = g.just_pressed(GamepadButton::LeftThumb);
             }
         }
+        menu.start_wins(id.is_some(), pad_start, &mut k);
         let mut dirs = [false; 4];
         for (i, h) in held.into_iter().enumerate() {
             dirs[i] = repeat.entry((id, i)).or_default().step(h, dt);
