@@ -29,7 +29,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B1010** (follow-up, normal) Installed web app (home-screen) still allows upright: web/manifest.webmanifest says orientation any; set it to landscape to match the landscape-only touch pad (B1005) | files: web/manifest.webmanifest | after: B1005
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
