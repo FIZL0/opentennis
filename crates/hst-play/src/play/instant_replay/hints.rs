@@ -233,25 +233,21 @@ fn draw(
     }
 }
 
-/// B1008: a click or tap on a shown chip is its button, for a mouse (and a finger beside the touch pad's own
-/// buttons): Replay's □, Skip's ○, Change Camera's △, latched into the keyboard's slot (else the first human
+/// B1008: a click on a shown chip is its button, for a desktop mouse (a phone's finger has the touch pad's own
+/// labelled buttons, which may lie under the chips): Replay's □, Skip's ○, Change Camera's △, latched into the keyboard's slot (else the first human
 /// seat's) as `read_input` latches those buttons, so it does just what the button does.
 fn tap(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
-    touches: Option<Res<Touches>>,
     window: Query<&Window, With<PrimaryWindow>>,
     pieces: Query<(&Piece, &Node, &Visibility)>,
     slots: Option<Res<super::super::controls::PadSlots>>,
     mut pads: ResMut<super::super::Pads>,
 ) {
     let Ok(win) = window.single() else { return };
-    let mut at: Vec<Vec2> = touches.iter().flat_map(|t| t.iter_just_pressed().map(|t| t.position()).collect::<Vec<_>>()).collect();
-    if mouse.is_some_and(|m| m.just_pressed(MouseButton::Left)) {
-        at.extend(win.cursor_position());
-    }
-    if at.is_empty() {
+    if !mouse.is_some_and(|m| m.just_pressed(MouseButton::Left)) {
         return;
     }
+    let Some(at) = win.cursor_position() else { return };
     let pct = |v: Val| if let Val::Percent(p) = v { p } else { 0.0 };
     let chips: Vec<(Piece, [f32; 4])> = pieces
         .iter()
@@ -260,10 +256,8 @@ fn tap(
         .collect();
     let size = Vec2::new(win.width(), win.height()).max(Vec2::ONE);
     let slot = tap_slot(slots.and_then(|s| s.keys()), pads.seats);
-    for a in at {
-        if let Some(piece) = chip_at(&chips, a / size * 100.0) {
-            latch(&mut pads.slots[slot], piece);
-        }
+    if let Some(piece) = chip_at(&chips, at / size * 100.0) {
+        latch(&mut pads.slots[slot], piece);
     }
 }
 
@@ -325,6 +319,33 @@ fn pulse(g: Option<Res<Game>>, markers: Query<(&Piece, &Children)>, mut images: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B1008: the system end to end: a left click on the shown Skip chip latches ○'s shot kind in the keyboard's
+    /// slot; the hidden Ask chip under the same point, and a click off every chip, latch nothing.
+    #[test]
+    fn a_click_on_the_skip_chip_skips() {
+        use bevy::ecs::system::RunSystemOnce;
+        let run = |at: Vec2| {
+            let mut w = World::new();
+            let mut mouse = ButtonInput::<MouseButton>::default();
+            mouse.press(MouseButton::Left);
+            w.insert_resource(mouse);
+            w.insert_resource(super::super::super::Pads::default());
+            let mut win = Window::default();
+            win.resolution.set(1000.0, 500.0);
+            win.set_cursor_position(Some(at));
+            w.spawn((win, PrimaryWindow));
+            let node = |l, t| Node { left: Val::Percent(l), top: Val::Percent(t), width: Val::Percent(10.0), height: Val::Percent(5.0), ..default() };
+            w.spawn((Piece::Skip, node(80.0, 90.0), Visibility::Inherited));
+            w.spawn((Piece::Ask, node(10.0, 10.0), Visibility::Hidden));
+            w.run_system_once(tap).unwrap();
+            w.resource::<super::super::super::Pads>().slots.map(|s| (s.shot, s.serve))
+        };
+        let slots = run(Vec2::new(850.0, 460.0));
+        assert_eq!(slots[0], (Some(hst_sim::shot::kind::SLICE), false));
+        assert_eq!(run(Vec2::new(150.0, 60.0)), [(None, false); 4]);
+        assert_eq!(run(Vec2::new(500.0, 250.0)), [(None, false); 4]);
+    }
 
     /// B1008: a tap finds the chip under it and latches that chip's button, as `read_input` latches it.
     #[test]
