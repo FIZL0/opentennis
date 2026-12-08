@@ -69,6 +69,10 @@ pub(super) enum Opt {
     Rules,
     /// M176: a match's ticks a second, 60 or the European original's 50 (`match_speed`).
     MatchSpeed,
+    /// F107: the game's own instant replays and □'s (`replay_choice::Replays`).
+    InstantReplays,
+    /// F107: how many times □ may replay one point (`replay_choice::PER_POINT`).
+    ReplaysPerPoint,
     /// M180: which release's disc the game runs from (`disc::switch_base`); ✕ asks, then the game restarts on it.
     BaseDisc,
     /// B343: the speed-up switch (`Graphics::fewer_shadows`).
@@ -130,13 +134,13 @@ const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads,
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
 /// M165: Add Disc (the AddVoices row) first, but in the browser (it can't keep another disc).
 /// T35: Save Bug Report before Vibration, but in the browser (it records nothing).
-const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, Vibration] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, SaveBugReport, Vibration] };
+const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, Vibration] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration] };
 /// M176: Gameplay's rows where 60 Hz is the only speed.
-const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, Vibration] } else { &[AddVoices, Rules, MatchRumble, SaveBugReport, Vibration] };
+const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint, Vibration] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration] };
 /// M180: [`GAMEPLAY`] and [`GAMEPLAY_60`] with Base Disc first, where 2+ releases' discs are here (`disc::bases`:
 /// never in the browser).
-const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, SaveBugReport, Vibration];
-const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, SaveBugReport, Vibration];
+const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration];
+const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration];
 /// Gameplay's rows on this device: Base Disc only with another release's disc here (M180), Match Speed only with a
 /// choice to make, Vibration only on a touch screen.
 fn gameplay() -> &'static [Opt] {
@@ -209,6 +213,8 @@ fn label(o: Opt) -> &'static str {
         MatchRumble => "Match Rumble",
         Rules => "Rules",
         MatchSpeed => "Match Speed",
+        InstantReplays => "Instant Replays",
+        ReplaysPerPoint => "Replays per Point",
         BaseDisc => "Base Disc",
         UpdateCheck => "Updates",
         FewerShadows => "Fewer Shadows",
@@ -267,6 +273,8 @@ fn about(o: Opt) -> &'static str {
         Vibration => vibration_about(),
         MatchRumble => "Controllers rumble in a match: hard on a mistimed or framed hit, a short crisp tick on a sweet-spot hit, a thump when a hard serve lands (the receiver's, and softer the server's) and when the ball hits you. Your own controller only; never in replays.",
         MatchSpeed => "How many times a second the match moves on. 60 Hz is the US and Japanese game. 50 Hz is the European original (Everybody's Tennis), retimed by its makers for 50 Hz television: the same game at its own timing, from the European disc's data, so it shows once that disc is here (the game's own, or beside it). Online, the lobby always plays its host's speed.",
+        InstantReplays => "On: the game shows its own instant replays of great points, and you can ask for the last point's replay after it ends. Asked Only: only the replays you ask for. Off: no replays at all. Online, the lobby plays its host's choice.",
+        ReplaysPerPoint => "How many times you can ask to replay the same point; once they're used up the replay hint goes away. Online, a point replays at most once.",
         BaseDisc => "Which release's disc the game runs from: its menus and their text, its pictures, and the game Rules plays by default. The other releases' discs stay beside it, so Rules and Voice Language still offer them. A change asks first, then the game restarts on that disc (a disc image is copied in first, which takes a few seconds).",
         Rules => "Which release's game a match plays: the US one (Hot Shots Tennis) or the Japanese one (Minna no Tennis), an earlier build with a few rules of its own (no counters or special serves, a mistimed hard toss never strays, a different aim on lobs and smashes). A release shows once its disc is here: the game's own, or another release's disc in the same folder. Online, the lobby always plays its host's rules.",
         UpdateCheck => "Look for a newer version while the game runs. Ask: the main menu asks Update? the first time it finds one. Always: it installs by itself where it can (a phone's installer still asks you to confirm). Never: no looking.",
@@ -534,6 +542,8 @@ fn choices(o: Opt) -> Vec<String> {
         VoiceLanguage => crate::voices::available().into_iter().map(|l| crate::voices::LANGS[l as usize].name.to_string()).collect(),
         Rules => crate::rules_choice::available().into_iter().map(|r| crate::rules_choice::name(r).to_string()).collect(),
         MatchSpeed => crate::match_speed::available().into_iter().map(|hz| crate::match_speed::name(hz).to_string()).collect(),
+        InstantReplays => crate::replay_choice::Replays::ALL.iter().map(|r| r.name().to_string()).collect(),
+        ReplaysPerPoint => crate::replay_choice::PER_POINT.into_iter().map(crate::replay_choice::per_point_name).collect(),
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
         Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
         Advanced | AddVoices | SaveBugReport | Name => Vec::new(),
@@ -685,6 +695,14 @@ impl Settings {
                 self.match_speed = cycle(&crate::match_speed::available(), crate::match_speed::chosen(), d);
                 crate::match_speed::choose(self.match_speed);
             }
+            InstantReplays => {
+                self.replays.replays = cycle(&crate::replay_choice::Replays::ALL, self.replays.replays, d);
+                crate::replay_choice::choose(self.replays);
+            }
+            ReplaysPerPoint => {
+                self.replays.per_point = cycle(&crate::replay_choice::PER_POINT, self.replays.per_point, d);
+                crate::replay_choice::choose(self.replays);
+            }
             // M140: Ask / Always / Never, Never being the older Check for Updates off
             UpdateCheck => {
                 let a = cycle(&ASK_VALUES.map(|(a, _)| a), self.updates(), d);
@@ -773,6 +791,8 @@ impl Settings {
             MatchRumble => on_off(self.match_rumble),
             Rules => crate::rules_choice::name(crate::rules_choice::chosen()).into(),
             MatchSpeed => crate::match_speed::name(crate::match_speed::chosen()).into(),
+            InstantReplays => self.replays.replays.name().into(),
+            ReplaysPerPoint => crate::replay_choice::per_point_name(self.replays.per_point),
             BaseDisc => base_value(),
             UpdateCheck => ASK_VALUES.iter().find(|(a, _)| *a == self.updates()).unwrap().1.into(),
             FewerShadows => on_off(g.fewer_shadows),
@@ -834,6 +854,7 @@ impl Menu {
                     }
                     crate::rules_choice::choose_soon(was.rules);
                     crate::match_speed::choose(was.match_speed);
+                    crate::replay_choice::choose(was.replays);
                     out.push(Effect::SaveSettings);
                 }
                 out.push(Effect::Sound(1));
@@ -2848,5 +2869,43 @@ mod tests {
         assert_eq!((s.value(AtOnce).as_str(), s.downloads_at_once(), Settings::parse(&s.text()) == s), ("1", 1, true));
         // B411: Sway LOD is gone; an old settings.txt's key is ignored
         assert_eq!(Settings::parse(&format!("{}sway_lod = on\n", s.text())), s);
+    }
+
+    /// F107: Gameplay's Instant Replays and Replays per Point: on the page, saved, their dropdowns inside the view at
+    /// any aspect (wide, 4:3, a phone either way up), on the list under or over their row, and a tapped choice picked.
+    #[test]
+    fn replay_rows() {
+        let mut s = Settings::default();
+        assert_eq!((s.value(InstantReplays).as_str(), s.value(ReplaysPerPoint).as_str()), ("On", "1"));
+        assert_eq!(choices(InstantReplays), ["On", "Asked Only", "Off"]);
+        assert_eq!(choices(ReplaysPerPoint), ["1", "2", "3", "Unlimited"]);
+        s.step(InstantReplays, -1);
+        s.step(ReplaysPerPoint, -1);
+        assert_eq!((s.value(InstantReplays).as_str(), s.value(ReplaysPerPoint).as_str()), ("Off", "Unlimited"));
+        assert!(Settings::parse(&s.text()) == s && s.text().contains("instant_replays = off\nreplays_per_point = unlimited"));
+        crate::replay_choice::choose(Default::default());
+        let t = super::super::pointer::tests::text_with_mods(0);
+        let rows = page(Screen::Gameplay);
+        for o in [InstantReplays, ReplaysPerPoint] {
+            let sel = rows.iter().position(|&r| r == o).expect("on the Gameplay page");
+            for a in [4.0, 21.0 / 9.0, 16.0 / 9.0, 4.0 / 3.0, 9.0 / 16.0, 0.4] {
+                let mut m = Menu { screen: Screen::Gameplay, sel, grid: Grid::fit(a), ..default() };
+                m.step(Dev::Keys, press(|k| &mut k.ok));
+                let d = super::super::drawn(&m, &t, &controls::Bindings::default(), &[], 0, 0.0);
+                let hits: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, pointer::Act::Row(..))).collect();
+                assert_eq!(hits.len(), choices(o).len(), "{o:?} {a}");
+                let [l, top, r, b] = m.grid.view;
+                let row = page_row(m.screen, boxes(&m.grid, rows.len()).0, rows.len(), sel, page_top(&m)).unwrap();
+                for h in &hits {
+                    let [x, y, w, hh] = h.rect;
+                    assert!(x >= l && x + w <= r && y >= top && y + hh <= b && hh >= 10.0, "{o:?} {a}: {:?} out of {:?}", h.rect, m.grid.view);
+                    assert!(y >= row[1] + row[3] || y + hh <= row[1], "{o:?} {a}: over its row");
+                }
+                let want = choices(o)[1].clone();
+                m.point(Dev::Keys, hits[1].act, true);
+                assert_eq!(m.settings.value(o), want, "{o:?} {a}");
+            }
+        }
+        crate::replay_choice::choose(Default::default());
     }
 }

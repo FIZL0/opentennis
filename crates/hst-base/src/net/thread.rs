@@ -826,6 +826,8 @@ pub(super) async fn hosted(cx: &Ctx, mut room: Room, cmds: &mut amp::UnboundedRe
         60 => 0,
         hz => hz,
     };
+    // F107: and its host's Instant Replays
+    room.replays = crate::replay_choice::chosen().replays.byte();
     room.names.insert("host".into(), cx.name.clone());
     room.courts.insert("host".into(), cx.courts.clone());
     room.devices.insert("host".into(), *cx.device.lock().unwrap());

@@ -85,6 +85,8 @@ impl Menu {
         }
         // M176: Settings → Match Speed
         a.extend(crate::match_speed::flags(crate::match_speed::chosen()));
+        // F107: Settings → Instant Replays, Replays per Point
+        a.extend(crate::replay_choice::flags(crate::replay_choice::chosen()));
         a.extend(slot_mods);
         a.extend(self.umpire_mod_flags());
         a.extend(self.court_mod_flags());

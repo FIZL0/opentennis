@@ -912,6 +912,8 @@ pub fn flags(room: &Room, me: &str, devices: &[Option<super::controls::Seat>], e
     a.extend(super::first_server::FirstServer(room.first_server).flag().into_iter().flatten());
     // M176: the host's Match Speed
     a.extend(crate::match_speed::flags(room.match_hz()));
+    // F107: the host's Instant Replays (□'s replays per point are one online, whatever the setting: `instant_replay`)
+    a.extend(crate::replay_choice::flags(crate::replay_choice::Choice { replays: crate::replay_choice::Replays::from_byte(room.replays), ..Default::default() }));
     // B370: the select's hand toggles, by match slot
     if order.iter().any(|&s| pick(s).is_some_and(|p| p.swap)) {
         a.extend(["--swap-hands".into(), order.iter().map(|&s| if pick(s).is_some_and(|p| p.swap) { "1" } else { "0" }).collect::<Vec<_>>().join(",")]);
@@ -1173,6 +1175,24 @@ mod tests {
         assert!(!off(&room));
         room.no_marks = true;
         assert!(off(&room));
+    }
+
+    /// F107: the host's Instant Replays reaches every peer's match (nothing at the default On).
+    #[test]
+    fn flags_carry_instant_replays() {
+        use crate::net::{Pick, Seat};
+        let s = |peer: &str| Some(Seat { peer: peer.into(), pick: Pick::disc(0, 0) });
+        let mut room = Room { seats: vec![s("host"), s("g")], ..Default::default() };
+        let said = |room: &Room| {
+            let a = flags(room, "g", &[None], &[]);
+            a.iter().position(|f| f == "--replays").map(|i| a[i + 1].clone())
+        };
+        assert_eq!(said(&room), None);
+        assert!(!serde_json::to_string(&room).unwrap().contains("replays"));
+        room.replays = crate::replay_choice::Replays::Off.byte();
+        assert_eq!(said(&room).as_deref(), Some("off"));
+        room.replays = crate::replay_choice::Replays::Asked.byte();
+        assert_eq!(said(&room).as_deref(), Some("asked"));
     }
 
     /// M176: the host's Match Speed reaches every peer's match (nothing at the default 60, so a 60 Hz lobby's wire and
@@ -2354,7 +2374,8 @@ mod tests {
             let checked = a.state.0.min(b.state.0);
             assert!(checked >= (n as u32).saturating_sub(120), "the checksums stopped at tick {checked} of {n}");
             let replays = apps[0].world().resource::<Game>().instant.replays;
-            assert!(to_the_end || replays > 1, "{replays} instant replays");
+            // F107: online □ replays a point once, so the mashed pads get one replay a point, not one after another
+            assert!(to_the_end || replays >= 1, "{replays} instant replays");
             eprintln!("in sync over {n} ticks, {reruns:?} ticks re-run, {replays} instant replays, {:.0?}", t0.elapsed());
         }
 
@@ -2420,6 +2441,48 @@ mod tests {
             assert_eq!(a.lock.log[..n], b.lock.log[..n]);
             let checked = a.state.0.min(b.state.0);
             assert!(checked >= (n as u32).saturating_sub(120), "the checksums stopped at tick {checked} of {n}");
+        }
+
+        /// F107: online, □ replays a point once whatever Replays per Point says (both machines set to Unlimited here):
+        /// a mashed match's points each replay at most once and it goes on, and with replays asked for, rollback's
+        /// checksums and pads agree; a lockstep match replays in step too.
+        #[test]
+        fn online_a_point_replays_once() {
+            if !hst_data::fixture::has_iso() {
+                return;
+            }
+            REPLAYS.set(true);
+            let unlimited = crate::replay_choice::Choice { per_point: 0, ..Default::default() };
+            let (mut most, mut moved_on, mut was) = (0, 0, [0; 2]);
+            let room = room(crate::net::delay_for(std::time::Duration::from_millis(100)));
+            let apps = play_rollback_at(room.clone(), None, 3, 3000, false, 0..0, |round, apps| {
+                for (k, a) in apps.iter_mut().enumerate() {
+                    if round == 0 {
+                        a.insert_resource(unlimited);
+                    }
+                    let asked = a.world().resource::<Game>().instant.point_asked;
+                    most = most.max(asked);
+                    moved_on += i32::from(k == 0 && asked < was[k]);
+                    was[k] = asked;
+                }
+            });
+            assert_eq!(most, 1, "a point replayed more than once online");
+            assert!(moved_on >= 2, "the match didn't go on past its replays ({moved_on} points)");
+            let [a, b] = apps.each_ref().map(|a| a.world().resource::<Netplay>());
+            assert_eq!((a.end.as_deref(), b.end.as_deref()), (None, None));
+            let n = a.lock.log.len().min(b.lock.log.len()) - rollback::WINDOW;
+            assert_eq!(a.lock.log[..n], b.lock.log[..n]);
+            assert!(a.state.0.min(b.state.0) >= (n as u32).saturating_sub(120), "the checksums stopped");
+            let asked = apps.each_ref().map(|a| a.world().resource::<Game>().instant.asked);
+            assert!(asked[0] >= 2, "{asked:?} replays asked for");
+
+            let apps = play_room(room, 6, 2400, None);
+            let [a, b] = apps.each_ref().map(|a| a.world().resource::<Netplay>());
+            assert_eq!((a.end.as_deref(), b.end.as_deref()), (None, None));
+            let n = a.lock.log.len().min(b.lock.log.len());
+            assert_eq!(a.lock.log[..n], b.lock.log[..n]);
+            let g = apps.each_ref().map(|a| a.world().resource::<Game>().instant.clone());
+            assert!(g[0].asked >= 1 && g[0].point_asked <= 1, "lockstep: {} asked, {} this point", g[0].asked, g[0].point_asked);
         }
 
         /// B162: the guest's frame loop stops (a hidden browser tab, a minimised window) at tick 300 for `away` of real

@@ -367,6 +367,9 @@ pub struct Room {
     /// M176: the match's ticks a second, the host's Match Speed (`match_speed`; 0: the default 60).
     #[serde(default, skip_serializing_if = "hz_unset")]
     pub hz: u32,
+    /// F107: the host's Instant Replays (`replay_choice::Replays::byte`; 0: On, the game's own).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub replays: u8,
     /// M197: an unfinished match the host saved when the players went back to the lobby after a drop, offered to resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume: Option<Resume>,

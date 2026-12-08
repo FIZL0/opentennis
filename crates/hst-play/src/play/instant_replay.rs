@@ -19,6 +19,7 @@ use bevy::prelude::*;
 use hst_sim::instant::{self, Decision, Point};
 use hst_sim::shot::kind;
 use hst_sim::score::Event;
+use crate::replay_choice::{self, Replays};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -48,6 +49,9 @@ pub(super) struct Instant {
     /// Replays shown this match, and those a button asked for (P0b4d5).
     pub replays: i32,
     pub asked: i32,
+    /// F107: replays of this point a button asked for (Replays per Point caps them).
+    #[serde(default)]
+    pub point_asked: i32,
     /// The rally ran too long for a replay.
     pub cancelled: bool,
     /// A replay starts at the end of this tick.
@@ -92,7 +96,8 @@ pub(super) fn run(w: &mut World) {
     if w.resource::<Recorder>().outside.is_some() && w.get_resource::<tick_input::Replay>().is_none_or(|r| r.0.is_empty()) {
         end_queue(w);
     }
-    let skip = buttons(&mut w.resource_mut::<Game>(), pressed);
+    let ask = asks_left(w);
+    let skip = buttons(&mut w.resource_mut::<Game>(), pressed, ask);
     if skip > 0
         && let Some(mut t) = w.get_resource_mut::<Time<Fixed>>()
     {
@@ -142,10 +147,40 @@ fn presses(w: &mut World) -> u16 {
     b
 }
 
+/// F107: the match's replay rules: a test's own (the resource), else its flags' (`replay_choice::current`).
+fn rules(w: &World) -> replay_choice::Choice {
+    w.get_resource::<replay_choice::Choice>().copied().unwrap_or_else(replay_choice::current)
+}
+
+/// F107: how many times □ may replay one point in this match: Replays per Point (`None`: unlimited), once online
+/// whatever the setting (every machine plays the same pads, so each asks the same).
+fn per_point(rules: replay_choice::Choice, online: bool) -> Option<i32> {
+    if online { Some(1) } else { (rules.per_point > 0).then_some(rules.per_point as i32) }
+}
+
+/// F107: what the buttons may start this tick: (the game's own replay, a replay □/△ asks for), by the match's
+/// rules (`rules`), online or not and the point's asked replays so far.
+fn asks(r: replay_choice::Choice, online: bool, point_asked: i32) -> (bool, bool) {
+    let cap = per_point(r, online);
+    (r.replays == Replays::On, r.replays != Replays::Off && cap.is_none_or(|c| point_asked < c))
+}
+
+fn asks_left(w: &World) -> (bool, bool) {
+    asks(rules(w), w.contains_resource::<super::netplay::Netplay>(), w.get_resource::<Game>().map_or(0, |g| g.instant.point_asked))
+}
+
+/// F107: □ would ask for a replay now (the post-point, once the board has paused, the point allowing one and Replays
+/// per Point not used up), with the test's `rules` if any: the match's key hints show it.
+pub(super) fn askable(g: &Game, rules: Option<&replay_choice::Choice>, online: bool) -> bool {
+    let r = rules.copied().unwrap_or_else(replay_choice::current);
+    g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown != 0 && !g.instant.pending && asks(r, online, g.instant.point_asked).1
+}
+
 /// The match handler's skip/button check after the tick: the rally's cancel, the point's shot ticks, the board's
 /// pause end (the decision's replay starts there), □/△ asking for a replay in the post-point, ✕/○ skipping
-/// through one. Returns the ticks to fast-forward.
-fn buttons(g: &mut Game, pressed: u16) -> i32 {
+/// through one. `(auto, ask)`: F107's settings let the game's own replay start, and □/△ ask for one. Returns the
+/// ticks to fast-forward.
+fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
     let (phase, post) = (g.phase.clone(), g.post.as_ref().map(|p| p.pausing_out()));
     let long = g.build.frames(LONG_RALLY);
     let i = &mut g.instant;
@@ -157,11 +192,11 @@ fn buttons(g: &mut Game, pressed: u16) -> i32 {
     }
     if phase == Phase::Post && post == Some(true) && !i.replaying {
         i.shown = i.ticks;
-        i.pending |= i.decision.replay;
+        i.pending |= i.decision.replay && auto;
     }
     let can = i.decision.allowed && i.shown != 0;
     match phase {
-        Phase::Post if can && (pressed & SQUARE != 0 || i.replaying && pressed & TRIANGLE != 0) => {
+        Phase::Post if can && ask && (pressed & SQUARE != 0 || i.replaying && pressed & TRIANGLE != 0) => {
             (i.pending, i.decision.replay) = (true, false);
         }
         Phase::Serve | Phase::Rally if can && i.replaying => {
@@ -218,6 +253,7 @@ fn start(w: &mut World) {
         pending: false,
         replays: pre.replays + 1,
         asked: pre.asked + i32::from(!pre.decision.replay),
+        point_asked: pre.point_asked + i32::from(!pre.decision.replay),
         decision: Decision { replay: false, ..pre.decision },
         ..pre
     };
@@ -255,7 +291,7 @@ pub(super) fn new_point(g: &mut Game) {
     i.decision.allowed = false;
     i.decision.recorded = false;
     i.decision.replay = false;
-    (i.cancelled, i.pending, i.shown) = (false, false, 0);
+    (i.cancelled, i.pending, i.shown, i.point_asked) = (false, false, 0, 0);
     i.shot_ticks.clear();
     i.set_up = true;
 }
@@ -520,6 +556,68 @@ pub(super) mod tests {
             assert!(app.world().resource::<Game>().score.match_over, "the match didn't reach its end (singles {singles})");
             assert!(match_point, "the match point didn't replay by itself (singles {singles})");
         }
+    }
+
+    /// F107: a bot match under `rules`, □ pressed every few ticks of each post-point when `mash`, for `ticks` or till
+    /// the match is over with no replay to come (without `mash`, or with replays Off): the most replays □ got of one
+    /// point, the points that got that many, and the replays shown in all.
+    fn under(rules: crate::replay_choice::Choice, mash: bool, ticks: usize) -> (i32, i32, i32) {
+        let mut app = app(false);
+        app.insert_resource(rules);
+        let (mut most, mut capped, mut this) = (0, 0, 0);
+        for t in 0..ticks {
+            app.world_mut().run_schedule(FixedUpdate);
+            let g = app.world().resource::<Game>();
+            let i = &g.instant;
+            if i.point_asked < this {
+                // the next point's serve set-up: the last one's asked replays are in
+                capped += i32::from(this == most);
+            }
+            (this, most) = (i.point_asked, most.max(i.point_asked));
+            let idle = i.shown != 0 && !i.pending && !i.replaying;
+            if g.score.match_over && idle && (!mash || rules.replays == crate::replay_choice::Replays::Off) {
+                break;
+            }
+            if mash && g.phase == Phase::Post && i.shown != 0 && t % 5 == 0 {
+                app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
+            }
+        }
+        (most, capped, app.world().resource::<Game>().instant.replays)
+    }
+
+    /// F107: Replays per Point: □ replays a point as many times as it allows and no more (the match then goes on);
+    /// Unlimited keeps replaying the first point.
+    #[test]
+    fn square_replays_a_point_at_most_per_point_times() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        use crate::replay_choice::Choice;
+        for n in [1, 2] {
+            let (most, capped, _) = under(Choice { per_point: n, ..Default::default() }, true, 60 * 60 * 6);
+            assert_eq!(most, n as i32, "Replays per Point {n}");
+            assert!(capped >= 2, "Replays per Point {n}: only {capped} points replayed {n} times (the match didn't go on)");
+        }
+        let (most, capped, _) = under(Choice { per_point: 0, ..Default::default() }, true, 60 * 60 * 2);
+        assert!(most >= 4 && capped == 0, "Unlimited: {most} replays of the first point, {capped} points moved on");
+        assert!(super::per_point(Choice { per_point: 3, ..Default::default() }, true) == Some(1), "online: once a point");
+    }
+
+    /// F107: Instant Replays Off shows none, not even the match point's own nor □'s; Asked Only skips the match
+    /// point's own but □'s play.
+    #[test]
+    fn replays_off_and_asked_only() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        use crate::replay_choice::{Choice, Replays};
+        let off = Choice { replays: Replays::Off, ..Default::default() };
+        let asked = Choice { replays: Replays::Asked, ..Default::default() };
+        assert_eq!(under(off, true, 60 * 60 * 30), (0, 0, 0), "Off showed a replay");
+        let (_, _, shown) = under(asked, false, 60 * 60 * 30);
+        assert_eq!(shown, 0, "Asked Only showed the game's own replay");
+        let (most, _, shown) = under(asked, true, 60 * 60 * 3);
+        assert!(most == 1 && shown > 0, "Asked Only: □ got no replay");
     }
 
     /// □ after the first point's pause asks for its replay; it plays and the match carries on from the same tick.
