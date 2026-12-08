@@ -1,6 +1,6 @@
 //! B983: the instant replay on screen, as the original shows it, with our own button art. During a replay's serve
 //! and rally the original's gold "Replay" marker (the disc's replay-info picture) sits at the top of the screen and a
-//! hint at the bottom says ○ skips it; after a point, while □ would ask for its replay (`askable`), a hint at the top
+//! hint at the bottom says ○ skips it, with △ Change Camera before it while △ would start the replay over (B992); after a point, while □ would ask for its replay (`askable`), a hint at the top
 //! right says □ replays it. The words are the original's (its key-assign sheet: "Replay", "Skip"); the buttons are
 //! drawn for the device last used (`legend::chip_image`): the pad's own face button, the keyboard's bound key, the
 //! touch pad's symbol. Placement and timing are from the original's screen (journal `2026-12-08-b983-replay-hints`),
@@ -34,6 +34,7 @@ enum Piece {
     Marker,
     Ask,
     Skip,
+    Camera,
 }
 
 /// What shows this frame.
@@ -45,16 +46,18 @@ struct Shown {
     marker: bool,
     ask: bool,
     skip: bool,
+    camera: bool,
 }
 
-/// What shows: the marker and the skip hint through a replay's serve and rally, the ask hint while □ would ask for a
-/// replay (`askable`); nothing while paused.
-fn shown(replaying: bool, phase: &Phase, askable: bool, paused: bool) -> Shown {
+/// What shows: the marker and the skip hint through a replay's serve and rally, the change-camera hint with them
+/// while △ would start it over (`restartable`), the ask hint while □ would ask for a replay (`askable`); nothing
+/// while paused.
+fn shown(replaying: bool, phase: &Phase, askable: bool, restartable: bool, paused: bool) -> Shown {
     if paused {
         return Shown::default();
     }
     let playing = replaying && matches!(phase, Phase::Serve | Phase::Rally);
-    Shown { marker: playing, ask: askable, skip: playing }
+    Shown { marker: playing, ask: askable, skip: playing, camera: playing && restartable }
 }
 
 /// Decides this frame's (the pause menu needs the whole world).
@@ -62,7 +65,9 @@ fn judge(w: &mut World) {
     let paused = super::super::front_end::paused(w);
     let online = w.get_resource::<super::super::netplay::Netplay>().is_some();
     let rules = w.get_resource::<crate::replay_choice::Choice>().copied();
-    let now = w.get_resource::<Game>().map_or_else(Shown::default, |g| shown(g.instant.replaying, &g.phase, super::askable(g, rules.as_ref(), online), paused));
+    let now = w.get_resource::<Game>().map_or_else(Shown::default, |g| {
+        shown(g.instant.replaying, &g.phase, super::askable(g, rules.as_ref(), online), super::restartable(g, online), paused)
+    });
     w.resource_mut::<Now>().set_if_neq(Now(now));
 }
 
@@ -86,7 +91,7 @@ fn chip(last: Last, bind: &Bindings, action: Action, label: &str) -> Option<(Sty
 struct Art(Handle<Image>);
 
 fn setup(mut commands: Commands, args: Option<Res<crate::Args>>, mut images: ResMut<Assets<Image>>) {
-    for piece in [Piece::Marker, Piece::Ask, Piece::Skip] {
+    for piece in [Piece::Marker, Piece::Ask, Piece::Skip, Piece::Camera] {
         let mut node = Node { position_type: PositionType::Absolute, justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() };
         let bg = if piece == Piece::Marker {
             Color::NONE
@@ -120,6 +125,25 @@ fn hint_rect([right, y, h]: [f32; 3], aspect: f32, view: Vec2, anchor: Anchor, d
     [r_left - bar_w, top, bar_w, height]
 }
 
+/// B992: a chip of `aspect` in the same row as `next` (a hint rect), ending a little left of it.
+fn left_of(next: [f32; 4], aspect: f32, view: Vec2) -> [f32; 4] {
+    let chip_h = next[3] / 100.0 * view.y * 10.0 / 12.0;
+    let bar_w = (chip_h * aspect + chip_h * 0.8) / view.x * 100.0;
+    let gap = chip_h * 0.3 / view.x * 100.0;
+    [next[0] - gap - bar_w, next[1], bar_w, next[3]]
+}
+
+/// A chip's picture and aspect, drawn once per look.
+fn chip_art(made: &mut Vec<(String, Handle<Image>, f32)>, images: &mut Assets<Image>, style: Style, it: &Item) -> Option<(Handle<Image>, f32)> {
+    let k = format!("{style:?} {it:?}");
+    if let Some((_, img, aspect)) = made.iter().find(|(a, ..)| *a == k) {
+        return Some((img.clone(), *aspect));
+    }
+    let (img, aspect) = legend::chip_image(style, it)?;
+    made.push((k, images.add(img), aspect));
+    made.last().map(|(_, img, aspect)| (img.clone(), *aspect))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
@@ -131,7 +155,7 @@ fn draw(
     mut pieces: Query<(Entity, &Piece, &mut Node, &mut Visibility)>,
     mut images: ResMut<Assets<Image>>,
     mut made: Local<Vec<(String, Handle<Image>, f32)>>,
-    mut laid: Local<[String; 3]>,
+    mut laid: Local<[String; 4]>,
 ) {
     let (Ok(win), Some(bind)) = (window.single(), bind) else { return };
     let now = now.0;
@@ -144,18 +168,22 @@ fn draw(
             Piece::Marker => now.marker && art.is_some(),
             Piece::Ask => now.ask,
             Piece::Skip => now.skip,
+            Piece::Camera => now.camera,
         };
         let content = match piece {
             Piece::Marker => None,
             Piece::Ask => chip(*last, &bind, Action::Replay, "Replay"),
             Piece::Skip => chip(*last, &bind, Action::Cut, "Skip"),
+            Piece::Camera => chip(*last, &bind, Action::Lob, "Change Camera"),
         };
-        let on = on && (*piece == Piece::Marker || content.is_some());
+        // the change-camera chip goes beside the skip chip, so not without it
+        let skip = (*piece == Piece::Camera).then(|| chip(*last, &bind, Action::Cut, "Skip")).flatten();
+        let on = on && (*piece == Piece::Marker || content.is_some()) && (*piece != Piece::Camera || skip.is_some());
         vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
         if !on {
             continue;
         }
-        let key = format!("{content:?} {view} {drop}");
+        let key = format!("{content:?} {skip:?} {view} {drop}");
         if laid[i] == key {
             continue;
         }
@@ -169,17 +197,16 @@ fn draw(
                 ([left, top, width, height], (img, Val::Percent(100.0), Val::Percent(100.0)))
             }
             (_, Some((style, it))) => {
-                let k = format!("{style:?} {it:?}");
-                let found = made.iter().find(|(a, ..)| *a == k).cloned();
-                let Some((_, img, aspect)) = found.or_else(|| {
-                    let (img, aspect) = legend::chip_image(style, &it)?;
-                    made.push((k, images.add(img), aspect));
-                    made.last().cloned()
-                }) else {
-                    continue;
+                let Some((img, aspect)) = chip_art(&mut made, &mut images, style, &it) else { continue };
+                let r = match piece {
+                    Piece::Ask => hint_rect(ASK, aspect, view, Anchor::Sides, drop),
+                    Piece::Camera => {
+                        let Some((s_style, s_it)) = &skip else { continue };
+                        let Some((_, s_aspect)) = chip_art(&mut made, &mut images, *s_style, s_it) else { continue };
+                        left_of(hint_rect(SKIP, s_aspect, view, Anchor::Top, drop), aspect, view)
+                    }
+                    _ => hint_rect(SKIP, aspect, view, Anchor::Top, drop),
                 };
-                let (row, anchor) = if *piece == Piece::Ask { (ASK, Anchor::Sides) } else { (SKIP, Anchor::Top) };
-                let r = hint_rect(row, aspect, view, anchor, drop);
                 let chip_h = r[3] / 100.0 * view.y * 10.0 / 12.0;
                 (r, (img, Val::Px(chip_h * aspect), Val::Px(chip_h)))
             }
@@ -201,13 +228,16 @@ mod tests {
     /// The marker and ○ Skip through a replay's serve and rally only; □ Replay while it would ask; nothing paused.
     #[test]
     fn shows_as_the_original() {
-        let on = |m, a, s| Shown { marker: m, ask: a, skip: s };
-        assert_eq!(shown(true, &Phase::Serve, false, false), on(true, false, true));
-        assert_eq!(shown(true, &Phase::Rally, false, false), on(true, false, true));
-        assert_eq!(shown(false, &Phase::Rally, false, false), on(false, false, false), "live play");
-        assert_eq!(shown(true, &Phase::Post, false, false), on(false, false, false), "the replay's point call");
-        assert_eq!(shown(false, &Phase::Post, true, false), on(false, true, false), "after the point");
-        assert_eq!(shown(true, &Phase::Rally, true, true), Shown::default(), "paused");
+        let on = |m, a, s| Shown { marker: m, ask: a, skip: s, camera: false };
+        assert_eq!(shown(true, &Phase::Serve, false, false, false), on(true, false, true));
+        assert_eq!(shown(true, &Phase::Rally, false, false, false), on(true, false, true));
+        assert_eq!(shown(false, &Phase::Rally, false, false, false), on(false, false, false), "live play");
+        assert_eq!(shown(true, &Phase::Post, false, false, false), on(false, false, false), "the replay's point call");
+        assert_eq!(shown(false, &Phase::Post, true, false, false), on(false, true, false), "after the point");
+        assert_eq!(shown(true, &Phase::Rally, true, true, true), Shown::default(), "paused");
+        // B992: △ Change Camera beside ○ Skip while △ would start the replay over
+        assert_eq!(shown(true, &Phase::Rally, false, true, false), Shown { camera: true, ..on(true, false, true) });
+        assert_eq!(shown(false, &Phase::Rally, false, true, false), on(false, false, false), "not in live play");
     }
 
     /// Each device's button: the bound key on the keyboard, PlayStation symbols on the touch pad, the pad's own face
@@ -221,6 +251,8 @@ mod tests {
         assert_eq!((st, it.act), (Style::Ps, Act::Page));
         let (st, it) = chip(Last::Touch, &bind, Action::Cut, "Skip").unwrap();
         assert_eq!((st, it.act), (Style::Ps, Act::Back));
+        let (st, it) = chip(Last::Touch, &bind, Action::Lob, "Change Camera").unwrap();
+        assert_eq!((st, it.act, it.label.as_str()), (Style::Ps, Act::Card, "Change Camera"));
         let (b, _) = Bindings::parse("slice = PadNorth\n");
         assert_eq!(chip(Last::Touch, &b, Action::Cut, "Skip").map(|c| c.1.act), Some(Act::Card));
     }
@@ -243,6 +275,9 @@ mod tests {
             }
             let ask_right = (ask[0] + ask[2]) / 100.0 * w;
             assert!((ask_right - (w - 72.0 / 640.0 * w * widescreen::share(a))).abs() < 0.5, "pinned right {w}x{h}");
+            // B992: △ Change Camera in ○ Skip's row, just left of it
+            let cam = left_of(skip, 9.0, view);
+            assert!(cam[0] > 0.0 && cam[0] + cam[2] < skip[0] && skip[0] - (cam[0] + cam[2]) < 2.0 && cam[1] == skip[1] && cam[3] == skip[3], "{w}x{h}: {cam:?}");
             let skip_right = (skip[0] + skip[2]) / 100.0 * w;
             let screen_w = w * widescreen::share(a);
             assert!((skip_right - ((w - screen_w) / 2.0 + 543.0 / 640.0 * screen_w)).abs() < 0.5, "centred {w}x{h}");

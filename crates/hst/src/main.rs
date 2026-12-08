@@ -1955,7 +1955,7 @@ fn log_assets(w: &World, mut next: Local<f32>) {
 }
 
 /// `HST_KEYS="2:Enter 9:Escape 10:ArrowDown 11:Enter 15:shot=a.png"`: at each real-time second a key is pressed for one
-/// frame (Enter, Space, Escape, Arrow*, Digit1–4, KeyK, KeyO, KeyW/A/S/D, KeyC, F10) or the window saved, for unattended runs across modes (`--shot` takes one and quits).
+/// frame (Enter, Space, Escape, Arrow*, Digit1–4, KeyK, KeyL, KeyO, KeyW/A/S/D, KeyC, F10) or the window saved, for unattended runs across modes (`--shot` takes one and quits).
 /// `KEY*S` holds it S seconds (`5:KeyD*3` walks 1P right). `size=W,H` resizes the window (logical px) mid-run.
 /// `HST_KEYS=@FILE`: the steps are read from FILE every frame, so a test driver can append to it while the app runs; there
 /// a step's number is the seconds after the step before it (`0:Enter` presses Enter as soon as it's written).
@@ -1964,7 +1964,7 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
     let fed = script.strip_prefix('@').map(|f| std::fs::read_to_string(f).unwrap_or_default());
     let script = fed.clone().unwrap_or(script);
     let steps: Vec<_> = script.split_whitespace().filter_map(|s| s.split_once(':')).collect();
-    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10, KeyCode::F6, KeyCode::F7] {
+    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10, KeyCode::F6, KeyCode::F7] {
         // held through at least one 60 Hz menu tick (a fast display's frame may fall between two)
         if keys.pressed(k) && !keys.just_pressed(k) && time.elapsed_secs() - *pressed_at >= hold.max(1.0 / 30.0) {
             keys.release(k);
@@ -1994,6 +1994,8 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
         "Digit4" => KeyCode::Digit4,
         // ○, a slice (a curve serve)
         "KeyK" => KeyCode::KeyK,
+        // △, a lob; in a replay Change Camera (B992)
+        "KeyL" => KeyCode::KeyL,
         // B558: the select's and lobby's Settings key
         "KeyO" => KeyCode::KeyO,
         // Start on the select and in a lobby
