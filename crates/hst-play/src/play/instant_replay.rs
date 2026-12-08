@@ -822,13 +822,20 @@ pub(super) mod tests {
         }
     }
 
-    /// B994: □ asked once the umpire has called the score: the replay's words (her line call and the score again)
-    /// all fall on ticks heard for the first time, so they play, as do the point's other sounds.
+    /// B994: □ asked once the umpire has called the score (`late`), or as soon as the board has paused, before her
+    /// call: the replay's words (her line call and the score, again or for the first time) all fall on ticks heard
+    /// for the first time, so they play, as do the point's other sounds.
     #[test]
     fn a_replayed_point_is_heard() {
         if !hst_data::fixture::has_iso() {
             return;
         }
+        for late in [true, false] {
+            heard_once(late);
+        }
+    }
+
+    fn heard_once(late: bool) {
         let mut app = app(false);
         app.add_plugins(heard::plugin);
         app.init_resource::<Words>().add_systems(FixedUpdate, words.after(simulate).before(super::run));
@@ -840,15 +847,15 @@ pub(super) mod tests {
                 break;
             }
             let called = app.world().resource::<Words>().0.iter().any(|w| !w.0 && w.2.0 == hst_sim::umpire::program::SCORE);
-            if !asked && called && g.instant.shown != 0 && g.phase == Phase::Post {
+            if !asked && called == late && g.instant.shown != 0 && g.phase == Phase::Post {
                 app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
                 asked = true;
             }
         }
-        assert!(asked, "the score was never called after a replayable point");
+        assert!(asked, "□ never asked (late {late})");
         let w = &app.world().resource::<Words>().0;
         let replayed: Vec<_> = w.iter().filter(|w| w.0).collect();
-        assert!(replayed.iter().any(|w| w.2.0 == hst_sim::umpire::program::SCORE), "the replay's post-point never called the score: {w:?}");
-        assert!(replayed.iter().all(|w| w.1), "a replayed word fell on a tick already heard, so it stays silent: {w:?}");
+        assert!(replayed.iter().any(|w| w.2.0 == hst_sim::umpire::program::SCORE), "the replay's post-point never called the score (late {late}): {w:?}");
+        assert!(replayed.iter().all(|w| w.1), "a replayed word fell on a tick already heard, so it stays silent (late {late}): {w:?}");
     }
 }
