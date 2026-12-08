@@ -279,7 +279,8 @@ impl Layout {
 
     /// `safe`: the safe-area insets, left, top, right, bottom; `classic`: the diamond, else Standard's curve; `custom`:
     /// the player's moves. The face buttons stay in the right half under the shoulder row, the stick in the left half
-    /// (B1004), each inside the safe area, however far they were moved.
+    /// (B1004), each on the screen however far they were moved: the safe area sets where they start, and a move may
+    /// take them into its margin up to the screen's edge (B1012).
     fn of(size: Vec2, safe: [f32; 4], classic: bool, custom: CustomLayout) -> Layout {
         let [l, t, r, b] = safe;
         // B924: smaller by the Safe Area setting's margin, as the menus it sits over
@@ -325,7 +326,8 @@ impl Layout {
         for k in &mut keys[..FACE] {
             *k = Rect::from_center_size(mid + (k.center() - mid) * s + want, k.size() * s);
         }
-        let room = Rect::from_corners(Vec2::new(size.x / 2.0, below_row), Vec2::new(size.x - r, size.y - b));
+        // B1012: moved, they may go into the safe area's margin up to the screen's edge; the insets only set the defaults
+        let room = Rect::from_corners(Vec2::new(size.x / 2.0, below_row), size);
         let fix = push_inside(group(&keys), room);
         for k in &mut keys[..FACE] {
             *k = Rect::from_center_size(k.center() + fix, k.size());
@@ -335,7 +337,7 @@ impl Layout {
         let reach = u * 1.3 * stick_scale;
         let home = Vec2::new(l + u * 1.7, size.y - b - u * 1.7);
         let at = home + Vec2::from(custom.stick) * u;
-        let corner = at + push_inside(Rect::from_center_size(at, Vec2::splat(reach * 2.0)), Rect::from_corners(Vec2::new(l, below_row), Vec2::new(size.x / 2.0, size.y - b)));
+        let corner = at + push_inside(Rect::from_center_size(at, Vec2::splat(reach * 2.0)), Rect::from_corners(Vec2::new(0.0, below_row), Vec2::new(size.x / 2.0, size.y)));
         Layout {
             u,
             stick_scale,
@@ -1298,19 +1300,19 @@ mod tests {
     }
 
     /// B1004: Edit Touch Layout's moves can't take the pad off the screen: dragged far off every way and at the biggest
-    /// size, the face buttons stay in the right half under the row and the stick in the left, inside the safe area at
-    /// any landscape shape; the moves kept are the ones that fit, so they lay out the same again.
+    /// size, the face buttons stay in the right half under the row and the stick in the left, on the screen at any
+    /// landscape shape; the moves kept are the ones that fit, so they lay out the same again.
     #[test]
     fn moved_too_far_the_pad_stays_on_the_screen() {
         for (size, safe) in [(SIZE, PHONE), (Vec2::new(1024.0, 768.0), [0.0; 4]), (Vec2::new(2400.0, 1080.0), [80.0, 0.0, 80.0, 30.0]), (Vec2::new(800.0, 640.0), [0.0; 4])] {
-            let inside = Rect::from_corners(Vec2::new(safe[0], safe[1]), size - Vec2::new(safe[2], safe[3]));
             for classic in [false, true] {
                 for d in [Vec2::new(40.0, 40.0), Vec2::new(-40.0, -40.0), Vec2::new(40.0, -40.0), Vec2::new(-40.0, 40.0)] {
                     let c = CustomLayout { buttons: d.into(), buttons_scale: *SCALES.end(), stick: d.into(), stick_scale: *SCALES.end() };
                     let l = Layout::of(size, safe, classic, c);
                     let [row, face, stick] = l.zones();
                     let what = format!("{size} classic {classic} {d}");
-                    let room = inside.inflate(1e-3);
+                    // B1012: moved, they may use the inset's margin, but never leave the screen
+                    let room = Rect::from_corners(Vec2::ZERO, size).inflate(1e-3);
                     assert!(room.contains(face.min) && room.contains(face.max), "{what} {face:?}");
                     assert!(room.contains(stick.min) && room.contains(stick.max), "{what} {stick:?}");
                     assert!(face.min.x >= size.x / 2.0 - 1e-3 && stick.max.x <= size.x / 2.0 + 1e-3, "{what} {face:?} {stick:?}");
@@ -1318,6 +1320,26 @@ mod tests {
                     assert_ne!(l.custom, c, "{what}");
                     let again = Layout::of(size, safe, classic, l.custom).zones();
                     assert!(again.iter().zip(l.zones()).all(|(a, b)| a.min.distance(b.min) < 1e-2 && a.max.distance(b.max) < 1e-2), "{what}");
+                }
+            }
+        }
+    }
+
+    /// B1012: on a phone with insets, Edit Touch Layout drags the face buttons and the stick into the safe area's
+    /// margin up to the screen's own edge (the inset only sets where they start), never past it.
+    #[test]
+    fn a_cluster_moves_into_the_inset_up_to_the_edge() {
+        for classic in [false, true] {
+            for (d, right) in [(Vec2::new(40.0, 40.0), true), (Vec2::new(-40.0, 40.0), false)] {
+                let c = CustomLayout { buttons: d.into(), stick: d.into(), ..CustomLayout::DEFAULT };
+                let l = Layout::of(SIZE, PHONE, classic, c);
+                let [_, face, stick] = l.zones();
+                let what = format!("classic {classic} {d}");
+                assert!((face.max.y - SIZE.y).abs() < 1e-3 && (stick.max.y - SIZE.y).abs() < 1e-3, "{what}: bottom {face:?} {stick:?}");
+                if right {
+                    assert!((face.max.x - SIZE.x).abs() < 1e-3, "{what}: right {face:?}");
+                } else {
+                    assert!(stick.min.x.abs() < 1e-3, "{what}: left {stick:?}");
                 }
             }
         }
