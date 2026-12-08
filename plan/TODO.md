@@ -26,7 +26,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B990** (follow-up, normal) Check which replay cameras count as far for the replay smash burst's 0.5 smaller clods: the spec says camera modes 6..10 (five close-ups) but ReplayCamera::close_up covers four shots; B984 uses !close_up() | files: crates/hst-play/src/play/replay_camera.rs, crates/hst-play/src/play/bounce_debris.rs | after: B984
+- [ ] **B993** (follow-up, low) Fix the replay smash burst's 'far' doc comments in effect.rs: the smaller clods apply under every replay shot except the wide tracking shots 6..10 (measured in B990), not 'a far shot (not a close-up)' | files: crates/hst-sim/src/effect.rs | after: B990
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
