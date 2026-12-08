@@ -1,8 +1,8 @@
 //! M91a1: the on-screen pad of the native iPhone app, as the browser's (`web/touch.js`, B247): a virtual gamepad the
 //! game reads like any controller, so menus and matches take it through the same bindings as a real pad (✕ = shot / OK,
 //! ○ = slice / back, △ = lob, □, L1/R1, Select = swap hand, Start = pause; in a match L1/R1 also emote, `emote::touch`
-//! knowing it by its name). Face buttons in a diamond for the right thumb, the shoulders and Select/Start along the top,
-//! clear of the notch and the home indicator (the window's safe area). It shows while no real controller is connected:
+//! knowing it by its name). Face buttons for the right thumb (B1004: in a curve, or the Classic diamond), the shoulders
+//! and Select/Start along the top, clear of the notch and the home indicator (the window's safe area). It shows while no real controller is connected:
 //! one connecting takes it away in the same frame, before any seat or slot sees both (B247). B656: unless it holds a
 //! seat (it pressed Start on the splash, `seats::hold_touch`): then it stays and keeps playing as 1P, and the
 //! controller joins as the next player.
@@ -49,48 +49,71 @@ const NAME: &str = if cfg!(target_os = "android") { "Touch controls (Android)" }
 
 /// The Vibration setting (Settings → Gameplay), as the menus last had it.
 pub static BUZZ: AtomicBool = AtomicBool::new(true);
-/// Whether to use the classic diamond layout instead of the thumb-arc layout.
+/// B1004: Settings → Gameplay → Touch Layout's Classic: the face buttons in the diamond and the shoulder row along the
+/// top, as before; off (Standard) they sit in a curve for the thumb, Pause and Camera at the top left, the emotes at
+/// the top right.
 pub static CLASSIC: AtomicBool = AtomicBool::new(false);
-/// Whether to place both score panels along the top when touch controls are active.
-pub static TOP_LEFT_SCORES: AtomicBool = AtomicBool::new(true);
-/// Whether the left stick stays fixed at its resting anchor during a match.
+/// B1004: Fixed Stick: in a match too the stick stays on its circle at the bottom left instead of coming to the thumb.
 pub static FIXED_STICK: AtomicBool = AtomicBool::new(false);
-/// Whether a match is currently running (enables Edit Touch Layout only in the pause menu).
-pub static IN_MATCH: AtomicBool = AtomicBool::new(false);
-/// Whether the live drag-to-edit overlay is currently open.
+/// B1004: a match is running (with or without its pause up): Edit Touch Layout opens only then, over the court.
+static IN_MATCH: AtomicBool = AtomicBool::new(false);
+/// B1004: the drag-to-edit overlay is open (Settings → Gameplay → Edit Touch Layout, from the pause).
 pub static EDITING: AtomicBool = AtomicBool::new(false);
-/// Set when the user taps Done in the edit overlay, signaling the menu to save settings.txt.
+/// B1004: the overlay's Done was tapped: the menus save the edited layout (`custom_layout`) with the settings.
 pub static SAVE_REQUESTED: AtomicBool = AtomicBool::new(false);
-/// Whether the touch pad is currently active (no real controller replacing it).
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The pad is on show (no real controller took its place): the match's score panel goes along the top.
+static SHOWN: AtomicBool = AtomicBool::new(false);
 
-/// User-customized offsets (in `u` units) and scales (75..=130 %) for the right button cluster and left stick.
+/// B1004: the player's moves to the pad (Edit Touch Layout): the face buttons' and the stick's offsets, in `u`, and
+/// sizes, in percent (`SCALES`). `Layout::of` keeps both on the screen whatever the offsets say.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CustomLayout {
-    pub right_offset: [f32; 2],
-    pub right_scale: u8,
-    pub stick_offset: [f32; 2],
+    pub buttons: [f32; 2],
+    pub buttons_scale: u8,
+    pub stick: [f32; 2],
     pub stick_scale: u8,
+}
+
+/// The sizes Edit Touch Layout's − and + step through, 5 % at a time.
+const SCALES: std::ops::RangeInclusive<u8> = 75..=130;
+
+impl CustomLayout {
+    /// Where the layout puts everything itself.
+    pub const DEFAULT: CustomLayout = CustomLayout { buttons: [0.0; 2], buttons_scale: 100, stick: [0.0; 2], stick_scale: 100 };
+
+    /// A settings.txt line's value (`text`'s `touch_buttons` / `touch_stick`) read into it; false for another key.
+    pub fn parse(&mut self, key: &str, v: &str) -> bool {
+        let (off, scale) = match key {
+            "touch_buttons" => (&mut self.buttons, &mut self.buttons_scale),
+            "touch_stick" => (&mut self.stick, &mut self.stick_scale),
+            _ => return false,
+        };
+        let n: Vec<f32> = v.split(',').filter_map(|n| n.trim().parse().ok()).filter(|n: &f32| n.is_finite()).collect();
+        if let [x, y, s] = n[..] {
+            *off = [x, y];
+            *scale = (s as u8).clamp(*SCALES.start(), *SCALES.end());
+        }
+        true
+    }
+
+    /// Its settings.txt lines: each part's offset across, down, and size.
+    pub fn text(&self) -> String {
+        format!(
+            "touch_buttons = {:.2}, {:.2}, {}\ntouch_stick = {:.2}, {:.2}, {}\n",
+            self.buttons[0], self.buttons[1], self.buttons_scale, self.stick[0], self.stick[1], self.stick_scale
+        )
+    }
 }
 
 impl Default for CustomLayout {
     fn default() -> Self {
-        Self {
-            right_offset: [0.0, 0.0],
-            right_scale: 100,
-            stick_offset: [0.0, 0.0],
-            stick_scale: 100,
-        }
+        Self::DEFAULT
     }
 }
 
-static CUSTOM: Mutex<CustomLayout> = Mutex::new(CustomLayout {
-    right_offset: [0.0, 0.0],
-    right_scale: 100,
-    stick_offset: [0.0, 0.0],
-    stick_scale: 100,
-});
+static CUSTOM: Mutex<CustomLayout> = Mutex::new(CustomLayout::DEFAULT);
 
+/// The pad's layout as the player moved it (the settings', or the overlay's while it's open).
 pub fn custom_layout() -> CustomLayout {
     *CUSTOM.lock().unwrap()
 }
@@ -99,13 +122,19 @@ pub fn set_custom_layout(c: CustomLayout) {
     *CUSTOM.lock().unwrap() = c;
 }
 
+/// Whether a match is running (Edit Touch Layout's row is open).
 pub fn in_match() -> bool {
     IN_MATCH.load(Ordering::Relaxed)
 }
 
-/// Whether match score panels should sit along the top for touch controls.
-pub fn top_left_scores() -> bool {
-    on() && ACTIVE.load(Ordering::Relaxed) && TOP_LEFT_SCORES.load(Ordering::Relaxed)
+/// B1004: Edit Touch Layout is over the court (the pause under it hides).
+pub fn editing() -> bool {
+    EDITING.load(Ordering::Relaxed)
+}
+
+/// B1004: whether the pad is on show, so the match's score panel puts both teams along the top, clear of it.
+pub fn scores_on_top() -> bool {
+    on() && SHOWN.load(Ordering::Relaxed)
 }
 
 /// Whether this app is played by touch: the iPhone or Android app, or anything with `HST_TOUCH` set.
@@ -138,9 +167,10 @@ const SQUARE: usize = 2;
 /// Whether button `k` (`KEYS` order) is off the pad this frame: □ in a match (B765) unless it asks for the point's
 /// replay (B983: it says "Replay" then), and B952: on a menu, a shoulder
 /// row button (L1, R1, Select, Start) that does nothing there (no word), so no blank button sits over the page.
+/// B1004: Edit Touch Layout shows the four face buttons (□ too: it moves with them) and no row (its bar is there).
 fn hidden(k: usize) -> bool {
     if EDITING.load(Ordering::Relaxed) {
-        return k == SQUARE || k >= FACE;
+        return k >= FACE;
     }
     let labels = LABELS.lock().unwrap();
     hidden_with(labels.0, &labels.1, k)
@@ -219,11 +249,12 @@ fn relabel(
     }
 }
 
-/// Where everything sits on a window (logical px), as `web/touch.js`'s CSS lays it out: `u` is min(7 % of the width,
-/// 12.5 % of the height) in landscape (portrait: `Layout::upright`).
+/// Where everything sits on a window (logical px), landscape only (B1004: the apps hold the phone on its side): `u` is
+/// min(7 % of the width, 12.5 % of the height).
 #[derive(Clone, Debug, PartialEq)]
 struct Layout {
     u: f32,
+    /// The stick's size, as the player set it (1 = the layout's own).
     stick_scale: f32,
     /// Each button's box.
     keys: [Rect; 8],
@@ -231,134 +262,88 @@ struct Layout {
     zone: Rect,
     /// The menus' / fixed stick's centre.
     corner: Vec2,
+    /// The player's moves as laid out: their offsets cut back to what keeps everything on the screen.
+    custom: CustomLayout,
 }
 
 impl Layout {
-    /// `safe`: the safe-area insets, left, top, right, bottom.
+    /// The live pad's: the chosen style (`CLASSIC`) and the player's moves.
     fn new(size: Vec2, safe: [f32; 4]) -> Layout {
-        if size.y > size.x {
-            return Layout::upright(size, safe);
-        }
-        let [l, t, r, b] = safe;
-        let u = (size.x * 0.07).min(size.y * 0.125) * super::widescreen::pad_scale();
-        let custom = custom_layout();
-        let rs = (custom.right_scale as f32 / 100.0).clamp(0.75, 1.30);
-        let ss = (custom.stick_scale as f32 / 100.0).clamp(0.75, 1.30);
+        Layout::of(size, safe, CLASSIC.load(Ordering::Relaxed), custom_layout())
+    }
 
-        let mut keys = if CLASSIC.load(Ordering::Relaxed) {
-            let d = u * 1.25;
-            let face = |x: f32, y: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
-            let small = |left: f32| Rect::from_corners(Vec2::new(left, t + u * 0.3), Vec2::new(left + u * 1.5, t + u * 1.0));
+    /// `safe`: the safe-area insets, left, top, right, bottom; `classic`: the diamond, else Standard's curve; `custom`:
+    /// the player's moves. The face buttons stay in the right half under the shoulder row, the stick in the left half
+    /// (B1004), each inside the safe area, however far they were moved.
+    fn of(size: Vec2, safe: [f32; 4], classic: bool, custom: CustomLayout) -> Layout {
+        let [l, t, r, b] = safe;
+        // B924: smaller by the Safe Area setting's margin, as the menus it sits over
+        let u = (size.x * 0.07).min(size.y * 0.125) * super::widescreen::pad_scale();
+        // face buttons by their right and bottom edges' distance from the safe area's, `d` across
+        let face = |x: f32, y: f32, d: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - u * d, size.y - b - u * y - u * d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
+        let small = |left: f32, w: f32, h: f32| Rect::from_corners(Vec2::new(left, t + u * 0.3), Vec2::new(left + u * w, t + u * (0.3 + h)));
+        let mut keys = if classic {
+            let small = |left: f32| small(left, 1.5, 0.7);
             [
-                face(1.4, 0.3),
-                face(0.2, 1.5),
-                face(2.6, 1.5),
-                face(1.4, 2.7),
+                face(1.4, 0.3, 1.25),
+                face(0.2, 1.5, 1.25),
+                face(2.6, 1.5, 1.25),
+                face(1.4, 2.7, 1.25),
                 small(l + u * 0.4),
-                small(size.x - r - u * 0.4 - u * 1.5),
+                small(size.x - r - u * 1.9),
                 small(size.x / 2.0 - u * 1.8),
                 small(size.x / 2.0 + u * 0.3),
             ]
         } else {
-            let face = |x: f32, y: f32, scale: f32| {
-                let d = u * scale;
-                Rect::from_corners(
-                    Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d),
-                    Vec2::new(size.x - r - u * x, size.y - b - u * y),
-                )
-            };
-            let small = |left: f32| {
-                Rect::from_corners(
-                    Vec2::new(left, t + u * 0.3),
-                    Vec2::new(left + u * 1.3, t + u * 0.9),
-                )
-            };
+            let small = |left: f32| small(left, 1.3, 0.6);
             [
-                face(1.45, 1.8, 1.45),       // Topspin (center of arc)
-                face(2.25, 0.45, 1.2),       // Slice (bottom-left of arc)
-                face(3.6, 1.5, 1.0),         // Unused in match
-                face(0.35, 2.85, 1.2),       // Lob (top-right of arc)
-                small(size.x - r - u * 3.1), // Emote
-                small(size.x - r - u * 1.6), // Emote
-                small(l + u * 1.9),          // Camera (top-left)
-                small(l + u * 0.4),          // Pause (top-left corner)
+                // ✕ the biggest, in the curve's middle; ○ below left, △ above right, where the thumb swings
+                face(1.45, 1.8, 1.45),
+                face(2.25, 0.45, 1.2),
+                // □: the menus' Page and the match's Replay between points (B983), small, above the curve's inner end
+                // (the group no wider than the diamond: the menus' lane between the stick and the buttons keeps its room)
+                face(2.6, 3.0, 1.0),
+                face(0.35, 2.85, 1.2),
+                // L1 / R1 (the emotes) at the top right, Select (Camera) and Start (Pause) at the top left
+                small(size.x - r - u * 3.1),
+                small(size.x - r - u * 1.6),
+                small(l + u * 1.9),
+                small(l + u * 0.4),
             ]
         };
-
-        // Apply custom offset and scale to the right face-button cluster, clamped inside safe area
-        let r_off = Vec2::new(custom.right_offset[0] * u, custom.right_offset[1] * u);
-        if r_off != Vec2::ZERO || (rs - 1.0).abs() > 1e-4 {
-            let bounds = Rect::from_corners(Vec2::new(l, t + u * 1.1), Vec2::new(size.x - r, size.y - b));
-            let active = [0, 1, 3];
-            let union = active.iter().fold(keys[0], |acc, &i| acc.union(keys[i]));
-            let center = union.center();
-            for key in keys.iter_mut().take(FACE) {
-                let c = center + (key.center() - center) * rs + r_off;
-                let sz = key.size() * rs;
-                *key = Rect::from_center_size(c, sz);
-            }
-            let moved = active.iter().fold(keys[0], |acc, &i| acc.union(keys[i]));
-            let mut fix = Vec2::ZERO;
-            if moved.min.x < bounds.min.x { fix.x = bounds.min.x - moved.min.x; }
-            if moved.max.x > bounds.max.x { fix.x = bounds.max.x - moved.max.x; }
-            if moved.min.y < bounds.min.y { fix.y = bounds.min.y - moved.min.y; }
-            if moved.max.y > bounds.max.y { fix.y = bounds.max.y - moved.max.y; }
-            if fix != Vec2::ZERO {
-                for key in keys.iter_mut().take(FACE) {
-                    *key = Rect::from_corners(key.min + fix, key.max + fix);
-                }
-            }
+        let below_row = t + u * 1.1;
+        // the face buttons moved and sized as a group round their middle, then pushed back on the screen
+        let s = custom.buttons_scale as f32 / 100.0;
+        let group = |keys: &[Rect]| keys[1..FACE].iter().fold(keys[0], |g, k| g.union(*k));
+        let mid = group(&keys).center();
+        let want = Vec2::from(custom.buttons) * u;
+        for k in &mut keys[..FACE] {
+            *k = Rect::from_center_size(mid + (k.center() - mid) * s + want, k.size() * s);
         }
-
-        // Apply custom offset and scale to the left stick anchor, clamped inside left half safe area
-        let reach = u * 1.3 * ss;
-        let base_corner = Vec2::new(l + u * 0.4 + u * 1.3, size.y - b - u * 0.4 - u * 1.3);
-        let raw_corner = base_corner + Vec2::new(custom.stick_offset[0] * u, custom.stick_offset[1] * u);
-        let corner = Vec2::new(
-            raw_corner.x.clamp(l + reach, (size.x * 0.5 - reach).max(l + reach)),
-            raw_corner.y.clamp(t + u * 1.1 + reach, (size.y - b - reach).max(t + u * 1.1 + reach)),
-        );
-
+        let room = Rect::from_corners(Vec2::new(size.x / 2.0, below_row), Vec2::new(size.x - r, size.y - b));
+        let fix = push_inside(group(&keys), room);
+        for k in &mut keys[..FACE] {
+            *k = Rect::from_center_size(k.center() + fix, k.size());
+        }
+        // the stick by its centre, in the left half
+        let stick_scale = custom.stick_scale as f32 / 100.0;
+        let reach = u * 1.3 * stick_scale;
+        let home = Vec2::new(l + u * 1.7, size.y - b - u * 1.7);
+        let at = home + Vec2::from(custom.stick) * u;
+        let corner = at + push_inside(Rect::from_center_size(at, Vec2::splat(reach * 2.0)), Rect::from_corners(Vec2::new(l, below_row), Vec2::new(size.x / 2.0, size.y - b)));
         Layout {
             u,
-            stick_scale: ss,
+            stick_scale,
             keys,
             zone: Rect::from_corners(Vec2::new(0.0, size.y * 0.18), Vec2::new(size.x * 0.45, size.y)),
             corner,
+            custom: CustomLayout { buttons: ((want + fix) / u).into(), stick: ((corner - home) / u).into(), ..custom },
         }
     }
 
-    /// B631: a portrait window (a phone held upright), as `web/touch.js`'s portrait rules: `u` from the short side,
-    /// min(12 % of the width, 7 % of the height), thumb-sized as on its side; everything in the screen's lower part,
-    /// under the picture: the face buttons as in landscape, the shoulders and Select/Start in a row over them (4.1 u up
-    /// from the safe area's bottom), the match's stick in the lower half.
-    fn upright(size: Vec2, [l, _, r, b]: [f32; 4]) -> Layout {
-        let u = (size.x * 0.12).min(size.y * 0.07) * super::widescreen::pad_scale();
-        let d = u * 1.25;
-        let face = |x: f32, y: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
-        let row = size.y - b - u * 4.1;
-        let small = |left: f32| Rect::from_corners(Vec2::new(left, row - u * 0.7), Vec2::new(left + u * 1.5, row));
-        Layout {
-            u,
-            stick_scale: 1.0,
-            keys: [
-                face(1.4, 0.3),
-                face(0.2, 1.5),
-                face(2.6, 1.5),
-                face(1.4, 2.7),
-                small(l + u * 0.4),
-                small(size.x - r - u * 0.4 - u * 1.5),
-                small(size.x / 2.0 - u * 1.8),
-                small(size.x / 2.0 + u * 0.3),
-            ],
-            zone: Rect::from_corners(Vec2::new(0.0, size.y * 0.5), Vec2::new(size.x * 0.45, size.y)),
-            corner: Vec2::new(l + u * 0.4 + u * 1.3, size.y - b - u * 0.4 - u * 1.3),
-        }
-    }
-
-    /// Bounding box of the 3 active match buttons (Topspin, Slice, Lob).
-    fn right_cluster(&self) -> Rect {
-        self.keys[0].union(self.keys[1]).union(self.keys[3])
+    /// The face buttons' box (Edit Touch Layout drags it).
+    fn buttons(&self) -> Rect {
+        self.keys[1..FACE].iter().fold(self.keys[0], |g, k| g.union(*k))
     }
 
     /// The stick base's radius: full tilt there.
@@ -378,9 +363,11 @@ impl Layout {
         if let Some(k) = self.key_at(p).filter(|&k| !hidden(k)) {
             return Some(Control::Key(k));
         }
-        let fixed = menu || FIXED_STICK.load(Ordering::Relaxed);
-        let stick = if fixed {
-            p.distance(self.corner) <= self.reach() * if menu { 1.0 } else { 1.35 }
+        let stick = if menu {
+            p.distance(self.corner) <= self.reach()
+        } else if FIXED_STICK.load(Ordering::Relaxed) {
+            // a thumb a little off the circle still takes it in a match
+            p.distance(self.corner) <= self.reach() * 1.35
         } else {
             self.zone.contains(p)
         };
@@ -388,17 +375,21 @@ impl Layout {
     }
 }
 
-/// Top-center toolbar buttons for the live drag-to-edit overlay: `-`, `+`, `Reset`, `Done`.
+/// How far `r` moves to lie inside `room` (to its top left where it can't fit).
+fn push_inside(r: Rect, room: Rect) -> Vec2 {
+    let axis = |lo: f32, hi: f32, min: f32, max: f32| if lo < min { min - lo } else if hi > max { (max - hi).max(min - lo) } else { 0.0 };
+    Vec2::new(axis(r.min.x, r.max.x, room.min.x, room.max.x), axis(r.min.y, r.max.y, room.min.y, room.max.y))
+}
+
+/// Edit Touch Layout's bar at the top's middle: −, +, Reset, Done.
 fn edit_bar(size: Vec2, safe: [f32; 4], u: f32) -> [Rect; 4] {
     let ws = [u * 0.9, u * 0.9, u * 1.5, u * 1.5];
     let gap = u * 0.25;
-    let total: f32 = ws.iter().sum::<f32>() + gap * 3.0;
-    let mut x = (size.x - total) / 2.0;
-    let y = safe[1] + u * 0.3;
-    let h = u * 0.8;
-    std::array::from_fn(|i| {
-        let r = Rect::from_corners(Vec2::new(x, y), Vec2::new(x + ws[i], y + h));
-        x += ws[i] + gap;
+    let mut x = (size.x - ws.iter().sum::<f32>() - gap * 3.0) / 2.0;
+    let (y, h) = (safe[1] + u * 0.3, u * 0.8);
+    ws.map(|w| {
+        let r = Rect::new(x, y, x + w, y + h);
+        x += w + gap;
         r
     })
 }
@@ -409,45 +400,48 @@ pub fn top_row(size: Vec2) -> f32 {
     if !on() {
         return 0.0;
     }
-    row_bottom(size, super::widescreen::safe_insets(size), super::widescreen::view(size))
+    row_bottom(&Layout::new(size, super::widescreen::safe_insets(size)), super::widescreen::view(size))
 }
 
 /// B633: the top edge of the face buttons on a `size` window (logical px from the top); `None` without the pad. The
 /// split view's lower half keeps its players above them.
 pub fn face_top(size: Vec2) -> Option<f32> {
-    on().then(|| Layout::new(size, super::widescreen::safe_insets(size)).keys[..FACE].iter().fold(size.y, |t, k| t.min(k.min.y)))
+    zones(size).map(|z| z[1].min.y)
 }
 
 /// B924: the left edge of the face buttons on a `size` window (logical px); `None` without the pad. The menus' text
 /// along the foot (the Clubhouse's pads, disc and version) ends left of it.
 pub fn face_left(size: Vec2) -> Option<f32> {
-    on().then(|| Layout::new(size, super::widescreen::safe_insets(size)).keys[..FACE].iter().fold(size.x, |l, k| l.min(k.min.x)))
+    zones(size).map(|z| z[1].min.x)
 }
 
 /// B924: the box round the shoulder row (L1, R1, Select, Start) on a `size` window (logical px); `None` without
-/// the pad. On its side the row runs along the top (the Clubhouse's toggle and pills go under it), upright over the
-/// face buttons, the pad's top (the Clubhouse's header goes over it, B631).
+/// the pad. It runs along the top: the Clubhouse's toggle and pills go under it.
 pub fn row_box(size: Vec2) -> Option<Rect> {
-    on().then(|| {
-        let l = Layout::new(size, super::widescreen::safe_insets(size));
-        l.keys[4..].iter().fold(l.keys[4], |b, k| b.union(*k))
-    })
+    zones(size).map(|z| z[0])
 }
 
 /// B936b: the shoulder row's box (`row_box`) and the face buttons' left edge (`face_left`) on a `size` window with
 /// safe-area insets `safe` (left, top, right, bottom), whether or not the pad is on: the menus' tests lay a phone out.
 pub fn pad_edges(size: Vec2, safe: [f32; 4]) -> (Rect, f32) {
-    let l = Layout::new(size, safe);
-    (l.keys[4..].iter().fold(l.keys[4], |b, k| b.union(*k)), l.keys[..FACE].iter().fold(size.x, |x, k| x.min(k.min.x)))
+    let [row, face, _] = pad_zones(size, safe);
+    (row, face.min.x)
 }
 
 /// B952: the touch pad's three parts on a `size` window with safe-area insets `safe` (left, top, right, bottom),
-/// whether or not the pad is on: the box round the shoulder row, round the face buttons, and round the menus' fixed
-/// stick (its base). The menus' tests lay a phone out with it; `zones` is the live window's.
+/// whether or not the pad is on, in the chosen layout as the player moved it: the box round the shoulder row, round
+/// the face buttons, and round the menus' fixed stick (its base). The menus' tests lay a phone out with it; `zones`
+/// is the live window's.
 pub fn pad_zones(size: Vec2, safe: [f32; 4]) -> [Rect; 3] {
-    let l = Layout::new(size, safe);
-    let union = |keys: &[Rect]| keys.iter().fold(keys[0], |b, k| b.union(*k));
-    [union(&l.keys[FACE..]), union(&l.keys[..FACE]), Rect::from_center_size(l.corner, Vec2::splat(l.reach() * 2.0))]
+    Layout::new(size, safe).zones()
+}
+
+impl Layout {
+    /// `pad_zones` of this layout.
+    fn zones(&self) -> [Rect; 3] {
+        let row = self.keys[FACE + 1..].iter().fold(self.keys[FACE], |b, k| b.union(*k));
+        [row, self.buttons(), Rect::from_center_size(self.corner, Vec2::splat(self.reach() * 2.0))]
+    }
 }
 
 /// B952: `pad_zones` on a `size` window with this device's safe area; `None` without the pad.
@@ -455,14 +449,9 @@ pub fn zones(size: Vec2) -> Option<[Rect; 3]> {
     on().then(|| pad_zones(size, super::widescreen::safe_insets(size)))
 }
 
-fn row_bottom(size: Vec2, safe: [f32; 4], view: Rect) -> f32 {
-    // upright the row sits low, over the face buttons (B631): nothing to clear at the top
-    if size.y > size.x {
-        return 0.0;
-    }
-    let l = Layout::new(size, safe);
-    let bottom = l.keys[4..].iter().fold(l.keys[4].max.y, |b, k| b.max(k.max.y));
-    ((bottom - view.min.y) / view.height() * 100.0).max(0.0)
+/// How far down `view` (percent) layout `l`'s shoulder row reaches.
+fn row_bottom(l: &Layout, view: Rect) -> f32 {
+    ((l.zones()[0].max.y - view.min.y) / view.height() * 100.0).max(0.0)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -604,11 +593,14 @@ impl Fingers {
     }
 }
 
-/// Live drag-to-edit state: which cluster is selected (0 right buttons, 1 left stick) and active drag finger.
+/// B1004: Edit Touch Layout: open or not, the layout as it was when it opened (put back if it closes without Done),
+/// whether − and + size the stick (else the face buttons), and the finger dragging one and where it was.
 #[derive(Default)]
 struct EditState {
-    selected: u8,
-    dragging: Option<(u64, u8, Vec2)>,
+    open: bool,
+    was: CustomLayout,
+    stick: bool,
+    drag: Option<(u64, Vec2)>,
 }
 
 /// The pad: its gamepad entity, its fingers, whether it's on show and in menu form.
@@ -754,7 +746,7 @@ fn drive(
     // B656: a seated touch pad stays beside the real one. iOS's no-disc page has none: it comes with the menu, so a
     // finger down as the disc is found never lands on it mid-switch (dead buttons after, user 2026-11-19)
     let shown = !disc_waiting() && (!real || pad.connected && hst_base::seats::touch_held());
-    ACTIVE.store(shown, Ordering::Relaxed);
+    SHOWN.store(shown, Ordering::Relaxed);
     if shown != pad.shown {
         pad.shown = shown;
         pad.fingers.reset();
@@ -777,91 +769,20 @@ fn drive(
     let menu = MENU.load(Ordering::Relaxed);
     if menu != pad.menu {
         pad.menu = menu;
-        pad.fingers.reset();
+        if let Some((id, _)) = pad.fingers.stick {
+            pad.fingers.lift(id);
+        }
     }
-
-    // Live drag-to-edit overlay: intercepts all touches so nothing leaks to the pause menu underneath
-    if EDITING.load(Ordering::Relaxed) {
-        let l = Layout::new(size, pad.safe);
-        let bar = edit_bar(size, pad.safe, l.u);
-        let landed: Vec<_> = touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect();
-        for (id, p) in landed {
-            touches.clear_just_pressed(id);
-            if let Some(btn) = bar.iter().position(|r| r.inflate(l.u * 0.15).contains(p)) {
-                let mut c = custom_layout();
-                match btn {
-                    0 => {
-                        if pad.edit.selected == 0 {
-                            c.right_scale = c.right_scale.saturating_sub(5).max(75);
-                        } else {
-                            c.stick_scale = c.stick_scale.saturating_sub(5).max(75);
-                        }
-                        set_custom_layout(c);
-                    }
-                    1 => {
-                        if pad.edit.selected == 0 {
-                            c.right_scale = (c.right_scale + 5).min(130);
-                        } else {
-                            c.stick_scale = (c.stick_scale + 5).min(130);
-                        }
-                        set_custom_layout(c);
-                    }
-                    2 => set_custom_layout(CustomLayout::default()),
-                    _ => {
-                        EDITING.store(false, Ordering::Relaxed);
-                        SAVE_REQUESTED.store(true, Ordering::Relaxed);
-                        pad.edit.dragging = None;
-                    }
-                }
-                if BUZZ.load(Ordering::Relaxed) {
-                    #[cfg(target_os = "ios")]
-                    crate::ios::haptic();
-                    #[cfg(target_os = "android")]
-                    crate::android::haptic();
-                }
-            } else if l.right_cluster().inflate(l.u * 0.5).contains(p) {
-                pad.edit.selected = 0;
-                pad.edit.dragging = Some((id, 0, p));
-            } else if p.distance(l.corner) <= l.reach() * 1.5 {
-                pad.edit.selected = 1;
-                pad.edit.dragging = Some((id, 1, p));
-            }
+    let editing = EDITING.load(Ordering::Relaxed);
+    if editing != pad.edit.open {
+        if editing {
+            pad.edit = EditState { open: true, was: custom_layout(), ..default() };
+            pad.fingers.reset();
+        } else {
+            // closed without Done (the pause went): undone
+            set_custom_layout(pad.edit.was);
+            pad.edit.open = false;
         }
-        if let Some((drag_id, target, last)) = pad.edit.dragging {
-            if let Some(t) = touches.get_pressed(drag_id) {
-                let delta = (t.position() - last) / l.u.max(1.0);
-                if delta.length_squared() > 0.0 {
-                    let mut c = custom_layout();
-                    if target == 0 {
-                        c.right_offset[0] = (c.right_offset[0] + delta.x).clamp(-6.0, 2.0);
-                        c.right_offset[1] = (c.right_offset[1] + delta.y).clamp(-4.0, 2.0);
-                    } else {
-                        c.stick_offset[0] = (c.stick_offset[0] + delta.x).clamp(-2.0, 5.0);
-                        c.stick_offset[1] = (c.stick_offset[1] + delta.y).clamp(-4.0, 2.0);
-                    }
-                    set_custom_layout(c);
-                    pad.edit.dragging = Some((drag_id, target, t.position()));
-                }
-            } else {
-                pad.edit.dragging = None;
-            }
-        }
-        return;
-    }
-
-    if menu {
-        if let Ok((_, mut g)) = gamepads.get_mut(entity) {
-            for b in KEYS {
-                if g.pressed(b) {
-                    g.digital_mut().release(b);
-                    g.analog_mut().set(GamepadInput::Button(b), 0.0);
-                }
-            }
-            let a = g.analog_mut();
-            a.set(GamepadInput::Axis(GamepadAxis::LeftStickX), 0.0);
-            a.set(GamepadInput::Axis(GamepadAxis::LeftStickY), 0.0);
-        }
-        return;
     }
     let l = Layout::new(size, pad.safe);
     let frame = pad.frame;
@@ -872,8 +793,9 @@ fn drive(
             launch.log(id, what, p, if pad.fingers.control.contains_key(&id) { "lets its control go" } else { "-" });
         }
     }
+    // B1004: Edit Touch Layout takes every touch first: the fingers below find none, the gamepad lets all go
+    let mut buzz = editing && edit(&mut pad.edit, &mut touches, size, pad.safe, &l);
     let f = &mut pad.fingers;
-    let mut buzz = false;
     let landed: Vec<_> = touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect();
     for (id, p) in landed {
         let (took, pressed) = f.land(id, p, &l, menu, frame);
@@ -943,6 +865,49 @@ fn drive(
     }
 }
 
+/// B1004: Edit Touch Layout's touches on layout `l`: the bar's buttons (− and + size the part last touched, Reset puts
+/// the layout's own back, Done closes it to be saved), and a finger dragging the face buttons or the stick. Each move
+/// is kept as laid out, so nothing goes off the screen and a drag past the edge comes straight back. Whether a bar
+/// button was pressed.
+fn edit(e: &mut EditState, touches: &mut Touches, size: Vec2, safe: [f32; 4], l: &Layout) -> bool {
+    let mut c = l.custom;
+    let mut pressed = false;
+    let landed: Vec<_> = touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect();
+    for (id, p) in landed {
+        touches.clear_just_pressed(id);
+        let Some(i) = edit_bar(size, safe, l.u).iter().position(|r| r.inflate(l.u * 0.15).contains(p)) else {
+            if l.buttons().inflate(l.u * 0.5).contains(p) {
+                (e.stick, e.drag) = (false, Some((id, p)));
+            } else if p.distance(l.corner) <= l.reach() * 1.5 {
+                (e.stick, e.drag) = (true, Some((id, p)));
+            }
+            continue;
+        };
+        pressed = true;
+        match i {
+            0 | 1 => {
+                let scale = if e.stick { &mut c.stick_scale } else { &mut c.buttons_scale };
+                *scale = if i == 0 { scale.saturating_sub(5) } else { *scale + 5 }.clamp(*SCALES.start(), *SCALES.end());
+            }
+            2 => c = CustomLayout::DEFAULT,
+            _ => {
+                EDITING.store(false, Ordering::Relaxed);
+                SAVE_REQUESTED.store(true, Ordering::Relaxed);
+                e.open = false;
+            }
+        }
+    }
+    if let Some((id, last)) = e.drag {
+        e.drag = touches.get_pressed(id).map(|t| {
+            let off = if e.stick { &mut c.stick } else { &mut c.buttons };
+            *off = (Vec2::from(*off) + (t.position() - last) / l.u).into();
+            (id, t.position())
+        });
+    }
+    set_custom_layout(Layout::of(size, safe, CLASSIC.load(Ordering::Relaxed), c).custom);
+    pressed
+}
+
 /// The colours: `web/touch.js`'s white outlines over a dark wash.
 const LINE: Color = Color::srgba(1.0, 1.0, 1.0, 0x55 as f32 / 255.0);
 const WASH: Color = Color::srgba(0.0, 0.0, 0.0, 0x44 as f32 / 255.0);
@@ -980,7 +945,7 @@ fn draw(
     };
     let _ = root;
     let editing = EDITING.load(Ordering::Relaxed);
-    let shown = pad.shown && (!pad.menu || editing) && loading.is_empty();
+    let shown = pad.shown && loading.is_empty();
     for mut v in &mut vis {
         v.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
     }
@@ -1047,21 +1012,17 @@ fn draw(
         if !editing {
             continue;
         }
-        match *ui {
-            EditUi::Bar(i) => {
-                place(&mut n, bar[i]);
-                n.border_radius = BorderRadius::all(px(l.u * 0.25));
-            }
+        let (r, radius) = match *ui {
+            EditUi::Bar(i) => (bar[i], l.u * 0.25),
             EditUi::Box(i) => {
-                let r = if i == 0 {
-                    l.right_cluster().inflate(l.u * 0.2)
-                } else {
-                    Rect::from_center_size(l.corner, Vec2::splat(l.reach() * 2.0 + l.u * 0.35))
-                };
-                place(&mut n, r);
-                n.border_radius = BorderRadius::all(px(l.u * 0.4));
-                *bc = BorderColor::all(if pad.edit.selected as usize == i { EDIT_SEL } else { EDIT_DIM });
+                bc.set_if_neq(BorderColor::all(if pad.edit.stick == (i == 1) { EDIT_SEL } else { EDIT_DIM }));
+                (if i == 0 { l.buttons().inflate(l.u * 0.2) } else { Rect::from_center_size(l.corner, Vec2::splat(l.reach() * 2.0 + l.u * 0.35)) }, l.u * 0.4)
             }
+        };
+        place(&mut n, r);
+        let radius = BorderRadius::all(px(radius));
+        if n.border_radius != radius {
+            n.border_radius = radius;
         }
     }
 }
@@ -1235,28 +1196,31 @@ mod tests {
         assert_eq!(labels(&[], false, false, false, &bind), [""; 8]);
     }
 
+    // an iPhone 15 Pro on its side: the Dynamic Island's side and the home indicator kept clear
+    const PHONE: [f32; 4] = [59.0, 0.0, 59.0, 21.0];
+
     fn layout() -> Layout {
-        // an iPhone 15 Pro on its side: the Dynamic Island's side and the home indicator kept clear
-        Layout::new(SIZE, [59.0, 0.0, 59.0, 21.0])
+        Layout::of(SIZE, PHONE, false, CustomLayout::DEFAULT)
     }
 
     /// B610: with the pad on, the score panel's top Sets/Games strips (either corner, background and text) clear the
-    /// shoulder row, landscape and portrait, with and without safe-area insets.
+    /// shoulder row, in either layout, with and without safe-area insets.
     #[test]
     fn score_strip_clears_the_shoulders() {
         use super::super::{panel, widescreen};
-        for (size, safe) in [
+        for ((size, safe), classic) in [
             (Vec2::new(1280.0, 720.0), [0.0; 4]),
             (SIZE, [59.0, 0.0, 59.0, 21.0]),
             (Vec2::new(1024.0, 768.0), [0.0; 4]),
-            (Vec2::new(450.0, 900.0), [0.0; 4]),
-            (Vec2::new(393.0, 852.0), [0.0, 59.0, 0.0, 34.0]),
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|s| [(s, false), (s, true)])
+        {
             let [l, t, r, b] = safe;
             let view = Rect::from_corners(Vec2::new(l, t), size - Vec2::new(r, b));
             let aspect = view.width() / view.height();
-            let drop = panel::drop_below(row_bottom(size, safe, view), aspect);
-            let lay = Layout::new(size, safe);
+            let lay = Layout::of(size, safe, classic, CustomLayout::DEFAULT);
+            let drop = panel::drop_below(row_bottom(&lay, view), aspect);
             let px = |[x, y, w, h]: [f32; 4]| {
                 let (left, width) = widescreen::pin(x, w, widescreen::share(aspect));
                 let (top, height) = panel::vplace_clear(y, h, aspect, drop);
@@ -1275,7 +1239,7 @@ mod tests {
 
     #[test]
     fn layout_follows_the_browser() {
-        let l = layout();
+        let l = Layout::of(SIZE, PHONE, true, CustomLayout::DEFAULT);
         assert_eq!(l.u, (852.0f32 * 0.07).min(393.0 * 0.125));
         // ✕ at the bottom of the diamond, its right edge 1.4 u in from the safe area's
         assert!((l.keys[0].max.x - (SIZE.x - 59.0 - 1.4 * l.u)).abs() < 1e-3);
@@ -1298,30 +1262,58 @@ mod tests {
         assert!(l.corner.x - l.reach() >= 59.0 && l.corner.y + l.reach() <= SIZE.y - 21.0);
     }
 
-    /// B631: upright, the pad is as big as on its side (sized from the short side) and all of it sits in the screen's
-    /// lower part, under the picture, as the browser's portrait rules have it.
+    /// B1004: in both layouts, on a phone and a tablet on their sides: the shoulder row along the top over the face
+    /// buttons, the face buttons in the right half and the stick in the left, all inside the safe area, no two buttons
+    /// on one spot; `pad_zones`' boxes are the layout's.
     #[test]
-    fn upright_pad_is_thumb_sized_and_low() {
-        let size = Vec2::new(393.0, 852.0);
-        let safe = [0.0, 59.0, 0.0, 34.0];
-        let l = Layout::new(size, safe);
-        assert_eq!(l.u, (393.0f32 * 0.12).min(852.0 * 0.07));
-        assert!(l.u > layout().u * 0.9, "{} vs {}", l.u, layout().u);
-        // ✕ at the bottom of the diamond, as in landscape
-        assert!((l.keys[0].max.x - (size.x - 1.4 * l.u)).abs() < 1e-3);
-        assert!((l.keys[0].max.y - (size.y - 34.0 - 0.3 * l.u)).abs() < 1e-3);
-        // shoulders and Select/Start in one row 4.1 u up, over the face buttons
-        for k in &l.keys[4..] {
-            assert!((k.max.y - (size.y - 34.0 - 4.1 * l.u)).abs() < 1e-3 && k.max.y < l.keys[3].min.y);
+    fn both_layouts_keep_their_parts_apart() {
+        for (size, safe) in [(SIZE, PHONE), (Vec2::new(1024.0, 768.0), [0.0; 4])] {
+            let inside = Rect::from_corners(Vec2::new(safe[0], safe[1]), size - Vec2::new(safe[2], safe[3]));
+            for classic in [false, true] {
+                let l = Layout::of(size, safe, classic, CustomLayout::DEFAULT);
+                let [row, face, stick] = l.zones();
+                let what = format!("{size} classic {classic}");
+                assert!(row.max.y < face.min.y && row.max.y < stick.min.y, "{what}");
+                assert!(face.min.x >= size.x / 2.0 && stick.max.x <= size.x / 2.0, "{what}");
+                for z in [row, face, stick] {
+                    assert_eq!(z.union(inside), inside, "{what} {z:?}");
+                }
+                for i in 0..8 {
+                    assert_eq!(l.key_at(l.keys[i].center()), Some(i), "{what} {i}");
+                }
+                assert_eq!(l.custom, CustomLayout::DEFAULT, "{what}: nothing to push back");
+            }
         }
-        // every button inside the window's lower half, each its own under its centre
-        for i in 0..8 {
-            assert!(l.keys[i].min.cmpge(Vec2::new(0.0, size.y / 2.0)).all() && l.keys[i].max.cmple(size).all(), "{i}");
-            assert_eq!(l.key_at(l.keys[i].center()), Some(i));
+        // Standard: ✕ the biggest, Select and Start at the top left, L1 and R1 at the top right
+        let l = layout();
+        assert!(l.keys[1..FACE].iter().all(|k| k.width() < l.keys[0].width()));
+        assert!(l.keys[6].max.x < SIZE.x / 2.0 && l.keys[7].max.x < SIZE.x / 2.0 && l.keys[4].min.x > SIZE.x / 2.0);
+    }
+
+    /// B1004: Edit Touch Layout's moves can't take the pad off the screen: dragged far off every way and at the biggest
+    /// size, the face buttons stay in the right half under the row and the stick in the left, inside the safe area at
+    /// any landscape shape; the moves kept are the ones that fit, so they lay out the same again.
+    #[test]
+    fn moved_too_far_the_pad_stays_on_the_screen() {
+        for (size, safe) in [(SIZE, PHONE), (Vec2::new(1024.0, 768.0), [0.0; 4]), (Vec2::new(2400.0, 1080.0), [80.0, 0.0, 80.0, 30.0]), (Vec2::new(800.0, 640.0), [0.0; 4])] {
+            let inside = Rect::from_corners(Vec2::new(safe[0], safe[1]), size - Vec2::new(safe[2], safe[3]));
+            for classic in [false, true] {
+                for d in [Vec2::new(40.0, 40.0), Vec2::new(-40.0, -40.0), Vec2::new(40.0, -40.0), Vec2::new(-40.0, 40.0)] {
+                    let c = CustomLayout { buttons: d.into(), buttons_scale: *SCALES.end(), stick: d.into(), stick_scale: *SCALES.end() };
+                    let l = Layout::of(size, safe, classic, c);
+                    let [row, face, stick] = l.zones();
+                    let what = format!("{size} classic {classic} {d}");
+                    let room = inside.inflate(1e-3);
+                    assert!(room.contains(face.min) && room.contains(face.max), "{what} {face:?}");
+                    assert!(room.contains(stick.min) && room.contains(stick.max), "{what} {stick:?}");
+                    assert!(face.min.x >= size.x / 2.0 - 1e-3 && stick.max.x <= size.x / 2.0 + 1e-3, "{what} {face:?} {stick:?}");
+                    assert!(face.min.y > row.max.y && stick.min.y > row.max.y, "{what}");
+                    assert_ne!(l.custom, c, "{what}");
+                    let again = Layout::of(size, safe, classic, l.custom).zones();
+                    assert!(again.iter().zip(l.zones()).all(|(a, b)| a.min.distance(b.min) < 1e-2 && a.max.distance(b.max) < 1e-2), "{what}");
+                }
+            }
         }
-        assert!(l.zone.min.y == size.y / 2.0 && l.corner.y + l.reach() <= size.y - 34.0 && l.corner.x - l.reach() >= 0.0);
-        // nothing at the top for the score panel to clear
-        assert_eq!(row_bottom(size, safe, Rect::from_corners(Vec2::new(0.0, 59.0), size - Vec2::new(0.0, 34.0))), 0.0);
     }
 
     #[test]

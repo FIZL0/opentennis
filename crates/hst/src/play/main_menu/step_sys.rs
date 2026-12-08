@@ -68,41 +68,20 @@ pub(super) fn step(
     #[cfg(target_arch = "wasm32")]
     crate::web::touch_buzz(menu.settings.vibration);
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        use std::sync::atomic::Ordering;
-        super::super::touch_pad::BUZZ.store(menu.settings.vibration, Ordering::Relaxed);
-        super::super::touch_pad::CLASSIC.store(menu.settings.touch_classic, Ordering::Relaxed);
-        super::super::touch_pad::TOP_LEFT_SCORES.store(menu.settings.touch_scores, Ordering::Relaxed);
-        super::super::touch_pad::FIXED_STICK.store(menu.settings.touch_fixed_stick, Ordering::Relaxed);
-        if super::super::touch_pad::SAVE_REQUESTED.swap(false, Ordering::Relaxed) {
-            let c = super::super::touch_pad::custom_layout();
-            menu.settings.touch_right_offset = c.right_offset;
-            menu.settings.touch_right_scale = c.right_scale;
-            menu.settings.touch_stick_offset = c.stick_offset;
-            menu.settings.touch_stick_scale = c.stick_scale;
-            let path = Settings::path(&args.iso);
-            if let Err(e) = crate::store::write(&path, menu.settings.text()) {
-                warn!("{}: {e}", path.display());
-            }
-        } else if super::super::touch_pad::EDITING.load(Ordering::Relaxed) {
-            if let Some(p) = pending.as_mut() {
-                p.0.clear();
-            }
-            return;
-        } else {
-            super::super::touch_pad::set_custom_layout(super::super::touch_pad::CustomLayout {
-                right_offset: menu.settings.touch_right_offset,
-                right_scale: menu.settings.touch_right_scale,
-                stick_offset: menu.settings.touch_stick_offset,
-                stick_scale: menu.settings.touch_stick_scale,
-            });
-        }
-    }
+    super::super::touch_pad::BUZZ.store(menu.settings.vibration, std::sync::atomic::Ordering::Relaxed);
+    // B1004: Touch Layout and Fixed Stick, live as they're changed
+    super::super::touch_pad::CLASSIC.store(menu.settings.touch_classic, std::sync::atomic::Ordering::Relaxed);
+    super::super::touch_pad::FIXED_STICK.store(menu.settings.touch_fixed_stick, std::sync::atomic::Ordering::Relaxed);
     let dt = time.delta_secs();
     // B221: the pointer's acts (`pointer.rs`), as its device's
     let mut acts = pending.as_mut().map(|p| std::mem::take(&mut p.0)).unwrap_or_default();
     if trace::on() && !acts.is_empty() {
         eprintln!("{:9.3} pointer acts {acts:?}", time.elapsed_secs());
+    }
+    // B1004: Edit Touch Layout over the court has every touch; the pause under it (hidden) takes nothing
+    let editing = super::super::touch_pad::editing();
+    if editing {
+        acts.clear();
     }
     let pointed = pointer::device(&menu, &pads);
     let mut devices = vec![(Dev::Keys, None)];
@@ -176,7 +155,7 @@ pub(super) fn step(
         }
         [k.up, k.down, k.left, k.right] = dirs;
         // B795: online, a controller drives only the window in front (`pad_heard`)
-        if !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
+        if editing || !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
             k = Press::default();
         }
         // B752: the on-screen pad is the screen's own: it takes what a tap took
@@ -205,6 +184,11 @@ pub(super) fn step(
         }
         if dev == Dev::Keys && std::mem::take(&mut *launching) {
             fx.push(Effect::Launch);
+        }
+        // B1004: Edit Touch Layout's Done: its layout saved with the rest
+        if dev == Dev::Keys && super::super::touch_pad::SAVE_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            menu.settings.touch_custom = super::super::touch_pad::custom_layout();
+            fx.push(Effect::SaveSettings);
         }
         // M196: the result screen's choice, back from the match
         if dev == Dev::Keys {

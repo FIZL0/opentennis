@@ -846,20 +846,9 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
         ));
 }
 
-fn touch_editing() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        super::touch_pad::EDITING.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        false
-    }
-}
-
 /// P39: the menu's quads while it's open (`pool`), none in play: UI layout walks hidden nodes too.
 fn pool(mut commands: Commands, menu: Res<Menu>, root: Query<Entity, With<Root>>, slots: Query<Entity, With<Slot>>) {
-    let show = menu.open && !touch_editing();
+    let show = menu.open && !super::touch_pad::editing();
     for r in &root {
         crate::ui_pool::keep(&mut commands, r, show, slots, POOL, |i| (Slot(i), crate::ui_pool::quad(), super::widescreen::Bleed::default(), super::widescreen::BleedOutside));
     }
@@ -1131,7 +1120,8 @@ fn draw(
     };
     let n = g.players.len();
     let s = &g.score;
-    let editing = touch_editing();
+    // B1004: Edit Touch Layout shows the match under it
+    let editing = super::touch_pad::editing();
     // the pause and result screens replace the rest of the HUD (panel, pop-ups, the port's text)
     let cover = (menu.open && !editing) || g.match_stats.result.is_some();
     if cover && hidden.is_empty() {
