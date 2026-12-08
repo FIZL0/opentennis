@@ -28,6 +28,8 @@ pub(super) fn load(mut menu: ResMut<Menu>, mut pics: ResMut<Pics>, mut images: R
         return;
     }
     let read: Vec<Option<Image>> = dirs.iter().map(|d| crate::modfs::read(&d.join("previews/court.png")).ok().and_then(|b| decode(&b))).collect();
+    // B1001: their pixels, for the backdrops' soft pictures
+    super::soft_backdrop::keep_mod_photos(&read);
     menu.court_pics = read.iter().map(|r| r.as_ref().map(|i| i.size_f32().to_array())).collect();
     pics.handles = read.into_iter().map(|r| r.map(|r| images.add(r))).collect();
     pics.dirs = dirs;
