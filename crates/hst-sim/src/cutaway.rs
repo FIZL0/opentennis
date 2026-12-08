@@ -323,6 +323,8 @@ mod rec {
     /// Flags: the subject turned round; kept upright.
     pub const TURN_ROUND: usize = 4;
     pub const UPRIGHT: usize = 5;
+    /// B1003: the reference frames are held as they were at the shot's first frame (the closing shots 0x53..0x55)
+    pub const HOLD_FRAMES: usize = 0x45;
     /// Flag: the offset channels turn with the orbit's yaw (B1000: measured on the replay shots that set it).
     pub const OFFSET_TURNS: usize = 0x47;
     /// The frame the view turns toward ([`super::frame::FOLLOW`] is the shown player's spot).
@@ -375,6 +377,18 @@ pub mod post {
     pub const CLOSE_UP: u8 = 0x64;
 }
 
+/// The game's reference frames (court spots, players' frames by role, the ball…).
+pub const FRAMES: u8 = 0x79;
+
+/// B1003: the closing shots that come round higher by turns ([`Shot::raise`]), and the height of one step: 7.5°.
+pub const CLOSING_RAISED: [u8; 2] = [0x54, 0x55];
+pub const CLOSING_STEP: f32 = 7.5 * DEG;
+
+/// B1003: the step the closing shot after `before` earlier ones takes: 0, 2, 1, 0, 2, 1…
+pub fn closing_step(before: u32) -> u8 {
+    [0, 2, 1][(before % 3) as usize]
+}
+
 /// A running shot.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Shot {
@@ -387,6 +401,9 @@ pub struct Shot {
     /// Framing: the yaw the view has been held back by so far, and this frame's share of it.
     yaw_held: f32,
     yaw_over: f32,
+    /// B1003: the reference frames held from the first frame (`rec::HOLD_FRAMES`).
+    #[serde(default)]
+    held: Vec<M4>,
 }
 
 impl Shot {
@@ -394,7 +411,21 @@ impl Shot {
     pub fn new(shots: &[CameraShot], number: u8, mirror: bool) -> Self {
         let s = &shots[number as usize];
         let channels = compile(&s.script, mirror).into_iter().map(Channel::new).collect();
-        Shot { number, record: s.record.clone(), channels, cam: IDENTITY, fov: 0.0, yaw_held: 0.0, yaw_over: 0.0 }
+        Shot { number, record: s.record.clone(), channels, cam: IDENTITY, fov: 0.0, yaw_held: 0.0, yaw_over: 0.0, held: vec![] }
+    }
+
+    /// B1003: the closing shots looking down the court from behind the last bounce (0x54, 0x55) come round
+    /// `step` × [`CLOSING_STEP`] higher once their first segment has eased in. The game takes the steps 0, 2, 1 in
+    /// turn, one per such shot ([`closing_step`]).
+    pub fn raise(&mut self, step: u8) {
+        if !CLOSING_RAISED.contains(&self.number) {
+            return;
+        }
+        let lift = F(CLOSING_STEP) * step as f32;
+        let c = &mut self.channels[ch::PITCH];
+        for k in c.keys.iter_mut().skip(1).filter(|k| k.kind != END) {
+            k.value = (F(k.value) - lift).0;
+        }
     }
 
     fn byte(&self, o: usize) -> u8 {
@@ -422,7 +453,21 @@ impl Shot {
         if self.byte(rec::FOLLOW_YAW) != 0 && self.byte(rec::HOLD_YAW) != 0 {
             self.yaw_held = (F(self.yaw_held) + self.yaw_over).0;
         }
-        self.build(&frame);
+        if self.byte(rec::HOLD_FRAMES) != 0 {
+            let held = self.hold(&frame);
+            self.build(&|i| held[i as usize]);
+            self.held = held;
+        } else {
+            self.build(&frame);
+        }
+    }
+
+    /// The frames as at the shot's first frame (taken then).
+    fn hold(&mut self, frame: &impl Fn(u8) -> M4) -> Vec<M4> {
+        if self.held.is_empty() {
+            self.held = (0..FRAMES).map(frame).collect();
+        }
+        std::mem::take(&mut self.held)
     }
 
     /// [`Shot::step`] with a shot's own `hook` run on the orbit view before the record's checks and framing (the
@@ -434,7 +479,13 @@ impl Shot {
         if self.byte(rec::FOLLOW_YAW) != 0 && self.byte(rec::HOLD_YAW) != 0 {
             self.yaw_held = (F(self.yaw_held) + self.yaw_over).0;
         }
-        self.build_with(&frame, hook);
+        if self.byte(rec::HOLD_FRAMES) != 0 {
+            let held = self.hold(&frame);
+            self.build_with(&|i| held[i as usize], hook);
+            self.held = held;
+        } else {
+            self.build_with(&frame, hook);
+        }
     }
 
     /// Build the view for the current channel values (`step` without advancing).
@@ -633,16 +684,27 @@ impl Shot {
             m[3] = frame(self.byte(rec::MOVE_TO))[3];
         }
         let o = ch::OFFSET.map(|c| self.ch(c));
+        let look = if self.byte(rec::SECOND) != 0 { self.byte(rec::SECOND) } else { self.byte(rec::LOOK_AT) };
+        let turns = self.byte(rec::OFFSET_TURNS) != 0;
+        // B1003: a shot whose offset turns, with a look-at frame, faces it from the subject's own spot (before the
+        // offset), and the offset and the view both take those axes
+        if turns && look != 0 {
+            m = self.facing(&m, frame(look)[3], m[3]);
+        }
         // B1000: some shots carry their offset round with the orbit's yaw (not its pitch)
-        let a = if self.byte(rec::OFFSET_TURNS) != 0 { mul(&m, &rot_y(self.ch(ch::YAW))) } else { m };
+        let a = if turns { mul(&m, &rot_y(self.ch(ch::YAW))) } else { m };
         let pos: [f32; 4] =
             std::array::from_fn(|i| (F(m[3][i]) + F(a[2][i]) * o[2] + F(a[0][i]) * o[0] + F(a[1][i]) * o[1]).0);
-        let look = if self.byte(rec::SECOND) != 0 { self.byte(rec::SECOND) } else { self.byte(rec::LOOK_AT) };
-        if look == 0 {
+        if look == 0 || turns {
             m[3] = pos;
             return m;
         }
-        let t = frame(look)[3];
+        self.facing(&m, frame(look)[3], pos)
+    }
+
+    /// Axes at `pos` facing the spot `t` (`m`'s up kept as near as it goes, or upright on request).
+    fn facing(&self, m: &M4, t: [f32; 4], pos: [f32; 4]) -> M4 {
+        let up = [0.0, 1.0, 0.0, 0.0];
         let mut z = normalize(std::array::from_fn(|i| (F(t[i]) - pos[i]).0));
         let mut x = normalize(cross(m[1], z));
         let mut y = normalize(cross(z, x));
@@ -1083,6 +1145,7 @@ impl Shot {
             fov: 0.0,
             yaw_held: 0.0,
             yaw_over: 0.0,
+            held: vec![],
         };
         s.build(&Self::court);
         s

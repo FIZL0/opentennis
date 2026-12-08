@@ -5,7 +5,7 @@
 
 use hst_data::fixture;
 use hst_data::exe::Game;
-use hst_sim::cutaway::{M4, Shot, replay_mirror};
+use hst_sim::cutaway::{CLOSING_RAISED, M4, Shot, closing_step, replay_mirror};
 
 const TAB: usize = 9;
 const CAM: usize = TAB + 0x79 * 0x40 + 0x58;
@@ -82,7 +82,8 @@ fn every_replay_shot_on_the_games_frames() {
     // the shot on screen, its first vsync, its port, the eye distance per frame
     let mut cur: Option<(u8, u32, Shot, Vec<f32>)> = None;
     let mut runs = vec![];
-    let mut last_v = 0;
+    let (mut last_v, mut closing) = (0, 0);
+    let mut prev: Option<&[u8; B995_SAMPLE]> = None;
     for s in data.as_chunks::<B995_SAMPLE>().0 {
         let v = u32::from_le_bytes(s[..4].try_into().unwrap());
         let number = s[4];
@@ -90,12 +91,25 @@ fn every_replay_shot_on_the_games_frames() {
         last_v = v;
         if cut || cur.as_ref().is_none_or(|c| c.0 != number) {
             runs.extend(cur.take());
-            if number != 0 && number < 0x61 {
+            // a shot the recorder lost frames of (a gap under a second) isn't measured: it no longer starts at its cut
+            let resumed = prev.is_some_and(|p| p[4] == number && v - u32::from_le_bytes(p[..4].try_into().unwrap()) < 60);
+            if number != 0 && number < 0x61 && !resumed {
                 // a replay every point: the cut-away before each turns the side, the replay turns it back, so every
                 // replay starts on the same side (`replay_sides_follow_the_cut_aways` checks the alternation)
-                cur = Some((number, v, Shot::new(&shots, number, replay_mirror(number, true)), vec![]));
+                let mut shot = Shot::new(&shots, number, replay_mirror(number, true));
+                // B1003: the closing shots' steps in turn
+                shot.raise(closing_step(closing));
+                if CLOSING_RAISED.contains(&number) {
+                    closing += 1;
+                }
+                // the shot starts a frame before it's on screen, where the shot camera's own number turns to it
+                if let Some(p) = prev.filter(|p| !cut && p[5] == number) {
+                    shot.step(|i| mat(p, B995_TAB + i as usize * 0x40));
+                }
+                cur = Some((number, v, shot, vec![]));
             }
         }
+        prev = Some(s);
         let Some((n, at, shot, d)) = cur.as_mut() else { continue };
         shot.step(|i| mat(s, B995_TAB + i as usize * 0x40));
         let view = shot.view();
@@ -109,8 +123,9 @@ fn every_replay_shot_on_the_games_frames() {
         mid.sort_by(f32::total_cmp);
         let median = mid[mid.len() / 2];
         eprintln!("shot {n:#04x} from vsync {at}: median eye off {median:.2} m");
-        // the closing shot 0x54's eye varies per point, up to 2.35 m off (journal: not 1:1)
-        let most = if (0x26..0x50).contains(n) || *n == 0x5a { 1.5 } else { 2.6 };
+        // B1003: the closing shots, frames held and stepped higher by turns (0x53..0x55) or turned from their spot
+        // toward the ball (0x56, 0x58), sit on the game's eye; the others within 1.5 m
+        let most = if (0x53..=0x5a).contains(n) { 0.2 } else if (0x26..0x50).contains(n) { 1.5 } else { 2.6 };
         assert!(median < most, "shot {n:#x} from vsync {at} sits {median} m off the game's eye");
         checked += 1;
     }
@@ -260,4 +275,75 @@ fn replay_sides_follow_the_cut_aways() {
     }
     eprintln!("{shown} shots on the game's side, {replays} replays");
     assert!(shown >= 40 && replays >= 10, "only {shown} shots, {replays} replays checked");
+}
+
+/// B1003 research aid: shot `HST_SHOT`'s (hex) record and script, and per showing of it in a recording in the B995
+/// layout (`HST_CAMS`) the game's eye and ours, relative to our subject frame, in its axes, every 8th frame. Each
+/// shot starts where the shot camera's own number turns to it (a frame before the shot on screen), on the side
+/// `HST_MIRROR` (set: turned), the closing shots taking their steps in turn from the recording's start:
+/// `HST_CAMS=<abs path> HST_SHOT=54 cargo test -p hst-sim --test replay_camera closing_eyes -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn closing_eyes() {
+    let (Ok(path), Ok(mut iso)) = (std::env::var("HST_CAMS"), fixture::iso()) else {
+        return fixture::skip(format_args!("HST_CAMS or ISO absent, skipped"));
+    };
+    let want = u8::from_str_radix(&std::env::var("HST_SHOT").unwrap_or("54".into()), 16).unwrap();
+    let mirror = std::env::var("HST_MIRROR").is_ok();
+    let data = std::fs::read(path).unwrap();
+    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+    let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
+    let r = &shots[want as usize].record;
+    let nz: Vec<String> = r.iter().enumerate().filter(|b| *b.1 != 0).map(|(i, b)| format!("{i:x}:{b:02x}")).collect();
+    println!("record {want:#x}: {}", nz.join(" "));
+    println!("script {:?}", shots[want as usize].script);
+    let samples = data.as_chunks::<B995_SAMPLE>().0;
+    let vsync = |s: &[u8; B995_SAMPLE]| u32::from_le_bytes(s[..4].try_into().unwrap());
+    let (mut start, mut closing) = (0, 0);
+    while start < samples.len() {
+        let number = samples[start][4];
+        let mut end = start + 1;
+        while end < samples.len() && samples[end][4] == number && vsync(&samples[end]) - vsync(&samples[end - 1]) < 60 {
+            end += 1;
+        }
+        let early = start > 0 && samples[start - 1][5] == number && vsync(&samples[start - 1]) + 1 == vsync(&samples[start]);
+        let run = &samples[if early { start - 1 } else { start }..end];
+        start = end;
+        let step = closing_step(closing);
+        if CLOSING_RAISED.contains(&number) {
+            closing += 1;
+        }
+        if number != want {
+            continue;
+        }
+        let gapless = run.windows(2).position(|w| vsync(&w[1]) != vsync(&w[0]) + 1).map_or(run.len(), |i| i + 1);
+        let mut shot = Shot::new(&shots, number, mirror);
+        shot.raise(step);
+        println!("run from vsync {} len {gapless} step {step}", vsync(&run[0]));
+        for (k, s) in run[..gapless].iter().enumerate() {
+            let fr = |i: u8| mat(s, B995_TAB + i as usize * 0x40);
+            shot.step(fr);
+            let v = shot.view();
+            let b = shot.basis(&fr);
+            let g = [f(s, B995_CAM), f(s, B995_CAM + 4), f(s, B995_CAM + 8)];
+            let gl = [f(s, B995_CAM + 16), f(s, B995_CAM + 20), f(s, B995_CAM + 24)];
+            let rel = |e: [f32; 3]| -> [f32; 3] {
+                let d = [e[0] - b[3][0], e[1] - b[3][1], e[2] - b[3][2]];
+                std::array::from_fn(|r| (0..3).map(|i| d[i] * b[r][i]).sum())
+            };
+            let (ge, oe) = (rel(g), rel(v.eye));
+            if std::env::var("HST_PITCH").is_ok() {
+                let p = |e: [f32; 3]| (-e[1] / (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt()).asin().to_degrees();
+                println!("P {k} {:.3} {:.3}", p(ge), p(oe));
+                continue;
+            }
+            if k % 8 == 0 || k + 1 == gapless {
+                let dist = (0..3).map(|i| (ge[i] - oe[i]).powi(2)).sum::<f32>().sqrt();
+                println!(
+                    "  {k:3} game {:6.2} {:6.2} {:6.2}  ours {:6.2} {:6.2} {:6.2}  off {dist:5.2}  look game {:5.2} {:5.2} {:5.2} ours {:5.2} {:5.2} {:5.2}",
+                    ge[0], ge[1], ge[2], oe[0], oe[1], oe[2], gl[0], gl[1], gl[2], v.rot[2][0], v.rot[2][1], v.rot[2][2]
+                );
+            }
+        }
+    }
 }
