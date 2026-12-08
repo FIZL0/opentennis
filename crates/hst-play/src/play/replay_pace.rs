@@ -1,6 +1,7 @@
-//! The instant replay's pacing: it skips (runs unseen and unheard) to just before the point's highlighted shot, the
-//! second-to-last, then slows the match down around it, each tick followed by in-between frames the draws
-//! interpolate (`Time<Fixed>::overstep_fraction`), and plays the rest at full speed. Only the clock changes: the
+//! The instant replay's pacing: the game's own replay skips (runs unseen and unheard) to just before the point's
+//! highlighted shot, the second-to-last, then slows the match down around it, each tick followed by in-between frames
+//! the draws interpolate (`Time<Fixed>::overstep_fraction`), and plays the rest at full speed. One a button asked
+//! for skips only to the serve's toss and plays at full speed (`plan`, B997). Only the clock changes: the
 //! ticks the replay runs are the same, so the match and its generators are where they would be without it.
 //!
 //! The game's director (seen on slot 5's match point, research/journal/2026-10-12-p0b4d-instant-replay/4-PACE-FINAL)
@@ -9,6 +10,7 @@
 //! ends when slowing down).
 
 use super::Game;
+use super::instant_replay::Start;
 use bevy::prelude::*;
 use std::time::Duration;
 
@@ -25,6 +27,17 @@ pub(super) struct Pace {
     last: Vec<i32>,
     /// A replay is paced: its shots.
     replay: Option<Vec<i32>>,
+    /// B997: the tick the point's server last began a toss (a toss that falls is tossed again), and the last
+    /// point's; whether the server was tossing the tick before.
+    #[serde(default)]
+    toss: Option<i32>,
+    #[serde(default)]
+    last_toss: Option<i32>,
+    #[serde(default)]
+    tossing: bool,
+    /// B997: the playing replay's first shown tick, and whether it slows down at its highlighted shot.
+    #[serde(default)]
+    from: (i32, bool),
 }
 
 /// The highlighted shot's slow-motion ramps, from its tick: (first tick, from ×, to ×, ticks, curve). The lead-in
@@ -46,6 +59,25 @@ fn shown(shots: &[i32]) -> i32 {
     }
 }
 
+/// B997: the replay's first shown tick and whether it slows down, by what started it (the original's replay start).
+/// The game's own replay shows its highlighted shot (`shown`), slowed. A replay a button asked for has no highlighted
+/// shot and plays at full speed: with □ from 13 ticks after the toss began, with △ (again, or over) from 13 ticks
+/// before the serve; a rally of more than 21 shots from 19 ticks before its 21st shot from the end. Never before
+/// tick 2.
+fn plan(start: Start, shots: &[i32], toss: Option<i32>) -> (i32, bool) {
+    if start == Start::Highlight {
+        return (shown(shots), true);
+    }
+    let from = if shots.len() > 21 {
+        shots[shots.len() - 21] - 19
+    } else if start == Start::Toss {
+        toss.map_or(0, |t| t + 13)
+    } else {
+        shots.first().map_or(0, |serve| serve - 13)
+    };
+    (from.max(2), false)
+}
+
 /// The in-between frames after replay tick `tick` (0 none).
 fn between(shots: &[i32], tick: i32) -> u32 {
     let Some(&shot) = shots.len().checked_sub(2).and_then(|i| shots.get(i)) else { return 0 };
@@ -63,10 +95,13 @@ fn between(shots: &[i32], tick: i32) -> u32 {
 }
 
 impl Pace {
-    /// The point's shots become the last point's (a replay of it starting before the next point files them).
+    /// The point's shots become the last point's (a replay of it starting before the next point files them); a
+    /// replay starting, or starting over, is planned afresh (B997).
     pub(super) fn file(&mut self) {
+        self.replay = None;
         if !self.shots.is_empty() {
             self.last = std::mem::take(&mut self.shots);
+            self.last_toss = self.toss.take();
         }
     }
 }
@@ -78,7 +113,14 @@ fn log(g: Res<Game>, mut p: ResMut<Pace>) {
     }
     if (g.shots as usize) < p.shots.len() {
         p.last = std::mem::take(&mut p.shots);
+        p.last_toss = p.toss.take();
     }
+    // B997: the toss's first tick (the original's recorder notes it as the server starts the toss)
+    let tossing = g.phase == super::Phase::Serve && g.serving.toss.is_some();
+    if tossing && !p.tossing {
+        p.toss = Some(g.instant.ticks);
+    }
+    p.tossing = tossing;
     if g.shots as usize > p.shots.len() {
         p.shots.push(g.instant.ticks);
     }
@@ -87,7 +129,7 @@ fn log(g: Res<Game>, mut p: ResMut<Pace>) {
 /// While the replay skips, nothing is heard.
 // ponytail: drops the tick's queued sounds, crowd and umpire words; the ball's whistle stops on its own
 fn hush(mut g: ResMut<Game>, p: Res<Pace>) {
-    if p.replay.as_ref().is_some_and(|s| g.instant.replaying && g.instant.ticks < shown(s)) {
+    if p.replay.is_some() && g.instant.replaying && g.instant.ticks < p.from.0 {
         g.sounds.clear();
         g.cheers.clear();
         g.umpire.voice = None;
@@ -107,20 +149,25 @@ pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virt
         }
         return;
     }
+    if p.replay.is_none() {
+        p.from = plan(g.instant.start, &p.last, p.last_toss);
+    }
     let shots = p.replay.get_or_insert_with(|| p.last.clone());
+    let (from, slow) = p.from;
     let tick = g.instant.ticks;
-    if tick + 1 < shown(shots) {
+    if tick + 1 < from {
         // ponytail: a frame's worth of real time runs a thousand ticks; the skip is a few hundred
         virt.set_relative_speed(1000.0);
         clamp_real(&mut virt, Duration::from_secs(1));
         return;
     }
-    if tick + 1 == shown(shots) {
+    if tick + 1 == from {
         // the skip's last tick: the rest of the frame's time is thrown away, the picture shows from here
         let over = fixed.overstep();
         fixed.discard_overstep(over);
     }
-    virt.set_relative_speed(1.0 / (between(shots, tick) + 1) as f32);
+    let between = if slow { between(shots, tick) } else { 0 };
+    virt.set_relative_speed(1.0 / (between + 1) as f32);
     clamp_real(&mut virt, Duration::from_millis(250));
 }
 
@@ -138,6 +185,21 @@ fn the_match_point_paces_as_the_original() {
     assert_eq!(shown(&shots), 313);
     let frames: Vec<u32> = (313..=332).map(|t| between(&shots, t) + 1).collect();
     assert_eq!(frames, [1, 31, 24, 2, 3, 5, 6, 6, 6, 5, 5, 5, 4, 4, 3, 3, 3, 2, 1, 1]);
+}
+
+/// B997: where each replay starts showing. □ on slot 3's first point in the original: the toss began in its tick 2
+/// (our tick 3: we count the tick before the serve runs), the picture came back at tick 16, then a tick a vsync.
+/// The game's own replay keeps the highlighted shot and its slow motion.
+#[test]
+fn replays_start_where_the_original_shows_them() {
+    assert_eq!(plan(Start::Toss, &[66, 120], Some(3)), (16, false));
+    assert_eq!(plan(Start::Serve, &[66, 120], Some(3)), (53, false));
+    assert_eq!(plan(Start::Highlight, &[196, 293, 316, 360], Some(3)), (313, true));
+    // a rally of more than 21 shots: from its 21st shot from the end
+    let long: Vec<i32> = (0..25).map(|k| 100 + 40 * k).collect();
+    assert_eq!(plan(Start::Toss, &long, Some(3)), (100 + 40 * 4 - 19, false));
+    // never before tick 2
+    assert_eq!(plan(Start::Toss, &[], None), (2, false));
 }
 
 /// A bot match through the app's frame loop, one frame a fixed tick: the match point's replay runs its unseen ticks
@@ -184,3 +246,52 @@ fn a_replay_skips_then_slows_in_frames() {
 }
 
 impl super::snapshot::Wire for Pace {}
+
+/// B997: a replay □ asks for shows from the point's serve set-up, as the original's does: its unseen run-up ends 13
+/// ticks after the server began the toss (the original showed tick 16 of a serve tossed in its tick 2, then
+/// every tick at full speed), not just before the point's second-to-last shot. Bot match through the app's frame
+/// loop, □ on the first point. Needs the ISO.
+#[test]
+fn an_asked_replay_starts_at_the_serve() {
+    use super::instant_replay::tests::app;
+    use super::{Pads, Phase};
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let mut app = app(false);
+    app.add_plugins(plugin);
+    app.insert_resource(Time::<Fixed>::from_hz(60.0));
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
+    // the tick the server began the toss, outside the replay (a toss that falls is tossed again: the last one)
+    let (mut toss, mut tossing, mut asked) = (None, false, false);
+    let mut frames: Vec<(i32, Phase)> = vec![];
+    for _ in 0..60 * 60 * 10 {
+        app.update();
+        let g = app.world().resource::<Game>();
+        if g.instant.replaying {
+            frames.push((g.instant.ticks, g.phase.clone()));
+            if g.phase == Phase::Post {
+                break;
+            }
+            continue;
+        }
+        let now = g.phase == Phase::Serve && g.serving.toss.is_some();
+        if now && !tossing {
+            toss = Some(g.instant.ticks);
+        }
+        tossing = now;
+        if !asked && g.instant.shown != 0 {
+            app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
+            asked = true;
+        }
+    }
+    let toss = toss.expect("no toss");
+    let shots = app.world().resource::<Pace>().last.clone();
+    eprintln!("toss {toss}, shots {shots:?}, frames {:?}", &frames[..frames.len().min(8)]);
+    // the run-up's ticks go by unseen within a frame or two; the first frame drawn is its last tick
+    let at = frames.iter().position(|f| f.0 >= toss + 12).expect("never shown");
+    assert!(at < 3 && frames[at] == (toss + 12, Phase::Serve), "first shown {:?}, want tick {} of the serve", frames[at], toss + 12);
+    // then every tick at full speed: an asked replay has no slow motion
+    let slow = frames[at..].windows(2).find(|w| w[1].0 != w[0].0 + 1);
+    assert!(slow.is_none(), "not one tick a frame: {slow:?}");
+}
