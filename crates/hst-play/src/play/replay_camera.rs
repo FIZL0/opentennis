@@ -3,7 +3,8 @@
 //! ball's class, a recorder kind); the replay starts on a tracking shot, cuts to a shot of the serve 10 ticks
 //! before it, back to tracking 10 ticks after, to a shot of each marked shot (the point's winning shot) from the
 //! hitter's swing, and once the last shot's window is over (or the point is all but over) to a closing shot that
-//! holds until the replay ends. No cut-away runs during a replay.
+//! holds until the replay ends. No cut-away runs during a replay. △ starts a replay over (B992) as the match's next
+//! replay: its own tracking pair from the serve, the lists' counters running on.
 
 use bevy::prelude::*;
 use hst_sim::cutaway::{self, CameraShot, IDENTITY, Look, M4, ReplayCameras, ReplayPicks, Shot};
@@ -63,6 +64,9 @@ pub(super) struct ReplayCamera {
     /// Replays this match, from −1.
     replay: i32,
     on: bool,
+    /// B992: the match's replay count when this one started (△ starts it over as the next).
+    #[serde(default)]
+    count: i32,
     /// The next shot to come (the recorder's index), its pick tick, the window's end, the closing shot is on.
     next: usize,
     pick_at: i32,
@@ -97,6 +101,7 @@ impl ReplayCamera {
             roles: [0, 1],
             replay: -1,
             on: false,
+            count: 0,
             next: 0,
             pick_at: 0,
             window: 0,
@@ -267,8 +272,13 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
         return;
     }
     let look = |i: usize| Look { costume: args.outfits.get(i).copied().unwrap_or(0) as i32, character: g.chars[i] };
+    // B992: △ started it over: the next replay's cameras from its serve
+    if rc.on && rc.count != g.instant.replays {
+        (rc.on, rc.shot) = (false, None);
+    }
     if !rc.on {
         rc.on = true;
+        rc.count = g.instant.replays;
         rc.replay += 1;
         // the last point played is the one replayed
         (rc.recs, rc.end, rc.tail) = (rc.live.clone(), rc.live_end, rc.live_tail);
@@ -440,6 +450,48 @@ mod tests {
         assert_eq!(cams[0], Some(lists.tracking[0][0]), "didn't start on the first tracking shot");
         assert!(cams.contains(&Some(0x1d)), "no serve shot");
         assert!(lists.end.iter().flatten().any(|&e| Some(e) == *cams.last().unwrap()), "didn't close on an end shot");
+    }
+
+    /// B992: △ during the match point's replay starts it over as the match's next replay: on that replay's tracking
+    /// shot (the pair after the first, its counter running on), counted as asked.
+    #[test]
+    fn triangle_starts_the_replay_over_on_the_next_tracking_shot() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+        app.insert_resource(Args { iso: ISO.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles: true, chars: vec![6, 1], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 1, pads: None });
+        app.insert_resource(Pads { seats: Some([false; 4]), autoplay: true, ..default() });
+        app.init_resource::<tick_input::TickPads>();
+        app.world_mut().spawn((GameSpace, Transform::default(), Visibility::default()));
+        app.add_systems(Startup, setup);
+        app.init_resource::<instant_replay::Recorder>();
+        app.add_plugins(cutaway::plugin);
+        app.add_systems(FixedUpdate, (remember, tick_input::systems(), control, simulate, motions, character::tick, played_out, held_ball, instant_replay::run).chain());
+        app.update();
+        let (mut pressed, mut first) = (false, None);
+        for _ in 0..60 * 60 * 30 {
+            app.world_mut().run_schedule(FixedUpdate);
+            let (g, rc) = (app.world().resource::<Game>(), app.world().resource::<ReplayCamera>());
+            if !g.instant.replaying {
+                assert!(!pressed, "the replay ended before it started over");
+                continue;
+            }
+            if !pressed && g.phase == Phase::Rally && g.shots >= 1 {
+                assert!(instant_replay::restartable(g, false), "△ wouldn't start it over");
+                app.world_mut().resource_mut::<Pads>().slots[0].shot = Some(hst_sim::shot::kind::LOB);
+                pressed = true;
+            } else if pressed && g.instant.replays == 2 {
+                first = rc.shot.as_ref().map(|s| s.number);
+                assert_eq!((rc.replay, g.instant.asked, g.instant.ticks), (1, 1, 0), "not the next replay from its serve");
+                break;
+            }
+        }
+        let lists = &app.world().resource::<ReplayCamera>().picks.lists;
+        let pair = lists.tracking[1];
+        assert_eq!(first, Some(if pair[1] == 0 { pair[0] } else { pair[1] }), "not the second replay's tracking shot");
     }
 
     /// B366: the frames come from the clip drawn: a stock player's gameplay clip as before, a mod's own clip on its own

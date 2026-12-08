@@ -9,7 +9,7 @@
 //!
 //! When it starts (the match handler's skip/button check, after each tick): the decision's own replay as the
 //! scoreboard's pause runs out (the post-point waits there for it); □ during the post-point asks for one of the last
-//! point once the board has paused and the point allows it (and △ again while a replay's post-point runs); either
+//! point once the board has paused and the point allows it (and △ again while a replay's post-point runs; during its serve or rally △ starts it over, B992); either
 //! puts the serve back at the end of that tick and plays the pads up to it, then hands the pads back. During a
 //! replay ✕ fast-forwards to 20 ticks before the next shot, ○ to the replay's end. A rally that runs 1800 ticks
 //! (1500 at 50 Hz) cancels its replay (the pad recorder's limit).
@@ -100,6 +100,8 @@ pub(super) fn run(w: &mut World) {
         end_queue(w);
     }
     let ask = asks_left(w);
+    // B992: online the presses during a replay are this machine's alone, so △ doesn't start it over there
+    let pressed = if w.contains_resource::<super::netplay::Netplay>() && w.resource::<Game>().instant.replaying { pressed & !TRIANGLE } else { pressed };
     let skip = buttons(&mut w.resource_mut::<Game>(), pressed, ask);
     if skip > 0
         && let Some(mut t) = w.get_resource_mut::<Time<Fixed>>()
@@ -179,6 +181,13 @@ pub(super) fn askable(g: &Game, rules: Option<&replay_choice::Choice>, online: b
     g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown != 0 && !g.instant.pending && asks(r, online, g.instant.point_asked).1
 }
 
+/// B992: △ would start the playing replay over now ("Change Camera"): its serve or rally, offline. The original
+/// has no cap on it, so Replays per Point doesn't hold it back (it is the same replay, watched again).
+pub(super) fn restartable(g: &Game, online: bool) -> bool {
+    let i = &g.instant;
+    !online && i.replaying && matches!(g.phase, Phase::Serve | Phase::Rally) && i.decision.allowed && i.shown != 0
+}
+
 /// The match handler's skip/button check after the tick: the rally's cancel, the point's shot ticks, the board's
 /// pause end (the decision's replay starts there), □/△ asking for a replay in the post-point, ✕/○ skipping
 /// through one. `(auto, ask)`: F107's settings let the game's own replay start, and □/△ ask for one. Returns the
@@ -202,6 +211,11 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
         Phase::Post if can && ask && (pressed & SQUARE != 0 || i.replaying && pressed & TRIANGLE != 0) => {
             (i.pending, i.decision.replay) = (true, false);
         }
+        // B992: △ during a replay's serve or rally asks for it again (counted as asked, not against Replays per
+        // Point): it starts over from the serve as the match's next replay, on that replay's cameras
+        Phase::Serve | Phase::Rally if can && i.replaying && pressed & TRIANGLE != 0 => {
+            (i.pending, i.decision.replay) = (true, false);
+        }
         Phase::Serve | Phase::Rally if can && i.replaying => {
             let skip = if pressed & CROSS != 0 {
                 // ponytail: the shot recorder's clamps (after the last shot, its end) as the replay's end
@@ -222,15 +236,19 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
 fn start(w: &mut World) {
     let g = w.resource::<Game>();
     let pre = g.instant.clone();
+    // B992: △ started the playing replay over (its serve or rally): not one more of the point's asks
+    let restart = pre.replaying && matches!(g.phase, Phase::Serve | Phase::Rally);
     #[cfg(test)]
     let back = g.clone();
     let mut r = w.resource_mut::<Recorder>();
+    // B992: asked while its own pads still play
+    let again = r.outside.is_some();
     #[cfg(test)]
-    {
+    if !restart {
         r.back = Some(back);
     }
     let s = r.serve.take().expect("kept at the serve");
-    let queue: VecDeque<_> = std::mem::take(&mut r.pads).into();
+    let mut queue: VecDeque<_> = std::mem::take(&mut r.pads).into();
     // the serve's state has this recorder, the replay cameras and the pacing's shots as they were then: these stay
     // (the pacing files the point being replayed first, else the serve's copy paces it with the point before)
     let keep = (r.clone(), w.get_resource::<super::replay_camera::ReplayCamera>().cloned(), w.get_resource::<super::replay_pace::Pace>().cloned());
@@ -256,14 +274,20 @@ fn start(w: &mut World) {
         pending: false,
         replays: pre.replays + 1,
         asked: pre.asked + i32::from(!pre.decision.replay),
-        point_asked: pre.point_asked + i32::from(!pre.decision.replay),
+        point_asked: pre.point_asked + i32::from(!pre.decision.replay && !restart),
         decision: Decision { replay: false, ..pre.decision },
         ..pre
     };
-    bevy::log::info!("instant replay {}: {} ticks", i.replays, queue.len());
+    let replays = i.replays;
     // an outside source (a recording, later the network) goes on after the replay
     let outside = w.remove_resource::<tick_input::Replay>().map(|o| o.0);
-    w.resource_mut::<Recorder>().outside = Some(outside.unwrap_or_default());
+    if again {
+        // B992: the pads it logged so far, then those it hasn't played yet; the outside source it holds stays
+        queue.extend(outside.unwrap_or_default());
+    } else {
+        w.resource_mut::<Recorder>().outside = Some(outside.unwrap_or_default());
+    }
+    bevy::log::info!("instant replay {replays}: {} ticks", queue.len());
     w.insert_resource(tick_input::Replay(queue));
 }
 
@@ -643,6 +667,38 @@ pub(super) mod tests {
         let (back, now) = caught_up(&mut app);
         assert!(!back.score.match_over && back.phase == Phase::Post);
         assert!(now.instant.replays == 1 && now.instant.asked == 1);
+        same(back, &now);
+    }
+
+    /// B992: △ during the asked replay's rally starts it over from the serve (counted as asked, the next replay); it
+    /// still ends with the match where the point left it.
+    #[test]
+    fn triangle_starts_the_replay_over_and_ends_in_the_same_place() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut app = app(false);
+        let (mut asked, mut again) = (false, false);
+        for _ in 0..60 * 60 * 5 {
+            app.world_mut().run_schedule(FixedUpdate);
+            let g = app.world().resource::<Game>();
+            if !asked && g.instant.shown != 0 {
+                app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
+                asked = true;
+            } else if g.instant.replaying && g.phase == Phase::Rally && g.shots >= 1 {
+                app.world_mut().resource_mut::<Pads>().slots[0].shot = Some(kind::LOB);
+                again = true;
+                break;
+            }
+        }
+        assert!(again, "the asked replay didn't reach its rally");
+        let left = |app: &App| app.world().resource::<tick_input::Replay>().0.len() + app.world().resource::<Recorder>().pads.len();
+        let before = left(&app);
+        app.world_mut().run_schedule(FixedUpdate);
+        assert_eq!((app.world().resource::<Game>().instant.replays, left(&app)), (2, before), "the restart lost pads");
+        let (back, now) = caught_up(&mut app);
+        assert!(!back.score.match_over && back.phase == Phase::Post);
+        assert_eq!((now.instant.replays, now.instant.asked, now.instant.point_asked), (2, 2, 1), "not counted as asked again, once for the point");
         same(back, &now);
     }
 }
