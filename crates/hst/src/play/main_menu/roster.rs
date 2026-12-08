@@ -355,11 +355,14 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         return online_chars(d, m, text, bind, pads);
     }
     // B819: the back pill before it (the Main Menu's look); the title fits the room left before the top bar's buttons
-    let right = r - MARGIN * PX - if contest.is_some() { 0.0 } else { 200.0 * PX };
+    // B1007: on a touch screen the Settings pill right of the title, clear of the touch pad's shoulder keys at the ends
+    let gear = if m.settings_pill_shows() { super::settings_pill::width(d, super::settings_pill::SELECT_H * PY) + 12.0 * PX } else { 0.0 };
+    let right = r - MARGIN * PX - gear - if contest.is_some() { 0.0 } else { 200.0 * PX };
     let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
     if contest.is_some() {
+        let cx = settings_pill(d, m, tx + d.width(title, size), t);
         // F56: who's playing, right of the title
-        d.title_chip(tx + d.width(title, size), t + 31.0 * PY, r - MARGIN * PX, PY);
+        d.title_chip(cx, t + 31.0 * PY, r - MARGIN * PX, PY);
         // F22: no mode pill (the match sets it), the match's conditions in the strip
         let c = player_columns(d, m, text, bind, pads);
         let g = m.confirm_geo();
@@ -386,8 +389,9 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     let mw = d.width(mode, ms) + 28.0 * PX + gw;
     let mx = r - MARGIN * PX - mw;
     let my = t + 16.0 * PY;
+    let cx = settings_pill(d, m, tx + d.width(title, size), t);
     // F56: who's playing, right of the title, if it fits before the mode pill
-    d.title_chip(tx + d.width(title, size), my + 15.0 * PY, mx, PY);
+    d.title_chip(cx, my + 15.0 * PY, mx, PY);
     rounded(d, [mx, my, mw, 30.0 * PY], 15.0, WHITE, 128.0);
     rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 26.0 * PY], 13.0, hex(fill), 128.0);
     if let Some(style) = glyph {
@@ -407,6 +411,19 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     names(d, m, &c);
     // F81: the Mode menu over it all
     super::mode_local::draw(d, m);
+}
+
+/// B1007: the Settings pill in the local select's top bar (view top `t`) right of the title's end `x`, where it shows
+/// (the title left it room); where the title chip starts after it.
+fn settings_pill(d: &mut Draw, m: &Menu, x: f32, t: f32) -> f32 {
+    use super::settings_pill as pill;
+    if !m.settings_pill_shows() {
+        return x;
+    }
+    let h = pill::SELECT_H * PY;
+    let rect = [x + 12.0 * PX, t + 16.0 * PY, pill::width(d, h), h];
+    pill::draw(d, rect);
+    rect[0] + rect[2]
 }
 
 /// M121: the online select, which is the lobby: the relay's notice band (over the top bar), the columns, the lobby around them (its top

@@ -13,6 +13,7 @@
 use super::super::frame::{self, Cell, Thumb};
 use super::super::Press;
 use super::super::roster::{self, PX, PY};
+use super::super::settings_pill;
 use super::super::{Draw, Menu, Screen, WHITE};
 use super::{Act, Item, OK, SETTINGS, long_code, shared};
 use crate::net::Room;
@@ -74,6 +75,8 @@ fn bar_top(t: f32) -> f32 {
 
 /// The code pill's narrowest and widest place (mockup px): on a narrow view it gives way to the title tab first.
 const CODE_W: [f32; 2] = [100.0, 330.0];
+/// B1007: its narrowest beside the Settings pill on a touch screen (a 4:3 tablet): the code alone, no caption or chip.
+const CODE_W_TOUCH: f32 = 56.0;
 
 impl Menu {
     /// M121: the lobby's rows under the select's columns (the strip; Leave, Start), across the columns'
@@ -129,20 +132,35 @@ impl Menu {
     /// in it, as wide as its words), the host's Public (a browser's LAN host's Paste), Copy link. Fixed widths, so the
     /// arrows and the taps agree with what's drawn. `[code, copy, public, mode]`.
     pub(in super::super) fn lobby_bar(&self) -> [[f32; 4]; 4] {
-        let [l, t, r, _] = self.grid.view;
+        let [_, t, r, _] = self.grid.view;
         // B911: under the shared title band, right of its tab (`online::top`; the relay's notice band under them)
         let h = BAR_H * PY;
         let y = bar_top(t);
-        let tab = l + super::super::title_bar::Trap::tab(TITLE_W).sides(y - t).1 + 12.0 * PX;
+        let tab = self.lobby_tab_end();
         let y = y + self.pad_drop();
         let mode = [r - roster::MARGIN * PX - 140.0 * PX, y, 140.0 * PX, h];
         let (copy_w, public_w) = (104.0 * PX, if self.net.hosting { 96.0 * PX } else { 0.0 });
-        let room = mode[0] - 12.0 * PX - tab - copy_w - public_w - 16.0 * PX;
-        let code_w = room.clamp(CODE_W[0] * PX, CODE_W[1] * PX);
+        // B1007: on a touch screen room for the Settings pill left of Copy link, the code pill giving way first
+        let (gear, least) = if self.settings_pill_room() { ((settings_pill::LOBBY_W + 8.0) * PX, CODE_W_TOUCH) } else { (0.0, CODE_W[0]) };
+        let room = mode[0] - 12.0 * PX - tab - copy_w - public_w - gear - 16.0 * PX;
+        let code_w = room.clamp(least * PX, CODE_W[1] * PX);
         let code = [mode[0] - 12.0 * PX - code_w, y, code_w, h];
         let public = [code[0] - 8.0 * PX - public_w, y, public_w, h];
         let copy = [public[0] - if public_w > 0.0 { 8.0 * PX } else { 0.0 } - copy_w, y, copy_w, h];
         [code, copy, public, mode]
+    }
+
+    /// B1007: where the title tab ends in the top bar's row (the room right of it is the buttons').
+    pub(in super::super) fn lobby_tab_end(&self) -> f32 {
+        let [l, t, _, _] = self.grid.view;
+        l + super::super::title_bar::Trap::tab(TITLE_W).sides(bar_top(t) - t).1 + 12.0 * PX
+    }
+
+    /// B1007: the Settings pill's place on a touch screen: left of Copy link (`lobby_bar` leaves it room).
+    pub(in super::super) fn lobby_settings(&self) -> [f32; 4] {
+        let [_, copy, _, _] = self.lobby_bar();
+        let w = settings_pill::LOBBY_W * PX;
+        [copy[0] - 8.0 * PX - w, copy[1], w, copy[3]]
     }
 
     /// The lobby's frame: the foot, the top bar's buttons, a plate a seat (its column or compact card on the select).
@@ -406,6 +424,14 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
         let rgb = if dim && it == Item::Button("Copy Link") { [70.0; 3] } else { WHITE };
         d.label(words, bx + bw / 2.0, by + (bh - size) / 2.0, size, bw - 12.0 * PX, rgb);
         hit(d, it, rect, OK);
+    }
+    settings_pill(d, m);
+}
+
+/// B1007: on a touch screen the Settings pill left of Copy link, where the Settings key works.
+fn settings_pill(d: &mut Draw, m: &Menu) {
+    if m.settings_pill_shows() {
+        settings_pill::draw(d, m.lobby_settings());
     }
 }
 
