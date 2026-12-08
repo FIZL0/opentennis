@@ -105,18 +105,9 @@ const css = `
 .touch button b { font-weight: inherit; }
 .touch button i { font-style: normal; white-space: nowrap; }
 .touch button b + i { margin-top: calc(var(--u) * .06); opacity: .85; }
-/* B312: chat, an icon on Select/Start's small button: right of Start; upright there's no room on that row (L1/R1 all
-   but touch Select/Start), so it sits centred under the two */
+/* B312: chat, an icon on Select/Start's small button: right of Start */
 .touch button.chat { left: calc(50% + var(--u) * 2.4); top: calc(var(--st) + var(--u) * .3); }
-@media (orientation: portrait) { .touch button.chat { left: calc(50% - var(--u) * .75); top: calc(var(--st) + var(--u) * 1.2); } }
 .touch button.chat svg { width: calc(var(--u) * .42); height: calc(var(--u) * .42); vertical-align: middle; fill: currentColor; }
-/* B112: upright, the pad sits under the picture (the 4:3 screen is letterboxed mid-height), sized by the width */
-@media (orientation: portrait) { .touch { --u: calc(min(12vw, 7vh) * var(--pad-k, 1)); } .touch:not(.menu) .zone { top: 50%; } }
-/* B313: upright, the shoulders and Select/Start sit over the face buttons, not along the top edge:
-   there the status bar and the notch (viewport-fit=cover) covered them, and the thumbs are at the bottom anyway */
-@media (orientation: portrait) { .touch button.small { top: auto !important; bottom: calc(var(--safe-b) + var(--u) * 4.1) !important; } }
-/* B531: chat's spot upright, centred under Select/Start (the rule above had put it on top of them) */
-@media (orientation: portrait) { .touch button.small.chat { bottom: calc(var(--safe-b) + var(--u) * 3.2) !important; } }
 `;
 // face buttons in a diamond for the right thumb, shoulders and Select/Start along the top
 const right = (x, y) => `right: calc(var(--sr) + var(--u) * ${x}); bottom: calc(var(--safe-b) + var(--u) * ${y})`;

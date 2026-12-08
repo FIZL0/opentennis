@@ -656,8 +656,8 @@ struct Acceleration {
 /// What `orientation` holds the window's view controller to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hold {
+    /// either side, iOS turns between them with the device
     Landscape,
-    Portrait,
     /// B694: rotation lock on: landscape with the camera / Dynamic Island on the left only
     Locked,
 }
@@ -696,13 +696,10 @@ fn poke(win: &winit::window::Window, sels: &[&std::ffi::CStr]) {
     }
 }
 
-/// M144: the game turns into portrait and back with the device, and holds landscape while rotation lock is on (B694).
-/// Info.plist allows both; the window's view controller is kept to the orientation the game is in (landscape or
-/// portrait, `ValidOrientations`), and moves to the other only when the device turns there. An iPhone's rotation lock
-/// makes UIDevice report portrait however the phone is held, so a turn to portrait the accelerometer doesn't agree
-/// with is the lock going on, not a turn: ignored, the game stays as it is, landscape included. Under the lock the
-/// device's orientation doesn't change again, so the game stays put until it's off. An iPad's lock holds the
-/// current orientation itself. Main thread (UIKit, winit's windows).
+/// B1005: the game is landscape only (Info.plist lists LandscapeLeft/Right, the touch pad is laid out on its side):
+/// held upright it stays on its side, and iOS turns it between the two sides with the device. An iPhone's rotation
+/// lock makes UIDevice report portrait however the phone is held; an iPad's lock holds the current side itself.
+/// Main thread (UIKit, winit's windows).
 ///
 /// B694: once the device has said portrait for a second while the accelerometer says the phone is held sideways,
 /// that's rotation lock, and the game turns to landscape with the camera / Dynamic Island on the left
@@ -748,7 +745,6 @@ pub fn orientation(mut state: Local<Orientation>, time: Res<Time<Real>>, _main_t
         }
         // portrait, upside down, landscape left/right; face up/down and unknown say nothing
         let turned = (1..=4).contains(&device).then_some(device >= 3);
-        let hold = |landscape: bool| if landscape { Hold::Landscape } else { Hold::Portrait };
         // rotation lock: portrait from the device with the phone held sideways, for longer than a turn takes to report
         if turned == Some(false) && gravity == Some(true) {
             state.across.get_or_insert(now);
@@ -763,9 +759,8 @@ pub fn orientation(mut state: Local<Orientation>, time: Res<Time<Real>>, _main_t
             (held, _) if locked => (held != Some(Hold::Locked)).then_some(Hold::Locked),
             // the lock was on last time: iOS can't say whether it still is, so start as it was
             (None, _) if std::fs::exists(crate::store::file("rotation-lock")).unwrap_or(false) => Some(Hold::Locked),
-            (None, _) => Some(hold(window)),
-            (Some(Hold::Locked), Some(false)) => None,
-            (Some(held), Some(to)) if hold(to) != held && now - state.since < 0.5 && gravity.is_none_or(|g| g == to) => Some(hold(to)),
+            (None, _) => Some(Hold::Landscape),
+            (Some(Hold::Locked), Some(true)) if now - state.since < 0.5 && gravity.is_none_or(|g| g) => Some(Hold::Landscape),
             _ => None,
         };
         let Some(held) = want else { return };
@@ -774,7 +769,6 @@ pub fn orientation(mut state: Local<Orientation>, time: Res<Time<Real>>, _main_t
         let _ = if held == Hold::Locked { std::fs::write(mark, "") } else { std::fs::remove_file(mark) };
         win.set_valid_orientations(match held {
             Hold::Landscape => ValidOrientations::Landscape,
-            Hold::Portrait => ValidOrientations::Portrait,
             Hold::Locked => ValidOrientations::LandscapeRight,
         });
         // iOS 16 rotates on this rather than winit's attemptRotationToDeviceOrientation
