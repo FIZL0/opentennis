@@ -24,8 +24,7 @@ fn reset_offset(now: i64) -> i32 {
     let next = crate::net::daily::next_reset(now);
     #[cfg(not(target_arch = "wasm32"))]
     {
-        use chrono::{Local, Offset, TimeZone};
-        Local.timestamp_opt(next, 0).single().map_or(0, |t| t.offset().fix().local_minus_utc())
+        jiff::Timestamp::from_second(next).map_or(0, |t| jiff::tz::TimeZone::system().to_offset(t).seconds())
     }
     // the browser's offset is minutes west of UTC
     #[cfg(target_arch = "wasm32")]

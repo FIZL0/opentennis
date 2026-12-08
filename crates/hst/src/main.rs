@@ -415,7 +415,7 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
 fn start(argv: Vec<String>) {
     // T35: the bug recording from launch (the session's seed and clock, the frames' keys and pads)
     #[cfg(not(target_arch = "wasm32"))]
-    bug_record::begin(bug_record::Start { build: BUILD_ID, utc_offset: chrono::Local::now().offset().local_minus_utc(), args: &argv, data: store::dir(argv.first().map_or("", String::as_str)) });
+    bug_record::begin(bug_record::Start { build: BUILD_ID, utc_offset: jiff::ZonedDateTime::now().offset().seconds(), args: &argv, data: store::dir(argv.first().map_or("", String::as_str)) });
     let start_flags = play::save_game::StartFlags(match_flags(&argv));
     let challenge = play::challenge_setup::Flags::from_args(&argv);
     let first_server = play::first_server::FirstServer::from_args(&argv);
