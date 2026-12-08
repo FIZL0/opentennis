@@ -70,13 +70,14 @@ const KEYS: [GamepadButton; 8] = [
 const FACE: usize = 4;
 
 /// B662: the words on the buttons (`KEYS` order): what each does on the screen as it stands, blank where it does
-/// nothing, and whether a match is being played (□ is hidden then: it does nothing in a match). `relabel` sets them;
+/// nothing, and whether a match is being played (□ is hidden then unless it asks for the point's replay). `relabel` sets them;
 /// the browser's pad (`web/touch.js`) gets the same ones.
 static LABELS: Mutex<(bool, [String; 8])> = Mutex::new((false, [const { String::new() }; 8]));
 /// □'s index in `KEYS`.
 const SQUARE: usize = 2;
 
-/// Whether button `k` (`KEYS` order) is off the pad this frame: □ in a match (B765), and B952: on a menu, a shoulder
+/// Whether button `k` (`KEYS` order) is off the pad this frame: □ in a match (B765) unless it asks for the point's
+/// replay (B983: it says "Replay" then), and B952: on a menu, a shoulder
 /// row button (L1, R1, Select, Start) that does nothing there (no word), so no blank button sits over the page.
 fn hidden(k: usize) -> bool {
     let labels = LABELS.lock().unwrap();
@@ -85,12 +86,13 @@ fn hidden(k: usize) -> bool {
 
 /// `hidden` in a match (`play`) or not, with the buttons' `words`.
 fn hidden_with(play: bool, words: &[String; 8], k: usize) -> bool {
-    (k == SQUARE && play) || (k >= FACE && !play && words[k].is_empty())
+    (k == SQUARE && play && words[k].is_empty()) || (k >= FACE && !play && words[k].is_empty())
 }
 
 /// B662: the buttons' words: in a match (`play`: no menu over it) the pad's bindings, L1 / R1 the emotes (B271) and
-/// Select the camera where it switches one (`camera`); else what the menu's legend lists for the touch player (`items`).
-fn labels(items: &[Item], play: bool, camera: bool, bind: &Bindings) -> [String; 8] {
+/// Select the camera where it switches one (`camera`), B983: □ "Replay" while it would ask for the point's replay
+/// (`replay`); else what the menu's legend lists for the touch player (`items`).
+fn labels(items: &[Item], play: bool, camera: bool, replay: bool, bind: &Bindings) -> [String; 8] {
     use GamepadButton as B;
     std::array::from_fn(|k| {
         let b = KEYS[k];
@@ -104,6 +106,7 @@ fn labels(items: &[Item], play: bool, camera: bool, bind: &Bindings) -> [String;
             Some(Action::Lob) => "Lob",
             Some(Action::Camera) if camera => "Camera",
             Some(Action::Pause) => "Pause",
+            Some(Action::Replay) if replay => "Replay",
             _ => "",
         };
         word.into()
@@ -136,14 +139,16 @@ fn relabel(
     pads: Option<Res<super::Pads>>,
     np: Option<Res<super::netplay::Netplay>>,
     gr: Option<Res<crate::graphics::Graphics>>,
+    rules: Option<Res<crate::replay_choice::Choice>>,
 ) {
     let touch = |d: &Option<Entity>| d.is_some_and(|e| named.get(e).is_ok_and(|(_, n)| super::emote::is_touch(n)));
     let (Some(drawn), Some(bind)) = (drawn, bind) else { return };
     let group = drawn.0.iter().find(|g| g.devs.iter().any(touch)).or_else(|| drawn.0.iter().find(|g| g.devs.contains(&None))).or(drawn.0.first());
     let play = g.is_some() && !MENU.load(Ordering::Relaxed);
     let original = gr.is_some_and(|gr| gr.original);
+    let replay = g.as_ref().is_some_and(|g| super::instant_replay::askable(g, rules.as_deref(), np.is_some()));
     let camera = g.zip(pads).is_some_and(|(g, p)| super::alt_camera::offered(&g, &p, np.as_deref(), original));
-    let now = (play, labels(group.map_or(&[][..], |g| &g.items), play, camera, &bind));
+    let now = (play, labels(group.map_or(&[][..], |g| &g.items), play, camera, replay, &bind));
     let mut was = LABELS.lock().unwrap();
     if *was != now {
         #[cfg(target_arch = "wasm32")]
@@ -891,19 +896,24 @@ mod tests {
     const SIZE: Vec2 = Vec2::new(852.0, 393.0);
 
     /// B662: the buttons say what they do: a menu's legend words on their buttons, the match's shots by the bindings
-    /// (□ blank: it does nothing in a match), Select only where it switches a camera; nothing on the loading screen.
+    /// (□ blank but while it asks for the point's replay), Select only where it switches a camera; nothing on the loading screen.
     #[test]
     fn buttons_say_what_they_do() {
         use super::super::legend::item;
         let bind = Bindings::default();
         let menu = [item(Act::Move, "Move", &[]), item(Act::Ok, "Choose", &[]), item(Act::Back, "Back", &[]), item(Act::Costume, "Page", &[])];
-        assert_eq!(labels(&menu, false, false, &bind), ["Choose", "Back", "", "", "Page", "Page", "", ""]);
-        assert_eq!(labels(&[], true, false, &bind), ["Topspin", "Slice", "", "Lob", "Emote", "Emote", "", "Pause"]);
-        assert_eq!(labels(&[], true, true, &bind)[6], "Camera");
+        assert_eq!(labels(&menu, false, false, false, &bind), ["Choose", "Back", "", "", "Page", "Page", "", ""]);
+        let play = labels(&[], true, false, false, &bind);
+        assert_eq!(play, ["Topspin", "Slice", "", "Lob", "Emote", "Emote", "", "Pause"]);
+        assert_eq!(labels(&[], true, true, false, &bind)[6], "Camera");
+        // B983: □ says Replay after a point while it would ask for the replay, and is on the pad only then
+        let asking = labels(&[], true, false, true, &bind);
+        assert_eq!(asking[SQUARE], "Replay");
+        assert!(hidden_with(true, &play, SQUARE) && !hidden_with(true, &asking, SQUARE));
         // rebound: the words follow
         let (b, _) = Bindings::parse("topspin = PadEast\nslice = PadSouth\n");
-        assert_eq!(labels(&[], true, false, &b)[..2], ["Slice", "Topspin"]);
-        assert_eq!(labels(&[], false, false, &bind), [""; 8]);
+        assert_eq!(labels(&[], true, false, false, &b)[..2], ["Slice", "Topspin"]);
+        assert_eq!(labels(&[], false, false, false, &bind), [""; 8]);
     }
 
     fn layout() -> Layout {

@@ -16,7 +16,7 @@ pub static ON: AtomicBool = AtomicBool::new(true);
 
 /// The match's keys, by the bindings (a key-less action drops its cap; an action with none drops out); `camera`: the
 /// alternate camera's switch works in this match.
-fn items(bind: &Bindings, camera: bool, replay: bool) -> Vec<Item> {
+fn items(bind: &Bindings, camera: bool) -> Vec<Item> {
     let k = |a: Action| bind.key(a);
     let caps = |acts: &[Action]| acts.iter().filter_map(|&a| k(a)).collect::<Vec<_>>();
     let mut v = vec![
@@ -30,10 +30,7 @@ fn items(bind: &Bindings, camera: bool, replay: bool) -> Vec<Item> {
         v.push((Act::Key, "Camera", caps(&[Action::Camera])));
     }
     v.push((Act::Key, "Pause", caps(&[Action::Pause])));
-    // F107: □ while it would ask for the point's replay (gone once Replays per Point is used up)
-    if replay {
-        v.push((Act::Key, "Replay", caps(&[Action::Replay])));
-    }
+    // B983: □'s Replay is its own hint at the top right (`instant_replay::hints`), for every device
     v.into_iter().filter(|(_, _, keys)| !keys.is_empty()).map(|(act, label, keys)| Item { act, label: label.into(), keys, dim: [false; 2] }).collect()
 }
 
@@ -51,7 +48,6 @@ pub(super) fn fill(
     g: Option<Res<super::Game>>,
     np: Option<Res<super::netplay::Netplay>>,
     gr: Option<Res<crate::graphics::Graphics>>,
-    rules: Option<Res<crate::replay_choice::Choice>>,
     mut out: ResMut<Legend>,
 ) {
     let seat = slots.keys().is_some_and(|k| pads.as_ref().is_none_or(|p| p.seats.is_none_or(|h| h[k])));
@@ -60,28 +56,26 @@ pub(super) fn fill(
     }
     // B658: whatever the local humans' mix
     let original = gr.is_some_and(|gr| gr.original);
-    let replay = g.as_ref().is_some_and(|g| super::instant_replay::askable(g, rules.as_deref(), np.is_some()));
     let camera = g.zip(pads.as_ref()).is_some_and(|(g, p)| super::alt_camera::offered(&g, p, np.as_deref(), original));
-    out.one(Last::Keys, items(&bind, camera, replay));
+    out.one(Last::Keys, items(&bind, camera));
 }
 
 pub fn plugin(app: &mut App) {
     legend::plugin(app);
+    // B983: the instant replay's own marker and button hints, for every device
+    app.add_plugins(super::instant_replay::hints::plugin);
     app.add_systems(PostUpdate, fill.before(legend::draw));
 }
 
 #[test]
 fn hints_follow_the_bindings_and_the_keyboard() {
     let (b, _) = Bindings::parse("topspin = Z\nlob = PadNorth\n");
-    let got: Vec<_> = items(&b, false, false).into_iter().map(|i| format!("{} {}", i.label, i.keys.join(" "))).collect();
+    let got: Vec<_> = items(&b, false).into_iter().map(|i| format!("{} {}", i.label, i.keys.join(" "))).collect();
     // lob has no key left: no entry
     assert_eq!(got, ["Move W A S D", "Topspin Z", "Slice K", "Emotes 1 2 3 4", "Pause Esc"]);
     // with one human offline, the camera switch too
-    let got: Vec<_> = items(&b, true, false).into_iter().map(|i| format!("{} {}", i.label, i.keys.join(" "))).collect();
+    let got: Vec<_> = items(&b, true).into_iter().map(|i| format!("{} {}", i.label, i.keys.join(" "))).collect();
     assert_eq!(got[4..], ["Camera C", "Pause Esc"]);
-    // F107: □'s key while it would ask for the point's replay
-    let got: Vec<_> = items(&b, false, true).into_iter().map(|i| format!("{} {}", i.label, i.keys.join(" "))).collect();
-    assert_eq!(got.last().map(String::as_str), Some("Replay Space"));
     assert!(shown(true, Last::Keys, true, false));
     assert!(!shown(false, Last::Keys, true, false), "setting off");
     assert!(shown(true, Last::Pad(Entity::PLACEHOLDER), true, false), "a pad pressed alongside the keyboard player");
