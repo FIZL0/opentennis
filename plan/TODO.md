@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B1012** Edit Touch Layout (pause > Settings) won't let the stick or button cluster go past the safe area; it should: let them move up to the screen's edge (keep them fully on screen), safe area only sets the default spot. User on iPhone 15 Pro 2026-12-08. Check: touch_pad clamp test lets a cluster sit inside the inset at phone aspect with insets, never off screen. | files: crates/hst-play/src/play/touch_pad.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
