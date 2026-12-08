@@ -14,7 +14,8 @@ that the original throws during an instant replay.
   - **Wet court:** grass blades come only with a smash.
 - **Smash burst is 0.5 smaller** when a replay plays from a camera that isn't a close-up.
 - **Marks are put back at replay start with no new code.** The replay's serve snapshot already clones the whole bounce
-  resource, marks included.
+  resource, marks included (`snapshot.rs` lists `effects::BallBounce` among the saved resources). Only the mesh
+  handles skip the copy, and the mesh is rebuilt from the saved state.
 - **Live play is unchanged.** The new draws happen only while replaying, on the sound generator and the dive crand,
   never on the sim's rand().
 - **Files:**
@@ -57,7 +58,11 @@ shows the 90 blade draws and the 150 sound draws.
   side-by-side with the original at the same moment.
 - **`rand()` carrying on after a replay**, as above (B989).
 - **Random bit within a replay:** the replay's draws on the sound generator can shift later replayed shots' random bit
-  within that replay, as in the original. It is reseeded at the next point.
+  within that replay, as in the original. That bit only picks a stroke's sound key, so the replayed point plays the
+  same. The generator is reseeded at the next point.
+
+- **Brief vs spec wording:** the brief says the smaller smash burst is "in the replay close-up cameras". The spec
+  (§3, cut = 0.5) says it applies when the camera is *not* one of the close-ups. The port follows the spec.
 
 ## Follow-ups
 
