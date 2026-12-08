@@ -19,7 +19,7 @@ pub(super) const LOBBY_W: f32 = 84.0;
 impl Menu {
     /// Whether the menus keep room for the pill: played by touch (the touch pad in the menus' reach, or a touch page).
     pub(super) fn settings_pill_room(&self) -> bool {
-        self.grid.reach.row.is_some() || self.grid.reach.pad_top.is_some() || super::step_sys::touch_page()
+        self.grid.reach.row.is_some() || super::step_sys::touch_page()
     }
 
     /// Whether the pill shows: played by touch, and the Settings key would open the pages here for the device a tap
