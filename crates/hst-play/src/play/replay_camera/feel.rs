@@ -36,9 +36,18 @@ type Frame = (i32, Phase, bool, Option<u8>, bool, bool);
 /// `frames` frames of a bot match with the game's own replay forced at every decided point that allows one (as the
 /// original was driven in PCSX2).
 fn forced(frames: usize) -> Vec<Frame> {
+    forced_with(frames, Duration::from_secs_f64(1.0 / 60.0))
+}
+
+/// B1022: `forced` with the frame after each replay's skip lasting `after_skip` of real time (in the app the skip's
+/// hundreds of ticks make its frame long, and the next frame's clock sees that).
+fn forced_with(frames: usize, after_skip: Duration) -> Vec<Frame> {
     let mut app = app();
-    let mut out = vec![];
+    let mut out: Vec<Frame> = vec![];
     for _ in 0..frames {
+        let skipped = out.len() >= 2 && out[out.len() - 1].2 && !out[out.len() - 2].2;
+        let step = if skipped { after_skip } else { Duration::from_secs_f64(1.0 / 60.0) };
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step));
         app.update();
         let w = app.world_mut();
         let mut g = w.resource_mut::<Game>();
@@ -103,7 +112,22 @@ fn replays_slow_on_the_close_up_and_cut_away_after() {
     if !hst_data::fixture::has_iso() {
         return;
     }
-    let f = forced(60 * 60 * 6);
+    slowed_and_cut_away(&forced(60 * 60 * 6));
+}
+
+/// B1022: as in the app, where the frame running the skip takes most of a second: the frame after it still shows the
+/// replay from its first tick and the close-up still plays slowed, not caught up at full speed in one frame.
+#[test]
+fn a_long_skip_frame_still_slows_the_close_up() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    slowed_and_cut_away(&forced_with(60 * 60 * 6, Duration::from_millis(600)));
+}
+
+/// Each finished replay in `f` slows on its close-up (held from its first tick, 60 frames or more) and cuts away in
+/// its post-point (the match point's holds its closing shot).
+fn slowed_and_cut_away(f: &[Frame]) {
     let (mut replays, mut slowed, mut cut) = (0, 0, 0);
     let mut i = 0;
     while i < f.len() {

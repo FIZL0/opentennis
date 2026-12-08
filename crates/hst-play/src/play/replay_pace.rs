@@ -323,7 +323,14 @@ pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virt
     }
     let between = between(shots, p.from, p.replay_lead, tick);
     virt.set_relative_speed(1.0 / (between + 1) as f32);
-    clamp_real(&mut virt, Duration::from_millis(250));
+    if tick + 1 == from {
+        // B1022: the skip's hundreds of ticks make its frame long, and the next frame's clock would run that time
+        // (250 ms, 15 ticks) at full speed in one go, slowed ticks too: it shows the first tick only
+        let one = fixed.timestep();
+        virt.set_max_delta(one);
+    } else {
+        clamp_real(&mut virt, Duration::from_millis(250));
+    }
 }
 
 /// A frame runs at most `real` of real time, at whatever speed the clock runs. Bevy 0.20 caps the sped-up or slowed
