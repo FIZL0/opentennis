@@ -29,7 +29,7 @@ pub(super) fn draw(
     mut hits: ResMut<pointer::Hits>,
     images: Res<Assets<Image>>,
     (buttons, umpire_pics, court_pics, logo, name_art, grade_art): (Option<Res<legend::Buttons>>, Option<Res<umpire_mods::Pics>>, Option<Res<court_mods::Pics>>, Option<Res<splash::Logo>>, Option<Res<names::NameArt>>, Option<Res<roster::GradeArt>>),
-    (mut commands, parents, backdrops): (Commands, Query<&ChildOf, With<Slot>>, Option<Res<backdrop::Backdrops>>),
+    (mut commands, parents, backdrops, soft): (Commands, Query<&ChildOf, With<Slot>>, Option<Res<backdrop::Backdrops>>, Option<Res<soft_backdrop::SoftCourts>>),
 ) {
     let Some(art) = art else { return };
     let mut pads: Vec<_> = gamepads.iter().filter(|(_, g, _)| controls::readable(g)).map(|(e, _, _)| e).collect();
@@ -105,6 +105,13 @@ pub(super) fn draw(
                 }
             },
             Tex::Preview(_) => continue,
+            Tex::Soft(k) => match soft.as_ref().and_then(|s| s.pictures.get(k).cloned()) {
+                Some(h) => h,
+                None => {
+                    *vis = Visibility::Hidden;
+                    continue;
+                }
+            },
             Tex::Icon(w) => match (icons.0.get(&w), w) {
                 (Some(h), _) => h.clone(),
                 (None, Who::Disc(_)) => art.0[2 + FACES].clone(),
@@ -225,7 +232,7 @@ pub(super) fn draw(
         // B623: a wall, bar or backdrop on the view's edge carries on to the picture's, under the notch and the home
         // indicator (not text or icons, which would stretch)
         // B924: or a backdrop drawn past the view out to the window's edges (`safe_reach`), copied there as it is
-        let wall = (quad.anchor == Anchor::Span || safe_reach::past_view(quad.dst, menu.grid.view, menu.grid.reach.window)) && quad.angle == 0.0 && quad.rim == 0.0 && quad.round == [0.0; 4] && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_));
+        let wall = (quad.anchor == Anchor::Span || safe_reach::past_view(quad.dst, menu.grid.view, menu.grid.reach.window)) && quad.angle == 0.0 && quad.rim == 0.0 && quad.round == [0.0; 4] && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_) | Tex::Soft(_));
         let [left, top, width, height] = if wall { super::super::widescreen::bleed_out([left, top, width, height], window_size) } else { [left, top, width, height] };
         if bleed.on != wall {
             bleed.on = wall;

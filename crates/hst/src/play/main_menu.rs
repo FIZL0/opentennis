@@ -74,6 +74,7 @@ mod daily_challenge;
 mod played_grades;
 mod arena;
 mod backdrop;
+mod soft_backdrop;
 mod match_panel;
 mod match_card;
 mod home;
@@ -1127,6 +1128,8 @@ enum Tex {
     Grades,
     /// F50: a menu backdrop photo (`backdrop::Backdrops`), in its pixels.
     Backdrop(backdrop::Backdrop),
+    /// B999: disc court `k`'s photo softened over the hour's sky (`soft_backdrop::SoftCourts`), in its pixels.
+    Soft(usize),
 }
 
 /// B133: the select's face icons (B160: the disc grid's too), as `previews.rs` reads them.
@@ -2032,6 +2035,8 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, track_focus.before(step));
     // P137: the menus draw only while something moves
     app.add_systems(Update, (|| hst_base::calm::want(), home::breath_marks.after(draw)));
+    // B999: the Clubhouse backdrop's soft photos
+    app.add_systems(Update, soft_backdrop::mix_asked);
     app.add_plugins((controls::plugin, super::widescreen::plugin))
         .add_systems(Startup, ((read_sheets, read_text, setup).chain(), load_bgm, cursor::setup))
         .add_systems(PreUpdate, pointer::mouse_idle.after(bevy::input::InputSystems))
