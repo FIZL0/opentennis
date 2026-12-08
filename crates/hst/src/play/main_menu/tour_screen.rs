@@ -25,6 +25,11 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
         Page::Standings => standings(d, m, text, area),
         Page::Champion => champion(d, m, area, hand_x),
     }
+    // B1008: the standings' △ and □ (Not here?, Standings / Bracket) as pills in the top band, for the mouse
+    if m.tour.page == Page::Standings {
+        use super::{legend::Act as L, pad_pills};
+        pad_pills::band(d, m.grid.view, &pad_pills::from_legend(&m.tour_legend(), &[L::Card, L::Page]));
+    }
     if m.tour.ask.is_some() {
         ask(d, m, hand_x);
     }

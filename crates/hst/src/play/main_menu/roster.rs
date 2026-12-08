@@ -741,6 +741,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         tags(d, rect, &on_it);
         cut(d, n0, foot);
         d.hit(hit, pointer::Act::Cell(p, k));
+        if on && !pl.random && cell.is_some() && m.driven(pointer::device(m, pads)) == Some(p) {
+            favorite_tap(d, m, rect, hit, cell);
+        }
     }
     if let Some((k, cell, hit, rect @ [cx, cy, cw, ch])) = locked {
         rounded(d, at.grid, 10.0, hex(look::INK), 56.0);
@@ -791,3 +794,19 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
 mod tests;
 #[cfg(test)]
 mod pad_tests;
+
+/// B1008: the favorite star's corner of the pointer's column's cursor tile `rect` (within its hit `hit`): a tap there
+/// is △, the favorite in or out. Not a favorite yet, a faint star shows where while the mouse is in use.
+fn favorite_tap(d: &mut Draw, m: &Menu, rect @ [x, y, w, _]: [f32; 4], hit: [f32; 4], cell: Option<Who>) {
+    let s = (w * 0.34).clamp(12.0, 22.0) + 6.0;
+    let top = y.max(hit[1]);
+    if top + s > hit[1] + hit[3] {
+        return;
+    }
+    if !cell.is_some_and(|c| m.favorite(c)) && !pointer::MOUSE_IDLE.load(std::sync::atomic::Ordering::Relaxed) {
+        let start = d.out.len();
+        tabs::star(d, rect);
+        d.out[start..].iter_mut().for_each(|q| q.alpha = 50.0);
+    }
+    d.hit([x + w - s, top, s, s], pointer::press(|k| k.card = true));
+}

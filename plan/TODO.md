@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B1008** Mouse/tap targets for actions only a pad button reaches (the touch pad's labelled buttons do them on a phone, a desktop mouse can't): Controllers' Start/Done and Add COM, the character tiles' Favorite, Gauntlet's Page/Select/Card, the challenge list's and tournament standings' Card/Page, Continue's Delete, the umpire picker's Hear voice, the replay prompt's chips. A pill or a tap area each, as the other menus' (B221). Check: a pointer test per screen | files: crates/hst/src/play/main_menu/assign.rs, crates/hst/src/play/main_menu/roster.rs, crates/hst/src/play/main_menu/gauntlet/draw.rs, crates/hst/src/play/main_menu/challenge_screen.rs, crates/hst/src/play/main_menu/tour_screen.rs, crates/hst/src/play/main_menu/continue_screen.rs, crates/hst/src/play/main_menu/umpire_picker.rs, crates/hst-play/src/play/instant_replay/hints.rs | after: B1004
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics

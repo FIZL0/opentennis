@@ -36,7 +36,8 @@ const PULSE_GONE: u32 = 1;
 const PULSE_FADE_IN: u32 = 5;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Now>().add_systems(Startup, setup).add_systems(PostUpdate, (judge, draw, pulse).chain().before(bevy::ui::UiSystems::Layout));
+    app.init_resource::<Now>().add_systems(Startup, setup).add_systems(PostUpdate, (judge, draw, pulse).chain().before(bevy::ui::UiSystems::Layout))
+        .add_systems(Update, tap.after(super::super::read_input));
 }
 
 /// The pieces' root nodes.
@@ -232,6 +233,57 @@ fn draw(
     }
 }
 
+/// B1008: a click on a shown chip is its button, for a desktop mouse (a phone's finger has the touch pad's own
+/// labelled buttons, which may lie under the chips): Replay's □, Skip's ○, Change Camera's △, latched into the keyboard's slot (else the first human
+/// seat's) as `read_input` latches those buttons, so it does just what the button does.
+fn tap(
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    pieces: Query<(&Piece, &Node, &Visibility)>,
+    slots: Option<Res<super::super::controls::PadSlots>>,
+    mut pads: ResMut<super::super::Pads>,
+) {
+    let Ok(win) = window.single() else { return };
+    if !mouse.is_some_and(|m| m.just_pressed(MouseButton::Left)) {
+        return;
+    }
+    let Some(at) = win.cursor_position() else { return };
+    let pct = |v: Val| if let Val::Percent(p) = v { p } else { 0.0 };
+    let chips: Vec<(Piece, [f32; 4])> = pieces
+        .iter()
+        .filter(|(p, _, v)| **p != Piece::Marker && **v != Visibility::Hidden)
+        .map(|(p, n, _)| (*p, [pct(n.left), pct(n.top), pct(n.width), pct(n.height)]))
+        .collect();
+    let size = Vec2::new(win.width(), win.height()).max(Vec2::ONE);
+    let slot = tap_slot(slots.and_then(|s| s.keys()), pads.seats);
+    if let Some(piece) = chip_at(&chips, at / size * 100.0) {
+        latch(&mut pads.slots[slot], piece);
+    }
+}
+
+/// The chip (of `chips`: each with its place, percent of the window) at `at` (percent of the window), the last laid
+/// on top.
+fn chip_at(chips: &[(Piece, [f32; 4])], at: Vec2) -> Option<Piece> {
+    chips.iter().rev().find(|(_, [x, y, w, h])| at.x >= *x && at.x < x + w && at.y >= *y && at.y < y + h).map(|c| c.0)
+}
+
+/// The slot a chip's press goes to: the keyboard's (`keys`) where it's a human seat, else the first human seat.
+fn tap_slot(keys: Option<usize>, seats: Option<[bool; 4]>) -> usize {
+    let human = |i: usize| seats.is_none_or(|s| s[i]);
+    keys.filter(|k| *k < 4 && human(*k)).or_else(|| (0..4).find(|i| human(*i))).unwrap_or(0)
+}
+
+/// A chip's button latched into a slot: □ as the replay request, ○ and △ as their shot kinds.
+fn latch(s: &mut super::super::SlotPad, piece: Piece) {
+    use hst_sim::shot::kind;
+    match piece {
+        Piece::Ask => s.serve = true,
+        Piece::Skip => s.shot = Some(kind::SLICE),
+        Piece::Camera => s.shot = Some(kind::LOB),
+        Piece::Marker => {}
+    }
+}
+
 /// B983a1: the marker's opacity `ticks` match ticks into the replay: it fades in from nothing at the start, stays full,
 /// fades out linearly to nothing, stays gone two ticks and fades in again, every `PULSE` ticks.
 fn pulse_alpha(ticks: u32) -> f32 {
@@ -267,6 +319,57 @@ fn pulse(g: Option<Res<Game>>, markers: Query<(&Piece, &Children)>, mut images: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B1008: the system end to end: a left click on the shown Skip chip latches ○'s shot kind in the keyboard's
+    /// slot; the hidden Ask chip under the same point, and a click off every chip, latch nothing.
+    #[test]
+    fn a_click_on_the_skip_chip_skips() {
+        use bevy::ecs::system::RunSystemOnce;
+        let run = |at: Vec2| {
+            let mut w = World::new();
+            let mut mouse = ButtonInput::<MouseButton>::default();
+            mouse.press(MouseButton::Left);
+            w.insert_resource(mouse);
+            w.insert_resource(super::super::super::Pads::default());
+            let mut win = Window::default();
+            win.resolution.set(1000.0, 500.0);
+            win.set_cursor_position(Some(at));
+            w.spawn((win, PrimaryWindow));
+            let node = |l, t| Node { left: Val::Percent(l), top: Val::Percent(t), width: Val::Percent(10.0), height: Val::Percent(5.0), ..default() };
+            w.spawn((Piece::Skip, node(80.0, 90.0), Visibility::Inherited));
+            w.spawn((Piece::Ask, node(10.0, 10.0), Visibility::Hidden));
+            w.run_system_once(tap).unwrap();
+            w.resource::<super::super::super::Pads>().slots.map(|s| (s.shot, s.serve))
+        };
+        let slots = run(Vec2::new(850.0, 460.0));
+        assert_eq!(slots[0], (Some(hst_sim::shot::kind::SLICE), false));
+        assert_eq!(run(Vec2::new(150.0, 60.0)), [(None, false); 4]);
+        assert_eq!(run(Vec2::new(500.0, 250.0)), [(None, false); 4]);
+    }
+
+    /// B1008: a tap finds the chip under it and latches that chip's button, as `read_input` latches it.
+    #[test]
+    fn a_tapped_chip_is_its_button() {
+        let chips = [(Piece::Ask, [80.0, 5.0, 10.0, 5.0]), (Piece::Camera, [60.0, 90.0, 15.0, 5.0]), (Piece::Skip, [76.0, 90.0, 9.0, 5.0])];
+        assert_eq!(chip_at(&chips, Vec2::new(85.0, 7.0)), Some(Piece::Ask));
+        assert_eq!(chip_at(&chips, Vec2::new(70.0, 92.0)), Some(Piece::Camera));
+        assert_eq!(chip_at(&chips, Vec2::new(80.0, 92.0)), Some(Piece::Skip));
+        assert_eq!(chip_at(&chips, Vec2::new(50.0, 50.0)), None);
+        // the same kinds the keyboard's and pads' Cut and Lob latch (`read_input`), which the replay reads as ○ and △
+        let mut s = super::super::super::SlotPad::default();
+        latch(&mut s, Piece::Skip);
+        assert_eq!(s.shot, Some(hst_sim::shot::kind::SLICE));
+        assert_eq!(hst_sim::shot::kind::SLICE, 1);
+        latch(&mut s, Piece::Camera);
+        assert_eq!(s.shot, Some(hst_sim::shot::kind::LOB));
+        assert_eq!(hst_sim::shot::kind::LOB, 3);
+        latch(&mut s, Piece::Ask);
+        assert!(s.serve);
+        // the keyboard's seat, else the first human one
+        assert_eq!(tap_slot(Some(1), None), 1);
+        assert_eq!(tap_slot(Some(0), Some([false, false, true, false])), 2);
+        assert_eq!(tap_slot(None, Some([false, true, false, false])), 1);
+    }
 
     /// The marker and ○ Skip through a replay's serve and rally only; □ Replay while it would ask; nothing paused.
     #[test]
