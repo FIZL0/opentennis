@@ -256,8 +256,12 @@ fn opened(
         *menu = Menu { screen, settings, ..default() };
         *slide = slide::Slide::default();
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let editing = super::super::touch_pad::EDITING.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(target_arch = "wasm32")]
+    let editing = false;
     for mut v in &mut root {
-        v.set_if_neq(if ps.open { Visibility::Inherited } else { Visibility::Hidden });
+        v.set_if_neq(if ps.open && !editing { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -315,6 +319,8 @@ fn after(
     music: Option<ResMut<MusicBanks>>,
 ) {
     if !ps.open {
+        #[cfg(not(target_arch = "wasm32"))]
+        super::super::touch_pad::EDITING.store(false, std::sync::atomic::Ordering::Relaxed);
         return;
     }
     ps.fresh = false;
@@ -655,10 +661,20 @@ fn saved_draw(
     }
 }
 
+fn not_editing() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        !super::super::touch_pad::EDITING.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        true
+    }
+}
+
 pub(in crate::play) fn plugin(app: &mut App) {
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Update, touch_menu);
-    let open = |ps: Res<PauseSettings>| ps.open;
     let live = |ps: Res<PauseSettings>| ps.open && !ps.fresh;
     // the Controllers screen's shake, press-to-find flash and slides, as in the front-end
     super::assign_shake::plugin(app);
@@ -681,12 +697,12 @@ pub(in crate::play) fn plugin(app: &mut App) {
         .add_systems(Update, (notice_pool, notice_draw).chain().after(Systems))
         .add_systems(
             Update,
-            (opened, pool, fit, super::pointer::pointer.run_if(live), super::step.run_if(live), after, (super::draw, super::ticker_text).run_if(open))
+            (opened, pool, fit, super::pointer::pointer.run_if(live), super::step.run_if(live), after, (super::draw, super::ticker_text).run_if(|ps: Res<PauseSettings>| ps.open && not_editing()))
                 .chain()
                 .in_set(Systems),
         )
         // M14: the Settings screens' legend, as the main menu's
-        .add_systems(Update, super::legend::fill.run_if(open.and_then(resource_exists::<super::legend::Legend>)).after(Systems));
+        .add_systems(Update, super::legend::fill.run_if(|ps: Option<Res<PauseSettings>>| ps.is_some_and(|p| p.open && not_editing())).run_if(resource_exists::<super::legend::Legend>).after(Systems));
 }
 
 /// B221/B244: the phone's on-screen stick keeps to its corner while the pause or result screen is up, so taps reach the

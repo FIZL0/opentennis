@@ -666,6 +666,7 @@ fn draw(
         clock: *clock,
     };
     let mut quads = match super::split_view::split_shown() {
+        None if super::touch_pad::top_left_scores() => stacked(view),
         None => layout(&view),
         Some(_) => halves(view),
     };
@@ -726,6 +727,16 @@ fn halves(v: View) -> Vec<Quad> {
     out
 }
 
+/// Places both teams' score panels along the top (1P top-left, opponent top-right) for touch controls.
+fn stacked(v: View) -> Vec<Quad> {
+    let mut out = Vec::new();
+    for t in 0..2_i32 {
+        let side = View { first_near: t == 1, court: 1 - t, ..v };
+        out.extend(layout(&side).into_iter().filter(|q| q.dst[1] + q.dst[3] / 2.0 < 224.0));
+    }
+    out
+}
+
 /// Where the panel's quads go this frame: the view's aspect, the touch pad's shoulder row (percent down the view) and
 /// (B659) the split's orientation.
 #[derive(Clone, Copy, Debug)]
@@ -733,13 +744,14 @@ pub(super) struct Room {
     aspect: f32,
     row: f32,
     split: Option<bool>,
+    stacked: bool,
 }
 
 impl Room {
     pub(super) fn of(window: &Query<&Window>) -> Self {
         let aspect = window.single().map_or(4.0 / 3.0, crate::play::widescreen::aspect);
         let row = window.single().map_or(0.0, |w| super::touch_pad::top_row(Vec2::new(w.width(), w.height())));
-        Room { aspect, row, split: super::split_view::split_shown() }
+        Room { aspect, row, split: super::split_view::split_shown(), stacked: super::touch_pad::top_left_scores() }
     }
 
     /// A panel quad's 640×448 rect → percent of the view: pinned to its side (`widescreen::pin`), the top rows clear
@@ -748,7 +760,13 @@ impl Room {
     pub(super) fn place(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
         let Some(wide) = self.split else {
             let (left, width) = super::widescreen::pin(x, w, super::widescreen::share(self.aspect));
-            let (top, height) = vplace_clear(y, h, self.aspect, drop_below(self.row, self.aspect));
+            let (top, height) = if self.stacked {
+                let v = super::widescreen::vshare(self.aspect);
+                let drop = drop_below(self.row, self.aspect);
+                (y / 4.48 * v + drop, h / 4.48 * v)
+            } else {
+                vplace_clear(y, h, self.aspect, drop_below(self.row, self.aspect))
+            };
             return [left, top, width, height];
         };
         let half = usize::from(y >= 448.0);

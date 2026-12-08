@@ -846,10 +846,22 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
         ));
 }
 
+fn touch_editing() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        super::touch_pad::EDITING.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
 /// P39: the menu's quads while it's open (`pool`), none in play: UI layout walks hidden nodes too.
 fn pool(mut commands: Commands, menu: Res<Menu>, root: Query<Entity, With<Root>>, slots: Query<Entity, With<Slot>>) {
+    let show = menu.open && !touch_editing();
     for r in &root {
-        crate::ui_pool::keep(&mut commands, r, menu.open, slots, POOL, |i| (Slot(i), crate::ui_pool::quad(), super::widescreen::Bleed::default(), super::widescreen::BleedOutside));
+        crate::ui_pool::keep(&mut commands, r, show, slots, POOL, |i| (Slot(i), crate::ui_pool::quad(), super::widescreen::Bleed::default(), super::widescreen::BleedOutside));
     }
 }
 
@@ -1119,8 +1131,9 @@ fn draw(
     };
     let n = g.players.len();
     let s = &g.score;
+    let editing = touch_editing();
     // the pause and result screens replace the rest of the HUD (panel, pop-ups, the port's text)
-    let cover = menu.open || g.match_stats.result.is_some();
+    let cover = (menu.open && !editing) || g.match_stats.result.is_some();
     if cover && hidden.is_empty() {
         for (e, mut vis) in &mut others {
             hidden.push((e, *vis));
@@ -1140,7 +1153,7 @@ fn draw(
     let share = super::widescreen::window_share(&window);
     let aspect = super::widescreen::window_aspect(&window);
     let vis = [640.0 / hst_base::widescreen::share(aspect), 448.0 / hst_base::widescreen::vshare(aspect)];
-    let quads = if menu.open {
+    let quads = if menu.open && !editing {
         let view = View {
             players: n,
             slots: std::array::from_fn(|i| if i < n { pads.slot_of(i, n).unwrap_or(4) } else { 4 }),
