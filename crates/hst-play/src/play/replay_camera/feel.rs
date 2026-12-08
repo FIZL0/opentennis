@@ -221,6 +221,13 @@ fn each_kind_of_replay_slows_as_the_original() {
                 assert_eq!(frames(first - 1), Some(1), "replay {}: the tick before the swing", i + 1);
                 let f = frames(first).unwrap_or(0);
                 assert!(near(f, (budget / lead as u32).max(2)), "replay {}: swing's first tick {f} frames, budget {budget} over {lead}", i + 1);
+                // the lead-in over the swing: the row's ramp from ×(budget / swing) to ×1
+                let curve = if s.kind == 6 { (30.0, 7.0) } else { (2.0, 0.0) };
+                for k in 0..lead {
+                    let want = super::super::replay_pace::ramp(budget as i32 / lead, 1, lead, curve, k) + 1;
+                    let n = frames(first + k).unwrap_or(0);
+                    assert!(near(n, want), "replay {} (kind {}): lead-in tick {k} {n} frames, want {want}", i + 1, s.kind);
+                }
                 for (k, &(t, n)) in held.iter().filter(|h| h.0 >= s.tick).enumerate() {
                     let want = if s.kind == 6 { 1 } else { HIT.get(k).copied().unwrap_or(1) };
                     assert!(near(n, want), "replay {} (kind {}): tick {t} {n} frames, want {want}", i + 1, s.kind);
@@ -231,8 +238,14 @@ fn each_kind_of_replay_slows_as_the_original() {
                 let at = held.iter().position(|h| h.1 > 1).expect("nothing slowed");
                 let slow = held[at..].iter().take_while(|h| (2..=3).contains(&h.1)).count();
                 assert!(slow >= 100.min(held.len() - at), "replay {}: {slow} ticks at half speed, {:?}", i + 1, &held[at..]);
-                assert!(held[at + slow..].iter().all(|h| h.1 <= 2), "replay {}: slowed again after half speed", i + 1);
-                assert!(at <= 1 && slow <= 102, "replay {}: half speed from tick {} for {slow}", i + 1, held[at].0);
+                // then full speed (the stretch's end may round a frame long)
+                assert!(held[at + slow..].iter().skip(1).all(|h| h.1 == 1), "replay {}: not full speed after half speed {:?}", i + 1, &held[at + slow..]);
+                assert!(slow <= 102, "replay {}: half speed for {slow} ticks", i + 1);
+                // from the first drawn tick: 20 before the last shot, after the shot ahead of it
+                if let [.., before, last] = r.shots.as_slice() {
+                    let from = (last.tick - 20).max(before.tick + 1);
+                    assert!(held[at].0.abs_diff(from) <= 1, "replay {}: half speed from tick {}, want {from}", i + 1, held[at].0);
+                }
                 seen[2] += 1;
             }
         }

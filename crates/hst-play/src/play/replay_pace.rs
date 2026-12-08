@@ -111,7 +111,7 @@ const SMASH_LEAD_IN: Row = Row { first: (0, 0, (0.0, 0.0)), second: (120, 0, (30
 const HALF_SPEED: Row = Row { first: (2, 1, (1.0, 0.0)), second: (2, 100, (10.0, 0.0)), cut: None };
 
 /// B1011: the in-between frames on tick k (0 … n − 1) of a ramp from ×a to ×b over n ticks.
-fn ramp(a: i32, b: i32, n: i32, (c1, c2): Curve, k: i32) -> u32 {
+pub(super) fn ramp(a: i32, b: i32, n: i32, (c1, c2): Curve, k: i32) -> u32 {
     use hst_sim::{musl::powf, ps2::{add, div, mul, sub}};
     // on the EE's FPU: its chop keeps 59 + 0.999999 below 60
     let (lo, hi) = ((a - 1).max(1) as f32, (b - 1).max(0) as f32);
