@@ -198,7 +198,7 @@ fn touches_and_clicks_reach_pending() {
 }
 
 /// The tests that drive the mouse through `pointer`, one at a time (one toggles the shared `MOUSE_IDLE`).
-static MOUSE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(in crate::play::main_menu) static MOUSE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// B233: a resting mouse that jitters (sub-pixel moves every frame) over Copy Link, or over E on the name
 /// entry, doesn't pull the pad's cursor back: → from Copy Link stays on Leave while the code fills in, and the
