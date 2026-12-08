@@ -131,7 +131,7 @@ impl Bucket {
                     );
                     if pool.available + pool.withheld == pool.capacity {
                         // an empty pool this size is refused: don't make another one
-                        self.fresh_pool_cap = Some(limit.min(pool.capacity / 2));
+                        self.fresh_pool_cap = Some(limit.min(pool.capacity / 2).max(1));
                     }
                     pool.withheld += pool.available;
                     self.available_sets -= pool.available;
@@ -151,11 +151,11 @@ impl Bucket {
                 Ok(pool) => pool,
                 Err(err) => {
                     log::error!("Creating a Vulkan descriptor pool of {capacity} sets failed: {err}");
-                    if capacity == 1 {
+                    if capacity == 1 || !matches!(err, crate::DeviceError::OutOfMemory) {
                         return Err(err);
                     }
                     capacity /= 2;
-                    self.fresh_pool_cap = Some(capacity);
+                    self.fresh_pool_cap = Some(capacity.max(1));
                     continue;
                 }
             };
@@ -177,7 +177,7 @@ impl Bucket {
                     );
                     destroy_pool(pool.raw);
                     capacity /= 2;
-                    self.fresh_pool_cap = Some(capacity);
+                    self.fresh_pool_cap = Some(capacity.max(1));
                 }
                 Err(err) => {
                     destroy_pool(pool.raw);
@@ -654,5 +654,34 @@ mod tests {
         assert_eq!(created, vec![64, 32, 16, 8, 4, 2, 1]);
         assert_eq!(destroyed, 7);
         assert_eq!((b.pools.len(), b.available_sets), (1, 0));
+        // a later allocation still gets a one-set pool once the driver has room
+        let (index, _) = b
+            .alloc_set(
+                |capacity| {
+                    assert_eq!(capacity, 1);
+                    Ok(pool(3, capacity))
+                },
+                |_| Ok(vk::DescriptorSet::from_raw(8)),
+                |_| panic!("nothing to destroy"),
+            )
+            .unwrap();
+        assert_eq!(index, 1);
+    }
+
+    /// HST (B998): only out-of-memory pool creation is retried smaller.
+    #[test]
+    fn lost_device_at_pool_creation_is_not_retried() {
+        let mut b = bucket(vec![]);
+        let mut created = 0;
+        let result = b.alloc_set(
+            |_| {
+                created += 1;
+                Err(crate::DeviceError::Lost)
+            },
+            |_| panic!("no pool to allocate from"),
+            |_| panic!("nothing to destroy"),
+        );
+        assert!(matches!(result, Err(crate::DeviceError::Lost)));
+        assert_eq!(created, 1);
     }
 }
