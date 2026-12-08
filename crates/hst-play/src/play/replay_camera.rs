@@ -127,6 +127,12 @@ impl ReplayCamera {
         self.on && self.shot.as_ref().is_some_and(|s| (0x56..=0x59).contains(&s.number))
     }
 
+    /// B990: a replayed smash throws full-size clods only under the replay's wide tracking shots (shots 6..10);
+    /// under any other replay shot, close-ups included, or none, they're smaller (`BounceBits::replay`'s `far`).
+    pub(super) fn full_size_smash(&self) -> bool {
+        self.on && self.shot.as_ref().is_some_and(|s| (6..=10).contains(&s.number))
+    }
+
     fn start(&mut self, n: u8, listed: bool) {
         info!("replay camera {n:#x}");
         self.shot = Some(Shot::new(&self.shots, n, false));
@@ -511,5 +517,26 @@ mod tests {
         assert_eq!(head(&data, &m), cutaway::bone(&p, &data, 0x30, 0, 5.0, pos, "Bip01Head").unwrap(), "stock frames changed");
         data.visual.insert(0x30, data.motions[&0x10].clone());
         assert_eq!(head(&data, &m), cutaway::bone(&p, &data, 0x10, 0, 9.0, pos, "Bip01Head").unwrap(), "not the drawn clip");
+    }
+
+    /// B990: as measured on the original (the camera's shot set by hand at a replayed smash): shots 6..10 throw the
+    /// smash burst full size, every other shot (5, 11, a stroke shot, the close-ups 0x56/0x59) the smaller one.
+    #[test]
+    fn only_the_wide_tracking_shots_throw_a_full_size_smash() {
+        let shots = vec![hst_data::exe::CameraShot { record: vec![0; 0x80], script: vec![] }; hst_data::exe::CAMERA_SHOTS];
+        let lists = hst_data::exe::ReplayCameras {
+            by_type: Default::default(),
+            tracking: [[6, 0]; 5],
+            end: [[0; 3]; 2],
+            serve: [0; 3],
+            windows: [(0, 0); 9],
+        };
+        let mut rc = ReplayCamera::new(shots, lists);
+        assert!(!rc.full_size_smash(), "no replay shot on");
+        for n in [5u8, 6, 8, 9, 10, 0xb, 0x53, 0x56, 0x59] {
+            rc.start(n, false);
+            rc.on = true;
+            assert_eq!(rc.full_size_smash(), (6..=10).contains(&n), "shot {n:#x}");
+        }
     }
 }
