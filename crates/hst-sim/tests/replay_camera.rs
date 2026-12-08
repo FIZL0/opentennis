@@ -84,7 +84,8 @@ fn every_replay_shot_on_the_games_frames() {
     let mut runs = vec![];
     let (mut last_v, mut closing) = (0, 0);
     let mut prev: Option<&[u8; B995_SAMPLE]> = None;
-    for s in data.as_chunks::<B995_SAMPLE>().0 {
+    let samples = data.as_chunks::<B995_SAMPLE>().0;
+    for (k, s) in samples.iter().enumerate() {
         let v = u32::from_le_bytes(s[..4].try_into().unwrap());
         let number = s[4];
         let cut = v != last_v + 1;
@@ -101,6 +102,17 @@ fn every_replay_shot_on_the_games_frames() {
                 shot.raise(closing_step(closing));
                 if CLOSING_RAISED.contains(&number) {
                     closing += 1;
+                }
+                // B1015: a stroke close-up starts at the swing and circles (and tilts) onto its angle by the hit,
+                // where the ball turns back
+                if (0x24..0x50).contains(&number) {
+                    let shown = samples[k..].iter().take_while(|n| n[4] == number).count();
+                    let hit = (0..shown.saturating_sub(1)).find(|&j| {
+                        let fwd = |s: &[u8]| [0, 4, 8].map(|o| f(s, B995_TAB + 10 * 0x40 + 32 + o));
+                        let (a, b) = (fwd(&samples[k + j][..]), fwd(&samples[k + j + 1][..]));
+                        a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.0
+                    });
+                    shot.roll_in(hit.unwrap_or(shown - 1) as i32 + 1);
                 }
                 // the shot starts a frame before it's on screen, where the shot camera's own number turns to it
                 if let Some(p) = prev.filter(|p| !cut && p[5] == number) {
@@ -124,8 +136,10 @@ fn every_replay_shot_on_the_games_frames() {
         let median = mid[mid.len() / 2];
         eprintln!("shot {n:#04x} from vsync {at}: median eye off {median:.2} m");
         // B1003: the closing shots, frames held and stepped higher by turns (0x53..0x55) or turned from their spot
-        // toward the ball (0x56, 0x58), sit on the game's eye; the others within 1.5 m
-        let most = if (0x53..=0x5a).contains(n) { 0.2 } else if (0x26..0x50).contains(n) { 1.5 } else { 2.6 };
+        // toward the ball (0x56, 0x58), sit on the game's eye; B1015: the stroke close-ups, circling onto their angle
+        // by the hit, within 0.7 m (those that hand over to the still shot at the hit, 0x37 and 0x4d, sweep with a
+        // pitch part the port leaves out); the others within 2.6 m
+        let most = if (0x53..=0x5a).contains(n) { 0.2 } else if (0x26..0x50).contains(n) { 0.7 } else { 2.6 };
         assert!(median < most, "shot {n:#x} from vsync {at} sits {median} m off the game's eye");
         checked += 1;
     }
