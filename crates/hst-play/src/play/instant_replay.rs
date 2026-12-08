@@ -75,10 +75,6 @@ pub(super) struct Recorder {
     caught_up: Option<Game>,
 }
 
-/// Replays off in the app (user 2026-10-12): a replay counted as a point (B127: a won game went back to deuce).
-// ponytail: tests still run them (the replay tests stay); flip back once B127 is fixed
-const REPLAYS: bool = cfg!(test);
-
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Recorder>().add_systems(FixedUpdate, run.after(super::play_sounds));
 }
@@ -90,10 +86,12 @@ pub(super) fn run(w: &mut World) {
         return;
     }
     w.init_resource::<Recorder>();
+    // B982: read before the pads go back: on the replay's last tick the match read its last logged pad, which holds
+    // the □ that asked for the replay; taken as a press, the replay would ask for itself again, forever
+    let pressed = presses(w);
     if w.resource::<Recorder>().outside.is_some() && w.get_resource::<tick_input::Replay>().is_none_or(|r| r.0.is_empty()) {
         end_queue(w);
     }
-    let pressed = presses(w);
     let skip = buttons(&mut w.resource_mut::<Game>(), pressed);
     if skip > 0
         && let Some(mut t) = w.get_resource_mut::<Time<Fixed>>()
@@ -103,7 +101,7 @@ pub(super) fn run(w: &mut World) {
         t.accumulate_overstep(step * skip as u32);
     }
     let g = w.resource::<Game>();
-    let (set_up, pending) = (g.instant.set_up, g.instant.pending && REPLAYS);
+    let (set_up, pending) = (g.instant.set_up, g.instant.pending);
     let now = w.get_resource::<tick_input::TickPads>().map_or([tick_input::IDLE; 4], |t| t.now());
     w.resource_mut::<Game>().instant.set_up = false;
     let first = w.resource::<Recorder>().serve.is_none();
@@ -463,6 +461,58 @@ pub(super) mod tests {
         assert!(back.score.match_over && back.post.as_ref().is_some_and(|p| p.pausing_out()), "not at the match point's pause end");
         assert!(now.instant.replaying && now.instant.replays == 1 && now.instant.asked == 0);
         same(back, &now);
+    }
+
+    /// B982: every replay of a match whose 1P counts as human (so games won, aces and fast rallies replay too, not
+    /// only match point), singles and doubles, through the match's sim systems (the sounds the point-over waits on,
+    /// body hits, the court's figures): each one ends with the score, and the whole match, as its point left them.
+    #[test]
+    fn a_won_game_stays_won_through_its_replay() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        for singles in [true, false] {
+            let mut app = app_rules(true, singles, 1, 4);
+            let mut iso = hst_data::fixture::iso().unwrap();
+            app.insert_resource(crate::audio::Sound::test(&mut iso));
+            app.add_plugins(heard::plugin);
+            app.add_systems(FixedUpdate, (flare_tick.after(remember).before(control), react_first.before(control), reaction_roots.after(control).before(simulate)));
+            app.add_systems(FixedUpdate, (play_sounds.after(held_ball).before(super::run), bodyhit::pose.after(character::tick).before(played_out)));
+            app.add_systems(FixedUpdate, doubles_ai::scratch::after_pose.after(bodyhit::pose).before(super::run));
+            app.init_resource::<ReactionRoots>().init_resource::<bodyhit::Posed>().init_resource::<bodyhit::Bones>();
+            npcs::sim_plugin(&mut app);
+            bodyhit::sim_plugin(&mut app);
+            let (mut games, mut replays, mut asked, mut presses) = (0, 0, None, 0);
+            for _ in 0..60 * 60 * 120 {
+                app.world_mut().run_schedule(FixedUpdate);
+                // □ once the board has paused after a won game asks for its replay
+                let g = app.world().resource::<Game>();
+                let game_won = g.post.as_ref().is_some_and(|p| matches!(p.event, Some(hst_sim::score::Event::Game | hst_sim::score::Event::Set)));
+                if game_won && g.instant.shown != 0 && !g.instant.replaying && !g.score.match_over && asked != Some(g.score.games) {
+                    asked = Some(g.score.games);
+                    presses += 1;
+                    app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
+                }
+                let mut r = app.world_mut().resource_mut::<Recorder>();
+                if let (Some(_), Some(_)) = (&r.back, &r.caught_up) {
+                    let (back, now) = (r.back.take().unwrap(), r.caught_up.take().unwrap());
+                    let won = back.post.as_ref().is_some_and(|p| matches!(p.event, Some(hst_sim::score::Event::Game | hst_sim::score::Event::Set)));
+                    eprintln!("singles {singles} replay {replays}: score {:?} games {:?}, game won {won}, asked {}", back.score.points, back.score.games, now.instant.asked);
+                    assert_eq!((back.score.points, back.score.games, back.score.sets), (now.score.points, now.score.games, now.score.sets), "the replay changed the score");
+                    games += i32::from(won && !back.score.match_over);
+                    replays += 1;
+                    let last = back.score.match_over;
+                    // each □ asks for one replay: the replay's own pads (the press among them) ask for none
+                    assert_eq!(now.instant.asked, presses, "a replay asked for itself again");
+                    same(back, &now);
+                    if last {
+                        break;
+                    }
+                }
+            }
+            assert!(games > 0, "no game-winning point replayed (singles {singles}, {replays} replays)");
+            assert!(app.world().resource::<Game>().score.match_over, "the match didn't reach its end (singles {singles})");
+        }
     }
 
     /// □ after the first point's pause asks for its replay; it plays and the match carries on from the same tick.
