@@ -346,13 +346,13 @@ fn the_low_close_ups_look_up_at_the_player() {
             }
             let g = w.resource::<Game>();
             let rc = w.resource::<ReplayCamera>();
-            if let (Some(s), Some(snap)) = (rc.shot.as_ref().filter(|_| rc.on && g.instant.replaying), rc.snap) {
-                if matches!(s.number, 0x45 | 0x47) {
-                    let (f, e, p) = (s.cam[2], s.cam[3], g.players[snap.roles[1]].pos);
-                    let toward = f[0] * (p[0] - e[0]) + f[2] * (p[2] - e[2]);
-                    assert!(toward > 0.0 && f[1] < 0.0, "{chars:?} shot {:#x} tick {}: eye {e:.2?} looks {f:.2?}, player at {p:.2?}", s.number, g.instant.ticks);
-                    seen += 1;
-                }
+            if let (Some(s), Some(snap)) = (rc.shot.as_ref().filter(|_| rc.on && g.instant.replaying), rc.snap)
+                && matches!(s.number, 0x45 | 0x47)
+            {
+                let (f, e, p) = (s.cam[2], s.cam[3], g.players[snap.roles[1]].pos);
+                let toward = f[0] * (p[0] - e[0]) + f[2] * (p[2] - e[2]);
+                assert!(toward > 0.0 && f[1] < 0.0, "{chars:?} shot {:#x} tick {}: eye {e:.2?} looks {f:.2?}, player at {p:.2?}", s.number, g.instant.ticks);
+                seen += 1;
             }
             if g.score.match_over && g.phase != Phase::Post {
                 break;

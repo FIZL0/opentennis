@@ -664,7 +664,7 @@ impl Shot {
         let [y_off, y_dead, y_scale, y_ease] = rec::YAW_FRAMING.map(|o| F(self.float(o)));
         let [p_dead, p_scale, p_ease, y_dead, y_scale, y_ease] = if self.byte(rec::EASE_FRAMING) != 0 {
             // B1014: the dead zones, scales and eases come in from a loose follow over the first frames
-            let t = F((self.steps as f32 / EASE_FRAMING_FRAMES).min(1.0));
+            let t = (F(self.steps as f32) / EASE_FRAMING_FRAMES).min(F(1.0));
             let from = |a: F, f: f32| F(f) + (a - f) * t.0;
             [from(p_dead, 4.0), from(p_scale, 1.0), from(p_ease, 1.0), from(y_dead, 4.0), from(y_scale, 1.0), from(y_ease, 1.0)]
         } else {
