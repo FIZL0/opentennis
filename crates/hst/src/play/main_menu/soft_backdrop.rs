@@ -247,8 +247,16 @@ pub(super) fn mix_asked(soft: Option<ResMut<SoftCourts>>, mut images: ResMut<Ass
         soft.pictures.push(h);
     }
     if images.insert(&soft.pictures[i], picture(out, *size)).is_ok() {
+        // B1013: the picture is the photo's size, which a texture pack's photo (halved on a phone) needn't be; the quad's
+        // source rect is in the recipe's units, so the UI scales it to the picture as it does the photo's
+        hst_base::textures::ours(soft.pictures[i].id(), rect_scale(*size, units));
         STATE.lock().unwrap().hold(i, key, lists);
     }
+}
+
+/// B1013: a soft picture `size` pixels big against the `units` its quads' source rects are in: their scale onto it.
+fn rect_scale([w, h]: [u32; 2], units: [f32; 2]) -> Vec2 {
+    Vec2::new(w as f32 / units[0].max(1.0), h as f32 / units[1].max(1.0))
 }
 
 fn to_linear(c: f32) -> f32 {
@@ -405,5 +413,17 @@ mod tests {
         assert_eq!(index(Look::Clubhouse, Src::Disc(COURTS)), None, "Random has no photo");
         assert_eq!(source(Tex::CourtMod(3)), Some(Src::Mod(3)));
         assert_eq!(source(Tex::Sheet(EXTRA + 2 + 4)), Some(Src::Disc(4)));
+    }
+
+    /// B1013: a texture pack's court photo halved to a phone's 512-pixel cap (284×128) makes a soft picture half the
+    /// disc photo's size, so the quad's rect (in the disc photo's units) is halved onto it, not drawn over a picture
+    /// twice its size (the left half of the screen, the bottom rows smeared); a pack photo at full size is scaled up,
+    /// a court mod's own picture (its own pixels) not at all.
+    #[test]
+    fn a_soft_pictures_rect_scales_to_its_size() {
+        assert_eq!(rect_scale([284, 128], PHOTO), Vec2::splat(0.5), "pack photo halved on a phone");
+        assert_eq!(rect_scale([2272, 1024], PHOTO), Vec2::splat(4.0), "pack photo at full size");
+        assert_eq!(rect_scale([568, 256], PHOTO), Vec2::ONE, "the disc's photo");
+        assert_eq!(rect_scale([640, 360], [640.0, 360.0]), Vec2::ONE, "a court mod's picture");
     }
 }
