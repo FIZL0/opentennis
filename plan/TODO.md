@@ -26,8 +26,8 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B1015** (follow-up, normal) Instant replay close-ups 0x37, 0x3d, 0x41 (and 0x3e/0x43/0x45/0x47/0x4d less) sit 0.3-1.3 m off the original's eye on its own recorded frames (median, every_replay_shot_on_the_games_frames); find which channel or frame differs and match by eye. | files: crates/hst-sim/src/cutaway.rs, crates/hst-sim/tests/replay_camera.rs | after: B1014
 - [ ] **B1016** (follow-up, normal) Instant replay still shot (0x52): draw the original's radial speed lines over the picture while it holds (B1014 saw them on every still shot; ours has none). Presentation: match by eye beside a PCSX2 screenshot. | files: crates/hst-play/src/play/replay_camera.rs, crates/hst-base/** | after: B1014
+- [ ] **B1022** (follow-up, normal) Instant replays (user, live test 2026-12-08): the replay seems to start late in the rally, cuts between cameras too quickly, and seems to lack the original's camera angles and slow motion. Compare a replay of ours side by side with the original's (PCSX2, slot 5, forced replays) for when it starts, how long each shot is held, and where slow motion kicks in, and match by eye. | files: crates/hst-play/src/play/instant_replay.rs, crates/hst-play/src/play/replay_camera.rs | after: B1015
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
