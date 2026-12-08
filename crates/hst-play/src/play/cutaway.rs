@@ -43,6 +43,14 @@ impl Director {
         self.shot.as_ref().is_some_and(|s| s.0.fov != 0.0)
     }
 
+    /// B1000: an instant replay's side (`cutaway::replay_mirror`): the side the last cut-away orbited, which the
+    /// replay then turns over once, so the cut-away after it orbits the same side as the one before.
+    pub(super) fn replay_side(&mut self) -> bool {
+        let side = self.mirror;
+        self.mirror = !side;
+        side
+    }
+
     /// Player `i`'s head as the last cut-away they were in predicted it (`None` before their first).
     pub(super) fn head(&self, i: usize) -> Option<[f32; 4]> {
         self.heads.get(i).copied().flatten()
