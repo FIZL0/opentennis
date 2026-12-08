@@ -105,7 +105,7 @@ impl Menu {
         let (left, right) = (l + roster::MARGIN * PX, r - roster::MARGIN * PX);
         let reach = &self.grid.reach;
         match (reach.stick, reach.face) {
-            (Some(stick), Some(face)) if self.online() && reach.row.is_some() && reach.pad_top.is_none() => [left.max(stick[2] + 4.0), right.min(face[0] - 4.0)],
+            (Some(stick), Some(face)) if self.online() && reach.row.is_some() => [left.max(stick[2] + 4.0), right.min(face[0] - 4.0)],
             _ => [left, right],
         }
     }
@@ -113,7 +113,7 @@ impl Menu {
     /// B936b: where the lobby's rows (the cells and Start) end on a view whose room ends at `right`: left of the touch
     /// pad's face buttons on a screen on its side, so ✕'s word isn't over Start.
     fn foot_right(&self, right: f32) -> f32 {
-        let face = self.grid.reach.face_left.filter(|_| self.online() && self.grid.reach.pad_top.is_none());
+        let face = self.grid.reach.face_left.filter(|_| self.online());
         face.map_or(right, |f| right.min(f - 4.0))
     }
 

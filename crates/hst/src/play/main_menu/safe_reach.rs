@@ -11,10 +11,8 @@ use bevy::prelude::*;
 pub(super) struct Reach {
     /// The window's left, top, right and bottom edges.
     pub(super) window: Option<[f32; 4]>,
-    /// The bottom of the touch pad's shoulder row along the top (a window on its side).
+    /// The bottom of the touch pad's shoulder row along the top (the pad is landscape only, B1004).
     pub(super) row: Option<f32>,
-    /// The top of the touch pad's shoulder row low on the screen, over the face buttons (an upright window).
-    pub(super) pad_top: Option<f32>,
     /// The face buttons' left edge.
     pub(super) face_left: Option<f32>,
     /// B952: the boxes (left, top, right, bottom) round the face buttons and round the menus' fixed stick: the online
@@ -32,11 +30,9 @@ impl Reach {
         // as `widescreen::place` / `vplace_in` put a `Centre` quad, backwards
         let x = |px: f32| ((px - view.min.x) / vw * 100.0 - 50.0 * (1.0 - share)) * 6.4 / share;
         let y = |py: f32| ((py - view.min.y) / vh * 100.0 - 50.0 * (1.0 - vshare)) * 4.48 / vshare;
-        let upright = size.y > size.x;
         Reach {
             window: Some([x(0.0), y(0.0), x(size.x), y(size.y)]),
-            row: row.filter(|_| !upright).map(|r| y(r.max.y)),
-            pad_top: row.filter(|_| upright).map(|r| y(r.min.y)),
+            row: row.map(|r| y(r.max.y)),
             face_left: face_left.map(x),
             ..Default::default()
         }
@@ -85,7 +81,7 @@ pub(super) fn of_window(w: &Window, k: f32) -> Reach {
 
 /// B936b: the menus' grid on a `size` window (logical px) with the touch pad on at Menu Size `k`, the device's
 /// safe-area insets `safe` (left, top, right, bottom) round the view, as `of_window` lays it out on a phone: the tests'
-/// phone on its side or upright.
+/// phone on its side (the pad is landscape only, B1004).
 #[cfg(test)]
 pub(super) fn touch_grid(size: Vec2, safe: [f32; 4], k: f32) -> super::Grid {
     let view = Rect::new(safe[0], safe[1], size.x - safe[2], size.y - safe[3]);
@@ -129,13 +125,19 @@ mod tests {
         let [wl, wt, wr, wb] = r.window.unwrap();
         let close = |a: f32, b: f32| (a - b).abs() < 1e-2;
         assert!(close(wl, -ex - 62.0 / ux) && close(wt, 0.0) && close(wr, 640.0 + ex + 62.0 / ux) && close(wb, 448.0 + 21.0 / uy), "{r:?}");
-        assert!(close(r.row.unwrap(), 50.0 / uy) && r.pad_top.is_none() && close(r.face_left.unwrap(), -ex + (700.0 - 62.0) / ux), "{r:?}");
-        // upright the row is the pad's top, low on the screen
-        let up = Reach::of(Vec2::new(402.0, 874.0), Rect::new(0.0, 62.0, 402.0, 840.0), 1.0, 402.0 * 0.75 / 778.0, Some(Rect::new(20.0, 640.0, 380.0, 680.0)), None);
-        assert!(up.row.is_none() && up.pad_top.unwrap() > 300.0, "{up:?}");
+        assert!(close(r.row.unwrap(), 50.0 / uy) && close(r.face_left.unwrap(), -ex + (700.0 - 62.0) / ux), "{r:?}");
         // a rect inside the view runs out to the window's edges; nothing moves without a window
         assert_eq!(r.out_to_window([0.0, 10.0, 640.0, 400.0]), [wl, wt, wr, wb]);
         assert_eq!(Reach::default().out_to_window([0.0, 10.0, 640.0, 400.0]), [0.0, 10.0, 640.0, 400.0]);
+    }
+
+    #[test]
+    fn upright_window_keeps_the_row_along_the_top() {
+        // B1006: the touch pad is landscape only (B1004), its shoulder row along the top on any window, so an upright
+        // one's reach has that row too, and nothing of a pad low on the screen
+        let g = touch_grid(Vec2::new(402.0, 874.0), [0.0, 62.0, 0.0, 34.0], 1.0);
+        let row = g.reach.row.expect("upright: the shoulder row along the top");
+        assert!(row < 224.0, "{:?}", g.reach);
     }
 
     #[test]

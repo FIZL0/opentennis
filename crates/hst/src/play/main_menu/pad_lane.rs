@@ -12,10 +12,10 @@ pub(super) const LANE_MIN: f32 = 600.0;
 const FLOOR: f32 = 0.6;
 
 /// The lane's width (menu units) on `reach`: from the stick's right edge to the face buttons' left, 4 units clear of
-/// each; `None` unless a touch pad on a screen on its side has them.
+/// each; `None` unless the touch pad has them.
 pub(super) fn width(reach: &Reach) -> Option<f32> {
     match (reach.stick, reach.face) {
-        (Some(stick), Some(face)) if reach.row.is_some() && reach.pad_top.is_none() => Some(face[0] - stick[2] - 8.0),
+        (Some(stick), Some(face)) if reach.row.is_some() => Some(face[0] - stick[2] - 8.0),
         _ => None,
     }
 }

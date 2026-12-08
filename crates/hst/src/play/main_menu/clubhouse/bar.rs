@@ -8,10 +8,10 @@ use super::*;
 pub(super) fn header(d: &mut Draw, m: &Menu, pads: usize) {
     d.anchor = Anchor::Centre;
     let [view_left, _, view_right, foot] = m.grid.view;
-    // B924: on a touch screen on its side it ends left of the on-screen pad's face buttons, not under ✕
+    // B924: on a touch screen it ends left of the on-screen pad's face buttons, not under ✕
     // B980: only while the pad is up (a controller hides it: the corner as on desktop)
     let touch = super::layout::touch_laid(m);
-    let right = m.grid.reach.face_left.filter(|_| touch && m.grid.reach.pad_top.is_none()).map_or(view_right, |f| view_right.min(f + 4.0));
+    let right = m.grid.reach.face_left.filter(|_| touch).map_or(view_right, |f| view_right.min(f + 4.0));
     let head = format!(
         "{pads} pad{}  -  Disc: {}",
         if pads == 1 { "" } else { "s" },
@@ -24,8 +24,6 @@ pub(super) fn header(d: &mut Draw, m: &Menu, pads: usize) {
         640.0 + 2.0 * m.grid.extra - 16.0 - 180.0
     };
     let size = |d: &Draw, s: &str, size: f32| size * (room / d.width(s, size).max(1.0)).min(1.0);
-    // B924: upright, over the touch pad (it fills the screen's foot)
-    let foot = m.grid.reach.pad_top.filter(|_| touch).map_or(foot, |top| foot.min(top - 4.0));
     let (x, [head_y, version_y]) = (right - 16.0, header_rows(foot));
     let hs = size(d, &head, 14.0);
     let w = d.width(&head, hs);
