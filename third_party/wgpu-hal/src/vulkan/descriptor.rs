@@ -93,7 +93,8 @@ impl Bucket {
 
     /// HST (B973, B998): allocate one set from the first pool with room,
     /// creating a pool when none has any. A pool the driver refuses with
-    /// `ERROR_FRAGMENTED_POOL` / `ERROR_OUT_OF_POOL_MEMORY` is marked full
+    /// `ERROR_FRAGMENTED_POOL` / `ERROR_OUT_OF_POOL_MEMORY` (B1002: or out of
+    /// host/device memory, see `is_pool_refusal`) is marked full
     /// (its free sets withheld) and the next one is tried; this includes an
     /// existing pool that holds no sets, which then stays withheld until the
     /// bucket goes away. A fresh pool the driver won't create or refuses is
@@ -123,7 +124,7 @@ impl Bucket {
                     self.allocated_sets += 1;
                     return Ok((pool_index, raw));
                 }
-                Err(err @ (vk::Result::ERROR_FRAGMENTED_POOL | vk::Result::ERROR_OUT_OF_POOL_MEMORY)) => {
+                Err(err) if is_pool_refusal(err) => {
                     log::error!(
                         "Vulkan descriptor pool ({} sets) refused an allocation with {} free: {err}; marking it full",
                         pool.capacity,
@@ -137,7 +138,10 @@ impl Bucket {
                     self.available_sets -= pool.available;
                     pool.available = 0;
                 }
-                Err(err) => return Err(super::map_host_device_oom_err(err)),
+                Err(err) => {
+                    log::error!("Allocating a Vulkan descriptor set failed: {err}");
+                    return Err(map_allocate_err(err));
+                }
             }
         }
 
@@ -171,7 +175,7 @@ impl Bucket {
                     });
                     return Ok((self.pools.len() - 1, raw));
                 }
-                Err(err @ (vk::Result::ERROR_FRAGMENTED_POOL | vk::Result::ERROR_OUT_OF_POOL_MEMORY)) => {
+                Err(err) if is_pool_refusal(err) => {
                     log::error!(
                         "Vulkan descriptor pool refused the first allocation of a fresh {capacity}-set pool: {err}"
                     );
@@ -180,8 +184,9 @@ impl Bucket {
                     self.fresh_pool_cap = Some(capacity.max(1));
                 }
                 Err(err) => {
+                    log::error!("Allocating a Vulkan descriptor set from a fresh pool failed: {err}");
                     destroy_pool(pool.raw);
-                    return Err(super::map_host_device_oom_err(err));
+                    return Err(map_allocate_err(err));
                 }
             }
         }
@@ -283,6 +288,12 @@ impl DescriptorAllocator {
                 - self.update_after_bind_descriptors_in_all_pools
                 < total_descriptors
         {
+            // HST (B1002): never a silent OutOfMemory
+            log::error!(
+                "Vulkan update-after-bind descriptors exhausted ({} of {} used, {total_descriptors} more asked): out of memory",
+                self.update_after_bind_descriptors_in_all_pools,
+                self.max_update_after_bind_descriptors_in_all_pools
+            );
             return Err(crate::DeviceError::OutOfMemory);
         }
 
@@ -324,9 +335,10 @@ impl DescriptorAllocator {
             // - VK_ERROR_UNKNOWN
             // - VK_ERROR_VALIDATION_FAILED (we shouldn't encounter this one)
             // wgpu-hal doesn't currently report errors in destroy functions.
-            // Panic here for now. It might be ok to ignore the error but the
-            // proper solution would probably be to lose the device.
-            panic!("vkFreeDescriptorSets error: {err}, please report this error");
+            // HST (B1002): upstream panicked here, which after a lost device
+            // turned recovery (or a clean exit) into a crash. The set is
+            // counted as freed: the pool goes with the device anyway.
+            log::error!("vkFreeDescriptorSets failed: {err} (device lost?)");
         }
 
         pool.available += 1;
@@ -366,6 +378,29 @@ impl Drop for DescriptorAllocator {
                 "buckets are not empty, at least one BGL has not been unregistered"
             )
         }
+    }
+}
+
+/// HST (B1002): the results of `vkAllocateDescriptorSets` that mean "this pool
+/// can't hold another set": the two pool errors, and out of host or device
+/// memory, which is how drivers before VK_KHR_maintenance1 (and any driver
+/// short on pool memory) report the same thing. A pool refusing is passed
+/// over or retried smaller, whatever the driver.
+fn is_pool_refusal(err: vk::Result) -> bool {
+    matches!(
+        err,
+        vk::Result::ERROR_FRAGMENTED_POOL
+            | vk::Result::ERROR_OUT_OF_POOL_MEMORY
+            | vk::Result::ERROR_OUT_OF_HOST_MEMORY
+            | vk::Result::ERROR_OUT_OF_DEVICE_MEMORY
+    )
+}
+
+/// HST (B1002): any other allocation error, a lost device reported as lost.
+fn map_allocate_err(err: vk::Result) -> crate::DeviceError {
+    match err {
+        vk::Result::ERROR_DEVICE_LOST => crate::DeviceError::Lost,
+        other => super::map_host_device_oom_err(other),
     }
 }
 
@@ -564,6 +599,7 @@ mod tests {
         .unwrap();
     }
 
+    /// HST (B1002): a lost device isn't a pool refusal: returned as lost, no retry.
     #[test]
     fn other_errors_are_returned_without_retry() {
         let mut b = bucket(vec![pool(1, 64)]);
@@ -572,13 +608,45 @@ mod tests {
             |_| panic!("no new pool"),
             |_| {
                 tries += 1;
-                Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)
+                Err(vk::Result::ERROR_DEVICE_LOST)
             },
             |_| panic!("nothing to destroy"),
         );
-        assert!(matches!(result, Err(crate::DeviceError::OutOfMemory)));
+        assert!(matches!(result, Err(crate::DeviceError::Lost)));
         assert_eq!(tries, 1);
     }
+
+    /// HST (B1002): any driver's refusal counts, not only the two pool errors:
+    /// drivers without VK_KHR_maintenance1 report an exhausted pool as
+    /// out of host or device memory. An existing pool refusing that way is
+    /// passed over, a fresh one is retried smaller.
+    #[test]
+    fn out_of_memory_allocation_is_a_pool_refusal() {
+        let mut b = bucket(vec![used_pool(1, 64, 3)]);
+        b.allocated_sets = 3;
+        let mut created = Vec::new();
+        let mut destroyed = Vec::new();
+        let (index, set) = b
+            .alloc_set(
+                |capacity| {
+                    created.push(capacity);
+                    Ok(pool(100 + u64::from(capacity), capacity))
+                },
+                |p| match p.as_raw() {
+                    1 => Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY),
+                    164 => Err(vk::Result::ERROR_OUT_OF_HOST_MEMORY),
+                    _ => Ok(vk::DescriptorSet::from_raw(7)),
+                },
+                |p| destroyed.push(p.as_raw()),
+            )
+            .unwrap();
+        assert_eq!((index, set.as_raw()), (1, 7));
+        assert_eq!((b.pools[0].available, b.pools[0].withheld), (0, 61));
+        assert_eq!(created, vec![64, 32]);
+        assert_eq!(destroyed, vec![164]);
+        assert_eq!(b.available_sets, 31);
+    }
+
     /// HST (B998): a driver that refuses even a fresh pool of 64 or 32 sets gets
     /// a smaller fresh pool instead of `OutOfMemory` (which wgpu turns into a
     /// lost device).

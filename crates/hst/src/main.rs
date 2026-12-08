@@ -21,6 +21,8 @@
 pub use hst_play::*;
 
 mod challenge_career;
+// B1002: a lost graphics device recovers with lighter graphics
+mod gpu_recover;
 mod loading;
 mod mash;
 mod sandbox;
@@ -503,6 +505,8 @@ fn start(argv: Vec<String>) {
     let saved = if bg { String::new() } else { store::read_to_string(play::main_menu::Settings::path(&args.iso)).unwrap_or_default() };
     let settings_file = store::settings(&args.iso);
     render_mode::apply(&mut render, &saved, settings_file.parent().filter(|_| !bg));
+    // B1002: the same settings make the device again after a loss
+    app.insert_resource(gpu_recover::RenderSettings(render.clone()));
     let plugins = DefaultPlugins.set(bevy::render::RenderPlugin {
         render_creation: render.into(),
         // P47: `HST_SYNC_PIPELINES=1` compiles pipelines on the render thread, as the browser and macOS always do; so does
@@ -580,6 +584,7 @@ fn start(argv: Vec<String>) {
     }
     app.add_plugins((audio::plugin, gs::plugin, shadow::plugin, court_anim::plugin, effects::plugin, textures::plugin, hud_gamma::plugin, weather::plugin, mips::plugin));
     app.add_plugins(asset_use::plugin);
+    app.add_plugins(gpu_recover::plugin);
     app.add_plugins(shade::plugin);
     app.add_plugins(cull::plugin);
     // the match's effect material: render side, so here in the base app (`mode.rs`), not in `play::plugin` (B148)

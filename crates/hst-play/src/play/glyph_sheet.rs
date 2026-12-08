@@ -69,12 +69,19 @@ fn em(font: &ab_glyph::FontRef) -> f32 {
     CAP * font.units_per_em().unwrap_or(1000.0) / h
 }
 
+static KEPT: std::sync::Mutex<Option<Handle<Image>>> = std::sync::Mutex::new(None);
+
+/// B1002: lets go of the kept sheet, so the next [`image`] builds it again. Its pixels went to the GPU and aren't
+/// kept on the CPU, so a graphics device made again after a loss can't be given the old one.
+pub fn forget() {
+    *KEPT.lock().unwrap() = None;
+}
+
 /// The sheet ([`glyphs`] says where each letter is), its levels down to a quarter, `textures::ours` scaled.
 /// B645: built once and kept: the menus and the match's pause screen each want it, and drawing it again on every
 /// switch between them (a 4096-wide sheet and its levels) was the biggest part of a start's memory peak in the browser,
 /// where the heap never shrinks.
 pub fn image(images: &mut Assets<Image>) -> Handle<Image> {
-    static KEPT: std::sync::Mutex<Option<Handle<Image>>> = std::sync::Mutex::new(None);
     let mut kept = KEPT.lock().unwrap();
     let k = scale();
     // the sheet's own size, so a handle another app's store gave out (tests) isn't taken for it
