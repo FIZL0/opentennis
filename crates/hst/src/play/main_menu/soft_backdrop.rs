@@ -4,8 +4,8 @@
 //! photo is mixed once, with the same five copies over the same sky, into a picture of its own the size of the photo
 //! (`Tex::Soft`), drawn opaque in their place: one full-screen layer, two in a fade. It's mixed again when the hour's
 //! sky or the window's shape (how far apart the copies are, which rows the sky spans) changes. The press-start splash
-//! softens the same way over black, dimmed ([`Look::Splash`]). A court mod's photo (read later, from its folder) keeps
-//! the five copies.
+//! softens the same way over black, dimmed ([`Look::Splash`]). B1001: a court mod's own picture too, kept as
+//! `court_mods::load` reads it from its folder ([`Src::Mod`]).
 
 use super::*;
 use std::sync::Mutex;
@@ -69,39 +69,133 @@ impl Recipe {
     }
 }
 
-/// Per soft picture (a look's court): the recipe it was last asked for and the one it holds.
-struct State {
-    asked: [Option<[i32; 18]>; PICTURES],
-    held: [Option<[i32; 18]>; PICTURES],
-    recipes: [Option<Recipe>; PICTURES],
+/// Whose photo a soft picture softens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Src {
+    /// Disc court `k` (`court_pic`).
+    Disc(usize),
+    /// B1001: court mod `i`'s own picture (`Tex::CourtMod`, `court_mods::Pics`), by `Menu::court_mods` index.
+    Mod(usize),
 }
 
-const PICTURES: usize = 2 * COURTS;
+/// A photo's pixels as read (sRGB RGBA8) and its size; shared, so it's mixed outside the lock.
+type Photo = std::sync::Arc<(Vec<u8>, [u32; 2])>;
 
-static STATE: Mutex<State> = Mutex::new(State { asked: [None; PICTURES], held: [None; PICTURES], recipes: [None; PICTURES] });
+/// Per soft picture (`Tex::Soft(i)`: a look's disc courts in turn, then each court mod's two looks): the recipe it was
+/// last asked for and the one it holds; and the court mods' photos (`keep_mod_photos`).
+#[derive(Default)]
+struct State {
+    asked: Vec<Option<[i32; 18]>>,
+    held: Vec<Option<[i32; 18]>>,
+    recipes: Vec<Option<Recipe>>,
+    mods: Vec<Option<Photo>>,
+    /// Counts the court mod lists kept: a mix of the last list's photo isn't held for the next's.
+    lists: u64,
+}
 
-/// The disc courts' photos as read (sRGB RGBA8, with their size) and the soft pictures (`Tex::Soft`: a look's
-/// courts in turn).
+/// The disc courts' soft pictures: the mods' come after.
+const DISC: usize = 2 * COURTS;
+
+/// Soft picture `src` for `look`'s index, if it can have one.
+fn index(look: Look, src: Src) -> Option<usize> {
+    match src {
+        Src::Disc(k) => (k < COURTS).then_some(look as usize * COURTS + k),
+        Src::Mod(i) => Some(DISC + 2 * i + look as usize),
+    }
+}
+
+impl State {
+    const fn new() -> State {
+        State { asked: Vec::new(), held: Vec::new(), recipes: Vec::new(), mods: Vec::new(), lists: 0 }
+    }
+
+    /// Soft picture `i` asked for `recipe`: whether it holds that mix.
+    fn ask(&mut self, i: usize, recipe: Recipe) -> bool {
+        let key = recipe.key();
+        if self.asked.len() <= i {
+            self.asked.resize(i + 1, None);
+            self.held.resize(i + 1, None);
+            self.recipes.resize(i + 1, None);
+        }
+        if self.asked[i] != Some(key) {
+            self.asked[i] = Some(key);
+            self.recipes[i] = Some(recipe);
+        }
+        self.held[i] == Some(key)
+    }
+
+    /// Soft picture `i`'s photo (disc ones from `disc`) and the units its recipe's rows and offsets are in: the disc
+    /// photo's texels for a disc court (a replaced, larger photo is scaled to them), a mod picture's own pixels.
+    fn photo(&self, disc: &[Option<Photo>], i: usize) -> Option<(Photo, [f32; 2])> {
+        if i < DISC {
+            disc.get(i % COURTS)?.clone().map(|p| (p, PHOTO))
+        } else {
+            self.mods.get((i - DISC) / 2)?.clone().map(|p| {
+                let units = p.1.map(|v| v as f32);
+                (p, units)
+            })
+        }
+    }
+
+    /// The first asked-for picture that isn't held and has a photo: its index, the recipe and its key, the photo and
+    /// its units.
+    fn next(&self, disc: &[Option<Photo>]) -> Option<(usize, [i32; 18], Recipe, Photo, [f32; 2])> {
+        // a court whose photo wasn't kept (not RGBA8 sRGB) is never mixed: it keeps the copies, the rest go on
+        (0..self.asked.len()).find_map(|i| {
+            let (a, r) = self.asked[i].filter(|&a| self.held[i] != Some(a)).zip(self.recipes[i])?;
+            let (p, units) = self.photo(disc, i)?;
+            Some((i, a, r, p, units))
+        })
+    }
+
+    /// The court mods' photos are now `mods`: their soft pictures are mixed again.
+    fn keep_mods(&mut self, mods: Vec<Option<Photo>>) {
+        for v in [&mut self.asked, &mut self.held] {
+            v.iter_mut().skip(DISC).for_each(|k| *k = None);
+        }
+        self.recipes.iter_mut().skip(DISC).for_each(|r| *r = None);
+        self.mods = mods;
+        self.lists += 1;
+    }
+
+    /// Picture `i` now holds the mix keyed `key`, made from mod list `lists`'s photo.
+    fn hold(&mut self, i: usize, key: [i32; 18], lists: u64) {
+        if i < DISC || lists == self.lists {
+            self.held[i] = Some(key);
+        }
+    }
+}
+
+static STATE: Mutex<State> = Mutex::new(State::new());
+
+/// The disc courts' photos as read and the soft pictures (`Tex::Soft`, by [`index`]; made as they're first mixed).
 #[derive(Resource)]
 pub(super) struct SoftCourts {
-    photos: Vec<Option<(Vec<u8>, [u32; 2])>>,
+    photos: Vec<Option<Photo>>,
     pub(super) pictures: Vec<Handle<Image>>,
+}
+
+/// An image's pixels if they're sRGB RGBA8 (all a photo is mixed from).
+fn rgba8(img: &Image) -> Option<Photo> {
+    use bevy::render::render_resource::TextureFormat;
+    let ok = matches!(img.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
+    let (w, h) = (img.width(), img.height());
+    img.data.as_ref().filter(|d| ok && d.len() == (w * h * 4) as usize).map(|d| std::sync::Arc::new((d.clone(), [w, h])))
 }
 
 /// At `read_sheets`, while the photos' pixels are still on the CPU: keeps a copy of each for mixing.
 pub(super) fn keep_photos(commands: &mut Commands, images: &mut Assets<Image>, art: &[Handle<Image>]) {
-    use bevy::render::render_resource::TextureFormat;
-    let photos = (0..COURTS)
-        .map(|k| {
-            let img = images.get(art.get(2 + EXTRA + 2 + k)?)?;
-            let ok = matches!(img.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
-            let (w, h) = (img.width(), img.height());
-            img.data.as_ref().filter(|d| ok && d.len() == (w * h * 4) as usize).map(|d| (d.clone(), [w, h]))
-        })
-        .collect();
-    let pictures = (0..PICTURES).map(|_| images.add(picture(vec![0; 4], [1, 1]))).collect();
-    *STATE.lock().unwrap() = State { asked: [None; PICTURES], held: [None; PICTURES], recipes: [None; PICTURES] };
-    commands.insert_resource(SoftCourts { photos, pictures });
+    let photos = (0..COURTS).map(|k| images.get(art.get(2 + EXTRA + 2 + k)?).and_then(rgba8)).collect();
+    let mut s = STATE.lock().unwrap();
+    let (mods, lists) = (std::mem::take(&mut s.mods), s.lists);
+    *s = State { mods, lists, ..State::new() };
+    commands.insert_resource(SoftCourts { photos, pictures: Vec::new() });
+}
+
+/// B1001: at `court_mods::load`, while the court mods' pictures (by `Menu::court_mods` index) are still on the CPU:
+/// keeps a copy of each for mixing, in place of the last list's.
+pub(super) fn keep_mod_photos(read: &[Option<Image>]) {
+    STATE.lock().unwrap().keep_mods(read.iter().map(|r| r.as_ref().and_then(rgba8)).collect());
 }
 
 fn picture(rgba: Vec<u8>, [w, h]: [u32; 2]) -> Image {
@@ -111,51 +205,49 @@ fn picture(rgba: Vec<u8>, [w, h]: [u32; 2]) -> Image {
     img
 }
 
-/// Disc court `k`'s soft picture for `look` mixed by `recipe`: its `Tex::Soft` if it holds that mix, else `None`
-/// (and it's asked for, mixed a frame or two later).
-pub(super) fn soft(look: Look, k: usize, recipe: Recipe) -> Option<Tex> {
-    if k >= COURTS {
-        return None;
+/// `src`'s soft picture for `look` mixed by `recipe` (rows and offsets in the disc photo's texels for a disc court, in
+/// the mod picture's pixels for a court mod): its `Tex::Soft` if it holds that mix, else `None` (and it's asked for,
+/// mixed a frame or two later).
+pub(super) fn soft(look: Look, src: Src, recipe: Recipe) -> Option<Tex> {
+    let i = index(look, src)?;
+    STATE.lock().unwrap().ask(i, recipe).then_some(Tex::Soft(i))
+}
+
+/// Whose photo a drawn court picture is (`court_picture`'s quad).
+fn source(tex: Tex) -> Option<Src> {
+    match tex {
+        Tex::Sheet(i) => i.checked_sub(EXTRA + 2).filter(|&k| k < COURTS).map(Src::Disc),
+        Tex::CourtMod(i) => Some(Src::Mod(i)),
+        _ => None,
     }
-    let i = look as usize * COURTS + k;
-    let key = recipe.key();
-    let mut s = STATE.lock().unwrap();
-    if s.asked[i] != Some(key) {
-        s.asked[i] = Some(key);
-        s.recipes[i] = Some(recipe);
-    }
-    (s.held[i] == Some(key)).then_some(Tex::Soft(i))
 }
 
 /// Court value `court`'s photo over `rect` as its Clubhouse soft picture over the sky (`top`, `low`, `wash`), opaque,
-/// if it's a disc court and its picture holds this mix; else `None`.
+/// if it's a disc court or a court mod with its own picture, and its soft picture holds this mix; else `None`.
 pub(super) fn soft_photo(d: &mut Draw, m: &Menu, court: usize, rect: [f32; 4], top: [f32; 3], low: [f32; 3], wash: f32) -> Option<Quad> {
     let n = d.out.len();
     court_picture(d, m, court, rect);
     let q = d.out.drain(n..).next()?;
-    let Tex::Sheet(i) = q.tex else { return None };
-    let k = i.checked_sub(EXTRA + 2)?;
-    let tex = soft(Look::Clubhouse, k, Recipe::clubhouse(top, low, wash, q.src, q.dst))?;
+    let tex = soft(Look::Clubhouse, source(q.tex)?, Recipe::clubhouse(top, low, wash, q.src, q.dst))?;
     Some(Quad { tex, ..q })
 }
 
 /// Each frame: mixes one asked-for picture that isn't held yet (one a frame: a few ms each).
-pub(super) fn mix_asked(soft: Option<Res<SoftCourts>>, mut images: ResMut<Assets<Image>>) {
-    let Some(soft) = soft else { return };
-    let next = {
+pub(super) fn mix_asked(soft: Option<ResMut<SoftCourts>>, mut images: ResMut<Assets<Image>>) {
+    let Some(mut soft) = soft else { return };
+    let (next, lists) = {
         let s = STATE.lock().unwrap();
-        // a court whose photo wasn't kept (not RGBA8 sRGB) is never mixed: it keeps the copies, the rest go on
-        (0..PICTURES)
-            .filter(|&i| matches!(soft.photos.get(i % COURTS), Some(Some(_))))
-            .find_map(|i| s.asked[i].filter(|&a| s.held[i] != Some(a)).zip(s.recipes[i]).map(|(a, r)| (i, a, r)))
+        (s.next(&soft.photos), s.lists)
     };
-    let Some((i, key, recipe)) = next else { return };
-    let Some((rgba, size)) = soft.photos.get(i % COURTS).and_then(Option::as_ref) else {
-        return;
-    };
-    let out = soften(rgba, *size, &recipe);
+    let Some((i, key, recipe, photo, units)) = next else { return };
+    let (rgba, size) = &*photo;
+    let out = soften(rgba, *size, units, &recipe);
+    while soft.pictures.len() <= i {
+        let h = images.add(picture(vec![0; 4], [1, 1]));
+        soft.pictures.push(h);
+    }
     if images.insert(&soft.pictures[i], picture(out, *size)).is_ok() {
-        STATE.lock().unwrap().held[i] = Some(key);
+        STATE.lock().unwrap().hold(i, key, lists);
     }
 }
 
@@ -167,14 +259,15 @@ fn to_srgb(c: f32) -> f32 {
     if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 
-/// The photo (`rgba`, sRGB, `w`×`h`) mixed by `r` as the screen draws it: the sky's rows, then each copy over what's
-/// under it at its share, in linear light as the screen blends; opaque.
-pub(super) fn soften(rgba: &[u8], [w, h]: [u32; 2], r: &Recipe) -> Vec<u8> {
+/// The photo (`rgba`, sRGB, `w`×`h`) mixed by `r` (its rows and offsets in `units`, the photo's size in them) as the
+/// screen draws it: the sky's rows, then each copy over what's under it at its share, in linear light as the screen
+/// blends; opaque.
+pub(super) fn soften(rgba: &[u8], [w, h]: [u32; 2], units: [f32; 2], r: &Recipe) -> Vec<u8> {
     let (wu, hu) = (w as usize, h as usize);
     let lut: Vec<f32> = (0..256).map(|v| to_linear(v as f32 / 255.0)).collect();
     let lin: Vec<[f32; 4]> = rgba.as_chunks::<4>().0.iter().map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize], p[3] as f32 / 255.0]).collect();
-    // the photo's texels per disc texel (a replaced, larger photo)
-    let (kx, ky) = (w as f32 / PHOTO[0], h as f32 / PHOTO[1]);
+    // the photo's texels per unit (a replaced, larger disc photo)
+    let (kx, ky) = (w as f32 / units[0], h as f32 / units[1]);
     let [r0, rn] = [r.rows[0] * ky, (r.rows[1] * ky).max(1.0)];
     let tint = to_linear((r.tint / 128.0).clamp(0.0, 1.0));
     let at = |x: f32, y: f32| -> [f32; 4] {
@@ -219,7 +312,7 @@ mod tests {
         let (w, h) = (16u32, 8u32);
         let rgba: Vec<u8> = (0..w * h).flat_map(|_| [200u8, 100, 50, 255]).collect();
         let m = mix(40.0);
-        let out = soften(&rgba, [w, h], &m);
+        let out = soften(&rgba, [w, h], PHOTO, &m);
         let s = (128.0 - 40.0) / 128.0;
         let keep: f32 = (0..5).map(|j| 1.0 - s / (j + 1) as f32).product();
         // row 0 (above the sky's span): the sky's top colour
@@ -237,7 +330,7 @@ mod tests {
         // no wash: the first copy covers the sky, the five average to a blur; a one-texel line spreads to its sides
         let (w, h) = (568u32, 8u32); // the disc photo's width: its steps in its texels
         let rgba: Vec<u8> = (0..w * h).flat_map(|i| if i % w == 300 { [255u8, 255, 255, 255] } else { [0, 0, 0, 255] }).collect();
-        let out = soften(&rgba, [w, h], &mix(0.0));
+        let out = soften(&rgba, [w, h], PHOTO, &mix(0.0));
         let row = |x: usize| out[(4 * w as usize + x) * 4];
         assert!(row(300) < 255 && row(300) > 0, "the line softened");
         assert!(row(297) > 0 || row(298) > 0, "spread left");
@@ -252,5 +345,65 @@ mod tests {
         // ~2.46 photo texels between copies at this size, the one drawn right showing the photo left
         assert!((mix(40.0).offsets[1][0] + 5.0 * 528.6 / 1072.7).abs() < 1e-4);
         assert_eq!(mix(40.0).offsets[0], [0.0, 0.0]);
+    }
+
+    fn court(n: usize) -> crate::mods_court::Court {
+        crate::mods_court::Court { dir: format!("mods/c{n}").into(), id: format!("c{n}"), name: format!("C{n}"), source: "Game".into(), layout: 4, light: None, sky: false, gimmick: false, bgm: None, ambience: Vec::new(), lens_flare: None, people: None, flyover: None, scroll: Vec::new() }
+    }
+
+    /// B1001: a court mod's own picture is softened into one opaque picture like a disc court's (the Clubhouse then
+    /// draws no sky bands or five copies under it), mixed from its own pixels.
+    #[test]
+    fn court_mod_photo_mixes_into_a_soft_picture() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (w, h) = (64u32, 36u32);
+        let m = Menu { court_mods: (0..6).map(court).collect(), court_pics: (0..6).map(|i| (i == 5).then_some([w as f32, h as f32])).collect(), ..default() };
+        let mut photo = picture((0..w * h).flat_map(|_| [200u8, 100, 50, 255]).collect(), [w, h]);
+        photo.asset_usage = bevy::asset::RenderAssetUsages::all();
+        keep_mod_photos(&(0..6).map(|i| (i == 5).then(|| photo.clone())).collect::<Vec<_>>());
+        let text = super::super::pointer::tests::text_with_mods(0);
+        let mut d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+        // a sky no other test's hour has, so their draws never share this mix
+        let (top, low, rect) = ([1.25, 2.5, 3.75], [4.5, 5.25, 6.5], [0.0, 0.0, 640.0, 360.0]);
+        assert!(soft_photo(&mut d, &m, COURTS + 6, rect, top, low, 40.0).is_none(), "asked, not mixed yet");
+        assert!(soft_photo(&mut d, &m, COURTS + 1, rect, top, low, 40.0).is_none(), "a mod without its own picture: its layout's, not mixed yet");
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        world.insert_resource(SoftCourts { photos: vec![None; COURTS], pictures: Vec::new() });
+        for _ in 0..PICTURES_SEEN {
+            world.run_system_once(mix_asked).unwrap();
+        }
+        let q = soft_photo(&mut d, &m, COURTS + 6, rect, top, low, 40.0).expect("mixed: one opaque picture");
+        let Tex::Soft(i) = q.tex else { panic!("{:?}", q.tex) };
+        assert_eq!(i, index(Look::Clubhouse, Src::Mod(5)).unwrap());
+        let pic = world.resource::<SoftCourts>().pictures[i].clone();
+        let img = world.resource::<Assets<Image>>().get(&pic).unwrap();
+        assert_eq!((img.width(), img.height()), (w, h), "in the mod picture's own pixels");
+        assert!(d.out.is_empty(), "nothing else drawn");
+        // a new mod list: mixed again from its photos
+        keep_mod_photos(&(0..6).map(|i| (i == 5).then(|| photo.clone())).collect::<Vec<_>>());
+        assert!(soft_photo(&mut d, &m, COURTS + 6, rect, top, low, 40.0).is_none(), "the new list's picture isn't mixed yet");
+    }
+
+    /// Frames enough to mix whatever the other tests asked for before this test's picture.
+    const PICTURES_SEEN: usize = 64;
+
+    #[test]
+    fn a_mix_of_the_last_mod_list_is_not_held_for_the_next() {
+        let mut s = State::new();
+        let photo: Photo = std::sync::Arc::new((vec![255; 16], [2, 2]));
+        s.keep_mods(vec![Some(photo.clone())]);
+        let i = index(Look::Splash, Src::Mod(0)).unwrap();
+        assert!(!s.ask(i, mix(40.0)));
+        let (j, key, _, p, units) = s.next(&[]).unwrap();
+        assert_eq!((j, units), (i, [2.0, 2.0]), "a mod picture's units are its pixels");
+        assert!(std::sync::Arc::ptr_eq(&p, &photo));
+        let lists = s.lists;
+        s.keep_mods(vec![Some(photo)]);
+        s.hold(j, key, lists);
+        assert!(!s.ask(i, mix(40.0)), "mixed from the old list: not held");
+        assert_eq!(index(Look::Clubhouse, Src::Disc(COURTS)), None, "Random has no photo");
+        assert_eq!(source(Tex::CourtMod(3)), Some(Src::Mod(3)));
+        assert_eq!(source(Tex::Sheet(EXTRA + 2 + 4)), Some(Src::Disc(4)));
     }
 }

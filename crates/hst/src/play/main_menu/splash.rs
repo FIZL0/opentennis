@@ -185,12 +185,17 @@ fn court(d: &mut Draw, m: &Menu, c: usize, w: f32) -> bool {
         None => (court_pic(m.court_layout(c)), [568.0, 256.0]),
     };
     let [x, y, sw, sh] = fill(size, m.splash.aspect);
-    if m.court_pic(c).is_none() {
+    // B1001: a court mod's own picture too, in its pixels
+    let src = match m.court_pic(c) {
+        Some((i, _)) => super::soft_backdrop::Src::Mod(i),
+        None => super::soft_backdrop::Src::Disc(m.court_layout(c)),
+    };
+    {
         use super::soft_backdrop::{Look, Recipe, soft};
         // each tap's source moved as below, held inside the picture
         let offsets = blurred.map(|[dx, dy]| [(x + dx).clamp(0.0, size[0] - sw) - x, (y + dy).clamp(0.0, size[1] - sh) - y]);
         let recipe = Recipe { top: [0.0; 3], low: [0.0; 3], rows: [0.0, size[1]], offsets, strength: 1.0, tint: DIM };
-        if let Some(tex) = soft(Look::Splash, m.court_layout(c), recipe) {
+        if let Some(tex) = soft(Look::Splash, src, recipe) {
             d.q(tex, [x, y, sw, sh], [0.0, 0.0, 640.0, 448.0], WHITE, w * 128.0);
             return true;
         }
