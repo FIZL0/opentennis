@@ -26,7 +26,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B1011** (follow-up, normal) Instant replay slow motion by shot type: spec (decompile) the replay director's choice of slow-motion row per highlighted shot. B996 matched the common row (slow from the hitter's swing over the close-up), but the original's replays 1, 4, 7 and 8 in B996's 9-replay recording (context/b996/run1/orig.txt, slot 5) slow other ticks: a different row, and twice in replay 8. Spec first (clean-room), then port in replay_pace's ramps; check by the B996 frame-loop test (feel.rs) extended with each row | files: crates/hst-play/src/play/replay_pace.rs, crates/hst-play/src/play/replay_camera/feel.rs | after: B996 — your answer (DECIDE B1011 landed only part of its work "Instant replay slow motion by shot type: spec (decompile) the replay…" (what landed: spec: Instant replay slow motion by kind of point: spec of t), and nothing is filed for what it left undone. What now? [File the rest as a task (recommended) / Start it again / Tick it done]): File the rest as a task
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
