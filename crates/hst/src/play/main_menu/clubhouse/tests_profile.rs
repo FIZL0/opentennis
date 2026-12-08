@@ -157,6 +157,8 @@ fn profile_name_row_live_taps() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
     app.init_resource::<pointer::Pending>().init_resource::<pointer::Hits>().add_systems(Update, pointer::pointer);
+    // T150: the whole window at 100%, whatever Menu Size the tests beside this one leave in force
+    app.insert_resource(pointer::PinnedView(1.0));
     let win = app.world_mut().spawn((Window { resolution: (640, 480).into(), ..default() }, PrimaryWindow)).id();
     let mut m = home("Player");
     m.club.live = true;
@@ -205,6 +207,8 @@ fn profile_name_row_live_clicks() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
     app.init_resource::<pointer::Pending>().init_resource::<pointer::Hits>().add_systems(Update, pointer::pointer);
+    // T150: the whole window at 100%, whatever Menu Size the tests beside this one leave in force
+    app.insert_resource(pointer::PinnedView(1.0));
     // the mouse counts 0.6 s after the last touch: past that from the first frame
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
     (0..4).for_each(|_| app.update());

@@ -91,6 +91,13 @@ pub(super) struct Hit {
 #[derive(Resource, Default)]
 pub(super) struct Hits(pub Vec<Hit>, pub Option<Act>);
 
+/// T150: the view and Menu Size `pointer` measures in, pinned: the whole window at this Menu Size, not the ones in force
+/// (`widescreen::view`, `widescreen::menu_scale`, which are one per process). The live game never sets it; a test that
+/// drives `pointer` does, since other tests running beside it change those.
+#[derive(Resource, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(in crate::play) struct PinnedView(pub f32);
+
 /// Acts waiting for `super::step` (tapped or only hovered).
 #[derive(Resource, Default)]
 pub(in crate::play) struct Pending(pub Vec<(Act, bool)>);
