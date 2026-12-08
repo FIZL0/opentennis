@@ -27,7 +27,8 @@ fn settings_pills_clear_the_name() {
         for n in [super::options::TABS.len() - 1, super::options::TABS.len()] {
             let (cols, tw) = settings_pills(n, w, h);
             let rows = n.div_ceil(cols);
-            assert!(cols as f32 * (tw + 10.0) - 10.0 <= w - 20.0 && tw >= 100.0, "{a} {n}: {cols} x {tw}");
+            // F109: a phone's 7 pages (Touch Controls) get 3 across at a little under 100
+            assert!(cols as f32 * (tw + 10.0) - 10.0 <= w - 20.0 && tw >= 90.0, "{a} {n}: {cols} x {tw}");
             assert!(14.0 + 40.0 * (rows - 1) as f32 + 32.0 <= h - 37.0, "{a} {n}: {rows} rows");
         }
     }

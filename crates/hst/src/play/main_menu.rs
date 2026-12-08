@@ -717,7 +717,10 @@ enum Screen {
     Controls,
     /// Online & Mods: what the mod store and online lobbies download.
     ModSettings,
-    /// M167: how matches play (offline Rules, match rumble) and the touch pad's Vibration (was Mobile, B118).
+    /// F109: the touch pad's own page (Touch Layout, Fixed Stick, Edit Touch Layout, Vibration), only on a touch
+    /// screen (`touch_page`). Before Gameplay so `slide::settings`' `Display..=Gameplay` holds it.
+    TouchControls,
+    /// M167: how matches play (offline Rules, match rumble); F109: the touch pad's rows moved to `TouchControls`.
     Gameplay,
     Mode,
     Assign,
@@ -1728,7 +1731,7 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
     match m.screen {
         Screen::Press => splash::layout(&mut d, m, pads, controllers),
         Screen::Main => home::layout(&mut d, m, text, controllers, hand_x),
-        Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => options::page_layout(&mut d, m, hand_x),
+        Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay => options::page_layout(&mut d, m, hand_x),
         Screen::Controls => options::controls_layout(&mut d, m, bind, hand_x),
         // F8: Local's mode list: Singles, Doubles, Tournament (B803: just that; Continue lists a saved cup; F55: no
         // Tournament with the Clubhouse)
@@ -2009,7 +2012,7 @@ impl Screen {
     fn bgm(self) -> Option<usize> {
         match self {
             Screen::Press => Some(0),
-            Screen::Main | Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::Controls | Screen::ModSettings | Screen::Gameplay => Some(1),
+            Screen::Main | Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::Controls | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay => Some(1),
             Screen::Mode | Screen::Assign | Screen::Chars => Some(2),
             Screen::Confirm => Some(3),
             Screen::Online | Screen::Lobbies | Screen::Lobby | Screen::Code => Some(1),

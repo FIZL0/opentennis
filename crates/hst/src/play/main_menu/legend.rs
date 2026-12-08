@@ -109,7 +109,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                 v.push((Act::Costume, "Online on/off"));
             }
         }
-        Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {
+        Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay => {
             let open = options::page(m.screen).get(s).is_some_and(|o| !options::locked(*o));
             let listed = open && options::page(m.screen).get(s).is_some_and(|o| options::listed(*o));
             let online = options::page(m.screen).get(s).copied().filter(|o| matches!(o, options::Opt::Name | options::Opt::Relay));

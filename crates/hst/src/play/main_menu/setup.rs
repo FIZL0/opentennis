@@ -156,6 +156,7 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         "sound" | "sound-edit" => Screen::Sound,
         "mod-settings" => Screen::ModSettings,
         "gameplay" | "mobile" => Screen::Gameplay,
+        "touch" => Screen::TouchControls,
         "controls" | "controls-keys" | "controls-bind" | "controls-last" | "controls-reset" | "controls-ask" => Screen::Controls,
         "mode" => Screen::Mode,
         "assign" | "assign-moved" | "assign-drag" => Screen::Assign,

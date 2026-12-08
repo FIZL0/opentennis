@@ -787,7 +787,7 @@ impl Menu {
         let screen = if self.screen == Screen::Confirm && !self.online() && !self.drives_foot(dev) { Screen::Chars } else { self.screen };
         match screen {
             Screen::Main => self.main_step(dev, k, &mut out),
-            Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {
+            Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay => {
                 // (an open dropdown takes ↑ ↓ even on a row that's never picked: Base Disc)
                 let was = self.sel;
                 if self.editing.is_none() && self.listing.is_none() {
