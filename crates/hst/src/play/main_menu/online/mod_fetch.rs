@@ -71,8 +71,8 @@ impl Menu {
     }
 
     /// B1017: each settle, before any new download: the downloads no seat's pick or the host's court (`court`) uses any
-    /// more (a repick, a player gone) leave the wait and the progress bar (their packs, if they still come, are
-    /// dropped: `got_pack`); with Online Mod Downloads on Never, every one still waited for plays as its stand-in.
+    /// more (a repick, a player gone) leave the wait and the progress bar (the network has no way to stop a fetch yet:
+    /// their packs, if they still come, are dropped by `got_pack`); with Online Mod Downloads on Never, every one still waited for plays as its stand-in.
     fn drop_unused(&mut self, room: &Room, court: Option<u64>) {
         if self.settings.online_mods == Ask::Never {
             for h in std::mem::take(&mut self.net.wanted) {
