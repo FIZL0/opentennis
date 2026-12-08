@@ -20,7 +20,7 @@ pub(super) fn throw(fx: Option<ResMut<BallBounce>>, mut g: ResMut<Game>, replay:
     let smash = g.smashed && g.build.kmh(f.ball.vel) >= 85.0;
     let ball = f.ball.pos;
     // B984: an instant replay's first bounce throws the court's own clods or blades; B990: every replay shot but the
-    // wide tracking ones shrinks a smash's
+    // wide tracking ones shrinks a smash's clods
     let Replay { camera, weather, mut feet } = replay;
     let far = !camera.is_some_and(|c| c.full_size_smash());
     let wind = weather.map_or([0.0; 4], |w| hst_sim::weather::wind(w.today().degrees, w.today().speed));
