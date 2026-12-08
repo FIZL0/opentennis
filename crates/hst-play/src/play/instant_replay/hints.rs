@@ -23,9 +23,20 @@ const ASK: [f32; 3] = [568.0, 25.0, 20.0];
 const SKIP: [f32; 3] = [543.0, 408.0, 20.0];
 /// The marker's picture in INPANE.
 const MARKER_ART: &str = "/i_replayinfo_01.tm2";
+/// B983a1: the marker's pulse, in match ticks (it steps once a tick, so it holds through slow motion's in-between
+/// frames as the original's does): a 31-tick cycle, measured on the original (journal
+/// `2026-12-08-b983a1-replay-marker-pulse`).
+const PULSE: u32 = 31;
+/// Ticks into the replay (from the serve's set-up) the first fade out starts.
+const PULSE_FIRST_FADE: u32 = 16;
+/// The cycle's parts from the start of a fade out: fading out (its last tick at nothing), one more tick at nothing,
+/// fading in (the rest is full): gone two ticks in all.
+const PULSE_FADE_OUT: u32 = 15;
+const PULSE_GONE: u32 = 1;
+const PULSE_FADE_IN: u32 = 5;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Now>().add_systems(Startup, setup).add_systems(PostUpdate, (judge, draw).chain().before(bevy::ui::UiSystems::Layout));
+    app.init_resource::<Now>().add_systems(Startup, setup).add_systems(PostUpdate, (judge, draw, pulse).chain().before(bevy::ui::UiSystems::Layout));
 }
 
 /// The pieces' root nodes.
@@ -221,6 +232,38 @@ fn draw(
     }
 }
 
+/// B983a1: the marker's opacity `ticks` match ticks into the replay: it fades in from nothing at the start, stays full,
+/// fades out linearly to nothing, stays gone two ticks and fades in again, every `PULSE` ticks.
+fn pulse_alpha(ticks: u32) -> f32 {
+    let n = (ticks + PULSE - PULSE_FIRST_FADE % PULSE) % PULSE;
+    let fade_in = PULSE_FADE_OUT + PULSE_GONE;
+    if n <= PULSE_FADE_OUT {
+        1.0 - n as f32 / PULSE_FADE_OUT as f32
+    } else if n <= fade_in {
+        0.0
+    } else {
+        ((n - fade_in) as f32 / PULSE_FADE_IN as f32).min(1.0)
+    }
+}
+
+/// B983a1: the shown marker's picture at this tick's opacity.
+fn pulse(g: Option<Res<Game>>, markers: Query<(&Piece, &Children)>, mut images: Query<&mut ImageNode>) {
+    let Some(g) = g else { return };
+    let alpha = pulse_alpha(g.instant.ticks.max(0) as u32);
+    for (piece, children) in &markers {
+        if *piece != Piece::Marker {
+            continue;
+        }
+        for c in children {
+            if let Ok(mut img) = images.get_mut(*c)
+                && img.color.alpha() != alpha
+            {
+                img.color.set_alpha(alpha);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +281,27 @@ mod tests {
         // B992: △ Change Camera beside ○ Skip while △ would start the replay over
         assert_eq!(shown(true, &Phase::Rally, false, true, false), Shown { camera: true, ..on(true, false, true) });
         assert_eq!(shown(false, &Phase::Rally, false, true, false), on(false, false, false), "not in live play");
+    }
+
+    /// B983a1: the marker pulses as the original's: in from nothing over the replay's first ticks, full until tick
+    /// 16, out to nothing over 15 ticks, gone two, in over 5, full, every 31 ticks; in slow motion it steps per tick.
+    #[test]
+    fn marker_pulses_as_the_original() {
+        let a: Vec<f32> = (0..PULSE * 2).map(pulse_alpha).collect();
+        assert_eq!((a[0], a[1]), (0.0, 0.0), "starts gone");
+        assert!((a[2] - 0.2).abs() < 1e-6 && (a[4] - 0.6).abs() < 1e-6, "fades in a fifth a tick");
+        assert!(a[6..=16].iter().all(|&x| x == 1.0), "full until the fade");
+        for k in 0..=15 {
+            assert!((a[16 + k] - (1.0 - k as f32 / 15.0)).abs() < 1e-6, "fades out a fifteenth a tick");
+        }
+        assert_eq!((a[31], a[32]), (0.0, 0.0));
+        assert!(a[37..=47].iter().all(|&x| x == 1.0), "the next cycle's full part");
+        for t in 0..PULSE * 3 {
+            assert_eq!(pulse_alpha(t), pulse_alpha(t + PULSE), "a 31-tick period");
+        }
+        // the slow-motion reads on the original: 0.2, 0.13, 0.07, 0, 0, 0.2 on six ticks in a row
+        let s: Vec<f32> = (28..34).map(pulse_alpha).collect();
+        assert!(s.iter().zip([0.2, 0.133, 0.067, 0.0, 0.0, 0.2]).all(|(x, y)| (x - y).abs() < 0.01), "{s:?}");
     }
 
     /// Each device's button: the bound key on the keyboard, PlayStation symbols on the touch pad, the pad's own face
