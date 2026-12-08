@@ -46,8 +46,67 @@ use super::legend::{Act, Drawn, Item};
 pub(super) const SONY: u16 = 0x054c;
 /// The pad's name: `emote::touch` knows it by its start ("Touch controls", as the browser's).
 const NAME: &str = if cfg!(target_os = "android") { "Touch controls (Android)" } else { "Touch controls (iPhone)" };
+
 /// The Vibration setting (Settings → Gameplay), as the menus last had it.
 pub static BUZZ: AtomicBool = AtomicBool::new(true);
+/// Whether to use the classic diamond layout instead of the thumb-arc layout.
+pub static CLASSIC: AtomicBool = AtomicBool::new(false);
+/// Whether to place both score panels along the top when touch controls are active.
+pub static TOP_LEFT_SCORES: AtomicBool = AtomicBool::new(true);
+/// Whether the left stick stays fixed at its resting anchor during a match.
+pub static FIXED_STICK: AtomicBool = AtomicBool::new(false);
+/// Whether a match is currently running (enables Edit Touch Layout only in the pause menu).
+pub static IN_MATCH: AtomicBool = AtomicBool::new(false);
+/// Whether the live drag-to-edit overlay is currently open.
+pub static EDITING: AtomicBool = AtomicBool::new(false);
+/// Set when the user taps Done in the edit overlay, signaling the menu to save settings.txt.
+pub static SAVE_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// Whether the touch pad is currently active (no real controller replacing it).
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// User-customized offsets (in `u` units) and scales (75..=130 %) for the right button cluster and left stick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CustomLayout {
+    pub right_offset: [f32; 2],
+    pub right_scale: u8,
+    pub stick_offset: [f32; 2],
+    pub stick_scale: u8,
+}
+
+impl Default for CustomLayout {
+    fn default() -> Self {
+        Self {
+            right_offset: [0.0, 0.0],
+            right_scale: 100,
+            stick_offset: [0.0, 0.0],
+            stick_scale: 100,
+        }
+    }
+}
+
+static CUSTOM: Mutex<CustomLayout> = Mutex::new(CustomLayout {
+    right_offset: [0.0, 0.0],
+    right_scale: 100,
+    stick_offset: [0.0, 0.0],
+    stick_scale: 100,
+});
+
+pub fn custom_layout() -> CustomLayout {
+    *CUSTOM.lock().unwrap()
+}
+
+pub fn set_custom_layout(c: CustomLayout) {
+    *CUSTOM.lock().unwrap() = c;
+}
+
+pub fn in_match() -> bool {
+    IN_MATCH.load(Ordering::Relaxed)
+}
+
+/// Whether match score panels should sit along the top for touch controls.
+pub fn top_left_scores() -> bool {
+    on() && ACTIVE.load(Ordering::Relaxed) && TOP_LEFT_SCORES.load(Ordering::Relaxed)
+}
 
 /// Whether this app is played by touch: the iPhone or Android app, or anything with `HST_TOUCH` set.
 pub fn on() -> bool {
@@ -80,6 +139,9 @@ const SQUARE: usize = 2;
 /// replay (B983: it says "Replay" then), and B952: on a menu, a shoulder
 /// row button (L1, R1, Select, Start) that does nothing there (no word), so no blank button sits over the page.
 fn hidden(k: usize) -> bool {
+    if EDITING.load(Ordering::Relaxed) {
+        return k == SQUARE || k >= FACE;
+    }
     let labels = LABELS.lock().unwrap();
     hidden_with(labels.0, &labels.1, k)
 }
@@ -162,11 +224,12 @@ fn relabel(
 #[derive(Clone, Debug, PartialEq)]
 struct Layout {
     u: f32,
+    stick_scale: f32,
     /// Each button's box.
     keys: [Rect; 8],
     /// The match's stick area: the left 45 %, below the top 18 %.
     zone: Rect,
-    /// The menus' fixed stick: its centre.
+    /// The menus' / fixed stick's centre.
     corner: Vec2,
 }
 
@@ -177,15 +240,16 @@ impl Layout {
             return Layout::upright(size, safe);
         }
         let [l, t, r, b] = safe;
-        // B924: smaller by the Safe Area setting's margin, as the menus it sits over
         let u = (size.x * 0.07).min(size.y * 0.125) * super::widescreen::pad_scale();
-        let d = u * 1.25;
-        // face buttons by their right and bottom edges' distance from the safe area's
-        let face = |x: f32, y: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
-        let small = |left: f32| Rect::from_corners(Vec2::new(left, t + u * 0.3), Vec2::new(left + u * 1.5, t + u * 1.0));
-        Layout {
-            u,
-            keys: [
+        let custom = custom_layout();
+        let rs = (custom.right_scale as f32 / 100.0).clamp(0.75, 1.30);
+        let ss = (custom.stick_scale as f32 / 100.0).clamp(0.75, 1.30);
+
+        let mut keys = if CLASSIC.load(Ordering::Relaxed) {
+            let d = u * 1.25;
+            let face = |x: f32, y: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
+            let small = |left: f32| Rect::from_corners(Vec2::new(left, t + u * 0.3), Vec2::new(left + u * 1.5, t + u * 1.0));
+            [
                 face(1.4, 0.3),
                 face(0.2, 1.5),
                 face(2.6, 1.5),
@@ -194,9 +258,73 @@ impl Layout {
                 small(size.x - r - u * 0.4 - u * 1.5),
                 small(size.x / 2.0 - u * 1.8),
                 small(size.x / 2.0 + u * 0.3),
-            ],
+            ]
+        } else {
+            let face = |x: f32, y: f32, scale: f32| {
+                let d = u * scale;
+                Rect::from_corners(
+                    Vec2::new(size.x - r - u * x - d, size.y - b - u * y - d),
+                    Vec2::new(size.x - r - u * x, size.y - b - u * y),
+                )
+            };
+            let small = |left: f32| {
+                Rect::from_corners(
+                    Vec2::new(left, t + u * 0.3),
+                    Vec2::new(left + u * 1.3, t + u * 0.9),
+                )
+            };
+            [
+                face(1.45, 1.8, 1.45),       // Topspin (center of arc)
+                face(2.25, 0.45, 1.2),       // Slice (bottom-left of arc)
+                face(3.6, 1.5, 1.0),         // Unused in match
+                face(0.35, 2.85, 1.2),       // Lob (top-right of arc)
+                small(size.x - r - u * 3.1), // Emote
+                small(size.x - r - u * 1.6), // Emote
+                small(l + u * 1.9),          // Camera (top-left)
+                small(l + u * 0.4),          // Pause (top-left corner)
+            ]
+        };
+
+        // Apply custom offset and scale to the right face-button cluster, clamped inside safe area
+        let r_off = Vec2::new(custom.right_offset[0] * u, custom.right_offset[1] * u);
+        if r_off != Vec2::ZERO || (rs - 1.0).abs() > 1e-4 {
+            let bounds = Rect::from_corners(Vec2::new(l, t + u * 1.1), Vec2::new(size.x - r, size.y - b));
+            let active = [0, 1, 3];
+            let union = active.iter().fold(keys[0], |acc, &i| acc.union(keys[i]));
+            let center = union.center();
+            for key in keys.iter_mut().take(FACE) {
+                let c = center + (key.center() - center) * rs + r_off;
+                let sz = key.size() * rs;
+                *key = Rect::from_center_size(c, sz);
+            }
+            let moved = active.iter().fold(keys[0], |acc, &i| acc.union(keys[i]));
+            let mut fix = Vec2::ZERO;
+            if moved.min.x < bounds.min.x { fix.x = bounds.min.x - moved.min.x; }
+            if moved.max.x > bounds.max.x { fix.x = bounds.max.x - moved.max.x; }
+            if moved.min.y < bounds.min.y { fix.y = bounds.min.y - moved.min.y; }
+            if moved.max.y > bounds.max.y { fix.y = bounds.max.y - moved.max.y; }
+            if fix != Vec2::ZERO {
+                for key in keys.iter_mut().take(FACE) {
+                    *key = Rect::from_corners(key.min + fix, key.max + fix);
+                }
+            }
+        }
+
+        // Apply custom offset and scale to the left stick anchor, clamped inside left half safe area
+        let reach = u * 1.3 * ss;
+        let base_corner = Vec2::new(l + u * 0.4 + u * 1.3, size.y - b - u * 0.4 - u * 1.3);
+        let raw_corner = base_corner + Vec2::new(custom.stick_offset[0] * u, custom.stick_offset[1] * u);
+        let corner = Vec2::new(
+            raw_corner.x.clamp(l + reach, (size.x * 0.5 - reach).max(l + reach)),
+            raw_corner.y.clamp(t + u * 1.1 + reach, (size.y - b - reach).max(t + u * 1.1 + reach)),
+        );
+
+        Layout {
+            u,
+            stick_scale: ss,
+            keys,
             zone: Rect::from_corners(Vec2::new(0.0, size.y * 0.18), Vec2::new(size.x * 0.45, size.y)),
-            corner: Vec2::new(l + u * 0.4 + u * 1.3, size.y - b - u * 0.4 - u * 1.3),
+            corner,
         }
     }
 
@@ -212,6 +340,7 @@ impl Layout {
         let small = |left: f32| Rect::from_corners(Vec2::new(left, row - u * 0.7), Vec2::new(left + u * 1.5, row));
         Layout {
             u,
+            stick_scale: 1.0,
             keys: [
                 face(1.4, 0.3),
                 face(0.2, 1.5),
@@ -227,9 +356,14 @@ impl Layout {
         }
     }
 
+    /// Bounding box of the 3 active match buttons (Topspin, Slice, Lob).
+    fn right_cluster(&self) -> Rect {
+        self.keys[0].union(self.keys[1]).union(self.keys[3])
+    }
+
     /// The stick base's radius: full tilt there.
     fn reach(&self) -> f32 {
-        self.u * 1.3
+        self.u * 1.3 * self.stick_scale
     }
 
     /// The button under `p`: a touch just past an edge (0.2 u) still hits it; face buttons are circles.
@@ -238,15 +372,35 @@ impl Layout {
         self.keys.iter().position(|k| if k.width() == k.height() { p.distance(k.center()) <= k.width() / 2.0 + pad } else { k.inflate(pad).contains(p) })
     }
 
-    /// The control under `p`: a button, else the stick (`menu`: its corner circle; a match: the zone).
+    /// The control under `p`: a button, else the stick (`menu` or Fixed Stick: its circle; floating match: the zone).
     fn control_at(&self, p: Vec2, menu: bool) -> Option<Control> {
         // B765: a hidden □ isn't there: no press, no haptic tick
         if let Some(k) = self.key_at(p).filter(|&k| !hidden(k)) {
             return Some(Control::Key(k));
         }
-        let stick = if menu { p.distance(self.corner) <= self.reach() } else { self.zone.contains(p) };
+        let fixed = menu || FIXED_STICK.load(Ordering::Relaxed);
+        let stick = if fixed {
+            p.distance(self.corner) <= self.reach() * if menu { 1.0 } else { 1.35 }
+        } else {
+            self.zone.contains(p)
+        };
         stick.then_some(Control::Stick)
     }
+}
+
+/// Top-center toolbar buttons for the live drag-to-edit overlay: `-`, `+`, `Reset`, `Done`.
+fn edit_bar(size: Vec2, safe: [f32; 4], u: f32) -> [Rect; 4] {
+    let ws = [u * 0.9, u * 0.9, u * 1.5, u * 1.5];
+    let gap = u * 0.25;
+    let total: f32 = ws.iter().sum::<f32>() + gap * 3.0;
+    let mut x = (size.x - total) / 2.0;
+    let y = safe[1] + u * 0.3;
+    let h = u * 0.8;
+    std::array::from_fn(|i| {
+        let r = Rect::from_corners(Vec2::new(x, y), Vec2::new(x + ws[i], y + h));
+        x += ws[i] + gap;
+        r
+    })
 }
 
 /// B610: how far down the HUD's view the shoulder row (L1, R1, Select, Start) reaches on a `size` window, in
@@ -394,9 +548,10 @@ impl Fingers {
             Some(Control::Stick) if self.stick.is_none() => {
                 self.control.insert(id, Control::Stick);
                 self.seen.insert(id, (p, frame));
-                // in the menus the stick sits still: its centre is the corner's
-                self.stick = Some((id, if menu { l.corner } else { p }));
-                self.tilt = Vec2::ZERO;
+                let fixed = menu || FIXED_STICK.load(Ordering::Relaxed);
+                let center = if fixed { l.corner } else { p };
+                self.stick = Some((id, center));
+                self.tilt = if fixed { ((p - center) / l.reach()).clamp_length_max(1.0) } else { Vec2::ZERO };
                 (true, false)
             }
             _ => (false, false),
@@ -449,6 +604,13 @@ impl Fingers {
     }
 }
 
+/// Live drag-to-edit state: which cluster is selected (0 right buttons, 1 left stick) and active drag finger.
+#[derive(Default)]
+struct EditState {
+    selected: u8,
+    dragging: Option<(u64, u8, Vec2)>,
+}
+
 /// The pad: its gamepad entity, its fingers, whether it's on show and in menu form.
 #[derive(Resource, Default)]
 struct Pad {
@@ -460,6 +622,7 @@ struct Pad {
     fingers: Fingers,
     safe: [f32; 4],
     launch: Launch,
+    edit: EditState,
 }
 
 /// B748: the player has tapped the splash to go (or the app started past it: no splash, a menu screen named by
@@ -509,6 +672,14 @@ enum StickNode {
     Base,
     Knob,
 }
+/// Overlay UI for the live drag-to-edit mode.
+#[derive(Component)]
+enum EditUi {
+    /// Toolbar buttons: 0 = `-`, 1 = `+`, 2 = `Reset`, 3 = `Done`.
+    Bar(usize),
+    /// Selection ring around cluster: 0 = right buttons, 1 = left stick.
+    Box(usize),
+}
 
 pub fn plugin(app: &mut App) {
     if on() || cfg!(target_arch = "wasm32") {
@@ -533,7 +704,12 @@ fn input(app: &mut App) {
 /// The menus' form while no match is on, or its pause or result screen or an online match's bot-or-lobby question is
 /// up (`web/touch.js` `hstTouchMenu`), so taps reach its pills.
 fn menu_form(w: &World) {
-    let on = w.get_resource::<super::Game>().is_none_or(|g| g.match_stats.result.is_some())
+    let in_match = w.get_resource::<super::Game>().is_some_and(|g| g.match_stats.result.is_none());
+    IN_MATCH.store(in_match, Ordering::Relaxed);
+    if !in_match {
+        EDITING.store(false, Ordering::Relaxed);
+    }
+    let on = !in_match
         || super::front_end::paused(w)
         || w.get_resource::<super::netplay::OnlineNotice>().is_some_and(|n| n.ask);
     MENU.store(on, Ordering::Relaxed);
@@ -578,6 +754,7 @@ fn drive(
     // B656: a seated touch pad stays beside the real one. iOS's no-disc page has none: it comes with the menu, so a
     // finger down as the disc is found never lands on it mid-switch (dead buttons after, user 2026-11-19)
     let shown = !disc_waiting() && (!real || pad.connected && hst_base::seats::touch_held());
+    ACTIVE.store(shown, Ordering::Relaxed);
     if shown != pad.shown {
         pad.shown = shown;
         pad.fingers.reset();
@@ -595,15 +772,98 @@ fn drive(
         pad.connected = true;
     }
     // M106: the insets `widescreen` follows for the view
-    pad.safe = super::widescreen::safe_insets(Vec2::new(win.width(), win.height()));
+    let size = Vec2::new(win.width(), win.height());
+    pad.safe = super::widescreen::safe_insets(size);
     let menu = MENU.load(Ordering::Relaxed);
     if menu != pad.menu {
         pad.menu = menu;
-        if let Some((id, _)) = pad.fingers.stick {
-            pad.fingers.lift(id);
-        }
+        pad.fingers.reset();
     }
-    let l = Layout::new(Vec2::new(win.width(), win.height()), pad.safe);
+
+    // Live drag-to-edit overlay: intercepts all touches so nothing leaks to the pause menu underneath
+    if EDITING.load(Ordering::Relaxed) {
+        let l = Layout::new(size, pad.safe);
+        let bar = edit_bar(size, pad.safe, l.u);
+        let landed: Vec<_> = touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect();
+        for (id, p) in landed {
+            touches.clear_just_pressed(id);
+            if let Some(btn) = bar.iter().position(|r| r.inflate(l.u * 0.15).contains(p)) {
+                let mut c = custom_layout();
+                match btn {
+                    0 => {
+                        if pad.edit.selected == 0 {
+                            c.right_scale = c.right_scale.saturating_sub(5).max(75);
+                        } else {
+                            c.stick_scale = c.stick_scale.saturating_sub(5).max(75);
+                        }
+                        set_custom_layout(c);
+                    }
+                    1 => {
+                        if pad.edit.selected == 0 {
+                            c.right_scale = (c.right_scale + 5).min(130);
+                        } else {
+                            c.stick_scale = (c.stick_scale + 5).min(130);
+                        }
+                        set_custom_layout(c);
+                    }
+                    2 => set_custom_layout(CustomLayout::default()),
+                    _ => {
+                        EDITING.store(false, Ordering::Relaxed);
+                        SAVE_REQUESTED.store(true, Ordering::Relaxed);
+                        pad.edit.dragging = None;
+                    }
+                }
+                if BUZZ.load(Ordering::Relaxed) {
+                    #[cfg(target_os = "ios")]
+                    crate::ios::haptic();
+                    #[cfg(target_os = "android")]
+                    crate::android::haptic();
+                }
+            } else if l.right_cluster().inflate(l.u * 0.5).contains(p) {
+                pad.edit.selected = 0;
+                pad.edit.dragging = Some((id, 0, p));
+            } else if p.distance(l.corner) <= l.reach() * 1.5 {
+                pad.edit.selected = 1;
+                pad.edit.dragging = Some((id, 1, p));
+            }
+        }
+        if let Some((drag_id, target, last)) = pad.edit.dragging {
+            if let Some(t) = touches.get_pressed(drag_id) {
+                let delta = (t.position() - last) / l.u.max(1.0);
+                if delta.length_squared() > 0.0 {
+                    let mut c = custom_layout();
+                    if target == 0 {
+                        c.right_offset[0] = (c.right_offset[0] + delta.x).clamp(-6.0, 2.0);
+                        c.right_offset[1] = (c.right_offset[1] + delta.y).clamp(-4.0, 2.0);
+                    } else {
+                        c.stick_offset[0] = (c.stick_offset[0] + delta.x).clamp(-2.0, 5.0);
+                        c.stick_offset[1] = (c.stick_offset[1] + delta.y).clamp(-4.0, 2.0);
+                    }
+                    set_custom_layout(c);
+                    pad.edit.dragging = Some((drag_id, target, t.position()));
+                }
+            } else {
+                pad.edit.dragging = None;
+            }
+        }
+        return;
+    }
+
+    if menu {
+        if let Ok((_, mut g)) = gamepads.get_mut(entity) {
+            for b in KEYS {
+                if g.pressed(b) {
+                    g.digital_mut().release(b);
+                    g.analog_mut().set(GamepadInput::Button(b), 0.0);
+                }
+            }
+            let a = g.analog_mut();
+            a.set(GamepadInput::Axis(GamepadAxis::LeftStickX), 0.0);
+            a.set(GamepadInput::Axis(GamepadAxis::LeftStickY), 0.0);
+        }
+        return;
+    }
+    let l = Layout::new(size, pad.safe);
     let frame = pad.frame;
     let launch = &mut pad.launch;
     if launch.logged < LOG_TOUCHES {
@@ -688,6 +948,8 @@ const LINE: Color = Color::srgba(1.0, 1.0, 1.0, 0x55 as f32 / 255.0);
 const WASH: Color = Color::srgba(0.0, 0.0, 0.0, 0x44 as f32 / 255.0);
 const ON: Color = Color::srgba(1.0, 1.0, 1.0, 0x66 as f32 / 255.0);
 const BASE: Color = Color::srgba(1.0, 1.0, 1.0, 0x22 as f32 / 255.0);
+const EDIT_SEL: Color = Color::srgba(1.0, 0.88, 0.25, 0.9);
+const EDIT_DIM: Color = Color::srgba(1.0, 1.0, 1.0, 0.35);
 
 /// The pad drawn as it is this frame: spawned on first show, laid out for the window and its safe area.
 #[allow(clippy::too_many_arguments)]
@@ -697,12 +959,13 @@ fn draw(
     window: Query<&Window, With<PrimaryWindow>>,
     mut images: ResMut<Assets<Image>>,
     root: Query<Entity, With<Root>>,
-    mut vis: Query<&mut Visibility, With<Root>>,
+    mut vis: Query<&mut Visibility, (With<Root>, Without<StickNode>, Without<EditUi>)>,
     mut camera: Query<&mut Camera, With<PadCamera>>,
     loading: Query<(), With<crate::mode::Loading>>,
-    mut keys: Query<(&KeyNode, &mut Node, &mut BackgroundColor), (Without<Glyph>, Without<StickNode>)>,
-    mut glyphs: Query<(&Glyph, &mut Node, &mut ImageNode), (Without<KeyNode>, Without<StickNode>)>,
-    mut stick: Query<(&StickNode, &mut Node, &mut Visibility), (Without<KeyNode>, Without<Glyph>, Without<Root>)>,
+    mut keys: Query<(&KeyNode, &mut Node, &mut BackgroundColor), (Without<Glyph>, Without<StickNode>, Without<EditUi>)>,
+    mut glyphs: Query<(&Glyph, &mut Node, &mut ImageNode), (Without<KeyNode>, Without<StickNode>, Without<EditUi>)>,
+    mut stick: Query<(&StickNode, &mut Node, &mut Visibility), (Without<KeyNode>, Without<Glyph>, Without<Root>, Without<EditUi>)>,
+    mut edit_ui: Query<(&EditUi, &mut Node, &mut Visibility, &mut BorderColor), (Without<KeyNode>, Without<Glyph>, Without<StickNode>, Without<Root>)>,
     // ponytail: every word ever shown stays baked (a few dozen menu words)
     mut words: Local<HashMap<String, Option<(Handle<Image>, f32)>>>,
 ) {
@@ -710,12 +973,14 @@ fn draw(
     let Ok(root) = root.single() else {
         if pad.shown {
             let syms = std::array::from_fn(|k| images.add(symbol(k)));
-            spawn(&mut commands, syms);
+            let bar_imgs = ["-", "+", "Reset", "Done"].map(|s| bake(&mut images, s));
+            spawn(&mut commands, syms, bar_imgs);
         }
         return;
     };
     let _ = root;
-    let shown = pad.shown && loading.is_empty();
+    let editing = EDITING.load(Ordering::Relaxed);
+    let shown = pad.shown && (!pad.menu || editing) && loading.is_empty();
     for mut v in &mut vis {
         v.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
     }
@@ -727,7 +992,8 @@ fn draw(
     if !shown {
         return;
     }
-    let l = Layout::new(Vec2::new(win.width(), win.height()), pad.safe);
+    let size = Vec2::new(win.width(), win.height());
+    let l = Layout::new(size, pad.safe);
     let px = Val::Px;
     let place = |n: &mut Node, r: Rect| {
         let (x, y, w, h) = (px(r.min.x), px(r.min.y), px(r.width()), px(r.height()));
@@ -745,7 +1011,7 @@ fn draw(
         if n.border_radius != r {
             n.border_radius = r;
         }
-        let c = if pad.fingers.down[k.0].is_some() || !pad.fingers.held[k.0].is_empty() { ON } else { WASH };
+        let c = if !editing && (pad.fingers.down[k.0].is_some() || !pad.fingers.held[k.0].is_empty()) { ON } else { WASH };
         bg.set_if_neq(BackgroundColor(c));
     }
     let labels = LABELS.lock().unwrap().1.clone();
@@ -764,22 +1030,45 @@ fn draw(
         }
     }
     let f = &pad.fingers;
-    let centre = if pad.menu { Some(l.corner) } else { f.stick.map(|(_, c)| c) };
+    let centre = if pad.menu || editing || FIXED_STICK.load(Ordering::Relaxed) { Some(l.corner) } else { f.stick.map(|(_, c)| c) };
     for (s, mut n, mut v) in &mut stick {
         let (d, at) = match s {
-            StickNode::Base => (l.u * 2.6, centre),
-            StickNode::Knob => (l.u * 1.2, centre.map(|c| c + f.tilt * l.reach())),
+            StickNode::Base => (l.u * 2.6 * l.stick_scale, centre),
+            StickNode::Knob => (l.u * 1.2 * l.stick_scale, centre.map(|c| c + if editing { Vec2::ZERO } else { f.tilt * l.reach() })),
         };
         v.set_if_neq(if at.is_some() { Visibility::Inherited } else { Visibility::Hidden });
         if let Some(at) = at {
             place(&mut n, Rect::from_center_size(at, Vec2::splat(d)));
         }
     }
+    let bar = edit_bar(size, pad.safe, l.u);
+    for (ui, mut n, mut v, mut bc) in &mut edit_ui {
+        v.set_if_neq(if editing { Visibility::Inherited } else { Visibility::Hidden });
+        if !editing {
+            continue;
+        }
+        match *ui {
+            EditUi::Bar(i) => {
+                place(&mut n, bar[i]);
+                n.border_radius = BorderRadius::all(px(l.u * 0.25));
+            }
+            EditUi::Box(i) => {
+                let r = if i == 0 {
+                    l.right_cluster().inflate(l.u * 0.2)
+                } else {
+                    Rect::from_center_size(l.corner, Vec2::splat(l.reach() * 2.0 + l.u * 0.35))
+                };
+                place(&mut n, r);
+                n.border_radius = BorderRadius::all(px(l.u * 0.4));
+                *bc = BorderColor::all(if pad.edit.selected as usize == i { EDIT_SEL } else { EDIT_DIM });
+            }
+        }
+    }
 }
 
 /// The pad's nodes: the stick's base and knob, then the buttons: a face button's symbol (`syms`), and each one's word
-/// (`draw` sets them).
-fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE]) {
+/// (`draw` sets them), plus the edit overlay's selection boxes and top toolbar.
+fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option<(Handle<Image>, f32)>; 4]) {
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     let abs = || Node { position_type: PositionType::Absolute, border_radius: BorderRadius::MAX, ..default() };
     // over the composited picture, black bars included: its own (HDR) main texture cleared clear, blended on top (a
@@ -798,6 +1087,15 @@ fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE]) {
         ))
         .id();
     commands.spawn((Ours, Root, full, Visibility::Hidden, UiTargetCamera(camera))).with_children(|p| {
+        for i in 0..2 {
+            p.spawn((
+                EditUi::Box(i),
+                Node { position_type: PositionType::Absolute, border: UiRect::all(Val::Px(2.5)), ..default() },
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.18)),
+                BorderColor::all(EDIT_DIM),
+                Visibility::Hidden,
+            ));
+        }
         p.spawn((StickNode::Base, Node { border: UiRect::all(Val::Px(2.0)), ..abs() }, BackgroundColor(BASE), BorderColor::all(LINE), Visibility::Hidden));
         p.spawn((StickNode::Knob, abs(), BackgroundColor(ON), Visibility::Hidden));
         for k in 0..KEYS.len() {
@@ -809,6 +1107,27 @@ fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE]) {
                     b.spawn((Node { height: Val::Percent(34.0), aspect_ratio: Some(1.0), margin: UiRect::bottom(Val::Percent(4.0)), ..default() }, ImageNode::new(sym.clone())));
                 }
                 b.spawn((Glyph(k), Node::default(), ImageNode::default().with_color(Color::WHITE.with_alpha(a))));
+            });
+        }
+        for (i, img) in bar_imgs.into_iter().enumerate() {
+            let bg = if i == 3 { Color::srgba(0.16, 0.55, 0.28, 0.92) } else { Color::srgba(0.1, 0.1, 0.14, 0.88) };
+            p.spawn((
+                EditUi::Bar(i),
+                Node {
+                    position_type: PositionType::Absolute,
+                    border: UiRect::all(Val::Px(2.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(bg),
+                BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.7)),
+                Visibility::Hidden,
+            ))
+            .with_children(|b| {
+                if let Some((handle, aspect)) = img {
+                    b.spawn((Node { height: Val::Percent(52.0), aspect_ratio: Some(aspect), ..default() }, ImageNode::new(handle)));
+                }
             });
         }
     });
