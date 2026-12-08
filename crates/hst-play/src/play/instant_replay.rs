@@ -482,7 +482,7 @@ pub(super) mod tests {
             app.init_resource::<ReactionRoots>().init_resource::<bodyhit::Posed>().init_resource::<bodyhit::Bones>();
             npcs::sim_plugin(&mut app);
             bodyhit::sim_plugin(&mut app);
-            let (mut games, mut replays, mut asked, mut presses) = (0, 0, None, 0);
+            let (mut games, mut replays, mut asked, mut presses, mut played, mut match_point) = (0, 0, None, 0, 0, false);
             for _ in 0..60 * 60 * 120 {
                 app.world_mut().run_schedule(FixedUpdate);
                 // □ once the board has paused after a won game asks for its replay
@@ -493,15 +493,21 @@ pub(super) mod tests {
                     presses += 1;
                     app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
                 }
+                // outside a replay (which plays from the point's serve, before its game was won) a won game stays won
+                let g = app.world().resource::<Game>();
+                if !g.instant.replaying {
+                    assert!(g.score.games_played >= played, "a won game went back after its replay");
+                    played = g.score.games_played;
+                }
                 let mut r = app.world_mut().resource_mut::<Recorder>();
                 if let (Some(_), Some(_)) = (&r.back, &r.caught_up) {
                     let (back, now) = (r.back.take().unwrap(), r.caught_up.take().unwrap());
                     let won = back.post.as_ref().is_some_and(|p| matches!(p.event, Some(hst_sim::score::Event::Game | hst_sim::score::Event::Set)));
-                    eprintln!("singles {singles} replay {replays}: score {:?} games {:?}, game won {won}, asked {}", back.score.points, back.score.games, now.instant.asked);
                     assert_eq!((back.score.points, back.score.games, back.score.sets), (now.score.points, now.score.games, now.score.sets), "the replay changed the score");
                     games += i32::from(won && !back.score.match_over);
                     replays += 1;
                     let last = back.score.match_over;
+                    match_point |= last && now.instant.asked == presses;
                     // each □ asks for one replay: the replay's own pads (the press among them) ask for none
                     assert_eq!(now.instant.asked, presses, "a replay asked for itself again");
                     same(back, &now);
@@ -512,6 +518,7 @@ pub(super) mod tests {
             }
             assert!(games > 0, "no game-winning point replayed (singles {singles}, {replays} replays)");
             assert!(app.world().resource::<Game>().score.match_over, "the match didn't reach its end (singles {singles})");
+            assert!(match_point, "the match point didn't replay by itself (singles {singles})");
         }
     }
 
