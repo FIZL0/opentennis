@@ -7,7 +7,7 @@ every replay shot's placement and cut timing to the original by eye; no culling 
 
 ## What was measured
 
-- The original, over PINE: `research/b995_replay_cams.py` forced an instant replay after every point of save-state
+- The original, over PINE: `research/journal/2026-12-08-b995-replay-camera-ground/scripts/b995_replay_cams.py` forced an instant replay after every point of save-state
   slot 5's bot match and recorded, per vsync while a replay ran, the shot on screen, the shot camera's number, the
   game's reference-frame table and its camera eye and look. 30000 frames gave 22 replays and 9473 samples:
   `context/b995/run1/cams.bin` (test copy: `fixtures/replay_cams_s05.bin`, git-ignored).
@@ -59,7 +59,7 @@ every replay shot's placement and cut timing to the original by eye; no culling 
   test before the fix.
 - `tools/check.sh -p hst-play replay_camera`: 6 tests pass, `the_replay_eye_stays_above_the_ground` among them.
 - Follow-up: B1000 (the orbit side's state part, the remaining eye offsets). Note on B996 (cut timing).
-- Source and results: `research/b995_replay_cams.py`, `context/b995/run1/cams.bin`.
+- Source and results: `research/journal/2026-12-08-b995-replay-camera-ground/scripts/b995_replay_cams.py`, `context/b995/run1/cams.bin`.
 
 ## Not verified / not 1:1
 
