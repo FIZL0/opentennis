@@ -1217,4 +1217,48 @@ mod tests {
         assert_eq!(names(&mut app), ["Xbox"]);
         hst_base::seats::hold_touch(false);
     }
+
+    /// B985: in a match the touch pad's □ is off the pad through the rally, on it saying Replay once the point's
+    /// replay can be asked for (after the point, and as each replay ends while Replays per Point, 2 here, allows
+    /// another), and off once they're used up, by the systems that set it.
+    #[test]
+    fn square_shows_while_a_replay_can_be_asked_for() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        use bevy::ecs::system::RunSystemOnce;
+        use super::super::Phase;
+        let _held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let mut app = super::super::instant_replay::tests::app(false);
+        app.insert_resource(crate::replay_choice::Choice { per_point: 2, ..Default::default() });
+        app.insert_resource(super::super::controls::Bindings::default());
+        app.init_resource::<Drawn>();
+        // whether □ was seen off in a rally, and on (then pressed) / off with 0, 1, 2 of the point's replays asked
+        let (mut rally, mut asked, mut used) = (false, [false; 2], false);
+        for _ in 0..60 * 60 * 6 {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.world_mut().run_system_once(menu_form).unwrap();
+            app.world_mut().run_system_once(relabel).unwrap();
+            let g = app.world().resource::<super::super::Game>();
+            let i = &g.instant;
+            let (on, word) = (!hidden(SQUARE), LABELS.lock().unwrap().1[SQUARE].clone());
+            let post = g.phase == Phase::Post && i.shown != 0 && !i.pending;
+            if g.phase == Phase::Rally && !i.replaying {
+                assert!(!on, "□ on the pad in a rally");
+                rally = true;
+            } else if post && i.point_asked < 2 && (asked[0] || !i.replaying) && !asked[i.point_asked as usize] {
+                let n = i.point_asked;
+                assert!(on && word == "Replay", "□ not on the pad saying Replay with {n} replays asked ({on}, {word:?})");
+                asked[n as usize] = true;
+                app.world_mut().resource_mut::<super::super::Pads>().slots[0].serve = true;
+            } else if post && i.point_asked == 2 {
+                assert!(!on, "□ still on the pad with the point's replays used up");
+                used = true;
+                break;
+            }
+        }
+        MENU.store(true, Ordering::Relaxed);
+        *LABELS.lock().unwrap() = (false, [const { String::new() }; 8]);
+        assert!(rally && asked == [true; 2] && used, "the match never got there (rally {rally}, asked {asked:?}, used up {used})");
+    }
 }
