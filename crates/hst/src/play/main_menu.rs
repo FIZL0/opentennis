@@ -720,7 +720,7 @@ enum Screen {
     /// F109: the touch pad's own page (Touch Layout, Fixed Stick, Edit Touch Layout, Vibration), only on a touch
     /// screen (`touch_page`). Before Gameplay so `slide::settings`' `Display..=Gameplay` holds it.
     TouchControls,
-    /// M167: how matches play (offline Rules, match rumble) and the touch pad's Vibration (was Mobile, B118).
+    /// M167: how matches play (offline Rules, match rumble); F109: the touch pad's rows moved to `TouchControls`.
     Gameplay,
     Mode,
     Assign,
