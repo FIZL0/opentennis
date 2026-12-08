@@ -746,7 +746,7 @@ pub(super) mod tests {
     fn watch(g: Res<Game>, mut c: ResMut<Changes>) {
         let now = tally(&g.score);
         if c.1.as_ref().is_some_and(|l| *l != now) {
-            c.0.push((g.instant.ticks, g.instant.replaying, now.clone()));
+            c.0.push((g.instant.ticks, g.instant.replaying, now));
         }
         c.1 = Some(now);
     }
@@ -805,7 +805,7 @@ pub(super) mod tests {
             let (score, changes, _) = first_point(true, skip);
             // the serve's state goes back in at the end of the tick that asked, so the next tick sees it
             let back = changes.get(1).map(|c| (c.1, &c.2));
-            let ok = changes.len() == 3 && changes[0] == (*at, false, after.clone()) && back == Some((true, &start)) && changes[2] == (*at, true, after.clone());
+            let ok = changes.len() == 3 && changes[0] == (*at, false, *after) && back == Some((true, &start)) && changes[2] == (*at, true, *after);
             assert!(ok, "want: award at tick {at}, back to {start:?} in the replay, the same award again (skip {skip}); got {changes:?}");
             assert_eq!(format!("{score:?}"), format!("{plain:?}"), "the score after the replay isn't the one without it (skip {skip})");
         }
