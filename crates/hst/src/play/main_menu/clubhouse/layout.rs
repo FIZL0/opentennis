@@ -145,6 +145,24 @@ pub(super) fn lay(view: [f32; 4], rows: &[Row]) -> Lay {
     Lay { view: [l0, t0, r0, b0 + 16.0], tiles, pills, toggle }
 }
 
+/// B980: whether the Clubhouse is laid out round the touch pad: only while it is on screen (its gamepad connected,
+/// `takeover::watch`). A controller in hand hides it, and the home lays out as on desktop: the tiles at the desktop
+/// height with their taglines, the header in the corner.
+pub(super) fn touch_laid(m: &Menu) -> bool {
+    m.takeover_touch().is_some()
+}
+
+/// B980: the Clubhouse's room: below the touch pad's shoulder row while playing by touch (`Menu::club_view`), the
+/// whole view otherwise.
+pub(super) fn home_view(m: &Menu) -> [f32; 4] {
+    room(m, touch_laid(m))
+}
+
+/// `home_view` with the touch pad up (`touch`) or not.
+pub(super) fn room(m: &Menu, touch: bool) -> [f32; 4] {
+    if touch { m.club_view() } else { m.grid.view }
+}
+
 /// Cuts the quads drawn since `from` to `rect` (pictures and words keep their place: the source is cut alike), dropping
 /// those wholly outside.
 pub(super) fn clip(d: &mut Draw, from: usize, [l, t, r, b]: [f32; 4]) {

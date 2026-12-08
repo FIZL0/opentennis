@@ -114,7 +114,7 @@ pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::
     let sel = m.sel.min(rows.len().checked_sub(1)?);
     let shown = shown(&rows);
     let k = shown.iter().position(|&(i, _)| i == sel)?;
-    let lay = lay(m.club_view(), &rows);
+    let lay = lay(home_view(m), &rows);
     let [x0, y0, w0, h0] = *lay.tiles.get(k)?;
     // its size as drawn chosen (`tiles`; B816b: not grown), and B809: breathing about its centre as drawn this frame
     let grow = 0.0;

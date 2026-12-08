@@ -46,6 +46,8 @@ mod tests_page_first;
 mod tests_profile;
 #[cfg(test)]
 mod tests_find_kept;
+#[cfg(test)]
+mod tests_pad_home;
 mod tiles;
 
 use self::backdrop::*;
@@ -237,7 +239,7 @@ impl Menu {
         let sel = self.sel.min(rows.len() - 1);
         let on_switch = rows[sel] == Row::Switch;
         if k.up || k.down || k.left || k.right {
-            let lay = lay(self.club_view(), &rows);
+            let lay = lay(home_view(self), &rows);
             let rects = lay.rects(&rows);
             // ↑ from the top tiles: the switch over them (not a pill beside it)
             let top = lay.tiles.first().map_or(f32::MIN, |t| t[1]);
@@ -460,7 +462,7 @@ pub(super) fn moves(m: &Menu) -> bool {
     if rows[sel] == Row::Switch {
         return true;
     }
-    let rects = lay(m.club_view(), &rows).rects(&rows);
+    let rects = lay(home_view(m), &rows).rects(&rows);
     [Press { left: true, ..Default::default() }, Press { right: true, ..Default::default() }]
         .into_iter()
         .any(|k| super::online::pill_step(&rects, sel, k) != sel)
@@ -469,7 +471,7 @@ pub(super) fn moves(m: &Menu) -> bool {
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     let rows = m.main_rows();
     let sel = m.sel.min(rows.len() - 1);
-    let lay = lay(m.club_view(), &rows);
+    let lay = lay(home_view(m), &rows);
     let t = d.clock;
     let hour = hour(t);
     let (top, low, wash) = time_of_day(hour);
