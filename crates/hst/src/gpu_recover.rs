@@ -130,6 +130,7 @@ fn on_render_error(error: &RenderError, main: &mut World, render: &mut World) ->
 /// loads its court and pictures from the disc anew.
 fn back_to_menu(main: &mut World) {
     if !main.contains_resource::<crate::mode::Next>() {
+        warn!("no mode to leave after the device loss: textures uploaded before it stay blank");
         return;
     }
     crate::play::glyph_sheet::forget();
