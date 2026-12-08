@@ -67,6 +67,8 @@ pub(super) fn fill(
 
 pub fn plugin(app: &mut App) {
     legend::plugin(app);
+    // B983: the instant replay's own marker and button hints, for every device
+    app.add_plugins(super::instant_replay::hints::plugin);
     app.add_systems(PostUpdate, fill.before(legend::draw));
 }
 

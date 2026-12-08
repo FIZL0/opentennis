@@ -23,6 +23,9 @@ use crate::replay_choice::{self, Replays};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+/// B983: the replay marker and the □/○ hints on screen.
+pub(super) mod hints;
+
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;
 const TRIANGLE: u16 = hst_sim::replay::Pad::TRIANGLE;

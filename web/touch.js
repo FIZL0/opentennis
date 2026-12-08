@@ -327,8 +327,8 @@ const side = index => {
       if (on) [base, knob].forEach(centre);
     },
     label: (words, play) => layout.forEach(([k, , cls], i) => {
-      // □ does nothing in a match: hidden there
-      if (k === 'square') root.querySelector('[data-b="square"]').hidden = play;
+      // □ does nothing in a match but ask for the point's replay (B983: it says "Replay" then): hidden otherwise
+      if (k === 'square') root.querySelector('[data-b="square"]').hidden = play && !words[i];
       const el = root.querySelector(`[data-b="${k}"] i`);
       const word = words[i] ?? '';
       if (el.textContent === word) return;
