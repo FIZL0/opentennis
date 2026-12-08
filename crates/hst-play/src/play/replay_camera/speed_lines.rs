@@ -10,8 +10,8 @@
 //! B1023: the original draws the fan after the court floor and the sky but under the props and players (a pillar
 //! in front cuts the streaks off). On a disc court the fan is laid that way, on the floor's and the sky's own meshes
 //! (`hst_base::speed_lines`, one pair of draws per mesh, kept on the mesh's place each frame); the mesh above is then
-//! only the stand-in for a court with no floor and sky meshes known (a mod court), where it lies over everything in
-//! the 3D picture. The HUD stays on top.
+//! only the stand-in for a court with no floor and sky meshes known, where it lies over everything in the 3D picture.
+//! The HUD stays on top. B1024: a mod court's are its draws' floor and sky parts (`hst_base::court_mod::SpeedLinesFloor`).
 //!
 //! Presentation only: nothing here writes the match, its random numbers or its timing.
 
@@ -26,6 +26,7 @@ use bevy::transform::TransformSystems;
 
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::platform::collections::HashSet;
+use hst_base::court_mod::SpeedLinesFloor;
 use hst_base::gs::GsMaterial;
 use hst_base::speed_lines::{self as court_draw, SpeedLinesMaterial};
 use hst_base::weather::CourtLook;
@@ -207,7 +208,8 @@ fn draw(
     }
 }
 
-/// Draw every court floor and sky mesh (the hole, the sky, `_clo`, `_acc`, `_bg`) again with the fan while it shows:
+/// Draw every court floor and sky mesh (the hole, the sky, `_clo`, `_acc`, `_bg`; a mod court's floor and sky parts)
+/// again with the fan while it shows:
 /// the pairs are made when the court comes (and for any part found later), follow the part's mesh and whether it's
 /// shown, and go with it.
 #[allow(clippy::type_complexity)]
@@ -216,19 +218,20 @@ fn lay_on_court(
     fan: Res<Fan>,
     look: Option<Res<CourtLook>>,
     materials: Option<ResMut<Assets<SpeedLinesMaterial>>>,
-    court: Query<(Entity, &Mesh3d, &MeshMaterial3d<GsMaterial>, &InheritedVisibility)>,
+    court: Query<(Entity, &Mesh3d, &MeshMaterial3d<GsMaterial>, &InheritedVisibility, Option<&SpeedLinesFloor>)>,
     mut copies: Query<(Entity, &OnCourt, &mut Mesh3d, &mut Visibility), Without<MeshMaterial3d<GsMaterial>>>,
     mut laid: Local<Laid>,
 ) {
     let Some(mut materials) = materials else { return };
     for (e, of, mut mesh, mut vis) in &mut copies {
-        let Ok((_, part, _, shown)) = court.get(of.0) else {
+        let Ok((_, part, _, shown, floor)) = court.get(of.0) else {
             laid.parts.remove(&of.0);
             commands.entity(e).despawn();
             continue;
         };
-        if mesh.0 != part.0 {
-            mesh.0 = part.0.clone();
+        let lies_on = floor.map_or(&part.0, |f| &f.0);
+        if mesh.0 != *lies_on {
+            mesh.0 = lies_on.clone();
         }
         vis.set_if_neq(if fan.0.is_some() && shown.get() { Visibility::Inherited } else { Visibility::Hidden });
     }
@@ -245,14 +248,15 @@ fn lay_on_court(
         return;
     }
     let draws = draws.clone();
-    for (part, mesh, m, _) in &court {
+    for (part, mesh, m, _, floor) in &court {
         let id = m.0.id();
-        if laid.parts.contains(&part) || !(look.holes.contains(&id) || look.skies.contains(&id) || look.bg.contains(&id)) {
+        if laid.parts.contains(&part) || !(floor.is_some() || look.holes.contains(&id) || look.skies.contains(&id) || look.bg.contains(&id)) {
             continue;
         }
+        let mesh = floor.map_or(&mesh.0, |f| &f.0);
         laid.parts.insert(part);
         for d in &draws {
-            commands.spawn((OnCourt(part), Mesh3d(mesh.0.clone()), MeshMaterial3d(d.clone()), Transform::default(), Visibility::Hidden, NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
+            commands.spawn((OnCourt(part), Mesh3d(mesh.clone()), MeshMaterial3d(d.clone()), Transform::default(), Visibility::Hidden, NoFrustumCulling, NotShadowCaster, NotShadowReceiver));
         }
     }
 }

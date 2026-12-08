@@ -281,10 +281,26 @@ fn scene_off(commands: &mut Commands, s: &mut Store, doc: &gltf::Document, blob:
             }
             let wide = !sky && bounds(&m, &rest).is_some_and(surrounds_play);
             let flat = !sky && !wide && bounds(&m, &rest).is_some_and(on_ground);
+            let light_effect = p.material().name().is_some_and(|m| m.ends_with("@add") || m.ends_with("@sub"));
+            let floor = if skinned.is_some() || light_effect {
+                Floor::Nothing
+            } else if sky || wide || flat {
+                Floor::All
+            } else {
+                floor_part(&m, rest[0])
+            };
             let m = s.meshes.add(m);
+            let floor = match floor {
+                Floor::All => Some(m.clone()),
+                Floor::Part(f) => Some(s.meshes.add(f)),
+                Floor::Nothing => None,
+            };
             for mat in &mats[p.material().index().unwrap_or(mats.len() - 1)] {
                 let mat = if wide { panorama(s, mat, PANORAMA) } else if flat { panorama(s, mat, GROUND) } else { mat.clone() };
                 let mut e = commands.spawn((Mesh3d(m.clone()), MeshMaterial3d(mat), Transform::default(), ChildOf(nodes[&n.index()])));
+                if let Some(f) = &floor {
+                    e.insert(SpeedLinesFloor(f.clone()));
+                }
                 if let Some(sk) = &skinned {
                     e.insert((sk.clone(), crate::cull::Cullable));
                     if let Some(cv) = clear.and_then(|c| clears.get_mut(&c)) {
@@ -370,6 +386,45 @@ pub fn ground(c: &Court, singles: bool) -> Vec<[Vec3; 3]> {
     let tris = triangles(c, singles);
     let opaque: Vec<[Vec3; 3]> = tris.iter().filter(|(t, blend)| !blend && flat(t)).map(|(t, _)| *t).collect();
     tris.into_iter().filter(|(t, blend)| !blend || !opaque.iter().any(|o| lies_on(t, o))).map(|(t, _)| t).collect()
+}
+
+/// B1024: the part of a court mod draw that is floor or sky, which the instant replay still shot's speed lines lie on
+/// (`hst-play` `replay_camera/speed_lines.rs`), as they lie on a disc court's floor and sky meshes and not on what
+/// stands on them: the whole mesh for the sky, a panorama and a ground piece, else only its [`on_floor`] triangles (a
+/// court file holds the floor and the props in one mesh). Not on a skinned mesh or a light pool or ray.
+#[derive(Component)]
+pub struct SpeedLinesFloor(pub Handle<Mesh>);
+
+/// How much of a draw's mesh is floor.
+enum Floor {
+    All,
+    Part(Mesh),
+    Nothing,
+}
+
+/// Highest and lowest a floor triangle's corners lie (m from the court's level).
+const FLOOR_REACH: f32 = 0.5;
+
+/// A triangle of the floor (game space, up −y): lying flat at the court's level.
+fn on_floor(t: &[Vec3; 3]) -> bool {
+    flat(t) && t.iter().all(|v| v.y.abs() < FLOOR_REACH)
+}
+
+/// The floor of a mesh (`rest`: its node's matrix to game space): all of it, a copy with only its floor triangles, or
+/// none.
+fn floor_part(m: &Mesh, rest: Mat4) -> Floor {
+    let (Some(VertexAttributeValues::Float32x3(pos)), Some(Indices::U32(idx))) = (m.attribute(Mesh::ATTRIBUTE_POSITION), m.indices()) else { return Floor::Nothing };
+    let at: Vec<Vec3> = pos.iter().map(|v| rest.transform_point3(Vec3::from(*v))).collect();
+    let keep: Vec<u32> = idx.as_chunks::<3>().0.iter().filter(|t| on_floor(&t.map(|i| at[i as usize]))).flatten().copied().collect();
+    if keep.is_empty() {
+        Floor::Nothing
+    } else if keep.len() == idx.len() {
+        Floor::All
+    } else {
+        let mut f = m.clone();
+        f.insert_indices(Indices::U32(keep));
+        Floor::Part(f)
+    }
 }
 
 /// A triangle lying flat (game up −y, either winding: normal at least 45° up).
@@ -1066,5 +1121,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// B1024: a court mesh holding the floor and a prop standing on it (a pillar, a raised stand's top) gives the speed
+    /// lines its floor only; an all-floor mesh is used whole, a prop alone not at all.
+    #[test]
+    fn the_speed_lines_lie_on_a_court_meshs_floor_only() {
+        let quad = |c: [[f32; 3]; 4]| [c[0], c[1], c[2], c[0], c[2], c[3]];
+        // game up is −y: the court floor, a pillar's side, a stand's top 3 m up
+        let floor = quad([[-5.0, 0.0, -5.0], [5.0, 0.0, -5.0], [5.0, 0.0, 5.0], [-5.0, 0.0, 5.0]]);
+        let pillar = quad([[8.0, 0.0, 0.0], [9.0, 0.0, 0.0], [9.0, -4.0, 0.0], [8.0, -4.0, 0.0]]);
+        let stand = quad([[10.0, -3.0, 0.0], [12.0, -3.0, 0.0], [12.0, -3.0, 2.0], [10.0, -3.0, 2.0]]);
+        let mesh = |tris: Vec<[f32; 3]>| {
+            let n = tris.len() as u32;
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, tris).with_inserted_indices(Indices::U32((0..n).collect()))
+        };
+        let Floor::Part(f) = floor_part(&mesh([floor, pillar, stand].concat()), Mat4::IDENTITY) else { panic!("not a part") };
+        assert_eq!(f.indices().map(|i| i.iter().collect::<Vec<_>>()), Some((0..6).collect()));
+        assert!(matches!(floor_part(&mesh(floor.to_vec()), Mat4::IDENTITY), Floor::All));
+        assert!(matches!(floor_part(&mesh([pillar, stand].concat()), Mat4::IDENTITY), Floor::Nothing));
+        // the node's matrix counts: the floor 3 m down in its own space, raised to the court's level
+        assert!(matches!(floor_part(&mesh(stand.to_vec()), Mat4::from_translation(Vec3::new(0.0, 3.0, 0.0))), Floor::All));
+    }
+
+    /// B1024: every court mod under `$HST_MODS` has floor under the middle of the court for the speed lines.
+    #[test]
+    fn every_court_mod_has_floor_for_the_speed_lines() {
+        let Ok(root) = std::env::var("HST_MODS") else { return eprintln!("no HST_MODS, skipped") };
+        let courts = crate::mods_court::list(std::path::Path::new(&root));
+        for c in &courts {
+            let p = [Vec3::ZERO; 3];
+            assert!(triangles(c, false).iter().any(|(t, _)| on_floor(t) && lies_on(&p, t)), "{}: no floor mid-court", c.id);
+        }
+        eprintln!("{} court mods have floor for the speed lines", courts.len());
     }
 }
