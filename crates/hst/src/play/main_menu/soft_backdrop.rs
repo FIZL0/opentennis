@@ -172,7 +172,7 @@ fn to_srgb(c: f32) -> f32 {
 pub(super) fn soften(rgba: &[u8], [w, h]: [u32; 2], r: &Recipe) -> Vec<u8> {
     let (wu, hu) = (w as usize, h as usize);
     let lut: Vec<f32> = (0..256).map(|v| to_linear(v as f32 / 255.0)).collect();
-    let lin: Vec<[f32; 4]> = rgba.chunks_exact(4).map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize], p[3] as f32 / 255.0]).collect();
+    let lin: Vec<[f32; 4]> = rgba.as_chunks::<4>().0.iter().map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize], p[3] as f32 / 255.0]).collect();
     // the photo's texels per disc texel (a replaced, larger photo)
     let (kx, ky) = (w as f32 / PHOTO[0], h as f32 / PHOTO[1]);
     let [r0, rn] = [r.rows[0] * ky, (r.rows[1] * ky).max(1.0)];
