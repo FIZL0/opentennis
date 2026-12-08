@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn the_fan_draws_after_the_floor_and_its_shadows_and_before_what_stands_on_it() {
         // the hole's last material, the projected shadows, a prop at 500 m
-        assert!(-1.0e6 + 200.0 * 1.0e3 < CLEAR_ORDER && -5.0e5 < CLEAR_ORDER);
-        assert!(CLEAR_ORDER + 1.0e3 < ADD_ORDER && ADD_ORDER + 1.0e3 < -500.0);
+        const { assert!(-1.0e6 + 200.0 * 1.0e3 < CLEAR_ORDER && -5.0e5 < CLEAR_ORDER) };
+        const { assert!(CLEAR_ORDER + 1.0e3 < ADD_ORDER && ADD_ORDER + 1.0e3 < -500.0) };
     }
 }
