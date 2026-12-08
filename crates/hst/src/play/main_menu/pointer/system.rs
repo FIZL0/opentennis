@@ -54,6 +54,7 @@ pub(in crate::play) fn pointer(
     mut pending: ResMut<Pending>,
     mut st: Local<State>,
     menu: Option<Res<Menu>>,
+    pinned: Option<Res<PinnedView>>,
 ) {
     // B964: a click that opens another window (a folder, a link) hands it the focus before the button comes up, so
     // its release never arrives: let go of every button as the focus goes (Bevy does this for keys), or the next press
@@ -76,10 +77,14 @@ pub(in crate::play) fn pointer(
     let screen = size;
     let splash = menu.as_ref().is_some_and(|m| m.splash_open());
     // B117: measured in the view (a fixed aspect ratio's centred rect)
-    let off = widescreen::view(size).min;
-    let size = widescreen::in_view(size, off).0;
+    // (T150: or the whole window at a pinned Menu Size, as a test sets it)
+    let (off, k) = match pinned.as_deref() {
+        Some(&PinnedView(k)) => (Vec2::ZERO, k),
+        None => (widescreen::view(size).min, widescreen::menu_scale()),
+    };
+    let size = if pinned.is_some() { size } else { widescreen::in_view(size, off).0 };
     let aspect = size.x / size.y;
-    let at = |p: Vec2, slop: f32| hit_at(&hits.0, (p - off) / size, aspect, widescreen::menu_scale(), slop);
+    let at = |p: Vec2, slop: f32| hit_at(&hits.0, (p - off) / size, aspect, k, slop);
     let mut out = |a: Option<Act>, tap: bool| pending.0.extend(a.map(|a| (a, tap)));
     let mut at_now = AT.lock().unwrap_or_else(|e| e.into_inner());
     let now = time.elapsed_secs();
@@ -106,7 +111,7 @@ pub(in crate::play) fn pointer(
         }
     }
     if let Some((id, start, last, dragged)) = st.finger.as_mut() {
-        let menu_at = |c: Vec2| to_menu((c - off) / size, aspect, widescreen::menu_scale());
+        let menu_at = |c: Vec2| to_menu((c - off) / size, aspect, k);
         if let (Some(t), Some((p, carried))) = (touches.get_pressed(*id), st.finger_card.as_mut()) {
             // F31a: past `DRAG_CARD` the card follows the finger
             if *carried != Some(t.position()) && (carried.is_some() || (t.position() - *start).length() / size.y * 448.0 >= DRAG_CARD) {
@@ -189,7 +194,7 @@ pub(in crate::play) fn pointer(
     let (mouse_at, on_assign) = (st.mouse, menu.as_ref().is_some_and(|m| matches!(m.screen, Screen::Assign | Screen::Confirm)));
     if let Some((p, start, carried)) = st.press.as_mut() {
         let now_at = mouse_at.unwrap_or(*start);
-        let menu_at = |c: Vec2| to_menu((c - off) / size, aspect, widescreen::menu_scale());
+        let menu_at = |c: Vec2| to_menu((c - off) / size, aspect, k);
         if !mouse.pressed(MouseButton::Left) {
             if carried.is_some() {
                 out(Some(Act::Land(*p, menu_at(now_at))), true);

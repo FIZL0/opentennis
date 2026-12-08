@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **T150** (follow-up, critical) make the test `play::main_menu::clubhouse::tests_profile::profile_name_row_live_clicks` robust: it failed under load in B990's merge gate and passed alone. Find what it races (wall-clock time, shared ports or files, other processes) and remove that, rather than widening a timeout (filed 2026-12-08) | test: play::main_menu::clubhouse::tests_profile::profile_name_row_live_clicks
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
@@ -27,6 +26,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
+- [ ] **T151** (follow-up, normal) make the mouse tests in crates/hst/src/play/main_menu/pointer/tests.rs that drive the pointer system (resting_mouse_keeps_the_pads_cursor and the two others taking MOUSE_TESTS) insert pointer::PinnedView(1.0), as T150 did for the profile tests: they read the process-wide Menu Size and view that parallel tests change | files: crates/hst/src/play/main_menu/pointer/tests.rs | after: T150
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
