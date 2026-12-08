@@ -148,6 +148,11 @@ impl ReplayCamera {
         self.on && self.shot.as_ref().is_some_and(|s| (6..=10).contains(&s.number))
     }
 
+    /// B1016: the still shot is on screen (`speed_lines` draws over it).
+    fn still_on(&self) -> bool {
+        self.on && self.shot.as_ref().is_some_and(|s| s.number == cutaway::STILL)
+    }
+
     fn start(&mut self, n: u8, listed: bool) {
         info!("replay camera {n:#x}");
         let mut shot = Shot::new(&self.shots, n, cutaway::replay_mirror(n, self.side));
@@ -269,6 +274,7 @@ pub(super) fn uncull(mut commands: Commands, g: Option<Res<Game>>, mut held: Loc
 /// B995's systems: the replay floor and the replay's cull hold.
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ReplayFloor>().add_systems(Update, (floor, uncull));
+    speed_lines::plugin(app);
 }
 
 pub(super) fn step(
@@ -525,6 +531,8 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
 }
 
 impl super::snapshot::Wire for ReplayCamera {}
+
+mod speed_lines;
 
 #[cfg(test)]
 mod feel;

@@ -27,9 +27,9 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B1016** (follow-up, normal) Instant replay still shot (0x52): draw the original's radial speed lines over the picture while it holds (B1014 saw them on every still shot; ours has none). Presentation: match by eye beside a PCSX2 screenshot. | files: crates/hst-play/src/play/replay_camera.rs, crates/hst-base/** | after: B1014
 - [ ] **B1020** (follow-up, normal) Online lobby: actually stop a mod download nobody needs any more. B1017 drops a repicked or Never'd mod from the wait, but the mod store fetch or the peer transfer keeps running to its end (no cancel command in the network thread), using bandwidth (Discord: ping 80000 ms over a VPN while downloads ran). Add a cancel for a wanted pack (store fetch and peer/host relay), sent when the menu drops it. Check: a test that a dropped hash sends the cancel and the network thread stops forwarding it. | files: crates/hst-base/src/net.rs, crates/hst-base/src/net/thread.rs, crates/hst-base/src/modstore.rs, crates/hst/src/play/main_menu/online/mod_fetch.rs | after: B1017
 - [ ] **B1022** (follow-up, normal) Instant replays (user, live test 2026-12-08): the replay seems to start late in the rally, cuts between cameras too quickly, and seems to lack the original's camera angles and slow motion. Compare a replay of ours side by side with the original's (PCSX2, slot 5, forced replays) for when it starts, how long each shot is held, and where slow motion kicks in, and match by eye. | files: crates/hst-play/src/play/instant_replay.rs, crates/hst-play/src/play/replay_camera.rs | after: B1015
+- [ ] **B1023** (follow-up, normal) Instant replay still shot speed lines: draw them under props and players but over the sky and court floor, as the original does (B1016 draws them over the whole 3D picture). Presentation: by eye beside a PCSX2 screenshot. | files: crates/hst-play/src/play/replay_camera/speed_lines.rs, crates/hst-base/** | after: B1016
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
