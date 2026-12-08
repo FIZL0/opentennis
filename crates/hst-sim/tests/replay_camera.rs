@@ -91,6 +91,8 @@ fn every_replay_shot_on_the_games_frames() {
         if cut || cur.as_ref().is_none_or(|c| c.0 != number) {
             runs.extend(cur.take());
             if number != 0 && number < 0x61 {
+                // a replay every point: the cut-away before each turns the side, the replay turns it back, so every
+                // replay starts on the same side (`replay_sides_follow_the_cut_aways` checks the alternation)
                 cur = Some((number, v, Shot::new(&shots, number, replay_mirror(number, true)), vec![]));
             }
         }
