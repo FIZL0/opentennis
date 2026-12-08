@@ -34,10 +34,14 @@ fn arrows_reach_every_row_on_home() {
             // fresh, and after a match (its save a Continue tile)
             for saved in [false, true] {
                 let base = if saved { super::super::continue_screen::tests::with_saves(2) } else { Menu::default() };
-                let m = Menu { screen: Screen::Main, grid: super::super::Grid::fit_at(aspect, k), ..base };
-                let got = reached(&m);
-                for r in m.main_rows() {
-                    assert!(got.contains(&r), "{aspect} at {k}, saved {saved}: {r:?} never reached ({got:?})");
+                // and with the Online toggle on (back home from an online match)
+                for party in [Party::Solo, Party::Online] {
+                    let mut m = Menu { screen: Screen::Main, grid: super::super::Grid::fit_at(aspect, k), ..base.clone() };
+                    m.club.party = party;
+                    let got = reached(&m);
+                    for r in m.main_rows() {
+                        assert!(got.contains(&r), "{aspect} at {k}, saved {saved}, {party:?}: {r:?} never reached ({got:?})");
+                    }
                 }
             }
         }
