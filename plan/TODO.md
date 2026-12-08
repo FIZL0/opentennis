@@ -9,6 +9,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Next (user priorities, in order)
 
 - [ ] **B994** (follow-up, high) Point isn't scored after an instant replay (user 2026-12-08): after a replay plays out the score doesn't count the point. Reproduce (CPU match, let a decision replay run and press □ for one), compare the scoreboard before/during/after the replay with the original in PCSX2 at the same moment, and fix so the point lands exactly once at the same time the original awards it; a test plays a point with a replay and checks the score after it matches the run without one. | files: crates/hst-play/src/play/instant_replay.rs, crates/hst-play/src/play/snapshot.rs, crates/hst-play/src/play.rs
+- [ ] **B995** (follow-up, high) Instant replay camera sometimes sits under the court (user 2026-12-08): during a replay some shots put the eye in the ground. Find which replay shot (serve, marked shot, closing) and which points cause it, compare with the original's replay camera at the same point in PCSX2 (screenshots side by side in context/), and fix the shot placement so it matches the original by eye and never goes below the court; a test runs the replay picks over recorded points and checks the eye height stays above the ground. | files: crates/hst-play/src/play/replay_camera.rs, crates/hst-sim/src/cutaway.rs, crates/hst-sim/tests/replay_camera.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
