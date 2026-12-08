@@ -27,7 +27,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B989** (follow-up, normal) An instant replay lets rand() run on as the original does (no restore at replay start, plus the original's fast-forward draws at replay start), so points after a replay get the same seeds as the original; B984 found the original never rewinds rand() and the next point's seed differs after a replay (research/b984_rand_replay.py) | files: crates/hst-play/src/play/instant_replay.rs, crates/hst-play/src/play/snapshot.rs | after: B984
 - [ ] **B990** (follow-up, normal) Check which replay cameras count as far for the replay smash burst's 0.5 smaller clods: the spec says camera modes 6..10 (five close-ups) but ReplayCamera::close_up covers four shots; B984 uses !close_up() | files: crates/hst-play/src/play/replay_camera.rs, crates/hst-play/src/play/bounce_debris.rs | after: B984
 - [ ] **B991** (follow-up, normal) Record a forced grass replay's first-bounce blades (size, spins, motion, aging) and clay clods from PCSX2 and make the replay bounce debris pool bit-exact against it; B984 ported it from the spec and checked only draw counts | files: crates/hst-sim/src/effect.rs, crates/hst-sim/tests/bounce_debris.rs | after: B984
 ### Stretch
