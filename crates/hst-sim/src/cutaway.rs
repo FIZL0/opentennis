@@ -402,9 +402,8 @@ pub const STILL_TICKS: i32 = 31;
 const HANDS_TO_STILL: usize = 0xb8;
 
 impl Shot {
-    /// B1014: this close-up hands over to the [`STILL`] shot at the hit.
-    /// The ease clock (`rec::EASE_FRAMING`) counts drawn frames: a tick held on screen for `n` more frames (the
-    /// replay's slow motion) moves it on by `n`.
+    /// B1014: the framing ease clock (`rec::EASE_FRAMING`) counts drawn frames: a tick held on screen for `n` more
+    /// frames (the replay's slow motion) moves it on by `n`.
     pub fn held_frames(&mut self, n: u32) {
         self.steps += n;
     }
