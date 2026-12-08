@@ -135,7 +135,7 @@ impl ReplayCamera {
 
     fn start(&mut self, n: u8, listed: bool) {
         info!("replay camera {n:#x}");
-        self.shot = Some(Shot::new(&self.shots, n, false));
+        self.shot = Some(Shot::new(&self.shots, n, cutaway::replay_mirror(n)));
         self.listed = listed;
         self.snap = None; // taken by `show`
     }
@@ -198,7 +198,60 @@ fn rebuilt(at: &At, b: &M4) -> [M4; 5] {
     at.map(|[z, l]| cutaway::facing(z, std::array::from_fn(|i| b[3][i] + l[0] * b[0][i] + l[1] * b[1][i] + l[2] * b[2][i])))
 }
 
-pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<Args>, q: Query<(&Figure, &Motion)>) {
+/// B995: how far the replay's eye stays above the ground under it (the original's lowest replay eyes sit 1 cm up).
+const CLEAR: f32 = 0.01;
+
+/// B995: what a replay's eye stays above: the court mod's flat pieces lying on its ground, up to half a metre high
+/// (a layer of leaves over the court surface, a raised walk), as triangles in game space. Empty on a disc court:
+/// its ground is the court plane.
+#[derive(Resource, Default)]
+pub(super) struct ReplayFloor(Vec<[Vec3; 3]>);
+
+impl ReplayFloor {
+    /// The ground's height under `eye` (game space: up is −y).
+    fn under(&self, eye: [f32; 3]) -> f32 {
+        let (x, z) = (eye[0], eye[2]);
+        self.0.iter().fold(0.0f32, |top, t| {
+            let side = |a: Vec3, b: Vec3| (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x);
+            let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+            if !(s.iter().all(|&s| s >= 0.0) || s.iter().all(|&s| s <= 0.0)) {
+                return top;
+            }
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            top.min(t[0].y - (n.x * (x - t[0].x) + n.z * (z - t[0].z)) / n.y)
+        })
+    }
+
+    /// Keeps `eye` [`CLEAR`] above the ground under it.
+    fn lift(&self, eye: &mut [f32; 3]) {
+        eye[1] = eye[1].min(self.under(*eye) - CLEAR);
+    }
+}
+
+/// B995: the replay floor's triangles, once a match with a court mod is set up.
+pub(super) fn floor(mut commands: Commands, court: Option<Res<crate::mods_court::MatchCourt>>, g: Option<Res<Game>>, mut done: Local<bool>) {
+    let Some(g) = g else { return };
+    if std::mem::replace(&mut *done, true) {
+        return;
+    }
+    let tris = court.map_or_else(Vec::new, |c| crate::court_mod::solid(&c.0, g.players.len() <= 2));
+    let flat = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).try_normalize().is_some_and(|n| n.y.abs() >= 0.9);
+    let low = |t: &[Vec3; 3]| t.iter().all(|v| (-0.5..0.05).contains(&v.y));
+    commands.insert_resource(ReplayFloor(tris.into_iter().filter(|t| flat(t) && low(t) && t.iter().any(|v| v.y < -0.001)).collect()));
+}
+
+/// B995 (user 2026-12-08): nothing culled and nothing hidden or moved out of the way while a replay runs
+/// (`crate::cull::Off`: the eye's hide passes, the crowd's cull and a court mod's clear view all stand down).
+pub(super) fn uncull(mut commands: Commands, g: Option<Res<Game>>, mut held: Local<bool>) {
+    crate::cull::hold(&mut commands, g.is_some_and(|g| g.instant.replaying), &mut held);
+}
+
+/// B995's systems: the replay floor and the replay's cull hold.
+pub(super) fn plugin(app: &mut App) {
+    app.init_resource::<ReplayFloor>().add_systems(Update, (floor, uncull));
+}
+
+pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<Args>, q: Query<(&Figure, &Motion)>, ground: Option<Res<ReplayFloor>>) {
     let rc = &mut *rc;
     let t = g.instant.ticks;
     for (i, p) in g.players.iter().enumerate() {
@@ -342,13 +395,13 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
             }
         }
     }
-    show(&mut g, rc, &q);
+    show(&mut g, rc, &q, ground.as_deref().unwrap_or(&ReplayFloor::default()));
 }
 
 /// Steps the shot and shows it, on the game's reference frames: the last hitter and the one before (live and as
 /// at the shot's start), the coming record's subject (its frames as recorded at the hit, carried on their live body)
 /// and the next hitter, the ball, the point's last bounce and court spots.
-fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>) {
+fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, ground: &ReplayFloor) {
     if rc.shot.is_none() {
         return;
     }
@@ -395,6 +448,7 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>) {
     let first = shot.fov == 0.0;
     shot.step(frame);
     g.cam.view = shot.view();
+    ground.lift(&mut g.cam.view.eye);
     if first {
         g.prev_view = g.cam.view; // a cut doesn't blend
     }
@@ -405,7 +459,7 @@ impl super::snapshot::Wire for ReplayCamera {}
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use super::ReplayCamera;
+    use super::{CLEAR, ReplayCamera, ReplayFloor};
     use crate::{Args, GameSpace};
 
     const ISO: &str = hst_data::fixture::ISO_PATH;
@@ -498,6 +552,28 @@ mod tests {
         let lists = &app.world().resource::<ReplayCamera>().picks.lists;
         let pair = lists.tracking[1];
         assert_eq!(first, Some(if pair[1] == 0 { pair[0] } else { pair[1] }), "not the second replay's tracking shot");
+    }
+
+    /// B995 probe: every point of a bot match replayed (□ each post-point): each replay shot's lowest eye (game
+    /// space, y down: above the ground is y < 0).
+    /// B995: a replay's eye stays above the ground under it: the court plane on a disc court, a court mod's
+    /// low flat pieces (a layer of leaves 4 cm over its court) where it has them; higher eyes stay put.
+    #[test]
+    fn the_replay_eye_stays_above_the_ground() {
+        let disc = ReplayFloor::default();
+        let mut eye = [1.0, 0.3, 2.0];
+        disc.lift(&mut eye);
+        assert_eq!(eye, [1.0, -CLEAR, 2.0], "under the disc court");
+        let leaves = ReplayFloor(vec![[Vec3::new(-6.0, -0.04, -13.0), Vec3::new(6.0, -0.04, -13.0), Vec3::new(6.0, -0.04, 13.0)]]);
+        let mut low = [3.0, -0.01, 0.0];
+        leaves.lift(&mut low);
+        assert!((low[1] + 0.04 + CLEAR).abs() < 1e-6, "under the leaves: {low:?}");
+        let mut beside = [-3.0, -0.01, 0.0];
+        leaves.lift(&mut beside);
+        assert_eq!(beside[1], -0.01, "lifted where there are no leaves");
+        let mut high = [3.0, -1.5, 0.0];
+        leaves.lift(&mut high);
+        assert_eq!(high[1], -1.5);
     }
 
     /// B366: the frames come from the clip drawn: a stock player's gameplay clip as before, a mod's own clip on its own

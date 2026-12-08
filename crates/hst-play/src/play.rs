@@ -691,6 +691,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(controls::plugin);
     app.add_plugins(drop_in::plugin);
     app.add_plugins(cutaway::plugin);
+    app.add_plugins(replay_camera::plugin);
     app.add_plugins(cutaway_dissolve::plugin);
     app.add_plugins(change_ends::plugin);
     app.add_plugins(ball_shadow::plugin);

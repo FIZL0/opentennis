@@ -791,6 +791,14 @@ pub struct ReplayPicks {
     pub last: u8,
 }
 
+/// B995: whether a replay shows shot `n` from the other side (its orbit turned the other way, as
+/// [`Shot::new`]'s `mirror`): the stroke close-ups the original's replays show from the hitter's other side, measured
+/// shot by shot against the game's own camera over 22 replays (`tests/replay_camera.rs`). The rest, tracking, serve
+/// and closing shots included, orbit as scripted.
+pub fn replay_mirror(n: u8) -> bool {
+    matches!(n, 0x2d | 0x37 | 0x38 | 0x3d | 0x43 | 0x4d)
+}
+
 /// What a replay pick knows of a player: the costume (0..9) and the character.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Look {
