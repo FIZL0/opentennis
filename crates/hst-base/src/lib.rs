@@ -70,6 +70,7 @@ pub mod seats;
 pub mod shade;
 pub mod shadow;
 pub mod spring;
+pub mod speed_lines;
 pub mod stall;
 pub mod textures;
 pub mod twin_view;
