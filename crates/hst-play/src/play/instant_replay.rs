@@ -65,6 +65,21 @@ pub(super) struct Instant {
     pub shown: i32,
     /// `ticks` at each shot of the point (the shot recorder's records, for ✕'s skip).
     pub shot_ticks: Vec<i32>,
+    /// B997: what started the pending or playing replay (where it starts showing).
+    #[serde(default)]
+    pub start: Start,
+}
+
+/// B997: what starts a replay, which picks the tick it starts showing from (`replay_pace`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Start {
+    /// The game's own replay of a decided point: just before its highlighted shot.
+    #[default]
+    Highlight,
+    /// □ asked for it: the serve, once the toss is up.
+    Toss,
+    /// △ asked for it again, or started it over: just before the serve.
+    Serve,
 }
 
 /// The run's state outside `Game`: the match as the last serve set-up left it and the pads since. In the snapshot
@@ -209,17 +224,20 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
     }
     if phase == Phase::Post && post == Some(true) && !i.replaying {
         i.shown = i.ticks;
-        i.pending |= i.decision.replay && auto;
+        if i.decision.replay && auto {
+            (i.pending, i.start) = (true, Start::Highlight);
+        }
     }
     let can = i.decision.allowed && i.shown != 0;
     match phase {
         Phase::Post if can && ask && (pressed & SQUARE != 0 || i.replaying && pressed & TRIANGLE != 0) => {
             (i.pending, i.decision.replay) = (true, false);
+            i.start = if pressed & SQUARE != 0 { Start::Toss } else { Start::Serve };
         }
         // B992: △ during a replay's serve or rally asks for it again (counted as asked, not against Replays per
         // Point): it starts over from the serve as the match's next replay, on that replay's cameras
         Phase::Serve | Phase::Rally if can && i.replaying && pressed & TRIANGLE != 0 => {
-            (i.pending, i.decision.replay) = (true, false);
+            (i.pending, i.decision.replay, i.start) = (true, false, Start::Serve);
         }
         Phase::Serve | Phase::Rally if can && i.replaying => {
             let skip = if pressed & CROSS != 0 {
