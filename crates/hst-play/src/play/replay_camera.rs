@@ -396,11 +396,11 @@ pub(super) fn step(
             if let Some(r) = rc.recs.get(rc.next - 1).copied()
                 && let Some(prev) = rc.shot.as_ref().filter(|s| rc.listed && s.hands_to_still())
             {
-                let (cam, fov) = (prev.cam, prev.fov);
+                let prev = prev.clone();
                 rc.start(cutaway::STILL, true);
-                rc.still = cam;
+                rc.still = prev.cam;
                 let land = if r.land > r.tick { r.land } else { r.tick + cutaway::STILL_TICKS };
-                rc.shot.as_mut().unwrap().zoom_from(fov, land - r.tick);
+                rc.shot.as_mut().unwrap().blend_from(&prev, land - r.tick);
                 rc.window = r.tick + cutaway::STILL_TICKS;
             }
             if let Some(r) = rc.recs.get(rc.next) {
@@ -428,6 +428,12 @@ pub(super) fn step(
             if (r.ty == 0 || r.kind != 0) && (!tracking_fixed || matches!(r.kind, 3 | 6)) {
                 let n = rc.picks.shot(r.ty, look(r.hitter));
                 rc.start(n, true);
+                // B1014: a close-up from the hitter's swing tilts in by the hit
+                if r.tick > t
+                    && let Some(s) = rc.shot.as_mut()
+                {
+                    s.roll_in(r.tick - t);
+                }
             }
         }
         if rc.listed && !rc.closed {
@@ -507,7 +513,8 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
     let shot = rc.shot.as_mut().unwrap();
     let first = shot.fov == 0.0;
     shot.step(frame);
-    g.cam.view = shot.view();
+    // B1014: tilted by its roll (the close-ups)
+    g.cam.view = shot.rolled();
     ground.lift(&mut g.cam.view.eye);
     if first {
         g.prev_view = g.cam.view; // a cut doesn't blend

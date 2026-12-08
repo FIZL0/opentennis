@@ -409,14 +409,29 @@ impl Shot {
         self.steps += n;
     }
 
+    /// B1014: a replay close-up that hands over to the [`STILL`] shot at its hit (the original's 0x37 and 0x4d).
     pub fn hands_to_still(&self) -> bool {
         self.record.get(HANDS_TO_STILL).is_some_and(|&b| b != 0)
     }
 
-    /// B1014: the field of view starts at `from` (the shot before's, as [`Shot::fov`]) and moves to the scripted one
-    /// in a straight line over `frames` steps (the still shot's zoom, timed to the ball's landing).
-    pub fn zoom_from(&mut self, from: f32, frames: i32) {
-        let c = &mut self.channels[ch::FOV];
+    /// B1014: the field of view and the roll start where `prev` (the shot before) left them and move to the scripted
+    /// ones in a straight line over `frames` steps, together (the still shot's zoom and level-out, timed to the
+    /// ball's landing).
+    pub fn blend_from(&mut self, prev: &Shot, frames: i32) {
+        for c in [ch::FOV, ch::ROLL] {
+            self.line(c, prev.ch(c), frames);
+        }
+    }
+
+    /// B1014: the roll starts level and tilts to the scripted one in a straight line over `frames` steps (a replay
+    /// close-up started at the hitter's swing, tilted fully by the hit).
+    pub fn roll_in(&mut self, frames: i32) {
+        self.line(ch::ROLL, 0.0, frames);
+    }
+
+    /// Channel `c` from `from` to its scripted end value in a straight line over `frames` steps.
+    fn line(&mut self, c: usize, from: f32, frames: i32) {
+        let c = &mut self.channels[c];
         let to = c.keys.iter().rev().find(|k| k.kind != END).map_or(from, |k| k.value);
         let key = |value, time| Key { value, kind: 0, time, ease: 1.0, ease_out: 0.0 };
         *c = Channel::new(vec![key(from, 0.0), key(to, frames.max(1) as f32)]);
@@ -1208,8 +1223,8 @@ impl Shot {
         if i == frame::COURT_CENTRE { IDENTITY } else { [[0.0; 4]; 4] }
     }
 
-    /// The view turned by the roll channel about its forward axis (the intro tilts the picture; the view the
-    /// shot builds never rolls).
+    /// The view turned by the roll channel about its forward axis (the intro and the replay's close-ups tilt the
+    /// picture; the view the shot builds never rolls).
     pub fn rolled(&self) -> View {
         let mut v = self.view();
         let (s, c) = musl::sincosf(self.ch(ch::ROLL));

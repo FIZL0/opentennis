@@ -258,6 +258,7 @@ fn each_kind_of_replay_slows_as_the_original() {
 /// B1014: a close-up that hands over to the still shot (the original's 0x37 and 0x4d) is followed at its hit by the
 /// still shot, from the close-up's last view, for `cutaway::STILL_TICKS` ticks, zooming to its own field of view;
 /// then the replay's next shot. Main cut from the close-up straight to the closing shot 15 ticks after the hit.
+/// The still shot takes over the close-up's tilt (which grew from level since the swing) and levels it out.
 #[test]
 fn a_close_up_hands_over_to_the_still_shot() {
     if !hst_data::fixture::has_iso() {
@@ -266,8 +267,8 @@ fn a_close_up_hands_over_to_the_still_shot() {
     let mut seen = 0;
     for chars in [vec![6, 1], vec![0, 3], vec![2, 5], vec![4, 7]] {
         let mut app = app_of(chars);
-        // (tick, shot, its eye, its fov, hands to the still shot) for each tick of each replay
-        let mut run: Vec<(i32, u8, [f32; 3], f32, bool)> = vec![];
+        // (tick, shot, its eye, its fov, hands to the still shot, its roll) for each tick of each replay
+        let mut run: Vec<(i32, u8, [f32; 3], f32, bool, f32)> = vec![];
         for _ in 0..60 * 60 * 6 {
             app.update();
             let w = app.world_mut();
@@ -284,7 +285,7 @@ fn a_close_up_hands_over_to_the_still_shot() {
             };
             let t = g.instant.ticks;
             if run.last().is_none_or(|l| l.0 != t) {
-                run.push((t, s.number, [s.cam[3][0], s.cam[3][1], s.cam[3][2]], s.fov, s.hands_to_still()));
+                run.push((t, s.number, [s.cam[3][0], s.cam[3][1], s.cam[3][2]], s.fov, s.hands_to_still(), s.ch(hst_sim::cutaway::ch::ROLL)));
             }
             if g.score.match_over && g.phase != Phase::Post {
                 break;
@@ -298,7 +299,7 @@ fn a_close_up_hands_over_to_the_still_shot() {
 }
 
 /// Checks one replay's ticks (see `a_close_up_hands_over_to_the_still_shot`); the close-ups that handed over.
-fn check(run: &[(i32, u8, [f32; 3], f32, bool)]) -> usize {
+fn check(run: &[(i32, u8, [f32; 3], f32, bool, f32)]) -> usize {
     let mut n = 0;
     for (i, w) in run.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
@@ -309,6 +310,10 @@ fn check(run: &[(i32, u8, [f32; 3], f32, bool)]) -> usize {
         // its first view is from the close-up's eye; the zoom starts from the close-up's field of view
         assert!((0..3).all(|k| (a.2[k] - b.2[k]).abs() < 1e-4), "still shot eye {:?} ≠ close-up's {:?}", b.2, a.2);
         assert!((b.3 - a.3).abs() < 0.02, "still shot fov {} from close-up's {}", b.3, a.3);
+        // the close-up tilted in from level since its swing; the still shot levels out from its tilt
+        let start = run[..=i].iter().rposition(|r| r.1 != a.1).map_or(0, |k| k + 1);
+        assert!(run[start].5.abs() < a.5.abs() || a.5 == 0.0, "close-up {:#x} didn't tilt in: {} → {}", a.1, run[start].5, a.5);
+        assert!((b.5 - a.5).abs() <= a.5.abs() / 10.0 + 1e-4, "still shot roll {} from close-up's {}", b.5, a.5);
         let len = run[i + 1..].iter().take_while(|r| r.1 == hst_sim::cutaway::STILL).count() as i32;
         let more = run.len() > i + 1 + len as usize;
         assert!(len == hst_sim::cutaway::STILL_TICKS || !more, "still shot held {len} ticks");

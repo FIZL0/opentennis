@@ -132,6 +132,90 @@ fn every_replay_shot_on_the_games_frames() {
     assert!(checked >= 40, "only {checked} shots checked");
 }
 
+/// B1014: the picture's roll (degrees, the right axis's rise) of a camera's down and forward axes.
+fn roll(down: [f32; 3], fwd: [f32; 3]) -> f32 {
+    let r = [down[1] * fwd[2] - down[2] * fwd[1], down[2] * fwd[0] - down[0] * fwd[2], down[0] * fwd[1] - down[1] * fwd[0]];
+    (r[1] / (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt()).clamp(-1.0, 1.0).asin().to_degrees()
+}
+
+/// B1014: the replay's close-ups tilt the picture by their roll channel as the game's do (up to 50°: the smash
+/// close-ups 0x21..0x23, the stroke close-ups 0x2d..0x47), and the still shot 0x52 starts at the tilt of the
+/// close-up before it (`Shot::blend_from`). Main showed them all level.
+#[test]
+fn replay_close_ups_roll_as_the_games() {
+    let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
+    let (Ok(data), Ok(mut iso)) = (fixture::read(format!("{dir}/replay_cams_s05.bin")), fixture::iso()) else {
+        return fixture::skip(format_args!("replay_cams_s05.bin or ISO absent, skipped"));
+    };
+    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+    let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
+    let game = |s: &[u8]| {
+        let v = |o: usize| [f(s, B995_CAM + o), f(s, B995_CAM + o + 4), f(s, B995_CAM + o + 8)];
+        roll(v(32), v(16))
+    };
+    // each shot's frames (a cut or another number starts the next)
+    let mut runs: Vec<(u8, Vec<&[u8; B995_SAMPLE]>)> = vec![];
+    let mut last_v = 0;
+    for s in data.as_chunks::<B995_SAMPLE>().0 {
+        let v = u32::from_le_bytes(s[..4].try_into().unwrap());
+        if v != last_v + 1 || runs.last().is_none_or(|r| r.0 != s[4]) {
+            runs.push((s[4], vec![]));
+        }
+        last_v = v;
+        runs.last_mut().unwrap().1.push(s);
+    }
+    // per shot: (number, game's roll, ours) by frame; the close-up before the still shot
+    let mut out: Vec<(u8, Vec<(f32, f32)>)> = vec![];
+    let mut before: Option<Shot> = None;
+    for (k, (n, frames)) in runs.iter().enumerate().filter(|r| r.1.0 != 0 && r.1.0 < 0x61) {
+        // a shot the recorder lost frames of doesn't start at its cut
+        if k > 0 && runs[k - 1].0 == *n {
+            continue;
+        }
+        let mut shot = Shot::new(&shots, *n, replay_mirror(*n, true));
+        if *n == hst_sim::cutaway::STILL {
+            let Some(b) = before.take() else { continue };
+            shot.blend_from(&b, 60);
+        } else if (0x24..0x50).contains(n) {
+            // a stroke close-up starts at the swing and tilts fully by the hit: where the ball turns back
+            let fwd = |s: &[u8]| [0, 4, 8].map(|o| f(s, B995_TAB + 10 * 0x40 + 32 + o));
+            let hit = frames.windows(2).position(|w| {
+                let (a, b) = (fwd(&w[0][..]), fwd(&w[1][..]));
+                a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.0
+            });
+            // a close-up that hands over to the still shot ends at its hit
+            shot.roll_in(hit.unwrap_or(frames.len() - 1) as i32 + 1);
+        }
+        let mut d = vec![];
+        for s in frames {
+            shot.step(|i| mat(&s[..], B995_TAB + i as usize * 0x40));
+            let r = shot.rolled();
+            d.push((game(&s[..]), roll(r.rot[1], r.rot[2])));
+        }
+        before = Some(shot);
+        out.push((*n, d));
+    }
+    let runs = out;
+    let mut rolled = 0;
+    for (n, d) in runs.iter().filter(|r| r.1.len() >= 20) {
+        let mut off: Vec<f32> = d.iter().map(|(g, o)| (g - o).abs()).collect();
+        off.sort_by(f32::total_cmp);
+        let (median, first) = (off[off.len() / 2], (d[0].0 - d[0].1).abs());
+        if d.iter().any(|(g, _)| g.abs() > 5.0) {
+            eprintln!("shot {n:#04x}: game's roll {:.1}..{:.1}, median off {median:.2}°, first {first:.2}°", d[0].0, d[d.len() - 1].0);
+            rolled += 1;
+        }
+        if *n == hst_sim::cutaway::STILL {
+            // its level-out runs by ticks to the ball's landing (the recording has vsyncs): the start and the way
+            assert!(first < 2.0, "the still shot starts {first}° off the game's roll");
+            assert!(d.windows(2).all(|w| w[1].1.abs() <= w[0].1.abs() + 1e-3), "the still shot's roll doesn't level out");
+        } else {
+            assert!(median < 2.0, "shot {n:#x}: roll {median}° off the game's (game, ours: {:?})", &d[..d.len().min(12)]);
+        }
+    }
+    assert!(rolled >= 8, "only {rolled} rolled shots seen");
+}
+
 /// B1000: which side each shot of a recording in the B995 layout (`HST_CAMS`, from
 /// `research/journal/2026-12-08-b995-replay-camera-ground/scripts/b995_replay_cams.py`) orbits: per shot on screen,
 /// the median eye distance with the scripted orbit and with it turned the other way. Research aid, run by hand:
