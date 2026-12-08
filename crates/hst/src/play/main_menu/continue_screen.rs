@@ -626,6 +626,16 @@ pub(super) mod tests {
         Head { build: crate::handshake::build().into(), mode, saved, setup, summary }
     }
 
+    /// T152: the online save a test hosts from Continue lands in the process-wide `netplay::SAVED`, which every test
+    /// thread shares: a test that hosts one, reads it or clears it holds this for as long as it touches it, so one
+    /// test clearing its save never empties another's in between. Starts each holder with it empty.
+    pub(in crate::play) fn hosted_save_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let held = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *crate::play::netplay::SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        held
+    }
+
     pub(in crate::play) fn with_saves(n: usize) -> Menu {
         let mut m = Menu { screen: Screen::Main, seats: [Some(Dev::Keys), None, None, None], ..Default::default() };
         m.saved.loaded = true;
@@ -662,6 +672,7 @@ pub(super) mod tests {
     #[test]
     fn continue_screen_steps() {
         use super::super::home::Row;
+        let _saved = hosted_save_lock();
         let mut m = with_saves(3);
         let mut fx = Vec::new();
         m.sel = m.main_at(Row::Continue);

@@ -55,6 +55,7 @@ fn back_home(m: &mut Menu, s: &mut Slide) -> Option<&'static str> {
 
 #[test]
 fn back_from_continue_zooms_into_its_tile() {
+    let _saved = super::super::continue_screen::tests::hosted_save_lock();
     let dir = std::env::temp_dir().join(format!("hst-b933-{}", std::process::id()));
     // the Continue screen
     let mut m = menu(&dir, false);

@@ -35,6 +35,7 @@ fn menu(n: usize, party: Party, dir: &std::path::Path) -> Menu {
 
 #[test]
 fn continue_opens_the_list_first() {
+    let _saved = super::tests::hosted_save_lock();
     let dir = std::env::temp_dir().join(format!("hst-continue-list-{}", std::process::id()));
     for n in [1, 3] {
         for party in [Party::Solo, Party::Online] {
