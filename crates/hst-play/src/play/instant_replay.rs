@@ -122,6 +122,7 @@ pub(super) fn run(w: &mut World) {
     let ask = asks_left(w);
     // B992: online the presses during a replay are this machine's alone, so △ doesn't start it over there
     let pressed = if w.contains_resource::<super::netplay::Netplay>() && w.resource::<Game>().instant.replaying { pressed & !TRIANGLE } else { pressed };
+    every_point(&mut w.resource_mut::<Game>());
     let skip = buttons(&mut w.resource_mut::<Game>(), pressed, ask);
     if skip > 0
         && let Some(mut t) = w.get_resource_mut::<Time<Fixed>>()
@@ -206,6 +207,16 @@ pub(super) fn askable(g: &Game, rules: Option<&replay_choice::Choice>, online: b
 pub(super) fn restartable(g: &Game, online: bool) -> bool {
     let i = &g.instant;
     !online && i.replaying && matches!(g.phase, Phase::Serve | Phase::Rally) && i.decision.allowed && i.shown != 0
+}
+
+/// B1014: `HST_REPLAY_EVERY=1`, a capture aid: the game's own replay after every point that allows one (as the
+/// original is driven in PCSX2 to see each replay camera). Off, nothing changes.
+fn every_point(g: &mut Game) {
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("HST_REPLAY_EVERY").is_some());
+    let i = &mut g.instant;
+    if *ON && !i.replaying && g.phase == Phase::Post && i.decision.allowed && i.shown == 0 {
+        i.decision.replay = true;
+    }
 }
 
 /// The match handler's skip/button check after the tick: the rally's cancel, the point's shot ticks, the board's

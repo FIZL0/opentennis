@@ -27,6 +27,9 @@ struct Rec {
     /// The ball at the hit, and the hitter's [`At`] frames.
     pos: [f32; 4],
     at: At,
+    /// B1014: the tick the ball first bounced after the hit (0: it didn't).
+    #[serde(default)]
+    land: i32,
 }
 
 /// What the recorder keeps of its subject for the replay's frames: the facing (z) and the place in the subject's
@@ -89,6 +92,9 @@ pub(super) struct ReplayCamera {
     /// From the coming hit's spot along the ball (frame 14), and the pick's snapshot.
     spot: M4,
     snap: Option<Snap>,
+    /// B1014: the still shot's eye, the close-up's last view (frame 112).
+    #[serde(default)]
+    still: M4,
 }
 
 impl ReplayCamera {
@@ -122,6 +128,7 @@ impl ReplayCamera {
             bounces: 0,
             spot: IDENTITY,
             snap: None,
+            still: IDENTITY,
         }
     }
 
@@ -271,6 +278,7 @@ pub(super) fn step(
     q: Query<(&Figure, &Motion)>,
     ground: Option<Res<ReplayFloor>>,
     director: Option<ResMut<super::cutaway::Director>>,
+    virt: Option<Res<Time<Virtual>>>,
 ) {
     let rc = &mut *rc;
     let t = g.instant.ticks;
@@ -305,7 +313,7 @@ pub(super) fn step(
             // ponytail: a human's strong shots are kind 1 in the game (from a character stat and the ball's speed);
             // every shot is plain here, as every bot shot is
             let b = g.flight.ball.pos;
-            rc.live.push(Rec { tick: t, hitter: h, ty, kind: 0, lead, pos: [b[0], b[1], b[2], 1.0], at: at(&g, &q, h) });
+            rc.live.push(Rec { tick: t, hitter: h, ty, kind: 0, lead, pos: [b[0], b[1], b[2], 1.0], at: at(&g, &q, h), land: 0 });
         }
     }
     if !g.instant.replaying {
@@ -320,6 +328,11 @@ pub(super) fn step(
             let [a, b] = rc.roles.map(|i| g.players[i].pos);
             let away = m[2][0] * (b[0] - a[0]) + m[2][2] * (b[2] - a[2]) < 0.0;
             rc.bounce = if away { [m[0].map(|v| -v), m[1], m[2].map(|v| -v), m[3]] } else { m };
+            if let Some(r) = rc.live.last_mut()
+                && r.land == 0
+            {
+                r.land = t;
+            }
         }
     }
     let post = g.phase == Phase::Post;
@@ -379,6 +392,17 @@ pub(super) fn step(
         // the hit just replayed: the next recorded shot's pick is set from its kind and the hitter's swing
         if rc.next < rc.hits as usize {
             rc.next = rc.hits as usize;
+            // B1014: a close-up that hands over to the still shot does so at its hit
+            if let Some(r) = rc.recs.get(rc.next - 1).copied()
+                && let Some(prev) = rc.shot.as_ref().filter(|s| rc.listed && s.hands_to_still())
+            {
+                let prev = prev.clone();
+                rc.start(cutaway::STILL, true);
+                rc.still = prev.cam;
+                let land = if r.land > r.tick { r.land } else { r.tick + cutaway::STILL_TICKS };
+                rc.shot.as_mut().unwrap().blend_from(&prev, land - r.tick);
+                rc.window = r.tick + cutaway::STILL_TICKS;
+            }
             if let Some(r) = rc.recs.get(rc.next) {
                 let v = g.flight.ball.vel;
                 rc.spot = cutaway::facing([v[0], v[1], v[2], 0.0], r.pos);
@@ -404,6 +428,12 @@ pub(super) fn step(
             if (r.ty == 0 || r.kind != 0) && (!tracking_fixed || matches!(r.kind, 3 | 6)) {
                 let n = rc.picks.shot(r.ty, look(r.hitter));
                 rc.start(n, true);
+                // B1014: a close-up from the hitter's swing tilts in by the hit
+                if r.tick > t
+                    && let Some(s) = rc.shot.as_mut()
+                {
+                    s.roll_in(r.tick - t);
+                }
             }
         }
         if rc.listed && !rc.closed {
@@ -422,6 +452,12 @@ pub(super) fn step(
     }
     if cut_away && g.instant.replaying {
         rc.shot = None;
+    }
+    // B1014: the last tick's slow-motion frames (each tick lasts 1 / speed frames) move the shot's ease clock on
+    if let (Some(v), Some(s)) = (virt, rc.shot.as_mut())
+        && s.fov != 0.0
+    {
+        s.held_frames(((1.0 / v.relative_speed().max(1.0 / 60.0)).round() as u32).saturating_sub(1));
     }
     show(&mut g, rc, &q, ground.as_deref().unwrap_or(&ReplayFloor::default()));
 }
@@ -449,9 +485,13 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
     let p = g.flight.ball.pos;
     let ball = cutaway::facing([v[0], v[1], v[2], 0.0], [p[0], p[1], p[2], 1.0]);
     let side = if a[0][3][2] < 0.0 { -6.4 } else { 6.4 };
+    let still = rc.still;
     let frame = |i: u8| -> M4 {
         let row = |f: [M4; 5]| f[(i as usize - 19) / 16];
         match i {
+            // B1014: "no frame", the identity with no spot (w 0, as the original keeps it): the close-ups that read
+            // it aim by it
+            0 => [IDENTITY[0], IDENTITY[1], IDENTITY[2], [0.0; 4]],
             // the far court half's spot, turned round (frame 4 mirrored)
             5 => [[-1.0, 0.0, 0.0, 0.0], IDENTITY[1], [0.0, 0.0, -1.0, 0.0], [0.0, 0.0, side, 1.0]],
             // the net's top at the court centre
@@ -460,6 +500,7 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
             11 => rc.bounce,
             14 => rc.spot,
             17 => snap.spot,
+            cutaway::STILL_FRAME => still,
             19 | 35 | 51 | 67 | 83 => row(a),
             20 | 36 | 52 | 68 | 84 => row(b),
             21 | 37 | 53 | 69 | 85 => row(sa),
@@ -475,7 +516,8 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
     let shot = rc.shot.as_mut().unwrap();
     let first = shot.fov == 0.0;
     shot.step(frame);
-    g.cam.view = shot.view();
+    // B1014: tilted by its roll (the close-ups)
+    g.cam.view = shot.rolled();
     ground.lift(&mut g.cam.view.eye);
     if first {
         g.prev_view = g.cam.view; // a cut doesn't blend

@@ -254,3 +254,110 @@ fn each_kind_of_replay_slows_as_the_original() {
     assert!(seen.iter().all(|&n| n > 0), "a kind of replay not seen: {seen:?}");
 }
 
+
+/// B1014: a close-up that hands over to the still shot (the original's 0x37 and 0x4d) is followed at its hit by the
+/// still shot, from the close-up's last view, for `cutaway::STILL_TICKS` ticks, zooming to its own field of view;
+/// then the replay's next shot. Main cut from the close-up straight to the closing shot 15 ticks after the hit.
+/// The still shot takes over the close-up's tilt (which grew from level since the swing) and levels it out.
+#[test]
+fn a_close_up_hands_over_to_the_still_shot() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let mut seen = 0;
+    for chars in [vec![6, 1], vec![0, 3], vec![2, 5], vec![4, 7]] {
+        let mut app = app_of(chars);
+        // (tick, shot, its eye, its fov, hands to the still shot, its roll) for each tick of each replay
+        let mut run: Vec<(i32, u8, [f32; 3], f32, bool, f32)> = vec![];
+        for _ in 0..60 * 60 * 6 {
+            app.update();
+            let w = app.world_mut();
+            let mut g = w.resource_mut::<Game>();
+            if !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown == 0 {
+                g.instant.decision.replay = true;
+            }
+            let g = w.resource::<Game>();
+            let rc = w.resource::<ReplayCamera>();
+            let Some(s) = rc.shot.as_ref().filter(|_| rc.on && g.instant.replaying) else {
+                seen += check(&run);
+                run.clear();
+                continue;
+            };
+            let t = g.instant.ticks;
+            if run.last().is_none_or(|l| l.0 != t) {
+                run.push((t, s.number, [s.cam[3][0], s.cam[3][1], s.cam[3][2]], s.fov, s.hands_to_still(), s.ch(hst_sim::cutaway::ch::ROLL)));
+            }
+            if g.score.match_over && g.phase != Phase::Post {
+                break;
+            }
+        }
+        if seen >= 2 {
+            break;
+        }
+    }
+    assert!(seen > 0, "no replay showed a close-up that hands over to the still shot");
+}
+
+/// Checks one replay's ticks (see `a_close_up_hands_over_to_the_still_shot`); the close-ups that handed over.
+fn check(run: &[(i32, u8, [f32; 3], f32, bool, f32)]) -> usize {
+    let mut n = 0;
+    for (i, w) in run.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        if !a.4 || b.1 == a.1 {
+            continue;
+        }
+        assert_eq!(b.1, hst_sim::cutaway::STILL, "close-up {:#x} cut to {:#x} at tick {}", a.1, b.1, b.0);
+        // its first view is from the close-up's eye; the zoom starts from the close-up's field of view
+        assert!((0..3).all(|k| (a.2[k] - b.2[k]).abs() < 1e-4), "still shot eye {:?} ≠ close-up's {:?}", b.2, a.2);
+        assert!((b.3 - a.3).abs() < 0.02, "still shot fov {} from close-up's {}", b.3, a.3);
+        // the close-up tilted in from level since its swing; the still shot levels out from its tilt
+        let start = run[..=i].iter().rposition(|r| r.1 != a.1).map_or(0, |k| k + 1);
+        assert!(run[start].5.abs() < a.5.abs() || a.5 == 0.0, "close-up {:#x} didn't tilt in: {} → {}", a.1, run[start].5, a.5);
+        assert!((b.5 - a.5).abs() <= a.5.abs() / 10.0 + 1e-4, "still shot roll {} from close-up's {}", b.5, a.5);
+        let len = run[i + 1..].iter().take_while(|r| r.1 == hst_sim::cutaway::STILL).count() as i32;
+        let more = run.len() > i + 1 + len as usize;
+        assert!(len == hst_sim::cutaway::STILL_TICKS || !more, "still shot held {len} ticks");
+        eprintln!("close-up {:#x} → still shot for {len} ticks at tick {}", a.1, b.0);
+        n += 1;
+    }
+    n
+}
+
+/// B1014: the low close-ups 0x45/0x47 frame the player from in front, below, looking up at them as the original does
+/// (its frames: `every_replay_shot_on_the_games_frames`). The live table's "no frame" kept a spot (w 1), so every
+/// close-up without a second subject turned to the court centre and looked down at the ground, away from the player.
+#[test]
+fn the_low_close_ups_look_up_at_the_player() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let mut seen = 0;
+    for chars in [vec![0, 3], vec![2, 5]] {
+        let mut app = app_of(chars.clone());
+        for _ in 0..60 * 60 * 6 {
+            if seen >= 16 {
+                break;
+            }
+            app.update();
+            let w = app.world_mut();
+            let mut g = w.resource_mut::<Game>();
+            if !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown == 0 {
+                g.instant.decision.replay = true;
+            }
+            let g = w.resource::<Game>();
+            let rc = w.resource::<ReplayCamera>();
+            if let (Some(s), Some(snap)) = (rc.shot.as_ref().filter(|_| rc.on && g.instant.replaying), rc.snap)
+                && matches!(s.number, 0x45 | 0x47)
+            {
+                let (f, e, p) = (s.cam[2], s.cam[3], g.players[snap.roles[1]].pos);
+                let toward = f[0] * (p[0] - e[0]) + f[2] * (p[2] - e[2]);
+                assert!(toward > 0.0 && f[1] < 0.0, "{chars:?} shot {:#x} tick {}: eye {e:.2?} looks {f:.2?}, player at {p:.2?}", s.number, g.instant.ticks);
+                seen += 1;
+            }
+            if g.score.match_over && g.phase != Phase::Post {
+                break;
+            }
+        }
+    }
+    assert!(seen > 0, "no low close-up replayed");
+}
