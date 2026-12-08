@@ -354,6 +354,8 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         super::online::top(d, m);
         return online_chars(d, m, text, bind, pads);
     }
+    // B1009: on a touch screen on its side, under the touch pad's shoulder row
+    let t = t + pad_drop_local(m);
     // B819: the back pill before it (the Main Menu's look); the title fits the room left before the top bar's buttons
     // B1007: on a touch screen the Settings pill right of the title, clear of the touch pad's shoulder keys at the ends
     let gear = if m.settings_pill_shows() { super::settings_pill::width(d, super::settings_pill::SELECT_H * PY) + 12.0 * PX } else { 0.0 };
@@ -424,6 +426,13 @@ fn settings_pill(d: &mut Draw, m: &Menu, x: f32, t: f32) -> f32 {
     let rect = [x + 12.0 * PX, t + 16.0 * PY, pill::width(d, h), h];
     pill::draw(d, rect);
     rect[0] + rect[2]
+}
+
+/// B1009: how far the local select's top bar (and the cards under it) drops on a touch screen, so the touch pad's
+/// shoulder row (L1, R1, Select, Start) isn't over the Back and Mode pills: as the online lobby's (`pad_drop`); 0
+/// online (the lobby drops its own) and without the pad.
+pub(super) fn pad_drop_local(m: &Menu) -> f32 {
+    if m.online() { 0.0 } else { m.pad_drop() }
 }
 
 /// M121: the online select, which is the lobby: the relay's notice band (over the top bar), the columns, the lobby around them (its top
@@ -780,3 +789,5 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod pad_tests;

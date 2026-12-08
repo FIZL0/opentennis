@@ -259,6 +259,8 @@ impl Menu {
         // B519: online, the relay's notice band pushes the columns down; B911: and the taller top bar over it
         let [l, t, r, b] = self.grid.view;
         let band = online::top_h(self);
+        // B1009: local, the top bar's drop under the touch pad's shoulder row
+        let band = band + roster::pad_drop_local(self);
         // B854: a doubles cup's team names over the cards
         let band = band + roster::teams::team_line_h(self) - rows.off;
         // M121: online, the lobby's strip and bottom row under them; local, the strip too, also while the match
