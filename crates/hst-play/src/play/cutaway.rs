@@ -140,8 +140,9 @@ fn pick(lists: &[Vec<u8>; 3], counters: &mut [usize; 3], i: &PickInput, own_reac
 }
 
 pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figure, &Motion)>, mods: Option<Res<crate::mods::MatchMod>>) {
-    // a replay runs on its own cameras (`replay_camera`); after the match-ending one its closing shot holds
-    if g.instant.replaying {
+    // a replay runs on its own cameras (`replay_camera`); after the match-ending one its closing shot holds. B996: a
+    // replay's post-point plays its cut-away as a live one does (the original's), over the closing shot
+    if g.instant.replaying && (g.phase != Phase::Post || g.score.match_over) {
         d.shot = None;
         return;
     }
