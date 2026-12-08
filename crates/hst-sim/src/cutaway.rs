@@ -398,6 +398,9 @@ pub const STILL: u8 = 0x52;
 pub const STILL_FRAME: u8 = 0x70;
 /// B1014: ticks from the hit the still shot starts on to the closing shot (31 in every replay recorded).
 pub const STILL_TICKS: i32 = 31;
+/// B1015: how far round a replay close-up picked at the hitter's swing starts its orbit: 70° (the same way on
+/// either orbit side), sweeping onto the scripted yaw by the hit ([`Shot::roll_in`]).
+pub const SWING_SWEEP: f32 = 70.0 * DEG;
 /// B1014: the record flag of the close-ups that hand over to the still shot at the hit (0x37, 0x4d).
 const HANDS_TO_STILL: usize = 0xb8;
 
@@ -423,9 +426,12 @@ impl Shot {
     }
 
     /// B1014: the roll starts level and tilts to the scripted one in a straight line over `frames` steps (a replay
-    /// close-up started at the hitter's swing, tilted fully by the hit).
+    /// close-up started at the hitter's swing, tilted fully by the hit). B1015: the orbit comes round with it, from
+    /// [`SWING_SWEEP`] further on to the scripted yaw, so the camera circles onto its angle as the player swings.
     pub fn roll_in(&mut self, frames: i32) {
         self.line(ch::ROLL, 0.0, frames);
+        let to = self.channels[ch::YAW].keys.iter().rev().find(|k| k.kind != END).map_or(0.0, |k| k.value);
+        self.line(ch::YAW, (F(to) + SWING_SWEEP).0, frames);
     }
 
     /// Channel `c` from `from` to its scripted end value in a straight line over `frames` steps.
