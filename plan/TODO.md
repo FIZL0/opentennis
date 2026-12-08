@@ -28,7 +28,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B1009** (follow-up, normal) Touch: on a phone the local character select's top bar sits under the touch pad's top row: the Start key (Change name) covers the Back pill and R1 (Costume, with a touch seat) covers the Singles/Doubles pill. Drop the select's top bar (or its ends) under the row as the online lobby does (pad_drop). Check: a touch_grid test that Back and the Mode pill clear the row's keys; HST_TOUCH=1 852x393 shot | files: crates/hst/src/play/main_menu/roster.rs | after: B1007
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
