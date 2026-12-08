@@ -32,7 +32,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **T149** (follow-up, normal) Replace chrono (unmaintained, RUSTSEC-2026-0543) in hst with jiff or time for the local clock and UTC offset, then drop its deny.toml ignore | files: crates/hst/Cargo.toml, crates/hst/src/main.rs, crates/hst/src/play/main_menu/clubhouse/backdrop.rs, crates/hst/src/play/main_menu/daily_challenge/draw.rs, deny.toml, Cargo.lock
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
