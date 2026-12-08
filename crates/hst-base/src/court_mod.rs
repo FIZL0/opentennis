@@ -292,7 +292,7 @@ fn scene_off(commands: &mut Commands, s: &mut Store, doc: &gltf::Document, blob:
             let m = s.meshes.add(m);
             let floor = match floor {
                 Floor::All => Some(m.clone()),
-                Floor::Part(f) => Some(s.meshes.add(f)),
+                Floor::Part(f) => Some(s.meshes.add(*f)),
                 Floor::Nothing => None,
             };
             for mat in &mats[p.material().index().unwrap_or(mats.len() - 1)] {
@@ -398,7 +398,7 @@ pub struct SpeedLinesFloor(pub Handle<Mesh>);
 /// How much of a draw's mesh is floor.
 enum Floor {
     All,
-    Part(Mesh),
+    Part(Box<Mesh>),
     Nothing,
 }
 
@@ -423,7 +423,7 @@ fn floor_part(m: &Mesh, rest: Mat4) -> Floor {
     } else {
         let mut f = m.clone();
         f.insert_indices(Indices::U32(keep));
-        Floor::Part(f)
+        Floor::Part(Box::new(f))
     }
 }
 
