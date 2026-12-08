@@ -3,7 +3,7 @@
 //! ball's class, a recorder kind); the replay starts on a tracking shot, cuts to a shot of the serve 10 ticks
 //! before it, back to tracking 10 ticks after, to a shot of each marked shot (the point's winning shot) from the
 //! hitter's swing, and once the last shot's window is over (or the point is all but over) to a closing shot that
-//! holds until the replay ends. No cut-away runs during a replay. △ starts a replay over (B992) as the match's next
+//! holds until the post-point cut-away takes over (B996; after the match-ending point it holds to the end). △ starts a replay over (B992) as the match's next
 //! replay: its own tracking pair from the serve, the lists' counters running on.
 
 use bevy::prelude::*;
@@ -265,6 +265,8 @@ pub(super) fn step(
 ) {
     let rc = &mut *rc;
     let t = g.instant.ticks;
+    // B996: the replay's post-point cut-away has taken the camera: the closing shot is over
+    let cut_away = director.as_ref().is_some_and(|d| d.on_screen());
     for (i, p) in g.players.iter().enumerate() {
         let s = p.swing.is_some();
         if s && !rc.swinging[i] {
@@ -409,6 +411,9 @@ pub(super) fn step(
             }
         }
     }
+    if cut_away && g.instant.replaying {
+        rc.shot = None;
+    }
     show(&mut g, rc, &q, ground.as_deref().unwrap_or(&ReplayFloor::default()));
 }
 
@@ -469,6 +474,9 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
 }
 
 impl super::snapshot::Wire for ReplayCamera {}
+
+#[cfg(test)]
+mod feel;
 
 #[cfg(test)]
 mod tests {

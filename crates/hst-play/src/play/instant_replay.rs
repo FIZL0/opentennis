@@ -276,6 +276,8 @@ fn start(w: &mut World) {
     // the serve's state has this recorder, the replay cameras and the pacing's shots as they were then: these stay
     // (the pacing files the point being replayed first, else the serve's copy paces it with the point before)
     let keep = (r.clone(), w.get_resource::<super::replay_camera::ReplayCamera>().cloned(), w.get_resource::<super::replay_pace::Pace>().cloned());
+    // B996: the cut-away director too (its lists' counters and side run on: the replay's own cut-away is the next)
+    let director = w.get_resource::<super::cutaway::Director>().cloned();
     let carts = super::carts::keep(w);
     let heard = heard_tick(w);
     snapshot::restore(w, &s);
@@ -289,6 +291,9 @@ fn start(w: &mut World) {
     if let Some(mut p) = keep.2 {
         p.file();
         w.insert_resource(p);
+    }
+    if let Some(d) = director {
+        w.insert_resource(d);
     }
     w.resource_mut::<Recorder>().serve = Some(s);
     // the serve's entry with a replay pending keeps the point's flags and counts; the tick count and the mark restart
