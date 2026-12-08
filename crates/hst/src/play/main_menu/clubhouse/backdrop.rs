@@ -139,12 +139,11 @@ pub(super) fn hour(clock: f32) -> f32 {
 /// The local time of day, in hours.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn local_hour() -> f32 {
-    use chrono::Timelike;
     // T35: the bug recording's clock, in the zone it was made in
     if let Some(h) = crate::bug_record::local_hour() {
         return h;
     }
-    let now = chrono::Local::now();
+    let now = jiff::ZonedDateTime::now();
     now.hour() as f32 + now.minute() as f32 / 60.0
 }
 
