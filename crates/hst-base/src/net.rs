@@ -1179,12 +1179,13 @@ pub enum Msg {
     Ping(u64),
     Pong(u64),
     /// In the match (`play/netplay.rs`): seats' pads for one tick (`Pad` as `[buttons lo, hi, rx, ry, lx, ly]`), a
-    /// peer's state hash before a tick, a pause opened or closed, a peer ending the match (why).
+    /// peer's state hash before a tick, a pause opened or closed (F108: with the seat that opened it, in a match of
+    /// more than one person), a peer ending the match (why).
     Pads { tick: u32, seats: Vec<(u8, [u8; 6])> },
     /// The court intro's ticks before the match (B42e), as `Pads` (a seat's ✕ skips it for everyone).
     Intro { tick: u32, seats: Vec<(u8, [u8; 6])> },
     Hash { tick: u32, hash: u64 },
-    Pause(bool),
+    Pause(bool, Option<u8>),
     Bye(String),
     /// The lobby with mods (M2i): a peer asks the host for a mod's looks (its pack hash; the host asks the mod's
     /// owner in turn), and a peer has every mod's looks or stand-in settled for line-up `ver`.
@@ -1249,7 +1250,7 @@ impl Msg {
     fn in_match(&self) -> bool {
         matches!(
             self,
-            Msg::Pads { .. } | Msg::Intro { .. } | Msg::Hash { .. } | Msg::Pause(_) | Msg::Bye(_) | Msg::State { .. } | Msg::Resynced(_) | Msg::Alive(_) | Msg::Away { .. } | Msg::Choose(_) | Msg::Restart { .. } | Msg::Lobby(_) | Msg::Loaded(_) | Msg::Hidden(_) | Msg::Diverged { .. }
+            Msg::Pads { .. } | Msg::Intro { .. } | Msg::Hash { .. } | Msg::Pause(..) | Msg::Bye(_) | Msg::State { .. } | Msg::Resynced(_) | Msg::Alive(_) | Msg::Away { .. } | Msg::Choose(_) | Msg::Restart { .. } | Msg::Lobby(_) | Msg::Loaded(_) | Msg::Hidden(_) | Msg::Diverged { .. }
         )
     }
 }

@@ -62,7 +62,7 @@ fn the_host_drops_a_guests_forged_match_messages() {
     assert_eq!(pass(Msg::Alive("b".into())), Some(Msg::Alive("a".into())));
     assert_eq!(pass(Msg::Loaded("b".into())), Some(Msg::Loaded("a".into())));
     assert_eq!(pass(Msg::Hidden("b".into())), Some(Msg::Hidden("a".into())));
-    for m in [Msg::Hash { tick: 4, hash: 7 }, Msg::Pause(true), Msg::Bye("x".into()), Msg::Resynced(4), Msg::Choose(true)] {
+    for m in [Msg::Hash { tick: 4, hash: 7 }, Msg::Pause(true, Some(1)), Msg::Bye("x".into()), Msg::Resynced(4), Msg::Choose(true)] {
         assert_eq!(pass(m.clone()), Some(m));
     }
 }

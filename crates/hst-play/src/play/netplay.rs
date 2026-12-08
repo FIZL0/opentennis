@@ -490,8 +490,10 @@ pub fn take(w: &mut World, e: Event) {
                 desync(w, bad);
             }
         }
-        Event::Match(_, Msg::Pause(open)) => {
+        Event::Match(_, Msg::Pause(open, by)) => {
             np.paused = open;
+            // F108: who paused, for the pause screen to show and guard
+            w.insert_resource(front_end::PausedBy(by.filter(|_| open)));
             front_end::set_paused(w, open);
         }
         Event::Datagram(from, data) => super::rollback::heard(w, from, &data),
@@ -751,11 +753,13 @@ fn watch(w: &mut World) {
     let remote = w.get_resource::<super::rollback::Rollback>().map(|r| r.remote_seats());
     let dt = w.resource::<Time<Real>>().delta_secs();
     let open = front_end::paused(w);
+    // F108: this machine's pauser goes with the pause
+    let by = w.get_resource_mut::<front_end::PausedBy>().and_then(|mut p| p.0.take()).filter(|_| open);
     let result = w.get_resource::<Game>().is_some_and(|g| g.match_stats.result.is_some());
     let mut np = w.resource_mut::<Netplay>();
     if open != np.paused {
         np.paused = open;
-        np.out.push(Msg::Pause(open));
+        np.out.push(Msg::Pause(open, by));
     }
     if np.end.is_some() {
         np.ended += dt;

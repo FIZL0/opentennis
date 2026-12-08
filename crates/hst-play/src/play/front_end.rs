@@ -16,6 +16,12 @@ pub struct FrontEnd {
     pub face: fn(&str, Option<&Mod>, usize, usize) -> Option<Image>,
 }
 
+/// F108: online, the seat whose Start opened the pause screen (a person's in a match of more than one), handed between
+/// the pause screen and the network once: the pause screen leaves its own for `netplay.rs` to send, and `netplay.rs`
+/// leaves a peer's for [`FrontEnd::set_paused`] to take.
+#[derive(Resource, Default, Clone, Copy)]
+pub struct PausedBy(pub Option<u8>);
+
 /// The pause screen is up.
 pub fn paused(w: &World) -> bool {
     w.get_resource::<FrontEnd>().is_some_and(|f| (f.paused)(w))
