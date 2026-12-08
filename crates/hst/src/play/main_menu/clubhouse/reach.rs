@@ -1,4 +1,4 @@
-//! B1018: ↑↓←→ between the Online toggle, the pills (the name chip, Settings, Donate, Quit) and the top tiles. The
+//! B1018, B1021: ↑↓←→ between the Online toggle, the pills (the name chip, Settings, Donate, Quit) and the top tiles. The
 //! pills sit beside the toggle where they fit, else on a line of their own under it: there they are a step between
 //! the toggle and the tiles, never jumped over; ←→ from the toggle or a pill keep to their own line.
 

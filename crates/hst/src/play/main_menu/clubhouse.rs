@@ -245,7 +245,7 @@ impl Menu {
             let lay = lay(home_view(self), &rows);
             let rects = lay.rects(&rows);
             let top = lay.tiles.first().map_or(f32::MIN, |t| t[1]);
-            // B1018: to, from and along the toggle's and pills' lines (`reach`), else the nearest box that way
+            // B1021: to, from and along the toggle's and pills' lines (`reach`), else the nearest box that way
             let to = reach::header_step(&rows, &rects, sel, top, k).unwrap_or_else(|| super::online::pill_step(&rects, sel, k));
             if to != sel {
                 self.sel = to;
