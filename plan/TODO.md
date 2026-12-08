@@ -30,7 +30,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B999** (follow-up, normal) Android Mali-G57 phone (XT2575-1, r38p1): the main menu is GPU-bound, graph+submit about 60 ms every frame (about 15 fps) at the Phone preset (67% render scale, MSAA 2x), seen in the B998 log context/notes/uploads/20261208-082052-hst-log_1.txt. Find what the menu draws that costs that much on Mali (court/3D backdrop, MSAA resolve, UI) and cut it so the menu holds 60 fps there; not the cause of the B998 device loss as far as known. | files: crates/hst-base/src/graphics.rs, crates/hst-base/src/render_mode.rs
+- [ ] **B1001** (follow-up, normal) (follow-up to B999) Main menu still slow on Mali-G57 after the soft pictures? Measure on the XT2575-1 (HST_PASSES=1 / HST_FPS=1 log at the Phone preset). If graph+submit is still well over 16 ms, idle the menu process's empty scene Camera3d while calm is asked (clear once, then is_active=false; wake on target size or clear colour change), without breaking mode.rs warm/unwarm. Also mix court mods' photos into soft pictures (soft_backdrop.rs keeps disc courts only). | files: crates/hst-base/src/graphics.rs, crates/hst-base/src/calm.rs, crates/hst/src/play/main_menu/soft_backdrop.rs | after: B999
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
