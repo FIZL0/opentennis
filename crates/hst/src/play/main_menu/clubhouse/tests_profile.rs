@@ -138,6 +138,11 @@ fn profile_name_row_opens_the_keys_by_tap_and_ok() {
         assert_eq!(m.club.profile, Some(0), "{lead:?} {seat:?}: the chip's tap opens the pop-up");
         tap_on(&mut m, lead, pointer::Act::Row(0, pointer::OK));
         assert_eq!((m.screen, m.net.naming, m.names.from_home), (Screen::Code, true, true), "{lead:?} {seat:?}: a tap on Name");
+        m.profile_due(&mut out);
+        m.club_return();
+        assert_eq!((m.screen, m.net.naming), (Screen::Code, true), "{lead:?} {seat:?}: still open a frame on");
+        // drawn over home, the pop-up down under them (it comes back when they close)
+        assert_eq!((m.under_keys().screen, m.under_keys().club.profile), (Screen::Main, None), "{lead:?} {seat:?}");
     }
 }
 
@@ -165,8 +170,9 @@ fn profile_name_row_live_taps() {
         app.insert_resource(pointer::Hits(h, outside));
         app.insert_resource(super::super::Menu::clone(m));
         app.update();
+        let dev = pointer::device(m, &[]);
         for (a, tap) in std::mem::take(&mut app.world_mut().resource_mut::<pointer::Pending>().0) {
-            m.point(Dev::Keys, a, tap);
+            m.point(dev, a, tap);
         }
         if let Some((d, k)) = m.club_due(1.0 / 60.0) {
             m.step(d, k);
@@ -188,3 +194,66 @@ fn profile_name_row_live_taps() {
     assert_eq!((m.screen, m.net.naming, m.names.from_home), (Screen::Code, true, true), "a tap on Name opens the keys");
 }
 
+
+/// B981: a mouse click through the pointer system, frame by frame as in `profile_name_row_live_taps`: a click on the
+/// chip opens the pop-up, a click on Name the name keys, still open frames later.
+#[test]
+fn profile_name_row_live_clicks() {
+    use bevy::prelude::*;
+    use bevy::window::PrimaryWindow;
+    let _one = super::super::pointer::tests::MOUSE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+    app.init_resource::<pointer::Pending>().init_resource::<pointer::Hits>().add_systems(Update, pointer::pointer);
+    // the mouse counts 0.6 s after the last touch: past that from the first frame
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+    (0..4).for_each(|_| app.update());
+    let win = app.world_mut().spawn((Window { resolution: (640, 480).into(), ..default() }, PrimaryWindow)).id();
+    let mut m = home("Player");
+    m.club.live = true;
+    let frame = |app: &mut App, m: &mut Menu, click: Option<pointer::Act>| {
+        let (h, outside) = super::super::pointer::tests::hits(m);
+        use bevy::input::{ButtonState, mouse::MouseButtonInput};
+        if app.world().resource::<ButtonInput<MouseButton>>().pressed(MouseButton::Left) {
+            app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Released, window: win });
+        }
+        if let Some(act) = click {
+            let r = h.iter().rev().find(|x| x.act == act).unwrap_or_else(|| panic!("no {act:?}")).rect;
+            let p = Vec2::new(r[0] + r[2] / 2.0, (r[1] + r[3] / 2.0) * 480.0 / 448.0);
+            app.world_mut().get_mut::<Window>(win).unwrap().set_cursor_position(Some(p));
+            app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window: win });
+        }
+        app.insert_resource(pointer::Hits(h, outside));
+        app.insert_resource(super::super::Menu::clone(m));
+        app.update();
+        let dev = pointer::device(m, &[]);
+        for (a, tap) in std::mem::take(&mut app.world_mut().resource_mut::<pointer::Pending>().0) {
+            m.point(dev, a, tap);
+        }
+        if let Some((d, k)) = m.club_due(1.0 / 60.0) {
+            m.step(d, k);
+        }
+        m.club_return();
+        let mut out = Vec::new();
+        m.profile_due(&mut out);
+    };
+    let chip = pointer::Act::Row(m.main_at(Row::Profile), pointer::OK);
+    frame(&mut app, &mut m, Some(chip));
+    (0..30).for_each(|_| frame(&mut app, &mut m, None));
+    assert_eq!((m.screen, m.club.profile), (Screen::Main, Some(0)), "the chip's click opens the pop-up");
+    frame(&mut app, &mut m, Some(pointer::Act::Row(0, pointer::OK)));
+    (0..30).for_each(|_| frame(&mut app, &mut m, None));
+    assert_eq!((m.screen, m.net.naming, m.names.from_home), (Screen::Code, true, true), "a click on Name opens the keys");
+}
+
+/// In a lobby (or a match's setup) the name can't change: ✕ on Name only says no (the pop-up's line says why), and
+/// the pop-up stays up. By design, not B981's fault.
+#[test]
+fn profile_name_row_locked_in_a_lobby() {
+    let mut m = home("Player");
+    ok(&mut m);
+    m.net.go = Some(super::super::online::Go::Host);
+    let out = ok(&mut m);
+    assert_eq!((m.screen, m.club.profile, m.net.naming), (Screen::Main, Some(0), false));
+    assert_eq!(out, [Effect::Sound(1)]);
+}
