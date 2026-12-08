@@ -144,7 +144,10 @@ pub(super) fn mix_asked(soft: Option<Res<SoftCourts>>, mut images: ResMut<Assets
     let Some(soft) = soft else { return };
     let next = {
         let s = STATE.lock().unwrap();
-        (0..PICTURES).find_map(|i| s.asked[i].filter(|&a| s.held[i] != Some(a)).zip(s.recipes[i]).map(|(a, r)| (i, a, r)))
+        // a court whose photo wasn't kept (not RGBA8 sRGB) is never mixed: it keeps the copies, the rest go on
+        (0..PICTURES)
+            .filter(|&i| matches!(soft.photos.get(i % COURTS), Some(Some(_))))
+            .find_map(|i| s.asked[i].filter(|&a| s.held[i] != Some(a)).zip(s.recipes[i]).map(|(a, r)| (i, a, r)))
     };
     let Some((i, key, recipe)) = next else { return };
     let Some((rgba, size)) = soft.photos.get(i % COURTS).and_then(Option::as_ref) else {
