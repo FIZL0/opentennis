@@ -1119,7 +1119,9 @@ impl BounceBits {
             // the throw's turn is drawn but a blade doesn't use it
             rand();
             s.alive = true;
-            s.size = span(row.size, rand()).0;
+            // half wide, picked from the top of the row's range down, as a clod is
+            let r = F(crate::ps2::utof(rand())) * crate::rng::TWO_POW_M32;
+            s.size = ((F::ZERO + row.size[0]).madd(F::ONE - r, F(row.size[1]) - row.size[0]) / 2.0).0;
             s.cell = dive.cells[1][(rand() >> 16 & 3) as usize];
             let z = spin(row.spin[2]);
             let y = spin(row.spin[1]);
@@ -1317,10 +1319,10 @@ mod bounce_bits_tests {
 
     #[test]
     fn a_replay_bounce_throws_the_courts_clods_or_blades() {
-        // grass: 30 blades, five draws each and three of rand()'s, spinning and lying above the court
+        // grass: 30 blades, five draws each and three of rand()'s, half the row's size wide, spinning and lying above the court
         let (n, crand, b) = replayed(true, false, false, false);
         assert_eq!((n, crand), (150, 90));
-        assert!(b.bits_live && b.bits.iter().all(|s| s.alive && s.size >= 0.2 * 0.95 && s.m[3][1] < 0.0 && s.vel[1] == 0.0));
+        assert!(b.bits_live && b.bits.iter().all(|s| s.alive && s.size >= 0.1 * 0.95 && s.size <= 0.15 && s.m[3][1] < 0.0 && s.vel[1] == 0.0));
         assert!(b.bits.iter().any(|s| s.spin != b.bits[0].spin));
         // clay: 30 clods, four draws each
         let (n, crand, b) = replayed(false, false, false, false);

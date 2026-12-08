@@ -87,3 +87,132 @@ fn a_smash_landing_throws_the_games_clods() {
     assert_eq!(thrown, 1);
     assert!(!bits.smash_live, "the clods have all landed by the end of the recording");
 }
+
+/// B991: an instant replay's first bounce on grass, recorded from the original with the first point's replay forced
+/// (`research/b991_replay_debris.py`, `fixtures/b991/replay_grass.bin`). From the ball, its contact record, the sound
+/// manager's generator, the C library's `rand()` and the wind, the port throws the game's 30 blades and ages them
+/// as it does: every blade's matrix, speed, size, cell and spins bit for bit, frame by frame.
+#[test]
+fn a_replay_bounce_throws_the_games_grass_blades() {
+    replay_bounce("replay_grass.bin", 1);
+}
+
+fn replay_bounce(name: &str, kind: i32) {
+    // Per frame: vsync 4 + 4 pad, ball 0x290, sound generator 0x9c8, rand() 8, first contact records 0xf0, the
+    // debris object's head 0x80, then the pool the bounce fills (30 bits of 0x90: alive +0, matrix +0x10, speed
+    // +0x50, size +0x60, cell +0x64, spins +0x70), another 30, and the weather's wind 0x10.
+    const BALL: usize = 8;
+    const MT: usize = BALL + 0x290;
+    const RAND: usize = MT + 0x9c8;
+    const CONTACTS: usize = RAND + 8;
+    const POOL: usize = CONTACTS + 0xf0 + 0x80;
+    const WIND: usize = POOL + 60 * 0x90;
+    const SIZE: usize = WIND + 0x10;
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let (Ok(data), Ok(cnf), Ok(bin)) = (
+        fixture::read(format!("{root}/fixtures/b991/{name}")),
+        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
+        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
+    ) else {
+        return fixture::skip("b991 recording or disc absent, skipped");
+    };
+    let game = exe::Game::new(&cnf, &bin).unwrap();
+    let (table, dive) = (game.bounce_debris(), game.foot().debris);
+    let materials = hst_sim::court::materials(&game);
+    let court = u(&data, 0) as usize;
+    let fc = &game.foot().courts[court];
+    let mut ground = DebrisCourt { grass: fc.grass, clay: fc.clay, court };
+    if kind == 0 {
+        // the recording forced the court's clay flag on and its grass flag off
+        (ground.grass, ground.clay) = (false, true);
+    }
+    let frames: Vec<&[u8]> = data[4..].as_chunks::<SIZE>().0.iter().map(|s| s.as_slice()).collect();
+    let rand_at = |b: &[u8]| hst_sim::rng::Rand(u64::from_le_bytes(b[RAND..RAND + 8].try_into().unwrap()));
+    let steps = |mut a: hst_sim::rng::Rand, b: hst_sim::rng::Rand| (0..2000).find(|_| a.0 == b.0 || (a.next(), false).1);
+    let mt = |b: &[u8]| Mt::from_ram(&b[MT..]);
+    // the visible replay's first bounce: the ball's first, on a frame that draws only a few hundred rand()s (the
+    // fast-forward before it draws ~500 a frame and throws too)
+    let bounces = |b: &[u8]| u(b, BALL + 0x224);
+    let at = (2..frames.len())
+        .rfind(|&i| {
+            let (a, b) = (mt(frames[i - 1]), mt(frames[i]));
+            bounces(frames[i - 1]) == 0 &&
+                bounces(frames[i]) == 1 &&
+                (a.0.0, a.0.1) != (b.0.0, b.0.1) &&
+                steps(rand_at(frames[i - 1]), rand_at(frames[i])).is_some_and(|n| n < 200)
+        })
+        .expect("a replay throw in the recording");
+    let mut bits = BounceBits::default();
+    let mut checked = 0;
+    for i in at - 1..frames.len() {
+        let (prev, b) = (frames[i - 1], frames[i]);
+        let v = u(b, 0);
+        if v != u(prev, 0) + 1 {
+            break; // a frame the recorder missed
+        }
+        let ball = &b[BALL..];
+        let c = &b[CONTACTS..];
+        let first = (c[..0xf0].iter().any(|&x| x != 0)).then(|| Contact {
+            point: v4(c, 0x10),
+            vel: v4(c, 0x20),
+            normal: v4(c, 0x30),
+            court: materials[c[0x40] as usize].court,
+        });
+        let pos = v4(ball, 0xe0);
+        // the lens flare draws 24 rand()s first each game tick: none on a vsync the game skips, 48 on one it catches
+        // up; anything else is the replay ending
+        let flares = steps(rand_at(prev), rand_at(b)).unwrap_or(1);
+        let ticks = if i == at { 1 } else { flares / 24 };
+        if i > at && flares % 24 != 0 {
+            break;
+        }
+        let mut g = mt(prev);
+        let mut draws = 0;
+        let mut crand = rand_at(prev);
+        for _ in 0..ticks {
+            (0..24).for_each(|_| _ = crand.next());
+            bits.replay = hst_sim::effect::Replayed { on: true, far: false, wet: false, wind: v4(b, WIND), crand };
+            bits.tick(&table, &dive, ground, u(ball, 0x224) as i32, first.as_ref(), [pos[0], pos[1], pos[2]], false, false, &mut || {
+                draws += 1;
+                g.next()
+            });
+            crand = bits.replay.crand;
+        }
+        if i < at {
+            assert_eq!(draws, 0, "vsync {v}");
+            continue;
+        }
+        if i == at {
+            // the throw is all either generator draws that frame (other frames, a stroke's sound can draw too)
+            let want = mt(b);
+            assert_eq!((g.0.0, g.0.1), (want.0.0, want.0.1), "sound generator after the throw, vsync {v} ({draws} draws)");
+            assert_eq!(bits.replay.crand.0, rand_at(b).0, "rand() after the throw, vsync {v}");
+        } else {
+            assert_eq!(draws, 0, "vsync {v}");
+            assert_eq!(crand.0, rand_at(b).0, "rand() after the frame's flares, vsync {v}");
+        }
+        assert_eq!(bits.kind, kind);
+        for (k, s) in bits.bits.iter().enumerate() {
+            let e = &b[POOL + k * 0x90..];
+            assert_eq!(s.alive, e[0] != 0, "bit {k} alive, vsync {v}");
+            let got = s.m.concat().into_iter().chain(s.vel).chain([s.size]).map(f32::to_bits).collect::<Vec<_>>();
+            let want = (0..16).map(|j| f(e, 0x10 + 4 * j)).chain(v4(e, 0x50)).chain([f(e, 0x60)]).map(f32::to_bits).collect::<Vec<_>>();
+            assert_eq!(got, want, "bit {k} matrix, speed, size, vsync {v}");
+            assert_eq!(s.cell, [u(e, 0x64) as i32, u(e, 0x68) as i32], "bit {k} cell, vsync {v}");
+            // a clod doesn't spin: only a blade has spins
+            if kind == 1 {
+                assert_eq!(s.spin.map(f32::to_bits), v4(e, 0x70).map(f32::to_bits), "blade {k} spins, vsync {v}");
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked > 60, "{checked} frames checked");
+}
+
+/// B991: the same replay with the court's clay flag forced on (`research/b991_replay_debris.py … dirt`,
+/// `fixtures/b991/replay_clay.bin`): the first bounce throws the game's 30 clods, which fly, fall and shrink as the
+/// game's do, bit for bit.
+#[test]
+fn a_replay_bounce_throws_the_games_clay_clods() {
+    replay_bounce("replay_clay.bin", 0);
+}
