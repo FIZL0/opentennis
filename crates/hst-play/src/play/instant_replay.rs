@@ -259,8 +259,10 @@ fn start(w: &mut World) {
     // (the pacing files the point being replayed first, else the serve's copy paces it with the point before)
     let keep = (r.clone(), w.get_resource::<super::replay_camera::ReplayCamera>().cloned(), w.get_resource::<super::replay_pace::Pace>().cloned());
     let carts = super::carts::keep(w);
+    let heard = heard_tick(w);
     snapshot::restore(w, &s);
     super::carts::put_back(w, carts);
+    run_on_heard(w, heard);
     w.insert_resource(keep.0);
     carry::run_on(w, live);
     if let Some(c) = keep.1 {
@@ -296,6 +298,23 @@ fn start(w: &mut World) {
     }
     bevy::log::info!("instant replay {replays}: {} ticks", queue.len());
     w.insert_resource(tick_input::Replay(queue));
+}
+
+/// B994: the sounds' tick count as the match has it before the replay's rewind.
+fn heard_tick(w: &World) -> Option<u32> {
+    w.get_resource::<super::heard::Heard>().map(|h| h.tick)
+}
+
+/// B994: after the serve's state is back, the sounds' tick count runs on from before the rewind instead of going
+/// back with it. Wound back, the replayed ticks looked like a rollback's re-run of ticks already heard: every sound
+/// the point made in its last couple of seconds (the umpire's calls, the point's jingle, the cheers) stayed silent,
+/// and with the score called before □ the replay's score call too; the whistle and the music's level, set only on
+/// ticks heard for the first time, froze through the whole replay. The umpire's word timer stays the serve's (her
+/// voice paces the post-point).
+fn run_on_heard(w: &mut World, tick: Option<u32>) {
+    if let (Some(t), Some(mut h)) = (tick, w.get_resource_mut::<super::heard::Heard>()) {
+        h.tick = t;
+    }
 }
 
 /// A replay is playing its own pads (an outside source's wait).
@@ -711,5 +730,125 @@ pub(super) mod tests {
         assert!(!back.score.match_over && back.phase == Phase::Post);
         assert_eq!((now.instant.replays, now.instant.asked, now.instant.point_asked), (2, 2, 1), "not counted as asked again, once for the point");
         same(back, &now);
+    }
+
+    /// B994: the score's points, games and sets, and each set's games.
+    type Tally = ([i32; 2], [i32; 2], [i32; 2], [[i32; 5]; 2]);
+
+    fn tally(s: &hst_sim::score::Score) -> Tally {
+        (s.points, s.games, s.sets, s.set_games)
+    }
+
+    /// B994: every change of the tally after a match tick: (ticks into the point, replaying, the tally then).
+    #[derive(Resource, Default)]
+    struct Changes(Vec<(i32, bool, Tally)>, Option<Tally>);
+
+    fn watch(g: Res<Game>, mut c: ResMut<Changes>) {
+        let now = tally(&g.score);
+        if c.1.as_ref().is_some_and(|l| *l != now) {
+            c.0.push((g.instant.ticks, g.instant.replaying, now.clone()));
+        }
+        c.1 = Some(now);
+    }
+
+    /// B994: a bot match's first point to the next point's serve set-up. With `ask`, □ asks for its replay once the
+    /// board has paused; with `skip`, ○ during the replay's rally skips to its end, through the app's frame loop and
+    /// the replay's pacing (its unseen run-up and the skip run many ticks a frame). The score there and the tally's
+    /// changes on the way, and the tally it started from.
+    fn first_point(ask: bool, skip: bool) -> (hst_sim::score::Score, Vec<(i32, bool, Tally)>, Tally) {
+        let mut app = app(false);
+        app.init_resource::<Changes>().add_systems(FixedUpdate, watch.after(simulate).before(super::run));
+        if skip {
+            app.add_plugins(super::super::replay_pace::plugin);
+            app.insert_resource(Time::<Fixed>::from_hz(60.0));
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)));
+        }
+        let start = tally(&app.world().resource::<Game>().score);
+        let (mut asked, mut skipped) = (false, false);
+        for _ in 0..60 * 60 * 10 {
+            if skip {
+                app.update();
+            } else {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            let g = app.world().resource::<Game>();
+            let next_serve = g.phase == Phase::Serve && !g.instant.replaying && !super::playing(app.world()) && tally(&g.score) != start;
+            if next_serve {
+                assert!(skipped || !skip, "○ never pressed during the replay's rally");
+                let score = g.score.clone();
+                return (score, std::mem::take(&mut app.world_mut().resource_mut::<Changes>().0), start);
+            }
+            if ask && !asked && g.instant.shown != 0 && !g.instant.replaying {
+                assert!(g.instant.decision.allowed, "the first point didn't allow a replay");
+                app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
+                asked = true;
+            } else if skip && !skipped && g.instant.replaying && g.phase == Phase::Rally {
+                app.world_mut().resource_mut::<Pads>().slots[0].shot = Some(kind::SLICE);
+                skipped = true;
+            }
+        }
+        panic!("the match never reached its second point (asked {asked}, skipped {skipped})");
+    }
+
+    /// B994: a point □ replays counts once. The replay puts the score back to before the point, the replayed point
+    /// awards it again at the same tick of the point as the first time, and at the next serve the score is the one
+    /// the same match has there without the replay; also when ○ skips the replay to its end.
+    #[test]
+    fn a_replayed_point_is_scored_once() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let (plain, changes, start) = first_point(false, false);
+        let [(at, false, after)] = changes.as_slice() else { panic!("one award without a replay: {changes:?}") };
+        assert_eq!(after.0[0] + after.0[1], 1, "the first point scored one point: {after:?}");
+        for skip in [false, true] {
+            let (score, changes, _) = first_point(true, skip);
+            // the serve's state goes back in at the end of the tick that asked, so the next tick sees it
+            let back = changes.get(1).map(|c| (c.1, &c.2));
+            let ok = changes.len() == 3 && changes[0] == (*at, false, after.clone()) && back == Some((true, &start)) && changes[2] == (*at, true, after.clone());
+            assert!(ok, "want: award at tick {at}, back to {start:?} in the replay, the same award again (skip {skip}); got {changes:?}");
+            assert_eq!(format!("{score:?}"), format!("{plain:?}"), "the score after the replay isn't the one without it (skip {skip})");
+        }
+    }
+
+    /// B994: each umpire word (program, key) after a match tick, with whether the sounds hear that tick for the
+    /// first time (a tick heard before plays none of its sounds: `heard::Played`), and whether a replay plays it.
+    #[derive(Resource, Default)]
+    struct Words(Vec<(bool, bool, (u8, i32))>);
+
+    fn words(g: Res<Game>, played: Res<heard::Played>, mut w: ResMut<Words>) {
+        if let Some(v) = g.umpire.voice {
+            w.0.push((g.instant.replaying, played.fresh, v));
+        }
+    }
+
+    /// B994: □ asked once the umpire has called the score: the replay's words (her line call and the score again)
+    /// all fall on ticks heard for the first time, so they play, as do the point's other sounds.
+    #[test]
+    fn a_replayed_point_is_heard() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut app = app(false);
+        app.add_plugins(heard::plugin);
+        app.init_resource::<Words>().add_systems(FixedUpdate, words.after(simulate).before(super::run));
+        let mut asked = false;
+        for _ in 0..60 * 60 * 10 {
+            app.world_mut().run_schedule(FixedUpdate);
+            let g = app.world().resource::<Game>();
+            if g.instant.replays == 1 && !g.instant.replaying {
+                break;
+            }
+            let called = app.world().resource::<Words>().0.iter().any(|w| !w.0 && w.2.0 == hst_sim::umpire::program::SCORE);
+            if !asked && called && g.instant.shown != 0 && g.phase == Phase::Post {
+                app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
+                asked = true;
+            }
+        }
+        assert!(asked, "the score was never called after a replayable point");
+        let w = &app.world().resource::<Words>().0;
+        let replayed: Vec<_> = w.iter().filter(|w| w.0).collect();
+        assert!(replayed.iter().any(|w| w.2.0 == hst_sim::umpire::program::SCORE), "the replay's post-point never called the score: {w:?}");
+        assert!(replayed.iter().all(|w| w.1), "a replayed word fell on a tick already heard, so it stays silent: {w:?}");
     }
 }
