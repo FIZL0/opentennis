@@ -88,6 +88,7 @@ mod options;
 mod osk;
 mod over;
 mod pill_words;
+mod settings_pill;
 mod mods_kind;
 mod mods_screen;
 mod pointer;

@@ -407,6 +407,22 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
         d.label(words, bx + bw / 2.0, by + (bh - size) / 2.0, size, bw - 12.0 * PX, rgb);
         hit(d, it, rect, OK);
     }
+    settings_pill(d, m, g);
+}
+
+/// B1007: on a touch screen the Settings pill left of Copy link, if it fits right of the title tab.
+fn settings_pill(d: &mut Draw, m: &Menu, g: &frame::Geo) {
+    use super::super::settings_pill as pill;
+    if !m.settings_pill_shows() {
+        return;
+    }
+    let [l, t, _, _] = m.grid.view;
+    let y = bar_top(t);
+    let tab = l + super::super::title_bar::Trap::tab(TITLE_W).sides(y - t).1 + 12.0 * PX;
+    let [cx, cy, _, ch] = g.copy;
+    if let Some(rect) = pill::place(d, tab, cx, cy, ch) {
+        pill::draw(d, rect);
+    }
 }
 
 /// B523: the host carrying a card: it stays dimmed where it was, "Moving"; the card it would go onto says what the
