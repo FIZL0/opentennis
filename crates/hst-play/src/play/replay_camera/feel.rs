@@ -8,10 +8,15 @@ use std::time::Duration;
 
 /// A bot match on the frame loop, 60 Hz, with replay pacing, the cut-away director and the replay cameras.
 fn app() -> App {
+    app_of(vec![6, 1])
+}
+
+/// B1011: `app` with characters `chars`.
+fn app_of(chars: Vec<usize>) -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()));
     app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
-    app.insert_resource(Args { iso: hst_data::fixture::ISO_PATH.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles: true, chars: vec![6, 1], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 2, pads: None });
+    app.insert_resource(Args { iso: hst_data::fixture::ISO_PATH.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles: true, chars, outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 2, pads: None });
     app.insert_resource(Pads { seats: Some([false; 4]), autoplay: true, ..default() });
     app.init_resource::<tick_input::TickPads>();
     app.world_mut().spawn((GameSpace, Transform::default(), Visibility::default()));
@@ -142,3 +147,97 @@ fn replays_slow_on_the_close_up_and_cut_away_after() {
     assert_eq!(slowed, replays, "close-ups at full speed: {slowed} of {replays} slowed");
     assert_eq!(cut, replays, "no cut-away in the replay's post-point: {cut} of {replays}");
 }
+
+/// B1011: one forced replay: the point's shots as the replay camera recorded and marked them, and the frames each
+/// replay tick was on screen.
+struct Replayed {
+    shots: Vec<super::Rec>,
+    held: Vec<(i32, u32)>,
+}
+
+/// The forced replays of `frames` frames of a bot match (as `forced`), each with its point's shots.
+fn replayed(chars: Vec<usize>, frames: usize) -> Vec<Replayed> {
+    let mut app = app_of(chars);
+    let (mut out, mut was, mut whole) = (Vec::<Replayed>::new(), false, 0);
+    for _ in 0..frames {
+        app.update();
+        let w = app.world_mut();
+        let mut g = w.resource_mut::<Game>();
+        if !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown == 0 {
+            g.instant.decision.replay = true;
+        }
+        let g = w.resource::<Game>();
+        let (replaying, t, over) = (g.instant.replaying, g.instant.ticks, g.score.match_over && g.phase != Phase::Post);
+        if replaying && !was {
+            out.push(Replayed { shots: w.resource::<ReplayCamera>().live.clone(), held: vec![] });
+        }
+        if replaying && let Some(r) = out.last_mut() {
+            match r.held.last_mut() {
+                Some((u, n)) if *u == t => *n += 1,
+                _ => r.held.push((t, 1)),
+            }
+        }
+        if !replaying && was {
+            whole = out.len();
+        }
+        was = replaying;
+        if over && !replaying {
+            break;
+        }
+    }
+    out.truncate(whole);
+    out
+}
+
+/// B1011: each kind of the game's own replay slows as the original's (context/b996/run1, slot 5; research/journal/
+/// 2026-12-08-b1011-replay-slow-rows/SPEC.md), by the point's winning shot as the replay camera marks it:
+/// - a won rally shot: its lead-in over the hitter's swing, then the hit's 2 → 6 → 1 ramp, full speed from 15 ticks
+///   after the shot;
+/// - a won smash: its own lead-in (×120 / swing ticks on the swing's first tick), nothing slowed from the smash on;
+/// - no marked shot (the last shot lost the point, or an ace): 101 ticks at half speed from the first one drawn,
+///   then full speed.
+///
+/// Frames per tick ±1 for the clock's rounding; the replay's last tick (cut off by the match going on) unchecked.
+/// Characters 3 and 6: their bot match has all three kinds in its first replays (most bot points are won by the last
+/// shot).
+#[test]
+fn each_kind_of_replay_slows_as_the_original() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    const HIT: [u32; 15] = [2, 3, 5, 6, 6, 6, 5, 5, 5, 4, 4, 3, 3, 3, 2];
+    let near = |n: u32, want: u32| n.abs_diff(want) <= 1;
+    let mut seen = [0; 3];
+    for (i, r) in replayed(vec![3, 6], 60 * 60 * 4).iter().enumerate() {
+        let held = &r.held[..r.held.len() - 1];
+        let frames = |t: i32| held.iter().find(|h| h.0 == t).map(|h| h.1);
+        let marked = r.shots.last().filter(|s| r.shots.len() >= 2 && matches!(s.kind, 3 | 6));
+        eprintln!("replay {}: {:?} held {:?}", i + 1, marked.map(|s| (s.kind, s.tick, s.lead)), held.iter().filter(|h| h.1 > 1).collect::<Vec<_>>());
+        match marked {
+            Some(s) => {
+                let lead = if s.lead > 0 { s.lead } else { 2 };
+                let first = s.tick - lead;
+                let budget = if s.kind == 6 { 120 } else { 62 };
+                assert_eq!(frames(first - 1), Some(1), "replay {}: the tick before the swing", i + 1);
+                let f = frames(first).unwrap_or(0);
+                assert!(near(f, (budget / lead as u32).max(2)), "replay {}: swing's first tick {f} frames, budget {budget} over {lead}", i + 1);
+                for (k, &(t, n)) in held.iter().filter(|h| h.0 >= s.tick).enumerate() {
+                    let want = if s.kind == 6 { 1 } else { HIT.get(k).copied().unwrap_or(1) };
+                    assert!(near(n, want), "replay {} (kind {}): tick {t} {n} frames, want {want}", i + 1, s.kind);
+                }
+                seen[if s.kind == 6 { 1 } else { 0 }] += 1;
+            }
+            None => {
+                let at = held.iter().position(|h| h.1 > 1).expect("nothing slowed");
+                let slow = held[at..].iter().take_while(|h| (2..=3).contains(&h.1)).count();
+                assert!(slow >= 100.min(held.len() - at), "replay {}: {slow} ticks at half speed, {:?}", i + 1, &held[at..]);
+                assert!(held[at + slow..].iter().all(|h| h.1 <= 2), "replay {}: slowed again after half speed", i + 1);
+                assert!(at <= 1 && slow <= 102, "replay {}: half speed from tick {} for {slow}", i + 1, held[at].0);
+                seen[2] += 1;
+            }
+        }
+    }
+    eprintln!("won rally shots, smashes, unmarked: {seen:?}");
+    assert!(seen.iter().all(|&n| n > 0), "a kind of replay not seen: {seen:?}");
+}
+
