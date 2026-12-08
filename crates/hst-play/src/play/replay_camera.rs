@@ -67,6 +67,9 @@ pub(super) struct ReplayCamera {
     /// B992: the match's replay count when this one started (△ starts it over as the next).
     #[serde(default)]
     count: i32,
+    /// B1000: the cut-aways' side as this replay started (`cutaway::replay_mirror`).
+    #[serde(default)]
+    side: bool,
     /// The next shot to come (the recorder's index), its pick tick, the window's end, the closing shot is on.
     next: usize,
     pick_at: i32,
@@ -102,6 +105,7 @@ impl ReplayCamera {
             replay: -1,
             on: false,
             count: 0,
+            side: false,
             next: 0,
             pick_at: 0,
             window: 0,
@@ -135,7 +139,7 @@ impl ReplayCamera {
 
     fn start(&mut self, n: u8, listed: bool) {
         info!("replay camera {n:#x}");
-        self.shot = Some(Shot::new(&self.shots, n, cutaway::replay_mirror(n)));
+        self.shot = Some(Shot::new(&self.shots, n, cutaway::replay_mirror(n, self.side)));
         self.listed = listed;
         self.snap = None; // taken by `show`
     }
@@ -251,7 +255,14 @@ pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ReplayFloor>().add_systems(Update, (floor, uncull));
 }
 
-pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<Args>, q: Query<(&Figure, &Motion)>, ground: Option<Res<ReplayFloor>>) {
+pub(super) fn step(
+    mut g: ResMut<Game>,
+    mut rc: ResMut<ReplayCamera>,
+    args: Res<Args>,
+    q: Query<(&Figure, &Motion)>,
+    ground: Option<Res<ReplayFloor>>,
+    director: Option<ResMut<super::cutaway::Director>>,
+) {
     let rc = &mut *rc;
     let t = g.instant.ticks;
     for (i, p) in g.players.iter().enumerate() {
@@ -339,6 +350,9 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
         rc.on = true;
         rc.count = g.instant.replays;
         rc.replay += 1;
+        if let Some(mut d) = director {
+            rc.side = d.replay_side();
+        }
         // the last point played is the one replayed
         (rc.recs, rc.end, rc.tail) = (rc.live.clone(), rc.live_end, rc.live_tail);
         rc.spot = rc.recs.first().map_or(IDENTITY, |r| cutaway::facing([0.0; 4], r.pos));

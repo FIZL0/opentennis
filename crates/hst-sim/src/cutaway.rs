@@ -323,6 +323,8 @@ mod rec {
     /// Flags: the subject turned round; kept upright.
     pub const TURN_ROUND: usize = 4;
     pub const UPRIGHT: usize = 5;
+    /// Flag: the offset channels turn with the orbit's yaw (B1000: measured on the replay shots that set it).
+    pub const OFFSET_TURNS: usize = 0x47;
     /// The frame the view turns toward ([`super::frame::FOLLOW`] is the shown player's spot).
     pub const TARGET: usize = 0x48;
     /// Flags: follow the target's pitch (only upward with `PITCH_UP_ONLY`), its yaw (holding back what the pull
@@ -631,8 +633,10 @@ impl Shot {
             m[3] = frame(self.byte(rec::MOVE_TO))[3];
         }
         let o = ch::OFFSET.map(|c| self.ch(c));
+        // B1000: some shots carry their offset round with the orbit's yaw (not its pitch)
+        let a = if self.byte(rec::OFFSET_TURNS) != 0 { mul(&m, &rot_y(self.ch(ch::YAW))) } else { m };
         let pos: [f32; 4] =
-            std::array::from_fn(|i| (F(m[3][i]) + F(m[2][i]) * o[2] + F(m[0][i]) * o[0] + F(m[1][i]) * o[1]).0);
+            std::array::from_fn(|i| (F(m[3][i]) + F(a[2][i]) * o[2] + F(a[0][i]) * o[0] + F(a[1][i]) * o[1]).0);
         let look = if self.byte(rec::SECOND) != 0 { self.byte(rec::SECOND) } else { self.byte(rec::LOOK_AT) };
         if look == 0 {
             m[3] = pos;
@@ -791,12 +795,22 @@ pub struct ReplayPicks {
     pub last: u8,
 }
 
-/// B995: whether a replay shows shot `n` from the other side (its orbit turned the other way, as
-/// [`Shot::new`]'s `mirror`): the stroke close-ups the original's replays show from the hitter's other side, measured
-/// shot by shot against the game's own camera over 22 replays (`tests/replay_camera.rs`). The rest, tracking, serve
-/// and closing shots included, orbit as scripted.
-pub fn replay_mirror(n: u8) -> bool {
-    matches!(n, 0x2d | 0x37 | 0x38 | 0x3d | 0x43 | 0x4d)
+/// Whether a replay shows shot `n` from the other side (its orbit turned the other way, as [`Shot::new`]'s `mirror`).
+/// `side` is the post-point cut-aways' alternating side as the replay starts (the last cut-away's `mirror`; a replay
+/// turns it over once, `hst-play`'s director). Most shots take that side; some take the opposite, and some always
+/// orbit as scripted. Measured shot by shot against the game's own camera over natural and forced replays (B995,
+/// B1000: `tests/replay_camera.rs`). Shots a mirror doesn't move (tracking, most closing shots) and shots never seen
+/// in a replay orbit as scripted.
+pub fn replay_mirror(n: u8, side: bool) -> bool {
+    match n {
+        // the serve shots 0x1f, 0x21, 0x23 and the stroke close-ups 0x2d, 0x37, 0x38, 0x3d, 0x43, 0x4d
+        0x1f | 0x21 | 0x23 | 0x2d | 0x37 | 0x38 | 0x3d | 0x43 | 0x4d => side,
+        // the serve shot 0x20, the close-ups 0x26, 0x2b, 0x30, 0x31, 0x33, 0x3e and the closing shots 0x55, 0x56,
+        // 0x58, 0x5a, 0x5f, 0x60
+        0x20 | 0x26 | 0x2b | 0x30 | 0x31 | 0x33 | 0x3e | 0x55 | 0x56 | 0x58 | 0x5a | 0x5f | 0x60 => !side,
+        // 0x1d, 0x22 and 0x41 were scripted on both sides; the rest a mirror doesn't move, or weren't seen
+        _ => false,
+    }
 }
 
 /// What a replay pick knows of a player: the costume (0..9) and the character.
