@@ -57,9 +57,8 @@ Yes. The new test `only_the_wide_tracking_shots_throw_a_full_size_smash` in `rep
   indoor case follows the same rule, but it was not measured.
 - **By eye:** the port's replayed smash was not compared side by side with the original at the same moment.
 - **Doc comment in `crates/hst-sim/src/effect.rs`:** the `far` field's comment ("a far shot (not a close-up)") now
-  reads wrong. That file is outside this task's files, so it was left alone.
+  reads wrong. That file is outside this task's files, so it was left alone (B993).
 
 ## Follow-ups
 
-- Fix the `far` doc comment in `crates/hst-sim/src/effect.rs` whenever that file is next touched. No task is filed for
-  it.
+- B993: fix the `far` doc comments in `crates/hst-sim/src/effect.rs` (the field and the smash scale's comment).
