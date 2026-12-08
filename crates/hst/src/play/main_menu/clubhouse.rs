@@ -48,6 +48,8 @@ mod tests_profile;
 mod tests_find_kept;
 #[cfg(test)]
 mod tests_pad_home;
+#[cfg(test)]
+mod tests_reach;
 mod tiles;
 
 use self::backdrop::*;
@@ -245,7 +247,15 @@ impl Menu {
             let top = lay.tiles.first().map_or(f32::MIN, |t| t[1]);
             let tiles = shown(&rows);
             let mid = |r: [f32; 4]| r[0] + r[2] / 2.0;
-            let to = if k.up && tiles.iter().any(|&(i, _)| i == sel) && rects[sel][1] <= top {
+            // B1018: the pills on a line of their own under the toggle (a narrow view): ↑ from the top tiles and ↓
+            // from the toggle land on that line, the pill nearest across
+            let under = lay.pills.first().is_some_and(|p| p.1[1] >= lay.toggle[1] + lay.toggle[3]);
+            let near_pill = |x: f32| {
+                lay.pills.iter().map(|p| p.0).min_by(|&a, &b| (mid(rects[a]) - x).abs().total_cmp(&(mid(rects[b]) - x).abs()))
+            };
+            let to = if under && (k.down && on_switch || k.up && tiles.iter().any(|&(i, _)| i == sel) && rects[sel][1] <= top) {
+                near_pill(mid(rects[sel])).unwrap_or(sel)
+            } else if k.up && tiles.iter().any(|&(i, _)| i == sel) && rects[sel][1] <= top {
                 self.main_at(Row::Switch)
             } else if k.down && on_switch {
                 // ↓ from the switch: the top tile under the middle of it
