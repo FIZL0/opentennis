@@ -25,6 +25,8 @@ use std::sync::Arc;
 
 /// B983: the replay marker and the □/○ hints on screen.
 pub(super) mod hints;
+/// B989: `rand()` runs on through a replay.
+mod carry;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;
@@ -74,6 +76,9 @@ pub(super) struct Recorder {
     pads: Vec<[hst_sim::replay::Pad; 4]>,
     /// Pads an outside replay source still had queued when ours took over (given back after ours).
     outside: Option<VecDeque<[hst_sim::replay::Pad; 4]>>,
+    /// B989: the debris' `rand()` copy as the playing replay's pass began (`carry`).
+    #[serde(default)]
+    debris_from: Option<hst_sim::rng::Rand>,
     /// The match as the serve set-up that started the last replay left it (the test compares the replay's end).
     #[cfg(test)]
     back: Option<Game>,
@@ -234,6 +239,7 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
 
 /// The serve phase's entry with a replay pending: back to the point's serve, counted, its pads queued.
 fn start(w: &mut World) {
+    let live = carry::live(w);
     let g = w.resource::<Game>();
     let pre = g.instant.clone();
     // B992: △ started the playing replay over (its serve or rally): not one more of the point's asks
@@ -256,6 +262,7 @@ fn start(w: &mut World) {
     snapshot::restore(w, &s);
     super::carts::put_back(w, carts);
     w.insert_resource(keep.0);
+    carry::run_on(w, live);
     if let Some(c) = keep.1 {
         w.insert_resource(c);
     }
@@ -299,6 +306,7 @@ pub(super) fn playing(w: &World) -> bool {
 /// The replay's own pads are spent: an outside source's queue comes back, else the devices.
 fn end_queue(w: &mut World) {
     let Some(outside) = w.resource_mut::<Recorder>().outside.take() else { return };
+    carry::settle(w);
     #[cfg(test)]
     {
         let g = w.resource::<Game>().clone();
@@ -505,9 +513,11 @@ pub(super) mod tests {
         panic!("no replay ran");
     }
 
-    /// The same match, apart from the replay's own counts and flags.
+    /// The same match, apart from the replay's own counts and flags, and `rand()` (with the lens flare it draws), which
+    /// runs on through the replay (B989; `carry`'s test checks how far).
     fn same(mut back: Game, now: &Game) {
         back.instant = now.instant.clone();
+        (back.rng.rand, back.rng.flare) = (now.rng.rand, now.rng.flare.clone());
         assert_eq!(format!("{back:?}"), format!("{now:?}"), "the replay left the match elsewhere");
     }
 
@@ -548,10 +558,11 @@ pub(super) mod tests {
             let (mut games, mut replays, mut asked, mut presses, mut played, mut match_point) = (0, 0, None, 0, 0, false);
             for _ in 0..60 * 60 * 120 {
                 app.world_mut().run_schedule(FixedUpdate);
-                // □ once the board has paused after a won game asks for its replay
+                // □ once the board has paused after a won game asks for its replay (if its point allows one: a rally
+                // past the recorder's limit doesn't)
                 let g = app.world().resource::<Game>();
                 let game_won = g.post.as_ref().is_some_and(|p| matches!(p.event, Some(hst_sim::score::Event::Game | hst_sim::score::Event::Set)));
-                if game_won && g.instant.shown != 0 && !g.instant.replaying && !g.score.match_over && asked != Some(g.score.games) {
+                if game_won && g.instant.shown != 0 && g.instant.decision.allowed && !g.instant.replaying && !g.score.match_over && asked != Some(g.score.games) {
                     asked = Some(g.score.games);
                     presses += 1;
                     app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
