@@ -111,7 +111,8 @@ fn setup(mut commands: Commands, args: Option<Res<crate::Args>>, mut images: Res
 /// (640×448), pinned by `anchor`, its top half lowered by `drop` (the touch pad's shoulder row).
 fn hint_rect([right, y, h]: [f32; 3], aspect: f32, view: Vec2, anchor: Anchor, drop: f32) -> [f32; 4] {
     let win_aspect = view.x / view.y.max(1.0);
-    let (top, height) = super::super::panel::vplace_clear(y, h, win_aspect, if anchor == Anchor::Sides { drop } else { 0.0 });
+    // □ Replay clears the touch pad's shoulder row; ○ Skip rides the 4:3 screen as the marker does
+    let (top, height) = if anchor == Anchor::Sides { super::super::panel::vplace_clear(y, h, win_aspect, drop) } else { widescreen::vplace(y, h, win_aspect, anchor) };
     // the chip 5/6 of the row's height at its own aspect, a little room either side
     let chip_h = height / 100.0 * view.y * 10.0 / 12.0;
     let bar_w = (chip_h * aspect + chip_h * 0.8) / view.x * 100.0;
