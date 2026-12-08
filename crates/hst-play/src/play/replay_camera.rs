@@ -228,10 +228,10 @@ impl ReplayFloor {
     }
 }
 
-/// B995: the replay floor's triangles, once a match with a court mod is set up.
-pub(super) fn floor(mut commands: Commands, court: Option<Res<crate::mods_court::MatchCourt>>, g: Option<Res<Game>>, mut done: Local<bool>) {
+/// B995: the replay floor's triangles, built again whenever a match (or its court mod) is set up.
+pub(super) fn floor(mut commands: Commands, court: Option<Res<crate::mods_court::MatchCourt>>, g: Option<Res<Game>>) {
     let Some(g) = g else { return };
-    if std::mem::replace(&mut *done, true) {
+    if !g.is_added() && !court.as_ref().is_some_and(|c| c.is_added()) {
         return;
     }
     let tris = court.map_or_else(Vec::new, |c| crate::court_mod::solid(&c.0, g.players.len() <= 2));
@@ -554,8 +554,6 @@ mod tests {
         assert_eq!(first, Some(if pair[1] == 0 { pair[0] } else { pair[1] }), "not the second replay's tracking shot");
     }
 
-    /// B995 probe: every point of a bot match replayed (□ each post-point): each replay shot's lowest eye (game
-    /// space, y down: above the ground is y < 0).
     /// B995: a replay's eye stays above the ground under it: the court plane on a disc court, a court mod's
     /// low flat pieces (a layer of leaves 4 cm over its court) where it has them; higher eyes stay put.
     #[test]

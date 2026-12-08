@@ -61,7 +61,7 @@ fn replay_shots_on_the_games_frames() {
 }
 
 /// B995: the original's replays forced after every point of slot 5's match (`fixtures/replay_cams_s05.bin`,
-/// `research/b995_replay_cams.py`). Per vsync: u32 vsync, u8 the
+/// `research/journal/2026-12-08-b995-replay-camera-ground/scripts/b995_replay_cams.py`). Per vsync: u32 vsync, u8 the
 /// camera handler's shot (the shot on screen), u8 the shot camera's own number, three flag bytes, the frame table
 /// (0x79 × 0x40) and the camera eye/look/up/fov (0x40).
 const B995_TAB: usize = 9;

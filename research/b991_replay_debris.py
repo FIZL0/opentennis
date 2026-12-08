@@ -13,7 +13,7 @@ object's head 0x80, and its two pools (the one a first bounce fills, then the ot
 matrix +0x10, speed +0x50, size +0x60, cell +0x64, spins +0x70), then the weather's wind 0x10.
 """
 import os, struct, sys, time
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../tools"))
 from pine import Pine
 
 VSYNC, GM_PTR, CE_PTR, COURT, RAND_PTR = 0x1d5780, 0x422f80, 0x43b1d0, 0x422f90, 0x1b80f0
