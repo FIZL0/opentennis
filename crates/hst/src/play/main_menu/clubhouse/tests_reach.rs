@@ -29,8 +29,8 @@ fn reached(m: &Menu) -> Vec<Row> {
 
 #[test]
 fn arrows_reach_every_row_on_home() {
-    for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 16.0 / 10.0, 5.0 / 4.0, 1.0, 3.0 / 4.0, 9.0 / 16.0, 9.0 / 19.5] {
-        for k in [0.8, 1.0, 1.13, 1.3, 1.5, 2.0] {
+    for aspect in [4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 16.0 / 10.0, 5.0 / 4.0, 1.0, 3.0 / 4.0, 19.5 / 9.0, 9.0 / 16.0, 9.0 / 19.5] {
+        for k in [0.8, 1.0, 1.13, 1.25, 1.3, 1.5, 1.75, 2.0] {
             // fresh, and after a match (its save a Continue tile)
             for saved in [false, true] {
                 let base = if saved { super::super::continue_screen::tests::with_saves(2) } else { Menu::default() };
