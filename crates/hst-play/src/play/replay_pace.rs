@@ -5,9 +5,8 @@
 //! ticks the replay runs are the same, so the match and its generators are where they would be without it.
 //!
 //! The game's director (seen on slot 5's match point, research/journal/2026-10-12-p0b4d-instant-replay/4-PACE-FINAL)
-//! ramps its slow-motion block across ticks: from ×a to ×b over n ticks, tick k shows
-//! int(lo + (hi − lo)·(k/n)^curve) in-between frames, lo/hi = a − 1, b − 1 plus 0.999999 on the upper end (both
-//! ends when slowing down).
+//! ramps its slow-motion block across ticks (`ramp`), by a slow-motion row picked by the point's winning shot
+//! (B1011, research/journal/2026-12-08-b1011-replay-slow-rows/SPEC.md): a won rally shot, a won smash, or none.
 
 use super::Game;
 use super::instant_replay::Start;
@@ -35,9 +34,9 @@ pub(super) struct Pace {
     last_toss: Option<i32>,
     #[serde(default)]
     tossing: bool,
-    /// B997: the playing replay's first shown tick, and whether it slows down at its highlighted shot.
+    /// B997: the playing replay's first shown tick, and how it slows down (B1011).
     #[serde(default)]
-    from: (i32, bool),
+    from: (i32, Slow),
     /// B996: the ticks from the hitter's swing to the point's last shot (0 for a serve), and the last point's; each
     /// player's swing start and whether they swung the tick before.
     #[serde(default)]
@@ -51,24 +50,104 @@ pub(super) struct Pace {
     /// B996: the playing replay's lead.
     #[serde(default)]
     replay_lead: i32,
+    /// B1011: the point's last shot's hitter and whether it was a smash (as the replay camera's recorder files it),
+    /// the point's winning shot as the replay camera marks it, the tick the point was decided; the last point's.
+    #[serde(default)]
+    hit: Option<(i32, bool)>,
+    #[serde(default)]
+    mark: Mark,
+    #[serde(default)]
+    end: i32,
+    #[serde(default)]
+    last_mark: Mark,
+    #[serde(default)]
+    last_end: i32,
+    #[serde(default)]
+    posted: bool,
 }
 
-/// The highlighted shot's slow-motion ramps, from its tick: (first tick, from ×, to ×, ticks, curve). The lead-in
-/// is the director's default for a shot just ahead (its 62-frame budget over the ticks left, eased by t²: `LEAD_IN`
-/// over the hitter's swing, B996; this row's 2 ticks when there is no swing), the shot's own the 2 → 6 → 1 pair; the
-/// cut 15 ticks after the shot ends it.
-// ponytail: the director picks a row per recorded shot's type (9 rows in the game program); this is the row the
-// one recorded match point used (a rally shot), so smashes and specials pace like it — port the row pick to vary it
-const RAMPS: [(i32, i32, i32, i32, f32); 3] = [(-2, 31, 1, 2, 2.0), (0, 2, 6, 3, 1.0), (3, 6, 1, 13, 1.0)];
-const CUT: i32 = 15;
-/// B996: the lead-in's frame budget, spread over the ticks from the hitter's swing (where the close-up cuts in) to the
-/// shot: ×(62 / ticks) down to ×1. Seen on the original: 31, 24 frames over a 2-tick swing, 15, 15, 12, 8 over 4.
-const LEAD_IN: i32 = 62;
+/// B1011: the point's winning shot, as the replay camera marks it: its last shot when its hitter won the point (never
+/// an ace).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Mark {
+    #[default]
+    None,
+    /// A rally shot (the recorder's kind 3).
+    Shot,
+    /// A smash (kind 6).
+    Smash,
+}
+
+/// B1011: how a replay slows down: not at all (one asked for), around its marked shot, or at half speed from the
+/// first drawn tick (no marked shot).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Slow {
+    #[default]
+    Full,
+    Marked(Mark),
+}
+
+/// B1011: a ramp's ease: f(t) = (t ^ ((1 − t) ^ c2)) ^ c1 (t when c1 ≤ 0 or c2 < 0).
+type Curve = (f32, f32);
+
+/// B1011: a slow-motion row: its first half ×2 → ×X1 over n1 ticks (none when n1 is 0), then its second half
+/// ×X2 → ×1 over n2 ticks (n2 0: the default lead-in, X2 the frame budget spread over the shot's lead), and the
+/// ticks after the shot at which the replay camera cuts on and any slow-down stops.
+struct Row {
+    first: (i32, i32, Curve),
+    second: (i32, i32, Curve),
+    cut: Option<i32>,
+}
+
+/// The lead-in to a won rally shot (row 3): 62 frames over the hitter's swing, eased by t².
+const SHOT_LEAD_IN: Row = Row { first: (0, 0, (0.0, 0.0)), second: (62, 0, (2.0, 0.0)), cut: Some(15) };
+/// The won rally shot's hit (row 5): ×2 → ×6 over 3 ticks, back to ×1 over 13.
+// ponytail: the original's row 4 (cut at +30) follows on when the close-up goes on to a second camera on the hit;
+// our replay cameras have no such camera
+const SHOT_HIT: Row = Row { first: (6, 3, (1.0, 0.0)), second: (6, 13, (1.0, 0.0)), cut: Some(15) };
+/// The lead-in to a won smash (row 6): 120 frames over the swing, held slow, then ×2; nothing slowed at the hit.
+const SMASH_LEAD_IN: Row = Row { first: (0, 0, (0.0, 0.0)), second: (120, 0, (30.0, 7.0)), cut: Some(15) };
+/// A replay with no marked shot (row 8): one in-between frame on each of 101 ticks.
+const HALF_SPEED: Row = Row { first: (2, 1, (1.0, 0.0)), second: (2, 100, (10.0, 0.0)), cut: None };
+
+/// B1011: the in-between frames on tick k (0 … n − 1) of a ramp from ×a to ×b over n ticks.
+pub(super) fn ramp(a: i32, b: i32, n: i32, (c1, c2): Curve, k: i32) -> u32 {
+    use hst_sim::{musl::powf, ps2::{add, div, mul, sub}};
+    // on the EE's FPU: its chop keeps 59 + 0.999999 below 60
+    let (lo, hi) = ((a - 1).max(1) as f32, (b - 1).max(0) as f32);
+    let (lo, hi) = if a < b { (lo, add(hi, 0.999999)) } else { (add(lo, 0.999999), add(hi, 0.999999)) };
+    let t = div(k as f32, n as f32);
+    let f = if c1 <= 0.0 || c2 < 0.0 { t } else { powf(powf(t, powf(sub(1.0, t), c2)), c1) };
+    add(lo, mul(sub(hi, lo), f)) as u32
+}
+
+/// B1011: the in-between frames `k` ticks after `row` started, the highlighted shot's lead `lead`.
+fn row_frames(row: &Row, lead: i32, k: i32) -> u32 {
+    let (x1, n1, c) = row.first;
+    if k < n1 {
+        return ramp(2, x1, n1, c, k);
+    }
+    let (x2, n2, c) = match row.second {
+        (budget, 0, c) => (budget / lead, lead, c),
+        s => s,
+    };
+    if k - n1 < n2 { ramp(x2, 1, n2, c, k - n1) } else { 0 }
+}
 
 /// B996: the ticks the highlighted shot's lead-in runs: the hitter's swing (the close-up's pick, `replay_camera`),
-/// else the default row's 2.
+/// else 2.
 fn lead_ticks(lead: i32) -> i32 {
-    if lead > 0 { lead } else { RAMPS[0].3 }
+    if lead > 0 { lead } else { 2 }
+}
+
+/// B1011: the first tick drawn of a replay with no marked shot: 20 ticks before its last shot, never before the shot
+/// ahead of it; a point of just the serve from 20 before its end, after the serve.
+fn unmarked_shown(shots: &[i32], end: i32) -> i32 {
+    match shots {
+        [.., before, shot] => (shot - 20).max(before + 1),
+        [serve] => (end - 20).max(serve + 1),
+        [] => 0,
+    }
 }
 
 /// The tick the replay's picture comes back at: the tick before the highlighted shot's lead-in (its hitter's swing,
@@ -84,15 +163,17 @@ fn shown(shots: &[i32], lead: i32) -> i32 {
     }
 }
 
-/// B997: the replay's shown tick (the first drawn is the one before it, the run-up's last) and whether it slows
-/// down, by what started it (the original's replay start). The game's own replay shows its highlighted shot
-/// (`shown`), slowed. A replay a button asked for has no highlighted shot and plays at full speed: with □ it is first
+/// B997: the replay's shown tick (the first drawn is the one before it, the run-up's last) and how it slows down, by
+/// what started it (the original's replay start). The game's own replay shows its highlighted shot (`shown`), slowed
+/// by the point's winning shot `mark` (B1011); with none, it shows the point's end (`unmarked_shown`, the point
+/// decided at `end`) at half speed. A replay a button asked for has no highlighted shot and plays at full speed: with □ it is first
 /// drawn 12 ticks after the toss began, with △ (again, or over) 15 before the serve, and a rally of more than 21
 /// shots 21 before its 21st shot from the end (the original's 13, 14 and 20: it counts a tick before the tick runs,
 /// we after). Never drawn before tick 1.
-fn plan(start: Start, shots: &[i32], toss: Option<i32>, lead: i32) -> (i32, bool) {
+fn plan(start: Start, shots: &[i32], toss: Option<i32>, lead: i32, mark: Mark, end: i32) -> (i32, Slow) {
     if start == Start::Highlight {
-        return (shown(shots, lead), true);
+        let from = if mark == Mark::None { unmarked_shown(shots, end) } else { shown(shots, lead) };
+        return (from, Slow::Marked(mark));
     }
     let from = if shots.len() > 21 {
         shots[shots.len() - 21] - 20
@@ -101,27 +182,26 @@ fn plan(start: Start, shots: &[i32], toss: Option<i32>, lead: i32) -> (i32, bool
     } else {
         shots.first().map_or(0, |serve| serve - 14)
     };
-    (from.max(2), false)
+    (from.max(2), Slow::Full)
 }
 
-/// The in-between frames after replay tick `tick` (0 none), the highlighted shot's hitter swinging `lead` ticks
-/// before it.
-fn between(shots: &[i32], lead: i32, tick: i32) -> u32 {
-    let Some(&shot) = shots.last() else { return 0 };
-    let k = tick - shot;
-    if k >= CUT {
-        return 0;
-    }
+/// The in-between frames after replay tick `tick` (0 none) of a replay planned as `(from, slow)` (`plan`), the
+/// highlighted shot's hitter swinging `lead` ticks before it. B1011: one row runs at a time, a row arming replacing
+/// the one running; a row's cut, counted from the shot, stops it.
+fn between(shots: &[i32], (from, slow): (i32, Slow), lead: i32, tick: i32) -> u32 {
+    let Slow::Marked(mark) = slow else { return 0 };
+    let shot = shots.last().copied().unwrap_or(0);
     let n = lead_ticks(lead);
-    let mut ramps = RAMPS;
-    ramps[0] = (-n, LEAD_IN / n, 1, n, ramps[0].4);
-    let Some(&(at, a, b, n, curve)) = ramps.iter().rev().find(|r| k >= r.0) else { return 0 };
-    if k - at >= n {
+    let rows: &[(i32, &Row)] = match mark {
+        Mark::Shot => &[(shot - n, &SHOT_LEAD_IN), (shot, &SHOT_HIT)],
+        Mark::Smash => &[(shot - n, &SMASH_LEAD_IN)],
+        Mark::None => &[(from, &HALF_SPEED)],
+    };
+    let Some(&(at, row)) = rows.iter().rev().find(|r| tick >= r.0) else { return 0 };
+    if row.cut.is_some_and(|c| tick >= shot + c) {
         return 0;
     }
-    let (a, b) = ((a - 1) as f32, (b - 1) as f32);
-    let (lo, hi) = if a < b { (a, b + 0.999999) } else { (a + 0.999999, b + 0.999999) };
-    (lo + (hi - lo) * hst_sim::musl::powf((k - at) as f32 / n as f32, curve)) as u32
+    row_frames(row, n, tick - at)
 }
 
 impl Pace {
@@ -130,10 +210,18 @@ impl Pace {
     pub(super) fn file(&mut self) {
         self.replay = None;
         if !self.shots.is_empty() {
-            self.last = std::mem::take(&mut self.shots);
-            self.last_toss = self.toss.take();
-            self.last_lead = std::mem::take(&mut self.lead);
+            self.file_point();
         }
+    }
+
+    /// The point becomes the last point.
+    fn file_point(&mut self) {
+        self.last = std::mem::take(&mut self.shots);
+        self.last_toss = self.toss.take();
+        self.last_lead = std::mem::take(&mut self.lead);
+        self.last_mark = std::mem::take(&mut self.mark);
+        self.last_end = std::mem::take(&mut self.end);
+        self.hit = None;
     }
 }
 
@@ -143,9 +231,7 @@ fn log(g: Res<Game>, mut p: ResMut<Pace>) {
         return;
     }
     if (g.shots as usize) < p.shots.len() {
-        p.last = std::mem::take(&mut p.shots);
-        p.last_toss = p.toss.take();
-        p.last_lead = std::mem::take(&mut p.lead);
+        p.file_point();
     }
     // B996: each swing's start, for the shot's lead (as the replay camera's recorder keeps it)
     for (i, pl) in g.players.iter().enumerate().take(4) {
@@ -168,7 +254,24 @@ fn log(g: Res<Game>, mut p: ResMut<Pace>) {
             Some(h) if g.shots > 1 => g.instant.ticks - p.swing_from[h],
             _ => 0,
         };
+        // B1011: a smash is the ball's smash class, not the △ smash's kind nor a dive (the replay camera's recorder)
+        p.hit = h.map(|h| (h as i32, g.shot.class == 3 && g.shot.kind != 1 && g.players[h].dive.is_none()));
     }
+    mark(&g, &mut p);
+}
+
+/// B1011: when the point is decided, its winning shot is marked, as the replay camera marks it: the last shot of two
+/// or more when its hitter is on the winner's side.
+fn mark(g: &Game, p: &mut Pace) {
+    let post = g.phase == super::Phase::Post;
+    if post && !p.posted {
+        p.end = g.instant.ticks;
+        p.mark = match p.hit {
+            Some((h, smash)) if p.shots.len() >= 2 && h & 1 == g.post_winner & 1 => if smash { Mark::Smash } else { Mark::Shot },
+            _ => Mark::None,
+        };
+    }
+    p.posted = post;
 }
 
 /// While the replay skips, nothing is heard.
@@ -196,11 +299,11 @@ pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virt
     }
     let planned = p.replay.is_none();
     if planned {
-        p.from = plan(g.instant.start, &p.last, p.last_toss, p.last_lead);
+        p.from = plan(g.instant.start, &p.last, p.last_toss, p.last_lead, p.last_mark, p.last_end);
         p.replay_lead = p.last_lead;
     }
     let shots = p.replay.get_or_insert_with(|| p.last.clone());
-    let (from, slow) = p.from;
+    let from = p.from.0;
     let tick = g.instant.ticks;
     if tick + 1 < from {
         if planned {
@@ -218,7 +321,7 @@ pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virt
         let over = fixed.overstep();
         fixed.discard_overstep(over);
     }
-    let between = if slow { between(shots, p.replay_lead, tick) } else { 0 };
+    let between = between(shots, p.from, p.replay_lead, tick);
     virt.set_relative_speed(1.0 / (between + 1) as f32);
     clamp_real(&mut virt, Duration::from_millis(250));
 }
@@ -229,13 +332,16 @@ pub(super) fn clamp_real(virt: &mut Time<Virtual>, real: Duration) {
     virt.set_max_delta(real.mul_f64(virt.relative_speed_f64()));
 }
 
+#[cfg(test)]
+const SHOT: Slow = Slow::Marked(Mark::Shot);
+
 /// The skip, then the slow motion observed on slot 5's match point (the original's ticks there: shown from 313,
 /// shot 316; frames per tick from its slow-motion block). Its records were 196, 293, 316 and the point's end at 360.
 #[test]
 fn the_match_point_paces_as_the_original() {
     let shots = [196, 293, 316];
     assert_eq!(shown(&shots, 2), 313);
-    let frames: Vec<u32> = (313..=332).map(|t| between(&shots, 2, t) + 1).collect();
+    let frames: Vec<u32> = (313..=332).map(|t| between(&shots, (313, SHOT), 2, t) + 1).collect();
     assert_eq!(frames, [1, 31, 24, 2, 3, 5, 6, 6, 6, 5, 5, 5, 4, 4, 3, 3, 3, 2, 1, 1]);
 }
 
@@ -247,8 +353,49 @@ fn the_match_point_paces_as_the_original() {
 fn a_longer_swing_spreads_the_lead_in() {
     let shots = [500, 640, 737];
     assert_eq!(shown(&shots, 4), 732);
-    let frames: Vec<u32> = (733..=752).map(|t| between(&shots, 4, t) + 1).collect();
+    let frames: Vec<u32> = (733..=752).map(|t| between(&shots, (732, SHOT), 4, t) + 1).collect();
     assert_eq!(frames, [15, 15, 12, 8, 2, 3, 5, 6, 6, 6, 5, 5, 5, 4, 4, 3, 3, 3, 2, 1]);
+}
+
+/// B1011: a won smash's lead-in, from the original (context/b996/run1, slot 5): replay 1's 2-tick swing held 59, 10
+/// vsyncs, replay 7's 16-tick swing 6, 7, 7, 7, 7, 7, 5, 4 then 2 seven times (each first slowed tick reads a vsync
+/// short); then full speed through the smash, no hit ramp.
+#[test]
+fn a_smash_slows_only_on_its_swing() {
+    let smash = Slow::Marked(Mark::Smash);
+    let shots = [400, 500];
+    let frames: Vec<u32> = (497..=503).map(|t| between(&shots, (497, smash), 2, t) + 1).collect();
+    assert_eq!(frames, [1, 60, 10, 1, 1, 1, 1]);
+    let frames: Vec<u32> = (483..=503).map(|t| between(&shots, (483, smash), 16, t) + 1).collect();
+    assert_eq!(frames, [1, 7, 7, 7, 7, 7, 7, 5, 4, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1]);
+}
+
+/// B1011: a replay with no marked shot (the last shot lost the point, or an ace), from the original (context/b996/run1,
+/// replay 4 on slot 5: 101 ticks held 2 vsyncs): half speed from the first drawn tick, 20 before the last shot (after
+/// the shot ahead of it; a serve's point from 20 before its end), for 101 ticks, then full speed.
+#[test]
+fn a_point_with_no_winning_shot_replays_at_half_speed() {
+    let shots = [100, 200, 260];
+    let (from, slow) = plan(Start::Highlight, &shots, None, 8, Mark::None, 300);
+    assert_eq!((from, slow), (240, Slow::Marked(Mark::None)));
+    let frames: Vec<u32> = (239..=342).map(|t| between(&shots, (from, slow), 8, t) + 1).collect();
+    assert_eq!(frames[0], 1);
+    assert!(frames[1..102].iter().all(|&f| f == 2), "{frames:?}");
+    assert_eq!(frames[102..], [1, 1]);
+    assert_eq!(plan(Start::Highlight, &[100, 110], None, 0, Mark::None, 150).0, 101);
+    assert_eq!(plan(Start::Highlight, &[100], None, 0, Mark::None, 150).0, 130);
+    assert_eq!(plan(Start::Highlight, &[100], None, 0, Mark::None, 110).0, 101);
+}
+
+/// B1011: the ramp's ease and clamps (SPEC.md): the smash row at a 16-tick swing, the half-speed row's two halves.
+#[test]
+fn ramps_ease_as_the_rows_say() {
+    let p: Vec<u32> = (0..16).map(|k| ramp(120 / 16, 1, 16, (30.0, 7.0), k)).collect();
+    assert_eq!(p, [6, 6, 6, 6, 6, 6, 4, 3, 1, 1, 1, 1, 1, 1, 1, 0]);
+    assert_eq!(ramp(2, 2, 1, (1.0, 0.0), 0), 1);
+    assert!((0..100).all(|k| ramp(2, 1, 100, (10.0, 0.0), k) == 1));
+    let p: Vec<u32> = (0..16).map(|k| row_frames(&SHOT_HIT, 2, k)).collect();
+    assert_eq!(p, [1, 2, 4, 5, 5, 5, 4, 4, 4, 3, 3, 2, 2, 2, 1, 1]);
 }
 
 /// B997: where each replay starts showing, from the original on slot 3 (□ on its first point; △ during that
@@ -257,15 +404,15 @@ fn a_longer_swing_spreads_the_lead_in() {
 /// game's own replay keeps the highlighted shot and its slow motion.
 #[test]
 fn replays_start_where_the_original_shows_them() {
-    let drawn = |(from, slow): (i32, bool)| (from - 1, slow);
-    assert_eq!(drawn(plan(Start::Toss, &[67, 120], Some(4), 2)), (16, false));
-    assert_eq!(drawn(plan(Start::Serve, &[67, 120], Some(4), 2)), (52, false));
-    assert_eq!(plan(Start::Highlight, &[196, 293, 316], Some(4), 2), (313, true));
+    let drawn = |(from, slow): (i32, Slow)| (from - 1, slow);
+    assert_eq!(drawn(plan(Start::Toss, &[67, 120], Some(4), 2, Mark::Shot, 130)), (16, Slow::Full));
+    assert_eq!(drawn(plan(Start::Serve, &[67, 120], Some(4), 2, Mark::Shot, 130)), (52, Slow::Full));
+    assert_eq!(plan(Start::Highlight, &[196, 293, 316], Some(4), 2, Mark::Shot, 360), (313, SHOT));
     // a rally of more than 21 shots: 20 of the game's ticks before its 21st shot from the end
     let long: Vec<i32> = (0..25).map(|k| 101 + 40 * k).collect();
-    assert_eq!(drawn(plan(Start::Toss, &long, Some(4), 2)), (100 + 40 * 4 - 20, false));
+    assert_eq!(drawn(plan(Start::Toss, &long, Some(4), 2, Mark::None, 1100)), (100 + 40 * 4 - 20, Slow::Full));
     // never drawn before tick 1
-    assert_eq!(drawn(plan(Start::Serve, &[10], None, 0)), (1, false));
+    assert_eq!(drawn(plan(Start::Serve, &[10], None, 0, Mark::None, 40)), (1, Slow::Full));
 }
 
 /// A bot match through the app's frame loop, one frame a fixed tick: the match point's replay runs its unseen ticks
@@ -298,15 +445,17 @@ fn a_replay_skips_then_slows_in_frames() {
         }
     }
     let shots = app.world().resource::<Pace>().last.clone();
-    let lead = app.world().resource::<Pace>().last_lead;
+    let pace = app.world().resource::<Pace>();
+    let lead = pace.last_lead;
     eprintln!("shots {shots:?}, lead {lead}, frames {frames:?}");
-    let from = shown(&shots, lead);
+    let planned = plan(Start::Highlight, &shots, None, lead, pace.last_mark, pace.last_end);
+    let from = planned.0;
     assert!(shots.len() >= 2 && from > 20, "no skip to pace");
     // the skip: every hidden tick in the first two frames
     let at = frames.iter().position(|f| f.0 >= from - 1).expect("never shown");
     assert!(frames[..at].len() < 3 && frames[at].0 == from - 1, "skip {:?}", &frames[..=at]);
     for &(t, n) in &frames[at + 1..frames.len() - 1] {
-        let want = between(&shots, lead, t) + 1;
+        let want = between(&shots, planned, lead, t) + 1;
         assert!(n.abs_diff(want) <= 1, "tick {t}: {n} frames, want {want}");
     }
     assert!(frames.iter().map(|f| f.1).sum::<u32>() > 100, "no slow motion");
