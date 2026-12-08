@@ -133,7 +133,7 @@ fn replay_bounce(name: &str, kind: i32) {
     // the visible replay's first bounce: the ball's first, on a frame that draws only a few hundred rand()s (the
     // fast-forward before it draws ~500 a frame and throws too)
     let bounces = |b: &[u8]| u(b, BALL + 0x224);
-    let at = (1..frames.len())
+    let at = (2..frames.len())
         .rfind(|&i| {
             let (a, b) = (mt(frames[i - 1]), mt(frames[i]));
             bounces(frames[i - 1]) == 0 &&
@@ -168,14 +168,15 @@ fn replay_bounce(name: &str, kind: i32) {
         }
         let mut g = mt(prev);
         let mut draws = 0;
+        let mut crand = rand_at(prev);
         for _ in 0..ticks {
-            let mut crand = rand_at(prev);
             (0..24).for_each(|_| _ = crand.next());
             bits.replay = hst_sim::effect::Replayed { on: true, far: false, wet: false, wind: v4(b, WIND), crand };
             bits.tick(&table, &dive, ground, u(ball, 0x224) as i32, first.as_ref(), [pos[0], pos[1], pos[2]], false, false, &mut || {
                 draws += 1;
                 g.next()
             });
+            crand = bits.replay.crand;
         }
         if i < at {
             assert_eq!(draws, 0, "vsync {v}");
@@ -188,6 +189,7 @@ fn replay_bounce(name: &str, kind: i32) {
             assert_eq!(bits.replay.crand.0, rand_at(b).0, "rand() after the throw, vsync {v}");
         } else {
             assert_eq!(draws, 0, "vsync {v}");
+            assert_eq!(crand.0, rand_at(b).0, "rand() after the frame's flares, vsync {v}");
         }
         assert_eq!(bits.kind, kind);
         for (k, s) in bits.bits.iter().enumerate() {
@@ -197,6 +199,7 @@ fn replay_bounce(name: &str, kind: i32) {
             let want = (0..16).map(|j| f(e, 0x10 + 4 * j)).chain(v4(e, 0x50)).chain([f(e, 0x60)]).map(f32::to_bits).collect::<Vec<_>>();
             assert_eq!(got, want, "bit {k} matrix, speed, size, vsync {v}");
             assert_eq!(s.cell, [u(e, 0x64) as i32, u(e, 0x68) as i32], "bit {k} cell, vsync {v}");
+            // a clod doesn't spin: only a blade has spins
             if kind == 1 {
                 assert_eq!(s.spin.map(f32::to_bits), v4(e, 0x70).map(f32::to_bits), "blade {k} spins, vsync {v}");
             }
