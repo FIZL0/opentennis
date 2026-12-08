@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **B994** (follow-up, high) Point isn't scored after an instant replay (user 2026-12-08): after a replay plays out the score doesn't count the point. Reproduce (CPU match, let a decision replay run and press □ for one), compare the scoreboard before/during/after the replay with the original in PCSX2 at the same moment, and fix so the point lands exactly once at the same time the original awards it; a test plays a point with a replay and checks the score after it matches the run without one. | files: crates/hst-play/src/play/instant_replay.rs, crates/hst-play/src/play/snapshot.rs, crates/hst-play/src/play.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
