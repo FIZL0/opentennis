@@ -100,18 +100,26 @@ pub(super) enum Opt {
 }
 use Opt::*;
 
-/// The Settings tabs, in order, and the pages they open; Gameplay (M167) only while it has a row (`tabs_shown`).
-pub(super) const TABS: [(&str, Screen); 6] = [
+/// The Settings tabs, in order, and the pages they open; Gameplay (M167) only while it has a row, Touch Controls
+/// (F109) only on a touch screen (`tabs_shown`).
+pub(super) const TABS: [(&str, Screen); 7] = [
     ("Display", Screen::Display),
     ("Graphics", Screen::Graphics),
     ("Sound", Screen::Sound),
     ("Controls", Screen::Controls),
     ("Online & Mods", Screen::ModSettings),
     ("Gameplay", Screen::Gameplay),
+    ("Touch Controls", Screen::TouchControls),
 ];
-/// The tabs on show: Gameplay (last, so the rest stay `TABS`' own order) only where it has a row to show.
+/// The tabs on show, a front part of `TABS` (a tab's tap finds its page by place): Touch Controls (F109) only on a
+/// touch screen, Gameplay only where it has a row to show (it always has Rules, so never with Touch Controls hidden
+/// behind it).
 pub(super) fn tabs_shown() -> &'static [(&'static str, Screen)] {
-    if gameplay().is_empty() { &TABS[..5] } else { &TABS }
+    tabs_on(super::touch_page())
+}
+/// [`tabs_shown`] on a screen played by touch (`touch`) or not.
+fn tabs_on(touch: bool) -> &'static [(&'static str, Screen)] {
+    &TABS[..if touch { 7 } else if gameplay().is_empty() { 5 } else { 6 }]
 }
 /// `page`'s tab (B411: Advanced's is Graphics).
 pub(super) fn tab(page: Screen) -> usize {
@@ -140,25 +148,33 @@ const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads,
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
 /// M165: Add Disc (the AddVoices row) first, but in the browser (it can't keep another disc).
 /// T35: Save Bug Report before Vibration, but in the browser (it records nothing).
-const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, Vibration] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration, TouchLayout, TouchFixedStick, TouchEdit] };
+const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport] };
 /// M176: Gameplay's rows where 60 Hz is the only speed.
-const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint, Vibration] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration, TouchLayout, TouchFixedStick, TouchEdit] };
+const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport] };
 /// M180: [`GAMEPLAY`] and [`GAMEPLAY_60`] with Base Disc first, where 2+ releases' discs are here (`disc::bases`:
 /// never in the browser).
-const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration, TouchLayout, TouchFixedStick, TouchEdit];
-const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration, TouchLayout, TouchFixedStick, TouchEdit];
+const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport];
+const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport];
 /// Gameplay's rows on this device: Base Disc only with another release's disc here (M180), Match Speed only with a
-/// choice to make, touch rows only on a touch screen.
+/// choice to make (F109: the touch rows have a page of their own, `TOUCH`).
 fn gameplay() -> &'static [Opt] {
-    let rows = match (!base_disc::bases().is_empty(), crate::match_speed::available().len() > 1) {
+    match (!base_disc::bases().is_empty(), crate::match_speed::available().len() > 1) {
         (false, true) => GAMEPLAY,
         (false, false) => GAMEPLAY_60,
         (true, true) => GAMEPLAY_BASE,
         (true, false) => GAMEPLAY_60_BASE,
-    };
-    // Vibration, and natively the touch pad's own rows after it
-    let touch_only = if cfg!(target_arch = "wasm32") { 1 } else { 4 };
-    if super::touch_page() { rows } else { &rows[..rows.len() - touch_only] }
+    }
+}
+/// F109: the Touch Controls page, shown only on a touch screen (`tabs_shown`): the on-screen pad's layout, its stick,
+/// the way into editing it, then Vibration (B118); in the browser only Vibration (`web/touch.js` draws its own pad).
+const TOUCH: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchLayout, TouchFixedStick, TouchEdit, Vibration] };
+/// The Touch Controls page's rows on this device: none where the pad isn't on.
+fn touch() -> &'static [Opt] {
+    touch_rows(super::touch_page())
+}
+/// [`touch`] on a screen played by touch (`touch`) or not.
+fn touch_rows(touch: bool) -> &'static [Opt] {
+    if touch { TOUCH } else { &[] }
 }
 /// B289: Online Mod Downloads' values.
 const ASK_VALUES: [(Ask, &str); 3] = [(Ask::Each, "Ask"), (Ask::Always, "Always"), (Ask::Never, "Never")];
@@ -172,6 +188,7 @@ pub(super) fn page(s: Screen) -> &'static [Opt] {
         Screen::Sound => SOUND,
         Screen::ModSettings => MODS,
         Screen::Gameplay => gameplay(),
+        Screen::TouchControls => touch(),
         _ => &[],
     }
 }
@@ -1132,6 +1149,7 @@ fn band(s: Screen) -> [f32; 3] {
         Screen::Controls => 0xe8862e,
         Screen::ModSettings => 0x3aa45a,
         Screen::Gameplay => 0x1f9fae,
+        Screen::TouchControls => 0xc84a9a,
         _ => look::BLUE,
     })
 }
@@ -2602,7 +2620,7 @@ mod tests {
         let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         *BUG_REPORT.lock().unwrap() = None;
         let rows = [GAMEPLAY, GAMEPLAY_60, GAMEPLAY_BASE, GAMEPLAY_60_BASE];
-        assert!(rows.iter().all(|r| r.windows(2).any(|w| w == [SaveBugReport, Vibration])));
+        assert!(rows.iter().all(|r| r.last() == Some(&SaveBugReport)));
         assert!(choices(SaveBugReport).is_empty() && !listed(SaveBugReport) && !fixed(SaveBugReport));
         let i = page(Screen::Gameplay).iter().position(|&o| o == SaveBugReport).unwrap();
         let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
@@ -2933,5 +2951,23 @@ mod tests {
             }
         }
         crate::replay_choice::choose(Default::default());
+    }
+
+    /// F109: on a touch screen Settings ends with a Touch Controls tab holding the pad's rows (Vibration last; only
+    /// Vibration in the browser), and Gameplay keeps none of them; without touch there's no such tab or page.
+    #[test]
+    fn touch_controls_page() {
+        let want: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchLayout, TouchFixedStick, TouchEdit, Vibration] };
+        assert_eq!(touch_rows(true), want);
+        assert!(touch_rows(false).is_empty());
+        let on = tabs_on(true);
+        assert_eq!(on.last(), Some(&("Touch Controls", Screen::TouchControls)));
+        assert_eq!(&on[..on.len() - 1], tabs_on(false));
+        assert!(tabs_on(false).iter().all(|t| t.1 != Screen::TouchControls));
+        for rows in [GAMEPLAY, GAMEPLAY_60, GAMEPLAY_BASE, GAMEPLAY_60_BASE] {
+            assert!(rows.iter().all(|o| !want.contains(o)), "{rows:?}");
+        }
+        assert_eq!(page(Screen::TouchControls), touch_rows(super::super::touch_page()));
+        assert_eq!(page_name(Screen::TouchControls), "Touch Controls");
     }
 }
