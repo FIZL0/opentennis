@@ -8,6 +8,7 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
+- [ ] **T150** (follow-up, critical) make the test `play::main_menu::clubhouse::tests_profile::profile_name_row_live_clicks` robust: it failed under load in B990's merge gate and passed alone. Find what it races (wall-clock time, shared ports or files, other processes) and remove that, rather than widening a timeout (filed 2026-12-08) | test: play::main_menu::clubhouse::tests_profile::profile_name_row_live_clicks
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
