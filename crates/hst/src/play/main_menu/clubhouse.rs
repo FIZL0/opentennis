@@ -29,6 +29,7 @@ mod page_first;
 mod lobby_count;
 mod player_card;
 mod profile;
+mod reach;
 mod switch;
 #[cfg(test)]
 mod tests;
@@ -48,6 +49,8 @@ mod tests_profile;
 mod tests_find_kept;
 #[cfg(test)]
 mod tests_pad_home;
+#[cfg(test)]
+mod tests_reach;
 mod tiles;
 
 use self::backdrop::*;
@@ -241,24 +244,9 @@ impl Menu {
         if k.up || k.down || k.left || k.right {
             let lay = lay(home_view(self), &rows);
             let rects = lay.rects(&rows);
-            // ↑ from the top tiles: the switch over them (not a pill beside it)
             let top = lay.tiles.first().map_or(f32::MIN, |t| t[1]);
-            let tiles = shown(&rows);
-            let mid = |r: [f32; 4]| r[0] + r[2] / 2.0;
-            let to = if k.up && tiles.iter().any(|&(i, _)| i == sel) && rects[sel][1] <= top {
-                self.main_at(Row::Switch)
-            } else if k.down && on_switch {
-                // ↓ from the switch: the top tile under the middle of it
-                let x = mid(rects[sel]);
-                tiles
-                    .iter()
-                    .map(|&(i, _)| i)
-                    .filter(|&i| rects[i][1] <= top)
-                    .min_by(|&a, &b| (mid(rects[a]) - x).abs().total_cmp(&(mid(rects[b]) - x).abs()))
-                    .unwrap_or(sel)
-            } else {
-                super::online::pill_step(&rects, sel, k)
-            };
+            // B1018: to, from and along the toggle's and pills' lines (`reach`), else the nearest box that way
+            let to = reach::header_step(&rows, &rects, sel, top, k).unwrap_or_else(|| super::online::pill_step(&rects, sel, k));
             if to != sel {
                 self.sel = to;
                 out.push(Effect::Sound(0));
