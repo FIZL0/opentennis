@@ -517,7 +517,7 @@ pub(super) mod tests {
     /// runs on through the replay (B989; `carry`'s test checks how far).
     fn same(mut back: Game, now: &Game) {
         back.instant = now.instant.clone();
-        (back.rng.rand, back.rng.flare) = (now.rng.rand, now.rng.flare.clone());
+        (back.rng.rand, back.rng.flare.bright) = (now.rng.rand, now.rng.flare.bright);
         assert_eq!(format!("{back:?}"), format!("{now:?}"), "the replay left the match elsewhere");
     }
 

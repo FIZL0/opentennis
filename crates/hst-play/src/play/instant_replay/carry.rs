@@ -37,9 +37,10 @@ fn debris_rand(w: &mut World) -> Option<Rand> {
     w.get_resource_mut::<super::super::foot_fx::FootFx>().map(|mut f| *f.crand())
 }
 
-/// How many draws take `from` to `to` (0 when it isn't within reach: a replay's debris draws a few thousand at most).
+/// How many draws take `from` to `to` (0 when it isn't within reach: a replay's debris draws a few thousand at most,
+/// so the search stays short).
 fn draws_between(mut from: Rand, to: Rand) -> u64 {
-    const REACH: u64 = 1 << 22;
+    const REACH: u64 = 1 << 20;
     for n in 0..REACH {
         if from.0 == to.0 {
             return n;
