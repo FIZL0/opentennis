@@ -489,6 +489,9 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
     let frame = |i: u8| -> M4 {
         let row = |f: [M4; 5]| f[(i as usize - 19) / 16];
         match i {
+            // B1014: "no frame", the identity with no spot (w 0, as the original keeps it): the close-ups that read
+            // it aim by it
+            0 => [IDENTITY[0], IDENTITY[1], IDENTITY[2], [0.0; 4]],
             // the far court half's spot, turned round (frame 4 mirrored)
             5 => [[-1.0, 0.0, 0.0, 0.0], IDENTITY[1], [0.0, 0.0, -1.0, 0.0], [0.0, 0.0, side, 1.0]],
             // the net's top at the court centre

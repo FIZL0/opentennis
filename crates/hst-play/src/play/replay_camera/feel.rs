@@ -322,3 +322,42 @@ fn check(run: &[(i32, u8, [f32; 3], f32, bool, f32)]) -> usize {
     }
     n
 }
+
+/// B1014: the low close-ups 0x45/0x47 frame the player from in front, below, looking up at them as the original does
+/// (its frames: `every_replay_shot_on_the_games_frames`). The live table's "no frame" kept a spot (w 1), so every
+/// close-up without a second subject turned to the court centre and looked down at the ground, away from the player.
+#[test]
+fn the_low_close_ups_look_up_at_the_player() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let mut seen = 0;
+    for chars in [vec![0, 3], vec![2, 5]] {
+        let mut app = app_of(chars.clone());
+        for _ in 0..60 * 60 * 6 {
+            if seen >= 16 {
+                break;
+            }
+            app.update();
+            let w = app.world_mut();
+            let mut g = w.resource_mut::<Game>();
+            if !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown == 0 {
+                g.instant.decision.replay = true;
+            }
+            let g = w.resource::<Game>();
+            let rc = w.resource::<ReplayCamera>();
+            if let (Some(s), Some(snap)) = (rc.shot.as_ref().filter(|_| rc.on && g.instant.replaying), rc.snap) {
+                if matches!(s.number, 0x45 | 0x47) {
+                    let (f, e, p) = (s.cam[2], s.cam[3], g.players[snap.roles[1]].pos);
+                    let toward = f[0] * (p[0] - e[0]) + f[2] * (p[2] - e[2]);
+                    assert!(toward > 0.0 && f[1] < 0.0, "{chars:?} shot {:#x} tick {}: eye {e:.2?} looks {f:.2?}, player at {p:.2?}", s.number, g.instant.ticks);
+                    seen += 1;
+                }
+            }
+            if g.score.match_over && g.phase != Phase::Post {
+                break;
+            }
+        }
+    }
+    assert!(seen > 0, "no low close-up replayed");
+}
