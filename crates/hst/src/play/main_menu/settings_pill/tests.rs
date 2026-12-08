@@ -7,8 +7,9 @@ use super::TAP;
 use bevy::math::Vec2;
 use bevy::prelude::default;
 
-/// The phones the shots use: an iPhone on its side with its notch and home bar insets, and a plain 16:9 window.
-const PHONES: [(f32, f32, [f32; 4]); 2] = [(852.0, 393.0, [59.0, 0.0, 59.0, 21.0]), (1280.0, 720.0, [0.0; 4])];
+/// Touch screens on their sides: iPhones (with and without the notch and home bar insets), a 16:9 window and 4:3-ish
+/// tablets.
+const PHONES: [(f32, f32, [f32; 4]); 5] = [(852.0, 393.0, [59.0, 0.0, 59.0, 21.0]), (874.0, 402.0, [0.0; 4]), (1280.0, 720.0, [0.0; 4]), (1024.0, 768.0, [0.0, 24.0, 0.0, 20.0]), (1180.0, 820.0, [0.0; 4])];
 
 /// The pill's hit, if drawn.
 fn pill(m: &Menu) -> Option<Hit> {
@@ -50,6 +51,8 @@ fn the_select_pill_opens_settings() {
             let r = pill(&m).unwrap_or_else(|| panic!("{at}: no Settings pill")).rect;
             let [l, _, rr, _] = m.grid.view;
             assert!(r[0] + r[2] <= (l + rr) / 2.0, "{at}: pill {r:?} past the middle");
+            let mode = hits(&m).0.into_iter().find(|h| h.act == Act::Press(super::super::mode_local::TAP)).expect("the Mode button").rect;
+            assert!(r[0] + r[2] <= mode[0], "{at}: pill {r:?} into the Mode pill {mode:?}");
             opens_settings(m, &at);
         }
     }
@@ -71,6 +74,8 @@ fn the_lobby_pill_opens_settings() {
                 // the lobby's top bar drops under the touch pad's shoulder row (B936b), the pill with it
                 let row = m.grid.reach.row.unwrap();
                 assert!(r[1] >= row - 0.01, "{at}: pill {r:?} under the shoulder row (to {row})");
+                let tab = m.lobby_tab_end();
+                assert!(r[0] >= tab - 0.01, "{at}: pill {r:?} into the title tab (to {tab})");
                 for b in [g.copy, g.public, g.code, g.mode].into_iter().filter(|b| b[2] > 0.0) {
                     assert!(!meets(r, b), "{at}: pill {r:?} over a top bar button {b:?}");
                 }
@@ -97,3 +102,4 @@ fn no_pill_while_typing_a_name() {
     m.names.open[0] = Some(super::super::names::Picker::Typing("AB".into(), 0));
     assert!(pill(&m).is_none());
 }
+
