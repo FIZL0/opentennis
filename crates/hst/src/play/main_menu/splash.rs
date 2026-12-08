@@ -175,20 +175,33 @@ fn fill([pw, ph]: [f32; 2], aspect: f32) -> [f32; 4] {
 }
 
 /// Court value `c`'s picture over the window at weight `w` (1: covers what's under it): [`BLUR`]'s taps,
-/// each at the alpha that leaves them all an equal share of `w` when drawn over one another in turn.
-fn court(d: &mut Draw, m: &Menu, c: usize, w: f32) {
+/// each at the alpha that leaves them all an equal share of `w` when drawn over one another in turn. B999: a disc
+/// court's as its soft picture (the taps mixed into one, `soft_backdrop`), one quad at `w`, once it's mixed; whether
+/// it was.
+fn court(d: &mut Draw, m: &Menu, c: usize, w: f32) -> bool {
     let blurred = [[0.0, 0.0], [BLUR, 0.0], [-BLUR, 0.0], [0.0, BLUR], [0.0, -BLUR]];
     let (tex, size) = match m.court_pic(c) {
         Some((i, size)) => (Tex::CourtMod(i), size),
         None => (court_pic(m.court_layout(c)), [568.0, 256.0]),
     };
     let [x, y, sw, sh] = fill(size, m.splash.aspect);
+    if m.court_pic(c).is_none() {
+        use super::soft_backdrop::{Look, Recipe, soft};
+        // each tap's source moved as below, held inside the picture
+        let offsets = blurred.map(|[dx, dy]| [(x + dx).clamp(0.0, size[0] - sw) - x, (y + dy).clamp(0.0, size[1] - sh) - y]);
+        let recipe = Recipe { top: [0.0; 3], low: [0.0; 3], rows: [0.0, size[1]], offsets, strength: 1.0, tint: DIM };
+        if let Some(tex) = soft(Look::Splash, m.court_layout(c), recipe) {
+            d.q(tex, [x, y, sw, sh], [0.0, 0.0, 640.0, 448.0], WHITE, w * 128.0);
+            return true;
+        }
+    }
     let n = blurred.len() as f32;
     for (j, &[dx, dy]) in blurred.iter().enumerate() {
         let a = (w / n) / (1.0 - w + (j + 1) as f32 * w / n);
         let src = [(x + dx).clamp(0.0, size[0] - sw), (y + dy).clamp(0.0, size[1] - sh), sw, sh];
         d.q(tex, src, [0.0, 0.0, 640.0, 448.0], [DIM; 3], a * 128.0);
     }
+    false
 }
 
 /// The splash: the courts behind, the logo, and what to press (or who has 1P).
@@ -198,8 +211,12 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, pads: &[Entity], controllers: usize
     let into = s.t - k as f32 * SHOW;
     let at = |i: usize| m.splash_court_at(i);
     d.anchor = Anchor::Span;
+    let black = d.out.len();
     d.q(Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, 448.0], [0.0; 3], 128.0);
-    court(d, m, at(k), 1.0);
+    // B999: a soft picture is opaque: nothing under it to clear
+    if court(d, m, at(k), 1.0) {
+        d.out.remove(black);
+    }
     if into > SHOW - FADE {
         let w = (into - (SHOW - FADE)) / FADE;
         court(d, m, at(k + 1), w * w * (3.0 - 2.0 * w));

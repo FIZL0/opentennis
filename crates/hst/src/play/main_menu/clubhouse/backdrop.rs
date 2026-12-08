@@ -15,9 +15,22 @@ pub(super) fn backdrop(
 ) {
     let [l, v0, r, v1] = view;
     d.anchor = Anchor::Centre;
+    // the photo a little wider than the view, panning, cut to it
+    let pan = (t * 0.15).sin() * 20.0;
+    let rect = [l - 40.0 + pan, v0, r - l + 80.0, v1 - v0];
+    // B806: the court changes every half minute, the next one fading in over the old before the old fades out
+    let courts = backdrop_courts(m);
+    let mix = backdrop_mix(t, courts.len());
+    // B999: a disc court's photo is drawn as its soft picture (the sky and the copies below mixed into one, opaque);
+    // the sky is drawn only under a photo that isn't one (a court mod's, or one not mixed yet)
+    let raw = std::env::var("HST_CLUB_RAW").is_ok();
+    let soft: Vec<_> = mix
+        .iter()
+        .map(|&(k, _)| if raw { None } else { super::super::soft_backdrop::soft_photo(d, m, courts[k], rect, top, low, wash) })
+        .collect();
     // fine steps: 12 showed bands
-    let n = 96;
-    let step = (v1 - v0) / n as f32;
+    let n = if soft.iter().all(Option::is_some) { 0 } else { 96 };
+    let step = (v1 - v0) / n.max(1) as f32;
     for k in 0..n {
         let f = k as f32 / (n - 1) as f32;
         let c = [0, 1, 2].map(|i| top[i] + (low[i] - top[i]) * f);
@@ -34,20 +47,17 @@ pub(super) fn backdrop(
             128.0,
         );
     }
-    // the photo a little wider than the view, panning, cut to it
-    let pan = (t * 0.15).sin() * 20.0;
-    let rect = [l - 40.0 + pan, v0, r - l + 80.0, v1 - v0];
     let from = d.out.len();
-    // B806: the court changes every half minute, the next one fading in over the old before the old fades out
-    let courts = backdrop_courts(m);
-    for (k, fade) in backdrop_mix(t, courts.len()) {
+    for ((k, fade), soft) in mix.into_iter().zip(soft) {
         let court = courts[k];
-        if std::env::var("HST_CLUB_RAW").is_ok() {
+        if let Some(q) = soft {
+            d.out.push(super::super::Quad { alpha: 128.0 * fade, ..q });
+        } else if raw {
             let n = d.out.len();
             super::super::court_picture(d, m, court, rect);
             d.out[n..].iter_mut().for_each(|q| q.alpha *= fade);
         } else {
-            for (j, [dx, dy]) in [[0.0, 0.0], [5.0, 0.0], [-5.0, 0.0], [0.0, 5.0], [0.0, -5.0]]
+            for (j, [dx, dy]) in super::super::soft_backdrop::TAPS
                 .into_iter()
                 .enumerate()
             {

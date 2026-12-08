@@ -37,6 +37,8 @@ pub(super) fn read_sheets(mut commands: Commands, args: Res<Args>, mut images: R
     }
     let _pre = crate::textures::prefetch_tim2(sheets.iter().map(|s| s.1.as_slice()));
     art.extend(sheets.iter().map(|(name, d)| super::super::menu_art::image(&mut images, d, name)));
+    // B999: the court photos' pixels, for the Clubhouse backdrop's soft pictures
+    soft_backdrop::keep_photos(&mut commands, &mut images, &art);
     commands.insert_resource(Sheets { art });
 }
 
