@@ -137,6 +137,11 @@ pub fn scores_on_top() -> bool {
     on() && SHOWN.load(Ordering::Relaxed)
 }
 
+/// B1004: the on-screen pad is on the screen this frame (Edit Touch Layout has something to move).
+pub fn shown() -> bool {
+    scores_on_top()
+}
+
 /// Whether this app is played by touch: the iPhone or Android app, or anything with `HST_TOUCH` set.
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -752,6 +757,8 @@ fn drive(
         pad.fingers.reset();
     }
     if !shown {
+        // B1004: no pad, nothing to edit (a real controller took over): the overlay shuts, its moves undone below
+        EDITING.store(false, Ordering::Relaxed);
         if pad.connected {
             // B247: gone before this frame's slots and seats see it beside the real pad
             commands.entity(entity).remove::<Gamepad>();
