@@ -68,7 +68,36 @@ pub(super) fn step(
     #[cfg(target_arch = "wasm32")]
     crate::web::touch_buzz(menu.settings.vibration);
     #[cfg(not(target_arch = "wasm32"))]
-    super::super::touch_pad::BUZZ.store(menu.settings.vibration, std::sync::atomic::Ordering::Relaxed);
+    {
+        use std::sync::atomic::Ordering;
+        super::super::touch_pad::BUZZ.store(menu.settings.vibration, Ordering::Relaxed);
+        super::super::touch_pad::CLASSIC.store(menu.settings.touch_classic, Ordering::Relaxed);
+        super::super::touch_pad::TOP_LEFT_SCORES.store(menu.settings.touch_scores, Ordering::Relaxed);
+        super::super::touch_pad::FIXED_STICK.store(menu.settings.touch_fixed_stick, Ordering::Relaxed);
+        if super::super::touch_pad::SAVE_REQUESTED.swap(false, Ordering::Relaxed) {
+            let c = super::super::touch_pad::custom_layout();
+            menu.settings.touch_right_offset = c.right_offset;
+            menu.settings.touch_right_scale = c.right_scale;
+            menu.settings.touch_stick_offset = c.stick_offset;
+            menu.settings.touch_stick_scale = c.stick_scale;
+            let path = Settings::path(&args.iso);
+            if let Err(e) = crate::store::write(&path, menu.settings.text()) {
+                warn!("{}: {e}", path.display());
+            }
+        } else if super::super::touch_pad::EDITING.load(Ordering::Relaxed) {
+            if let Some(p) = pending.as_mut() {
+                p.0.clear();
+            }
+            return;
+        } else {
+            super::super::touch_pad::set_custom_layout(super::super::touch_pad::CustomLayout {
+                right_offset: menu.settings.touch_right_offset,
+                right_scale: menu.settings.touch_right_scale,
+                stick_offset: menu.settings.touch_stick_offset,
+                stick_scale: menu.settings.touch_stick_scale,
+            });
+        }
+    }
     let dt = time.delta_secs();
     // B221: the pointer's acts (`pointer.rs`), as its device's
     let mut acts = pending.as_mut().map(|p| std::mem::take(&mut p.0)).unwrap_or_default();

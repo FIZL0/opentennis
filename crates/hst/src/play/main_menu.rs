@@ -358,6 +358,20 @@ pub struct Settings {
     key_hints: bool,
     /// B118: the on-screen pad's buzz on each press (`web/touch.js`).
     vibration: bool,
+    /// Use the classic diamond touch layout instead of the thumb-arc layout.
+    touch_classic: bool,
+    /// Places both score panels along the top when touch controls are active.
+    touch_scores: bool,
+    /// Keeps the left analog stick anchored in one spot during a match.
+    touch_fixed_stick: bool,
+    /// Custom offset (in `u` units) for the right button cluster.
+    touch_right_offset: [f32; 2],
+    /// Custom scale percentage (75..=130) for the right button cluster.
+    touch_right_scale: u8,
+    /// Custom offset (in `u` units) for the left analog stick.
+    touch_stick_offset: [f32; 2],
+    /// Custom scale percentage (75..=130) for the left analog stick.
+    touch_stick_scale: u8,
     /// B374: look for a newer release at start (`crate::update`).
     update_check: bool,
     /// B474: the emotes' voice lines heard (`audio::EMOTE_VOICES`).
@@ -444,6 +458,13 @@ impl Default for Settings {
             upscaled_downloads: true,
             key_hints: true,
             vibration: true,
+            touch_classic: false,
+            touch_scores: true,
+            touch_fixed_stick: false,
+            touch_right_offset: [0.0, 0.0],
+            touch_right_scale: 100,
+            touch_stick_offset: [0.0, 0.0],
+            touch_stick_scale: 100,
             update_check: true,
             emote_voices: true,
             voice_language: 0,
@@ -473,7 +494,7 @@ impl Default for Settings {
 impl Settings {
     /// The on/off switches by their settings.txt names, in the file's order. Their rows are on the Settings screen's
     /// pages (`options.rs`).
-    fn switches(&mut self) -> [(&'static str, &mut bool); 10] {
+    fn switches(&mut self) -> [(&'static str, &mut bool); 13] {
         [
             ("upscaled_textures", &mut self.upscaled_textures),
             ("menu_music", &mut self.menu_music),
@@ -481,6 +502,9 @@ impl Settings {
             ("upscaled_downloads", &mut self.upscaled_downloads),
             ("key_hints", &mut self.key_hints),
             ("vibration", &mut self.vibration),
+            ("touch_classic", &mut self.touch_classic),
+            ("touch_scores", &mut self.touch_scores),
+            ("touch_fixed_stick", &mut self.touch_fixed_stick),
             ("update_check", &mut self.update_check),
             ("emote_voices", &mut self.emote_voices),
             ("split_stacked", &mut self.split_stacked),
@@ -526,6 +550,22 @@ impl Settings {
             } else if let Some((name, on)) = s.switches().into_iter().find(|(n, _)| *n == k.trim()) {
                 *on = v.trim() != "off";
                 downloads = downloads.or((name == "upscaled_downloads").then_some(*on));
+            } else if k.trim() == "touch_right_pos" {
+                if let Some((x, y)) = v.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))) {
+                    s.touch_right_offset = [x.clamp(-6.0, 2.0), y.clamp(-4.0, 2.0)];
+                }
+            } else if k.trim() == "touch_right_scale" {
+                if let Ok(n) = v.trim().parse::<u8>() {
+                    s.touch_right_scale = n.clamp(75, 130);
+                }
+            } else if k.trim() == "touch_stick_pos" {
+                if let Some((x, y)) = v.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?))) {
+                    s.touch_stick_offset = [x.clamp(-2.0, 5.0), y.clamp(-4.0, 2.0)];
+                }
+            } else if k.trim() == "touch_stick_scale" {
+                if let Ok(n) = v.trim().parse::<u8>() {
+                    s.touch_stick_scale = n.clamp(75, 130);
+                }
             } else if k.trim() == "uncapped_fps" {
                 // before the graphics settings: off waited for the display
                 s.graphics.vsync = v.trim() == "off";
@@ -560,13 +600,30 @@ impl Settings {
         crate::replay_choice::choose(s.replays);
         s.net_delay = net_delay_setting(text);
         crate::play::netplay::choose_delay(s.net_delay as usize);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::sync::atomic::Ordering;
+            super::touch_pad::CLASSIC.store(s.touch_classic, Ordering::Relaxed);
+            super::touch_pad::TOP_LEFT_SCORES.store(s.touch_scores, Ordering::Relaxed);
+            super::touch_pad::FIXED_STICK.store(s.touch_fixed_stick, Ordering::Relaxed);
+            super::touch_pad::set_custom_layout(super::touch_pad::CustomLayout {
+                right_offset: s.touch_right_offset,
+                right_scale: s.touch_right_scale,
+                stick_offset: s.touch_stick_offset,
+                stick_scale: s.touch_stick_scale,
+            });
+        }
         s
     }
 
     fn text(&self) -> String {
         let mut s = *self;
         let on: String = s.switches().iter().map(|(n, on)| format!("{n} = {}\n", if **on { "on" } else { "off" })).collect();
-        format!("aspect = {}\n", super::widescreen::ASPECTS[self.aspect as usize]) + &on + &format!("online_mods = {}\n", self.online_mods.word()) + &format!("keep_downloads = {}\n", self.keep_downloads.word()) + &self.graphics.text() + &self.volumes.text() + &self.renderer_line() + &crate::render_mode::line(self.software) + &format!("umpire = {}\n", self.umpire) + &format!("menu_size = {}\n", if self.menu_size == 0 { "auto".into() } else { format!("{}", self.menu_size as u32 * 10) }) + &format!("safe_area = {}\n", safe_area_name(self.safe_area).to_lowercase()) + &format!("downloads_at_once = {}\n", if self.downloads == 0 { "auto".into() } else { self.downloads.to_string() }) + &format!("button_icons = {}\n", legend::LAYOUTS[self.button_icons as usize].1) + &crate::mods_textures::settings_text() + &crate::update::settings_line(self.update_check, self.updates_always) + &crate::voices::setting_line(self.voice_language) + &crate::rules_choice::setting_line(self.rules) + &crate::match_speed::setting_line(self.match_speed) + &crate::replay_choice::setting_lines(self.replays) + &net_delay_line(self.net_delay) + &rumble_default::line()
+        let touch = format!(
+            "touch_right_pos = {:.2}, {:.2}\ntouch_right_scale = {}\ntouch_stick_pos = {:.2}, {:.2}\ntouch_stick_scale = {}\n",
+            self.touch_right_offset[0], self.touch_right_offset[1], self.touch_right_scale, self.touch_stick_offset[0], self.touch_stick_offset[1], self.touch_stick_scale
+        );
+        format!("aspect = {}\n", super::widescreen::ASPECTS[self.aspect as usize]) + &on + &touch + &format!("online_mods = {}\n", self.online_mods.word()) + &format!("keep_downloads = {}\n", self.keep_downloads.word()) + &self.graphics.text() + &self.volumes.text() + &self.renderer_line() + &crate::render_mode::line(self.software) + &format!("umpire = {}\n", self.umpire) + &format!("menu_size = {}\n", if self.menu_size == 0 { "auto".into() } else { format!("{}", self.menu_size as u32 * 10) }) + &format!("safe_area = {}\n", safe_area_name(self.safe_area).to_lowercase()) + &format!("downloads_at_once = {}\n", if self.downloads == 0 { "auto".into() } else { self.downloads.to_string() }) + &format!("button_icons = {}\n", legend::LAYOUTS[self.button_icons as usize].1) + &crate::mods_textures::settings_text() + &crate::update::settings_line(self.update_check, self.updates_always) + &crate::voices::setting_line(self.voice_language) + &crate::rules_choice::setting_line(self.rules) + &crate::match_speed::setting_line(self.match_speed) + &crate::replay_choice::setting_lines(self.replays) + &net_delay_line(self.net_delay) + &rumble_default::line()
     }
 
     /// B339: how many store installs run at once: the setting, or on Auto 3 on desktop, 2 in a browser, 1 on a

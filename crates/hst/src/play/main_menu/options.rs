@@ -63,6 +63,14 @@ pub(super) enum Opt {
     Rendering,
     /// B118: the on-screen pad buzzes on each press.
     Vibration,
+    /// Thumb-arc or classic diamond on-screen touch layout.
+    TouchLayout,
+    /// Places both match score panels along the top for touch controls.
+    TouchScores,
+    /// Keeps the left analog stick anchored in one spot during a match.
+    TouchFixedStick,
+    /// Opens the live drag-to-edit touch layout overlay (pause menu only).
+    TouchEdit,
     /// M172: controllers rumble in a match (`play::rumble`).
     MatchRumble,
     /// M175: which release's game a match plays (`rules_choice`).
@@ -134,15 +142,15 @@ const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads,
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
 /// M165: Add Disc (the AddVoices row) first, but in the browser (it can't keep another disc).
 /// T35: Save Bug Report before Vibration, but in the browser (it records nothing).
-const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, Vibration] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration] };
+const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, Vibration] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration, TouchLayout, TouchScores, TouchFixedStick, TouchEdit] };
 /// M176: Gameplay's rows where 60 Hz is the only speed.
-const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint, Vibration] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration] };
+const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint, Vibration] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration, TouchLayout, TouchScores, TouchFixedStick, TouchEdit] };
 /// M180: [`GAMEPLAY`] and [`GAMEPLAY_60`] with Base Disc first, where 2+ releases' discs are here (`disc::bases`:
 /// never in the browser).
-const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration];
-const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration];
+const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration, TouchLayout, TouchScores, TouchFixedStick, TouchEdit];
+const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport, Vibration, TouchLayout, TouchScores, TouchFixedStick, TouchEdit];
 /// Gameplay's rows on this device: Base Disc only with another release's disc here (M180), Match Speed only with a
-/// choice to make, Vibration only on a touch screen.
+/// choice to make, touch rows only on a touch screen.
 fn gameplay() -> &'static [Opt] {
     let rows = match (!base_disc::bases().is_empty(), crate::match_speed::available().len() > 1) {
         (false, true) => GAMEPLAY,
@@ -150,7 +158,8 @@ fn gameplay() -> &'static [Opt] {
         (true, true) => GAMEPLAY_BASE,
         (true, false) => GAMEPLAY_60_BASE,
     };
-    if super::touch_page() { rows } else { &rows[..rows.len() - 1] }
+    let touch_only = if cfg!(target_arch = "wasm32") { 1 } else { 5 };
+    if super::touch_page() { rows } else { &rows[..rows.len() - touch_only] }
 }
 /// B289: Online Mod Downloads' values.
 const ASK_VALUES: [(Ask, &str); 3] = [(Ask::Each, "Ask"), (Ask::Always, "Always"), (Ask::Never, "Never")];
@@ -171,6 +180,10 @@ pub(super) fn page(s: Screen) -> &'static [Opt] {
 /// The options the browser build keeps off and locked (B227: Upscaled Downloads, `modstore::install`; P54:
 /// Anti-aliasing on WebGL2, `graphics::webgl2`; M5a: Texture Replacements is open there, for the texture packs).
 pub(super) fn locked(o: Opt) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if o == TouchEdit && !super::super::touch_pad::in_match() {
+        return true;
+    }
     cfg!(target_arch = "wasm32") && matches!(o, Downloads) || o == Msaa && crate::graphics::webgl2()
 }
 
@@ -210,6 +223,10 @@ fn label(o: Opt) -> &'static str {
         Renderer => "Renderer",
         Rendering => "Rendering",
         Vibration => "Vibration",
+        TouchLayout => "Touch Layout",
+        TouchScores => "Touch-Friendly Scores",
+        TouchFixedStick => "Fixed Stick",
+        TouchEdit => "Edit Touch Layout",
         MatchRumble => "Match Rumble",
         Rules => "Rules",
         MatchSpeed => "Match Speed",
@@ -271,6 +288,11 @@ fn about(o: Opt) -> &'static str {
         Renderer => "Auto: WebGPU when the browser has it, else WebGL2; the one in use shows in brackets, with Hardware (drawn by the graphics card) or Software (drawn by the CPU, much slower: turn on the browser's hardware acceleration). A change asks first: the page reloads into it.",
         Rendering => rendering_about(),
         Vibration => vibration_about(),
+        TouchLayout => "Arc places Topspin, Slice and Lob in a curved thumb arc with Pause and Camera in the top-left. Classic uses the original diamond layout.",
+        TouchScores => "Places both players' match score panels along the top (1P top-left, opponent top-right) while using touch controls so the bottom-right buttons never cover your score.",
+        TouchFixedStick => "Keeps the left analog stick anchored in one spot during a match instead of floating where your thumb lands.",
+        TouchEdit if locked(o) => "Drag and resize the left stick and right button cluster directly over the court. Available from the Pause menu during a match.",
+        TouchEdit => "Drag and resize the left stick and right button cluster directly over the court.",
         MatchRumble => "Controllers rumble in a match: hard on a mistimed or framed hit, a short crisp tick on a sweet-spot hit, a thump when a hard serve lands (the receiver's, and softer the server's) and when the ball hits you. Your own controller only; never in replays.",
         MatchSpeed => "How many times a second the match moves on. 60 Hz is the US and Japanese game. 50 Hz is the European original (Everybody's Tennis), retimed by its makers for 50 Hz television: the same game at its own timing, from the European disc's data, so it shows once that disc is here (the game's own, or beside it). Online, the lobby always plays its host's speed.",
         InstantReplays => "On: the game shows its own instant replays of great points, and you can ask for the last point's replay after it ends. Asked Only: only the replays you ask for. Off: no replays at all. Online, the lobby plays its host's choice.",
@@ -522,6 +544,7 @@ fn choices(o: Opt) -> Vec<String> {
         _ if locked(o) => words(&["Off"]),
         Display => words(&["Fullscreen", "Window"]),
         SplitScreen => words(&["Vertical", "Horizontal"]),
+        TouchLayout => words(&["Arc", "Classic"]),
         Aspect => words(&ASPECTS[..aspect_choices()]),
         MenuSize => MENU_SIZES.iter().map(|&t| menu_size_name(t)).collect(),
         SafeArea => SAFE_AREAS.iter().map(|&m| safe_area_name(m)).collect(),
@@ -546,7 +569,7 @@ fn choices(o: Opt) -> Vec<String> {
         ReplaysPerPoint => crate::replay_choice::PER_POINT.into_iter().map(crate::replay_choice::per_point_name).collect(),
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
         Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
-        Advanced | AddVoices | SaveBugReport | Name => Vec::new(),
+        Advanced | AddVoices | SaveBugReport | Name | TouchEdit => Vec::new(),
         _ => words(&["Off", "On"]),
     }
 }
@@ -681,6 +704,9 @@ impl Settings {
             Renderer => self.renderer = (self.renderer as isize + d).rem_euclid(RENDERERS.len() as isize) as u8,
             Rendering => self.software = !self.software,
             Vibration => self.vibration = !self.vibration,
+            TouchLayout => self.touch_classic = !self.touch_classic,
+            TouchScores => self.touch_scores = !self.touch_scores,
+            TouchFixedStick => self.touch_fixed_stick = !self.touch_fixed_stick,
             MatchRumble => {
                 self.match_rumble = !self.match_rumble;
                 crate::play::rumble::ON.store(self.match_rumble, std::sync::atomic::Ordering::Relaxed);
@@ -715,7 +741,7 @@ impl Settings {
             Mesh => g.mesh = cycle(&MESHES, g.mesh, d),
             // M180: changes only through its confirm popup (`Menu::switch_step`): the game restarts on the disc
             // F55: Name and Relay are `online.txt`'s (`Menu::online_row_step`)
-            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay => {}
+            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay | TouchEdit => {}
         }
     }
 
@@ -753,6 +779,7 @@ impl Settings {
     pub(super) fn value(&self, o: Opt) -> String {
         let g = &self.graphics;
         match o {
+            TouchEdit => if locked(o) { "In match".into() } else { "Edit".into() },
             _ if locked(o) => "Off".into(),
             Display => if g.windowed { "Window" } else { "Fullscreen" }.into(),
             Aspect => ASPECTS[self.aspect as usize].into(),
@@ -788,6 +815,9 @@ impl Settings {
             Renderer => RENDERERS[self.renderer as usize].1.into(),
             Rendering => crate::render_mode::MODES[self.software as usize].1.into(),
             Vibration => on_off(self.vibration),
+            TouchLayout => if self.touch_classic { "Classic" } else { "Arc" }.into(),
+            TouchScores => on_off(self.touch_scores),
+            TouchFixedStick => on_off(self.touch_fixed_stick),
             MatchRumble => on_off(self.match_rumble),
             Rules => crate::rules_choice::name(crate::rules_choice::chosen()).into(),
             MatchSpeed => crate::match_speed::name(crate::match_speed::chosen()).into(),
@@ -814,7 +844,7 @@ impl Menu {
     pub(super) fn step_page(&mut self, k: Press, out: &mut Vec<Effect>) {
         let o = page(self.screen).get(self.sel).copied().filter(|&o| !locked(o));
         // B411: Advanced is never picked (it opens its page); M165: nor Add Voices (it opens the file picker)
-        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc)) {
+        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc | TouchEdit)) {
             self.editing = None;
         }
         // F55: Name and Relay are `online.txt`'s, not `Settings`' (`online::settings`)
@@ -877,6 +907,12 @@ impl Menu {
         // T35: Save Bug Report writes the report at once and shows where it went
         if k.ok && o == Some(SaveBugReport) {
             save_bug_report();
+            out.push(Effect::Sound(2));
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if k.ok && o == Some(TouchEdit) {
+            super::super::touch_pad::EDITING.store(true, std::sync::atomic::Ordering::Relaxed);
             out.push(Effect::Sound(2));
             return;
         }
@@ -1417,9 +1453,9 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             value = format!("{value} ({running})");
         }
         let editing = on && m.editing.is_some() && !locked(o);
-        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name) || o == BaseDisc && !listed(o) {
+        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name | TouchEdit) || o == BaseDisc && !listed(o) {
             // (a way in, not a value: no arrows; B707: Rendering's ✕ asks, ◀ ▶ do nothing)
-            look::steps(d, vb, false, &value, size, false, [false; 2]);
+            look::steps(d, vb, false, &value, size, locked(o), [false; 2]);
         } else if listed(o) {
             // B498: a dropdown's pill: its value and a ▼ (▲ blue while its list is open)
             let shown = on && m.listing.is_some();
