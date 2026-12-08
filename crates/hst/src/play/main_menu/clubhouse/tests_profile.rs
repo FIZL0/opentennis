@@ -100,3 +100,91 @@ impl Menu {
         self.profile_legend().is_some_and(|v| v.iter().any(|&(_, x)| x == w))
     }
 }
+
+/// A tap (or a click) from `dev` at the middle of the hit drawn for `act` on `m`, as `pointer` sends it.
+fn tap_on(m: &mut Menu, dev: Dev, act: pointer::Act) -> Vec<Effect> {
+    let hits = super::super::pointer::tests::hits(m).0;
+    let h = hits.iter().rev().find(|h| h.act == act).unwrap_or_else(|| panic!("no {act:?} drawn"));
+    let p = bevy::math::Vec2::new((h.rect[0] + h.rect[2] / 2.0) / 640.0, (h.rect[1] + h.rect[3] / 2.0) / 448.0);
+    let a = pointer::hit_at(&hits, p, 4.0 / 3.0, 1.0, 12.0).expect("the tap lands on something");
+    assert_eq!(a, act, "the tap lands on what's drawn on top");
+    m.point(dev, a, true)
+}
+
+/// B981: choosing Name on the Profile pop-up opens the name keys and leaves them open, by ✕ and by a tap alike (the
+/// chip and the Name row both tapped), whether the keyboard or a controller (a Steam Deck's) leads the menu, seated or not.
+#[test]
+fn profile_name_row_opens_the_keys_by_tap_and_ok() {
+    let pad = Dev::Pad(bevy::prelude::Entity::PLACEHOLDER);
+    for (lead, seat) in [(Dev::Keys, Some(Dev::Keys)), (Dev::Keys, None), (pad, Some(pad)), (pad, None)] {
+        let fresh = || {
+            let mut m = home("Player");
+            (m.p1, m.seats) = (Some(lead), [seat, None, None, None]);
+            m
+        };
+        // ✕ on the chip, ✕ on Name
+        let mut m = fresh();
+        m.step(lead, press(|k| k.ok = true));
+        m.step(lead, press(|k| k.ok = true));
+        assert_eq!((m.screen, m.net.naming, m.names.from_home), (Screen::Code, true, true), "{lead:?} {seat:?}: ✕ on Name");
+        let mut out = Vec::new();
+        m.profile_due(&mut out);
+        m.club_return();
+        assert_eq!((m.screen, m.net.naming), (Screen::Code, true), "{lead:?} {seat:?}: still open a frame on");
+        // a tap on the chip, then on Name (a tap is the lead device's, `pointer::device`)
+        let mut m = fresh();
+        let chip = pointer::Act::Row(m.main_at(Row::Profile), pointer::OK);
+        tap_on(&mut m, lead, chip);
+        assert_eq!(m.club.profile, Some(0), "{lead:?} {seat:?}: the chip's tap opens the pop-up");
+        tap_on(&mut m, lead, pointer::Act::Row(0, pointer::OK));
+        assert_eq!((m.screen, m.net.naming, m.names.from_home), (Screen::Code, true, true), "{lead:?} {seat:?}: a tap on Name");
+    }
+}
+
+/// B981: the live menu, frame by frame as `step_sys` runs it: the pointer system turns a finger's down and up into
+/// acts, the menu plays them, then the Clubhouse's per-frame work (a tile's squash firing, `club_return`). A tap on the
+/// chip opens the pop-up, a tap on Name opens the name keys, and they stay open frames later.
+#[test]
+fn profile_name_row_live_taps() {
+    use bevy::input::touch::{TouchInput, TouchPhase};
+    use bevy::prelude::*;
+    use bevy::window::PrimaryWindow;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+    app.init_resource::<pointer::Pending>().init_resource::<pointer::Hits>().add_systems(Update, pointer::pointer);
+    let win = app.world_mut().spawn((Window { resolution: (640, 480).into(), ..default() }, PrimaryWindow)).id();
+    let mut m = home("Player");
+    m.club.live = true;
+    let frame = |app: &mut App, m: &mut Menu, touch: Option<(TouchPhase, pointer::Act)>| {
+        let (h, outside) = super::super::pointer::tests::hits(m);
+        if let Some((phase, act)) = touch {
+            let r = h.iter().rev().find(|x| x.act == act).unwrap_or_else(|| panic!("no {act:?}")).rect;
+            let p = Vec2::new(r[0] + r[2] / 2.0, (r[1] + r[3] / 2.0) * 480.0 / 448.0);
+            app.world_mut().write_message(TouchInput { phase, position: p, window: win, force: None, id: 1 });
+        }
+        app.insert_resource(pointer::Hits(h, outside));
+        app.insert_resource(super::super::Menu::clone(m));
+        app.update();
+        for (a, tap) in std::mem::take(&mut app.world_mut().resource_mut::<pointer::Pending>().0) {
+            m.point(Dev::Keys, a, tap);
+        }
+        if let Some((d, k)) = m.club_due(1.0 / 60.0) {
+            m.step(d, k);
+        }
+        m.club_return();
+        let mut out = Vec::new();
+        m.profile_due(&mut out);
+    };
+    (0..3).for_each(|_| frame(&mut app, &mut m, None));
+    let chip = pointer::Act::Row(m.main_at(Row::Profile), pointer::OK);
+    frame(&mut app, &mut m, Some((TouchPhase::Started, chip)));
+    frame(&mut app, &mut m, Some((TouchPhase::Ended, chip)));
+    (0..30).for_each(|_| frame(&mut app, &mut m, None));
+    assert_eq!((m.screen, m.club.profile), (Screen::Main, Some(0)), "the chip's tap opens the pop-up");
+    let name = pointer::Act::Row(0, pointer::OK);
+    frame(&mut app, &mut m, Some((TouchPhase::Started, name)));
+    frame(&mut app, &mut m, Some((TouchPhase::Ended, name)));
+    (0..30).for_each(|_| frame(&mut app, &mut m, None));
+    assert_eq!((m.screen, m.net.naming, m.names.from_home), (Screen::Code, true, true), "a tap on Name opens the keys");
+}
+
