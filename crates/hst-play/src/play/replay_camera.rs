@@ -70,6 +70,9 @@ pub(super) struct ReplayCamera {
     /// B1000: the cut-aways' side as this replay started (`cutaway::replay_mirror`).
     #[serde(default)]
     side: bool,
+    /// B1003: the closing shots that come round higher by turns started so far (`cutaway::closing_step`).
+    #[serde(default)]
+    closing: u32,
     /// The next shot to come (the recorder's index), its pick tick, the window's end, the closing shot is on.
     next: usize,
     pick_at: i32,
@@ -106,6 +109,7 @@ impl ReplayCamera {
             on: false,
             count: 0,
             side: false,
+            closing: 0,
             next: 0,
             pick_at: 0,
             window: 0,
@@ -139,7 +143,12 @@ impl ReplayCamera {
 
     fn start(&mut self, n: u8, listed: bool) {
         info!("replay camera {n:#x}");
-        self.shot = Some(Shot::new(&self.shots, n, cutaway::replay_mirror(n, self.side)));
+        let mut shot = Shot::new(&self.shots, n, cutaway::replay_mirror(n, self.side));
+        shot.raise(cutaway::closing_step(self.closing));
+        if cutaway::CLOSING_RAISED.contains(&n) {
+            self.closing += 1;
+        }
+        self.shot = Some(shot);
         self.listed = listed;
         self.snap = None; // taken by `show`
     }
