@@ -24,6 +24,7 @@ impl Menu {
             self.net.looks.insert(h, None);
         }
         let court = self.court_to_fetch(room);
+        self.drop_unused(room, court.map(|c| c.looks));
         for h in room.mods().map(|(_, w)| w.looks).chain(court.map(|c| c.looks)).collect::<Vec<_>>() {
             if self.net.looks.contains_key(&h) || self.net.wanted.contains(&h) || self.net.ask == Some(h) {
                 continue;
@@ -67,6 +68,21 @@ impl Menu {
             self.net.ready = Some(room.ver);
             net.send(Cmd::Ready(room.ver));
         }
+    }
+
+    /// B1017: each settle, before any new download: the downloads no seat's pick or the host's court (`court`) uses any
+    /// more (a repick, a player gone) leave the wait and the progress bar (their packs, if they still come, are
+    /// dropped: `got_pack`); with Online Mod Downloads on Never, every one still waited for plays as its stand-in.
+    fn drop_unused(&mut self, room: &Room, court: Option<u64>) {
+        if self.settings.online_mods == Ask::Never {
+            for h in std::mem::take(&mut self.net.wanted) {
+                self.net.looks.insert(h, None);
+            }
+        }
+        let used: HashSet<u64> = room.mods().map(|(_, w)| w.looks).chain(court).collect();
+        self.net.wanted.retain(|h| used.contains(h));
+        let wanted = &self.net.wanted;
+        self.net.progress.retain(|h, _| wanted.contains(h));
     }
 
     /// The prompt's row `i` chosen for the mod `h`: its looks asked for, or a stand-in, and the answer remembered.
@@ -179,3 +195,5 @@ impl Menu {
 
 #[cfg(test)]
 mod no_pack_tests;
+#[cfg(test)]
+mod stale_tests;
