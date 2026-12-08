@@ -20,8 +20,9 @@ ignore = [
     # bincode 1 is unmaintained, with no maintained release to move to: ggrs (third_party/ggrs) and our rollback
     # encode their datagrams with it
     { id = "RUSTSEC-2025-0141", reason = "no maintained bincode release; ggrs' wire format" },
-    # ruzstd's decompression bomb: Bevy's image loader pins 0.8 (fixed in 0.9.1) for zstd-packed KTX2 files
-    { id = "RUSTSEC-2026-0344", reason = "pinned by bevy_image until a Bevy release moves to ruzstd 0.9" },
+    # chrono is unmaintained with no release to move to; we only read the local clock with it, and iroh
+    # (tokio-rustls-acme, wmi) pulls it in too
+    { id = "RUSTSEC-2026-0543", reason = "no maintained chrono release; local clock only, also pulled in by iroh" },
 ]
 
 [licenses]
