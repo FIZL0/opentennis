@@ -29,7 +29,8 @@ const MARKER_ART: &str = "/i_replayinfo_01.tm2";
 const PULSE: u32 = 31;
 /// Ticks into the replay (from the serve's set-up) the first fade out starts.
 const PULSE_FIRST_FADE: u32 = 16;
-/// The cycle's parts from the start of a fade out: fading out, gone, fading in (the rest is full).
+/// The cycle's parts from the start of a fade out: fading out (its last tick at nothing), one more tick at nothing,
+/// fading in (the rest is full): gone two ticks in all.
 const PULSE_FADE_OUT: u32 = 15;
 const PULSE_GONE: u32 = 1;
 const PULSE_FADE_IN: u32 = 5;
@@ -232,7 +233,7 @@ fn draw(
 }
 
 /// B983a1: the marker's opacity `ticks` match ticks into the replay: it fades in from nothing at the start, stays full,
-/// fades out linearly to nothing, stays gone a tick and fades in again, every `PULSE` ticks.
+/// fades out linearly to nothing, stays gone two ticks and fades in again, every `PULSE` ticks.
 fn pulse_alpha(ticks: u32) -> f32 {
     let n = (ticks + PULSE - PULSE_FIRST_FADE % PULSE) % PULSE;
     let fade_in = PULSE_FADE_OUT + PULSE_GONE;
