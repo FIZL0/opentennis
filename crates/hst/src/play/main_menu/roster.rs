@@ -356,7 +356,7 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     }
     // B819: the back pill before it (the Main Menu's look); the title fits the room left before the top bar's buttons
     // B1007: on a touch screen the Settings pill right of the title, clear of the touch pad's shoulder keys at the ends
-    let gear = m.settings_pill_shows().then(|| super::settings_pill::width(d, super::settings_pill::SELECT_H * PY) + 12.0 * PX).unwrap_or(0.0);
+    let gear = if m.settings_pill_shows() { super::settings_pill::width(d, super::settings_pill::SELECT_H * PY) + 12.0 * PX } else { 0.0 };
     let right = r - MARGIN * PX - gear - if contest.is_some() { 0.0 } else { 200.0 * PX };
     let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
     if contest.is_some() {
