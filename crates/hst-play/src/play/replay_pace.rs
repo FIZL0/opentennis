@@ -59,21 +59,22 @@ fn shown(shots: &[i32]) -> i32 {
     }
 }
 
-/// B997: the replay's first shown tick and whether it slows down, by what started it (the original's replay start).
-/// The game's own replay shows its highlighted shot (`shown`), slowed. A replay a button asked for has no highlighted
-/// shot and plays at full speed: with □ from 13 ticks after the toss began, with △ (again, or over) from 13 ticks
-/// before the serve; a rally of more than 21 shots from 19 ticks before its 21st shot from the end. Never before
-/// tick 2.
+/// B997: the replay's shown tick (the first drawn is the one before it, the run-up's last) and whether it slows
+/// down, by what started it (the original's replay start). The game's own replay shows its highlighted shot
+/// (`shown`), slowed. A replay a button asked for has no highlighted shot and plays at full speed: with □ it is first
+/// drawn 12 ticks after the toss began, with △ (again, or over) 15 before the serve, and a rally of more than 21
+/// shots 21 before its 21st shot from the end (the original's 13, 14 and 20: it counts a tick before the tick runs,
+/// we after). Never drawn before tick 1.
 fn plan(start: Start, shots: &[i32], toss: Option<i32>) -> (i32, bool) {
     if start == Start::Highlight {
         return (shown(shots), true);
     }
     let from = if shots.len() > 21 {
-        shots[shots.len() - 21] - 19
+        shots[shots.len() - 21] - 20
     } else if start == Start::Toss {
         toss.map_or(0, |t| t + 13)
     } else {
-        shots.first().map_or(0, |serve| serve - 13)
+        shots.first().map_or(0, |serve| serve - 14)
     };
     (from.max(2), false)
 }
@@ -187,19 +188,21 @@ fn the_match_point_paces_as_the_original() {
     assert_eq!(frames, [1, 31, 24, 2, 3, 5, 6, 6, 6, 5, 5, 5, 4, 4, 3, 3, 3, 2, 1, 1]);
 }
 
-/// B997: where each replay starts showing. □ on slot 3's first point in the original: the toss began in its tick 2
-/// (our tick 3: we count the tick before the serve runs), the picture came back at tick 16, then a tick a vsync.
-/// The game's own replay keeps the highlighted shot and its slow motion.
+/// B997: where each replay starts showing, from the original on slot 3 (□ on its first point; △ during that
+/// replay's rally). □: the toss began in the game's tick 3 (our 4), the picture came back at tick 16. △: the serve
+/// was recorded in the game's tick 66 (our 67), the picture came back at 52. Then a tick a vsync, no slow motion. The
+/// game's own replay keeps the highlighted shot and its slow motion.
 #[test]
 fn replays_start_where_the_original_shows_them() {
-    assert_eq!(plan(Start::Toss, &[66, 120], Some(3)), (16, false));
-    assert_eq!(plan(Start::Serve, &[66, 120], Some(3)), (53, false));
-    assert_eq!(plan(Start::Highlight, &[196, 293, 316, 360], Some(3)), (313, true));
-    // a rally of more than 21 shots: from its 21st shot from the end
-    let long: Vec<i32> = (0..25).map(|k| 100 + 40 * k).collect();
-    assert_eq!(plan(Start::Toss, &long, Some(3)), (100 + 40 * 4 - 19, false));
-    // never before tick 2
-    assert_eq!(plan(Start::Toss, &[], None), (2, false));
+    let drawn = |(from, slow): (i32, bool)| (from - 1, slow);
+    assert_eq!(drawn(plan(Start::Toss, &[67, 120], Some(4))), (16, false));
+    assert_eq!(drawn(plan(Start::Serve, &[67, 120], Some(4))), (52, false));
+    assert_eq!(plan(Start::Highlight, &[196, 293, 316, 360], Some(4)), (313, true));
+    // a rally of more than 21 shots: 20 of the game's ticks before its 21st shot from the end
+    let long: Vec<i32> = (0..25).map(|k| 101 + 40 * k).collect();
+    assert_eq!(drawn(plan(Start::Toss, &long, Some(4))), (100 + 40 * 4 - 20, false));
+    // never drawn before tick 1
+    assert_eq!(drawn(plan(Start::Serve, &[10], None)), (1, false));
 }
 
 /// A bot match through the app's frame loop, one frame a fixed tick: the match point's replay runs its unseen ticks
@@ -247,9 +250,9 @@ fn a_replay_skips_then_slows_in_frames() {
 
 impl super::snapshot::Wire for Pace {}
 
-/// B997: a replay □ asks for shows from the point's serve set-up, as the original's does: its unseen run-up ends 13
-/// ticks after the server began the toss (the original showed tick 16 of a serve tossed in its tick 2, then
-/// every tick at full speed), not just before the point's second-to-last shot. Bot match through the app's frame
+/// B997: a replay □ asks for shows from the point's serve set-up, as the original's does: the first frame drawn is
+/// 12 ticks after the server began the toss (the original's 13: it counts the tick before running it), then every
+/// tick at full speed, not just before the point's second-to-last shot, slowed. Bot match through the app's frame
 /// loop, □ on the first point. Needs the ISO.
 #[test]
 fn an_asked_replay_starts_at_the_serve() {
@@ -286,8 +289,6 @@ fn an_asked_replay_starts_at_the_serve() {
         }
     }
     let toss = toss.expect("no toss");
-    let shots = app.world().resource::<Pace>().last.clone();
-    eprintln!("toss {toss}, shots {shots:?}, frames {:?}", &frames[..frames.len().min(8)]);
     // the run-up's ticks go by unseen within a frame or two; the first frame drawn is its last tick
     let at = frames.iter().position(|f| f.0 >= toss + 12).expect("never shown");
     assert!(at < 3 && frames[at] == (toss + 12, Phase::Serve), "first shown {:?}, want tick {} of the serve", frames[at], toss + 12);
