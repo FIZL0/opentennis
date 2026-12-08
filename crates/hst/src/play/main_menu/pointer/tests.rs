@@ -211,6 +211,8 @@ fn resting_mouse_keeps_the_pads_cursor() {
     app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
     // the mouse counts 0.6 s after the last touch: past that from the first frame
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+    // T151: the whole window at Menu Size 1, not the process-wide ones parallel tests change
+    app.insert_resource(PinnedView(1.0));
     (0..4).for_each(|_| app.update());
     // 4:3, so a 640×448 point (x, y) is at (x, y × 480 / 448)
     let win = app.world_mut().spawn((Window { resolution: (640, 480).into(), ..default() }, PrimaryWindow)).id();
@@ -426,6 +428,8 @@ fn the_mouse_drags_a_player_card() {
         app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
         // the mouse counts 0.6 s after the last touch: past that from the first frame
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+        // T151: the whole window at Menu Size 1, not the process-wide ones parallel tests change
+        app.insert_resource(PinnedView(1.0));
         (0..4).for_each(|_| app.update());
         let win = app.world_mut().spawn((Window { resolution: (w, h).into(), ..default() }, PrimaryWindow)).id();
         let mut m = Menu { screen: Screen::Confirm, doubles: true, seats: [Some(Dev::Keys), None, Some(pad), None], bots: [false, true, false, false], ..default() };
@@ -509,6 +513,8 @@ fn a_click_after_the_window_lost_focus_acts() {
     app.add_message::<WindowFocused>();
     // the mouse counts 0.6 s after the last touch: past that from the first frame
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+    // T151: the whole window at Menu Size 1, not the process-wide ones parallel tests change
+    app.insert_resource(PinnedView(1.0));
     (0..4).for_each(|_| app.update());
     let win = app.world_mut().spawn((Window { resolution: (800, 448).into(), ..default() }, PrimaryWindow)).id();
     app.insert_resource(Hits(vec![Hit { rect: [220.0, 100.0, 200.0, 40.0], anchor: Anchor::Centre, act: Act::Row(3, OK) }], None));
