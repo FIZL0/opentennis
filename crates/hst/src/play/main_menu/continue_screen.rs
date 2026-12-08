@@ -433,6 +433,12 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
             hand = [at[0] - 56.0, at[1] + match_card::H * s / 2.0 - 16.0];
         }
     }
+    // B1008: △'s Delete (the chosen save's) as a pill in the top band, for the mouse
+    {
+        use super::{legend, pad_pills};
+        let acts = legend::acts(m, m.lead().unwrap_or(super::Dev::Keys));
+        pad_pills::band(d, [l - 16.0, m.grid.view[1], r + 16.0, 0.0], &pad_pills::from_legend(&acts, &[legend::Act::Card]));
+    }
     if m.rematch_at(sel) {
         super::continue_rematch::foot_bar(d, m, text, sel, bar, start);
     } else if let Some(c) = m.save_at(sel) {

@@ -89,6 +89,7 @@ mod osk;
 mod over;
 mod pill_words;
 mod settings_pill;
+mod pad_pills;
 mod mods_kind;
 mod mods_screen;
 mod pointer;

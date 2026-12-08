@@ -21,6 +21,11 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         Page::Ladder => ladder_page(d, m, &l, area, hand_x),
         Page::Over => over(d, m, &l, area, hand_x),
     }
+    // B1008: Select's, □'s and △'s legend entries as pills in the top band, for the mouse
+    {
+        use super::super::{legend::Act as L, pad_pills};
+        pad_pills::band(d, m.grid.view, &pad_pills::from_legend(&m.gauntlet_legend(), &[L::Hand, L::Page, L::Card]));
+    }
     // F28: the Offbeat Rules box over the Setup page
     if m.gauntlet.page == Page::Setup {
         super::super::offbeat::draw_gauntlet(d, m);

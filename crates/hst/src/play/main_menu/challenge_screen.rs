@@ -784,6 +784,11 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         d.outlined(|d| d.label("The match table couldn't be read from the disc.", x + w / 2.0, y + 60.0, 16.0, w - 40.0, WHITE));
         return;
     }
+    // B1008: △'s and □'s legend entries (the match list's Open to online, Friends here) as pills in the top band
+    {
+        use super::{legend::Act as L, pad_pills};
+        pad_pills::band(d, m.grid.view, &pad_pills::from_legend(&m.challenge_legend(), &[L::Card, L::Page]));
+    }
     let [l, t, r, b] = m.grid.view;
     let portrait = b - t > r - l;
     let page = m.challenge.page;

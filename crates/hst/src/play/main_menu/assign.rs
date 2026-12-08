@@ -127,7 +127,8 @@ fn header(d: &mut Draw, m: &Menu) -> (f32, Option<[f32; 4]>) {
         format!("{} - characters stay on their seats", if m.doubles { "Doubles" } else { "Singles" })
     };
     let (size, h, pad) = (14.0 * PY, PILL * PY, 12.0 * PX);
-    let right = r - MARGIN * PX;
+    // B1008: Start (Done over a match) at the row's right end, for the mouse: only a pad's Start or Enter reached it
+    let right = start_pill(d, m, [tab_end, r - MARGIN * PX, bar_y(t), h], size) - 8.0 * PX;
     let w = (d.width(&what, size) + 2.0 * pad).min(right - tab_end);
     if w < 80.0 * PX {
         return (tab_end, None);
@@ -136,6 +137,32 @@ fn header(d: &mut Draw, m: &Menu) -> (f32, Option<[f32; 4]>) {
     d.pill_at([x, y, w, h], [c(INK), WHITE, WHITE], 128.0);
     d.label(&what, x + w / 2.0, y + (h - size) / 2.0, size, w - 2.0 * pad, c(INK));
     (tab_end, Some([x, y, w, h]))
+}
+
+/// B1008: the Controllers' Start (Done over a match) as a yellow pill ending at `right` in the top bar's row (top `y`,
+/// `h` tall), if it fits right of `left`: a tap is the pad's Start. Where the row's room now ends.
+fn start_pill(d: &mut Draw, m: &Menu, [left, right, y, h]: [f32; 4], size: f32) -> f32 {
+    let words = if m.paused { "Done" } else { "Start" };
+    let w = super::pad_pills::width(d, words, size) + 12.0 * PX;
+    if m.keep.is_some() || right - w < left {
+        return right;
+    }
+    let r = [right - w, y, w, h];
+    look::word_pill(d, r, true, words, size);
+    d.hit(r, pointer::press(|k| k.name = true));
+    r[0]
+}
+
+/// B1008: what △ does to seat `p` from its card, as the legend words it (Add COM; over a paused match To COM / Open
+/// Seat), if anything.
+fn card_com(m: &Menu, p: usize) -> Option<&'static str> {
+    if m.drop_in_open()[p] {
+        Some(if m.bots[p] { "Open Seat" } else { "To COM" })
+    } else if m.can_bot(p) && !m.bots[p] {
+        Some("Add COM")
+    } else {
+        None
+    }
 }
 
 /// Over a match, ○ after a change: Keep / Undo, in the newer-version popup's style (`home::stale_layout`).
@@ -223,6 +250,13 @@ fn seat_card(d: &mut Draw, m: &Menu, text: &Text, pads: &[Entity], card: [f32; 4
     }
     let start = d.out.len();
     foot(d, m, pads, &s, [ix, foot_y, iw, FOOT * PY], p, kind, on, yours);
+    // B1008: △'s Add COM as a pill at the chip's right end (a tap focuses the card and presses △)
+    if let Some(words) = card_com(m, p) {
+        let (size, ph) = (12.0 * PY, (FOOT - 12.0) * PY);
+        let pw = super::pad_pills::width(d, words, size);
+        let r = [ix + iw - 6.0 * PX - pw, foot_y + (FOOT * PY - ph) / 2.0, pw, ph];
+        super::pad_pills::pill(d, r, words, size, pointer::Act::Row(p, Press { card: true, ..default() }));
+    }
     // a controller that just changed seats slides in from the one it left, over the other cards
     let [dx, dy] = m.slide[p];
     let chip: Vec<_> = if dx != 0.0 || dy != 0.0 {
