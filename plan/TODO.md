@@ -27,7 +27,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B993** (follow-up, low) Fix the replay smash burst's 'far' doc comments in effect.rs: the smaller clods apply under every replay shot except the wide tracking shots 6..10 (measured in B990), not 'a far shot (not a close-up)' | files: crates/hst-sim/src/effect.rs | after: B990
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

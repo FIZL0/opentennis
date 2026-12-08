@@ -1044,7 +1044,8 @@ pub struct BounceBits {
 pub struct Replayed {
     /// An instant replay is showing: the first bounce throws the court's own burst.
     pub on: bool,
-    /// The replay camera is on a far shot (not a close-up): the smash burst's clods are smaller.
+    /// The replay camera is on any shot but the wide tracking shots 6..=10 (close-ups included, and no shot at all):
+    /// the smash burst's clods are smaller.
     pub far: bool,
     /// It rains (the point's set-up said so): no blades, unless a smash burst shows.
     pub wet: bool,
@@ -1170,7 +1171,7 @@ impl BounceBits {
     /// The smash burst: clods thrown from the ball up and along its way in, bigger on the dusty courts.
     fn throw_smash(&mut self, t: &hst_data::exe::BounceDebris, dive: &hst_data::exe::Debris, court: usize, vel: [f32; 4], ball: [f32; 3], rand: &mut impl FnMut() -> u32) {
         let row = t.rows[0];
-        // the hard and indoor courts throw smaller clods, and a replay's far shots smaller still
+        // the hard and indoor courts throw smaller clods, and every replay shot but the wide tracking ones smaller still
         let base = if matches!(court, 4 | 7 | 11) { 2.5 } else { 3.0 };
         let scale = if self.replay.on && self.replay.far { F(base) - 0.5 } else { F(base) };
         let (lo, hi) = (F(row.size[0]) * scale, F(row.size[1]) * scale);
