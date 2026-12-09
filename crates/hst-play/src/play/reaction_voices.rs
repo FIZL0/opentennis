@@ -7,7 +7,7 @@
 //! the replay's post-point, on the instant replay's keys; its live post-point, with the replay coming, has no
 //! reactions. Ours reacts there (its draws are match state), but the line goes unheard. A replay's post-point voices
 //! the players the live view test saw (`LiveViews`). A replay's start cuts the reaction lines still to key on or
-//! sounding (`cut`), as the original's start keys off what sounds.
+//! sounding (`cut`), as the original's start keys off what sounds; B1052: every match sound, a few ticks in.
 
 use bevy::prelude::*;
 use hst_sim::sound;
@@ -87,12 +87,15 @@ pub(super) struct LiveViews(Option<[bool; 4]>);
 #[derive(Resource, Default)]
 pub(super) struct Sounding(pub Vec<u64>);
 
-/// B1034: a replay starting cuts the reaction lines still sounding or to key on, as the original's start keys off
-/// what sounds: a line voiced just before □ isn't heard on into the replay, then again in its post-point.
+/// B1052: a replay's cut (`instant_replay::cut`), as the original's keys off what sounds a few ticks into it: every
+/// match sound stops (`audio::Sound::cut_match`), the reaction lines among them, so a line voiced just before □ isn't
+/// heard on into the replay, then again in its post-point.
 pub(super) fn cut(w: &mut World) {
-    let ids = w.get_resource_mut::<Sounding>().map(|mut s| std::mem::take(&mut s.0)).unwrap_or_default();
+    if let Some(mut s) = w.get_resource_mut::<Sounding>() {
+        s.0.clear();
+    }
     if let Some(sound) = w.get_resource::<crate::audio::Sound>() {
-        ids.into_iter().for_each(|id| sound.stop(id));
+        sound.cut_match();
     }
 }
 
@@ -146,10 +149,12 @@ mod tests {
         assert_eq!(super::spot(Some(12), pos, Some(head)), pos);
     }
 
-    /// B1034: a replay's start cuts the reaction lines still sounding or to key on; the other sounds play on.
+    /// B1034, B1052: a replay's cut stops the reaction lines and every other match sound; a sound from outside the
+    /// match plays on.
     #[test]
-    fn a_replay_start_cuts_the_reaction_lines() {
+    fn a_replay_cut_stops_the_match_sounds() {
         let sound = crate::audio::Sound::bare();
+        let outside = sound.endless();
         sound.begin_match();
         let (line, other) = (sound.endless(), sound.endless());
         let mut w = bevy::prelude::World::new();
@@ -157,7 +162,8 @@ mod tests {
         w.insert_resource(super::Sounding(vec![line]));
         super::cut(&mut w);
         assert!(!sound.playing(line), "the reaction line plays on");
-        assert!(sound.playing(other), "another sound was cut");
+        assert!(!sound.playing(other), "another match sound plays on");
+        assert!(sound.playing(outside), "a sound outside the match was cut");
         assert!(w.resource::<super::Sounding>().0.is_empty());
     }
 }

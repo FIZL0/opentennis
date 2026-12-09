@@ -29,6 +29,10 @@ pub(super) mod hints;
 mod carry;
 /// B1028: the live match comes out of a replay as the replay found it.
 mod resume;
+/// B1052: the sound cut a few ticks into a replay.
+mod cut;
+#[cfg(test)]
+mod cut_tests;
 #[cfg(test)]
 mod resume_tests;
 /// B1035: when the game's own replay starts.
@@ -162,6 +166,7 @@ pub(super) fn run(w: &mut World) {
     }
     if pending && !first {
         start(w);
+        cut::schedule(w);
     } else if set_up || first {
         // the match's first tick has no set-up through `next_point`: its serve is kept from there
         w.resource_mut::<Game>().instant.replaying = false;
@@ -173,6 +178,7 @@ pub(super) fn run(w: &mut World) {
         let s = snapshot::save(w);
         w.resource_mut::<Recorder>().serve = Some(Arc::new(s));
     }
+    cut::run(w);
 }
 
 /// This tick's presses (✕ ○ △ □ bits) from the people at the pads: during a replay from the devices' latches (the
@@ -306,7 +312,6 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
 
 /// The serve phase's entry with a replay pending: back to the point's serve, counted, its pads queued.
 fn start(w: &mut World) {
-    super::reaction_voices::cut(w);
     resume::keep(w);
     let live = carry::live(w);
     let g = w.resource::<Game>();
