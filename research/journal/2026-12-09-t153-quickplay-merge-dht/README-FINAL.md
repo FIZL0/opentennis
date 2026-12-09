@@ -34,7 +34,8 @@ T124 fixed a different cause (the shared session short code).
 ## Verified
 
 - After the fix: 14/14 passed (14 copies beside 18 burners), and 2 rounds of 24/24 (24 copies beside 32 burners).
-  Every first ping was answered, 4.3–5.5 s each.
+  Every first ping was answered, in 1–2 ms (the 6 s ping limit is far off); each whole test took 4.3–5.5 s.
+- The other test on a testnet, `a_quickplay_after_a_search_opens_a_lobby_at_once` (not in NO_LAN, so it keeps mDNS), passes too.
 - hst-base `net::` tests: 106 passed. Clippy clean. wasm32 check builds.
 
 ## Not verified / not 1:1
