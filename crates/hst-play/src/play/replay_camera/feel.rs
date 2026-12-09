@@ -125,6 +125,49 @@ fn a_long_skip_frame_still_slows_the_close_up() {
     slowed_and_cut_away(&forced_with(60 * 60 * 6, Duration::from_millis(600)));
 }
 
+/// B1025: as on the iPhone, where a frame mid-replay can stall (a 105 ms update as a replay began, 2026-12-09): with
+/// the first frames after each skip and every 25th replay frame after them lasting 105 ms, each close-up still plays
+/// slowed from its first tick, its time not caught up at full speed in the long frame.
+#[test]
+fn a_long_frame_mid_replay_still_slows_the_close_up() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let long = Duration::from_millis(105);
+    slowed_and_cut_away(&forced_by(60 * 60 * 6, |k| if k == 0 { Duration::from_millis(600) } else if k <= 3 || k % 25 == 0 { long } else { Duration::from_secs_f64(1.0 / 60.0) }));
+}
+
+/// B1025: `forced` with the `k`-th frame after each replay's skip frame (0 the first) lasting `real(k)`.
+fn forced_by(frames: usize, real: impl Fn(usize) -> Duration) -> Vec<Frame> {
+    let mut app = app();
+    let mut out: Vec<Frame> = vec![];
+    let mut since: Option<usize> = None;
+    for _ in 0..frames {
+        let started = out.len() >= 2 && out[out.len() - 1].2 && !out[out.len() - 2].2;
+        since = match (started, since, out.last().is_some_and(|f| f.2)) {
+            (true, _, _) => Some(0),
+            (_, Some(k), true) => Some(k + 1),
+            _ => None,
+        };
+        let step = since.map_or(Duration::from_secs_f64(1.0 / 60.0), &real);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step));
+        app.update();
+        let w = app.world_mut();
+        let mut g = w.resource_mut::<Game>();
+        if !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown == 0 {
+            g.instant.decision.replay = true;
+        }
+        let g = w.resource::<Game>();
+        let rc = w.resource::<ReplayCamera>();
+        let shot = if rc.on { rc.shot.as_ref().map(|s| s.number) } else { None };
+        out.push((g.instant.ticks, g.phase.clone(), g.instant.replaying, shot, w.resource::<cutaway::Director>().on_screen(), g.score.match_over));
+        if g.score.match_over && !g.instant.replaying && g.phase != Phase::Post {
+            break;
+        }
+    }
+    out
+}
+
 /// Each finished replay in `f` slows on its close-up (held from its first tick, 60 frames or more) and cuts away in
 /// its post-point (the match point's holds its closing shot).
 fn slowed_and_cut_away(f: &[Frame]) {
@@ -384,4 +427,56 @@ fn the_low_close_ups_look_up_at_the_player() {
         }
     }
     assert!(seen > 0, "no low close-up replayed");
+}
+
+/// B1025: a replay □ asks for opens on the serve's camera as the original's do (context/b1025, □ on slots 3 and 4:
+/// the serve's pick on screen from the first drawn tick to 10 ticks after the serve, then a tracking shot), not on a
+/// tracking shot that hands over to it for a third of a second around the serve; and its winning shot's close-up
+/// plays slowed (slot 4: 22 ticks over 109 vsyncs). Bot match on the frame loop, □ in each point's post-point.
+#[test]
+fn an_asked_replay_opens_on_the_serve_camera() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let mut app = app();
+    let (mut asked_at, mut replays) = (0, vec![]);
+    let mut frames: Vec<(i32, Option<u8>)> = vec![];
+    for f in 0..60 * 60 * 2 {
+        app.update();
+        let w = app.world_mut();
+        let g = w.resource::<Game>();
+        if !g.instant.replaying && f > asked_at + 600 && super::super::instant_replay::askable(g, Some(&hst_base::replay_choice::Choice::default()), false) {
+            asked_at = f;
+            w.resource_mut::<Pads>().slots[0].serve = true;
+        }
+        let g = w.resource::<Game>();
+        let rc = w.resource::<ReplayCamera>();
+        if g.instant.replaying {
+            if frames.is_empty() {
+                let shots: Vec<(i32, u8)> = rc.live.iter().map(|r| (r.tick, r.kind)).collect();
+                replays.push((shots, vec![]));
+            }
+            frames.push((g.instant.ticks, if rc.on { rc.shot.as_ref().map(|s| s.number) } else { None }));
+        } else if !frames.is_empty() {
+            replays.last_mut().unwrap().1 = std::mem::take(&mut frames);
+        }
+    }
+    let mut checked = 0;
+    for (shots, frames) in replays.iter().filter(|r| !r.1.is_empty()) {
+        let serve = shots[0].0;
+        let at_serve = frames.iter().find(|f| f.0 == serve).expect("serve not shown").1;
+        let cams: Vec<Option<u8>> = frames.iter().take_while(|f| f.0 <= serve).map(|f| f.1).collect();
+        eprintln!("shots {shots:?}: cameras to the serve {:?}", cams.iter().collect::<std::collections::BTreeSet<_>>());
+        // a fixed tracking shot takes no serve camera (`tracking_fixed`): nothing to open on
+        if at_serve.is_some_and(|n| (0xe..=0x10).contains(&n)) {
+            continue;
+        }
+        assert!(cams.iter().all(|&c| c == at_serve), "the serve's camera {at_serve:x?} not on from the first drawn tick: {cams:x?}");
+        let close: Vec<&(i32, Option<u8>)> = frames.iter().filter(|f| f.1.is_some_and(|n| (0x26..0x53).contains(&n))).collect();
+        if let (Some(a), Some(b)) = (close.first(), close.last()) {
+            assert!(close.len() as i32 > 3 * (b.0 - a.0 + 1), "close-up at full speed: {} frames for ticks {}..={}", close.len(), a.0, b.0);
+        }
+        checked += 1;
+    }
+    assert!(checked >= 1, "no asked replay checked");
 }
