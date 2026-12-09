@@ -6,7 +6,8 @@ const GLOW: [f32; 3] = [128.0, 116.0, 50.0];
 const DONE: [f32; 3] = [70.0, 100.0, 70.0];
 
 pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    super::super::arena::over_wall(d, m.grid.view, 0.0, &super::super::arena::DUSK, |d| d.frame(12, super::super::WALL));
+    // B1032: the stage and its photo out to the window's edges (past the safe area and margin), the pages inside the view
+    super::super::arena::over_wall(d, m.grid.reach.out_to_window(m.grid.view), 0.0, &super::super::arena::DUSK, |d| d.frame(12, super::super::WALL));
     let l = m.gauntlet_ladder();
     let area = page_area(m, &l);
     // F25: the ladder as medals up the right edge under the trophy, the rung you're on in gold

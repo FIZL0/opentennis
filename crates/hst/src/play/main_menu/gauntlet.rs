@@ -640,6 +640,8 @@ mod tests_rung_play;
 mod tests_focus;
 #[cfg(test)]
 mod tests_teams;
+#[cfg(test)]
+mod tests_bleed;
 
 pub(super) use draw::{layout, picture};
 pub(super) use run_rules::RunRules;
