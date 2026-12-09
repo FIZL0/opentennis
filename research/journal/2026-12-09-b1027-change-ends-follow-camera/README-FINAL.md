@@ -22,8 +22,8 @@ the serve.
 
 `alt_camera.rs`: during the change of ends a replay doesn't count as on screen (the move overwrites the replay
 camera's shot there anyway), so the alternate camera's own glide behind the new end runs as without a replay.
-Test `the_alternate_camera_glides_through_the_change_of_ends` (plain and with the replay flag up through the change
-of ends) failed before the fix (`ChangeEnds(79): starts at [0, -11.9, -39.2] where ChangeEnds(80) ended at [5.7, -0.06,
+Test `the_alternate_camera_glides_through_the_change_of_ends` (plain, and with the replay flag up through the post-point
+and the change of ends) failed before the fix (`ChangeEnds(79): starts at [0, -11.9, -39.2] where ChangeEnds(80) ended at [5.7, -0.06,
 -19.8]`) and passes after. The desktop re-run: alternate camera shown on every change-ends tick, no frame-to-frame
 eye step over 0.15 m, no jump at the serve.
 
@@ -37,5 +37,10 @@ eye step over 0.15 m, no jump at the serve.
 ## Not verified / not 1:1
 
 - Not tried on the iPhone build itself (desktop reproduction only); the phone runs the same code path.
-- No video capture: checked by the per-frame camera log rather than by eye. The first change-ends tick still cuts from
-  the post-point view to the start of the move, as the normal camera does (by design, B49).
+- By eye: 24 screenshots 0.25 s apart through the replayed point's change of ends after the fix
+  (`context/b1027/after-montage.png`) show the close camera moving from low behind the player up to its view behind
+  the human, and the serve carrying on from that view. No video; the frame-by-frame check is the camera log. The first
+  change-ends tick still cuts from the post-point view to the start of the move, as the normal camera does (by
+  design, B49).
+- The other camera choices were checked by reading their code, not by a capture each (they don't read the replay flag
+  for the change of ends).

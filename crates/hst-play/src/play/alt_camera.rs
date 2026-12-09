@@ -655,7 +655,8 @@ mod tests {
         if !hst_data::fixture::has_iso() {
             return;
         }
-        // all bots (an idle human never serves); the camera, stepped after each tick, follows player 0
+        // player 0 the human the camera follows, played by the bots through each tick (an idle human never serves);
+        // the camera steps after each tick, with no bot playing
         let seats = [true, false, false, false];
         let mut a = app_with(false, true, seats);
         a.init_resource::<AltCamera>();
@@ -669,10 +670,11 @@ mod tests {
             a.insert_resource(pads(true));
             a.world_mut().run_schedule(FixedUpdate);
             a.insert_resource(pads(false));
-            // the replayed point's change of ends: the flag the next serve's set-up clears (no replay plays here)
+            // the replayed point's post-point and change of ends: the flag the next serve's set-up clears (no replay
+            // plays here; the first change-ends tick cuts to the move's start whichever camera showed before)
             if replayed {
                 let mut g = a.world_mut().resource_mut::<Game>();
-                g.instant.replaying = matches!(g.phase, Phase::ChangeEnds(_));
+                g.instant.replaying = matches!(g.phase, Phase::Post | Phase::ChangeEnds(_));
             }
             a.world_mut().run_system_cached(super::step).unwrap();
             let w = a.world();
