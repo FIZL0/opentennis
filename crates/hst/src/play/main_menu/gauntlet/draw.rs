@@ -410,7 +410,7 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], area: [f32; 4], hand_x: f32) 
         d.label(s, cx + cw / 2.0, ly, 13.0, cw - 30.0, rgb);
         ly += 19.0;
     };
-    line(d, &format!("{} so far, started at {}", wins(r.wins()), rank_name(r.start)), INK);
+    line(d, &format!("{} from {}", wins(r.wins()), rank_name(r.start)), INK);
     // F28: the run's rules, while any is set
     if !r.rules.is_default() && !m.gauntlet.team {
         let n = m.gauntlet_court_players();
