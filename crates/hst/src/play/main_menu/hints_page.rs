@@ -6,8 +6,9 @@
 //! Settings. Every hint shows, seen or not, and nothing is marked seen. The pane is the loading screen's centred 4:3
 //! screen, so it scales uniformly at any aspect.
 //!
-//! While it's open the menu's own step hears nothing (`step_sys`'s `editing`); [`drive`] runs after it, so the press
-//! that opens it doesn't also turn a page, and Back here never reaches the Settings page under it.
+//! While it's open the menu's own step hears nothing (`step_sys`'s `viewing`); [`drive`] runs after it and hears
+//! nothing the frame it opens, so the press, click or tap that opens it doesn't also turn a page, and Back here never
+//! reaches the Settings page under it.
 
 use super::{Art, Bindings, Sound, controls::Action};
 use crate::loading::{self, HINT_COUNT};
@@ -57,6 +58,9 @@ const SWIPE: f32 = 0.06;
 /// The viewer's nodes, rebuilt when the hint changes.
 #[derive(Component)]
 struct Root(usize);
+/// Borders that keep their width on the 640×448 screen (px of it) as the window changes: each side's, 0 for none.
+#[derive(Component)]
+struct ScreenEdge([f32; 4]);
 /// Text that keeps a size on the 640×448 screen (px of it) as the window changes.
 #[derive(Component)]
 struct ScreenText(f32);
@@ -100,10 +104,14 @@ fn drive(
     bind: Res<Bindings>,
     window: Query<&Window, With<PrimaryWindow>>,
     (art, sound): (Option<Res<Art>>, Option<Res<Sound>>),
-    mut stick: Local<f32>,
+    (mut stick, mut was_open): (Local<f32>, Local<bool>),
 ) {
     if !is_open() {
-        *stick = 0.0;
+        (*stick, *was_open) = (0.0, false);
+        return;
+    }
+    // the frame it opens, the click or tap that opened it (a click's press, a tap's release) turns no page
+    if !std::mem::replace(&mut *was_open, true) {
         return;
     }
     let play = |key: u8| {
@@ -143,6 +151,8 @@ fn drive(
     if let Ok(win) = window.single() {
         // a swipe turns the page its way; a short touch is a tap
         let wide = win.width().max(1.0);
+        // the window's left / right half as the pane sits in it: split at the HUD view's middle
+        let mid = hst_base::widescreen::view(Vec2::new(win.width(), win.height())).center().x;
         let mut taps = Vec::new();
         for t in touches.iter_just_released() {
             let dx = t.position().x - t.start_position().x;
@@ -161,7 +171,7 @@ fn drive(
             if inside(BACK, at) {
                 back = true;
             } else {
-                d += if p.x < wide / 2.0 { -1 } else { 1 };
+                d += if p.x < mid { -1 } else { 1 };
             }
         }
     }
@@ -247,9 +257,10 @@ fn show(mut commands: Commands, args: Res<crate::Args>, mut pics: ResMut<Picture
             // the arrows: chevrons drawn as two sides of a turned square
             for (i, [cx, cy]) in ARROWS.into_iter().enumerate() {
                 let r = [cx - ARROW / 2.0, cy - ARROW / 2.0, ARROW, ARROW];
-                let mut node = loading::screen_rect(r);
-                node.border = if i == 0 { UiRect { left: Val::Px(4.0), bottom: Val::Px(4.0), ..default() } } else { UiRect { right: Val::Px(4.0), top: Val::Px(4.0), ..default() } };
-                s.spawn((node, BorderColor::all(white), UiTransform { rotation: Rot2::degrees(45.0), ..default() }));
+                let node = loading::screen_rect(r);
+                // left, right, top, bottom
+                let edge = if i == 0 { [3.0, 0.0, 0.0, 3.0] } else { [0.0, 3.0, 3.0, 0.0] };
+                s.spawn((node, BorderColor::all(white), ScreenEdge(edge), UiTransform { rotation: Rot2::degrees(45.0), ..default() }));
             }
             // the count on a dark pill, readable over any court
             let mut tag = loading::screen_rect(COUNT);
@@ -257,14 +268,14 @@ fn show(mut commands: Commands, args: Res<crate::Args>, mut pics: ResMut<Picture
             s.spawn((tag, BackgroundColor(Color::BLACK.with_alpha(0.45)))).with_child((Text::new(count(at)), TextFont::default(), TextColor(white), TextLayout::no_wrap(), ScreenText(22.0)));
             let mut pill = loading::screen_rect(BACK);
             (pill.justify_content, pill.align_items, pill.border, pill.border_radius) = (JustifyContent::Center, AlignItems::Center, UiRect::all(Val::Px(2.0)), BorderRadius::all(Val::Percent(50.0)));
-            s.spawn((pill, BorderColor::all(white), BackgroundColor(Color::BLACK.with_alpha(0.35)))).with_child((Text::new("Back"), TextFont::default(), TextColor(white), TextLayout::no_wrap(), ScreenText(18.0)));
+            s.spawn((pill, BorderColor::all(white), ScreenEdge([1.5; 4]), BackgroundColor(Color::BLACK.with_alpha(0.35)))).with_child((Text::new("Back"), TextFont::default(), TextColor(white), TextLayout::no_wrap(), ScreenText(18.0)));
         });
     });
 }
 
 /// Keeps the viewer's text its size on the 640×448 screen (the largest 4:3 box in the HUD's view), and the court
 /// picture covering the view at 4:3.
-fn fit(window: Query<&Window, With<PrimaryWindow>>, mut q: Query<(&ScreenText, &mut TextFont)>, mut behind: Query<&mut Node, With<Behind>>) {
+fn fit(window: Query<&Window, With<PrimaryWindow>>, mut q: Query<(&ScreenText, &mut TextFont)>, mut behind: Query<&mut Node, (With<Behind>, Without<ScreenEdge>)>, mut edges: Query<(&ScreenEdge, &mut Node), Without<Behind>>) {
     let Ok(win) = window.single() else { return };
     let v = hst_base::widescreen::view_size(win);
     let [l, t, w, h] = cover(v);
@@ -272,6 +283,13 @@ fn fit(window: Query<&Window, With<PrimaryWindow>>, mut q: Query<(&ScreenText, &
         (n.left, n.top, n.width, n.height) = (Val::Percent(l), Val::Percent(t), Val::Percent(w), Val::Percent(h));
     }
     let unit = v.y.min(v.x * 0.75) / 448.0;
+    for (e, mut n) in &mut edges {
+        let [l, r, t, b] = e.0.map(|w| Val::Px(w * unit));
+        let want = UiRect { left: l, right: r, top: t, bottom: b };
+        if n.border != want {
+            n.border = want;
+        }
+    }
     for (t, mut f) in &mut q {
         let px = (t.0 * unit).max(1.0);
         if f.font_size != bevy::text::FontSize::Px(px) {
