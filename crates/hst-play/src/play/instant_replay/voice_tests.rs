@@ -87,7 +87,7 @@ fn own_replay_voices_each_reaction_once_in_the_replay() {
         for (_, p) in in_replay {
             let replay_key = match p.program {
                 7 => p.key == 0,
-                8 => p.key >= 2,
+                8 => p.key == 2,
                 _ => true,
             };
             assert!(replay_key, "{chars:?}: a replay's reaction voice off the instant replay's keys: {p:?}");
