@@ -64,7 +64,8 @@ impl AltCamera {
         self.fade.alpha()
     }
 
-    /// B1067: the alternate camera (or the doubles zoom) is chosen.
+    /// B1067: the alternate camera (or the doubles zoom) is chosen (tests).
+    #[cfg(test)]
     pub(super) fn chosen(&self) -> bool {
         self.on
     }
