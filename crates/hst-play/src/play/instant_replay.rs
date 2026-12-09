@@ -50,6 +50,9 @@ mod own_reactions_tests;
 /// B1059: the finish banner around the game's own replay.
 #[cfg(test)]
 mod own_banner_tests;
+/// B1064: the won jingle around the game's own replay.
+#[cfg(test)]
+mod jingle_tests;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;
@@ -103,6 +106,10 @@ pub(super) struct Instant {
     /// □ replay's reactions skip the team pick and voice on the instant replay's keys) till the next serve set-up.
     #[serde(default)]
     pub own_point: bool,
+    /// B1064: the won jingle (`Game::jingle`'s key) the point's verdict cued with the game's own replay coming, held
+    /// for the replay's end (`release_jingle`).
+    #[serde(default)]
+    pub held_jingle: Option<u8>,
 }
 
 /// B997: what starts a replay, which picks the tick it starts showing from (`replay_pace`).
@@ -146,6 +153,7 @@ pub(super) struct Recorder {
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Recorder>().add_systems(FixedUpdate, run.after(super::play_sounds));
+    app.add_systems(FixedUpdate, hold_jingle.after(super::simulate).before(super::play_sounds));
 }
 
 /// End of each match tick: log the pads; the buttons; at a serve set-up keep the state, or with a replay pending put
@@ -281,6 +289,37 @@ pub(super) fn own_point(g: &Game) -> bool {
 fn hold_banner(g: &mut Game) {
     if own_coming(g) {
         g.finish.hold_banner();
+    }
+}
+
+/// B1064: after the sim, before the BGM's director takes the cue (`play_sounds`): the game/set/match-won jingle a
+/// verdict cued with the game's own replay coming waits for the replay's end, and with it the BGM's fade; the same
+/// point's verdict in the replay cues none. The change-ends tune and a point with no own replay keep their timing (a
+/// □ replay, asked once the live jingle had played, hears it again in the replay as before). Presentation only: the
+/// sim never reads the cue.
+fn hold_jingle(mut g: ResMut<Game>) {
+    let g = &mut *g;
+    // a replay that won't come after all (its settings changed before it started) gives its jingle back while the
+    // post-point lasts
+    if g.instant.held_jingle.is_some() && g.phase == Phase::Post && !g.instant.replaying && !g.instant.pending && !own_coming(g) {
+        release_jingle(g);
+    }
+    if g.jingle.is_none_or(|k| k == 0) {
+        return;
+    }
+    if g.instant.replaying {
+        if g.instant.held_jingle.is_some() {
+            g.jingle = None;
+        }
+    } else if own_coming(g) {
+        g.instant.held_jingle = g.jingle.take();
+    }
+}
+
+/// B1064: the replay's pads are spent: the jingle held for it is cued now (the director plays it on the next tick).
+fn release_jingle(g: &mut Game) {
+    if let Some(k) = g.instant.held_jingle.take() {
+        g.jingle = Some(k);
     }
 }
 
@@ -458,6 +497,7 @@ fn end_queue(w: &mut World) {
         w.resource_mut::<Recorder>().caught_up = Some(g);
     }
     resume::put_back(w);
+    release_jingle(&mut w.resource_mut::<Game>());
     w.remove_resource::<tick_input::Replay>();
     if !outside.is_empty() {
         w.insert_resource(tick_input::Replay(outside));
@@ -473,6 +513,9 @@ pub(super) fn new_point(g: &mut Game) {
     i.decision.recorded = false;
     i.decision.replay = false;
     (i.cancelled, i.pending, i.shown, i.point_asked, i.own_point) = (false, false, 0, 0, false);
+    // B1064: a held jingle whose replay never came doesn't outlive its point (cued now, its BGM hold would last
+    // through the next one)
+    i.held_jingle = None;
     i.shot_ticks.clear();
     i.set_up = true;
 }
