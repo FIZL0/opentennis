@@ -3,19 +3,45 @@
 // the account code makes, so this sees a random name and ciphertext, nothing else; it keeps no logs or other fields.
 //   GET  /v1/<box>  → 200 and the blob, or 404
 //   PUT  /v1/<box>  → 204 (body: the blob, at most MAX bytes)
+//   DELETE /v1/<box> → 204 (F127, the website's Wipe): signed by the account's key. Headers: X-Key (the public key,
+//        hex: its hash must be the box name), X-At (unix seconds, within WIPE_SKEW of now) and X-Sig (hex: ed25519
+//        over `hst-cloud/wipe/1/<box>/<at>`), so only the code's holder can wipe the box, and an overheard wipe
+//        can't be sent again later.
 // Deploy: `npx wrangler deploy` here (wrangler.toml names the KV namespace). Test: `node test.mjs`.
 
 export const MAX = 256 * 1024;
+// How far a wipe's time may be from the server's (seconds).
+export const WIPE_SKEW = 600;
 const BOX = /^\/v1\/([0-9a-f]{64})$/;
+const HEX = /^(?:[0-9a-f]{2})+$/;
+const METHODS = "GET, PUT, DELETE, OPTIONS";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Methods": METHODS,
+  "Access-Control-Allow-Headers": "Content-Type, X-Key, X-At, X-Sig",
   "Access-Control-Max-Age": "86400",
 };
 
 function answer(status, body = null, extra = {}) {
   return new Response(body, { status, headers: { ...CORS, "Cache-Control": "no-store", ...extra } });
+}
+
+const bytes = hex => Uint8Array.from(hex.match(/../g), b => parseInt(b, 16));
+const hexOf = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+
+// Whether `request` is a wipe of box `box` signed by the account whose box it is, sent just now.
+export async function wipeAllowed(request, box, now = Date.now() / 1000) {
+  const pub = request.headers.get("X-Key") ?? "", at = request.headers.get("X-At") ?? "", sig = request.headers.get("X-Sig") ?? "";
+  if (pub.length !== 64 || !HEX.test(pub) || sig.length !== 128 || !HEX.test(sig) || !/^\d{1,12}$/.test(at)) return false;
+  if (Math.abs(Number(at) - now) > WIPE_SKEW) return false;
+  const named = await crypto.subtle.digest("SHA-256", new Uint8Array([...new TextEncoder().encode("hst-cloud/box/1/"), ...bytes(pub)]));
+  if (hexOf(named) !== box) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", bytes(pub), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, bytes(sig), new TextEncoder().encode(`hst-cloud/wipe/1/${box}/${at}`));
+  } catch {
+    return false;
+  }
 }
 
 export default {
@@ -37,6 +63,11 @@ export default {
       await env.SAVES.put(key, blob);
       return answer(204);
     }
-    return answer(405, "method not allowed", { Allow: "GET, PUT, OPTIONS" });
+    if (request.method === "DELETE") {
+      if (!(await wipeAllowed(request, key))) return answer(403, "not signed by this box's account");
+      await env.SAVES.delete(key);
+      return answer(204);
+    }
+    return answer(405, "method not allowed", { Allow: METHODS });
   },
 };

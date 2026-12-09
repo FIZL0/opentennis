@@ -182,6 +182,8 @@ html[data-game] #disc { display: none !important; }
 #disc .note { font-size: 14px; color: var(--muted); }
 #disc .ok { color: #1f7a33; font-weight: 700; }
 #disc .bad { color: #b3261e; font-weight: 700; }
+/* F127: the account code in the Player panel (Show reveals it), in a typewriter face so its groups line up */
+#disc .r .code { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: .04em; color: var(--ink); }
 #disc .bar { display: flex; height: 22px; border: 3px solid var(--ink); border-radius: 999px; overflow: hidden; background: #eee; margin: .4em 0 .6em; }
 #disc .bar i { display: block; height: 100%; min-width: 0; }
 /* B458: the usage bar's legend wraps item by item (a swatch stays with its label), never past the card's edge */
