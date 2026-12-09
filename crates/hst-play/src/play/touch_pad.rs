@@ -211,6 +211,21 @@ fn labels(items: &[Item], play: bool, camera: bool, replay: bool, bind: &Binding
     })
 }
 
+/// B1031: the main menus (no match on, its pause aside) take a tap on every option, so the shoulder row (L1, R1,
+/// Select, Start) is off the pad there: its `words` blank, as a button that does nothing (`hidden_with`). The pause
+/// keeps it (Start resumes).
+fn menu_row_off(words: &mut [String; 8], play: bool, in_match: bool) {
+    if !play && !in_match {
+        words[FACE..].iter_mut().for_each(String::clear);
+    }
+}
+
+/// B1031: whether the shoulder row is on the screen this frame: the pad shown, not being edited (its bar is there
+/// instead) and one of the row's buttons with something to do. Nothing makes room for a row that isn't drawn.
+pub fn row_drawn() -> bool {
+    scores_on_top() && !editing() && (FACE..KEYS.len()).any(|k| !hidden(k))
+}
+
 /// Whether the legend's `act` is pad button `b`'s (as `legend::glyphs` draws it).
 fn on_button(act: Act, b: GamepadButton) -> bool {
     use GamepadButton as B;
@@ -246,7 +261,8 @@ fn relabel(
     let original = gr.is_some_and(|gr| gr.original);
     let replay = g.as_ref().is_some_and(|g| super::instant_replay::askable(g, rules.as_deref(), np.is_some()));
     let camera = g.zip(pads).is_some_and(|(g, p)| super::alt_camera::offered(&g, &p, np.as_deref(), original));
-    let now = (play, labels(group.map_or(&[][..], |g| &g.items), play, camera, replay, &bind));
+    let mut now = (play, labels(group.map_or(&[][..], |g| &g.items), play, camera, replay, &bind));
+    menu_row_off(&mut now.1, play, in_match());
     let mut was = LABELS.lock().unwrap();
     if *was != now {
         #[cfg(target_arch = "wasm32")]
@@ -403,9 +419,10 @@ fn edit_bar(size: Vec2, safe: [f32; 4], u: f32) -> [Rect; 4] {
 }
 
 /// B610: how far down the HUD's view the shoulder row (L1, R1, Select, Start) reaches on a `size` window, in
-/// percent of the view's height; 0 without the pad. The score panel's top half drops below it.
+/// percent of the view's height; 0 without the pad or while its row isn't drawn (B1031: `row_drawn`). The score
+/// panel's top half drops below it.
 pub fn top_row(size: Vec2) -> f32 {
-    if !on() {
+    if !on() || !row_drawn() {
         return 0.0;
     }
     row_bottom(&Layout::new(size, super::widescreen::safe_insets(size)), super::widescreen::view(size))
@@ -424,9 +441,10 @@ pub fn face_left(size: Vec2) -> Option<f32> {
 }
 
 /// B924: the box round the shoulder row (L1, R1, Select, Start) on a `size` window (logical px); `None` without
-/// the pad. It runs along the top: the Clubhouse's toggle and pills go under it.
+/// the pad or while its row isn't drawn (B1031: `row_drawn`; never in the main menus). It runs along the top: the
+/// Clubhouse's toggle and pills go under it.
 pub fn row_box(size: Vec2) -> Option<Rect> {
-    zones(size).map(|z| z[0])
+    zones(size).filter(|_| row_drawn()).map(|z| z[0])
 }
 
 /// B936b: the shoulder row's box (`row_box`) and the face buttons' left edge (`face_left`) on a `size` window with

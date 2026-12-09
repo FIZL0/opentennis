@@ -108,7 +108,7 @@ impl Menu {
         let (left, right) = (l + roster::MARGIN * PX, r - roster::MARGIN * PX);
         let reach = &self.grid.reach;
         match (reach.stick, reach.face) {
-            (Some(stick), Some(face)) if self.online() && reach.row.is_some() => [left.max(stick[2] + 4.0), right.min(face[0] - 4.0)],
+            (Some(stick), Some(face)) if self.online() => [left.max(stick[2] + 4.0), right.min(face[0] - 4.0)],
             _ => [left, right],
         }
     }

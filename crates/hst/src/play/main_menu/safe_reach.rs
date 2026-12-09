@@ -11,7 +11,8 @@ use bevy::prelude::*;
 pub(super) struct Reach {
     /// The window's left, top, right and bottom edges.
     pub(super) window: Option<[f32; 4]>,
-    /// The bottom of the touch pad's shoulder row along the top (the pad is landscape only, B1004).
+    /// The bottom of the touch pad's shoulder row along the top (the pad is landscape only, B1004); None while the row
+    /// isn't drawn (B1031: never on the main menus, which take taps), so nothing moves down for it.
     pub(super) row: Option<f32>,
     /// The face buttons' left edge.
     pub(super) face_left: Option<f32>,
