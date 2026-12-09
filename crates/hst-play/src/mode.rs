@@ -488,9 +488,9 @@ impl bevy::ecs::schedule::SystemExecutor for Sliced {
             let before = crate::web::span();
             let mem = memory::Step::before();
             self.inner.run(schedule, world, Some(&skip), handler);
+            let ms = t.elapsed().as_secs_f32() * 1e3;
             // SAFETY: as above
             mem.after(|| unsafe { schedule.systems_mut() }[self.next].system().name().to_string());
-            let ms = t.elapsed().as_secs_f32() * 1e3;
             if ms > SLOW {
                 // SAFETY: as above
                 info!("start: {} {ms:.1} ms", unsafe { schedule.systems_mut() }[self.next].system().name());

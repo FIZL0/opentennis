@@ -84,6 +84,7 @@ const SETTLE_TICKS: u32 = 6;
 /// The baker's render layer (the cards use 1–4).
 const BAKE_LAYER: usize = 6;
 /// Loaded characters kept (four live cards, the baker's, one spare) and PNGs kept.
+/// ([`kept`]: a low-memory device keeps 3, so off-screen cards reload; cards in use are never dropped.)
 const KEEP_MODELS: usize = 6;
 const KEEP_PNGS: usize = 48;
 
