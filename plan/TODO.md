@@ -26,7 +26,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Follow-ups
 
-- [ ] **B1020** (follow-up, normal) Online lobby: actually stop a mod download nobody needs any more. B1017 drops a repicked or Never'd mod from the wait, but the mod store fetch or the peer transfer keeps running to its end (no cancel command in the network thread), using bandwidth (Discord: ping 80000 ms over a VPN while downloads ran). Add a cancel for a wanted pack (store fetch and peer/host relay), sent when the menu drops it. Check: a test that a dropped hash sends the cancel and the network thread stops forwarding it. | files: crates/hst-base/src/net.rs, crates/hst-base/src/net/thread.rs, crates/hst-base/src/modstore.rs, crates/hst/src/play/main_menu/online/mod_fetch.rs | after: B1017
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)

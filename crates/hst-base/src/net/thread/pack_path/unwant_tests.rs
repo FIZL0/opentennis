@@ -21,7 +21,9 @@ async fn lan_pair() -> (Conn, Conn, Endpoint, Endpoint) {
 /// The packs `c` receives whole (hash, length), on a channel.
 fn receive(c: &Conn) -> tokio::sync::mpsc::UnboundedReceiver<(u64, usize)> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(read_packs(c.clone(), move |h, b| drop(tx.send((h, b.len()))), |_, _, _| {}));
+    tokio::spawn(read_packs(c.clone(), move |h, b| {
+        let _ = tx.send((h, b.len()));
+    }, |_, _, _| {}));
     rx
 }
 
