@@ -3,7 +3,7 @@
 Source: `recipes/ports/opentennis` in monkeyx-net/PortMaster-Build-Templates (13 patches + `build.sh`), read in full on
 2026-12-09. Their context: a 1 GB RK3326 / RK3566 / H700 handheld (Mali G31/G52, Cortex-A35/A53), the game on wgpu's
 GL ES backend through our fbdev path (M155), ~25 fps on a BatleXP G350. They also note that the game "slows badly"
-converting the European disc's 50 Hz tables to 60 Hz (see *traj-cache*).
+converting the European disc's 50 Hz tables to 60 Hz (his words: "60 hz to 50hz"; see *traj-cache*).
 
 ## How this was checked
 - Each patch read against today's tree. Applied in `build.sh`'s order to a scratch worktree of current main: **all 13
@@ -56,9 +56,9 @@ converting the European disc's 50 Hz tables to 60 Hz (see *traj-cache*).
   skinning/geometry, so it needs a frame-hash comparison. B253 morphs use a separate morph bind group, untouched.
 - **Verdict**: take (a) as-is. (b) rework: keep it, but run only where the platform has no storage buffers (the GL ES
   path, the case it was written for), compare a match's frames with and without it, and A/B desktop + Android frame
-  time. Queued as R23-1/R23-2.
+  time. Queued as B1037.
 
-## 3. fewer-draws — rework
+## 3. fewer-draws — morph half take, clouds half rework
 - **What**: (a) morphed effect parts are no longer `Visibility::Visible` + collapsed to a point while hidden (B253's
   cure for Bevy drawing a morphed mesh unmorphed on its first frame back); they hide with the effect like other parts.
   The patch's argument: `cpu_morph` (`effects.rs`) already removes the mesh's morph targets on every platform, so the
@@ -121,7 +121,7 @@ converting the European disc's 50 Hz tables to 60 Hz (see *traj-cache*).
 - **Risk**: (b) is a visible change on desktop and 4K: menu art at half the resolution (the patch claims "still sharp at
   4K", unchecked). A compile-time constant, so the same binary can't have both. (c) is redundant: `low_memory()`
   already picks `K/2` where memory is short, and `build.sh` itself widens `low_memory()` to aarch64 Linux.
-- **Verdict**: (a) take as-is (cfg glibc only). (b) rework: pick `K` at run time from `low_memory()` (needs
+- **Verdict**: (a) take (it is already glibc-only by cfg). (b) rework: pick `K` at run time from `low_memory()` (needs
   `menu_art::K` out of a `const`: ~8 call sites). (c) skip. Queued as R23-6.
 
 ## 8. mali-wayland — take as-is
@@ -131,7 +131,7 @@ converting the European disc's 50 Hz tables to 60 Hz (see *traj-cache*).
   earlier Wayland arms (EGL 1.5 platform extension) don't match, and only on the GL backend.
 - **Risk**: `presentable` is true for every Wayland GL window; a config that really can't present would error later,
   not at adapter time. Desktop uses Vulkan, unaffected.
-- **Verdict**: take as-is; applies after kms-display.
+- **Verdict**: take as-is; needs kms-display's code first, so it is landed after B1040 (the bundle task waits on it too).
 
 ## 9. memory-log — take as-is (+ Android)
 - **What**: `stall::memory()` reads RssAnon/RssFile/MemAvailable from /proc; logged every 5 s with `HST_FPS` and per
@@ -150,7 +150,7 @@ converting the European disc's 50 Hz tables to 60 Hz (see *traj-cache*).
 - **Risk**: (a) none on the picture (identical arithmetic where `a = 0`); dynamic branch on a GPU, so only a gain on
   drivers that skip it. (b) a visible change (ghosting and glare gone, bars black) and one more env var.
 - **Verdict**: (a) take as-is. (b) skip: no measured fps gain; if a low-end device later needs it, make it a Graphics
-  setting with an A/B shot, not an env var. Queued with R23-3's shader check.
+  setting with an A/B shot, not an env var. Landing: (a) goes in B1038 (check the HUD looks the same, then keep it); (b) is dropped.
 
 ## 11. sdl2-pads — rework into a Cargo feature
 - **What**: replaces `sdl_pad.rs`'s static SDL3 with hand-written FFI to the system's libSDL2 game-controller API, and
@@ -216,6 +216,7 @@ and clouds (R23-3), B1039 GL program cache (R23-4), B1040 KMS gate (R23-5), B104
 build-flag audit (R23-10), plus the take-as-is bundle (audio-frames, loading-screen, mali-wayland; waits on B1041).
 
 ## Not verified / not 1:1
+- Nothing was measured on desktop, Android or iOS (task asked "where you can"): the GPU-memory line and the PAL rebuild time are the cheap desktop measurements, left to B1043/B1044.
 - No patch was run on a handheld, Android or iOS: every fps/ms/MB figure marked *theirs* is MonkeyX's, not ours.
 - Desktop frame times and the GPU memory with and without each patch were not measured (no frame A/B run: only the
   scratch application and a type-check of all 13 together).
