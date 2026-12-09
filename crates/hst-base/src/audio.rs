@@ -78,10 +78,10 @@ impl Track {
     /// ambience layers together sit at this, about 10 dB under the BGM.
     pub const AMBIENCE_RMS: f32 = 0.02;
 
-    /// A RIFF PCM16 wav looping over frames `at` (`[0, 0]`, or an end past the file: to its end), its gain set so
-    /// its RMS over the loop is `rms` of full scale.
+    /// A RIFF PCM16 wav or an Ogg Vorbis file looping over frames `at` (`[0, 0]`, or an end past the file: to its
+    /// end), its gain set so its RMS over the loop is `rms` of full scale.
     pub fn read(d: &[u8], at: [u64; 2], rms: f32) -> Option<Track> {
-        let (pcm, channels, rate) = pcm_frames(d)?;
+        let (pcm, channels, rate) = pcm_frames(d).or_else(|| vorbis_frames(d))?;
         let len = pcm.len() / channels;
         let end = if at[1] == 0 || at[1] as usize > len { len } else { at[1] as usize };
         let start = if at[0] as usize >= end { 0 } else { at[0] as usize };
@@ -176,6 +176,29 @@ fn pcm_frames(d: &[u8]) -> Option<(Vec<i16>, usize, u32)> {
     let ch = ch as usize;
     let whole = data.len() / (2 * ch) * 2 * ch;
     Some((data[..whole].as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes([s[0], s[1]])).collect(), ch, rate))
+}
+
+/// B1054: an Ogg Vorbis file decoded whole to interleaved PCM16, its channel count and rate; `None` if it isn't one
+/// or breaks before any sound.
+fn vorbis_frames(d: &[u8]) -> Option<(Vec<i16>, usize, u32)> {
+    if d.get(0..4)? != b"OggS" {
+        return None;
+    }
+    let mut r = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(d)).ok()?;
+    let (ch, rate) = (r.ident_hdr.audio_channels as usize, r.ident_hdr.audio_sample_rate);
+    if ch == 0 || rate == 0 {
+        return None;
+    }
+    let mut pcm = Vec::new();
+    // a damaged tail keeps what decoded before it
+    while let Ok(Some(p)) = r.read_dec_packet_itl() {
+        pcm.extend_from_slice(&p);
+    }
+    // the last packet is padded out: the last page's granule position is the true length, so a loop over the
+    // whole file meets itself with no gap
+    let frames = r.get_last_absgp().map_or(usize::MAX, |g| g as usize);
+    pcm.truncate((pcm.len() / ch).min(frames) * ch);
+    (!pcm.is_empty()).then_some((pcm, ch, rate))
 }
 
 /// The tone every disc voice take keys on (all 14 characters' banks): set volume 127, tone volume 127, centred,
@@ -1754,6 +1777,19 @@ mod tests {
         sound.set_volumes(Volumes([10; 5]));
         sound.stop(id);
         assert!(!sound.playing(id) && rms(&render(10)) < 1e-4);
+    }
+
+    /// B1054: a court mod's `sound/bgm.ogg` (Ogg Vorbis) reads as a stream like a wav does: a 0.5 s stereo 440 Hz
+    /// tone at 22.05 kHz, levelled to the disc BGMs' loudness, its loop clamped to the file.
+    #[test]
+    fn a_court_mod_ogg_reads_as_a_stream() {
+        let ogg = include_bytes!("../tests/data/tone.ogg");
+        let track = Track::read(ogg, [0, 0], Track::BGM_RMS).expect("an Ogg Vorbis BGM reads");
+        assert_eq!((track.channels, track.rate), (2, 22_050));
+        assert_eq!(track.at, [0, 11_025], "to the stream's true end, not its padded last packet");
+        let rms = (track.pcm.iter().map(|&x| (x as f32 / 32768.0).powi(2)).sum::<f32>() / track.pcm.len() as f32).sqrt();
+        assert!(rms > 0.04, "the tone sounds (an eighth of full scale): rms {rms}");
+        assert!(Track::read(b"OggS but not really", [0, 0], Track::BGM_RMS).is_none());
     }
 
     /// The loudness `Track::BGM_RMS` levels a court mod's BGM to: each disc court BGM's RMS over its first 20 s at the
