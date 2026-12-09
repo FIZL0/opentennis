@@ -445,7 +445,7 @@ async function cloudSave(code, row, holds, tag) {
         try {
           await cloud.wipe(k);
           why.remove(); holds.hidden = true;
-          status('Wiped. Nothing saved yet.', 'ok');
+          status('Wiped. Nothing saved yet. Play once with this account.', 'ok');
         } catch (err) {
           why.className = 'bad'; why.textContent = `Couldn't wipe it (${err.message ?? err}).`;
           e.target.disabled = false;
