@@ -218,7 +218,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                 Some(from) if m.card_swaps(from, at) => v.push((Act::Ok, "Swap")),
                 // B828a: an open card takes a computer player
                 None if m.add_com_slot(at) => v.push((Act::Ok, "Add CPU")),
-                None if m.card_carriable(at) => v.push((Act::Ok, "Pick up")),
+                // F124: ✕ on a card opens that player's pick
+                None if m.card_repicks(dev, at) => v.push((Act::Ok, "Change")),
                 _ => {}
             }
             // F33: □ takes another player off
@@ -357,14 +358,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             // B828a: the computer slots not picked yet fill at Start
             let all = m.online() || (0..m.players()).all(|p| m.players[p].ready) || m.coms_fill_at_start();
             let theirs = s >= CONFIRM_ROWS && s < m.rules_row() && !m.online() && !(m.seats[s - CONFIRM_ROWS] == Some(dev) || m.seats[s - CONFIRM_ROWS].is_none());
-            // F31: a player card 1P can move to another slot
-            let carriable = s >= CONFIRM_ROWS && s < m.rules_row() && m.card_carriable(s - CONFIRM_ROWS) && (m.lead() == Some(dev) || dev == Dev::Keys);
             // B828a: an open slot's plate takes a computer player
             let add = s >= CONFIRM_ROWS && s < m.rules_row() && m.add_com_slot(s - CONFIRM_ROWS) && m.lead() == Some(dev) && m.carry.is_none();
             if add {
                 v.push((Act::Ok, "Add CPU"));
-            } else if carriable {
-                v.push((Act::Ok, "Pick up"));
             } else if (s != 0 || all) && !theirs {
                 v.push((Act::Ok, if s == 0 { "Start" } else if s < CONFIRM_ROWS || !m.online() { "Change" } else { "Back" }));
             }

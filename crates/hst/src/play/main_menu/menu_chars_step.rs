@@ -222,7 +222,8 @@ impl Menu {
     /// F31b: 1P's presses up on the select's player cards (`card_carry.rs`), and ↑ off its grid's top row onto them
     /// (`true`: taken). ✕ picks the card up, the arrows carry it over the other cards, ✕ drops it there: the two
     /// players trade slots with their picks, readiness and devices. ○ puts a carried card back, else goes back down
-    /// to the grid, as ↓ does. The other players keep picking: only 1P's device is held up here.
+    /// to the grid, as ↓ does. F124: ✕ on a card now opens that player's pick instead; only the pointer's drag
+    /// carries a card. The other players keep picking: only 1P's device is held up here.
     fn select_cards_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         use Effect::*;
         let n = self.players();
@@ -246,11 +247,8 @@ impl Menu {
         match self.carry {
             // B828a: ✕ on an open card adds a computer player there and opens its pick
             None if ok && self.add_com_slot(at) => self.add_com_at(at, dev, out),
-            None if ok && self.card_carriable(at) => {
-                self.carry = Some(at);
-                out.push(Sound(2));
-            }
-            None if ok => out.push(Sound(1)),
+            // F124: ✕ on a player card opens that player's pick (a drag moves cards)
+            None if ok => self.card_repick(dev, at, out),
             // B857: 1P's pick in, nothing left to pick on its grid: ○ / ↓ off the cards do what they do there
             None if (k.back || k.down) && self.driven(dev).is_some_and(|q| self.players[q].ready) => {
                 self.card_hover = None;
