@@ -142,8 +142,9 @@ pub fn model<M: EffectMaterial>(
         // culled by bounds that follow its joints (B345, `cull.rs`)
         let part = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), skin.clone(), Transform::default(), crate::cull::Cullable)).id();
         if morphed {
-            // always drawn (when in view), collapsed while hidden (`Collapse`)
-            commands.entity(part).insert((cpu_morph(&mesh, root, meshes), Visibility::Visible));
+            // hidden with its effect like the other parts (B1038): `cpu_morph` takes the targets off the mesh, so
+            // Bevy has no morph descriptor to build late when it shows again (B253's first-frame flash)
+            commands.entity(part).insert(cpu_morph(&mesh, root, meshes));
         }
         commands.entity(holder).add_child(part);
     }
@@ -210,7 +211,8 @@ pub fn morph_on_cpu(mut parts: Query<(&mut CpuMorph, &Mesh3d)>, weights: Query<&
 /// Holds an effect model's joints and parts under its root (the entity here), scaled to nothing while the root is
 /// hidden. Bevy (0.19) draws a morphed mesh unmorphed on the first frame it is drawn again after being hidden (its morph
 /// descriptor is built before the mesh instance it needs), so an impact's disc flashed at full size before shrinking
-/// to its morphed size (B253): morphed parts stay drawn, collapsed to a point while their effect is hidden.
+/// to its morphed size (B253): morphed parts stayed drawn, collapsed to a point while their effect is hidden. Since
+/// `cpu_morph` they hide with their effect (B1038); the holder still collapses with it.
 #[derive(Component)]
 pub struct Collapse(Entity);
 

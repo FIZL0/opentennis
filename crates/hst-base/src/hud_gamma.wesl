@@ -112,6 +112,10 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     let hd = vec2<f32>(textureDimensions(hud));
     let h = textureLoad(hud, vec2<i32>(min(in.uv * hd, hd - 1.0)), 0);
+    // no HUD here (most of the screen): the blend below gives the scene unchanged, so skip its encode (B1038)
+    if h.a <= 0.0 {
+        return vec4(dec(b), 1.0);
+    }
     let c = select(vec3(0.0), h.rgb / h.a, h.a > 0.0);
     return vec4(dec(enc(c) * h.a + b * (1.0 - h.a)), 1.0);
 }

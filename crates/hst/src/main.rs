@@ -1677,8 +1677,11 @@ fn clouds(
     mut views: Query<(Entity, &CloudView, &mut Transform, &Children)>,
     parts: Query<&MeshMaterial3d<gs::GsMaterial>>,
     mut materials: ResMut<Assets<gs::GsMaterial>>,
+    graphics: Option<Res<graphics::Graphics>>,
+    mut shown: Query<&mut Visibility, With<CloudView>>,
 ) {
     let (Some(sky), Ok(camera)) = (sky.as_mut(), camera.single()) else { return };
+    let sparse = graphics.as_ref().is_some_and(|g| !g.scenery);
     let today = weather.map(|w| w.today()).unwrap_or_default();
     (sky.degrees, sky.speed) = (today.degrees, today.speed);
     let made = SKY.lock().unwrap().as_mut().and_then(|s| s.draws.take());
@@ -1722,7 +1725,15 @@ fn clouds(
     // game space is Bevy's turned a half-turn about X
     let eye = camera.translation() * Vec3::new(1.0, -1.0, -1.0);
     let tint = hst_sim::weather::cloud_tint(today.weather);
-    for (_, v, mut t, children) in &mut views {
+    for (e, v, mut t, children) in &mut views {
+        // B1038: Court Life off draws every third cloud (all of them still drift, so turning it on mid-match fits)
+        let keep = cloud_kept(v.0, sparse);
+        if let Ok(mut vis) = shown.get_mut(e) {
+            vis.set_if_neq(if keep { Visibility::Inherited } else { Visibility::Hidden });
+        }
+        if !keep {
+            continue;
+        }
         let k = &sky.list[v.0];
         t.translation = Vec3::from(k.pos) + eye;
         let fade = hst_sim::clouds::fade(k);
@@ -1734,6 +1745,12 @@ fn clouds(
             }
         }
     }
+}
+
+/// Whether cloud `i` of the sky's list is drawn: all of them, or with Court Life off (`sparse`) every third, a third
+/// of the draws spread over the whole list.
+fn cloud_kept(i: usize, sparse: bool) -> bool {
+    !sparse || i.is_multiple_of(3)
 }
 
 /// A model not drawn while the eye is inside its box (model space `lo..hi`, `at` = game space → model space).
@@ -2249,5 +2266,13 @@ mod tests {
             // the same copies all along, not new ones each frame
             assert_eq!(first.get_or_insert_with(|| copies.clone()), &copies, "frame {frame}");
         }
+    }
+
+    /// B1038: Court Life off draws a third of the clouds, spread over the whole list; on, all of them.
+    #[test]
+    fn court_life_off_draws_a_third_of_the_clouds() {
+        assert_eq!((0..48).filter(|&i| cloud_kept(i, true)).count(), 16);
+        assert_eq!((0..48).filter(|&i| cloud_kept(i, false)).count(), 48);
+        assert!(cloud_kept(0, true) && cloud_kept(45, true) && !cloud_kept(47, true));
     }
 }
