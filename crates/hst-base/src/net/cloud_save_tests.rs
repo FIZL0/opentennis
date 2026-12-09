@@ -51,7 +51,57 @@ fn newest_wins() {
     assert_eq!(pick(&h, 0, false, Some(&cloud(1, &theirs))), Pick::Take);
 }
 
-/// The server's part (`tools/cloud-save/worker.js`) on a local port: GET and PUT of one blob per box.
+fn unhex(t: &str) -> Option<Vec<u8>> {
+    t.len().is_multiple_of(2).then_some(())?;
+    (0..t.len()).step_by(2).map(|i| u8::from_str_radix(t.get(i..i + 2)?, 16).ok()).collect()
+}
+
+/// F128: whether an upload of `body` to `path` (`/v1/<box>`) with headers `head` is signed by the box's account, as
+/// the server checks it (`tools/cloud-save/worker.js` putAllowed, without the clock).
+fn signed_upload(path: &str, head: &str, body: &[u8]) -> bool {
+    let field = |name: &str| {
+        head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()))
+    };
+    let (Some(key), Some(at), Some(sig)) = (field("x-key"), field("x-at"), field("x-sig")) else { return false };
+    let Some(boxed) = path.strip_prefix("/v1/") else { return false };
+    let (Some(key), Some(sig)) = (unhex(&key).and_then(|k| <[u8; 32]>::try_from(k).ok()), unhex(&sig).and_then(|s| <[u8; 64]>::try_from(s).ok())) else {
+        return false;
+    };
+    if hex(&Sha256::digest([b"hst-cloud/box/1/".as_slice(), &key].concat())) != boxed {
+        return false;
+    }
+    let what = format!("hst-cloud/put/1/{boxed}/{at}/{}", hex(&Sha256::digest(body)));
+    iroh::PublicKey::from_bytes(&key).is_ok_and(|k| k.verify(what.as_bytes(), &iroh::Signature::from_bytes(&sig)).is_ok())
+}
+
+/// F128: an upload carries the account's signature over its box, time and contents; another account's, other
+/// contents or another box don't pass.
+#[test]
+fn uploads_are_signed() {
+    let a = Account::from_code("HST-7K3Q-9XMF-2PDA-V4CE").unwrap();
+    let blob = seal(&a, &Save { at: 1, files: files(&[("career", "{}")]) });
+    let head = |p: &[(&'static str, String); 3]| p.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect::<String>();
+    let path = format!("/v1/{}", box_id(&a));
+    let proof = upload_proof(&a, &blob, 1_765_000_000);
+    assert_eq!(proof[1], ("X-At", "1765000000".to_string()));
+    assert!(signed_upload(&path, &head(&proof), &blob));
+    let mut other = blob.clone();
+    other[0] ^= 1;
+    assert!(!signed_upload(&path, &head(&proof), &other), "other contents under the same signature");
+    let b = Account::fresh();
+    assert!(!signed_upload(&path, &head(&upload_proof(&b, &blob, 1_765_000_000)), &blob), "another account's signature");
+    assert!(!signed_upload(&format!("/v1/{}", box_id(&b)), &head(&proof), &blob), "into another box");
+    assert!(!signed_upload(&path, "", &blob), "unsigned");
+    // the server's own test (tools/cloud-save/test.mjs) checks this signature: ed25519 is the same every time
+    let fixed = upload_proof(&a, b"hst-cloud test blob, 29 bytes or more", 1_765_000_000);
+    assert_eq!(fixed[2].1, GAME_PUT_SIG);
+}
+
+/// The game's signature on the fixed upload above (`tools/cloud-save/test.mjs` GAME_PUT_SIG).
+const GAME_PUT_SIG: &str = "ad2d2dab98ab0218148441e54cd5c9c7092a8d5b268d780d92e951e1834b33e1794d075c2fd5e9ebaa5c70819bf37230c12b7a4051c1881fdc2ba8be16edee07";
+
+/// The server's part (`tools/cloud-save/worker.js`) on a local port: GET and PUT of one blob per box (F128: a PUT
+/// only when signed by the box's account).
 fn server() -> String {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -89,6 +139,7 @@ fn server() -> String {
             let (status, body) = match (method, boxes.get(path)) {
                 ("GET", Some(blob)) => ("200 OK", blob.clone()),
                 ("GET", None) => ("404 Not Found", Vec::new()),
+                ("PUT", _) if !signed_upload(path, &head, &buf[head_end..head_end + len]) => ("403 Forbidden", Vec::new()),
                 ("PUT", _) => {
                     boxes.insert(path.to_string(), buf[head_end..head_end + len].to_vec());
                     ("204 No Content", Vec::new())
