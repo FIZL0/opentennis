@@ -103,10 +103,15 @@ fn started(g: Res<Game>, mut log: ResMut<Log>) {
 /// A doubles bot match on the frame loop, with the reactions' first check, the cut-away, the replay cameras and pacing
 /// and the reaction voices.
 fn app() -> App {
+    app_for(false)
+}
+
+/// `app`, a singles match (two bots) when `singles`.
+fn app_for(singles: bool) -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()));
     app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
-    app.insert_resource(Args { iso: hst_data::fixture::ISO_PATH.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles: false, chars: vec![6, 1, 2, 5], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 2, pads: None });
+    app.insert_resource(Args { iso: hst_data::fixture::ISO_PATH.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles, chars: if singles { vec![6, 1] } else { vec![6, 1, 2, 5] }, outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 2, pads: None });
     app.insert_resource(Pads { seats: Some([false; 4]), autoplay: true, ..default() });
     app.insert_resource(crate::replay_choice::Choice { replays: crate::replay_choice::Replays::On, ..default() });
     app.init_resource::<tick_input::TickPads>();
@@ -130,7 +135,12 @@ fn app() -> App {
 
 /// The match's first `points` points, the game's own replay forced at each that allows one when `replay`.
 fn run(replay: bool, points: usize) -> Log {
-    let mut app = app();
+    run_for(false, replay, points)
+}
+
+/// `run`, a singles match when `singles`.
+fn run_for(singles: bool, replay: bool, points: usize) -> Log {
+    let mut app = app_for(singles);
     let (mut seen, mut was_post) = (0, false);
     for _ in 0..60 * 60 * 8 {
         app.update();
@@ -242,3 +252,128 @@ fn square_takes_over_the_own_replay_only_as_the_pause_ends() {
         assert_eq!(kinds, [super::Start::Highlight], "□ {at} ticks after the pause end changed the game's own replay");
     }
 }
+
+/// B1060: one point's post-point timing in ticks from its first tick (the original's post-point tick 1): the tick the
+/// reactions start on (`reacted`, the voice's frame 1) and the first serve tick after it (none past a change of ends),
+/// and whether it was a replay's point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Timing {
+    /// Which point: the live post-points before it (a replay's post-point shares its live one's).
+    point: usize,
+    replaying: bool,
+    react: Option<u32>,
+    serve: Option<u32>,
+}
+
+#[derive(Resource, Default)]
+struct Clock {
+    tick: u32,
+    /// The current post-point's first tick.
+    start: Option<u32>,
+    was_post: bool,
+    was_reacted: bool,
+    points: Vec<Timing>,
+    /// Live post-points so far.
+    live: usize,
+}
+
+/// End of each tick: the post-point's first tick starts a point's clock; its reaction start and the next serve read it.
+fn clock(g: Res<Game>, mut c: ResMut<Clock>) {
+    c.tick += 1;
+    let t = c.tick;
+    let post = g.phase == Phase::Post;
+    if post && !c.was_post {
+        c.start = Some(t);
+        c.was_reacted = false;
+        if !g.instant.replaying {
+            c.live += 1;
+        }
+        let point = c.live;
+        c.points.push(Timing { point, replaying: g.instant.replaying, react: None, serve: None });
+    }
+    let reacted = g.post.as_ref().is_some_and(|p| p.reacted);
+    let was_reacted = c.was_reacted;
+    if let Some(s) = c.start {
+        let point = c.points.last_mut().unwrap();
+        if reacted && !was_reacted {
+            point.react.get_or_insert(t - s);
+        }
+        // a change of ends between them isn't the post-point's (no serve time)
+        if matches!(g.phase, Phase::Serve | Phase::ChangeEnds(_)) {
+            point.serve = (g.phase == Phase::Serve).then_some(t - s);
+            c.start = None;
+        }
+    }
+    c.was_post = post;
+    c.was_reacted = reacted;
+}
+
+/// The post-point timings of the match's first `points` live serves after a point, the game's own replay forced at
+/// each point that allows one when `replay`.
+fn timings(singles: bool, replay: bool, points: usize) -> Vec<Timing> {
+    let mut app = app_for(singles);
+    app.init_resource::<Clock>();
+    app.add_systems(FixedUpdate, clock.after(started));
+    for _ in 0..60 * 60 * 8 {
+        app.update();
+        let mut g = app.world_mut().resource_mut::<Game>();
+        if replay && !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown == 0 {
+            g.instant.decision.replay = true;
+        }
+        let c = app.world().resource::<Clock>();
+        if c.start.is_none() && c.points.iter().filter(|p| !p.replaying && p.serve.is_some()).count() >= points {
+            break;
+        }
+    }
+    app.world_mut().remove_resource::<Clock>().unwrap().points
+}
+
+/// B1060: the replay's post-point runs as the original's (PCSX2 slot 4, doubles, and the `bots_singles` save state,
+/// the own replay forced as the point ends; the game's tick counter, not vsyncs: research/journal/
+/// 2026-12-09-b1060-own-replay-timing): reactions on tick 33 (their frame 1), the next serve after tick 149, the same
+/// live and in the replay, in singles and doubles. Each replayed point's post-point runs as the same point's without
+/// replays (a game's points with the board's longer turns too); faults and lets have no reaction.
+#[test]
+fn own_replay_post_point_runs_as_long_as_the_original() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let reacting = |points: Vec<Timing>| -> Vec<_> { points.into_iter().filter(|p| p.react.is_some()).collect() };
+    for singles in [false, true] {
+        let plain = reacting(timings(singles, false, 6));
+        // a point with its own replay serves twice: the replay, then the next point
+        let forced = reacting(timings(singles, true, 12));
+        eprintln!("singles {singles}\n  plain {plain:?}\n  forced {forced:?}");
+        let paired: Vec<_> = forced.iter().filter_map(|f| plain.iter().find(|p| p.point == f.point).map(|p| (f, p))).collect();
+        let replayed: Vec<_> = paired.iter().filter(|(f, _)| f.replaying).collect();
+        assert!(paired.len() >= 4 && replayed.len() >= 2, "singles {singles}: too few reacting or replayed post-points: {forced:?}");
+        for (f, p) in &paired {
+            assert_eq!((f.react, f.serve), (p.react, p.serve), "singles {singles}: a replay's post-point ran other than its point's without replays: {forced:?} against {plain:?}");
+        }
+        // the kind of point measured: reactions 32 ticks after the post-point's first, the serve 149 after it
+        assert!(replayed.iter().filter(|(f, _)| f.react == Some(32) && f.serve == Some(149)).count() >= 2, "singles {singles}: no replayed post-point at the original's 33/149 ticks: {forced:?}");
+    }
+}
+
+/// B1060: in singles too (the original's `bots_singles` save state, own replay forced) the live post-point holds its
+/// reaction and draws nothing while the own replay comes, and the replay's reaction start draws nothing, with every
+/// player on the plain motion (45, 44 there).
+#[test]
+fn singles_own_replay_reactions_run_once_in_the_replay() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let forced = run_for(true, true, 4);
+    eprintln!("singles forced: {:?}\n  live draws {:?}", forced.starts, forced.live_draws);
+    assert!(!forced.live_draws.is_empty(), "no own replay started");
+    assert!(forced.live_draws.iter().all(|&d| d == 0), "the live post-point drew with its own replay coming: {:?}", forced.live_draws);
+    let replayed: Vec<_> = forced.starts.iter().filter(|s| s.replaying).collect();
+    assert_eq!(replayed.len(), forced.live_draws.len(), "not one reaction per replayed point: {:?}", forced.starts);
+    assert!(forced.starts.iter().all(|s| s.replaying || s.own.is_none()), "the live post-point reacted with its own replay coming: {:?}", forced.starts);
+    for s in replayed {
+        assert_eq!(s.own, Some(true), "{s:?}");
+        assert_eq!(s.draws, 0, "the replay's reaction start drew: {s:?}");
+        assert!(s.motions.iter().all(|&m| m < hst_sim::motion::id::TEAM), "a team reaction in the own replay: {s:?}");
+    }
+}
+
