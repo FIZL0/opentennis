@@ -152,9 +152,10 @@ pub(super) fn run(w: &mut World) {
         // the match's first tick has no set-up through `next_point`: its serve is kept from there
         w.resource_mut::<Game>().instant.replaying = false;
         end_queue(w);
-        // emptied first, so the serve's state doesn't hold the serve before it
+        // emptied first, so the serve's state doesn't hold the serve before it; a live match no replay put back
+        // (B1028) is an older point's and never comes back
         let mut r = w.resource_mut::<Recorder>();
-        (r.serve, r.pads) = (None, vec![]);
+        (r.serve, r.pads, r.live) = (None, vec![], None);
         let s = snapshot::save(w);
         w.resource_mut::<Recorder>().serve = Some(Arc::new(s));
     }
