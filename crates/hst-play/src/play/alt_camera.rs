@@ -238,7 +238,11 @@ fn step(
     // this tick's target: the shot behind the human, the reset match camera, else none (the shared camera shows)
     // B621: a post-point cut-away shows on the shared camera as with the normal one; the next point cuts back to a
     // fresh shot behind the human
-    let target = if g.instant.replaying || d.on_screen() {
+    // B1027: a replay's flag stays up after it, through the replayed point's post-point and change of ends, until the
+    // next serve's set-up; the change of ends' move shows (`change_ends::step` writes it over the replay camera's
+    // shot), so this camera glides through it as without a replay instead of cutting in at the serve
+    let replay_shown = g.instant.replaying && !changing_ends;
+    let target = if replay_shown || d.on_screen() {
         alt.glide = None;
         alt.follow = None;
         None
@@ -633,6 +637,69 @@ mod tests {
             (last, was) = (Some(now.eye), changing);
         }
         panic!("no change of ends");
+    }
+
+    /// B1027: with the alternate camera on in singles, the picture glides through the change of ends: every tick of
+    /// the move and on into the serve, no tick's eye jumps; also after an instant replay of the game's last point,
+    /// whose replay flag stays up through its post-point and the change of ends until the next serve's set-up
+    /// (it showed the normal camera's move there, then cut to the alternate camera at the serve; skipped without
+    /// the ISO).
+    #[test]
+    fn the_alternate_camera_glides_through_the_change_of_ends() {
+        for replayed in [false, true] {
+            glides_through_the_change_of_ends(replayed);
+        }
+    }
+
+    fn glides_through_the_change_of_ends(replayed: bool) {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        // all bots (an idle human never serves); the camera, stepped after each tick, follows player 0
+        let seats = [true, false, false, false];
+        let mut a = app_with(false, true, seats);
+        a.init_resource::<AltCamera>();
+        // the match's first step reads the saved choice: turn it on after
+        a.world_mut().run_system_cached(super::step).unwrap();
+        a.world_mut().resource_mut::<AltCamera>().on = true;
+        let pads = |autoplay| Pads { slots: default(), connected: 0, seats: Some(seats), autoplay };
+        let mut eyes: Vec<(String, Vec3, Vec3)> = Vec::new();
+        let mut after = 0;
+        for _ in 0..60 * 600 {
+            a.insert_resource(pads(true));
+            a.world_mut().run_schedule(FixedUpdate);
+            a.insert_resource(pads(false));
+            // the replayed point's change of ends: the flag the next serve's set-up clears (no replay plays here)
+            if replayed {
+                let mut g = a.world_mut().resource_mut::<Game>();
+                g.instant.replaying = matches!(g.phase, Phase::ChangeEnds(_));
+            }
+            a.world_mut().run_system_cached(super::step).unwrap();
+            let w = a.world();
+            let (g, own) = (w.resource::<Game>(), w.get_resource::<own_camera::OwnCam>());
+            let (prev, now) = own_camera::shown(g, own);
+            let changing = matches!(g.phase, Phase::ChangeEnds(_));
+            if changing {
+                assert!(w.resource::<AltCamera>().on, "the camera went off");
+            }
+            if changing || !eyes.is_empty() {
+                eyes.push((format!("{:?}", g.phase), Vec3::from(prev.eye), Vec3::from(now.eye)));
+            }
+            if !eyes.is_empty() && !changing {
+                after += 1;
+                if after == 10 {
+                    break;
+                }
+            }
+        }
+        assert!(!eyes.is_empty(), "no change of ends");
+        let span = eyes[0].1.distance(eyes[eyes.len() - 1].2);
+        // the phase's first tick blends from the cut's start (the move starts behind the new end, as the normal camera's)
+        for w in eyes.windows(2) {
+            assert!(w[1].1.distance(w[0].2) < 1e-3, "{}: starts at {} where {} ended at {}", w[1].0, w[1].1, w[0].0, w[0].2);
+            let step = w[1].2.distance(w[0].2);
+            assert!(step < span.max(0.5) / 4.0, "replayed {replayed}, {}: the eye jumps {step} m (glide {span} m)", w[1].0);
+        }
     }
 
     /// B667: online, the camera follows this machine's own human (player 1 here, the other machine's player 0 not
