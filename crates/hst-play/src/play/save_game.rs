@@ -749,7 +749,16 @@ impl Writing {
     /// Starts writing `save` into `saves`; the time it took is logged. `HST_SAVE_DELAY=<secs>` holds it that long first
     /// (a slow phone's storage, for checking the indicator over the wait).
     pub fn start(saves: Saves, save: MatchSave) -> Self {
-        let write = move || {
+        let write = Self::write(saves, save);
+        if bevy::tasks::AsyncComputeTaskPool::try_get().is_none() {
+            return Writing { job: None, done: Some(write()) };
+        }
+        Writing { job: crate::jobs::spawn(write), done: None }
+    }
+
+    /// The write itself, timed (and held by `HST_SAVE_DELAY`).
+    fn write(saves: Saves, save: MatchSave) -> impl FnOnce() -> Result<PathBuf, String> + Send + 'static {
+        move || {
             let at = std::time::Instant::now();
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(s) = std::env::var("HST_SAVE_DELAY").ok().and_then(|s| s.parse::<f32>().ok()) {
@@ -758,11 +767,7 @@ impl Writing {
             let r = saves.write(&save);
             info!("save and quit: save written in {:.1} ms ({})", at.elapsed().as_secs_f64() * 1000.0, if r.is_ok() { "ok" } else { "failed" });
             r
-        };
-        if bevy::tasks::AsyncComputeTaskPool::try_get().is_none() {
-            return Writing { job: None, done: Some(write()) };
         }
-        Writing { job: crate::jobs::spawn(write), done: None }
     }
 
     /// The write's result, once it's done (once).
@@ -776,24 +781,21 @@ impl Writing {
 
 #[cfg(test)]
 mod tests {
-    /// B1069: Save and Quit's write, off the main thread when there's a pool (here none: at once), lands the save.
+    /// B1069: Save and Quit's write lands the save, at once with no pool and off the main thread with one. T155: the
+    /// async pool is global to the test process (another test may have started it), so the at-once half is built
+    /// without asking for it, and the pooled half waits for its job instead of timing it.
     #[test]
     fn save_and_quit_writes_off_thread() {
-        let dir = std::env::temp_dir().join(format!("hst-writing-{}", std::process::id()));
-        let mut w = Writing::start(Saves::new(&dir), MatchSave { head: head(vec![3, 1], 7), state: vec![1, 2, 3] });
+        let dir = scratch("writing");
+        let mut w = Writing { job: None, done: Some(Writing::write(Saves::new(&dir), MatchSave { head: head(vec![3, 1], 7), state: vec![1, 2, 3] })()) };
         let path = w.poll().expect("done").expect("written");
         assert!(w.poll().is_none(), "once");
         assert_eq!(Saves::new(&dir).read(&path).unwrap().state, vec![1, 2, 3]);
         bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let mut w = Writing::start(Saves::new(&dir), MatchSave { head: head(vec![4, 1], 8), state: vec![4] });
-        let at = std::time::Instant::now();
-        let r = loop {
-            if let Some(r) = w.poll() {
-                break r;
-            }
-            assert!(at.elapsed().as_secs() < 5, "the job finishes");
-            std::thread::yield_now();
-        };
+        assert!(w.done.is_none(), "handed to the pool");
+        let r = w.job.take().expect("a job").wait();
+        assert!(w.poll().is_none(), "taken");
         assert_eq!(Saves::new(&dir).read(&r.unwrap()).unwrap().state, vec![4]);
         let _ = std::fs::remove_dir_all(&dir);
     }
