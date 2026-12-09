@@ -98,6 +98,19 @@ pub(super) struct ReplayCamera {
     /// B1014: the still shot's eye, the close-up's last view (frame 112).
     #[serde(default)]
     still: M4,
+    /// B1029b: the replay's first drawn tick has come (`hold`); the first shot of an unmarked own replay holds the
+    /// replay (no picks) and the tick it hands over to the shot numbered after it (0 none).
+    #[serde(default)]
+    drawn: bool,
+    #[serde(default)]
+    opened: bool,
+    #[serde(default)]
+    hand_over: i32,
+    /// B1029b: the shot the first shot hands over to; the frames the shot showing has been drawn.
+    #[serde(default)]
+    hand_to: u8,
+    #[serde(default)]
+    drawn_frames: u32,
 }
 
 impl ReplayCamera {
@@ -133,6 +146,11 @@ impl ReplayCamera {
             spot: IDENTITY,
             snap: None,
             still: IDENTITY,
+            drawn: false,
+            opened: false,
+            hand_over: 0,
+            hand_to: 0,
+            drawn_frames: 0,
         }
     }
 
@@ -166,6 +184,7 @@ impl ReplayCamera {
         }
         self.shot = Some(shot);
         self.listed = listed;
+        self.drawn_frames = 0;
         self.snap = None; // taken by `show`
     }
 
@@ -289,6 +308,7 @@ pub(super) fn step(
     ground: Option<Res<ReplayFloor>>,
     director: Option<ResMut<super::cutaway::Director>>,
     virt: Option<Res<Time<Virtual>>>,
+    pace: Option<Res<super::replay_pace::Pace>>,
 ) {
     let rc = &mut *rc;
     let t = g.instant.ticks;
@@ -394,6 +414,7 @@ pub(super) fn step(
         (rc.recs, rc.end, rc.tail) = (rc.live.clone(), rc.live_end, rc.live_tail);
         rc.spot = rc.recs.first().map_or(IDENTITY, |r| cutaway::facing([0.0; 4], r.pos));
         (rc.next, rc.window, rc.closed) = (0, 0, false);
+        (rc.drawn, rc.opened, rc.hand_over) = (false, false, 0);
         if g.instant.decision.reset_cut {
             rc.reset_cut();
         }
@@ -401,6 +422,10 @@ pub(super) fn step(
         rc.start(n, false);
         rc.pick_at = rc.recs.first().map_or(0, |r| r.tick + rc.picks.lists.windows[0].0 as i32);
     }
+    if let Some(pace) = pace.as_deref() {
+        hold::first_drawn(rc, pace, t);
+    }
+    hold::hand_over(rc, t);
     if g.instant.replaying {
         // the hit just replayed: the next recorded shot's pick is set from its kind and the hitter's swing
         if rc.next < rc.hits as usize {
@@ -441,10 +466,10 @@ pub(super) fn step(
         if let Some(r) = rc.recs.get(rc.next).copied()
             && rc.pick_at != 0
             && t == rc.pick_at
+            && !rc.opened
         {
             rc.window = r.tick + rc.picks.lists.windows[r.kind as usize].1 as i32;
-            let tracking_fixed = rc.shot.as_ref().is_some_and(|s| (0xe..=0x10).contains(&s.number));
-            if (r.ty == 0 || r.kind != 0) && (!tracking_fixed || matches!(r.kind, 3 | 6)) {
+            if rc.pick_starts(&r) {
                 let n = rc.picks.shot(r.ty, look(r.hitter));
                 rc.start(n, true);
                 // B1014: a close-up from the hitter's swing tilts in by the hit
@@ -455,15 +480,19 @@ pub(super) fn step(
                 }
             }
         }
-        if rc.listed && !rc.closed {
+        // B1029b: a fixed tracking shot (unlisted) never holds off the closing shot
+        let last = rc.next >= rc.recs.len();
+        if (rc.listed || last) && !rc.closed {
             let near_end = rc.end - 4;
-            let last = rc.next >= rc.recs.len();
             if last && (t == rc.window || (near_end < rc.window && near_end < t)) {
                 rc.closed = true;
                 let [a, b] = rc.roles;
                 let n = rc.picks.end(look(a), look(b));
                 rc.start(n, true);
-            } else if t == rc.window {
+            } else if rc.listed && t == rc.window && pace.as_deref().is_some_and(|p| hold::keeps(rc, p, t)) {
+                // B1029b: the shot showing holds half a second, and a tracking shot that would only flash is skipped
+                rc.window = t + 1;
+            } else if rc.listed && t == rc.window {
                 let n = rc.picks.tracking(rc.replay, g.players.len());
                 rc.start(n, false);
             }
@@ -477,6 +506,9 @@ pub(super) fn step(
         && s.fov != 0.0
     {
         s.held_frames(((1.0 / v.relative_speed().max(1.0 / 60.0)).round() as u32).saturating_sub(1));
+    }
+    if let Some(pace) = pace.as_deref() {
+        hold::count(rc, pace, t);
     }
     show(&mut g, rc, &q, ground.as_deref().unwrap_or(&ReplayFloor::default()));
 }
@@ -547,6 +579,9 @@ impl super::snapshot::Wire for ReplayCamera {}
 
 mod speed_lines;
 
+/// B1029b: how long replay shots hold once drawn.
+mod hold;
+
 pub(super) mod shared;
 
 /// B1028a: the match camera kept apart from the replay camera's views while a replay re-runs its point.
@@ -559,6 +594,10 @@ pub(super) fn shared_plugin(app: &mut App) {
 
 #[cfg(test)]
 mod feel;
+
+/// B1029: replay shots' choice and hold.
+#[cfg(test)]
+mod hold_tests;
 
 #[cfg(test)]
 mod tests {
