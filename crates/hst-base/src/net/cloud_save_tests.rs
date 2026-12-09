@@ -52,7 +52,7 @@ fn newest_wins() {
 }
 
 fn unhex(t: &str) -> Option<Vec<u8>> {
-    (t.len() % 2 == 0).then_some(())?;
+    t.len().is_multiple_of(2).then_some(())?;
     (0..t.len()).step_by(2).map(|i| u8::from_str_radix(t.get(i..i + 2)?, 16).ok()).collect()
 }
 
