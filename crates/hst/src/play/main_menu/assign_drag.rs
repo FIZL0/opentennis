@@ -61,6 +61,9 @@ impl Menu {
         if self.screen == Screen::Confirm {
             return self.carry_player(p, grab, at, out);
         }
+        if self.screen == Screen::Chars {
+            return self.carry_select(p, grab, at, out);
+        }
         if !self.draggable(p) {
             self.drag = None;
             return;
@@ -77,6 +80,9 @@ impl Menu {
     pub(super) fn land(&mut self, p: usize, at: [f32; 2], out: &mut Vec<Effect>) {
         if self.screen == Screen::Confirm {
             return self.land_player(p, at, out);
+        }
+        if self.screen == Screen::Chars {
+            return self.land_select(p, at, out);
         }
         let was = self.drag.take();
         if self.screen != Screen::Assign || was.is_none() {
@@ -162,7 +168,7 @@ impl Menu {
 
 /// F31a: how far the pointer has carried slot `p`'s player card, while it drags it (else F31's carry places it).
 pub(super) fn held_by_pointer(m: &Menu, p: usize) -> Option<[f32; 2]> {
-    m.drag.filter(|d| d.from == p && m.screen == Screen::Confirm).map(|d| d.offset())
+    m.drag.filter(|d| d.from == p && matches!(m.screen, Screen::Confirm | Screen::Chars)).map(|d| d.offset())
 }
 
 /// `HST_MENU=assign-drag` (for `--shot`s), on each fit of the view: doubles, the keyboard on 1P and a pad on 2P,

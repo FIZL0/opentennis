@@ -214,18 +214,17 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             let at = m.card_hover.unwrap_or(0);
             v.push((Act::Move, "Move"));
             match m.carry {
-                Some(from) if from == at => v.push((Act::Ok, "Put down")),
-                Some(from) if m.card_swaps(from, at) => v.push((Act::Ok, "Swap")),
                 // B828a: an open card takes a computer player
                 None if m.add_com_slot(at) => v.push((Act::Ok, "Add CPU")),
-                None if m.card_carriable(at) => v.push((Act::Ok, "Pick up")),
+                // F124: ✕ on a card opens that player's pick
+                None if m.card_repicks(dev, at) => v.push((Act::Ok, "Change")),
                 _ => {}
             }
             // F33: □ takes another player off
             if m.remove_target(dev).is_some() {
                 v.push((Act::Page, "Remove"));
             }
-            v.push((Act::Back, if m.carry.is_some() { "Cancel" } else { "Back" }));
+            v.push((Act::Back, "Back"));
         }
         Screen::Chars => {
             let Some(p) = m.driven(dev) else {
@@ -340,31 +339,16 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Confirm if host && m.match_panel => {
             v.extend([(Act::UpDown, "Choose"), (Act::LeftRight, "Change"), (Act::Ok, "Done"), (Act::Back, "Close")]);
         }
-        // F31: a player card carried to another slot
-        Screen::Confirm if host && m.carry.is_some() && m.carries_cards() => {
-            v.push((Act::Move, "Move"));
-            let (from, over) = (m.carry.unwrap_or(0), m.carry_over().unwrap_or(0));
-            if from == over {
-                v.push((Act::Ok, "Change"));
-            } else if m.card_swaps(from, over) {
-                v.push((Act::Ok, "Swap"));
-            }
-            v.push((Act::Back, "Cancel"));
-        }
         Screen::Confirm if host => {
             // B449: about the screen; ✕ on a plate sends that player back to the select
             moves(&mut v, m.confirm_axes());
             // B828a: the computer slots not picked yet fill at Start
             let all = m.online() || (0..m.players()).all(|p| m.players[p].ready) || m.coms_fill_at_start();
             let theirs = s >= CONFIRM_ROWS && s < m.rules_row() && !m.online() && !(m.seats[s - CONFIRM_ROWS] == Some(dev) || m.seats[s - CONFIRM_ROWS].is_none());
-            // F31: a player card 1P can move to another slot
-            let carriable = s >= CONFIRM_ROWS && s < m.rules_row() && m.card_carriable(s - CONFIRM_ROWS) && (m.lead() == Some(dev) || dev == Dev::Keys);
             // B828a: an open slot's plate takes a computer player
             let add = s >= CONFIRM_ROWS && s < m.rules_row() && m.add_com_slot(s - CONFIRM_ROWS) && m.lead() == Some(dev) && m.carry.is_none();
             if add {
                 v.push((Act::Ok, "Add CPU"));
-            } else if carriable {
-                v.push((Act::Ok, "Pick up"));
             } else if (s != 0 || all) && !theirs {
                 v.push((Act::Ok, if s == 0 { "Start" } else if s < CONFIRM_ROWS || !m.online() { "Change" } else { "Back" }));
             }

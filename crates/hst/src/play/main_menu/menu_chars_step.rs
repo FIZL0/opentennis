@@ -220,9 +220,9 @@ impl Menu {
     }
 
     /// F31b: 1P's presses up on the select's player cards (`card_carry.rs`), and ↑ off its grid's top row onto them
-    /// (`true`: taken). ✕ picks the card up, the arrows carry it over the other cards, ✕ drops it there: the two
-    /// players trade slots with their picks, readiness and devices. ○ puts a carried card back, else goes back down
-    /// to the grid, as ↓ does. The other players keep picking: only 1P's device is held up here.
+    /// (`true`: taken). The arrows go between the cards; ✕ on one opens that player's pick (F124: cards move by the
+    /// pointer's drag only, which holds the keys up while it lasts); ○ goes back down to the grid, as ↓ does. The other
+    /// players keep picking: only 1P's device is held up here.
     fn select_cards_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         use Effect::*;
         let n = self.players();
@@ -246,11 +246,8 @@ impl Menu {
         match self.carry {
             // B828a: ✕ on an open card adds a computer player there and opens its pick
             None if ok && self.add_com_slot(at) => self.add_com_at(at, dev, out),
-            None if ok && self.card_carriable(at) => {
-                self.carry = Some(at);
-                out.push(Sound(2));
-            }
-            None if ok => out.push(Sound(1)),
+            // F124: ✕ on a player card opens that player's pick (a drag moves cards)
+            None if ok => self.card_repick(dev, at, out),
             // B857: 1P's pick in, nothing left to pick on its grid: ○ / ↓ off the cards do what they do there
             None if (k.back || k.down) && self.driven(dev).is_some_and(|q| self.players[q].ready) => {
                 self.card_hover = None;
@@ -260,27 +257,8 @@ impl Menu {
                 self.card_hover = None;
                 out.push(Sound(if k.back { 1 } else { 0 }));
             }
-            Some(from) if ok => {
-                // on its own card it's put down; on one it can't trade with (1P's left without a device) it stays up
-                if from != at && self.card_swaps(from, at) {
-                    self.swap_players(from, at);
-                    self.carry = None;
-                    // 1P's slot has another device now: it drives the menus from its own grid, the old one picks on
-                    if self.lead() != Some(dev) {
-                        self.card_hover = None;
-                    } else {
-                        // B902: on to the next open card after the moved one's old slot, to add a computer there
-                        self.card_hover = Some(self.open_card_after(from).unwrap_or(at));
-                    }
-                } else if from == at {
-                    self.carry = None;
-                }
-                out.push(Sound(1));
-            }
-            Some(from) if k.back => {
-                (self.carry, self.card_hover) = (None, Some(from));
-                out.push(Sound(1));
-            }
+            // F124: a card the pointer drags holds 1P's keys up until it lands
+            Some(_) => {}
             _ if to != at => {
                 self.card_hover = Some(to);
                 out.push(Sound(0));

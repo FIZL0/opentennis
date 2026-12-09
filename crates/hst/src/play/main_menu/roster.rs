@@ -451,6 +451,8 @@ fn online_chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[En
 fn player_columns(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]) -> Columns {
     let c = m.columns();
     let pointer_p = m.driven(pointer::device(m, pads));
+    // F124: a tap or drag on any player card, under what the columns draw
+    super::card_carry::card_hits(d, m);
     let mut sliding = Vec::new();
     let mut held = Vec::new();
     for p in 0..c.n {
