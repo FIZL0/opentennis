@@ -22,9 +22,19 @@ fn up_to_cards(m: &mut Menu, dev: Dev) {
     panic!("↑ never reached the cards");
 }
 
-/// 1P, not yet ready, picks up 4P's card in doubles and drops it on 2P's slot: the two swap, with their devices,
-/// picks and readiness; 2P keeps picking while 1P carries; ○ puts a carried card back, then ○ (or ↓) goes back down to
-/// the grid.
+/// F124: the pointer drags slot `from`'s player card onto slot `to`'s (on the select its card, on Ready to play? its
+/// plate), as 1P's device.
+pub(super) fn drag(m: &mut Menu, from: usize, to: usize) {
+    let rects = if m.screen == Screen::Chars { m.card_rects() } else { m.confirm_geo().plates };
+    let mid = |[x, y, w, h]: [f32; 4]| [x + w / 2.0, y + h / 2.0];
+    let dev = m.lead().unwrap_or(Dev::Keys);
+    m.point(dev, pointer::Act::Carry(from, mid(rects[from]), mid(rects[to])), true);
+    m.point(dev, pointer::Act::Land(from, mid(rects[to])), true);
+}
+
+/// 1P, not yet ready, drags 4P's card in doubles onto 2P's slot: the two swap, with their devices, picks and
+/// readiness; 2P keeps picking while 1P drags; a computer player can't take 1P's slot. F124: ✕ up on a card opens that
+/// player's pick (another person's buzzes), and ○ (or ↓) goes back down to the grid.
 #[test]
 fn p1_moves_4p_onto_2p_on_the_select() {
     let [pa, pb, pc] = [5, 6, 7].map(|n| Dev::Pad(Entity::from_raw_u32(n).unwrap()));
@@ -41,40 +51,40 @@ fn p1_moves_4p_onto_2p_on_the_select() {
         m.step(pa, key(|p| &mut p.right));
     }
     assert_eq!(m.card_hover, Some(3));
+    // ✕ on another person's card: theirs to pick again, nothing moves
     m.step(pa, key(|p| &mut p.ok));
-    assert_eq!(m.carry, Some(3));
-    // 2P picks on undisturbed
+    assert_eq!((m.carry, m.card_hover, m.players[3].ready), (None, Some(3), true));
+    // the drag: 2P picks on undisturbed while it's held
+    let mid = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    let (c3, c1) = (mid(m.card_rects()[3]), mid(m.card_rects()[1]));
+    m.point(pa, pointer::Act::Carry(3, c3, c1), true);
+    assert_eq!((m.carry, m.carry_over()), (Some(3), Some(1)));
     let before = m.players[1];
     m.step(pb, key(|p| &mut p.down));
     assert_ne!(m.players[1], before);
-    assert_eq!(m.carry, Some(3));
     let picks = m.players;
-    m.step(pa, key(|p| &mut p.left));
-    m.step(pa, key(|p| &mut p.left));
-    assert_eq!(m.carry_over(), Some(1));
-    m.step(pa, key(|p| &mut p.ok));
-    assert_eq!((m.carry, m.card_hover, m.screen), (None, Some(1), Screen::Chars));
+    m.point(pa, pointer::Act::Land(3, c1), true);
+    assert_eq!((m.carry, m.drag, m.screen), (None, None, Screen::Chars));
     assert_eq!(m.seats, [Some(pa), Some(pc), None, Some(pb)]);
     assert_eq!([m.players[1], m.players[3]], [picks[3], picks[1]]);
     assert!(m.players[1].ready && !m.players[3].ready);
     // 2P picks on in 4P's slot; 4P, ready, stays on its own card (B828a: no computer pick it didn't ask for)
     assert_eq!((m.driven(pc), m.driven(pb)), (Some(1), Some(3)));
     assert_eq!((m.players[0], m.players[2]), (picks[0], picks[2]));
-    // ○ puts a carried card back where it was
+    // the computer player can't take 1P's slot (no controller left there): dropped there it goes back
+    drag(&mut m, 2, 0);
+    assert_eq!((m.carry, m.bots), (None, [false, false, true, false]));
+    // ✕ up on the computer player's card (ready): its pick opens for 1P, 1P's cursor back down on the grid
+    m.players[2].ready = true;
+    up_to_cards(&mut m, pa);
+    while m.card_hover != Some(2) {
+        m.step(pa, key(|p| &mut p.right));
+    }
     m.step(pa, key(|p| &mut p.ok));
-    m.step(pa, key(|p| &mut p.left));
-    m.step(pa, key(|p| &mut p.back));
-    assert_eq!((m.carry, m.card_hover, m.seats), (None, Some(1), [Some(pa), Some(pc), None, Some(pb)]));
-    // the computer player can't take 1P's slot (no controller left there): ✕ there keeps it up
-    m.step(pa, key(|p| &mut p.right));
-    m.step(pa, key(|p| &mut p.ok));
-    assert_eq!(m.carry, Some(2));
-    m.step(pa, key(|p| &mut p.left));
-    m.step(pa, key(|p| &mut p.left));
-    m.step(pa, key(|p| &mut p.ok));
-    assert_eq!((m.carry, m.bots), (Some(2), [false, false, true, false]));
-    m.step(pa, key(|p| &mut p.back));
+    assert_eq!((m.card_hover, m.players[2].ready, m.carry), (None, false, None));
     // ○ off the cards back down to 1P's grid, where ↓ moves the cursor again
+    m.players[2].ready = true;
+    up_to_cards(&mut m, pa);
     m.step(pa, key(|p| &mut p.back));
     assert_eq!((m.card_hover, m.screen), (None, Screen::Chars));
     let at = m.players[0];
@@ -92,18 +102,17 @@ fn a_carried_card_on_the_select_draws_and_is_explained() {
         let mut m = select(pa, pb, pc, a);
         up_to_cards(&mut m, pa);
         let words = |m: &Menu| legend::acts(m, pa).into_iter().map(|(_, w)| w).collect::<Vec<_>>();
-        assert!(words(&m).contains(&"Pick up".to_string()), "{a}: {:?}", words(&m));
+        assert!(words(&m).contains(&"Change".to_string()), "{a}: {:?}", words(&m));
         let still = drawn(&m, &t, &bind, &[], 0, 0.0).out;
         (m.carry, m.card_hover) = (Some(3), Some(1));
         let held = drawn(&m, &t, &bind, &[], 0, 0.0).out;
         assert!(held.len() > still.len() && held.len() < POOL, "{a}: {} quads", held.len());
-        assert!(words(&m).contains(&"Swap".to_string()) && words(&m).contains(&"Cancel".to_string()), "{a}: {:?}", words(&m));
         // 2P's legend is its own grid's, untouched
         assert!(legend::acts(&m, pb).iter().any(|(_, w)| w.starts_with("Character")));
     }
 }
 
-/// 1P carries its own card onto 2P's (both people): the pads trade slots, 2P's pad now drives the menus from its own
+/// 1P drags its own card onto 2P's (both people): the pads trade slots, 2P's pad now drives the menus from its own
 /// grid (nothing left up on the cards for it) and 1P's old pad picks on; once everyone is ready and the screen moves on,
 /// no card stays held.
 #[test]
@@ -112,9 +121,7 @@ fn p1_hands_over_and_nothing_stays_held() {
     let key = |f: fn(&mut Press) -> &mut bool| press(f);
     let mut m = select(pa, pb, pc, 16.0 / 9.0);
     up_to_cards(&mut m, pa);
-    m.step(pa, key(|p| &mut p.ok));
-    m.step(pa, key(|p| &mut p.right));
-    m.step(pa, key(|p| &mut p.ok));
+    drag(&mut m, 0, 1);
     assert_eq!((m.seats[0], m.seats[1], m.lead()), (Some(pb), Some(pa), Some(pb)));
     assert_eq!((m.carry, m.card_hover), (None, None));
     let before = m.players[0];

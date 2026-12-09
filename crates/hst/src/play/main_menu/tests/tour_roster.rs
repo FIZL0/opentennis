@@ -23,7 +23,7 @@ fn up_to_cards(m: &mut Menu, dev: Dev) {
 }
 
 /// Ann and Bo's final opens the roster with each card named after its entrant; the keyboard joins the first card (Ann's)
-/// and, being Bo, goes up onto the cards and moves its card onto Bo's: the cards keep their names, the keyboard is Bo.
+/// and, being Bo, goes up onto the cards and drags its card onto Bo's: the cards keep their names, the keyboard is Bo.
 #[test]
 fn a_cup_match_opens_the_roster_with_names_and_cards_move() {
     let (mut m, sides) = cup_select(Entry::with_names(&["Ann", "Bo"]));
@@ -35,10 +35,7 @@ fn a_cup_match_opens_the_roster_with_names_and_cards_move() {
     assert_eq!(m.seats[..2], [Some(Dev::Keys), Some(Dev::Open)]);
     up_to_cards(&mut m, Dev::Keys);
     assert_eq!(m.card_hover, Some(0));
-    m.step(Dev::Keys, press(|p| &mut p.ok));
-    assert_eq!(m.carry, Some(0));
-    m.step(Dev::Keys, press(|p| &mut p.right));
-    m.step(Dev::Keys, press(|p| &mut p.ok));
+    super::carry_select::drag(&mut m, 0, 1);
     assert_eq!(m.seats[..2], [Some(Dev::Open), Some(Dev::Keys)]);
     assert_eq!((m.player_name(0), m.player_name(1)), (Some(first), Some(second)));
 }

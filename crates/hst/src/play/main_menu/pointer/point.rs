@@ -243,6 +243,9 @@ impl Menu {
         let Some(lead) = self.lead().filter(|_| seat.is_none_or(|q| q == self.first_seat())) else { return };
         if self.select_cards(lead) && self.carry.is_none() && self.add_com_slot(p) {
             self.add_com_at(p, lead, out);
+        } else if self.select_cards(lead) && self.carry.is_none() {
+            // F124: on a player card it opens that player's pick
+            self.card_repick(lead, p, out);
         }
     }
 }
