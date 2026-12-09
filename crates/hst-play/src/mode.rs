@@ -21,6 +21,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+mod memory;
+
 type Build = Box<dyn FnOnce(&mut App) + Send + Sync>;
 type Cover = Box<dyn FnOnce(&mut World, Entity) + Send + Sync>;
 
@@ -384,6 +386,7 @@ fn switch(world: &mut World) {
         world.resource_mut::<Base>().resources.insert(id);
     }
     teardown(world);
+    memory::trim();
     // the plugins build into the real world with empty schedules, as Bevy's own `SubApp::run_as_app`
     let schedules = world.remove_resource::<Schedules>().expect("schedules");
     world.insert_resource(Schedules::new());
@@ -483,8 +486,11 @@ impl bevy::ecs::schedule::SystemExecutor for Sliced {
             let t = bevy::platform::time::Instant::now();
             #[cfg(target_arch = "wasm32")]
             let before = crate::web::span();
+            let mem = memory::Step::before();
             self.inner.run(schedule, world, Some(&skip), handler);
             let ms = t.elapsed().as_secs_f32() * 1e3;
+            // SAFETY: as above
+            mem.after(|| unsafe { schedule.systems_mut() }[self.next].system().name().to_string());
             if ms > SLOW {
                 // SAFETY: as above
                 info!("start: {} {ms:.1} ms", unsafe { schedule.systems_mut() }[self.next].system().name());
@@ -550,6 +556,7 @@ fn start(world: &mut World) {
             }
         }
     }
+    memory::trim();
     info!("started in {} frames, {:.0} ms at {:.2} s", st.frames, st.at.elapsed().as_secs_f32() * 1e3, crate::stall::since_start());
     world.insert_resource(st.running);
     for mut l in world.query::<&mut Loading>().iter_mut(world) {

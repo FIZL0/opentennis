@@ -20,7 +20,7 @@
 //!
 //! Characters load on a worker thread (each one decodes its texture replacements and motions, ~130 ms; a disc
 //! character only the preview's motions, B102: ~8 ms, ~10 ms in the browser, where a load runs inside a frame), the newest ask
-//! first; at most [`KEEP_MODELS`] stay loaded and [`KEEP_PNGS`] PNGs (M1m's budget), least recently used dropped, so
+//! first; at most [`KEEP_MODELS`] stay loaded and [`KEEP_PNGS`] PNGs (M1m's budget; fewer where memory is short, [`kept`]), least recently used dropped, so
 //! scrolling a big mods folder can't run the GPU out of memory.
 //!
 //! The cards stack by quad order: every slot's `ZIndex` is its index in the layout, the preview's its `Tex::Preview`'s.
@@ -84,8 +84,15 @@ const SETTLE_TICKS: u32 = 6;
 /// The baker's render layer (the cards use 1–4).
 const BAKE_LAYER: usize = 6;
 /// Loaded characters kept (four live cards, the baker's, one spare) and PNGs kept.
+/// ([`kept`]: a low-memory device keeps 3, so off-screen cards reload; cards in use are never dropped.)
 const KEEP_MODELS: usize = 6;
 const KEEP_PNGS: usize = 48;
+
+/// B1041: [`KEEP_MODELS`] and [`KEEP_PNGS`], or 3 and 12 on a low-memory device (`textures::low_memory`: ~35 MB less
+/// on a 1 GB handheld; a card coming back into view loads again).
+fn kept() -> (usize, usize) {
+    if crate::textures::low_memory() { (3, 12) } else { (KEEP_MODELS, KEEP_PNGS) }
+}
 /// Seconds a card's hover holds before its live model replaces the PNG.
 const SETTLE: f32 = 0.3;
 /// B402: a menu unit's width over its height on screen (the 640×448 screen shown 4:3: 448 / 480).
@@ -216,7 +223,7 @@ impl Loader {
         let handle = image.map(|i| images.add(i));
         self.pngs.insert(key, handle.clone());
         self.png_order.push_back(key);
-        while self.png_order.len() > KEEP_PNGS {
+        while self.png_order.len() > kept().1 {
             let old = self.png_order.pop_front().unwrap();
             self.pngs.remove(&old);
         }
@@ -265,7 +272,8 @@ impl Loader {
     /// Drop the least recently used characters over the budget, except `keep`'s.
     fn trim(&mut self, keep: &[Key]) {
         let mut i = 0;
-        while self.models.len() > KEEP_MODELS && i < self.model_order.len() {
+        let most = kept().0;
+        while self.models.len() > most && i < self.model_order.len() {
             let k = self.model_order[i];
             if keep.contains(&k) {
                 i += 1;

@@ -378,8 +378,9 @@ pub fn max_side() -> Option<u32> {
 }
 
 /// B644: a phone or tablet, or a browser with little memory (Chromium's `deviceMemory` ≤ 4 GB), where our own big
-/// sheets (the menus' letters) are drawn at half their scale: a 4096-px sheet with its levels is ~50 MB of GPU memory.
-/// `HST_LOW_MEMORY=1`/`0` sets it anywhere.
+/// sheets (the menus' letters, B1041 the menus' art too) are drawn at half their scale: a 4096-px sheet with its levels
+/// is ~50 MB of GPU memory. B1041: also any other machine with under 2 GB installed ([`small_ram`]: a 1 GB Linux
+/// handheld), not an 8 GB ARM desktop. `HST_LOW_MEMORY=1`/`0` sets it anywhere.
 pub fn low_memory() -> bool {
     if let Ok(v) = std::env::var("HST_LOW_MEMORY") {
         return v == "1";
@@ -390,7 +391,27 @@ pub fn low_memory() -> bool {
         crate::web::touched() || (1..=4096).contains(&ram)
     }
     #[cfg(not(target_arch = "wasm32"))]
-    cfg!(any(target_os = "ios", target_os = "android"))
+    {
+        static SMALL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        cfg!(any(target_os = "ios", target_os = "android")) || *SMALL.get_or_init(|| small_ram(installed_ram_mb()))
+    }
+}
+
+/// B1041: a machine with under 2 GB of memory (`MemTotal`, MB) counts as [`low_memory`]; 0 is "unknown", which doesn't.
+/// The kernel keeps some for itself, so a 2 GB board reports ~1.9 GB and a 1 GB one ~0.95: the line sits between.
+pub fn small_ram(ram_mb: u64) -> bool {
+    (1..1536).contains(&ram_mb)
+}
+
+/// The memory installed, in MB, from `/proc/meminfo`'s `MemTotal` (Linux, Android); 0 where unknown.
+#[cfg(not(target_arch = "wasm32"))]
+fn installed_ram_mb() -> u64 {
+    std::fs::read_to_string("/proc/meminfo").ok().map_or(0, |s| mem_total_mb(&s))
+}
+
+/// `MemTotal` in MB from a `/proc/meminfo` text; 0 when it has none.
+pub fn mem_total_mb(meminfo: &str) -> u64 {
+    meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:")?.split_whitespace().next()?.parse::<u64>().ok()).map_or(0, |kb| kb / 1024)
 }
 
 /// RGBA8 pixels halved (2×2 box) until their longest side is within [`max_side`].
@@ -618,6 +639,18 @@ fn ui_rects(mut commands: Commands, mut q: Query<(Entity, &mut ImageNode, Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B1041: a 1 GB handheld is short of memory, a 2 GB board or an 8 GB ARM desktop isn't, an unread size isn't.
+    #[test]
+    fn low_memory_follows_installed_ram() {
+        let mb = |kb: u64| mem_total_mb(&format!("MemTotal:       {kb} kB\nMemFree:          1000 kB\n"));
+        assert_eq!(mb(1_000_000), 976);
+        assert!(small_ram(mb(1_000_000)), "1 GB handheld");
+        assert!(!small_ram(mb(1_950_000)), "2 GB board");
+        assert!(!small_ram(mb(8_000_000)), "8 GB ARM desktop");
+        assert_eq!(mem_total_mb("MemFree: 5 kB\n"), 0);
+        assert!(!small_ram(0), "unknown size");
+    }
     use crate::mods_textures::Order;
     use texhash::write_png;
 

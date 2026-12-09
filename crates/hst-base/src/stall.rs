@@ -26,6 +26,20 @@ macro_rules! diag {
 }
 pub use crate::diag;
 
+/// B1041: the game's own memory and what the whole system has left, in MB: (RssAnon, RssFile, MemAvailable) from
+/// /proc (Linux, Android). GPU buffers on a shared-memory GPU (Mali) aren't in the process's RSS; MemAvailable counts
+/// them, with everything else running.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn memory() -> (u64, u64, u64) {
+    let kb = |file: &str, key: &str| std::fs::read_to_string(file).ok().map_or(0, |s| proc_kb(&s, key));
+    (kb("/proc/self/status", "RssAnon:") / 1024, kb("/proc/self/status", "RssFile:") / 1024, kb("/proc/meminfo", "MemAvailable:") / 1024)
+}
+
+/// A `/proc` text's `key` line's number (kB there); 0 when it has none.
+pub fn proc_kb(text: &str, key: &str) -> u64 {
+    text.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse().ok()).unwrap_or(0)
+}
+
 /// A frame or a stage of one this long counts as a stall (ms).
 const STALL: f32 = 50.0;
 
@@ -102,6 +116,11 @@ fn held(images: Res<RenderAssets<bevy::render::texture::GpuImage>>, mut next: Lo
     let total: u64 = all.iter().map(|(b, _)| b).sum();
     let top: Vec<String> = all.iter().take(6).map(|(b, d)| format!("{}x{}x{} {:?} {} mips {:.1} MB", d.size.width, d.size.height, d.size.depth_or_array_layers, d.format, d.mip_level_count, *b as f32 / 1e6)).collect();
     diag!("textures held at {now:.0} s: {} ({:.1} MB); biggest {}", all.len(), total as f32 / 1e6, top.join(", "));
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let (anon, file, avail) = memory();
+        diag!("memory at {now:.0} s: game {anon} MB own + {file} MB mapped files, system {avail} MB available");
+    }
 }
 
 /// The render frame's stage marks (`plugin`'s order).
