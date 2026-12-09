@@ -37,6 +37,9 @@ mod delay_tests;
 /// B1036: the post-point's voice lines in a replay.
 #[cfg(test)]
 mod tail_tests;
+/// B1034: the reaction voices around the game's own replay.
+#[cfg(test)]
+mod voice_tests;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;
@@ -221,6 +224,18 @@ pub(super) fn askable(g: &Game, rules: Option<&replay_choice::Choice>, online: b
     g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown != 0 && !g.instant.pending && asks(r, online, g.instant.point_asked).1
 }
 
+/// B1034: the game's own replay of this point: `Some(false)` decided and coming (the rules let it start), `Some(true)`
+/// playing, `None` neither (no replay, or one □/△ asked for). The original's flag for it changes the reaction voices.
+pub(super) fn own_replay(g: &Game, rules: Option<&replay_choice::Choice>, online: bool) -> Option<bool> {
+    let i = &g.instant;
+    let r = rules.copied().unwrap_or_else(replay_choice::current);
+    if i.replaying {
+        (i.start == Start::Highlight).then_some(true)
+    } else {
+        (i.decision.replay && asks(r, online, i.point_asked).0).then_some(false)
+    }
+}
+
 /// B992: △ would start the playing replay over now ("Change Camera"): its serve or rally, offline. The original
 /// has no cap on it, so Replays per Point doesn't hold it back (it is the same replay, watched again).
 pub(super) fn restartable(g: &Game, online: bool) -> bool {
@@ -291,6 +306,7 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
 
 /// The serve phase's entry with a replay pending: back to the point's serve, counted, its pads queued.
 fn start(w: &mut World) {
+    super::reaction_voices::cut(w);
     resume::keep(w);
     let live = carry::live(w);
     let g = w.resource::<Game>();
