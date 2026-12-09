@@ -251,5 +251,11 @@ mod tests {
         for s in copies {
             assert!((s - want_far).abs() < 1e-4 * want_far, "the second half's ball: {s} vs {want_far}");
         }
+        // the shadow turns to each half's eye: the near one at the ball's lower game z, the far one beyond it
+        let (e, m) = w.query::<(Entity, &BallView, &Transform)>().iter(w).find(|(_, v, _)| v.0).map(|(e, _, t)| (e, t.to_matrix())).unwrap();
+        let draws: Vec<Entity> = w.query::<(Entity, &ChildOf)>().iter(w).filter(|(_, p)| p.parent() == e).map(|(c, _)| c).collect();
+        let turned: Vec<Mat4> = w.query::<(&TwinOf, &Transform)>().iter(w).filter(|(t, _)| draws.contains(&t.0)).map(|(_, t)| m * t.to_matrix()).collect();
+        assert!(m.z_axis.z < 0.0, "the main half's shadow faces its eye");
+        assert!(!turned.is_empty() && turned.iter().all(|t| t.z_axis.z > 0.0), "the second half's shadow faces its eye");
     }
 }
