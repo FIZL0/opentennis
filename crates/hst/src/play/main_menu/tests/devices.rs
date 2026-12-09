@@ -217,7 +217,5 @@ fn a_carried_card_lifts_over_its_target() {
         m.carry = Some(2);
         let held = drawn(&m, &t, &bind, &[], 0, 0.0).out;
         assert!(held.len() > still.len() && held.len() < POOL, "{a}: {} quads", held.len());
-        let legend = legend::acts(&m, Dev::Keys);
-        assert!(legend.iter().any(|(_, w)| w == "Swap") && legend.iter().any(|(_, w)| w == "Cancel"), "{a}: {legend:?}");
     }
 }

@@ -9,7 +9,7 @@
 //! screen's (`assign_drag.rs`). F31b: the same on the local character select while players still pick: 1P's ↑ above
 //! its grid goes up onto the player cards (`Menu::card_hover`, `menu_chars_step.rs`).
 
-use super::{CONFIRM_ROWS, Dev, Draw, Effect, Menu, Press, Quad, Screen};
+use super::{CONFIRM_ROWS, Dev, Draw, Effect, Menu, Quad, Screen};
 
 impl Menu {
     /// Whether the player cards can be carried here: the local Ready to play? screen or character select (F31b) of
@@ -87,50 +87,13 @@ impl Menu {
         }
     }
 
-    /// B902: the first open card (one that takes a computer player) after slot `p` in slot order, wrapping round.
-    pub(super) fn open_card_after(&self, p: usize) -> Option<usize> {
-        let n = self.players();
-        (1..=n).map(|i| (p + i) % n).find(|&q| self.add_com_slot(q))
-    }
-
-    /// A press on the Ready to play? screen while a card is carried (`true`: taken). Only 1P's device and the keyboard
-    /// carry; ✕ on the carried card's own slot falls through (that card picked again).
-    pub(super) fn card_carry_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
+    /// A press on the Ready to play? screen while the pointer drags a card (`true`: taken): the keys and pads wait
+    /// until it lands (F124: cards move by drag only).
+    pub(super) fn card_carry_step(&mut self) -> bool {
         if !self.carries_cards() || self.carry.is_some_and(|p| p >= self.players()) {
             self.carry = None;
-            return false;
         }
-        if !(self.lead() == Some(dev) || dev == Dev::Keys) {
-            // another device that tapped the strip waits while 1P carries a card
-            return self.carry.is_some();
-        }
-        // F124: ✕ on a plate never picks it up (a drag moves cards): it falls through to that card picked again
-        let Some(from) = self.carry else { return false };
-        let over = self.carry_over().unwrap_or(from);
-        if k.ok && over == from {
-            // put down where it was: the old ✕ on a plate (that card picked again) runs next
-            self.carry = None;
-            return false;
-        }
-        if k.ok && self.card_swaps(from, over) {
-            self.swap_players(from, over);
-            self.carry = None;
-            out.push(Effect::Sound(1));
-        } else if k.ok {
-            out.push(Effect::Sound(1));
-        } else if k.back {
-            self.carry = None;
-            self.sel = CONFIRM_ROWS + from;
-            out.push(Effect::Sound(1));
-        } else if k.up || k.down || k.left || k.right {
-            // the arrows go about the slots only, as they lie
-            let to = super::online::pill_step(&self.confirm_geo().plates, over, k);
-            if to != over {
-                self.sel = CONFIRM_ROWS + to;
-                out.push(Effect::Sound(0));
-            }
-        }
-        true
+        self.carry.is_some()
     }
 }
 

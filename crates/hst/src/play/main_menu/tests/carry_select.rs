@@ -107,7 +107,6 @@ fn a_carried_card_on_the_select_draws_and_is_explained() {
         (m.carry, m.card_hover) = (Some(3), Some(1));
         let held = drawn(&m, &t, &bind, &[], 0, 0.0).out;
         assert!(held.len() > still.len() && held.len() < POOL, "{a}: {} quads", held.len());
-        assert!(words(&m).contains(&"Swap".to_string()) && words(&m).contains(&"Cancel".to_string()), "{a}: {:?}", words(&m));
         // 2P's legend is its own grid's, untouched
         assert!(legend::acts(&m, pb).iter().any(|(_, w)| w.starts_with("Character")));
     }

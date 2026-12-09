@@ -214,8 +214,6 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             let at = m.card_hover.unwrap_or(0);
             v.push((Act::Move, "Move"));
             match m.carry {
-                Some(from) if from == at => v.push((Act::Ok, "Put down")),
-                Some(from) if m.card_swaps(from, at) => v.push((Act::Ok, "Swap")),
                 // B828a: an open card takes a computer player
                 None if m.add_com_slot(at) => v.push((Act::Ok, "Add CPU")),
                 // F124: ✕ on a card opens that player's pick
@@ -226,7 +224,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.remove_target(dev).is_some() {
                 v.push((Act::Page, "Remove"));
             }
-            v.push((Act::Back, if m.carry.is_some() { "Cancel" } else { "Back" }));
+            v.push((Act::Back, "Back"));
         }
         Screen::Chars => {
             let Some(p) = m.driven(dev) else {
@@ -340,17 +338,6 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         // B616: the Match cell's panel
         Screen::Confirm if host && m.match_panel => {
             v.extend([(Act::UpDown, "Choose"), (Act::LeftRight, "Change"), (Act::Ok, "Done"), (Act::Back, "Close")]);
-        }
-        // F31: a player card carried to another slot
-        Screen::Confirm if host && m.carry.is_some() && m.carries_cards() => {
-            v.push((Act::Move, "Move"));
-            let (from, over) = (m.carry.unwrap_or(0), m.carry_over().unwrap_or(0));
-            if from == over {
-                v.push((Act::Ok, "Change"));
-            } else if m.card_swaps(from, over) {
-                v.push((Act::Ok, "Swap"));
-            }
-            v.push((Act::Back, "Cancel"));
         }
         Screen::Confirm if host => {
             // B449: about the screen; ✕ on a plate sends that player back to the select
