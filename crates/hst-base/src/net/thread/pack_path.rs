@@ -61,11 +61,13 @@ pub(super) enum Sent {
     FellBack,
     /// The connection ended.
     Gone,
+    /// B1020: the receiver doesn't want it any more (`call_off`): the stream was reset, or never opened.
+    Unwanted,
 }
 
 /// Mod `h`'s pack `b` over one uni stream of `c` (as `read_packs` reads it), `direct` asked between chunks: once it
-/// says no, the stream is reset.
-pub(super) async fn stream(c: &Conn, h: u64, b: &[u8], direct: impl Fn() -> bool) -> Sent {
+/// says no, the stream is reset. B1020: and `stop`: once it says yes, likewise.
+pub(super) async fn stream(c: &Conn, h: u64, b: &[u8], direct: impl Fn() -> bool, stop: impl Fn() -> bool) -> Sent {
     #[allow(irrefutable_let_patterns)]
     let Conn::Quic(q) = c else { return Sent::Gone };
     let Ok(mut s) = q.open_uni().await else { return Sent::Gone };
@@ -73,6 +75,10 @@ pub(super) async fn stream(c: &Conn, h: u64, b: &[u8], direct: impl Fn() -> bool
         return Sent::Gone;
     }
     for part in b.chunks(CHUNK) {
+        if stop() {
+            let _ = s.reset(0u32.into());
+            return Sent::Unwanted;
+        }
         if !direct() {
             let _ = s.reset(0u32.into());
             return Sent::FellBack;
@@ -85,27 +91,36 @@ pub(super) async fn stream(c: &Conn, h: u64, b: &[u8], direct: impl Fn() -> bool
     Sent::Whole
 }
 
-/// Mod `h`'s pack `b` to the other end of `c`: streamed once there's a direct path, else `Msg::NoPack` on `l`. B920:
+/// Mod `h`'s pack `b` to the other end of `c` (as `when_direct_unless`, B1020: until called off): streamed once there's a direct path, else `Msg::NoPack` on `l`. B920:
 /// a stream whose path falls back to the relay partway stops and says `NoPack` too; either way the path is watched
 /// for `LATE_WAIT` more and the pack streamed if it turns direct (the one waiting takes it over its stand-in).
 pub(super) fn offer(c: &Conn, l: &Link, h: u64, b: std::sync::Arc<Vec<u8>>) {
-    let (c, l) = (c.clone(), l.clone());
-    n0_future::task::spawn(async move { when_direct(&c, &l, h, &b, || is_direct(&c) && !PLAYING.load(std::sync::atomic::Ordering::Relaxed)).await });
+    Offer::new(c, h).send(c, l, b);
 }
 
 /// `offer`'s work, `direct` saying whether `c`'s path is direct now (and a pack may go); how it ended.
+#[cfg(test)]
 pub(super) async fn when_direct(c: &Conn, l: &Link, h: u64, b: &[u8], direct: impl Fn() -> bool) -> Sent {
+    when_direct_unless(c, l, h, b, direct, || false).await
+}
+
+/// `when_direct`, given up once `stop` says the receiver doesn't want the pack any more (B1020): a stream under way
+/// is reset, a wait for a direct path (or the late one after a refusal) ends, and nothing more is said.
+pub(super) async fn when_direct_unless(c: &Conn, l: &Link, h: u64, b: &[u8], direct: impl Fn() -> bool, stop: impl Fn() -> bool) -> Sent {
     let t = n0_future::time::Instant::now();
     let mut refused = false;
     let mut wait = DIRECT_WAIT;
     loop {
         // the connection closing ends the wait too
-        let go = within(wait, || !open(c) || direct()).await;
+        let go = within(wait, || !open(c) || stop() || direct()).await;
         if !open(c) {
             return Sent::Gone;
         }
+        if stop() {
+            return Sent::Unwanted;
+        }
         if go {
-            match stream(c, h, b, &direct).await {
+            match stream(c, h, b, &direct, &stop).await {
                 Sent::FellBack => bevy::log::info!("mod pack {h:016x}: the path fell back to the relay, stopped"),
                 end => return end,
             }
@@ -121,6 +136,71 @@ pub(super) async fn when_direct(c: &Conn, l: &Link, h: u64, b: &[u8], direct: im
         }
         wait = left;
     }
+}
+
+/// B1020: the packs being offered (streamed, or waiting for a direct path), by receiver (its endpoint) and mod: each
+/// one's stop flag, for `call_off`.
+static OFFERS: std::sync::Mutex<Vec<(EndpointId, u64, std::sync::Arc<std::sync::atomic::AtomicBool>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The endpoint at the other end of `c` (none on the browser's LAN, which streams no packs).
+fn receiver(c: &Conn) -> Option<EndpointId> {
+    match c {
+        Conn::Quic(q) => Some(q.remote_id()),
+        #[cfg(target_arch = "wasm32")]
+        Conn::Rtc(_) => None,
+    }
+}
+
+/// B1020: an offer of mod `h`'s pack to the other end of a connection, open to `call_off` from the moment it's made:
+/// an owner makes it before packing its mod, so a call-off while it packs counts too. Done with when dropped.
+pub(super) struct Offer {
+    key: Option<(EndpointId, u64)>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Offer {
+    pub(super) fn new(c: &Conn, h: u64) -> Offer {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let key = receiver(c).map(|id| (id, h));
+        if let Some((id, h)) = key {
+            OFFERS.lock().unwrap().push((id, h, stop.clone()));
+        }
+        Offer { key, stop }
+    }
+
+    /// Whether the receiver called this offer off.
+    pub(super) fn stopped(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The pack `b` sent as `offer` sends it, unless called off first.
+    pub(super) fn send(self, c: &Conn, l: &Link, b: std::sync::Arc<Vec<u8>>) {
+        let (c, l) = (c.clone(), l.clone());
+        n0_future::task::spawn(async move {
+            let Some((_, h)) = self.key else { return };
+            let end = when_direct_unless(&c, &l, h, &b, || is_direct(&c) && !PLAYING.load(std::sync::atomic::Ordering::Relaxed), || self.stopped()).await;
+            if end == Sent::Unwanted {
+                bevy::log::info!("mod pack {h:016x}: not wanted any more, stopped");
+            }
+        });
+    }
+}
+
+impl Drop for Offer {
+    fn drop(&mut self) {
+        OFFERS.lock().unwrap().retain(|(.., s)| !std::sync::Arc::ptr_eq(s, &self.stop));
+    }
+}
+
+/// B1020: the other end of `c` doesn't want mod `h`'s pack any more: every offer of it there stops; how many there were.
+pub(super) fn call_off(c: &Conn, h: u64) -> usize {
+    let Some(id) = receiver(c) else { return 0 };
+    let offers = OFFERS.lock().unwrap();
+    let mine: Vec<_> = offers.iter().filter(|(to, k, _)| *to == id && *k == h).collect();
+    for (.., s) in &mine {
+        s.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    mine.len()
 }
 
 /// B920: the host's record of packs that couldn't come: per mod, the owners that refused it and the ones told so
@@ -222,5 +302,35 @@ pub(super) fn none(cx: &Ctx, from: &str, h: u64, room: &Room, joined: &[(String,
     }
 }
 
+/// B1020: `from` doesn't want mod `h` any more (a guest's `Msg::Unwant`, the host's own `Cmd::Unwant`): a pack the
+/// host streams it stops, and it leaves the wait (and the ones to take a late pack); nobody left waiting, the mod's
+/// owners stop sending it to the host (and a later ask asks them again).
+pub(super) fn unwant(from: &str, h: u64, room: &Room, joined: &[(String, Link, Conn)], wants: &mut std::collections::HashMap<u64, Vec<String>>, refusals: &mut Refusals) {
+    if let Some((_, _, c)) = joined.iter().find(|(p, ..)| p == from) {
+        call_off(c, h);
+    }
+    for waits in [&mut *wants, &mut refusals.told] {
+        if let Some(w) = waits.get_mut(&h) {
+            w.retain(|p| p != from);
+            if w.is_empty() {
+                waits.remove(&h);
+            }
+        }
+    }
+    if wants.contains_key(&h) || refusals.told.contains_key(&h) {
+        return;
+    }
+    refusals.owners.remove(&h);
+    let mut told: Vec<&str> = Vec::new();
+    for (s, _) in room.mods().filter(|(_, w)| w.looks == h) {
+        if let Some((p, l, _)) = joined.iter().find(|(p, ..)| *p == s.peer && !told.contains(&p.as_str())) {
+            l.send(&Msg::Unwant(h));
+            told.push(p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unwant_tests;

@@ -1417,6 +1417,8 @@ impl Hosted {
                 }
                 self.packs.insert(h, b);
             }
+            // B1020: a guest no longer wants a mod's looks
+            Guest::Said(peer, Msg::Unwant(h)) => pack_path::unwant(&peer, h, &self.room, &self.joined, &mut self.wants, &mut self.refusals),
             // B912: the mod's owner can't stream it (no direct path): everyone waiting for it hears so
             Guest::Said(peer, Msg::NoPack { looks, .. }) => pack_path::none(cx, &peer, looks, &self.room, &self.joined, &mut self.packs, &mut self.wants, &mut self.refusals),
             // B537: the host's own wait for a guest's mod shows how far it is
@@ -1738,6 +1740,7 @@ impl Hosted {
                     deliver(cx, "host", h, &b, &self.joined);
                 }
             }
+            Some(Cmd::Unwant(h)) => pack_path::unwant("host", h, &self.room, &self.joined, &mut self.wants, &mut self.refusals),
             Some(Cmd::Leave) | None => {
                 for (_, _, conn) in &self.joined {
                     conn.close(b"host left");
@@ -2357,12 +2360,16 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
                 Ok(Msg::Want(h)) => {
                     // the host passes on a peer's ask for this machine's mod
                     let (picks, conn, link) = (picks.clone(), conn.clone(), link.clone());
+                    // B1020: open to a call-off while it packs
+                    let offer = pack_path::Offer::new(&conn, h);
                     n0_future::task::spawn(async move {
-                        if let Some(b) = own_pack(picks, h) {
-                            pack_path::offer(&conn, &link, h, std::sync::Arc::new(b));
+                        if let Some(b) = own_pack(picks, h).filter(|_| !offer.stopped()) {
+                            offer.send(&conn, &link, std::sync::Arc::new(b));
                         }
                     });
                 }
+                // B1020: nobody waits for this machine's mod any more: its pack stops
+                Ok(Msg::Unwant(h)) => drop(pack_path::call_off(&conn, h)),
                 // B912: the mod asked for can't come here (its owner has no direct path)
                 Ok(Msg::NoPack { looks, theirs }) => cx.say(Event::NoPack { looks, theirs }),
                 Ok(Msg::Lobby(r)) if playing => {
@@ -2423,6 +2430,7 @@ pub(super) async fn join_in(cx: &Ctx, code: &str, mut picks: Vec<Pick>, cmds: &m
             c = cmds.recv() => match c {
                 Some(Cmd::Send(m)) => link.send(&m),
                 Some(Cmd::Want(h)) => link.send(&Msg::Want(h)),
+                Some(Cmd::Unwant(h)) => link.send(&Msg::Unwant(h)),
                 Some(Cmd::Ready(v)) => link.send(&Msg::Ready(v)),
                 Some(Cmd::Deciding(d)) => link.send(&Msg::Deciding(d)),
                 Some(Cmd::Fetching(f)) if !playing => link.send(&Msg::Fetching(f)),

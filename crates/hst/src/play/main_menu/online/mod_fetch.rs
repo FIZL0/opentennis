@@ -24,7 +24,7 @@ impl Menu {
             self.net.looks.insert(h, None);
         }
         let court = self.court_to_fetch(room);
-        self.drop_unused(room, court.map(|c| c.looks));
+        self.drop_unused(net, room, court.map(|c| c.looks));
         for h in room.mods().map(|(_, w)| w.looks).chain(court.map(|c| c.looks)).collect::<Vec<_>>() {
             if self.net.looks.contains_key(&h) || self.net.wanted.contains(&h) || self.net.ask == Some(h) {
                 continue;
@@ -71,17 +71,22 @@ impl Menu {
     }
 
     /// B1017: each settle, before any new download: the downloads no seat's pick or the host's court (`court`) uses any
-    /// more (a repick, a player gone) leave the wait and the progress bar (the network has no way to stop a fetch yet:
-    /// their packs, if they still come, are dropped by `got_pack`); with Online Mod Downloads on Never, every one still
-    /// waited for plays as its stand-in.
-    fn drop_unused(&mut self, room: &Room, court: Option<u64>) {
+    /// more (a repick, a player gone) leave the wait and the progress bar; with Online Mod Downloads on Never, every one
+    /// still waited for plays as its stand-in. B1020: each dropped one's download stops (`Net::unwant`: the mod store
+    /// fetch, the stream from its owner or through the host); a pack that still came is dropped by `got_pack`.
+    fn drop_unused(&mut self, net: &Net, room: &Room, court: Option<u64>) {
         if self.settings.online_mods == Ask::Never {
             for h in std::mem::take(&mut self.net.wanted) {
                 self.net.looks.insert(h, None);
+                net.unwant(h);
             }
         }
         let used: HashSet<u64> = room.mods().map(|(_, w)| w.looks).chain(court).collect();
-        self.net.wanted.retain(|h| used.contains(h));
+        let dropped: Vec<u64> = self.net.wanted.iter().copied().filter(|h| !used.contains(h)).collect();
+        for h in dropped {
+            self.net.wanted.remove(&h);
+            net.unwant(h);
+        }
         let wanted = &self.net.wanted;
         self.net.progress.retain(|h, _| wanted.contains(h));
     }
@@ -198,3 +203,5 @@ impl Menu {
 mod no_pack_tests;
 #[cfg(test)]
 mod stale_tests;
+#[cfg(test)]
+mod unwant_tests;

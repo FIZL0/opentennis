@@ -1246,6 +1246,9 @@ pub enum Msg {
     /// its owner says so instead of streaming, and the host passes it on to whoever waited for it. B920: `theirs`: the
     /// slow link is the owner's to the host, not the receiver's own.
     NoPack { looks: u64, theirs: bool },
+    /// B1020: mod `h`'s looks aren't wanted any more by the sender (a guest to the host; the host to the mod's owner once
+    /// nobody waits for them): a stream of them under way, or a wait for a direct path to send them, stops.
+    Unwant(u64),
 }
 
 impl Msg {
@@ -1515,6 +1518,9 @@ pub enum Cmd {
     /// B916: a guest's lobby kept open while it's on other menus (true), or back on it (`Msg::SteppedAway`). B919: the
     /// host's too: it marks itself away in its own room (as "host"), so its guests' ready doesn't start the match.
     SteppedAway(bool),
+    /// B1020: in the lobby, mod `h`'s looks (`Want`) not wanted any more: the download from its owner, or through the
+    /// host, stops (`Net::unwant` stops a mod store fetch too).
+    Unwant(u64),
 }
 
 /// What the network tells the app.
@@ -1588,7 +1594,12 @@ pub struct Net {
     /// M125: into `events` from beside the network task (a mod's looks from the store); whether the store is asked.
     ev: mpsc::Sender<Event>,
     store: bool,
+    /// B1020: the mod store fetches under way (`want`), by looks: each one's stop flag, for `unwant`.
+    fetches: Fetches,
 }
+
+/// B1020: `Net::fetches`.
+type Fetches = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicBool>>>>;
 
 /// M95: this machine's `Device`, set from the app and read by the network task (its Hello).
 type Shared = std::sync::Arc<std::sync::Mutex<crate::device::Device>>;
@@ -1616,7 +1627,7 @@ impl Net {
         // the browser: a task on the page's event loop
         #[cfg(target_arch = "wasm32")]
         n0_future::task::spawn(run(cfg, cmd_rx, ev, d));
-        Net { cmd, events: events.into(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device, ev: store, store: true }
+        Net { cmd, events: events.into(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device, ev: store, store: true, fetches: Default::default() }
     }
 
     /// A `Net` with no network behind it: what it's told to send comes out of the receiver (tests).
@@ -1624,7 +1635,7 @@ impl Net {
     pub fn wired() -> (Net, amp::UnboundedReceiver<Cmd>) {
         let (cmd, rx) = amp::unbounded_channel();
         let (ev, events) = mpsc::channel();
-        (Net { cmd, events: events.into(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device: Default::default(), ev, store: false }, rx)
+        (Net { cmd, events: events.into(), emotes: Default::default(), in_room: Default::default(), away: Default::default(), device: Default::default(), ev, store: false, fetches: Default::default() }, rx)
     }
 
     /// This test `Net` in a lobby (`in_room`), as a `Room` or `Hosting` event would put it.
@@ -1663,9 +1674,19 @@ impl Net {
         let Some(id) = id.filter(|_| self.store) else { return self.send(Cmd::Want(h)) };
         let (ev, p, cmd, name) = (self.ev.clone(), self.ev.clone(), self.cmd.clone(), id.to_string());
         let tell = move |got, len| drop(p.send(Event::Progress(h, got, len)));
-        crate::modstore::fetch_looks(id.into(), h, cache.join(format!(".store-{h:016x}")), tell, move |got| match got {
-            Ok(b) => drop(ev.send(Event::Pack(h, b))),
-            Err(e) => {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.fetches.lock().unwrap().insert(h, stop.clone());
+        let (fetches, mine) = (self.fetches.clone(), stop.clone());
+        // this fetch's own flag only (the looks wanted again since start a new fetch)
+        let done = move || {
+            let mut f = fetches.lock().unwrap();
+            if f.get(&h).is_some_and(|s| std::sync::Arc::ptr_eq(s, &mine)) {
+                f.remove(&h);
+            }
+        };
+        crate::modstore::fetch_looks_until(id.into(), h, cache.join(format!(".store-{h:016x}")), stop, tell, move |got| match (done(), got) {
+            ((), Ok(b)) => drop(ev.send(Event::Pack(h, b))),
+            ((), Err(e)) => {
                 bevy::log::info!("online mod {name}: from its owner ({})", e.why);
                 if e.store_down {
                     drop(ev.send(Event::StoreDown(h)));
@@ -1673,6 +1694,15 @@ impl Net {
                 drop(cmd.send(Cmd::Want(h)));
             }
         });
+    }
+
+    /// B1020: mod `h`'s looks not wanted any more (`want` asked for them): a mod store fetch of them stops, and
+    /// `Cmd::Unwant` stops the download from its owner or through the host.
+    pub fn unwant(&self, h: u64) {
+        if let Some(stop) = self.fetches.lock().unwrap().remove(&h) {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.send(Cmd::Unwant(h));
     }
 
     /// M108: sends `Cmd::Leave` when called, from any thread (an Android app gone to the background, its frames stopped).

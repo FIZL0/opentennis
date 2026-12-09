@@ -856,17 +856,47 @@ pub struct LooksMiss {
 /// and hashed, and `done` hears the pack if it hashes to `looks` (else why not: the owner is asked instead). `stage`
 /// is cleared afterwards either way; `tell` hears how far a download is (bytes so far, of all it will fetch: B601).
 pub fn fetch_looks(id: String, looks: u64, stage: std::path::PathBuf, tell: impl Fn(u64, u64) + Send + Sync + 'static, done: impl FnOnce(Result<Vec<u8>, LooksMiss>) + Send + 'static) {
+    fetch_looks_until(id, looks, stage, Default::default(), tell, done);
+}
+
+/// How often a stoppable fetch ([`fetch_looks_until`]) looks at its stop flag.
+const STOP_CHECK: n0_future::time::Duration = n0_future::time::Duration::from_millis(100);
+
+/// B1020: [`fetch_looks`], given up as soon as `stop` is set (the lobby no longer wants these looks): the download
+/// ends where it is, `stage` is cleared, and `done` hears nothing.
+pub fn fetch_looks_until(id: String, looks: u64, stage: std::path::PathBuf, stop: std::sync::Arc<std::sync::atomic::AtomicBool>, tell: impl Fn(u64, u64) + Send + Sync + 'static, done: impl FnOnce(Result<Vec<u8>, LooksMiss>) + Send + 'static) {
     spawn(async move {
+        let stopped = async {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                n0_future::time::sleep(STOP_CHECK).await;
+            }
+            None
+        };
+        let fetched = async { Some(looks_from_store(&id, looks, &stage, &tell).await) };
+        match n0_future::future::race(fetched, stopped).await {
+            Some(got) => done(got),
+            None => {
+                bevy::log::info!("store mod {id}: not wanted any more, stopped");
+                modfs::remove(&stage);
+                let _ = std::fs::remove_dir_all(&stage);
+            }
+        }
+    });
+}
+
+/// `fetch_looks`'s work: the pack of the store's mod `id` with the looks `looks`, staged under `stage`.
+async fn looks_from_store(id: &str, looks: u64, stage: &std::path::Path, tell: &(impl Fn(u64, u64) + Send + Sync)) -> Result<Vec<u8>, LooksMiss> {
+    {
         let got = async {
             let down = |why: String| LooksMiss { why, store_down: true };
             // no internet (a LAN lobby) or a store that hangs: the owner it is, soon
             let lists = n0_future::time::timeout(n0_future::time::Duration::from_secs(15), lists()).await.map_err(|_| down("the store didn't answer".into()))?.map_err(down)?;
             // B920: a candidate whose download failed may have been the one: the store couldn't say it lacks the mod
             let mut failed = None;
-            for e in looks_candidates(lists, &id, looks) {
-                let b = ranged_with(&e, &stage, !cfg!(target_arch = "wasm32"), |_, got, len| tell(got, len)).await.inspect_err(|err| failed = Some(err.clone())).and_then(|m| crate::mods_online::pack(&m.dir));
-                modfs::remove(&stage);
-                let _ = std::fs::remove_dir_all(&stage);
+            for e in looks_candidates(lists, id, looks) {
+                let b = ranged_with(&e, stage, !cfg!(target_arch = "wasm32"), |_, got, len| tell(got, len)).await.inspect_err(|err| failed = Some(err.clone())).and_then(|m| crate::mods_online::pack(&m.dir));
+                modfs::remove(stage);
+                let _ = std::fs::remove_dir_all(stage);
                 match b {
                     Ok(b) if crate::mods_online::hash(&b) == looks => {
                         FETCHED.lock().unwrap().insert(looks, serde_json::to_vec(&Stamp::of(&e)).unwrap());
@@ -881,8 +911,8 @@ pub fn fetch_looks(id: String, looks: u64, stage: std::path::PathBuf, tell: impl
                 None => LooksMiss { why: format!("the store has no {id} with these looks"), store_down: false },
             })
         };
-        done(got.await);
-    });
+        got.await
+    }
 }
 
 /// `e`'s whole `mod.zip` downloaded, checked and installed on disk.
@@ -2073,6 +2103,33 @@ mod tests {
         eprintln!("{} MB of looks from the store", b.len() >> 20);
         assert!(ask(h ^ 1).is_err());
         std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// B1020 against the real store (`HST_LIVE_LOOKS=<id>`, network): a lobby's fetch of store mod `id`'s looks
+    /// stopped once its download is under way ends there: `done` never hears it and the staged files are gone.
+    #[test]
+    fn live_looks_stop() {
+        let Ok(id) = std::env::var("HST_LIVE_LOOKS") else { return eprintln!("HST_LIVE_LOOKS unset (skipped)") };
+        let stage = std::env::temp_dir().join(format!("hst-looks-stop-{}", std::process::id()));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (told, heard) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // the looks a listed copy says it has (none said: any looks downloads the first copies)
+        let lists = crate::runtime().block_on(lists()).unwrap();
+        let looks = lists.iter().flatten().filter(|e| e.meta.id == id).find_map(|e| e.meta.looks.as_deref().and_then(|l| u64::from_str_radix(l, 16).ok())).unwrap_or(1);
+        fetch_looks_until(id, looks, stage.clone(), stop.clone(), move |got, len| {
+            let _ = told.send((got, len));
+        }, move |r| {
+            let _ = tx.send(r.is_ok());
+        });
+        let (got, len) = heard.iter().find(|&(got, _)| got > 0).expect("the download never started");
+        eprintln!("stopped at {got} of {len} bytes");
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_err(), "done heard a stopped fetch");
+        let more = heard.try_iter().count();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert_eq!(heard.try_iter().count(), 0, "still downloading after the stop ({more} reports before it took)");
+        assert!(!stage.exists() && modfs::files_under(&stage).is_empty());
     }
 
     /// M19 against the real store (`HST_LIVE_MINE=<account>`): that account's uploads, read only.
