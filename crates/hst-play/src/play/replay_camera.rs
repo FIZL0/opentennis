@@ -73,6 +73,9 @@ pub(super) struct ReplayCamera {
     /// B1000: the cut-aways' side as this replay started (`cutaway::replay_mirror`).
     #[serde(default)]
     side: bool,
+    /// B1025: the server was tossing the tick before.
+    #[serde(default)]
+    tossing: bool,
     /// B1003: the closing shots that come round higher by turns started so far (`cutaway::closing_step`).
     #[serde(default)]
     closing: u32,
@@ -115,6 +118,7 @@ impl ReplayCamera {
             on: false,
             count: 0,
             side: false,
+            tossing: false,
             closing: 0,
             next: 0,
             pick_at: 0,
@@ -297,6 +301,9 @@ pub(super) fn step(
         }
         rc.swinging[i] = s;
     }
+    let toss = g.phase == Phase::Serve && g.serving.toss.is_some();
+    let was_tossing = std::mem::replace(&mut rc.tossing, toss);
+    let toss_began = toss && !was_tossing;
     if g.shots < rc.hits {
         // a new point (or the replay back at its serve)
         rc.hits = 0;
@@ -424,6 +431,12 @@ pub(super) fn step(
                 Some(_) => rc.pick_at,
                 None => 0,
             };
+        }
+        // B1025: the serve's camera is picked as the server begins the toss (the original's recorder notes the toss),
+        // so a replay a button asked for opens on it, as the original's do (context/b1025: □ on slots 3 and 4), not
+        // on a tracking shot that hands over to it just before the serve
+        if toss_began && rc.next == 0 && rc.pick_at > t && rc.recs.first().is_some_and(|r| r.ty == 0) {
+            rc.pick_at = t;
         }
         if let Some(r) = rc.recs.get(rc.next).copied()
             && rc.pick_at != 0
