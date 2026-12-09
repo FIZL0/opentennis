@@ -24,6 +24,8 @@ use crate::audio::{CourtBank, Group, MusicBanks, Sound, SoundBank, Track};
 use crate::gs::{GsMaterial, NO_FOG};
 use crate::mods_court::{Court, Light, MatchCourt};
 
+mod coplanar;
+
 /// The layout court's own models, kept but not drawn.
 #[derive(Component)]
 pub struct DiscCourt;
@@ -244,6 +246,8 @@ fn scene_off(commands: &mut Commands, s: &mut Store, doc: &gltf::Document, blob:
     let piece_of = if off_court { placed_pieces(doc) } else { HashMap::new() };
     let mut near: HashMap<usize, NearPiece> = HashMap::new();
     let mut draws = 0;
+    // B1026: of two pieces fighting in one plane, the later shows
+    let pushed = coplanar::of_file(doc, blob, &worlds, to_game, |i| nodes.contains_key(&i) && !off.contains(&i));
     for n in doc.nodes().filter(|n| nodes.contains_key(&n.index())) {
         let Some(mesh) = n.mesh().filter(|_| !off.contains(&n.index())) else { continue };
         let skin = n.skin().filter(|sk| sk.joints().all(|j| nodes.contains_key(&j.index())));
@@ -267,7 +271,10 @@ fn scene_off(commands: &mut Commands, s: &mut Store, doc: &gltf::Document, blob:
             None => piece_of.get(&n.index()).copied(),
         };
         for p in mesh.primitives() {
-            let Some(m) = primitive(&p, blob, light, &rest, skinned.is_some()) else { continue };
+            let Some(mut m) = primitive(&p, blob, light, &rest, skinned.is_some()) else { continue };
+            if let Some(push) = pushed.get(&(n.index(), p.index())) {
+                coplanar::apply(&mut m, push, rest[0]);
+            }
             if let (Some(c), Some(b)) = (clear, bounds(&m, &rest)) {
                 let cv = clears.entry(c).or_insert(ClearView { lo: Vec3::INFINITY, hi: Vec3::NEG_INFINITY, hide: vec![nodes[&c]] });
                 (cv.lo, cv.hi) = (cv.lo.min(b.0), cv.hi.max(b.1));
