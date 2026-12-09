@@ -111,6 +111,9 @@ pub(super) struct ReplayCamera {
     hand_to: u8,
     #[serde(default)]
     drawn_frames: u32,
+    /// B1057: the tracking pair this replay shows (`cutaway::ReplayPicks::tracking`): the times △ started it over.
+    #[serde(default)]
+    changes: i32,
 }
 
 impl ReplayCamera {
@@ -151,6 +154,7 @@ impl ReplayCamera {
             hand_over: 0,
             hand_to: 0,
             drawn_frames: 0,
+            changes: 0,
         }
     }
 
@@ -400,8 +404,16 @@ pub(super) fn step(
     }
     let look = |i: usize| Look { costume: args.outfits.get(i).copied().unwrap_or(0) as i32, character: g.chars[i] };
     // B992: △ started it over: the next replay's cameras from its serve
-    if rc.on && rc.count != g.instant.replays {
+    let restart = rc.on && rc.count != g.instant.replays;
+    if restart {
         (rc.on, rc.shot) = (false, None);
+    }
+    // B1057: a fresh replay tracks on the first pair (the original's 37 replays over two matches all showed 0x6), each
+    // △ restart on the next
+    if restart {
+        rc.changes += 1;
+    } else if !rc.on {
+        rc.changes = 0;
     }
     if !rc.on {
         rc.on = true;
@@ -418,7 +430,7 @@ pub(super) fn step(
         if g.instant.decision.reset_cut {
             rc.reset_cut();
         }
-        let n = rc.picks.tracking(rc.replay, g.players.len());
+        let n = rc.picks.tracking(rc.changes, g.players.len());
         rc.start(n, false);
         rc.pick_at = rc.recs.first().map_or(0, |r| r.tick + rc.picks.lists.windows[0].0 as i32);
     }
@@ -467,6 +479,7 @@ pub(super) fn step(
             && rc.pick_at != 0
             && t == rc.pick_at
             && !rc.opened
+            && !pace.as_deref().is_some_and(|p| hold::unseen_unmarked(rc, p))
         {
             rc.window = r.tick + rc.picks.lists.windows[r.kind as usize].1 as i32;
             if rc.pick_starts(&r) {
@@ -493,7 +506,7 @@ pub(super) fn step(
                 // B1029b: the shot showing holds half a second, and a tracking shot that would only flash is skipped
                 rc.window = t + 1;
             } else if rc.listed && t == rc.window {
-                let n = rc.picks.tracking(rc.replay, g.players.len());
+                let n = rc.picks.tracking(rc.changes, g.players.len());
                 rc.start(n, false);
             }
         }
@@ -598,6 +611,10 @@ mod feel;
 /// B1029: replay shots' choice and hold.
 #[cfg(test)]
 mod hold_tests;
+
+/// B1057: replays a button asked for, against the original's.
+#[cfg(test)]
+mod asked_tests;
 
 #[cfg(test)]
 mod tests {

@@ -47,6 +47,13 @@ pub(super) fn first_drawn(rc: &mut ReplayCamera, pace: &Pace, t: i32) {
     }
 }
 
+/// B1057: the game's own replay of a point with no marked shot picks nothing before its first drawn tick, so its unseen
+/// fast-forward leaves the lists' counters as they were (the original's serve list skipped no shot over two such
+/// replays among 27: context/b1016/log.txt).
+pub(super) fn unseen_unmarked(rc: &ReplayCamera, pace: &Pace) -> bool {
+    pace.half_speed() && !rc.drawn
+}
+
 /// The unmarked own replay's first shot hands over to the one numbered after it.
 pub(super) fn hand_over(rc: &mut ReplayCamera, t: i32) {
     if rc.hand_over != 0 && t >= rc.hand_over {
