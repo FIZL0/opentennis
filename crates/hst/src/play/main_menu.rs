@@ -63,6 +63,7 @@ mod clubhouse;
 mod extras;
 mod frame;
 mod handicap;
+mod hints_page;
 // F14: a Challenge match's launch
 mod challenge_cards;
 mod challenge_match;
@@ -2080,6 +2081,7 @@ pub fn plugin(app: &mut App) {
     // M14: the button legend
     legend::plugin(app);
     app.add_systems(Update, legend::fill.after(step));
+    hints_page::plugin(app);
     app.add_systems(Update, takeover::watch.before(step).after(pointer::pointer));
     app.add_systems(Update, touch_seat::hold.after(step));
     app.add_systems(Update, takeover::updated.before(takeover::watch));
