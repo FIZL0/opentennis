@@ -8,7 +8,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 
 ### Next (user priorities, in order)
 
-- [ ] **B1017** (follow-up, high) Online lobby: cancel mod downloads no seat still picks. With Online Mod Downloads on Always, every pick the host locks in starts a download (settle_to adds to net.wanted), and repicking leaves the old one in wanted, so fetching() averages stale downloads (Discord: stuck at 9%, looked like it pulled all the host's mods, ping 80000 ms over a VPN). Fix: each frame drop from wanted/progress any hash no current seat pick or court mod uses (and stop its fetch if possible); setting Online Mod Downloads to Never drops all wanted ones to stand-ins. Check: a test where the host repicks a mod and the old hash leaves wanted and the progress bar; a test where switching to Never clears wanted. | files: crates/hst/src/play/main_menu/online/mod_fetch.rs, crates/hst/src/play/main_menu/online.rs, crates/hst/src/play/main_menu/online/tests.rs
 ### Netplay and mobile (user 2026-10-09: right after the bugs/priority list, in this order)
 
 ### Match basics
