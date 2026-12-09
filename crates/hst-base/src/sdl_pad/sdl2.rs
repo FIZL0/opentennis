@@ -135,6 +135,8 @@ macro_rules! api {
     ($($name:ident: fn($($arg:ty),*) $(-> $ret:ty)?;)*) => {
         struct Api {
             _lib: libloading::Library,
+            /// SDL2 2.0.9 and later: an older SDL2 still reads pads, without rumble
+            rumble: Option<unsafe extern "C" fn(*mut SDL_Gamepad, u16, u16, u32) -> c_int>,
             $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
         }
 
@@ -144,6 +146,7 @@ macro_rules! api {
                 unsafe {
                     Ok(Api {
                         $($name: *lib.get(concat!(stringify!($name), "\0").as_bytes())?,)*
+                        rumble: lib.get(b"SDL_GameControllerRumble\0").ok().map(|f| *f),
                         _lib: lib,
                     })
                 }
@@ -166,7 +169,6 @@ api! {
     SDL_GameControllerNameForIndex: fn(c_int) -> *const c_char;
     SDL_GameControllerOpen: fn(c_int) -> *mut SDL_Gamepad;
     SDL_GameControllerClose: fn(*mut SDL_Gamepad);
-    SDL_GameControllerRumble: fn(*mut SDL_Gamepad, u16, u16, u32) -> c_int;
 }
 
 /// The library names SDL2 goes by, most specific first.
@@ -319,7 +321,7 @@ pub unsafe fn SDL_CloseGamepad(pad: *mut SDL_Gamepad) {
 
 /// SAFETY: `pad` is an open pad.
 pub unsafe fn SDL_RumbleGamepad(pad: *mut SDL_Gamepad, strong: u16, weak: u16, ms: u32) -> bool {
-    api().is_ok_and(|api| unsafe { (api.SDL_GameControllerRumble)(pad, strong, weak, ms) } == 0)
+    api().ok().and_then(|api| api.rumble).is_some_and(|rumble| unsafe { rumble(pad, strong, weak, ms) } == 0)
 }
 
 /// SDL2's joystick count (the live check's line).
