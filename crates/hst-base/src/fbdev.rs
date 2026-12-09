@@ -17,16 +17,15 @@ use wgpu::rwh;
 /// The framebuffer the game draws to.
 const FB: &str = "/dev/fb0";
 
-/// No display server to open a window on, but a framebuffer: winit would panic, so this plugin runs instead.
-/// `HST_FBDEV=1` forces it, `HST_FBDEV=0` keeps winit.
+/// No display server to open a window on, but a framebuffer or (B1040) a KMS screen: winit would panic, so this
+/// plugin runs instead. `HST_FBDEV=1` forces it (KMS if there's a screen, else the framebuffer), `HST_FBDEV=fb` forces
+/// the framebuffer, `HST_FBDEV=0` keeps winit. The KMS probe is asked last and only with no framebuffer, so a machine
+/// with a framebuffer, or with no connected screen it could drive, chooses as before.
 pub fn wanted() -> bool {
-    match std::env::var("HST_FBDEV").ok().as_deref() {
-        Some("1") => return true,
-        Some("0") => return false,
-        _ => {}
-    }
     let set = |v: &str| std::env::var_os(v).is_some_and(|v| !v.is_empty());
-    !set("WAYLAND_DISPLAY") && !set("WAYLAND_SOCKET") && !set("DISPLAY") && std::path::Path::new(FB).exists()
+    let display = set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET") || set("DISPLAY");
+    let env = std::env::var("HST_FBDEV").ok();
+    crate::kms::wanted(env.as_deref(), display, std::path::Path::new(FB).exists(), || crate::kms::open().is_some())
 }
 
 /// The Mali fbdev EGL's native window: the surface's size.
@@ -75,8 +74,16 @@ fn fb_size() -> Option<(u32, u32)> {
 
 /// Stands in for winit: sizes the primary window to the framebuffer, gives the renderer its handles, runs the loop.
 pub fn plugin(app: &mut App) {
-    let size = fb_size();
-    info!("no display server: drawing to {FB} ({size:?})");
+    // B1040: KMS (GBM and page flips) where the probe found a screen, else the framebuffer
+    let kms = crate::kms::open();
+    let size = match kms {
+        Some(k) => Some(k.size()),
+        None => {
+            let size = fb_size();
+            info!("no display server: drawing to {FB} ({size:?})");
+            size
+        }
+    };
     let world = app.world_mut();
     let mut primary = world.query_filtered::<(Entity, &mut Window, &RawHandleWrapperHolder), With<PrimaryWindow>>();
     let Ok((entity, mut window, holder)) = primary.single_mut(world) else {
@@ -85,14 +92,20 @@ pub fn plugin(app: &mut App) {
     };
     // `HST_WINDOW` (main.rs) sets the size by hand; otherwise the framebuffer's
     let (w, h) = match size {
-        Some(s) if std::env::var_os("HST_WINDOW").is_none() => s,
+        // a KMS screen's mode is the one size its GBM surface scans out at
+        Some(s) if kms.is_some() || std::env::var_os("HST_WINDOW").is_none() => s,
         _ => (window.physical_width(), window.physical_height()),
     };
     window.resolution.set_physical_resolution(w, h);
     window.resolution.set_scale_factor(1.0);
     window.focused = true;
-    let native = FbWindow(Box::new(NativeWindow { width: w.min(u16::MAX as u32) as u16, height: h.min(u16::MAX as u32) as u16 }));
-    let handles = RawHandleWrapper::new(&WindowWrapper::new(native)).expect("fbdev window handles");
+    let handles = match kms {
+        Some(k) => RawHandleWrapper::new(&WindowWrapper::new(crate::kms::KmsWindow::new(k))).expect("kms window handles"),
+        None => {
+            let native = FbWindow(Box::new(NativeWindow { width: w.min(u16::MAX as u32) as u16, height: h.min(u16::MAX as u32) as u16 }));
+            RawHandleWrapper::new(&WindowWrapper::new(native)).expect("fbdev window handles")
+        }
+    };
     // the renderer's thread waits on the holder for the display (third_party/bevy_render `settings.rs`, M154)
     *holder.0.lock().unwrap() = Some(handles.clone());
     world.entity_mut(entity).insert(handles);

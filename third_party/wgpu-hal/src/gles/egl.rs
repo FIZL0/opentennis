@@ -20,6 +20,13 @@ const EGL_PLATFORM_ANGLE_ANGLE: u32 = 0x3202;
 const EGL_PLATFORM_ANGLE_NATIVE_PLATFORM_TYPE_ANGLE: u32 = 0x348F;
 const EGL_PLATFORM_ANGLE_DEBUG_LAYERS_ENABLED: u32 = 0x3451;
 const EGL_PLATFORM_SURFACELESS_MESA: u32 = 0x31DD;
+const EGL_PLATFORM_GBM_KHR: u32 = 0x31D7;
+
+/// HST (PortMaster KMS): makes the GBM surface for the game's KMS window (crates/hst-base/src/kms.rs) in the format
+/// (DRM fourcc) of the EGL config's NATIVE_VISUAL_ID (0: none given). Set by the game; unset, the handle's pointer is used.
+pub static GBM_SURFACE: std::sync::OnceLock<fn(u32) -> *mut ffi::c_void> = std::sync::OnceLock::new();
+/// HST (PortMaster KMS): called after each swap on a GBM surface, to put the new front buffer on the screen.
+pub static AFTER_SWAP: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 const EGL_GL_COLORSPACE_KHR: u32 = 0x309D;
 const EGL_GL_COLORSPACE_SRGB_KHR: u32 = 0x3089;
 
@@ -843,6 +850,20 @@ impl crate::Instance for Instance {
                 .map_err(instance_err("failed to get XCB display"))?;
                 (display, WindowKind::X11)
             }
+            // HST (PortMaster KMS): the game's KMS window draws into a GBM surface on this GBM device
+            (Some(Rdh::Gbm(gbm_display_handle)), egl1_5) => {
+                log::debug!("Using GBM platform");
+                let device = gbm_display_handle.gbm_device.as_ptr();
+                let display = match egl1_5 {
+                    Some(egl) if client_ext_str.contains("_platform_gbm") => unsafe {
+                        egl.get_platform_display(EGL_PLATFORM_GBM_KHR, device, &[khronos_egl::ATTRIB_NONE])
+                    }
+                    .map_err(instance_err("failed to get GBM display"))?,
+                    _ => unsafe { egl.get_display(device) }
+                        .ok_or_else(|| crate::InstanceError::new("Failed to get GBM display".into()))?,
+                };
+                (display, WindowKind::Unknown)
+            }
             x if client_ext_str.contains("EGL_MESA_platform_surfaceless") => {
                 log::debug!(
                     "No (or unknown) windowing system ({x:?}) present. Using surfaceless platform"
@@ -933,6 +954,7 @@ impl crate::Instance for Instance {
             (Rwh::Win32(_), _) => {}
             (Rwh::AppKit(_), _) => {}
             (Rwh::OhosNdk(_), _) => {}
+            (Rwh::Gbm(_), _) => {}
             #[cfg(target_os = "android")]
             (Rwh::AndroidNdk(handle), _) => {
                 let format = inner
@@ -981,7 +1003,8 @@ impl crate::Instance for Instance {
             config: inner.config,
             // HST (M155b): an OhosNdk handle off OpenHarmony is the game's Mali fbdev window (crates/hst-base/src/fbdev.rs),
             // whose blob EGL has window configs but none marked NATIVE_RENDERABLE; it presents all the same, as on OHOS
-            presentable: inner.supports_native_window || matches!(window_handle, Rwh::OhosNdk(_)),
+            // HST (PortMaster KMS): the same for the KMS window's GBM surface
+            presentable: inner.supports_native_window || matches!(window_handle, Rwh::OhosNdk(_) | Rwh::Gbm(_)),
             raw_window_handle: window_handle,
             swapchain: RwLock::new(None),
             srgb_kind: inner.srgb_kind,
@@ -1179,6 +1202,12 @@ impl Surface {
                 crate::SurfaceError::Lost
                 // TODO: should we unset the current context here?
             })?;
+        // HST (PortMaster KMS): a GBM surface's new front buffer goes on the screen with a page flip
+        if matches!(self.raw_window_handle, raw_window_handle::RawWindowHandle::Gbm(_)) {
+            if let Some(after_swap) = AFTER_SWAP.get() {
+                after_swap();
+            }
+        }
         self.egl
             .instance
             .make_current(self.egl.display, None, None, None)
@@ -1262,6 +1291,22 @@ impl crate::Surface for Surface {
                         handle.a_native_window.as_ptr()
                     }
                     (WindowKind::Unknown, Rwh::OhosNdk(handle)) => handle.native_window.as_ptr(),
+                    // HST (PortMaster KMS): the game makes the GBM surface in the config's format
+                    (WindowKind::Unknown, Rwh::Gbm(handle)) => {
+                        let format = self
+                            .egl
+                            .instance
+                            .get_config_attrib(self.egl.display, self.config, khronos_egl::NATIVE_VISUAL_ID)
+                            .unwrap_or(0);
+                        let surface = match GBM_SURFACE.get() {
+                            Some(make) => make(format as u32),
+                            None => handle.gbm_surface.as_ptr(),
+                        };
+                        if surface.is_null() {
+                            return Err(crate::SurfaceError::Other("no GBM surface"));
+                        }
+                        surface
+                    }
                     #[cfg(unix)]
                     (WindowKind::Wayland, Rwh::Wayland(handle)) => {
                         let window = wayland_sys::ffi_dispatch!(
@@ -1316,7 +1361,7 @@ impl crate::Surface for Surface {
                         || self.wsi.kind == WindowKind::AngleX11
                         // HST (M155b): the Mali fbdev window (OhosNdk off OHOS) drew into a single buffer the
                         // display never flipped to: the screen stayed black. A back buffer swaps, as on OHOS
-                        || matches!(self.raw_window_handle, Rwh::OhosNdk(_))
+                        || matches!(self.raw_window_handle, Rwh::OhosNdk(_) | Rwh::Gbm(_))
                     {
                         khronos_egl::BACK_BUFFER
                     } else {
