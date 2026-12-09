@@ -22,6 +22,8 @@ fn app(games: i32, court: usize) -> App {
     app.add_systems(Startup, setup);
     app.init_resource::<Recorder>();
     app.add_systems(FixedUpdate, (remember, tick_input::systems(), control, simulate, motions, character::tick, played_out, held_ball, super::run).chain());
+    // B1028a: the replay camera (and the cut-aways it runs after) move g.cam as the app's do
+    app.add_plugins((cutaway::plugin, replay_pace::plugin));
     app.update();
     let mut iso = hst_data::fixture::iso().unwrap();
     app.insert_resource(crate::audio::Sound::test(&mut iso));
@@ -37,13 +39,14 @@ fn app(games: i32, court: usize) -> App {
 /// The match state hash without what a replay changes on purpose: its own counts and flags (`instant`) and `rand()`,
 /// which runs on through it (B989).
 fn hash(w: &mut bevy::prelude::World) -> u64 {
-    let (instant, rand) = {
+    let (instant, rand, cam, prev_view, cut) = {
         let mut g = w.resource_mut::<Game>();
-        (std::mem::take(&mut g.instant), std::mem::take(&mut g.rng.rand))
+        let blank = Camera::new();
+        (std::mem::take(&mut g.instant), std::mem::take(&mut g.rng.rand), std::mem::replace(&mut g.cam, blank), std::mem::replace(&mut g.prev_view, blank.view), std::mem::take(&mut g.cam_cut))
     };
     let h = snapshot::state_hash(w);
     let mut g = w.resource_mut::<Game>();
-    (g.instant, g.rng.rand) = (instant, rand);
+    (g.instant, g.rng.rand, g.cam, g.prev_view, g.cam_cut) = (instant, rand, cam, prev_view, cut);
     h
 }
 
@@ -186,3 +189,16 @@ fn a_replay_that_goes_its_own_way_leaves_the_match_as_it_was() {
     assert!(replays >= 3 && other_way >= 1, "{replays} replays, {other_way} went another way");
 }
 
+
+/// B1028a: the phone's court 4, whose walkers read the camera's eye: with the replay camera drawing over the match
+/// camera, the replayed point still re-runs the live one tick for tick.
+#[test]
+fn a_replay_among_the_walkers_reruns_its_point() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let (replays, compared, bad) = replay_every_point(7, false, 4);
+    eprintln!("{replays} replays, {compared} ticks compared");
+    assert_eq!(bad, None);
+    assert!(replays >= 3 && compared > 1000, "{replays} replays, {compared} ticks compared");
+}

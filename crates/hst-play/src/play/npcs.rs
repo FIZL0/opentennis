@@ -389,6 +389,7 @@ fn step(
     globals: Query<&GlobalTransform>,
     args: Res<Args>,
     other_side: Query<(), With<OtherSide>>,
+    match_cam: Option<Res<super::replay_camera::shared::MatchCam>>,
 ) {
     let umpire_id = args.umpire;
     let Some(mut npcs) = npcs else {
@@ -440,6 +441,10 @@ fn step(
     let turn_to = if reaction == Some(npc::reaction::LOST) { 0 } else { g.post_winner };
     let side = if 0.0 <= g.players.get(turn_to as usize).map_or(0.0, |p| p.pos[2]) { 6.4 } else { -6.4 };
     match_news(&mut npcs.near, &g);
+    // B1028a: a replayed tick's walkers see the match camera, as the live point's did, not the replay camera
+    if let Some(e) = match_cam.and_then(|m| m.eye()) {
+        npcs.near.eye = [e[0], e[1], e[2], 1.0];
+    }
     let g = &mut *g;
     let (cheer, mut heard) = point_news(npcs, g, &mut turn, motion, players, serve, ends, side, reaction);
     if let Some((e, a)) = &mut npcs.umpire {
