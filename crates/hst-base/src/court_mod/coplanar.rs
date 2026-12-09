@@ -2,8 +2,8 @@
 //! over the same ground (Get a Grip's Shadows court: its under-floor end walls are in two meshes with two textures).
 //! Both write the same depth there and the GPU picks a winner pixel by pixel, frame by frame: the wall flickered
 //! through the court's see-through floor (iPhone). One piece's fighting triangles are pushed [`PUSH`] back, away from
-//! the court, so the other always shows (which one Get a Grip showed isn't known). The one that shows (B1033): a cut-out
-//! (alpha mask) piece over a solid one, else the smaller piece (a decal over its floor), else the later one in the file.
+//! the court, so the other always shows (which one Get a Grip showed isn't known). The one that shows (B1033): the piece
+//! with less of itself in that plane (a decal over its floor), else the later one in the file.
 //! Nothing is cut out: a pushed triangle that overhangs the other piece still shows there, 2 cm back.
 
 use std::collections::HashMap;
@@ -42,21 +42,18 @@ const D_STEP: f32 = 2.0;
 pub(super) struct Piece {
     pub at: Vec<Vec3>,
     pub idx: Vec<u32>,
-    /// cut out by its texture's alpha (glTF `MASK`)
-    pub mask: bool,
 }
 
 /// For each piece (by its place in `pieces`, draw order), the corners that go back and how far (game space): the
-/// corners of each triangle lying in one plane with a showing piece's triangle over part of it ([`showing`]), pushed
+/// corners of each triangle lying in one plane with a showing piece's triangle over part of it, pushed
 /// [`PUSH`] along that plane's normal away from the court ([`MIDDLE`]). A corner shared by pushed triangles of two planes goes back along their
 /// mean; the piece stays closed.
 pub(super) fn pushes(pieces: &[Piece]) -> HashMap<usize, Vec<(u32, Vec3)>> {
     // three or more pieces in one plane: the hidden ones meet again 2 cm back, and the lowest goes on back
     let mut at: Vec<Vec<Vec3>> = pieces.iter().map(|p| p.at.clone()).collect();
     let mut total: HashMap<(usize, u32), Vec3> = HashMap::new();
-    let rank = showing(pieces);
     for _ in 0..ROUNDS {
-        let round = once(pieces, &at, &rank);
+        let round = once(pieces, &at);
         if round.is_empty() {
             break;
         }
@@ -78,23 +75,8 @@ pub(super) fn pushes(pieces: &[Piece]) -> HashMap<usize, Vec<(u32, Vec3)>> {
 /// Most pieces lying in one plane over each other (rounds of [`once`]).
 const ROUNDS: usize = 8;
 
-/// Each piece's place in which shows over which (higher shows): cut-out pieces over solid ones (a fence's see-through
-/// parts show what's behind anyway), then the smaller piece over the bigger (a decal over its floor), then the later one.
-fn showing(pieces: &[Piece]) -> Vec<usize> {
-    let area = |p: &Piece| -> f32 {
-        p.idx.as_chunks::<3>().0.iter().filter_map(|c| Some((p.at.get(c[1] as usize)? - p.at.get(c[0] as usize)?).cross(p.at.get(c[2] as usize)? - p.at[c[0] as usize]).length())).sum()
-    };
-    let mut order: Vec<(bool, f32, usize)> = pieces.iter().enumerate().map(|(k, p)| (p.mask, -area(p), k)).collect();
-    order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-    let mut rank = vec![0; pieces.len()];
-    for (r, &(_, _, k)) in order.iter().enumerate() {
-        rank[k] = r;
-    }
-    rank
-}
-
 /// One round of [`pushes`] with the corners at `at`: each fighting triangle's corners, [`PUSH`] back.
-fn once(pieces: &[Piece], at: &[Vec<Vec3>], rank: &[usize]) -> HashMap<(usize, u32), Vec3> {
+fn once(pieces: &[Piece], at: &[Vec<Vec3>]) -> HashMap<(usize, u32), Vec3> {
     struct Tri {
         piece: usize,
         corners: [u32; 3],
@@ -105,6 +87,7 @@ fn once(pieces: &[Piece], at: &[Vec<Vec3>], rank: &[usize]) -> HashMap<(usize, u
         /// its box
         lo: Vec3,
         hi: Vec3,
+        area: f32,
     }
     type Key = [i32; 4];
     let mut tris = Vec::new();
@@ -112,11 +95,12 @@ fn once(pieces: &[Piece], at: &[Vec<Vec3>], rank: &[usize]) -> HashMap<(usize, u
         for c in p.idx.as_chunks::<3>().0 {
             let Some(at) = c.iter().map(|&i| at.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { continue };
             let at = [at[0], at[1], at[2]];
-            let Some(n) = (at[1] - at[0]).cross(at[2] - at[0]).try_normalize() else { continue };
+            let cross = (at[1] - at[0]).cross(at[2] - at[0]);
+            let Some(n) = cross.try_normalize() else { continue };
             // one side for both of two triangles in one plane, whatever their winding
             let n = if n.dot(SIDE) >= 0.0 { n } else { -n };
             let (lo, hi) = (at[0].min(at[1]).min(at[2]), at[0].max(at[1]).max(at[2]));
-            tris.push(Tri { piece: k, corners: [c[0], c[1], c[2]], at, n, d: n.dot(at[0]), lo, hi });
+            tris.push(Tri { piece: k, corners: [c[0], c[1], c[2]], at, n, d: n.dot(at[0]), lo, hi, area: cross.length() / 2.0 });
         }
     }
     // triangles bucketed by snapped plane, then by piece: a triangle is only compared with other pieces' triangles in
@@ -131,21 +115,27 @@ fn once(pieces: &[Piece], at: &[Vec<Vec3>], rank: &[usize]) -> HashMap<(usize, u
     }
     let mut sums: HashMap<(usize, u32), Vec3> = HashMap::new();
     for (k, here) in &buckets {
-        // the triangles of each piece in this bucket and the ones round it
+        // the triangles of each piece in this bucket and the ones round it, and how much of the plane each covers
         let mut near: Vec<(usize, &Vec<usize>)> = Vec::new();
+        let mut cover: HashMap<usize, f32> = HashMap::new();
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
                     for dd in -1..=1 {
                         if let Some(b) = buckets.get(&[k[0] + dx, k[1] + dy, k[2] + dz, k[3] + dd]) {
-                            near.extend(b.iter().map(|(&p, v)| (p, v)));
+                            for (&p, v) in b {
+                                near.push((p, v));
+                                *cover.entry(p).or_default() += v.iter().map(|&i| tris[i].area).sum::<f32>();
+                            }
                         }
                     }
                 }
             }
         }
         for (&piece, mine) in here {
-            let over: Vec<&Vec<usize>> = near.iter().filter(|(p, _)| rank[*p] > rank[piece]).map(|&(_, v)| v).collect();
+            // the pieces showing over this one here: less of them in the plane, or as much and later in the file
+            let shows = |q: usize| (cover[&q], std::cmp::Reverse(q)) < (cover[&piece], std::cmp::Reverse(piece));
+            let over: Vec<&Vec<usize>> = near.iter().filter(|&&(q, _)| q != piece && shows(q)).map(|&(_, v)| v).collect();
             if over.is_empty() {
                 continue;
             }
@@ -222,13 +212,12 @@ fn pieces_of(doc: &gltf::Document, blob: &[u8], worlds: &[Mat4], to_game: Mat4, 
             if p.mode() != gltf::mesh::Mode::Triangles || p.material().alpha_mode() == gltf::material::AlphaMode::Blend {
                 continue;
             }
-            let mask = p.material().alpha_mode() == gltf::material::AlphaMode::Mask;
             let r = p.reader(|_| Some(blob));
             let Some(pos) = r.read_positions() else { continue };
             let at: Vec<Vec3> = pos.map(|v| to.transform_point3(Vec3::from(v))).collect();
             let idx = r.read_indices().map_or_else(|| (0..at.len() as u32).collect(), |i| i.into_u32().collect());
             keys.push((n.index(), p.index()));
-            pieces.push(Piece { at, idx, mask });
+            pieces.push(Piece { at, idx });
         }
     }
     (keys, pieces)
@@ -251,7 +240,7 @@ mod tests {
 
     /// A square `half` m each way round `c` in the plane across `u` and `v`, as two triangles.
     fn square(c: Vec3, u: Vec3, v: Vec3, half: f32) -> Piece {
-        Piece { at: vec![c - (u + v) * half, c + (u - v) * half, c + (u + v) * half, c + (v - u) * half], idx: vec![0, 1, 2, 0, 2, 3], mask: false }
+        Piece { at: vec![c - (u + v) * half, c + (u - v) * half, c + (u + v) * half, c + (v - u) * half], idx: vec![0, 1, 2, 0, 2, 3] }
     }
 
     /// An end wall 20 m behind the court (game z −20), in two pieces over each other: the first goes back 2 cm, away
@@ -293,16 +282,19 @@ mod tests {
     /// A triangle over part of a later one is found even with no corner inside it (two crossing strips).
     #[test]
     fn crossing_strips_in_one_plane_fight() {
-        let strip = |u: Vec3, v: Vec3| Piece { at: vec![-u * 3.0 - v * 0.5, u * 3.0 - v * 0.5, u * 3.0 + v * 0.5, -u * 3.0 + v * 0.5], idx: vec![0, 1, 2, 0, 2, 3], mask: false };
+        let strip = |u: Vec3, v: Vec3| Piece { at: vec![-u * 3.0 - v * 0.5, u * 3.0 - v * 0.5, u * 3.0 + v * 0.5, -u * 3.0 + v * 0.5], idx: vec![0, 1, 2, 0, 2, 3] };
         let p = pushes(&[strip(Vec3::X, Vec3::Z), strip(Vec3::Z, Vec3::X)]);
         assert!(p.contains_key(&0) && !p.contains_key(&1), "{p:?}");
     }
 
     /// B1033: a court decal (a small logo on the floor) listed before the floor it lies on stays on top: the floor goes
-    /// back, not the decal.
+    /// back, not the decal, even when the decal's piece also holds a wall bigger than the floor.
     #[test]
     fn a_decal_listed_before_its_floor_stays_on_top() {
-        let decal = square(Vec3::new(2.0, 0.0, 3.0), Vec3::X, Vec3::Z, 1.0);
+        let mut decal = square(Vec3::new(2.0, 0.0, 3.0), Vec3::X, Vec3::Z, 1.0);
+        let wall = square(Vec3::new(0.0, -10.0, -30.0), Vec3::X, Vec3::Y, 30.0);
+        decal.idx.extend(wall.idx.iter().map(|i| i + 4));
+        decal.at.extend(wall.at);
         let floor = square(Vec3::ZERO, Vec3::X, Vec3::Z, 20.0);
         let p = pushes(&[decal, floor]);
         assert!(p.contains_key(&1) && !p.contains_key(&0), "{p:?}");
@@ -313,7 +305,7 @@ mod tests {
     #[test]
     fn a_board_behind_the_near_baseline_goes_back_away_from_the_court() {
         let board = |half| square(Vec3::new(0.0, -1.0, 13.0), Vec3::X, Vec3::Y, half);
-        let p = pushes(&[board(3.0), board(2.0)]);
+        let p = pushes(&[board(3.0), board(3.0)]);
         assert!(p[&0].iter().all(|&(_, d)| (d - Vec3::new(0.0, 0.0, PUSH)).length() < 1e-6), "{p:?}");
     }
 
@@ -335,7 +327,7 @@ mod tests {
                 idx.extend([c, c + 1, c + n as u32 + 2, c, c + n as u32 + 2, c + n as u32 + 1]);
             }
         }
-        let floor = Piece { at, idx, ..square(Vec3::ZERO, Vec3::X, Vec3::Z, 1.0) };
+        let floor = Piece { at, idx };
         let t = std::time::Instant::now();
         let p = pushes(&[floor, square(Vec3::new(0.1, 0.0, 0.1), Vec3::X, Vec3::Z, 0.5)]);
         let took = t.elapsed();
