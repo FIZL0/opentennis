@@ -93,6 +93,7 @@ pub mod match_stats;
 pub mod player_stats;
 pub mod front_end;
 pub mod word_label;
+pub mod saving;
 pub mod glyph_sheet;
 pub mod legend;
 pub mod netplay;
