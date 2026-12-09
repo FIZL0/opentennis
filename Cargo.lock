@@ -3969,6 +3969,7 @@ dependencies = [
  "jni 0.22.4",
  "js-sys",
  "libc",
+ "libloading",
  "miniz_oxide 0.8.9",
  "n0-future",
  "n0-mainline",
