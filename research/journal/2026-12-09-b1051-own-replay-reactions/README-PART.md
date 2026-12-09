@@ -85,3 +85,79 @@ Prove it with a test on our sim:
 - the frame-5 view test runs against the cut-away camera.
 
 Drop `LiveViews` once the view test uses the cut-away camera.
+
+## Port phase (2026-12-09)
+
+### What landed
+
+When the game's own instant replay is coming, the live post-point holds its reaction back. The replay is decided at
+the point's end, with the Instant Replays setting On and the replay not playing yet. While it holds:
+
+- no reaction motions;
+- no doubles team-pick draws;
+- no reaction voice, and no draws for it;
+- no live cut-away. The cut-away director's choice state moves once, in the replay;
+- the finish banner is dropped live. The replay raises it.
+
+Code: `instant_replay::own_coming`, `own_point`, `hold_banner`. The gates are in `play.rs`: `react_first`, the
+post-point step in `simulate`, and `react`. The team pick is skipped on an own-replay point.
+
+In the replay's post-point, the reaction starts as usual. Every player uses a plain motion, with no team-pick draw.
+The voice still draws once, at reaction frame 5, on the instant-replay keys (B1034).
+
+The voice's view test now uses the camera the last frame was drawn with (`g.prev_view`). Its order against
+`cutaway::step` no longer matters. In the replay, that camera is the post-point cut-away, on screen from reaction
+frame 2. `LiveViews` is gone.
+
+`instant_replay/resume.rs`: when a replay starts with the live post-point held back for it, the match goes on from the
+replay's state once its pads are spent (R5). Players react once. The held case is `from_replay`. It is true when the
+own replay is coming, or when the live post-point has passed the board's pause without reacting (for example, a □ on
+the pause-end tick). If the replay ended the point another way (score, winner or event differ), the live match comes
+back as before (B1028 safety). In that case it reacts late.
+
+Tests adjusted:
+
+- `instant_replay::tests::same` ignores the finish banner on an own replay.
+- `a_won_game_stays_won_through_its_replay` skips the full-state compare for points whose live post-point was held.
+  The score is still compared.
+- Carry's test uses `same`.
+
+### Reproduction (bug task)
+
+New test: `crates/hst-play/src/play/instant_replay/own_reactions_tests.rs`, named
+`own_replay_reactions_run_once_in_the_replay`. It runs a doubles bot match, with the own replay forced at each point,
+as in PCSX2 slot 4's probe.
+
+On main it failed. The live post-point reacted while the own replay was coming. Each live post-point drew 4 shared
+draws before the replay (`[4, 4, 4]`). The replay's reaction start drew 4 more.
+
+After the port:
+
+- live draws are `[0, 0, 0]`;
+- each replayed point has one reaction, and it is in the replay;
+- the replay's reaction start has 0 draws;
+- the motions are plain (44/45, as the original's 45, 44, 45, 44);
+- without replays, each reaction start still draws 4 times, with team motions (52, 51, 49, 48 and so on).
+
+Captures: `context/b1051/port/before.txt` and `context/b1051/port/after.txt`. The full hst-play suite passes (426
+tests).
+
+## Not verified / not 1:1
+
+- No lock-step comparison with the PCSX2 slot 4 recording. The port is checked against the counts the spec measured
+  there: zero live draws, 4 team draws on a plain point, no draws at the replay's reaction start, and plain motions.
+  The test runs on our own bot rally, not the same rally.
+- R4's side-by-side screenshot of the replay's cut-away at reaction frame 5, against PCSX2, was not taken. The
+  cut-away's framing code is unchanged by this task (B996). Only when it runs has changed.
+- In our port, the cut-away shot can orbit between reaction frames 2 and 5. The test shows it. The original held still
+  there. The view test uses the last drawn frame, as R4 says.
+- R5's 154-frame replay post-point length was not measured on our side.
+- The live scoreboard's new-score display is not held explicitly. Our replay starts 8 ticks after the board's pause.
+  The new score would show about 23 ticks after it. So it never shows live. The umpire's score call at the pause end
+  still runs live.
+- □ during the 7-tick wait still asks for a replay and clears the own-replay mark. That replay makes team draws and
+  uses the plain voice keys. Filed as B1058. △ (R7) is left as is, because it is out of scope.
+- If an own replay ended its point differently, the live post-point comes back and reacts late, with team draws. This
+  is the safety fallback. It has never been seen.
+- The match point (no reaction there, and the umpire calls the match) now also goes on from the replay. So its finish
+  banner shows in the replay. The original's match-over phase is not ported.
