@@ -29,6 +29,9 @@ mod page_first;
 mod lobby_count;
 mod player_card;
 mod profile;
+// F113: the Profile pop-up's Account code
+mod account;
+pub(super) use self::account::account_keys;
 mod reach;
 mod switch;
 #[cfg(test)]
@@ -45,6 +48,8 @@ mod tests_order;
 mod tests_page_first;
 #[cfg(test)]
 mod tests_profile;
+#[cfg(test)]
+mod tests_account;
 #[cfg(test)]
 mod tests_find_kept;
 #[cfg(test)]
@@ -107,6 +112,8 @@ pub(super) struct Club {
     alone: bool,
     /// F88: the name chip's Profile pop-up is up: its row (`profile`).
     pub(in crate::play::main_menu) profile: Option<usize>,
+    /// F113: the Profile pop-up's Account code pop-up is up over it.
+    pub(in crate::play::main_menu) account: Option<account::Pop>,
     /// B950: the ask came from Find a lobby (who pressed): Leave opens the lobby list instead of switching Online off.
     find_ask: Option<Dev>,
 }
@@ -230,7 +237,7 @@ impl Menu {
         if !on() {
             return false;
         }
-        if self.club.press.is_some() || self.off_ask_step(k, out) || self.profile_step(k, out) {
+        if self.club.press.is_some() || self.off_ask_step(k, out) || self.account_code_step(k, out) || self.profile_step(k, out) {
             return true;
         }
         // F77: L1 / R1 (Q / E on the keyboard) flip the Online toggle

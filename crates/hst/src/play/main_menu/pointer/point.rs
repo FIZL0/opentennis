@@ -9,6 +9,8 @@ impl Menu {
             _ if self.add.ask.is_some() => self.add.ask.replace(i),
             Screen::Main if self.stale.0.is_some() => self.stale.0.replace(i),
             Screen::Main if self.club.off_ask.is_some() => self.club.off_ask.replace(i),
+            // F113: the Account code pop-up over the Profile pop-up
+            Screen::Main if self.club.account.is_some() => self.account_code_choose(i),
             Screen::Main if self.club.profile.is_some() => self.club.profile.replace(i),
             Screen::Main | Screen::Press if self.update_ask.is_some() => self.update_ask.replace(i),
             Screen::Press if self.quit.is_some() => self.quit.replace(i),

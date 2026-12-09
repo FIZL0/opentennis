@@ -68,6 +68,12 @@ pub enum CharId {
 }
 
 impl Entry {
+    /// F113: the tag of the account the entry was signed under (`#` and the account ID's start), if any (a board
+    /// read drops entries whose signature doesn't hold).
+    pub fn account_tag(&self) -> Option<String> {
+        super::account::account_of(&self.id).map(super::account::tag)
+    }
+
     /// F59: the character the player played.
     pub fn char_id(&self) -> CharId {
         self.mod_id.clone().map_or(CharId::Disc(self.character), CharId::Mod)
@@ -103,12 +109,14 @@ impl Entry {
 pub fn ranked(mut v: Vec<Entry>) -> Vec<Entry> {
     v.sort_by(|a, b| a.order().cmp(&b.order()));
     let mut seen = std::collections::HashSet::new();
-    v.retain(|e| seen.insert(e.id.clone()));
+    v.retain(|e| seen.insert(super::account::player(&e.id).to_string()));
     v
 }
 
 /// The slot a player's entry goes in.
 pub fn slot_of(id: &str) -> usize {
+    // F113: an account's signature (the id's end) moves nothing
+    let id = super::account::player(id);
     (id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) % SLOTS as u64) as usize
 }
 
@@ -310,15 +318,28 @@ pub async fn board(day: &str, doubles: bool) -> Result<Vec<Entry>, String> {
     {
         bevy::log::info!("daily board slot {i}: {e}");
     }
-    Ok(ranked(all.into_iter().filter_map(|r| r.ok().flatten()).flat_map(|(v, _)| v).collect()))
+    Ok(readable(day, all.into_iter().filter_map(|r| r.ok().flatten()).flat_map(|(v, _)| v).collect()))
+}
+
+/// F113: a board's entries as the menus see them, in order: those claiming an account without its signature left
+/// off, the signatures taken off the ids.
+pub fn readable(day: &str, v: Vec<Entry>) -> Vec<Entry> {
+    ranked(v.into_iter().filter(|e| super::account::check(day, e) != super::account::Seal::Forged).map(super::account::unsealed).collect())
 }
 
 /// Puts `e` on day `day`'s board (in its player's slot; a Doubles daily run's, [`on_doubles`], on the Doubles board), then
 /// reads that whole board back.
 // ponytail: two players writing one slot at the same moment: the later write wins and the other's entry is lost
-pub async fn post(day: &str, e: Entry) -> Result<Vec<Entry>, String> {
+pub async fn post(day: &str, mut e: Entry) -> Result<Vec<Entry>, String> {
     let (i, doubles) = (slot_of(&e.id), on_doubles(&e));
+    // F113: an entry under the player's account goes signed
+    let sealed = super::account::current().is_some_and(|a| super::account::seal(day, &mut e, &a));
+    // (an account's run the account in use can't sign: the code changed since the run; the board would drop it)
+    if !sealed && super::account::account_of(&e.id).is_some() && super::account::check(day, &e) != super::account::Seal::Signed {
+        return Err("this run belongs to another account code".into());
+    }
     let slot = read(day, i, doubles).await?.map(|(v, _)| v).unwrap_or_default();
+    let slot = slot.into_iter().filter(|e| super::account::check(day, e) != super::account::Seal::Forged).collect();
     write(day, i, doubles, &merged(slot, e)).await?;
     board(day, doubles).await
 }
@@ -329,7 +350,7 @@ pub const PAIR: char = 'p';
 
 /// F58: whether an entry goes on the Doubles board: a Doubles daily run.
 pub fn on_doubles(e: &Entry) -> bool {
-    e.partner.is_some() && e.id.ends_with(PAIR)
+    e.partner.is_some() && super::account::player(&e.id).ends_with(PAIR)
 }
 
 /// Runs `f` off the app's thread (the tokio runtime natively, the page's event loop in the browser).

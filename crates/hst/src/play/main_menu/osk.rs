@@ -214,7 +214,7 @@ pub(super) fn legend(at: usize, done: Option<&'static str>) -> Vec<(super::legen
 /// A popup is up: the Mods page's keyboard, the Online menu's name or code, a tournament player's name (F8), or the
 /// Daily page's name (F85).
 fn up(m: &Menu) -> bool {
-    m.daily_naming() || m.screen == Screen::Mods && m.add.osk_up() || m.screen == Screen::Code && !m.net.url || m.screen == Screen::Tournament && m.tour.typing.as_ref().is_some_and(|t| t.2)
+    m.daily_naming() || m.account_code_typing() || m.screen == Screen::Mods && m.add.osk_up() || m.screen == Screen::Code && !m.net.url || m.screen == Screen::Tournament && m.tour.typing.as_ref().is_some_and(|t| t.2)
 }
 
 /// The native apps' system keyboard: up while a popup is in mobile keyboard mode (iOS and Android show it for an

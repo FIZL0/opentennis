@@ -80,17 +80,18 @@ fn profile_name_row_edits_the_online_name() {
     assert_eq!((m.screen, m.club.profile, m.net.cfg.as_ref().unwrap().name.as_str()), (Screen::Main, Some(0), "SUNNY"));
 }
 
-/// The pop-up has no Relay row (user 2026-12-06): Name, then More online settings, which opens Settings › Online & Mods;
-/// ◀ ▶ there change nothing.
+/// The pop-up has no Relay row (user 2026-12-06): Name, Account code (F113), then More online settings, which opens
+/// Settings › Online & Mods; ◀ ▶ there change nothing.
 #[test]
 fn profile_more_settings_no_relay() {
     let mut m = home("ROBIN");
     ok(&mut m);
     m.step(Dev::Keys, press(|k| k.down = true));
-    assert_eq!(m.club.profile, Some(1));
+    m.step(Dev::Keys, press(|k| k.down = true));
+    assert_eq!(m.club.profile, Some(2));
     let was = m.net.cfg.clone();
     m.step(Dev::Keys, press(|k| k.right = true));
-    assert_eq!((m.net.cfg.clone(), m.club.profile), (was, Some(1)));
+    assert_eq!((m.net.cfg.clone(), m.club.profile), (was, Some(2)));
     ok(&mut m);
     assert_eq!((m.screen, m.club.profile), (Screen::ModSettings, None));
 }

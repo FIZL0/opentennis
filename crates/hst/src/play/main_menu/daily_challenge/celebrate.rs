@@ -55,9 +55,9 @@ impl Menu {
         let d = &self.net.daily;
         let kind = d.kind();
         let me = match kind {
-            Kind::Singles => d.saved.id.clone(),
-            Kind::Doubles => pair_id(&d.saved.id),
-            Kind::Team => team_id(&d.saved.id),
+            Kind::Singles => d.player_id(),
+            Kind::Doubles => pair_id(&d.player_id()),
+            Kind::Team => team_id(&d.player_id()),
         };
         let b = d.board_of(kind).lock().unwrap();
         let list = b.list.as_ref()?;

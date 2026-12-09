@@ -59,6 +59,7 @@ pub mod rejoin;
 pub mod player;
 /// F41: the Daily challenge's online leaderboard.
 pub mod daily;
+pub mod account;
 
 pub const ALPN: &[u8] = b"hst/lobby/1";
 #[cfg(not(target_arch = "wasm32"))]
@@ -2159,12 +2160,18 @@ fn relay_pause(k: u32) -> Duration {
 /// The record under `code` on the pkarr relay (the browser's [`lookup`]): Ok(None) if it has none.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 async fn relay_get(code: &str) -> Result<Option<(String, i64)>, String> {
+    relay_get_at(&code_key(code).public()).await
+}
+
+/// F113: the record under public key `key` on the pkarr relay (an account's own records; [`relay_get`]'s lookup).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+async fn relay_get_at(key: &iroh::PublicKey) -> Result<Option<(String, i64)>, String> {
     #[cfg(not(target_arch = "wasm32"))]
     let _ = rustls::crypto::ring::default_provider().install_default();
     // B467: the relay lets one address make 10 requests at once, then about one a second (429, Retry-After: 1); two
     // phones on one Wi-Fi (a host's slot reads and puts, a guest's Find) share that, so a refusal waits and asks again
     // (the callers' timeouts end it sooner). In the browser a refusal is a failed fetch (`relay_trouble`): those too.
-    let path = format!("{}?t={}", code_key(code).public().to_z32(), unix_micros());
+    let path = format!("{}?t={}", key.to_z32(), unix_micros());
     let ours = own(8, async {
         let r = crate::modstore::client().get(format!("{}/{path}", own_url())).send().await.map_err(|e| e.to_string())?;
         match r.status().as_u16() {
@@ -2181,7 +2188,7 @@ async fn relay_get(code: &str) -> Result<Option<(String, i64)>, String> {
     for k in 0..4 {
         // B275: the relay answers with max-age=300, so a browser's second lookup (a rejoin) got its cached copy, by
         // then older than STALE: "No open lobby has the code"; the query makes each lookup a fresh request
-        let url = format!("{PKARR}/{}?t={}", code_key(code).public().to_z32(), unix_micros());
+        let url = format!("{PKARR}/{}?t={}", key.to_z32(), unix_micros());
         let r = match crate::modstore::client().get(url).send().await {
             Ok(r) => r,
             Err(e) => {
@@ -2248,9 +2255,15 @@ async fn relay_put(code: &str, ticket: &str) -> Result<(), String> {
     if ticket.parse::<EndpointTicket>().is_ok_and(|t| CODE_SERVER_DOWN.lock().unwrap().contains(&EndpointAddr::from(t).id)) {
         return Err(relay_trouble(None, "unreachable (test)"));
     }
+    relay_put_as(&code_key(code), &format!("lobby code {code}"), ticket).await
+}
+
+/// F113: puts `text` on the pkarr relay under `key` (an account's own record; [`relay_put`]'s put), `what` naming it
+/// in the log.
+async fn relay_put_as(key: &SecretKey, what: &str, text: &str) -> Result<(), String> {
+    let ticket = text;
     #[cfg(not(target_arch = "wasm32"))]
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let key = code_key(code);
     let (v, seq) = (dns_txt(ticket), unix_micros());
     // BEP 44's signed form: bencoded seq and v
     let sig = key.sign(&[format!("3:seqi{seq}e1:v{}:", v.len()).into_bytes(), v.clone()].concat());
@@ -2273,7 +2286,7 @@ async fn relay_put(code: &str, ticket: &str) -> Result<(), String> {
             Ok(s) => why = relay_trouble(Some(s), ""),
             Err(e) => why = relay_trouble(None, &e.to_string()),
         }
-        bevy::log::warn!("lobby code {code}: {why}");
+        bevy::log::warn!("{what}: {why}");
         // (a browser's failed fetch may be a refusal too)
         if !why.contains("too many") && !cfg!(target_arch = "wasm32") {
             break;

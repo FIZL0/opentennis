@@ -366,9 +366,9 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
     };
     d.label(&format!("{count}  -  {reset}"), x + w / 2.0, y + 38.0, 11.0, w, MUTED);
     let me = match kind {
-        Kind::Singles => dl.saved.id.clone(),
-        Kind::Doubles => pair_id(&dl.saved.id),
-        Kind::Team => team_id(&dl.saved.id),
+        Kind::Singles => dl.player_id(),
+        Kind::Doubles => pair_id(&dl.player_id()),
+        Kind::Team => team_id(&dl.player_id()),
     };
     let mine = list.iter().position(|e| e.id == me);
     // the columns from the right: rating, games, the tier bar; the place, faces and name from the left
@@ -432,7 +432,9 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
             (None, Some(p)) => format!("{} & {}", m.daily_id_name(&e.char_id()), m.daily_id_name(&p)),
             (None, None) => m.daily_id_name(&e.char_id()),
         };
-        fit_text(d, &e.name, name_x, ry + 1.0, 12.0, name_w, ink);
+        // F113: a run signed under an account wears its ID's tag
+        let name = e.account_tag().map_or_else(|| e.name.clone(), |t| format!("{} {t}", e.name));
+        fit_text(d, &name, name_x, ry + 1.0, 12.0, name_w, ink);
         fit_text(d, &who, name_x, ry + 13.0, 8.0, name_w, MUTED);
         for t in 0..TIERS {
             let fill = if t < e.tiers as usize { BAR_ON } else { BAR_OFF };
