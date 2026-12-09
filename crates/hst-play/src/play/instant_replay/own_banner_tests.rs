@@ -12,6 +12,8 @@ struct Log {
     force: bool,
     /// Ticks the banner was up at a tick's end in a live post-point with the game's own replay coming.
     live_up: usize,
+    /// Ticks of a live post-point with the game's own replay coming.
+    coming: usize,
     /// Ticks the banner was up at a tick's end in a live post-point with no replay coming.
     plain_up: usize,
     /// Points whose banner rose during the game's own replay.
@@ -45,12 +47,11 @@ fn watch(g: Res<Game>, mut log: ResMut<Log>) {
     let up = g.finish.banner_up();
     if g.instant.replaying {
         log.replay_raised += usize::from(up && !log.was_up && g.instant.start == super::Start::Highlight);
+    } else if g.phase == Phase::Post && super::own_coming(&g) {
+        log.coming += 1;
+        log.live_up += usize::from(up);
     } else if g.phase == Phase::Post && up {
-        if super::own_coming(&g) {
-            log.live_up += 1;
-        } else {
-            log.plain_up += 1;
-        }
+        log.plain_up += 1;
     }
     log.was_up = up;
 }
@@ -95,7 +96,8 @@ fn the_finish_banner_shows_only_in_the_own_replay() {
     }
     let plain = run(false);
     let forced = run(true);
-    eprintln!("plain: live {} ticks up; forced: live {} ticks up, {} raised in the replay", plain.plain_up, forced.live_up, forced.replay_raised);
+    eprintln!("plain: live {} ticks up; forced: {} ticks coming, live {} up, {} raised in the replay", plain.plain_up, forced.coming, forced.live_up, forced.replay_raised);
+    assert!(forced.coming > 0, "the game's own replay was never coming live");
     assert!(plain.plain_up > 0, "no finish banner in the plain match: nothing to hold");
     assert!(forced.replay_raised > 0, "no finish banner rose in an own replay");
     assert_eq!(forced.live_up, 0, "the finish banner showed live with the game's own replay coming");
