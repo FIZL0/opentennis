@@ -1,7 +1,5 @@
 //! B1062: a replay eye that can't see the play on a court mod gives way; a disc court picks as before.
 
-use bevy::prelude::*;
-
 use super::super::super::*;
 use super::super::ReplayCamera;
 use super::super::hold_tests::app_of;
