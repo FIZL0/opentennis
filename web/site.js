@@ -59,6 +59,7 @@ export async function landing(dir, hasPack) {
   homeScreen();
   newVersion();
   username();
+  accountCode();
   account();
   prefs();
   mods(parts);
@@ -252,6 +253,207 @@ function username() {
     setTimeout(() => note.textContent = say, 4000);
   };
   input.onkeydown = e => e.key === 'Enter' && $('#namesave').click();
+}
+
+// ---------------------------------------------------------------- account code and cloud save
+
+// F127: the account code (net/account.rs) and its cloud save (net/cloud_save.rs), worked out here in the browser the
+// way the game does, so the code is never sent: it makes the account's key, the key names the save's box on the
+// server and unlocks what's in it. The code is kept where the browser game reads it (localStorage `account.txt`).
+const ACCOUNT = 'account.txt';
+// cloud_save.rs URL: the server (tools/cloud-save/worker.js)
+const CLOUD = 'https://hst-cloud-save.ry-ha.workers.dev';
+const SYMBOLS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const enc = new TextEncoder();
+const hexOf = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const sha256 = async (...parts) => new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(parts.flatMap(p => [...(typeof p === 'string' ? enc.encode(p) : p)]))));
+
+export const cloud = {
+  // account.rs canonical: a code's 16 symbols as a person types it (any case, dashes and spaces anywhere, HST in
+  // front or not, O read as 0 and I or L as 1), or null
+  canonical(text) {
+    let t = [...(text ?? '')].filter(c => !'- _'.includes(c)).join('').toUpperCase();
+    if (t.startsWith('HST') && t.length === 3 + 16) t = t.slice(3);
+    t = t.replace(/O/g, '0').replace(/[IL]/g, '1');
+    return t.length === 16 && [...t].every(c => SYMBOLS.includes(c)) ? t : null;
+  },
+  // account.rs code(): HST-XXXX-XXXX-XXXX-XXXX
+  shown: c => `HST-${c.match(/..../g).join('-')}`,
+  // account.rs fresh(): 80 random bits
+  fresh() {
+    const b = crypto.getRandomValues(new Uint8Array(10));
+    let n = b.reduce((n, x) => n << 8n | BigInt(x), 0n), s = '';
+    for (let i = 0; i < 16; i++, n >>= 5n) s = SYMBOLS[Number(n & 31n)] + s;
+    return s;
+  },
+  // account.rs of(): the key (a hash chain from the code), its public half, the ID's tag; cloud_save.rs box_id and
+  // key(): the box's name and the lock
+  async keys(code) {
+    let seed = await sha256(`hst-account/1/${code}`);
+    for (let i = 0; i < 1 << 14; i++) seed = new Uint8Array(await crypto.subtle.digest('SHA-256', seed));
+    const pkcs8 = new Uint8Array([0x30, 0x2e, 2, 1, 0, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 4, 0x22, 4, 0x20, ...seed]);
+    const sign = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, true, ['sign']);
+    const pub = Uint8Array.from(atob((await crypto.subtle.exportKey('jwk', sign)).x.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const lock = await crypto.subtle.importKey('raw', await sha256('hst-cloud/key/1/', seed), 'AES-GCM', false, ['encrypt', 'decrypt']);
+    return { sign, pub, lock, box: hexOf(await sha256('hst-cloud/box/1/', pub)), tag: `#${cloud.z32(pub).slice(0, 6).toUpperCase()}` };
+  },
+  // z-base-32 (the account ID's spelling)
+  z32(b) {
+    const A = 'ybndrfg8ejkmcpqxot1uwisza345h769';
+    let out = '', acc = 0, bits = 0;
+    for (const x of b) {
+      acc = acc << 8 | x; bits += 8;
+      while (bits >= 5) { out += A[acc >> (bits - 5) & 31]; bits -= 5; }
+    }
+    return bits ? out + A[acc << (5 - bits) & 31] : out;
+  },
+  // cloud_save.rs open: the save ({t: µs, f: {name: text}}) in a blob (nonce, then ciphertext), or null
+  async open(k, blob) {
+    const b = new Uint8Array(blob);
+    if (b.length <= 12) return null;
+    try {
+      const text = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, k.lock, b.slice(12));
+      const s = JSON.parse(new TextDecoder().decode(text));
+      return s && typeof s.t === 'number' && s.f && typeof s.f === 'object' ? s : null;
+    } catch { return null; }
+  },
+  // cloud_save.rs seal (tests)
+  async seal(k, save) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    return new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k.lock, enc.encode(JSON.stringify(save))))]);
+  },
+  // the server's copy: the blob, null for none; throws when the server can't be reached
+  async fetch(k, url = CLOUD) {
+    const r = await fetch(`${url}/v1/${k.box}`, { cache: 'no-store' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.arrayBuffer();
+  },
+  // worker.js wipeAllowed: the box emptied, signed with the account's key
+  async wipe(k, url = CLOUD, at = Math.floor(Date.now() / 1000)) {
+    const sig = await crypto.subtle.sign({ name: 'Ed25519' }, k.sign, enc.encode(`hst-cloud/wipe/1/${k.box}/${at}`));
+    const r = await fetch(`${url}/v1/${k.box}`, { method: 'DELETE', headers: { 'X-Key': hexOf(k.pub), 'X-At': `${at}`, 'X-Sig': hexOf(sig) } });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  },
+  // what a save holds, in a line: Challenge's cleared matches, Gauntlet's best run, the career stats' matches
+  summary(f) {
+    const json = t => { try { return JSON.parse(t); } catch { return null; } };
+    const out = [];
+    const c = json(f.challenge);
+    if (Array.isArray(c?.states)) out.push(`Challenge ${c.states.filter(s => s === 'cleared').length} / ${c.states.length} cleared`);
+    else if (f.challenge) out.push('Challenge');
+    const g = json(f.gauntlet), best = Math.max(...[g?.best?.wins, g?.team?.wins].filter(n => typeof n === 'number'), -1);
+    if (best >= 0) out.push(`Gauntlet best ${best} win${best === 1 ? '' : 's'}`);
+    else if (f.gauntlet) out.push('Gauntlet');
+    const k = json(f.career);
+    if (k && typeof k === 'object') {
+      const n = Object.values(k).reduce((n, x) => n + (typeof x?.matches === 'number' ? x.matches : 0), 0);
+      out.push(`${n} match${n === 1 ? '' : 'es'} played`);
+    } else if (f.career) out.push('career stats');
+    return out.join(' · ');
+  },
+};
+
+// "2 min ago"
+const ago = ms => {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  for (const [n, u] of [[86400 * 365, 'year'], [86400 * 30, 'month'], [86400, 'day'], [3600, 'hour'], [60, 'min']])
+    if (s >= n) { const k = Math.floor(s / n); return `${k} ${u}${k > 1 && u !== 'min' ? 's' : ''} ago`; }
+  return 'just now';
+};
+
+function accountCode() {
+  const box = $('#acct');
+  const code = cloud.canonical(get(ACCOUNT));
+  const note = el('p', { className: 'note' });
+  box.replaceChildren();
+  if (!code) {
+    const input = el('input', { type: 'text', placeholder: 'HST-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off', spellcheck: false, maxLength: 40 });
+    const use = pill('Use', () => {
+      const c = cloud.canonical(input.value);
+      if (!c) { note.className = 'bad'; note.textContent = 'That isn\'t an account code: HST and 16 letters or digits.'; return; }
+      if (!put(ACCOUNT, cloud.shown(c))) { note.className = 'bad'; note.textContent = 'This browser won\'t let the page save it.'; return; }
+      accountCode();
+    });
+    input.onkeydown = e => e.key === 'Enter' && use.click();
+    const importRow = el('div', { className: 'r', hidden: true }, el('span', { className: 'note', textContent: 'Type or paste your code' }), el('span', { className: 'end' }, input, use));
+    box.append(el('div', { className: 'rows' },
+      el('div', { className: 'r' }, el('span', { textContent: 'Account' }), el('span', { className: 'end' }, el('span', { className: 'v', textContent: 'None' }),
+        pill('Make account', () => { if (put(ACCOUNT, cloud.shown(cloud.fresh()))) accountCode(); else { note.className = 'bad'; note.textContent = 'This browser won\'t let the page save it.'; } }),
+        pill('Import code', () => { importRow.hidden = false; input.focus(); }))),
+      importRow), note);
+    note.textContent = 'An account keeps your name, Daily board place, Challenge, Gauntlet and career stats on every device you put the code in.';
+    return;
+  }
+  const shown = cloud.shown(code), masked = `HST-••••-••••-••••-${code.slice(12)}`;
+  const text = el('span', { className: 'v code', textContent: masked });
+  const tag = el('span', { className: 'v' });
+  const showBtn = pill('Show', () => { const on = text.textContent === masked; text.textContent = on ? shown : masked; showBtn.textContent = on ? 'Hide' : 'Show'; });
+  const copied = t => { note.className = 'note'; note.textContent = t; };
+  const save = el('div', { className: 'r' }, el('span', { textContent: 'Cloud save' }), el('span', { className: 'v', textContent: 'Opening…' }));
+  const holds = el('p', { className: 'note', hidden: true });
+  box.append(el('div', { className: 'rows' },
+    el('div', { className: 'r' }, el('span', {}, 'Account ', tag, el('br'), text), el('span', { className: 'end' }, showBtn,
+      pill('Copy', () => navigator.clipboard?.writeText(shown).then(() => copied('Copied. Keep it somewhere safe.'), () => copied(`Couldn't copy: your code is ${shown}`)) ?? copied(`Your code is ${shown}`)),
+      pill('Remove', () => {
+        if (!confirm('Remove the account from this browser? Your saves stay here. Without the code nobody can get the account back, so keep a copy first.')) return;
+        put(ACCOUNT, ''); accountCode();
+      }, 'red'))),
+    save), holds, note);
+  note.textContent = 'Keep your code somewhere safe: it is the account. Nobody can get it back for you. Changes take effect the next time the game starts.';
+  cloudSave(code, save, holds, tag);
+}
+
+// the Cloud save row: when the save last changed and what it holds, Download and Wipe
+async function cloudSave(code, row, holds, tag) {
+  const status = (t, cls = 'v') => row.replaceChildren(el('span', { textContent: 'Cloud save' }), el('span', { className: cls, textContent: t }));
+  let k, save;
+  try {
+    k = await cloud.keys(code);
+  } catch {
+    status('This browser can\'t open it (it has no Ed25519 in WebCrypto): try a newer one.', 'bad');
+    return;
+  }
+  tag.textContent = k.tag;
+  try {
+    const blob = await cloud.fetch(k);
+    save = blob && await cloud.open(k, blob);
+    if (blob && !save) { status('The stored copy can\'t be unlocked with this code; the game replaces it the next time it syncs.', 'bad'); return; }
+  } catch (e) {
+    status(`Couldn't reach the cloud save (${e.message ?? e}).`, 'bad');
+    return;
+  }
+  if (!save || !Object.keys(save.f).length) { status('Nothing saved yet. Play once with this account.'); return; }
+  const when = save.t / 1000;
+  holds.textContent = cloud.summary(save.f);
+  holds.hidden = !holds.textContent;
+  const normal = () => row.replaceChildren(el('span', {}, 'Cloud save ', el('span', { className: 'v', textContent: `· changed ${ago(when)}`, title: new Date(when).toLocaleString() })),
+    el('span', { className: 'end' },
+      pill('Download', () => {
+        const file = new Blob([JSON.stringify({ changed: new Date(when).toISOString(), files: save.f }, null, 2)], { type: 'application/json' });
+        const a = el('a', { href: URL.createObjectURL(file), download: `opentennis-cloud-save-${new Date(when).toISOString().slice(0, 10)}.json` });
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      }),
+      pill('Wipe', ask, 'red')));
+  const ask = () => {
+    const why = el('p', { className: 'note', textContent: 'Your Challenge, Gauntlet and career stats are deleted from the cloud. Devices that already have them keep their own copy, and the next one to sync sends it back.' });
+    row.replaceChildren(el('span', { textContent: 'Wipe the cloud save?' }), el('span', { className: 'end' },
+      pill('Keep it', () => { why.remove(); normal(); }),
+      pill('Wipe it', async e => {
+        e.target.disabled = true;
+        try {
+          await cloud.wipe(k);
+          why.remove(); holds.hidden = true;
+          status('Wiped. Nothing saved yet.', 'ok');
+        } catch (err) {
+          why.className = 'bad'; why.textContent = `Couldn't wipe it (${err.message ?? err}).`;
+          e.target.disabled = false;
+        }
+      }, 'red')));
+    holds.after(why);
+  };
+  normal();
 }
 
 // ---------------------------------------------------------------- accounts
@@ -538,8 +740,8 @@ async function storage(parts) {
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     }, ''))),
     !dir.memory && persisted === false && navigator.storage?.persist ? row('Keep it', null, 'the browser may clear all this when space runs low', pill('Keep my data', () => navigator.storage.persist().then(ok => { if (!ok) alert('The browser said no (Chrome agrees once the site is installed or bookmarked).'); storage(parts); }))) : null,
-    row('Everything', null, 'disc data, mods, settings, login', pill('Erase everything', () => {
-      if (!confirm('Erase everything OpenTennis keeps in this browser: the disc data, mods, cards, settings, your name and your Hugging Face login?')) return;
+    row('Everything', null, 'disc data, mods, settings, account, login', pill('Erase everything', () => {
+      if (!confirm('Erase everything OpenTennis keeps in this browser: the disc data, mods, cards, settings, your name, your account code and your Hugging Face login? Keep a copy of your account code first: nobody can get it back for you.')) return;
       busy('erase everything', async () => {
         let res = true;
         const names = [];
@@ -548,7 +750,7 @@ async function storage(parts) {
         try { localStorage.clear(); sessionStorage.clear(); } catch {}
         for (const k of await caches?.keys?.() ?? []) await caches.delete(k);
         parts.have(false);
-        username(); account(); prefs(); mods(parts);
+        username(); accountCode(); account(); prefs(); mods(parts);
         return res;
       });
     }, 'red')),
