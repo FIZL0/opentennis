@@ -18,12 +18,18 @@ use tiny_skia::{Color as SkColor, FillRule, GradientStop, LineCap, LineJoin, Lin
 /// Set by `--original`: the disc's own sheets.
 pub static OFF: AtomicBool = AtomicBool::new(false);
 
-/// The rebuilt sheets' scale over the disc's.
+/// The rebuilt sheets' scale over the disc's (B1041: [`art_k`] picks it).
 pub const K: u32 = 4;
 
-/// A wall's scale over the disc's tile (the tiled quad divides its stretch by it): `K`, or 1 with `--original`.
+/// B1041: the scale the menu art is rebuilt at: [`K`], or half that on a low-memory device (`textures::low_memory`: a
+/// phone, a machine under 2 GB), where a menu start's sheets at `K` are ~46 MB more and the screen is small.
+pub fn art_k() -> u32 {
+    if crate::textures::low_memory() { K / 2 } else { K }
+}
+
+/// A wall's scale over the disc's tile (the tiled quad divides its stretch by it): [`art_k`], or 1 with `--original`.
 pub fn wall_k() -> f32 {
-    if OFF.load(Ordering::Relaxed) { 1.0 } else { K as f32 }
+    if OFF.load(Ordering::Relaxed) { 1.0 } else { art_k() as f32 }
 }
 
 
@@ -273,7 +279,7 @@ fn sheet_image(images: &mut Assets<Image>, data: &[u8], name: &str) -> Handle<Im
             let handle = images.reserve_handle();
             BUILDING.lock().unwrap().push((handle.clone(), job));
             if wall || sheet.is_some() {
-                crate::textures::ours(handle.id(), Vec2::splat(K as f32));
+                crate::textures::ours(handle.id(), Vec2::splat(art_k() as f32));
             }
             return handle;
         }
@@ -281,13 +287,13 @@ fn sheet_image(images: &mut Assets<Image>, data: &[u8], name: &str) -> Handle<Im
     let Some(sheet) = sheet else {
         if wall {
             let handle = images.add(wall_image(data));
-            crate::textures::ours(handle.id(), Vec2::splat(K as f32));
+            crate::textures::ours(handle.id(), Vec2::splat(art_k() as f32));
             return handle;
         }
         return super::panel::image(images, data);
     };
     let handle = images.add(rebuilt(data, &name, sheet));
-    crate::textures::ours(handle.id(), Vec2::splat(K as f32));
+    crate::textures::ours(handle.id(), Vec2::splat(art_k() as f32));
     handle
 }
 
@@ -308,7 +314,7 @@ fn wall_image(data: &[u8]) -> Image {
     let pic = tim2::decode_alpha8(data).expect("TIM2").remove(0);
     let (w, h) = (pic.width as usize, pic.height as usize);
     let rgba = grid(&pic.rgba, w, h);
-    deep_mips(Image::new(Extent3d { width: w as u32 * K, height: h as u32 * K, depth_or_array_layers: 1 }, TextureDimension::D2, rgba, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD), 0.25)
+    deep_mips(Image::new(Extent3d { width: w as u32 * art_k(), height: h as u32 * art_k(), depth_or_array_layers: 1 }, TextureDimension::D2, rgba, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD), 0.25)
 }
 
 /// B570: a `K`× sheet with its levels down to the disc's size, so a small window draws its words from the level
@@ -327,13 +333,13 @@ fn deep_mips(img: Image, last: f32) -> Image {
 
 /// [`deep_mips`] a band at a time.
 fn deep_steps(img: Image, last: f32) -> crate::mips::MipSteps {
-    crate::mips::MipSteps::new(img, crate::mips::levels_to_1x(K as f32 / last), None, 1.0)
+    crate::mips::MipSteps::new(img, crate::mips::levels_to_1x(art_k() as f32 / last), None, 1.0)
 }
 
 /// `word.tm2`'s glyphs: [`deep_mips`] to a quarter, cell by cell, their small levels inked fuller
 /// (`mips::with_glyph_mips`), a band at a time.
 fn glyph_steps(img: Image) -> crate::mips::MipSteps {
-    crate::mips::MipSteps::new(img, crate::mips::levels_to_1x(K as f32 / 0.25), Some(32 * K as usize), INK)
+    crate::mips::MipSteps::new(img, crate::mips::levels_to_1x(art_k() as f32 / 0.25), Some(32 * art_k() as usize), INK)
 }
 
 /// The glyphs' small levels' coverage gain.
@@ -486,7 +492,7 @@ fn grid(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
     };
     let cols: Vec<_> = (0..w).map(|x| line((0..h).map(|y| px(x, y)).collect())).collect();
     let rows: Vec<_> = (0..h).map(|y| line((0..w).map(|x| px(x, y)).collect())).collect();
-    let k = K as usize;
+    let k = art_k() as usize;
     let mut out = Vec::with_capacity(w * h * k * k * 4);
     for y in 0..h * k {
         for x in 0..w * k {
@@ -509,7 +515,7 @@ pub(crate) fn relabel(images: &mut Assets<Image>, w: usize, h: usize, rgba: &[u8
     let out = rebuild(w, h, rgba, &[(x0 as u16, y0 as u16, (x1 - x0) as u16, (y1 - y0) as u16, s)], HEAVY);
     let (w, h) = (out.width(), out.height());
     let handle = images.add(sharp_mips(Image::new(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, unpremultiply(out), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD)));
-    crate::textures::ours(handle.id(), Vec2::splat(K as f32));
+    crate::textures::ours(handle.id(), Vec2::splat(art_k() as f32));
     Some(handle)
 }
 
@@ -564,7 +570,7 @@ impl Rebuild {
             erase(&mut rgba, w, h, b, &boxes);
         }
         let pm = rgba.iter().map(|c| [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]).collect();
-        let out = Pixmap::new(w as u32 * K, h as u32 * K).expect("sheet size");
+        let out = Pixmap::new(w as u32 * art_k(), h as u32 * art_k()).expect("sheet size");
         Rebuild { w, h, pm, labels, styles, font, out, at: 0 }
     }
 
@@ -607,8 +613,8 @@ fn stadium(l: f32, t: f32, rr: f32, b: f32) -> tiny_skia::Path {
 /// band 2 px in, the fill 4 px in, each band alone so a fill can be see-through), `K`× sharp, for a button's or a
 /// panel's rim, ring and fill each tinted its own colour.
 pub fn pill_layers(images: &mut Assets<Image>) -> Handle<Image> {
-    let k = K as f32;
-    let mut out = Pixmap::new(64 * K, (ICON_Y as u32 + 72) * K).expect("pill size");
+    let k = art_k() as f32;
+    let mut out = Pixmap::new(64 * art_k(), (ICON_Y as u32 + 72) * art_k()).expect("pill size");
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
     paint.set_color_rgba8(255, 255, 255, 255);
     for i in 0..3 {
@@ -672,7 +678,7 @@ fn meter_icons(out: &mut Pixmap) {
 
 /// White strokes with a dark edge, disc px.
 fn lines(out: &mut Pixmap, path: &tiny_skia::Path, w: f32, dash: Option<tiny_skia::StrokeDash>) {
-    let t = Transform::from_scale(K as f32, K as f32);
+    let t = Transform::from_scale(art_k() as f32, art_k() as f32);
     let mut paint = Paint { anti_alias: true, ..Paint::default() };
     for (col, w) in [([30, 30, 30], w + 1.6), ([245, 245, 245], w)] {
         paint.set_color_rgba8(col[0], col[1], col[2], 255);
@@ -683,7 +689,7 @@ fn lines(out: &mut Pixmap, path: &tiny_skia::Path, w: f32, dash: Option<tiny_ski
 
 /// A tennis ball: `fill` with a darker rim and two pale seams, disc px.
 fn ball(out: &mut Pixmap, cx: f32, cy: f32, r: f32, fill: [u8; 3], rim: [u8; 3]) {
-    let t = Transform::from_scale(K as f32, K as f32);
+    let t = Transform::from_scale(art_k() as f32, art_k() as f32);
     fill_rgb(out, &PathBuilder::from_circle(cx, cy, r).expect("ball"), rim, t);
     fill_rgb(out, &PathBuilder::from_circle(cx, cy, r - 1.2).expect("ball"), fill, t);
     let mut pb = PathBuilder::new();
@@ -779,7 +785,7 @@ fn edt(f: &[f32], d: &mut [f32]) {
 
 /// Clear `[x, y, w, h]` (disc px, clipped to the sheet).
 fn clear(out: &mut Pixmap, [x, y, w, h]: [f32; 4]) {
-    let k = K as f32;
+    let k = art_k() as f32;
     let (ow, oh) = (out.width() as f32, out.height() as f32);
     let (x0, y0, x1, y1) = ((x * k).clamp(0.0, ow) as u32, (y * k).clamp(0.0, oh) as u32, ((x + w) * k).clamp(0.0, ow) as u32, ((y + h) * k).clamp(0.0, oh) as u32);
     let stride = out.width();
@@ -792,7 +798,7 @@ fn clear(out: &mut Pixmap, [x, y, w, h]: [f32; 4]) {
 /// width squeezed only if it doesn't fit, centred; ring, outline, then the fill's fade over the cap height.
 pub(crate) fn stamp(out: &mut Pixmap, font: &ab_glyph::FontRef, [x, y, w, h]: [f32; 4], words: &str, l: &Look) {
     let (Some(path), Some(caps)) = (text_path(font, words), text_path(font, "H")) else { return };
-    let k = K as f32;
+    let k = art_k() as f32;
     let m = l.ew + l.rw;
     let (bw, bh) = ((w - 2.0 * m) * k, (h - 2.0 * m) * k);
     let cap = -caps.bounds().top();
@@ -936,19 +942,19 @@ fn glyph_boxes(rgba: &[u8], w: usize) -> Vec<(u16, u16, u16, u16, String)> {
 /// working each one out from scratch, in a third of the time (most of a sheet is clear or flat; it was ~70% of a
 /// sheet's rebuild, the browser's menu start waited seconds on it).
 fn upscale(pm: &[[f32; 4]], w: usize, h: usize, out: &mut Pixmap, rows: std::ops::Range<usize>) {
-    let ow = w * K as usize;
+    let ow = w * art_k() as usize;
     let at = |x: isize, y: isize| pm[(y.clamp(0, h as isize - 1) as usize) * w + x.clamp(0, w as isize - 1) as usize];
     // the quad's two extremes by "ink" (alpha, then brightness): a hard edge between them is drawn hard
     let key = |p: &[f32; 4]| p[3] * 2.0 + luma(p);
     let data = out.pixels_mut();
     for oy in rows {
-        let fy = (oy as f32 + 0.5) / K as f32 - 0.5;
+        let fy = (oy as f32 + 0.5) / art_k() as f32 - 0.5;
         let (y0, ty) = (fy.floor() as isize, fy - fy.floor());
         // the four under the last pixel: their x, and (for a quad not all one colour) the extremes and their spread
         let mut last = None;
         let (mut q, mut lo, mut hi, mut range, mut flat) = ([[0.0f32; 4]; 4], [0.0f32; 4], [0.0f32; 4], 0.0, false);
         for ox in 0..ow {
-            let fx = (ox as f32 + 0.5) / K as f32 - 0.5;
+            let fx = (ox as f32 + 0.5) / art_k() as f32 - 0.5;
             let (x0, tx) = (fx.floor() as isize, fx - fx.floor());
             if last != Some(x0) {
                 last = Some(x0);
@@ -971,7 +977,7 @@ fn upscale(pm: &[[f32; 4]], w: usize, h: usize, out: &mut Pixmap, rows: std::ops
             if !flat && range > 0.6 {
                 let t = ((key(&c) - key(&lo)) / range).clamp(0.0, 1.0);
                 // a ramp one output pixel wide across the iso-line
-                let s = ((t - 0.5) * K as f32 * range.min(1.5) + 0.5).clamp(0.0, 1.0);
+                let s = ((t - 0.5) * art_k() as f32 * range.min(1.5) + 0.5).clamp(0.0, 1.0);
                 let s = s * s * (3.0 - 2.0 * s);
                 (0..4).for_each(|i| c[i] = lo[i] + (hi[i] - lo[i]) * s);
             }
@@ -985,14 +991,14 @@ fn upscale(pm: &[[f32; 4]], w: usize, h: usize, out: &mut Pixmap, rows: std::ops
 /// [`upscale`] working every output pixel out from scratch (before P57), to check it against.
 #[cfg(test)]
 fn plain_upscale(pm: &[[f32; 4]], w: usize, h: usize, out: &mut Pixmap, rows: std::ops::Range<usize>) {
-    let ow = w * K as usize;
+    let ow = w * art_k() as usize;
     let at = |x: isize, y: isize| pm[(y.clamp(0, h as isize - 1) as usize) * w + x.clamp(0, w as isize - 1) as usize];
     let data = out.pixels_mut();
     for oy in rows {
-        let fy = (oy as f32 + 0.5) / K as f32 - 0.5;
+        let fy = (oy as f32 + 0.5) / art_k() as f32 - 0.5;
         let (y0, ty) = (fy.floor() as isize, fy - fy.floor());
         for ox in 0..ow {
-            let fx = (ox as f32 + 0.5) / K as f32 - 0.5;
+            let fx = (ox as f32 + 0.5) / art_k() as f32 - 0.5;
             let (x0, tx) = (fx.floor() as isize, fx - fx.floor());
             let q = [at(x0, y0), at(x0 + 1, y0), at(x0, y0 + 1), at(x0 + 1, y0 + 1)];
             let wt = [(1.0 - tx) * (1.0 - ty), tx * (1.0 - ty), (1.0 - tx) * ty, tx * ty];
@@ -1007,7 +1013,7 @@ fn plain_upscale(pm: &[[f32; 4]], w: usize, h: usize, out: &mut Pixmap, rows: st
             if range > 0.6 {
                 let t = ((key(&c) - key(&lo)) / range).clamp(0.0, 1.0);
                 // a ramp one output pixel wide across the iso-line
-                let s = ((t - 0.5) * K as f32 * range.min(1.5) + 0.5).clamp(0.0, 1.0);
+                let s = ((t - 0.5) * art_k() as f32 * range.min(1.5) + 0.5).clamp(0.0, 1.0);
                 let s = s * s * (3.0 - 2.0 * s);
                 (0..4).for_each(|i| c[i] = lo[i] + (hi[i] - lo[i]) * s);
             }
@@ -1074,7 +1080,7 @@ fn label(out: &mut Pixmap, font: &ab_glyph::FontRef, &(x, y, w, h, s): &Label, s
         return dot(out, [x, y, w, h].map(f32::from), st);
     }
     let Some(path) = text_path(font, s) else { return };
-    let k = K as f32;
+    let k = art_k() as f32;
     let e = st.width * k;
     let b = path.bounds();
     // a trailing space keeps its room at the box's right end (a word set before the next one in its own colour)
@@ -1107,7 +1113,7 @@ fn dot(out: &mut Pixmap, [x, y, w, h]: [f32; 4], st: &Style) {
     let r = w.min(h) / 2.0 - 0.5;
     let (cx, cy) = (x + r, y + h / 2.0);
     let c = st.rows[st.rows.len() / 2].1.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
-    let t = Transform::from_scale(K as f32, K as f32);
+    let t = Transform::from_scale(art_k() as f32, art_k() as f32);
     fill_rgb(out, &PathBuilder::from_circle(cx, cy, r).expect("dot"), st.edge.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8), t);
     fill_rgb(out, &PathBuilder::from_circle(cx, cy, r / 2.0).expect("dot"), c, t);
 }
@@ -1185,7 +1191,7 @@ mod tests {
                 }
             })
             .collect();
-        let (ow, oh) = (w as u32 * K, h as u32 * K);
+        let (ow, oh) = (w as u32 * art_k(), h as u32 * art_k());
         let [mut a, mut b] = [(); 2].map(|_| Pixmap::new(ow, oh).unwrap());
         upscale(&pm, w, h, &mut a, 0..oh as usize);
         // in bands, as the steps do
@@ -1202,8 +1208,8 @@ mod tests {
         (0..16).for_each(|i| (t[i], t[i * 16], t[8 * 16 + i], t[i * 16 + 8]) = (dark, dark, faint, faint));
         t[3 * 16 + 9] = faint; // wobble
         let out = grid(&t.concat(), 16, 16);
-        let at = |x: usize, y: usize| -> [u8; 4] { out[(y * 16 * K as usize + x) * 4..][..4].try_into().unwrap() };
-        let k = K as usize;
+        let at = |x: usize, y: usize| -> [u8; 4] { out[(y * 16 * art_k() as usize + x) * 4..][..4].try_into().unwrap() };
+        let k = art_k() as usize;
         assert_eq!((at(0, 5 * k), at(5 * k, 0), at(0, 0)), (dark, dark, dark));
         assert_eq!((at(8 * k, 5 * k), at(5 * k, 8 * k), at(8 * k, 0)), (faint, faint, dark));
         assert_eq!((at(9 * k, 3 * k), at(3 * k, 3 * k)), (paper, paper));
@@ -1221,12 +1227,12 @@ mod tests {
             }
         }
         let out = rebuild(w as usize, h as usize, &rgba, &[(8, 8, 48, 16, "Ok")], HEAVY);
-        assert_eq!((out.width(), out.height()), (w * K, h * K));
+        assert_eq!((out.width(), out.height()), (w * art_k(), h * art_k()));
         let px = |x: u32, y: u32| out.pixel(x, y).unwrap().demultiply();
         assert_eq!(px(2, 2).alpha(), 0, "outside the box: cleared");
         let inked: Vec<_> = (0..out.height()).flat_map(|y| (0..out.width()).map(move |x| (x, y))).filter(|&(x, y)| px(x, y).alpha() > 128).collect();
         let (minx, maxx) = (inked.iter().map(|p| p.0).min().unwrap(), inked.iter().map(|p| p.0).max().unwrap());
-        assert!(minx >= 8 * K - 2 && maxx <= 56 * K + 2, "fits its box: {minx}..{maxx}");
+        assert!(minx >= 8 * art_k() - 2 && maxx <= 56 * art_k() + 2, "fits its box: {minx}..{maxx}");
         assert!(inked.iter().any(|&(x, y)| px(x, y).red() > 240), "white fill");
         assert!(inked.iter().any(|&(x, y)| px(x, y).red() < 20), "black ring");
     }
@@ -1273,7 +1279,7 @@ mod tests {
         }
         let out = rebuild(w as usize, h as usize, &rgba, &[(4, 4, 7, 7, ".")], HEAVY);
         let px = |x: u32, y: u32| out.pixel(x, y).unwrap().demultiply();
-        let k = K;
+        let k = art_k();
         assert!(px(7 * k + k / 2, 7 * k + k / 2).red() > 240, "white middle");
         assert!(px(5 * k, 7 * k + k / 2).red() < 40 && px(5 * k, 7 * k + k / 2).alpha() > 200, "dark ring");
         assert_eq!(px(4 * k + 1, 4 * k + 1).alpha(), 0, "round: the corner is clear");
@@ -1285,11 +1291,11 @@ mod tests {
     #[test]
     fn stamps_and_icons_ink_their_cells() {
         let font = ab_glyph::FontRef::try_from_slice(HEAVY).unwrap();
-        let mut out = Pixmap::new(128 * K, 64 * K).unwrap();
+        let mut out = Pixmap::new(128 * art_k(), 64 * art_k()).unwrap();
         let gold = look([255, 240, 130], [230, 160, 20], [90, 50, 10], 2.5, 0.15);
         stamp(&mut out, &font, [20.0, 10.0, 64.0, 41.0], "VS", &gold);
         let ink = |out: &Pixmap, [x, y, w, h]: [f32; 4]| {
-            let k = K as f32;
+            let k = art_k() as f32;
             (0..out.height()).flat_map(|py| (0..out.width()).map(move |px| (px, py))).filter(|&(px, py)| out.pixel(px, py).unwrap().alpha() > 0).all(|(px, py)| {
                 let (px, py) = (px as f32 / k, py as f32 / k);
                 px >= x - 0.5 && px <= x + w + 0.5 && py >= y - 0.5 && py <= y + h + 0.5
@@ -1302,13 +1308,13 @@ mod tests {
                 assert!(a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0, "{a:?} overlaps {b:?}");
             }
         }
-        let mut sheet = Pixmap::new(64 * K, (ICON_Y as u32 + 72) * K).unwrap();
+        let mut sheet = Pixmap::new(64 * art_k(), (ICON_Y as u32 + 72) * art_k()).unwrap();
         meter_icons(&mut sheet);
         if let Ok(dir) = std::env::var("HST_MENU_ART") {
             image::save_buffer(format!("{dir}/pill_icons.png"), sheet.data(), sheet.width(), sheet.height(), image::ColorType::Rgba8).unwrap();
         }
         for r in [BALL, BALL_OFF, BOUNCE, SPEED] {
-            let k = K as f32;
+            let k = art_k() as f32;
             let lit = (r[1] * k) as u32..((r[1] + r[3]) * k) as u32;
             assert!(lit.flat_map(|y| ((r[0] * k) as u32..((r[0] + r[2]) * k) as u32).map(move |x| (x, y))).any(|(x, y)| sheet.pixel(x, y).unwrap().alpha() > 128), "{r:?} inked");
         }
