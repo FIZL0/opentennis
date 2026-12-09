@@ -58,3 +58,11 @@ view at the "Space Replay" hint). That is out of replay scope.
 - The original game never had court mods, so the fallback order is our design. It is presentation only, with
   no oracle proof.
 - Other court mods were not checked by eye.
+
+## Review
+Fresh spec review: fixed the bug it found, where a replay's post-point cut-away eye was learned as a match camera eye.
+Kept as designed: 8 frames of grace for a running shot; the code lives in replay_camera/ rather than the task line's
+instant_replay files. Noted, not changed:
+- the ground plan comes from opaque triangles only, so a court whose outer shell is masked gets a smaller plan;
+- the ray test is a linear scan with a box prefilter (fine at this court's ~3k triangles; a dense mesh may want a grid);
+- a re-pick advances the replay's own pick counters on mod courts.
