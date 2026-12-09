@@ -125,9 +125,26 @@ pub(super) fn hide_ball(g: Res<Game>, mut q: Query<&mut Visibility, Or<(With<sup
 
 /// An emote reuses the post-point reaction motions, but a mod's own clip of one keeps its facing while emoted: the
 /// reaction's turn (`CharacterData::reaction_turn`) is for the post-point shots only. Draw-side only.
-pub(super) fn own_facing(g: Res<Game>, q: Query<(Entity, &super::Figure, Has<crate::character::OwnFacing>)>, mut commands: Commands) {
-    for (e, f, has) in &q {
-        let emoting = g.players.get(f.0).is_some_and(|p| p.emote > 0);
+/// B1065: kept until the next motion takes over, not just while the match counts the emote: the count runs out a tick
+/// before, and the turn put in for that tick spun the body round at once (the next motion eased out of the spun pose).
+pub(super) fn own_facing(
+    g: Res<Game>,
+    q: Query<(Entity, &super::Figure, Option<&crate::character::Motion>, Has<crate::character::OwnFacing>)>,
+    mut emoted: Local<bevy::platform::collections::HashMap<Entity, u32>>,
+    mut commands: Commands,
+) {
+    emoted.retain(|e, _| q.contains(*e));
+    for (e, f, m, has) in &q {
+        let counting = g.players.get(f.0).is_some_and(|p| p.emote > 0);
+        // the motion set the emote started, while it's still the one drawn
+        let sets = m.map(|m| m.sets);
+        if counting && let Some(s) = sets {
+            emoted.insert(e, s);
+        }
+        let emoting = counting || emoted.get(&e).is_some_and(|s| Some(*s) == sets);
+        if !emoting {
+            emoted.remove(&e);
+        }
         match (emoting, has) {
             (true, false) => _ = commands.entity(e).insert(crate::character::OwnFacing),
             (false, true) => _ = commands.entity(e).remove::<crate::character::OwnFacing>(),
@@ -881,5 +898,46 @@ mod match_tests {
             }
         }
         panic!("no second serve");
+    }
+
+    /// B1065: a mod's own emote clip keeps its own facing for as long as it's drawn, its last tick too (the match's
+    /// emote count runs out a tick before the next motion takes over): without, the reaction's turn spun the body
+    /// round for that tick and the next motion eased out of the spun pose. Needs the ISO and `mods/hst-mods`.
+    #[test]
+    fn a_mods_emote_keeps_its_facing_to_the_end() {
+        const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/hst-mods/oob_pc13_suzuki");
+        if !hst_data::fixture::has_iso() || !std::path::Path::new(ROOT).is_dir() {
+            return eprintln!("no ISO or mods/hst-mods, skipped");
+        }
+        let m = crate::mods::read(std::path::Path::new(ROOT)).unwrap();
+        // held back as it flicks (the report), and neutral
+        for back in [false, true] {
+            let mut a = modded([false, true, false, false], vec![], Some(m.clone()));
+            a.add_systems(FixedUpdate, super::own_facing.after(motions));
+            let held = Pad { ly: if back { 0xff } else { 0x80 }, ..IDLE };
+            let mut pads = vec![[IDLE, held, IDLE, IDLE]; 300];
+            pads[10][1] = Pad { rx: 0, ry: 0x80, ..held };
+            a.insert_resource(Replay(pads.into_iter().collect()));
+            let f = a.world_mut().query::<(Entity, &Figure)>().iter(a.world()).find(|(_, f)| f.0 == 1).unwrap().0;
+            let (mut emote_set, mut drawn, mut out) = (None, 0, false);
+            for t in 0..300 {
+                step(&mut a);
+                let m = a.world().get::<character::Motion>(f).unwrap();
+                let (id, sets) = (m.id, m.sets);
+                let own = a.world().get::<crate::character::OwnFacing>(f).is_some();
+                if t == 10 {
+                    assert_eq!(id, MOTIONS[2], "no emote, back {back}");
+                    emote_set = Some(sets);
+                }
+                if emote_set == Some(sets) {
+                    drawn += 1;
+                    assert!(own, "back {back}: the emote clip drawn without its own facing at tick {t}");
+                } else if emote_set.is_some() {
+                    assert!(!own, "back {back}: own facing kept on motion {id:#x} after the emote, tick {t}");
+                    out = true;
+                }
+            }
+            assert!(out && drawn > 10, "back {back}: the emote drawn {drawn} ticks, over {out}");
+        }
     }
 }
