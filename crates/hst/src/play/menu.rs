@@ -1040,7 +1040,7 @@ fn step(
 }
 
 /// P148: `HST_PAUSE_FOR=<seconds>` (with `HST_PAUSE`) presses Start that long after the timed pause opened, once: a
-/// pause → play run for frame logs (`HST_FPS=1`).
+/// pause → play run for frame logs (`HST_FPS=1`). Not with `HST_PAUSE_SETTINGS`: a Settings screen keeps it open.
 fn timed_close(now: f32) -> bool {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let secs = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok());
