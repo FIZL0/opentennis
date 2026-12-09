@@ -946,6 +946,10 @@ pub fn replay_mirror(n: u8, side: bool) -> bool {
     }
 }
 
+/// B1029b: ticks the fast-forwarded replay's first shot holds before it hands over to the shot numbered after it
+/// (seen on the original: 0x5f → 0x60 and 0x5d → 0x5e, 18 ticks apart).
+pub const FIRST_SHOT_HOLD: i32 = 18;
+
 /// What a replay pick knows of a player: the costume (0..9) and the character.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Look {
@@ -1017,6 +1021,15 @@ impl ReplayPicks {
             n = next();
         }
         self.last = n;
+        n
+    }
+
+    /// B1029b: the shot a fast-forwarded replay opens on (the game's own replay of a point with no marked shot), the
+    /// first-shot list's in turn. It hands over to the shot numbered after it (`FIRST_SHOT_HOLD` ticks on).
+    pub fn first_shot(&mut self) -> u8 {
+        let list = self.lists.serve;
+        let n = list[self.serve % list.len()];
+        self.serve += 1;
         n
     }
 

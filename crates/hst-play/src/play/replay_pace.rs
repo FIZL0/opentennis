@@ -345,6 +345,24 @@ pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virt
     }
 }
 
+/// B1029b: what the replay cameras read of the playing replay's pacing (`replay_camera::hold`).
+impl Pace {
+    /// The playing replay's first drawn tick (the skip's last), once it is planned.
+    pub(super) fn first_drawn(&self) -> Option<i32> {
+        self.replay.as_ref().map(|_| self.from.0 - 1)
+    }
+
+    /// The game's own replay of a point with no marked shot: it shows the point's end at half speed.
+    pub(super) fn half_speed(&self) -> bool {
+        self.replay.is_some() && self.from.1 == Slow::Marked(Mark::None)
+    }
+
+    /// The frames replay tick `tick` stays on screen (1 at full speed).
+    pub(super) fn frames(&self, tick: i32) -> u32 {
+        self.replay.as_ref().map_or(1, |shots| between(shots, self.from, self.replay_lead, tick) + 1)
+    }
+}
+
 /// B1025: the most ticks' worth of real time one frame of a shown replay runs.
 const REPLAY_FRAME_TICKS: u32 = 3;
 

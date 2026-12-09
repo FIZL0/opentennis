@@ -197,7 +197,10 @@ fn slowed_and_cut_away(f: &[Frame]) {
         let frames = |t: i32| held.iter().find(|h| h.0 == t).map_or(0, |h| h.1);
         if let Some(first) = close.first() {
             eprintln!("replay {replays}: close-up from tick {} for {} frames, ticks before/at it {}/{} frames", first.0, close.len(), frames(first.0 - 1), frames(first.0));
-            if frames(first.0 - 1) == 1 && frames(first.0) > 1 && close.len() >= 60 {
+            // B1029b: or it opens the drawn replay (the skip's last tick, its tick before unseen) and slows within the
+            // next few ticks, from its hitter's swing
+            let opens = frames(first.0 - 1) == 0 && (1..=3).any(|k| frames(first.0 + k) > 1);
+            if (frames(first.0 - 1) == 1 && frames(first.0) > 1 || opens) && close.len() >= 60 {
                 slowed += 1;
             }
         }

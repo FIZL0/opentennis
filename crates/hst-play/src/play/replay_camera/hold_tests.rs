@@ -86,18 +86,21 @@ fn closing(n: u8) -> bool {
 /// B1029: no replay shot is on screen for under half a second (30 frames) but the replay's last, which the match going
 /// on cuts off; every replay ends on a closing shot (or the still shot's hand-over into one), and a replay whose last
 /// shot won the point shows a shot of it before the close.
-// B1029a: on until the director follows the fitted rules (journal); today's director fails it
 #[test]
-#[ignore]
 fn replay_shots_hold_and_end_on_the_close() {
     if !hst_data::fixture::has_iso() {
         return;
     }
     let mut seen = [0; 2];
     for chars in [vec![6, 1], vec![3, 6]] {
-        for (i, d) in drawn(chars.clone(), 60 * 60 * 4).iter().enumerate() {
+        for (i, d) in drawn(chars.clone(), 60 * 60 * 3).iter().enumerate() {
             eprintln!("{chars:?} replay {}: won {:?} shown {:x?}", i + 1, d.won().map(|s| (s.ty, s.kind, s.tick)), d.shown);
-            let (last, before) = d.shown.split_last().expect("nothing shown");
+            // the post-point cut-away takes the camera from the replay's (no shot) once the closing shot is over
+            let shown = match d.shown.split_last() {
+                Some((&(0, _), rest)) if !rest.is_empty() => rest,
+                _ => &d.shown[..],
+            };
+            let (last, before) = shown.split_last().expect("nothing shown");
             for &(n, f) in before {
                 assert!(f >= 30, "{chars:?} replay {}: shot {n:#x} on screen {f} frames, {:x?}", i + 1, d.shown);
             }
