@@ -378,12 +378,16 @@ const MAX_SCALE: f32 = 1.25;
 /// The foot: the navy bar's and Resume's height, Resume's width.
 const FOOT_H: f32 = 40.0;
 const START_W: f32 = 190.0;
+/// B1071: the top of the bottom info line's bar (`Draw::info`), on the 448-unit screen.
+const INFO_TOP: f32 = 404.0;
 
 /// The Continue screen over the main one.
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
-    let (top, foot) = super::home::span(&m.grid);
-    // B750: a tall view's room above and below the 4:3 screen too
-    let (top, foot) = (top + m.grid.view[1].min(0.0), foot + (m.grid.view[3] - 432.0).max(0.0));
+    let (top, _) = super::home::span(&m.grid);
+    // B750: a tall view's room above the 4:3 screen too
+    let top = top + m.grid.view[1].min(0.0);
+    // B1071: the foot ends above the bottom info line (as the Find a lobby page's foot)
+    let foot = INFO_TOP - m.grid.view[1] - 4.0;
     let e = m.grid.extra;
     // the wall and a gold band with the Continue tab (the tab is Back for the pointer; the main screen's draw puts
     // its "<" on it)
@@ -399,7 +403,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     } else {
         format!("{n} saved · newest first · keeps {}", save_game::KEEP)
     };
-    d.outlined(|d| frame::dotted(d, &sub, l + 4.0, top - 4.0, 14.0, r - l - 8.0, WHITE, false));
+    // B1071: in the bottom info line, as the mode menus' hint
+    d.info(&sub);
     // the foot: the navy bar and Resume (Resume alone across on a narrow view, the bar over it)
     // B750: up to a 4:3 view's width, so the bar's court and length aren't cut short
     let narrow = r - l < 700.0;
@@ -751,6 +756,26 @@ pub(super) mod tests {
                 assert!(s > 0.4, "{a} {n}: {s}");
                 // B805: one save's card is as big as one of five's
                 assert_eq!(s, grid(save_game::KEEP, save_game::KEEP, MAX_SCALE, room).1, "{a} {n}");
+            }
+        }
+    }
+
+    /// B1071: the saved-count line is the bottom info line (as the mode menus' hint), not a line under the title tab,
+    /// and the cards, the bar and Resume end above that line's bar at every aspect.
+    #[test]
+    fn count_line_is_the_info_line() {
+        let t = crate::play::main_menu::pointer::tests::text_with_mods(0);
+        for a in [9.0 / 19.5, 3.0 / 4.0, 4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0] {
+            let mut m = with_saves(3);
+            m.saved.open = true;
+            m.grid = crate::play::main_menu::Grid::fit(a);
+            let d = crate::play::main_menu::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+            assert_eq!(d.said, format!("3 saved · newest first · keeps {}", save_game::KEEP), "{a}");
+            let line = INFO_TOP - m.grid.view[1];
+            let rows: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, pointer::Act::Row(..))).collect();
+            assert!(rows.len() >= 4, "{a}: the cards and Resume");
+            for h in rows {
+                assert!(h.rect[1] + h.rect[3] <= line - 2.0, "{a}: {:?} under the info line at {line}", h.rect);
             }
         }
     }
