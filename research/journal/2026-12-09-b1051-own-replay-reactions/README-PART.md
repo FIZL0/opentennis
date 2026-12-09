@@ -43,7 +43,7 @@ The open questions in `SPEC.md` are answered there, and that section now reads "
   turns it into a □ replay from the serve, but the point keeps the own-replay skips (no team-reaction pick, voice still
   draws once at reaction frame 5). After that tick, □ changes nothing. This was measured on PCSX2 slot 4. Our port
   takes □ for all 7 ticks of the delay and drops the skips. That gap is in `instant_replay.rs` (`buttons`,
-  `own_replay`), outside the task's listed files.
+  `own_replay`), outside the task's listed files (filed as B1058).
 - The replay's cut-away is the point's only one. Its choice state (the next shot from each list, the orbit side) must
   move once, in the replay. The framing is checked by eye: a side-by-side screenshot at reaction frame 5.
 - New probe runs: `context/b1051/probe2.py` and `probe3.py`, with logs in `context/b1051/run2/` (plain, force,
@@ -71,11 +71,10 @@ muted the voice). A failing test belongs to the port phase.
 ## Next (port phase)
 
 Implement from `SPEC.md` and the recordings in `context/b1051/`, with the decompile locked (`.cleanroom`,
-`tools/guard_decomp.py`). Files: `play.rs`, `reaction_voices.rs`, `cutaway.rs`, `instant_replay.rs`, and
+`tools/guard_decomp.py`). Files: `play.rs`, `reaction_voices.rs`, `cutaway.rs`, and
 `instant_replay/resume.rs`, plus the task's own files. Also:
 
-- the finish banner only in the replay for an own-replay point;
-- □ taken only on the tick the board's pause ends, with the own-replay skips kept (`instant_replay.rs`);
+- filed as follow-ups B1058 (□ in the replay's wait) and B1059 (finish banner), outside this task's files;
 - the cut-away choice state moved once per own-replay point.
 
 Prove it with a test on our sim:

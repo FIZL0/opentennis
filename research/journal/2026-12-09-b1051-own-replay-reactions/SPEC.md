@@ -16,16 +16,19 @@ samples themselves (B1034 already ports the instant-replay voice keys).
 
 - **Own replay coming**: the game's own instant replay has been decided for this point (at the point's end, by the
   replay decision, and our Replays setting lets it start), and has not started yet. Waiting for the scoreboard pause
-  to end and the replay delay counts as "coming".
-- **Own-replay point**: from that replay decision until the next serve's set-up, including the replay itself and its
-  post-point.
+  to end and the replay delay counts as "coming". A □ on the tick the board's pause ends overrides it (R6); △ can
+  also set it (R7).
+- **Own-replay point**: from that replay decision until the next serve set-up that does not start a replay, including
+  the replay itself and its post-point, whichever replay plays (R6).
 - **Own replay**: the replay that the decision above starts. A replay asked for with the square or triangle button is
-  not an own replay, and nothing in this spec applies to it except where a rule says so.
+  not an own replay, except the case in R7, and nothing in this spec applies to it except where a rule says so (R6, R7).
 - **Reaction**: the players' celebration or dejection after a point, with its motions, team pick and voices.
 - **Reaction frame N**: N frames after the reaction started (frame 0 is the start).
 - **Post-point**: the stretch after a point ends, before the next serve is set up.
 - **Shared generator**: the one random generator that the match and the reactions draw from. "Draws" are the number
-  of values taken from it. The generator is restarted at each serve set-up.
+  of values taken from it. The generator is restarted at each serve set-up. A replay's start puts back the state the
+  replayed point's serve set-up had, whatever started the replay (measured: the same count at the start of the forced
+  replay and of the □ replay).
 
 ## Rules
 
@@ -55,7 +58,8 @@ logic; the first two were not reached in the measured rally):
   game, set or match won, or for any call other than a fault, let or net. Our port already does this (the crowd's
   cheer rule reads the replay decision), so nothing changes there.
 
-R2. Without an own replay (a normal point, or a replay asked for with square or triangle), the reaction starts 31
+R2. Outside an own-replay point (a normal point, or a replay asked for with square or triangle on such a point), the
+reaction starts 31
 frames after the point's end in this rally. The count is the same live and in a replay. In doubles, each player draws
 once from the shared generator for the team-reaction pick at reaction start (4 draws in total). Without an own replay
 there is also one draw at reaction frame 5 for the reaction voice.
@@ -103,12 +107,12 @@ picture came 7 ticks after that, 38 ticks after the point's end. While the repla
   keys themselves were not logged in this run). The live post-point stays idle: the □ replay starts at the end of
   that tick.
 - After that tick, □ changes nothing. A press landing one tick later left the game's own replay as it was.
-So "own-replay point" (Terms) means: an own replay was decided for this point. It lasts until the next serve set-up
-that is not the start of a replay, whatever replay finally plays. "Own replay coming" means the decided replay has not
-been committed or overridden yet.
+So the own-replay point (Terms) lasts whatever replay finally plays. "Own replay coming" lasts through the 7-tick
+delay after the commit, until the replay starts (measured), unless the □ above overrode it.
 
 R7. △ in a replay's post-point (asking for the replay again) marks the replay it asks for as "coming" in the same
-way. That replay is then the game's own replay while it plays. It does not make the point an own-replay point if it
+way. That replay then counts as the game's own replay while it plays, the one exception to the Terms rule that a
+button-asked replay is not an own replay. It does not make the point an own-replay point if it
 was not one already. Read from the original's logic, not measured, and outside this task: the port leaves △ as it is.
 
 Ordering summary for one own-replay point:
