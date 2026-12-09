@@ -32,6 +32,10 @@ pub(super) struct Saved {
     /// F126: a save's controllers step is open (its seats on the controllers screen before the match): the menu as it
     /// was before it, put back by Back.
     resume_was: Option<ResumeWas>,
+    /// F126: the step's seats still wait for today's guess, which needs the gamepads ([`resume_prefill`]).
+    prefill: bool,
+    /// F126: its Start pressed: the match plays the seats as the screen left them ([`launch_flags`]).
+    picked: bool,
 }
 
 /// F126: what the controllers step of a resumed save changes on the menu: its mode, seats, computer players, picks and
@@ -104,7 +108,7 @@ impl Menu {
 
     /// Back from a match: read the saves again (it may have saved or finished one).
     pub(super) fn saved_stale(&mut self) {
-        (self.saved.loaded, self.saved.open, self.saved.ask, self.saved.launch, self.saved.resume_was) = (false, false, None, None, None);
+        (self.saved.loaded, self.saved.open, self.saved.ask, self.saved.launch, self.saved.resume_was, self.saved.picked) = (false, false, None, None, None, false);
     }
 
     /// The main list's Continue card chosen: B931: it always opens the screen, one save or several, Online on or off;
@@ -170,7 +174,7 @@ impl Menu {
     /// One press while the Continue screen is open (it takes them all); returns whether it was.
     pub(super) fn continue_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         // a press on the main screen: no save is on its way into a match (its Rematch plays the menu's setup)
-        (self.saved.launch, self.saved.resume_was) = (None, None);
+        (self.saved.launch, self.saved.resume_was, self.saved.picked) = (None, None, false);
         if !self.saved.open {
             return false;
         }
@@ -246,23 +250,30 @@ impl Menu {
     }
 
     /// F126: save `h` chosen by `dev`: the controllers screen with its seats, its human seats on today's guess
-    /// ([`resume_seats`]) and its computer players fixed, its players on their picks.
+    /// (`remap`, put on by [`resume_prefill`] once the gamepads are known) and its computer players fixed, its players
+    /// on their picks.
     fn resume_assign(&mut self, h: &Head, dev: Dev, out: &mut Vec<Effect>) {
         self.saved.resume_was = Some(ResumeWas { doubles: self.doubles, seats: self.seats, bots: self.bots, players: self.players, sel: self.sel });
-        let pads = h.setup.flags.iter().position(|f| f == "--pads").and_then(|i| h.setup.flags.get(i + 1)).map_or("", String::as_str);
         self.doubles = !h.setup.singles;
-        (self.seats, self.bots) = resume_seats(pads, &self.seats, dev);
         for p in 0..4 {
             self.players[p] = if p < self.players() { self.save_player(h, p) } else { Player::fresh() };
         }
-        // the device that chose drives the screen, wherever it sits
-        let n = self.players();
-        self.assign_lead = (self.seats[self.first_seat()] != Some(dev)).then_some(dev);
+        (self.saved.prefill, self.saved.picked) = (true, false);
+        self.resume_seat(&[], dev);
         (self.assign_was, self.keep, self.held) = (None, None, false);
-        self.sel = (0..n).find(|&p| !self.bots[p]).unwrap_or(0);
+        self.sel = (0..self.players()).find(|&p| !self.bots[p]).unwrap_or(0);
         self.saved.open = false;
         self.screen = Screen::Assign;
         out.push(Effect::Sound(2));
+    }
+
+    /// F126: the step's seats on today's guess with gamepads `pads` (sorted), `dev` (the one that chose the save)
+    /// driving the screen wherever it sits.
+    fn resume_seat(&mut self, pads: &[Entity], dev: Dev) {
+        let (Some(was), Some(flags)) = (&self.saved.resume_was, &self.saved.launch) else { return };
+        let saved = flags.iter().position(|f| f == "--pads").and_then(|i| flags.get(i + 1)).map_or("", String::as_str);
+        (self.seats, self.bots) = resume_seats(saved, &was.seats, pads);
+        self.assign_lead = (self.seats[self.first_seat()] != Some(dev)).then_some(dev);
     }
 
     /// F126: save `h`'s match player `p` as a ready pick: its character (or mod) and costume.
@@ -284,7 +295,7 @@ impl Menu {
     pub(super) fn resume_assign_leave(&mut self, keep: bool, out: &mut Vec<Effect>) -> bool {
         let Some(was) = self.saved.resume_was.take() else { return false };
         if keep {
-            self.screen = Screen::Playing;
+            (self.screen, self.saved.picked) = (Screen::Playing, true);
             out.extend([Effect::Sound(2), Effect::Launch]);
             return true;
         }
@@ -393,32 +404,50 @@ pub(super) fn launch_flags(m: &Menu, pads: &[Entity]) -> Option<Vec<String>> {
     let mut a = m.saved.launch.clone()?;
     if let Some(i) = a.iter().position(|f| f == "--pads").filter(|i| i + 1 < a.len()) {
         let seats: Vec<Option<Dev>> = m.seats.to_vec();
-        a[i + 1] = remap(&a[i + 1], &seats, pads);
+        // F126: after its controllers step, the seats as it left them (a human seat left open plays as the computer)
+        a[i + 1] = if m.saved.picked { picked(&a[i + 1], &seats, pads) } else { remap(&a[i + 1], &seats, pads) };
     }
     Some(a)
 }
 
-/// F126: today's guess at save `--pads` value `saved` as the controllers screen's seats and computer players: a human
-/// seat keeps the menu's device on it (`seats`), the others take `dev` (the one that chose the save), the keyboard and
-/// the menu's other devices in order; a seat with none left stays open for a controller to join; the rest are computers.
-fn resume_seats(saved: &str, seats: &[Option<Dev>; 4], dev: Dev) -> ([Option<Dev>; 4], [bool; 4]) {
+/// F126: today's guess at save `--pads` value `saved` ([`remap`] with the menu's `seats` and the sorted gamepads `pads`)
+/// as the controllers screen's seats and computer players: a human seat with no device left stays open for a controller
+/// to join; the rest are computers.
+fn resume_seats(saved: &str, seats: &[Option<Dev>; 4], pads: &[Entity]) -> ([Option<Dev>; 4], [bool; 4]) {
     use super::controls::Seat;
     let human: Vec<bool> = saved.split(',').take(4).map(|s| Seat::parse(s).is_some()).collect();
-    let real = |d: &Option<Dev>| matches!(d, Some(Dev::Keys | Dev::Pad(_)));
-    let mut out = [None; 4];
-    for p in (0..human.len()).filter(|&p| human[p] && real(&seats[p])) {
-        if !out.contains(&seats[p]) {
-            out[p] = seats[p];
-        }
+    let guess: Vec<Option<Seat>> = remap(saved, seats, pads).split(',').map(Seat::parse).collect();
+    let dev = |p: usize| match guess.get(p).copied().flatten() {
+        Some(Seat::Keys) => Some(Dev::Keys),
+        Some(Seat::Pad(i)) => pads.get(i).map(|&e| Dev::Pad(e)),
+        None => None,
+    };
+    (std::array::from_fn(|p| dev(p).filter(|_| p < human.len() && human[p])), std::array::from_fn(|p| p < human.len() && !human[p]))
+}
+
+/// F126: `--pads` value `saved` with its human seats on the devices the controllers step left on them (`seats`), none
+/// moved in; a seat with none plays as the computer.
+fn picked(saved: &str, seats: &[Option<Dev>], pads: &[Entity]) -> String {
+    use super::controls::Seat;
+    let out: Vec<Option<Seat>> = saved
+        .split(',')
+        .enumerate()
+        .map(|(p, s)| match (Seat::parse(s), seats.get(p).copied().flatten()) {
+            (Some(_), Some(Dev::Keys)) => Some(Seat::Keys),
+            (Some(_), Some(Dev::Pad(e))) => pads.iter().position(|x| *x == e).map(Seat::Pad),
+            _ => None,
+        })
+        .collect();
+    Seat::flag(&out)
+}
+
+/// F126: once a frame (`step_sys`, after the presses): a save's controllers step just opened takes today's guess at its
+/// seats, now that the gamepads `pads` (sorted) are known.
+pub(super) fn resume_prefill(m: &mut Menu, pads: &[Entity]) {
+    if std::mem::take(&mut m.saved.prefill) && m.resume_seats_fixed() {
+        let dev = m.assign_lead.or(m.seats[m.first_seat()]).unwrap_or(Dev::Keys);
+        m.resume_seat(pads, dev);
     }
-    let mut free = [Some(dev), Some(Dev::Keys)].into_iter().chain(seats.iter().copied().filter(real));
-    for p in 0..human.len() {
-        if human[p] && out[p].is_none() {
-            out[p] = free.find(|d| !out.contains(d)).flatten();
-        }
-    }
-    let bots = std::array::from_fn(|p| p < human.len() && !human[p]);
-    (out, bots)
 }
 
 /// `--pads` value `saved` with its human seats on today's devices (`seats` the menu's, `pads` the sorted gamepads).
@@ -447,6 +476,7 @@ fn remap(saved: &str, seats: &[Option<Dev>], pads: &[Entity]) -> String {
 
 /// The match started from a save (after "starting the match"): it goes into the match once it's set up.
 pub(super) fn started(m: &mut Menu) {
+    m.saved.picked = false;
     if m.saved.launch.take().is_some()
         && let Some(save) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take()
     {
@@ -456,7 +486,7 @@ pub(super) fn started(m: &mut Menu) {
 
 /// The match start called off before it began: nothing resumes.
 pub(super) fn cancelled(m: &mut Menu) {
-    m.saved.launch = None;
+    (m.saved.launch, m.saved.picked) = (None, false);
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
@@ -839,10 +869,12 @@ pub(super) mod tests {
         let pad = bevy::prelude::World::new().spawn_empty().id();
         let mut m = with_saves(1);
         m.saved.list[0] = Card { path, head: h, refusal: None };
-        m.seats = [Some(Dev::Keys), Some(Dev::Pad(pad)), None, None];
+        // the pad isn't on a menu seat: today's guess puts it on the other human seat
+        m.seats = [Some(Dev::Keys), None, None, None];
         let mut fx = Vec::new();
         m.continue_chosen(Dev::Keys, &mut fx);
         m.continue_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut fx);
+        resume_prefill(&mut m, &[pad]);
         assert_eq!((m.screen, m.doubles, m.saved.open), (Screen::Assign, true, false));
         assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), None, Some(Dev::Pad(pad)), None], [false, true, false, true]));
         assert_eq!((0..4).map(|p| m.pick(p)).collect::<Vec<_>>(), [(Who::Disc(6), 2), (Who::Disc(11), 1), (Who::Disc(0), 0), (Who::Disc(9), 3)]);
@@ -860,10 +892,11 @@ pub(super) mod tests {
         let fx = m.step(Dev::Keys, Press { back: true, ..Default::default() });
         assert!(!fx.iter().any(|e| matches!(e, Effect::Launch)));
         assert_eq!((m.screen, m.saved.open, m.doubles, m.sel), (Screen::Main, true, false, 0));
-        assert_eq!(m.seats, [Some(Dev::Keys), Some(Dev::Pad(pad)), None, None]);
+        assert_eq!(m.seats, [Some(Dev::Keys), None, None, None]);
         assert_eq!(launch_flags(&m, &[pad]), None);
         // again, and Start: the match
         m.continue_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut Vec::new());
+        resume_prefill(&mut m, &[pad]);
         assert_eq!(m.screen, Screen::Assign);
         let fx = m.step(Dev::Keys, Press { name: true, ..Default::default() });
         assert!(fx.iter().any(|e| matches!(e, Effect::Launch)));
@@ -872,14 +905,18 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// F126: the guess at a save's seats: the menu's devices where they are, the chooser, the keyboard, the rest open.
+    /// F126: the guess at a save's seats is `remap`'s: the menu's devices where they are, then the keyboard and the
+    /// pads in order (one not on a menu seat too); a human seat with none left stays open, the rest are computers.
     #[test]
     fn resume_seats_guess() {
-        let (p0, p1) = (Dev::Pad(Entity::from_raw_u32(5).unwrap()), Dev::Pad(Entity::from_raw_u32(7).unwrap()));
-        assert_eq!(resume_seats("k,-", &[Some(p1), None, None, None], p1), ([Some(p1), None, None, None], [false, true, false, false]));
-        assert_eq!(resume_seats("-,k", &[Some(p0), None, None, None], p0), ([None, Some(p0), None, None], [true, false, false, false]));
-        assert_eq!(resume_seats("0,1,k,-", &[Some(p0), None, None, Some(p1)], p0), ([Some(p0), Some(Dev::Keys), Some(p1), None], [false, false, false, true]));
-        assert_eq!(resume_seats("0,1,k,2", &[Some(Dev::Keys), None, None, None], Dev::Keys), ([Some(Dev::Keys), None, None, None], [false; 4]));
+        let (e0, e1) = (Entity::from_raw_u32(5).unwrap(), Entity::from_raw_u32(7).unwrap());
+        let (p0, p1) = (Dev::Pad(e0), Dev::Pad(e1));
+        assert_eq!(resume_seats("k,-", &[Some(p1), None, None, None], &[e0, e1]), ([Some(p1), None, None, None], [false, true, false, false]));
+        assert_eq!(resume_seats("-,k", &[Some(p0), None, None, None], &[e0]), ([None, Some(Dev::Keys), None, None], [true, false, false, false]));
+        assert_eq!(resume_seats("0,1,k,-", &[Some(p0), None, None, Some(p1)], &[e0, e1]), ([Some(p0), Some(Dev::Keys), Some(p1), None], [false, false, false, true]));
+        assert_eq!(resume_seats("0,1,k,2", &[Some(Dev::Keys), None, None, None], &[]), ([Some(Dev::Keys), None, None, None], [false; 4]));
+        // after the step, the seats as it left them: an open human seat plays as the computer, no device moved in
+        assert_eq!(picked("k,-,0,-", &[None, None, Some(p0), None], &[e0, e1]), "-,-,0,-");
     }
 
     /// The cards fit their room at every aspect ratio: inside it, never wider than it, scaled as one.

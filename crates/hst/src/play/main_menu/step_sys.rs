@@ -229,6 +229,8 @@ pub(super) fn step(
         if k != Press::default() {
             fx.extend(menu.step(dev, k));
         }
+        // F126: a save's controllers step just opened: its seats on today's guess
+        continue_screen::resume_prefill(&mut menu, &pads);
         // B815: back home from a tile's page, on that tile from this frame on
         menu.club_return();
         for e in fx {
