@@ -23,6 +23,9 @@ pub use hst_play::*;
 mod challenge_career;
 // B1002: a lost graphics device recovers with lighter graphics
 mod gpu_recover;
+// B1039: GL ES programs kept on disk between launches
+#[cfg(not(target_arch = "wasm32"))]
+mod gl_programs;
 mod loading;
 mod mash;
 mod sandbox;
@@ -510,6 +513,9 @@ fn start(argv: Vec<String>) {
     render_mode::apply(&mut render, &saved, settings_file.parent().filter(|_| !bg));
     // B1002: the same settings make the device again after a loss
     app.insert_resource(gpu_recover::RenderSettings(render.clone()));
+    // B1039: the GL ES renderer (Mali handhelds, GL-only Androids) reloads its linked programs from the data folder
+    #[cfg(not(target_arch = "wasm32"))]
+    gl_programs::use_data_folder(&store::path(&args.iso, "cache"), BUILD_ID);
     let plugins = DefaultPlugins.set(bevy::render::RenderPlugin {
         render_creation: render.into(),
         // P47: `HST_SYNC_PIPELINES=1` compiles pipelines on the render thread, as the browser and macOS always do; so does
