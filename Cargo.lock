@@ -3953,6 +3953,7 @@ dependencies = [
 name = "hst-base"
 version = "2.3.0"
 dependencies = [
+ "aes-gcm",
  "bevy",
  "block2 0.6.2",
  "data-encoding",

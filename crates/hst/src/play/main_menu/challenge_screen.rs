@@ -49,6 +49,15 @@ pub(super) fn saved(t: &[Match]) -> Progress {
     s.get_or_insert_with(|| challenge::load(t)).clone()
 }
 
+/// F114: the progress read again from the save (the cloud save wrote a newer copy); a challenge screen that's up
+/// shows it.
+pub(super) fn reread(m: &mut Menu) {
+    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    if m.challenge.progress.is_some() {
+        m.challenge.progress = Some(saved(&table()));
+    }
+}
+
 /// `Effect::ChallengeSave`: the progress written.
 pub(super) fn save(m: &Menu) {
     let Some(p) = m.challenge.progress.as_ref() else { return };
