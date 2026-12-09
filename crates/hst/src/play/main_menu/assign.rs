@@ -143,12 +143,15 @@ fn header(d: &mut Draw, m: &Menu) -> (f32, Option<[f32; 4]>) {
 /// `h` tall), if it fits right of `left`: a tap is the pad's Start. Where the row's room now ends.
 fn start_pill(d: &mut Draw, m: &Menu, [left, right, y, h]: [f32; 4], size: f32) -> f32 {
     let words = if m.paused { "Done" } else { "Start" };
-    let w = super::pad_pills::width(d, words, size) + 12.0 * PX;
+    // B1072: the legend's Go key (Start / Enter) before the words
+    let key = Some(legend::GO_GLYPH);
+    let w = d.width(words, size) + size * 1.6 + look::key_room(key, size) + 12.0 * PX;
     if m.keep.is_some() || right - w < left {
         return right;
     }
     let r = [right - w, y, w, h];
-    look::word_pill(d, r, true, words, size);
+    look::button(d, r, true);
+    look::keyed_words(d, r, key, words, size, look::c(look::INK));
     d.hit(r, pointer::press(|k| k.name = true));
     r[0]
 }
@@ -253,9 +256,10 @@ fn seat_card(d: &mut Draw, m: &Menu, text: &Text, pads: &[Entity], card: [f32; 4
     // B1008: △'s Add COM as a pill at the chip's right end (a tap focuses the card and presses △)
     if let Some(words) = card_com(m, p) {
         let (size, ph) = (12.0 * PY, (FOOT - 12.0) * PY);
-        let pw = super::pad_pills::width(d, words, size);
+        let act = pointer::Act::Row(p, Press { card: true, ..default() });
+        let pw = super::pad_pills::width(d, words, size, act);
         let r = [ix + iw - 6.0 * PX - pw, foot_y + (FOOT * PY - ph) / 2.0, pw, ph];
-        super::pad_pills::pill(d, r, words, size, pointer::Act::Row(p, Press { card: true, ..default() }));
+        super::pad_pills::pill(d, r, words, size, act);
     }
     // a controller that just changed seats slides in from the one it left, over the other cards
     let [dx, dy] = m.slide[p];

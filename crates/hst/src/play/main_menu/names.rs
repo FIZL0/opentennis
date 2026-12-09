@@ -488,7 +488,13 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4]) {
                 d.pill_at([bx + 1.0, by, bw - 2.0, 26.0], [INK, WHITE, if on { ON } else { OFF }], 128.0);
                 // Caps lit gold while it's on
                 let rgb = if i == CAPS && !m.names.lower[p] { GOLD } else if on { WHITE } else { [100.0; 3] };
-                d.label(l, bx + bw / 2.0, by + 4.0, 18.0, bw - 12.0, rgb);
+                // B1072: Back is also ○ (Esc): that key, the seat's own device's, before the word
+                let dev = match m.name_dev(p) {
+                    Some(Dev::Pad(e)) => Some(e),
+                    _ => None,
+                };
+                let key = (i == BACK).then_some(super::legend::BACK_GLYPH);
+                super::look::keyed_words_in(d, super::legend::dev_style(dev), [bx + 4.0, by, bw - 8.0, 26.0], key, l, if key.is_some() { 16.0 } else { 18.0 }, rgb);
                 d.hit([bx, by, bw, 26.0], Act::Name(p, i));
             }
         }

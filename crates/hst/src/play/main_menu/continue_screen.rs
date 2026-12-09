@@ -550,7 +550,9 @@ fn ask_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         d.pill_at(r, [super::INK, WHITE, if on { CHOSEN } else { UNCHOSEN }], 128.0);
         let press = if k == 0 { Press { left: true, ..pointer::OK } } else { Press { right: true, ..pointer::OK } };
         d.hit(r, pointer::Act::Press(press));
-        d.label(word, r[0] + 70.0, r[1] + 6.0, 20.0, 120.0, if on { WHITE } else { UNCHOSEN.map(|c| c * 1.4) });
+        // B1072: ○ (Esc) keeps it too: that key before Keep
+        let key = (k == 1).then_some(super::legend::BACK_GLYPH);
+        super::look::keyed_words(d, [r[0] + 10.0, r[1] + 3.0, 120.0, 26.0], key, word, 20.0, if on { WHITE } else { UNCHOSEN.map(|c| c * 1.4) });
     }
     d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [116.0 + 148.0 * a as f32 + hand_x, top + 84.0, 64.0, 32.0], WHITE, 128.0);
 }

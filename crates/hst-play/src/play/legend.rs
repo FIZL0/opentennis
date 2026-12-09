@@ -278,7 +278,8 @@ pub fn last_style() -> Style {
 /// B383: the Mods page's button art, as the legend draws it in `style`: 0 / 1 the kind switch (L2 / R2, ZL / ZR,
 /// LT / RT; the keyboard's 1 / 3), 2 ✕ (Enter), 3 △ and 4 □ (their keys) for the detail panel's buttons; B448: 5 / 6
 /// L1 / R1 (Q / E) round the Settings tabs and a stepped pill, 7 Select (C) on the Mods filter pill; F81: 8 L3 (M) on
-/// the Mode button ([`MODE_GLYPH`]).
+/// the Mode button ([`MODE_GLYPH`]); B1072: 9 ○ (Esc), 10 Start (N) and 11 Start (Enter) for the menus' button pills
+/// ([`BACK_GLYPH`], [`NAME_GLYPH`], [`GO_GLYPH`]).
 fn page_glyphs(style: Style) -> Vec<Glyph> {
     let it = |a: Act| Item { keys: menu_keys(a, &Bindings::default(), false), ..item(a, "", &[]) };
     let mut v = glyphs(style, &it(Act::Kind));
@@ -291,14 +292,23 @@ fn page_glyphs(style: Style) -> Vec<Glyph> {
     v.extend(lr);
     v.extend(glyphs(style, &it(Act::Hand)).into_iter().take(1));
     v.extend(glyphs(style, &it(Act::Mode)).into_iter().take(1));
+    for a in [Act::Back, Act::Name, Act::Go] {
+        v.extend(glyphs(style, &it(a)).into_iter().take(1));
+    }
     v
 }
 
 /// The number of [`page_glyphs`] (`Tex::Glyph(style, i)` for `i` below it).
-pub const PAGE_GLYPHS: usize = 9;
+pub const PAGE_GLYPHS: usize = 12;
 
 /// F81: the Mode button's L3 / M art (`Tex::Glyph(style, MODE_GLYPH)`).
 pub const MODE_GLYPH: u8 = 8;
+
+/// B1072: ○ / Esc's art (`Tex::Glyph(style, BACK_GLYPH)`), Start / N's ([`NAME_GLYPH`]) and Start / Enter's
+/// ([`GO_GLYPH`]).
+pub const BACK_GLYPH: u8 = 9;
+pub const NAME_GLYPH: u8 = 10;
+pub const GO_GLYPH: u8 = 11;
 
 /// B291: pad button `b`'s icon in `style` (the Controls page's Controller tab): its face button, shoulder, d-pad arm,
 /// stick click or Select / Start / home, named as the legend names them.
