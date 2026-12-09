@@ -133,6 +133,7 @@ pub(super) fn own_facing(
     mut emoted: Local<bevy::platform::collections::HashMap<Entity, u32>>,
     mut commands: Commands,
 ) {
+    emoted.retain(|e, _| q.contains(*e));
     for (e, f, m, has) in &q {
         let counting = g.players.get(f.0).is_some_and(|p| p.emote > 0);
         // the motion set the emote started, while it's still the one drawn
