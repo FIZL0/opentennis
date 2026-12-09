@@ -673,12 +673,14 @@ mod tests {
         assert!(!a.world().resource::<super::Personal>().showing, "no split");
         // Select splits, each half behind its own human
         a.world_mut().resource_mut::<super::Personal>().press = true;
+        let mut checked = 0;
         for tick in 0..60 {
             a.world_mut().run_schedule(FixedUpdate);
             let w = a.world();
             if !matches!(w.resource::<Game>().phase, Phase::Serve | Phase::Rally) {
                 continue;
             }
+            checked += 1;
             assert!(w.resource::<super::Personal>().showing, "tick {tick}: split");
             assert!(super::plain_play(w), "tick {tick}: each half shows its own camera");
             let (g, t) = (w.resource::<Game>(), w.resource::<super::TeamCams>());
@@ -688,6 +690,7 @@ mod tests {
                 assert!(eye[2] * z > 0.0 && eye[2].abs() > z.abs(), "tick {tick}: player {i}'s eye {eye:?}, at z {z}");
             }
         }
+        assert!(checked > 30, "only {checked} ticks of live play");
     }
 
     /// B1067: split, and 2P hands their seat back mid-match: the split goes and the shared camera is back (skipped

@@ -344,7 +344,7 @@ fn drop_choice(alt: &mut AltCamera, own: Option<&mut OwnCam>, commands: &mut Com
     if alt.on || alt.last.is_some() {
         info!("alternate camera off: the players changed");
     }
-    *alt = AltCamera { tick: alt.tick, ..default() };
+    *alt = AltCamera { tick: alt.tick, press: alt.press, ..default() };
     if let Some(o) = own {
         o.alt = None;
         if o.is_passive() {
