@@ -26,7 +26,8 @@
 # subjects say plainly what changed. `dry` prints that list and stops, before the key, the builds or any commit. A draft unless
 # `publish` is given: check it on GitHub and publish there. Publishing puts the release on opentennis.dev when the repo
 # variable SITE_FROM is `release` (pages.yml). These vX.Y.Z are the only builds published: nothing else is put out
-# between releases (P147).
+# between releases (P147). The body ends "New in" with "Thanks to @a, @b" for outside contributors (T154; THANKS="a b" adds
+# handles whose commits do not name them).
 set -e
 cd "$(dirname "$0")/.."
 key=~/.config/hst/release.key
@@ -64,9 +65,32 @@ new_notes() {
     claude -p "These are release notes for a game, one '- ' line per change, written from commit subjects. Rewrite them for players: merge lines about the same thing into one, drop duplicates and anything internal (tests, tooling, refactors, research, merge repairs, plan or release housekeeping), keep plain English with no jargon, task IDs, crate names, or names of character mods or the mod store (product names like Steam, Windows or a controller stay). Keep every change a player would notice. Output only the '- ' lines, nothing else." < "$1/new-raw.md" 2>/dev/null | grep '^- ' > "$1/new-claude.md" || true
     if [ -s "$1/new-claude.md" ]; then cp "$1/new-claude.md" "$1/new.md"; else echo "warning: couldn't simplify the release notes; using them as written" >&2; fi
 }
+# T154: thanks_line: "Thanks to @a, @b" for outside contributors since $last (GitHub shows them under Contributors), or
+# nothing: commit authors other than FIZL0/Claude/github-actions/bots, Co-authored-by trailers with a GitHub noreply
+# address, and the handles in THANKS (space-separated, for work whose commits don't name them); each handle once
+thanks_line() {
+    local sha name email login handles=()
+    noreply_login() { sed -n 's/^\([0-9]*+\)\{0,1\}\([A-Za-z0-9-]*\)@users\.noreply\.github\.com$/\2/p' <<<"$1"; }
+    while IFS=$'\t' read -r sha name email; do
+        case "$name|$email" in FIZL0\|*|*\|*+FIZL0@*|Claude*|*@anthropic.com|github-actions*|*'[bot]'*) continue ;; esac
+        login=$(noreply_login "$email")
+        # a real address: GitHub knows whose it is (the commit is pushed by release time)
+        [ -n "$login" ] || login=$(gh api "repos/$repo/commits/$sha" --jq '.author.login // empty' 2>/dev/null || true)
+        [ -n "$login" ] || { echo "warning: no GitHub handle for commit author $name <$email>; add it to THANKS" >&2; continue; }
+        handles+=("$login")
+    done < <(git log --format='%H%x09%an%x09%ae' "$last..HEAD" --no-merges | awk -F'\t' '!seen[$3]++')
+    while read -r email; do
+        login=$(noreply_login "$email")
+        [ -n "$login" ] && [ "$login" != FIZL0 ] && handles+=("$login")
+    done < <(git log --format='%(trailers:key=Co-authored-by,valueonly)' "$last..HEAD" | sed -n 's/.*<\(.*\)>.*/\1/p' | sort -u)
+    for login in ${THANKS:-}; do handles+=("${login#@}"); done
+    [ ${#handles[@]} -gt 0 ] || return 0
+    printf '%s\n' "${handles[@]}" | awk '!seen[tolower($0)]++ { printf "%s@%s", (n++ ? ", " : "Thanks to "), $0 } END { if (n) print "" }'
+}
 if [ -n "$dry" ]; then
     d=$(mktemp -d); new_notes "$d"
     echo "New in $version (commits since $last; dry run, nothing built or published):"; cat "$d/new.md"
+    thanks=$(thanks_line); [ -z "$thanks" ] || { echo; echo "$thanks"; }
     exit 0
 fi
 [ -f "$key" ] || { echo "no signing key at $key (minisign -G -p ~/.config/hst/release.pub -s $key)" >&2; exit 1; }
@@ -116,6 +140,7 @@ rm -rf "$out" && mkdir -p "$out"
 new=$out/new.md
 new_notes "$out"
 echo "New in $version:"; cat "$new"
+thanks=$(thanks_line); [ -z "$thanks" ] || echo "$thanks"
 tar -czf "$out/opentennis-linux-x86_64.tar.gz" -C dist/linux .
 tar -czf "$out/opentennis-linux-aarch64.tar.gz" -C dist/linux-aarch64 OpenTennis
 (cd dist/windows && zip -q "../release/opentennis-windows-x86_64.zip" opentennis.exe)
@@ -173,6 +198,7 @@ body=$out/notes.md
     echo
     cat "$new"
     echo
+    [ -z "$thanks" ] || { echo "$thanks"; echo; }
     echo "## Verify the download"
     echo
     echo "\`SHA256SUMS\` is signed with the project's [minisign](https://jedisct1.github.io/minisign/) key:"
