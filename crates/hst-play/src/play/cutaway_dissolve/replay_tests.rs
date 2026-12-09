@@ -84,11 +84,12 @@ fn the_cut_back_after_a_replay_holds_no_frame_from_before_it() {
 fn a_replay_drops_the_frame_kept_before_it() {
     let tick = |d: &mut Dissolve, on: bool, post: bool, serve: bool, replaying: bool| {
         let (was, was_post) = d.begin(on, post);
+        let was_picked = std::mem::replace(&mut d.was_picked, on);
         if replaying {
             d.run = None;
             d.replay_tick(on, post);
         } else {
-            d.cut(on, was, was_post, post, serve);
+            d.cut(on && !was_picked, on, was, was_post, post, serve);
         }
         drawn(d);
     };
