@@ -102,6 +102,8 @@ pub use fence::Fence;
 pub use self::egl::{AdapterContext, AdapterContextLock};
 #[cfg(not(any(windows, webgl)))]
 pub use self::egl::{Instance, Surface};
+#[cfg(not(any(windows, webgl)))]
+pub use self::egl::{AFTER_SWAP, GBM_SURFACE};
 
 #[cfg(webgl)]
 pub use self::web::AdapterContext;

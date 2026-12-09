@@ -34,6 +34,11 @@ pub mod effects;
 // M155: muOS/Knulli handhelds with no display server: the framebuffer instead of winit
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 pub mod fbdev;
+// B1040: KMS/DRM handhelds with no display server (ArkOS, AmberELEC, ...): GBM and page flips (`fbdev.rs` picks it);
+// built for the tests on any Linux (the probe and its refusals)
+#[cfg(all(target_os = "linux", any(target_arch = "aarch64", test)))]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub mod kms;
 pub mod graphics;
 pub mod device;
 pub mod handshake;
