@@ -27,6 +27,10 @@ use std::sync::Arc;
 pub(super) mod hints;
 /// B989: `rand()` runs on through a replay.
 mod carry;
+/// B1028: the live match comes out of a replay as the replay found it.
+mod resume;
+#[cfg(test)]
+mod resume_tests;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;
@@ -94,6 +98,9 @@ pub(super) struct Recorder {
     /// B989: the debris' `rand()` copy as the playing replay's pass began (`carry`).
     #[serde(default)]
     debris_from: Option<hst_sim::rng::Rand>,
+    /// B1028: the live match as the playing replay began (`resume`).
+    #[serde(skip)]
+    live: Option<Arc<snapshot::Snapshot>>,
     /// The match as the serve set-up that started the last replay left it (the test compares the replay's end).
     #[cfg(test)]
     back: Option<Game>,
@@ -268,6 +275,7 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
 
 /// The serve phase's entry with a replay pending: back to the point's serve, counted, its pads queued.
 fn start(w: &mut World) {
+    resume::keep(w);
     let live = carry::live(w);
     let g = w.resource::<Game>();
     let pre = g.instant.clone();
@@ -365,6 +373,7 @@ fn end_queue(w: &mut World) {
         let g = w.resource::<Game>().clone();
         w.resource_mut::<Recorder>().caught_up = Some(g);
     }
+    resume::put_back(w);
     w.remove_resource::<tick_input::Replay>();
     if !outside.is_empty() {
         w.insert_resource(tick_input::Replay(outside));
@@ -451,6 +460,7 @@ pub(super) fn set_serve(w: &mut World, s: Option<Arc<snapshot::Snapshot>>) {
 impl snapshot::Wire for Recorder {
     fn local(&mut self, l: &Self) {
         self.serve = l.serve.clone();
+        self.live = l.live.clone();
     }
 }
 
