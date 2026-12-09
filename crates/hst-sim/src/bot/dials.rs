@@ -14,11 +14,12 @@
 //! touched, so netplay stays in sync and a match without the bot plays exactly as before.
 
 use super::eyes::{Eyes, Sight};
-use super::hands::{Hands, Plan, Spot};
+use super::hands::{self, Hands, Plan, Spot};
 use super::head::{Head, Situation, TacticsDepth};
 use super::memory::Memory;
+use super::style::{self, Phase, Style};
 use super::{Around, Bot, Moment, View, VirtualPad, pad};
-use crate::lines::{BASELINE, SERVICE_LINE, SINGLES_SIDELINE};
+use crate::lines::{SERVICE_LINE, SINGLES_SIDELINE};
 
 /// The skill dials.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,6 +119,13 @@ pub struct HumanBot {
     bounced: bool,
     fall: f32,
     seed: u64,
+    /// F112: where it stands between shots (`style`), the part of the point it is in, its home spot this tick, whether
+    /// its serve this point is hit, and whether the ball came toward it the tick before (to see its own hits).
+    pub style: Style,
+    phase: Phase,
+    home: Option<[f32; 2]>,
+    served: bool,
+    toward: bool,
 }
 
 /// The bot's own serve: toss, then the hit press, aimed at a box corner.
@@ -142,8 +150,6 @@ impl HumanBot {
     pub const RUN: f32 = 0.07;
     /// A ball it reads it would meet this much (m) in front of its contact line is short: it runs in to it.
     pub const SHORT: f32 = 0.3;
-    /// With no ball coming it goes back to this far (m) behind its baseline.
-    pub const HOME: f32 = 0.4;
 
     /// The bot at `dials`; `seed` seeds its eyes, hands and serve (give each bot of each match its own).
     pub fn new(dials: Dials, seed: u64) -> HumanBot {
@@ -161,7 +167,17 @@ impl HumanBot {
             bounced: false,
             fall: 0.0,
             seed: seed ^ 0x7365_7276,
+            style: Style::AllCourt,
+            phase: Phase::Rally,
+            home: None,
+            served: false,
+            toward: false,
         }
+    }
+
+    /// The same bot playing `style`.
+    pub fn with_style(self, style: Style) -> HumanBot {
+        HumanBot { style, ..self }
     }
 
     pub fn at(level: Level, seed: u64) -> HumanBot {
@@ -200,6 +216,69 @@ impl HumanBot {
             // pressed again on a late toss (a toss that lands is tossed again): the next press is a new toss
             self.serve.tossed = Some((v.tick, Self::SERVE_HIT * 2));
         }
+    }
+}
+
+impl HumanBot {
+    /// A coming ball it sees is read once its eyes place the bounce, it saw the bounce, or the ball is this many ticks
+    /// from it (a volley).
+    pub const READ_CLOSE: f32 = 24.0;
+    /// A ball moving toward it slower than this (m/tick) isn't coming yet (a toss, a ball dropped).
+    pub const COMING: f32 = 0.05;
+    /// Coming in, it closes on the net while the read ball is more than this many ticks from its racket.
+    pub const CLOSE_IN: f32 = 12.0;
+    /// It splits within this far (m) of its home spot, while the ball is this far (m, along the court) from the
+    /// opponent on its way to them.
+    pub const SPLIT_NEAR: f32 = 1.2;
+    pub const SPLIT_BALL: f32 = 2.5;
+    /// The ball moving away from it within this far (m) of it: it just hit it.
+    pub const OWN_HIT: f32 = 3.0;
+
+    /// The part of the point it is in: at the start of a point serving or returning, then after each of its own hits
+    /// what its style says (`Style::after_shot`), from where it met the ball.
+    fn follow_point(&mut self, v: &View) {
+        let toward = v.ball_vel[2] * v.me[2] > 0.0;
+        match v.moment {
+            Moment::Serve | Moment::Between => {
+                self.phase = if v.serving { Phase::Rally } else { Phase::Returning };
+                self.served = false;
+            }
+            Moment::Rally => {
+                let away = v.ball_vel[2] * v.me[2] < 0.0;
+                let near = ((v.ball[0] - v.me[0]).powi(2) + (v.ball[2] - v.me[2]).powi(2)).sqrt() < Self::OWN_HIT;
+                let serve = v.serving && !self.served;
+                if away && near && (self.toward || serve) {
+                    self.phase = self.style.after_shot(self.phase, v.me[2].abs(), serve);
+                    self.served = true;
+                }
+            }
+        }
+        self.toward = toward;
+    }
+
+    /// Whether its eyes have a read of the ball `s` coming to it: the bounce placed, the bounce seen, or the ball close.
+    fn has_read(&self, v: &View, s: &Sight) -> bool {
+        // coming at it, faster than a toss drifts
+        if s.ball_vel[2] * v.me[2] < Self::COMING {
+            return false;
+        }
+        let ticks = (v.me[2] - s.ball[2]) / s.ball_vel[2];
+        let on_my_half = s.bounce.is_some_and(|b| b.at[1] * v.me[2] > 0.0);
+        on_my_half || self.bounced || ticks < Self::READ_CLOSE
+    }
+
+    /// At the net (or following its serve in), near its home spot, the ball nearly at the opponent's racket: it
+    /// splits, standing still to push off either way.
+    /// At the net, or following its serve in.
+    fn forward(&self) -> bool {
+        self.phase == Phase::AtNet || self.phase == Phase::Serving && self.style == Style::NetRusher
+    }
+
+    fn splits(&self, v: &View, around: &Around, home: [f32; 2]) -> bool {
+        let forward = self.forward();
+        let going = v.ball_vel[2] * v.me[2] < 0.0;
+        let near = ((v.me[0] - home[0]).powi(2) + (v.me[2] - home[1]).powi(2)).sqrt() < Self::SPLIT_NEAR;
+        forward && going && near && (v.ball[2] - around.them[2]).abs() < Self::SPLIT_BALL
     }
 }
 
@@ -260,24 +339,25 @@ impl Bot for HumanBot {
             m.watch(v, around.them);
         }
         let lean = self.memory.as_ref().and_then(|m| m.lean(v, around.them, sight.as_ref())).map(|l| l.at);
+        self.follow_point(v);
         match v.moment {
-            Moment::Serve if v.serving => return self.serve(v, pad),
+            Moment::Serve if v.serving => {
+                self.home = None;
+                return self.serve(v, pad);
+            }
             Moment::Between => {
                 self.serve.tossed = None;
+                self.home = None;
                 pad.centre();
                 return;
             }
             _ => self.serve.tossed = None,
         }
+        // its home spot: its style's place for this part of the point, halving the opponent's angles; the memory
+        // only nudges it sideways
+        let home = style::nudged(style::home(self.style, self.phase, v.me[2], [around.them[0], around.them[2]]), lean.map(|l| l[0]));
+        self.home = Some(home);
         let habits = Default::default();
-        let situation = sight.as_ref().map(|s| Situation {
-            me: v.me,
-            them: around.them,
-            sight: s,
-            delay: self.eyes.delay,
-            score: around.score,
-            habits: self.memory.as_ref().map_or(&habits, |m| m.habits()),
-        });
         // the bounce on its half, as it sees it: falling one tick (+y is down), rising the next
         if let Some(s) = sight.as_ref() {
             if s.ball_vel[2] * v.me[2] <= 0.0 {
@@ -287,6 +367,16 @@ impl Bot for HumanBot {
             }
             self.fall = s.ball_vel[1];
         }
+        // it leaves its home spot for the ball only once its eyes have a read of it
+        let read = sight.as_ref().filter(|s| self.has_read(v, s));
+        let situation = read.map(|s| Situation {
+            me: v.me,
+            them: around.them,
+            sight: s,
+            delay: self.eyes.delay,
+            score: around.score,
+            habits: self.memory.as_ref().map_or(&habits, |m| m.habits()),
+        });
         let plan = match situation.as_ref().and_then(|s| self.head.choose(s)) {
             Some(choice) => {
                 if let Some(m) = self.memory.as_mut() {
@@ -295,20 +385,23 @@ impl Bot for HumanBot {
                 let mut plan = choice.plan();
                 // a short ball: it runs in to meet it on the way down, rather than wait where it stands
                 let back = v.me[2].signum();
-                let short = sight.as_ref().and_then(|s| best_meet(v.me, s, self.bounced)).filter(|(at, _)| (v.me[2] - at[1]) * back > Hands::AHEAD + Self::SHORT);
+                let short = read.and_then(|s| best_meet(v.me, s, self.bounced)).filter(|(at, _)| (v.me[2] - at[1]) * back > Hands::AHEAD + Self::SHORT);
                 if let Some((at, _)) = short {
                     plan.to = Spot::At([at[0], at[1] + back * Hands::AHEAD]);
+                } else if let Some(m) = read.filter(|_| self.forward()).and_then(|s| hands::meet(v.me, s, self.eyes.delay, self.bounced)).filter(|m| m.ticks > Self::CLOSE_IN) {
+                    // coming in: it keeps closing on the net as it moves across to the ball
+                    plan.to = Spot::At([m.x, home[1]]);
                 }
                 plan
             }
-            // no ball coming: back to the middle of its baseline (or where it expects the next ball)
-            None if v.moment == Moment::Rally => {
-                let home = v.me[2].signum() * (BASELINE + Self::HOME);
-                Plan { to: Spot::At(lean.map_or([0.0, home], |l| [l[0], home])), ..Plan::default() }
-            }
-            // waiting on the opponent's serve: where the memory says, else where it stands
-            None => Plan { to: lean.map_or(Spot::Still, Spot::At), ..Plan::default() },
+            // no read: home, and a split (standing still) as the opponent hits once it is there
+            None if self.splits(v, around, home) => Plan { to: Spot::Still, ..Plan::default() },
+            None => Plan { to: Spot::At(home), ..Plan::default() },
         };
         self.hands.tick(v, sight.as_ref(), self.eyes.delay, &plan, pad);
+    }
+
+    fn stance(&self) -> Option<([f32; 2], Phase)> {
+        self.home.map(|h| (h, self.phase))
     }
 }

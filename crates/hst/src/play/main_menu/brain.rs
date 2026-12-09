@@ -4,8 +4,27 @@
 //! match gets it as `--human-cpu` (`hst_play::play::bot_pad`).
 
 use hst_sim::bot::dials::Level;
+use hst_sim::bot::style::Style;
 
 use super::Menu;
+
+/// F112: each seat's playstyle as its card last showed it, for the match's flags (the disc's styles and grades it is
+/// picked from live with the screens' text, which the match start doesn't have).
+static SHOWN: std::sync::Mutex<[Option<Style>; 4]> = std::sync::Mutex::new([None; 4]);
+
+/// F112: the playstyle a Human-like CPU plays as `who`: from its play style and grades (`Style::pick`).
+pub(super) fn style_for(text: &super::Text, who: super::Who) -> Style {
+    Style::pick(super::frame::style_of(text, who), super::grades_of(text, who))
+}
+
+/// F112: the card's line for player `p`'s Human-like CPU at `level` playing `style` ("Pro - Baseliner"; the footer and the picker say it is the Human-like CPU),
+/// noted for the match's flags.
+pub(super) fn card_words(p: usize, level: Level, style: Style) -> String {
+    if let Some(s) = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).get_mut(p) {
+        *s = Some(style);
+    }
+    format!("{} - {}", level.name(), style.name())
+}
 
 /// The brain after `b`: Stock CPU, then each Human-like level in order, then Stock CPU again.
 pub(super) fn next(b: Option<Level>) -> Option<Level> {
@@ -45,7 +64,10 @@ impl Menu {
     pub(super) fn human_cpu_flags(&self) -> Vec<String> {
         let seed = self.roll;
         let seats: Vec<_> = (0..self.players()).filter_map(|p| self.brain(p).map(|l| (p, l, Some(seed ^ (p as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))))).collect();
-        if seats.is_empty() { vec![] } else { vec!["--human-cpu".into(), hst_play::play::bot_pad::human_cpu_flag(&seats)] }
+        let shown = *SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let styles: Vec<_> = seats.iter().filter_map(|&(p, _, _)| shown[p].map(|st| (p, st))).collect();
+        let flag = hst_play::play::bot_pad::with_styles(&hst_play::play::bot_pad::human_cpu_flag(&seats), &styles);
+        if seats.is_empty() { vec![] } else { vec!["--human-cpu".into(), flag] }
     }
 }
 

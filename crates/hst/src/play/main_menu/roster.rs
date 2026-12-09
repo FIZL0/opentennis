@@ -542,7 +542,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
             _ => dev_name(m.seats[p], pads),
         };
         // F71f: a Human-like CPU's level in place of the stock CPU's rank
-        let rank = com.then(|| m.brain(p).map_or_else(|| com_line(m, text, p).trim_start_matches("COM - ").to_string(), |l| super::brain::words(Some(l))));
+        let rank = com.then(|| m.brain(p).map_or_else(|| com_line(m, text, p).trim_start_matches("COM - ").to_string(), |l| super::brain::card_words(p, l, super::brain::style_for(text, m.who(p)))));
         let device = (online && !com).then(|| *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()));
         let f = super::online::Facts { owner, ping: None, path: None, state: "Ready", rank, device, fetching: None };
         return compact_card(d, m, text, &s, at.card, p, f, mine);
@@ -588,7 +588,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         None if m.seats[p] == Some(Dev::Open) => "Open".into(),
         // B573: a computer player's rank under its character, as on its online card and the confirm plate
         // F71f: a Human-like CPU's level in place of the stock CPU's rank
-        None if let Some(l) = m.brain(p) => super::brain::words(Some(l)),
+        None if let Some(l) = m.brain(p) => super::brain::card_words(p, l, super::brain::style_for(text, fm.who(p))),
         None if m.seats[p].is_none() && !fpl.random => com_line(fm, text, p),
         // F6: on Random with a costume picked, its rank where every disc character has the same for it
         None if let Some(line) = random_com_line(fm, text, p) => line,

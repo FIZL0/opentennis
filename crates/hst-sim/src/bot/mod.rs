@@ -10,6 +10,7 @@ pub mod hands;
 pub mod head;
 pub mod memory;
 pub mod pad;
+pub mod style;
 
 use crate::ball::V3;
 pub use pad::VirtualPad;
@@ -57,6 +58,12 @@ pub trait Bot: Send + Sync {
     /// The same with the opponent and the score in sight too; bots that don't think about them just `tick`.
     fn tick_around(&mut self, view: &View, _around: &Around, pad: &mut VirtualPad) {
         self.tick(view, pad);
+    }
+
+    /// F112: where the bot means to stand between shots now (game x, z) and the part of the point that spot is for;
+    /// `None` for bots without playstyles, or between points.
+    fn stance(&self) -> Option<([f32; 2], style::Phase)> {
+        None
     }
 }
 

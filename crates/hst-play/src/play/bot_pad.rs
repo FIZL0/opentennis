@@ -15,6 +15,7 @@ use super::{Game, Pads, Phase, tick_input};
 use bevy::prelude::*;
 use hst_sim::bot::dials::{HumanBot, Level};
 use hst_sim::bot::head::Score;
+use hst_sim::bot::style::Style;
 use hst_sim::bot::{Around, Bot, Chaser, Moment, View, VirtualPad};
 use hst_sim::replay::Pad;
 
@@ -73,12 +74,39 @@ pub fn human_cpu_flag(seats: &[HumanCpu]) -> String {
 
 /// The human-like computer players among a match's flags (`--human-cpu`); a seat with no seed of its own draws
 /// from `seed`.
+/// F112: the playstyles in a `--human-cpu` value: any style word after an entry's level (`2:pro:42:net`, `3:ace:base`),
+/// by seat (0-based). A seat with none plays all-court.
+pub fn human_cpu_styles(v: &str) -> Vec<(usize, Style)> {
+    v.split(',')
+        .filter_map(|e| {
+            let mut p = e.split(':');
+            let s = p.next()?.trim().parse::<usize>().ok().filter(|s| (1..=4).contains(s))?;
+            p.next()?;
+            p.find_map(Style::from_word).map(|st| (s - 1, st))
+        })
+        .collect()
+}
+
+/// F112: `flag` (a `--human-cpu` value) with each seat's style in `styles` after its entry.
+pub fn with_styles(flag: &str, styles: &[(usize, Style)]) -> String {
+    let one = |e: &str| {
+        let seat = e.split(':').next().and_then(|s| s.trim().parse::<usize>().ok());
+        match styles.iter().find(|(s, _)| Some(s + 1) == seat) {
+            Some((_, st)) => format!("{e}:{}", st.word()),
+            None => e.to_string(),
+        }
+    };
+    flag.split(',').map(one).collect::<Vec<_>>().join(",")
+}
+
 fn from_flags(flags: &[String], seed: u64) -> Option<PadBots> {
     let i = flags.iter().position(|f| f == "--human-cpu")?;
     let seats = human_cpus(flags.get(i + 1)?);
+    let styles = human_cpu_styles(flags.get(i + 1)?);
+    let style = |s: usize| styles.iter().find(|(q, _)| *q == s).map_or(Style::AllCourt, |(_, st)| *st);
     (!seats.is_empty()).then(|| {
         seats.into_iter().fold(PadBots::default(), |b, (s, l, own)| {
-            b.seat(s, HumanBot::at(l, own.unwrap_or(seed ^ (s as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))))
+            b.seat(s, HumanBot::at(l, own.unwrap_or(seed ^ (s as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15))).with_style(style(s)))
         })
     })
 }
@@ -174,18 +202,31 @@ pub struct Tick {
     pub hitter: i32,
     pub points: [i32; 2],
     pub games: [i32; 2],
+    /// F112: the opponent (1P), and where the bot means to stand between shots and the phase it is for.
+    pub them: [f32; 3],
+    pub stance: Option<([f32; 2], hst_sim::bot::style::Phase)>,
 }
 
 /// A headless singles match on the user's disc (`iso`): 1P the stock computer player, 2P `bot` through its pad;
 /// `ticks` fixed ticks, one `Tick` each. For the end-to-end test (`tests/bot_pad.rs`).
 pub fn headless(iso: &str, chars: [usize; 2], player: impl Bot + 'static, ticks: usize) -> Vec<Tick> {
+    headless_with(iso, chars, PadBots::default().seat(1, player), ticks)
+}
+
+/// F112: the same match with the stock computer player on both sides (2P's `Tick`s: its moves, an idle pad), to
+/// compare a pad bot's running with.
+pub fn headless_stock(iso: &str, chars: [usize; 2], ticks: usize) -> Vec<Tick> {
+    headless_with(iso, chars, PadBots::default(), ticks)
+}
+
+fn headless_with(iso: &str, chars: [usize; 2], bots: PadBots, ticks: usize) -> Vec<Tick> {
     use super::*;
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()));
     app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
     app.insert_resource(crate::Args { iso: iso.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 1, stage: None, play: true, singles: true, chars: chars.to_vec(), outfits: vec![], viewer: None, sound: None, music: false, umpire: 0, sets: 1, games: 4, pads: None });
     app.insert_resource(Pads { seats: Some([false, false, false, false]), autoplay: false, ..default() });
-    app.insert_resource(PadBots::default().seat(1, player));
+    app.insert_resource(bots);
     app.init_resource::<tick_input::TickPads>();
     app.world_mut().spawn((crate::GameSpace, Transform::default(), Visibility::default()));
     app.add_systems(Startup, setup);
@@ -204,6 +245,8 @@ pub fn headless(iso: &str, chars: [usize; 2], player: impl Bot + 'static, ticks:
                 hitter: g.last_hitter,
                 points: g.score.points,
                 games: g.score.games,
+                them: g.players[0].pos,
+                stance: b.seats[1].as_ref().and_then(|(bot, _)| bot.stance()),
             }
         })
         .collect()
