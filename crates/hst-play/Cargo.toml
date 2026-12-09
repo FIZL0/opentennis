@@ -9,7 +9,7 @@ license = "GPL-3.0-or-later"
 [dependencies]
 hst-data = { path = "../hst-data" }
 hst-sim = { path = "../hst-sim" }
-hst-base = { path = "../hst-base" }
+hst-base = { path = "../hst-base", default-features = false }
 # `debug`: type names, which `mode.rs` tells its resources by; `bevy_debug_stepping`: its executor's skip list, which
 # `mode.rs` runs a mode's start a slice a frame with (P50)
 bevy = { workspace = true, features = ["debug", "bevy_debug_stepping"] }
@@ -34,6 +34,11 @@ ggrs = { version = "0.13", features = ["wasm-bindgen"] }
 hst-base = { path = "../hst-base", features = ["testing"] }
 # the disc and fixtures/ recordings for this crate's tests (`hst_data::fixture`)
 hst-data = { path = "../hst-data", features = ["testing"] }
+
+[features]
+# B1053: hst-base's built-in SDL3 pads, on by default; `hst`'s `sdl3` turns it on, its system-sdl2 build leaves it off
+default = ["sdl3"]
+sdl3 = ["hst-base/sdl3"]
 
 [lints.clippy]
 # Bevy systems take each query and resource as its own parameter, and queries spell out their filters: clippy's

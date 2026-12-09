@@ -26,6 +26,9 @@ use bevy::prelude::*;
 use sdl2 as sdl;
 #[cfg(not(feature = "system-sdl2"))]
 use sdl3_sys::everything as sdl;
+// B1053: the built-in SDL3 is a default feature; a desktop build with it off needs the system's SDL2 instead
+#[cfg(not(any(feature = "sdl3", feature = "system-sdl2")))]
+compile_error!("desktop pads need an SDL: keep the default `sdl3` feature or turn on `hst-base/system-sdl2`");
 
 #[cfg(feature = "system-sdl2")]
 mod sdl2;

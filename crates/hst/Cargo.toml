@@ -17,8 +17,8 @@ test = false
 [dependencies]
 hst-data = { path = "../hst-data" }
 hst-sim = { path = "../hst-sim" }
-hst-base = { path = "../hst-base" }
-hst-play = { path = "../hst-play" }
+hst-base = { path = "../hst-base", default-features = false }
+hst-play = { path = "../hst-play", default-features = false }
 # `debug`: type names, which `mode.rs` tells its resources by; `bevy_debug_stepping`: its executor's skip list, which
 # `mode.rs` runs a mode's start a slice a frame with (P50)
 bevy = { workspace = true, features = ["debug", "bevy_debug_stepping"] }
@@ -74,6 +74,10 @@ hst-data = { path = "../hst-data", features = ["testing"] }
 iroh = "1.3"
 
 [features]
+# B1053: desktop pads through the built-in SDL3 (hst-base's `sdl3`); the system-sdl2 build turns it off with
+# `--no-default-features --features hst-base/system-sdl2`
+default = ["sdl3"]
+sdl3 = ["hst-base/sdl3", "hst-play/sdl3"]
 # the browser build on WebGPU (`tools/web.sh` builds it beside the default WebGL2 one; the page picks)
 webgpu = ["bevy/webgpu", "hst-base/webgpu"]
 # the Android .so (`tools/apk.sh`)
