@@ -142,6 +142,7 @@ fn step(g: Res<Game>, d: Res<Director>, mut dis: ResMut<Dissolve>) {
     let (was, was_post) = dis.begin(on, g.phase == Phase::Post);
     if g.instant.replaying {
         dis.run = None;
+        dis.replay_tick(on, g.phase == Phase::Post);
         return;
     }
     if let Some(r) = &mut dis.run {
@@ -184,6 +185,16 @@ impl Dissolve {
         if self.run.as_ref().is_some_and(|r| matches!(r.from, Source::Held)) {
             self.run = None;
         }
+    }
+
+    /// B1025a: a tick of an instant replay, which cuts plainly: a frame copied before it (the replay rewound the point)
+    /// is dropped once no shot is on screen, and the replay's own post-point shot is copied, so the cut back at its end
+    /// holds the replay's last frame, not the one the shot before the replay left in the picture.
+    fn replay_tick(&mut self, on: bool, post: bool) {
+        if !on {
+            self.kept = false;
+        }
+        self.keep = on && post;
     }
 
     /// After the run under way has stepped: a cut into or out of a shot starts a dissolve; then the copying pass's want.
@@ -385,6 +396,9 @@ fn draw(
         p.near = 0.1;
     }
 }
+
+#[cfg(test)]
+mod replay_tests;
 
 #[cfg(test)]
 mod tests {
