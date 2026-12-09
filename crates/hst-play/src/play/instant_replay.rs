@@ -34,6 +34,9 @@ mod resume_tests;
 /// B1035: when the game's own replay starts.
 #[cfg(test)]
 mod delay_tests;
+/// B1036: the post-point's voice lines in a replay.
+#[cfg(test)]
+mod tail_tests;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;
