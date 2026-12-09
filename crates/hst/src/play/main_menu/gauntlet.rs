@@ -397,16 +397,13 @@ pub(super) enum Page {
     Over,
 }
 
-/// The Setup page's rows (a team-up run's: its lobby plays doubles); a local run's has [`FORMAT`] above them.
+/// The Setup page's rows (a team-up run's: its lobby plays doubles); F111: a local run's Singles / Doubles are the
+/// tabs over its page, not a row.
 pub(super) const SETUP_ROWS: [&str; 3] = ["Start rank", "Games", "Start"];
-
-/// F37: the local Setup page's first row, Singles / Doubles.
-pub(super) const FORMAT: &str = "Format";
 
 /// A Setup row's kind: what it sets.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SetupRow {
-    Format,
     Start,
     /// F28: the strip's cells (a local run's): Sets, Games, Offbeat Rules (B858: no handicaps, runs play without).
     Sets,
@@ -513,15 +510,14 @@ impl Menu {
         }
     }
 
-    /// F37: the Setup page's rows in order (a team-up run's has no Format row: its lobby plays doubles).
+    /// F37: the Setup page's rows in order.
     pub(super) fn gauntlet_setup_rows(&self) -> Vec<(SetupRow, &'static str)> {
         if !self.gauntlet.team {
-            // F28: Format, Start rank, the strip (Sets, Games, Offbeat Rules), Start
-            let head = [(SetupRow::Format, FORMAT), (SetupRow::Start, SETUP_ROWS[0])];
-            return head.into_iter().chain(STRIP).chain(self.gauntlet_mods_cell()).chain([(SetupRow::Go, SETUP_ROWS[2])]).collect();
+            // F28: Start rank, Sets, Games, Offbeat Rules (F29: Mod opponents), Start (F111: the card's rows, Start
+            // run under it)
+            return std::iter::once((SetupRow::Start, SETUP_ROWS[0])).chain(STRIP).chain(self.gauntlet_mods_cell()).chain([(SetupRow::Go, SETUP_ROWS[2])]).collect();
         }
-        let rows = [(SetupRow::Start, SETUP_ROWS[0]), (SetupRow::Games, SETUP_ROWS[1]), (SetupRow::Go, SETUP_ROWS[2])];
-        (!self.gauntlet.team).then_some((SetupRow::Format, FORMAT)).into_iter().chain(rows).collect()
+        vec![(SetupRow::Start, SETUP_ROWS[0]), (SetupRow::Games, SETUP_ROWS[1]), (SetupRow::Go, SETUP_ROWS[2])]
     }
 
     /// F37: the highlighted Setup row's kind.
@@ -614,6 +610,7 @@ impl Menu {
 mod climb;
 mod draw;
 mod mod_foes;
+mod page;
 mod partner;
 mod quit;
 mod run_rules;
@@ -642,6 +639,8 @@ mod tests_focus;
 mod tests_teams;
 #[cfg(test)]
 mod tests_bleed;
+#[cfg(test)]
+mod tests_tabs;
 
 pub(super) use draw::{layout, picture};
 pub(super) use run_rules::RunRules;

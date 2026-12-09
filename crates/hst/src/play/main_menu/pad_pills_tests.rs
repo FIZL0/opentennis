@@ -59,12 +59,12 @@ fn character_tile_favorite() {
     assert!(m.favorite(m.who(0)));
 }
 
-/// Gauntlet's ladder: Characters (Select), Singles / Doubles (□), Open to online (△).
+/// Gauntlet's ladder: Singles / Doubles (□, F111: the other format's tab), Open to online (△).
 #[test]
 fn gauntlet_page_select_card() {
     let mut m = Menu { screen: Screen::Gauntlet, seats: [Some(Dev::Keys), None, None, None], ..default() };
     super::super::gauntlet::sample(&mut m, "gauntlet-ladder");
-    for f in [|k: &mut Press| k.hand = true, |k: &mut Press| k.page = true, |k: &mut Press| k.card = true] {
+    for f in [|k: &mut Press| k.page = true, |k: &mut Press| k.card = true] {
         let mut m = m.clone();
         let (act, k) = button(f);
         tap(&mut m, act, k);

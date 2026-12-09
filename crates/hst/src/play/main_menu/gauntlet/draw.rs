@@ -18,14 +18,17 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         super::super::arena::medals(d, [area[0] + area[2] + 14.0, area[1] + 4.0, 52.0, area[3] - 8.0], "LADDER", &labels, at, at);
     }
     match m.gauntlet.page {
+        // F111: a local run's Setup page on the Ladder's layout, under the Singles / Doubles tabs
+        Page::Setup if !m.gauntlet.team => super::page::local_setup(d, m, &l, area, hand_x),
         Page::Setup => setup(d, m, &l, area, hand_x),
         Page::Ladder => ladder_page(d, m, &l, area, hand_x),
         Page::Over => over(d, m, &l, area, hand_x),
     }
-    // B1008: Select's, □'s and △'s legend entries as pills in the top band, for the mouse
+    // B1008: △'s legend entry as a pill in the top band, for the mouse (F111: Singles / Doubles are the tabs, the
+    // characters a tap on your card, the rules a row of the card: no pills for them)
     {
         use super::super::{legend::Act as L, pad_pills};
-        pad_pills::band(d, m.grid.view, &pad_pills::from_legend(&m.gauntlet_legend(), &[L::Hand, L::Page, L::Card]));
+        pad_pills::band(d, m.grid.view, &pad_pills::from_legend(&m.gauntlet_legend(), &[L::Card]));
     }
     // F28: the Offbeat Rules box over the Setup page
     if m.gauntlet.page == Page::Setup {
@@ -46,7 +49,7 @@ fn medals_on(m: &Menu, l: &[Rung]) -> bool {
 }
 
 /// The pages' room: the view's, less the medals' column up the right edge where they show.
-fn page_area(m: &Menu, l: &[Rung]) -> [f32; 4] {
+pub(super) fn page_area(m: &Menu, l: &[Rung]) -> [f32; 4] {
     let mut area = full_area(m);
     if medals_on(m, l) {
         area[2] -= 66.0;
@@ -54,9 +57,9 @@ fn page_area(m: &Menu, l: &[Rung]) -> [f32; 4] {
     area
 }
 
-/// B858: a local run's Setup page as laid out in `[x, y, w, h]`: the list's column, Play, the strip's lines and each
-/// row's rect (by Setup row; the list's rows, the strip's cells and Play), and the strip's lines top to bottom, Play in
-/// the last one where it stands beside it, else on a line of its own under it.
+/// B858: a Setup page as laid out in `[x, y, w, h]` (F111: a team-up run's; a local run's is `page::local_setup`): the
+/// list's column, Play, the strip's lines and each row's rect (by Setup row; the list's rows, the strip's cells and
+/// Play).
 pub(super) struct SetupGeo {
     pub wide: bool,
     pub lx: f32,
@@ -67,8 +70,6 @@ pub(super) struct SetupGeo {
     pub panels: Vec<[f32; 4]>,
     pub strip_top: Option<f32>,
     pub rects: Vec<[f32; 4]>,
-    /// The focus lines top to bottom: rows (by Setup row index) side by side, left to right.
-    pub lines: Vec<Vec<usize>>,
 }
 
 pub(super) fn setup_geo(m: &Menu, rows: &[(SetupRow, &'static str)], [x, y, w, h]: [f32; 4]) -> SetupGeo {
@@ -90,13 +91,11 @@ pub(super) fn setup_geo(m: &Menu, rows: &[(SetupRow, &'static str)], [x, y, w, h
         play[1] = y + h - play[3];
     }
     let mut rects = vec![[0.0; 4]; rows.len()];
-    let mut lines: Vec<Vec<usize>> = Vec::new();
     let mut at = 0.0;
     for (i, &(row, _)) in rows.iter().enumerate() {
         if !row.in_strip() && row != SetupRow::Go {
             rects[i] = [lx, y + 84.0 + pitch * at, lw, 36.0];
             at += 1.0;
-            lines.push(vec![i]);
         }
     }
     let (mut panels, mut strip_top) = (Vec::new(), None);
@@ -116,29 +115,13 @@ pub(super) fn setup_geo(m: &Menu, rows: &[(SetupRow, &'static str)], [x, y, w, h
             let n = cols.min(cells.len() - k * cols);
             let cw = sw / n as f32;
             rects[i] = [sx + cw * col as f32, sy + (ch + gap) * k as f32, cw, ch];
-            if col == 0 {
-                lines.push(Vec::new());
-            }
-            lines.last_mut().expect("a line").push(i);
         }
         strip_top = Some(sy);
     }
     if let Some(i) = rows.iter().position(|r| r.0 == SetupRow::Go) {
         rects[i] = play;
-        match lines.last_mut() {
-            Some(l) if !cells.is_empty() && !under => l.push(i),
-            _ => lines.push(vec![i]),
-        }
     }
-    SetupGeo { wide, lx, lw, play, under, panels, strip_top, rects, lines }
-}
-
-impl Menu {
-    /// B858: a local run's Setup page as drawn on this view (for the d-pad's focus moves).
-    pub(super) fn gauntlet_setup_geo(&self) -> SetupGeo {
-        let l = self.gauntlet_ladder();
-        setup_geo(self, &self.gauntlet_setup_rows(), page_area(self, &l))
-    }
+    SetupGeo { wide, lx, lw, play, under, panels, strip_top, rects }
 }
 
 /// The main menu's Gauntlet picture: a staircase of ranks climbing to the right, the lowest to the highest.
@@ -171,7 +154,6 @@ pub(super) fn value(m: &Menu, l: &[Rung], i: usize) -> String {
 /// F37: a Setup row's value in words.
 fn row_value(m: &Menu, l: &[Rung], row: SetupRow) -> String {
     match row {
-        SetupRow::Format => if m.gauntlet.doubles { "Doubles" } else { "Singles" }.into(),
         SetupRow::Start => value(m, l, 0),
         _ => value(m, l, 1),
     }
@@ -191,7 +173,7 @@ fn local_pair(r: &Run) -> Option<&Char> {
 }
 
 /// A pill with its words, chosen or not; its hit row `i`, and the hand by it when chosen.
-fn pill(d: &mut Draw, rect: [f32; 4], words: &str, on: bool, i: usize, hand_x: f32) {
+pub(super) fn pill(d: &mut Draw, rect: [f32; 4], words: &str, on: bool, i: usize, hand_x: f32) {
     d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
     d.label(words, rect[0] + rect[2] / 2.0, rect[1] + (rect[3] - 15.0) / 2.0, 15.0, rect[2] - 14.0, if on { INK } else { WHITE });
     d.hit(rect, pointer::Act::Row(i, pointer::OK));
@@ -211,7 +193,12 @@ pub(super) fn best_line(b: Option<&Best>) -> String {
 
 /// The ladder drawn in `[x, y, w, h]`, top rank at the top: `mark` the rung that glows (the start pick or the next
 /// match), `from` the run's start, `beaten` the ranks won.
-fn rungs_drawn(d: &mut Draw, l: &[Rung], mark: usize, from: Option<u8>, beaten: &[Beat], [x, y, w, h]: [f32; 4]) {
+fn rungs_drawn(d: &mut Draw, l: &[Rung], mark: usize, from: Option<u8>, beaten: &[Beat], rect: [f32; 4]) {
+    rungs_tagged(d, l, mark, from, beaten, if from.is_some() { "NEXT" } else { "" }, rect);
+}
+
+/// F111: the ladder as [`rungs_drawn`] draws it, the glowing rung tagged `tag` (none: empty) unless it's won.
+pub(super) fn rungs_tagged(d: &mut Draw, l: &[Rung], mark: usize, from: Option<u8>, beaten: &[Beat], tag: &str, [x, y, w, h]: [f32; 4]) {
     if l.is_empty() {
         return;
     }
@@ -227,7 +214,7 @@ fn rungs_drawn(d: &mut Draw, l: &[Rung], mark: usize, from: Option<u8>, beaten: 
         let ink = if i == mark { INK } else if below { [70.0; 3] } else { WHITE };
         fit_text(d, rank_name(r.rank), x + 12.0, ry + (rh - 13.0) / 2.0, 13.0, w * 0.6, ink);
         let tag = match won {
-            0 if i == mark && from.is_some() => "NEXT".to_string(),
+            0 if i == mark => tag.to_string(),
             0 => String::new(),
             1 => "WON".to_string(),
             n => format!("WON x{n}"),
@@ -352,24 +339,24 @@ fn strip(d: &mut Draw, m: &Menu, rows: &[(SetupRow, &'static str)], geo: &SetupG
 
 /// Between matches: the ladder (the run's start up to the top, the won rungs, the next glowing) beside the next match
 /// (you against the computer player, its rank), the wins so far, the last win, the best; Play or Give up.
-fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_x: f32) {
+fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], area: [f32; 4], hand_x: f32) {
     let Some(r) = m.gauntlet.run.as_ref() else { return };
-    let wide = w >= 520.0;
-    let cw = if wide { (w * 0.52).min(360.0) } else { w.min(400.0) };
-    let cx = if wide { x + w - cw - 30.0 } else { x + (w - cw) / 2.0 };
-    if wide {
-        let lw = (cx - 40.0 - (x + 30.0)).min(240.0);
-        if lw >= 120.0 {
-            d.outlined(|d| d.text("The ladder", x + 30.0, y, 18.0, WHITE));
-            rungs_drawn(d, l, rung_of(l, r.rank), Some(r.start), &r.beaten, [x + 30.0, y + 28.0, lw, h - 28.0]);
-        }
+    // F111: a local run's page under the Singles / Doubles tabs, as its Setup page is laid out
+    let local = !m.gauntlet.team;
+    let geo = super::page::page_geo(area, local);
+    if let Some(t) = geo.tabs {
+        super::page::tabs(d, m, t);
     }
-    let ch = h - 60.0;
+    if let Some(col) = geo.ladder {
+        super::page::ladder_column(d, l, rung_of(l, r.rank), Some(r.start), &r.beaten, "NEXT", col);
+    }
+    let [cx, y, cw, ch] = geo.card;
     d.box3([cx, y, cw, ch], 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     let head = match (&r.mate, &r.pair) {
         // F37: a local doubles run names your partner
-        (Some(mate), Some(_)) => format!("MATCH {} - YOU & {} AGAINST", r.wins() + 1, m.gauntlet_name(&mate.0).to_uppercase()),
+        (Some(_), Some(_)) => format!("RUN IN PROGRESS - MATCH {} - AGAINST", r.wins() + 1),
         (None, Some(_)) => format!("MATCH {} - YOUR TEAM AGAINST", r.wins() + 1),
+        _ if local => format!("RUN IN PROGRESS - MATCH {}", r.wins() + 1),
         _ => format!("MATCH {}", r.wins() + 1),
     };
     d.label(&head, cx + cw / 2.0, y + 12.0, 12.0, cw - 30.0, MUTED);
@@ -377,7 +364,10 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     // F25: you and the computer player big in 3D with your grades, the lines kept under them
     // F28: a line more under the cards for the run's rules
     let lines = if r.rules.is_default() || m.gauntlet.team { 4.0 } else { 5.0 };
-    let card_h = (ch - 32.0 - lines * 19.0 - 10.0).max(140.0);
+    // F111: a local doubles run's team (you and your partner) on a line of its own, a tap changing them
+    let team_line = local && r.mate.is_some();
+    let card_h = (ch - 32.0 - lines * 19.0 - if team_line { 26.0 } else { 0.0 } - 10.0).max(120.0);
+    let change = local && m.sel == 2 && m.gauntlet.quit.is_none();
     let bw = (cw - 60.0) / 2.0;
     // F34: a team-up run's next match is its two computer players, your team named over them
     // F91: past the top rung, the computer players' raised skill level and grades
@@ -388,10 +378,17 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     };
     let cards = match &r.pair {
         Some(p) => [(&foe.0, com.clone(), true), (&p.0, com, true)],
-        None => [(&you.0, "You".to_string(), false), (&foe.0, com, true)],
+        None => [(&you.0, if local { "You - tap to change" } else { "You" }.to_string(), false), (&foe.0, com, true)],
     };
     for (k, (who, words, is_com)) in cards.into_iter().enumerate() {
         let rect = [cx + 14.0 + (bw + 32.0) * k as f32, y + 30.0, bw, card_h];
+        if local && !is_com {
+            // F111: your card: a tap (or ✕ with it focused) opens the character select on the run's picks
+            if change {
+                d.box3([rect[0] - 5.0, rect[1] - 5.0, rect[2] + 10.0, rect[3] + 10.0], 14.0, [Some(INK), Some(ON), None], 128.0);
+            }
+            d.hit(rect, pointer::Act::Row(2, pointer::OK));
+        }
         match raised.stats.filter(|_| is_com) {
             Some(stats) => raised_card(d, m, k, who, &words, stats, rect),
             None => super::super::clubhouse::big_card_named(d, k, m.gauntlet_face(who), &m.gauntlet_name(who), &words, rect),
@@ -401,6 +398,14 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
     d.label(vs, cx + cw / 2.0, y + 30.0 + card_h * 0.3, 20.0, 40.0, INK);
 
     let mut ly = y + 38.0 + card_h;
+    if let (true, Some(mate)) = (team_line, &r.mate) {
+        let rect = [cx + 30.0, ly, cw - 60.0, 22.0];
+        let words = format!("You: {} & {} - tap to change", m.gauntlet_name(&you.0), m.gauntlet_name(&mate.0));
+        d.pill_at(rect, [INK, if change { WHITE } else { [80.0; 3] }, if change { ON } else { OFF }], 128.0);
+        d.label(&words, rect[0] + rect[2] / 2.0, rect[1] + 4.0, 13.0, rect[2] - 20.0, if change { INK } else { WHITE });
+        d.hit(rect, pointer::Act::Row(2, pointer::OK));
+        ly += 26.0;
+    }
     let mut line = |d: &mut Draw, s: &str, rgb: [f32; 3]| {
         d.label(s, cx + cw / 2.0, ly, 13.0, cw - 30.0, rgb);
         ly += 19.0;
@@ -419,9 +424,13 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], [x, y, w, h]: [f32; 4], hand_
         line(d, &s, MUTED);
     }
     line(d, &best_line(m.gauntlet.best.as_ref()), MUTED);
-    let pw = (cw - 40.0) / 2.0;
-    for (i, words) in ["Play", "Give up"].into_iter().enumerate() {
-        pill(d, [cx + 10.0 + (pw + 20.0) * i as f32, y + ch + 16.0, pw, 36.0], words, i == m.sel, i, hand_x);
+    // F111: a local run's buttons say what they do
+    let play = format!("Play match {}", r.wins() + 1);
+    let words = if local { [play.as_str(), "Give up run"] } else { ["Play", "Give up"] };
+    let [bx, by, bw2, bh] = geo.buttons;
+    let pw = (bw2 - 20.0) / 2.0;
+    for (i, words) in words.into_iter().enumerate() {
+        pill(d, [bx + (pw + 20.0) * i as f32, by, pw, bh], words, i == m.sel, i, hand_x);
     }
 }
 
