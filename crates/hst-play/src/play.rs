@@ -106,6 +106,8 @@ pub mod menu_art;
 pub mod pill;
 mod popups;
 mod reaction_voices;
+#[cfg(test)]
+mod singles_reactions_tests;
 pub mod emote;
 mod replay_camera;
 mod surprise;
@@ -4345,7 +4347,7 @@ fn reaction_depth(pos: &mut [f32; 3]) {
 }
 
 /// Every player's reaction to the point (`hst_sim::motion::reaction`): winners `gu`, losers `di` (`_set` when the
-/// point ends a game), in doubles sometimes a team reaction instead, each player's own pick.
+/// point ends a game), sometimes a team reaction instead, each player's own pick, in singles too (B1061).
 /// The team pick draws from the shared generator.
 fn react(g: &mut Game, event: Event) {
     doubles_ai::heard(g, msg::REACTION);
@@ -4364,7 +4366,7 @@ fn react(g: &mut Game, event: Event) {
             false,
         );
         // B1051: on a point the game's own replay shows, every player plays the plain motion, with no team pick or draw
-        let id = if n == 4 && !instant_replay::own_point(g) {
+        let id = if !instant_replay::own_point(g) {
             let draw = |m: u32| g.rng.shared.r15() % m;
             let id = motion::team_reaction(base, g.chars[i], &taken, draw);
             if id >= motion::id::TEAM {
