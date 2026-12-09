@@ -71,7 +71,7 @@ fn judge(w: &mut World) {
 
 /// The hint's chip for the device last used: the touch pad's SELECT, the keyboard's camera key, a pad's Select.
 fn item(last: Last, bind: &Bindings) -> (Style, Item) {
-    let keys = |k: Vec<String>| Item { act: Act::Hand, label: "Change Camera".into(), keys: k, dim: [false; 2] };
+    let keys = |k: Vec<String>| Item { act: Act::Hand, label: "Change camera".into(), keys: k, dim: [false; 2] };
     match last {
         Last::Touch => (Style::Keys, keys(vec!["SELECT".into()])),
         Last::Keys => (Style::Keys, keys(bind.key(Action::Camera).into_iter().collect())),

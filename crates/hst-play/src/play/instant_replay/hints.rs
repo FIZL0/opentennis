@@ -223,7 +223,6 @@ fn draw(
             }
             continue;
         }
-        laid[i] = key;
         let (rect, child) = match (piece, content) {
             (Piece::Marker, _) => {
                 let [x, y, w, h] = MARKER;
@@ -249,7 +248,8 @@ fn draw(
             _ => continue,
         };
         (node.left, node.top, node.width, node.height) = (Val::Percent(rect[0]), Val::Percent(rect[1]), Val::Percent(rect[2]), Val::Percent(rect[3]));
-        rects[i] = rect;
+        // laid only once it's placed, so a failed chip tries again and □ Replay's spot is never a stale one
+        (laid[i], rects[i]) = (key, rect);
         if *piece == Piece::Ask {
             spot.set_if_neq(AskSpot(Some(rect)));
         }
