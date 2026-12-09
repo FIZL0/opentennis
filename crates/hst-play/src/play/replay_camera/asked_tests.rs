@@ -160,3 +160,48 @@ fn unmarked_replay_leaves_the_serve_list() {
     eprintln!("marked, unmarked: {seen:?}");
     assert!(seen.iter().all(|&n| n > 0), "a kind of replay not seen: {seen:?}");
 }
+
+/// B1057: △ (Change Camera) during a replay starts it over on the next tracking pair, and the replays after it keep
+/// that pair, as the original's did (slot 4: □ on each point, △ once in the first replay's rally: that replay and every
+/// later one tracked on 0x15, not 0x6; context/b1057/tri1). Bot match through the app's frame loop.
+#[test]
+fn changed_camera_carries_to_later_replays() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let mut app = app_of(vec![6, 1]);
+    let pair = app.world().resource::<ReplayCamera>().picks.lists.tracking[1];
+    let want = if pair[1] == 0 { pair[0] } else { pair[1] };
+    let (mut pressed, mut later, mut tracked) = (false, 0, vec![]);
+    for _ in 0..60 * 60 * 3 {
+        app.update();
+        let w = app.world_mut();
+        let mut g = w.resource_mut::<Game>();
+        g.instant.decision.replay = false;
+        let ask = !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown != 0 && g.instant.point_asked == 0;
+        let g = w.resource::<Game>();
+        let triangle = !pressed && g.instant.replaying && g.phase == Phase::Rally && g.shots >= 1 && instant_replay::restartable(g, false);
+        let replays = g.instant.replays;
+        let shot = w.resource::<ReplayCamera>().shot.as_ref().map(|s| s.number);
+        if ask {
+            w.resource_mut::<Pads>().slots[0].serve = true;
+        }
+        if triangle {
+            w.resource_mut::<Pads>().slots[0].shot = Some(hst_sim::shot::kind::LOB);
+            pressed = true;
+        }
+        // the replays after the started-over one: their tracking shots (0x6..0x15 bar the close-ups)
+        if pressed && replays >= 3 && let Some(n) = shot.filter(|n| (6..=0x15).contains(n)) {
+            later = replays;
+            if tracked.last() != Some(&(replays, n)) {
+                tracked.push((replays, n));
+            }
+        }
+        if later >= 5 {
+            break;
+        }
+    }
+    eprintln!("tracking after △: {tracked:x?}, want {want:#x}");
+    assert!(pressed && !tracked.is_empty(), "no replay after the △: {tracked:x?}");
+    assert!(tracked.iter().all(|&(_, n)| n == want), "later replays not on the changed pair's {want:#x}: {tracked:x?}");
+}

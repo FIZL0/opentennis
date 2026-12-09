@@ -111,7 +111,7 @@ pub(super) struct ReplayCamera {
     hand_to: u8,
     #[serde(default)]
     drawn_frames: u32,
-    /// B1057: the tracking pair this replay shows (`cutaway::ReplayPicks::tracking`): the times △ started it over.
+    /// B1057: the tracking pair replays show (`cutaway::ReplayPicks::tracking`): the times △ started one over this match.
     #[serde(default)]
     changes: i32,
 }
@@ -190,6 +190,13 @@ impl ReplayCamera {
         self.listed = listed;
         self.drawn_frames = 0;
         self.snap = None; // taken by `show`
+    }
+
+    /// B1057: the tracking shot: the pair and the shot in it both follow the match's △ changes (the original: 0x6 on
+    /// every replay with no △; 0x15 from the first △ on, every later replay too, never 0x14; then 0x10, 0x9 as B992 saw).
+    fn tracking(&mut self, players: usize) -> u8 {
+        self.picks.tracking = self.changes as usize;
+        self.picks.tracking(self.changes, players)
     }
 
     /// The coming record's subject and frames (the game's rule for the end record: the one before the last
@@ -408,12 +415,10 @@ pub(super) fn step(
     if restart {
         (rc.on, rc.shot) = (false, None);
     }
-    // B1057: a fresh replay tracks on the first pair (the original's 37 replays over two matches all showed 0x6), each
-    // △ restart on the next
+    // B1057: replays track on the first pair until △ changes it, then on the next pair, later replays too (the
+    // original's 37 replays over two matches with no △ all showed 0x6; after one △, every later one showed 0x15)
     if restart {
         rc.changes += 1;
-    } else if !rc.on {
-        rc.changes = 0;
     }
     if !rc.on {
         rc.on = true;
@@ -430,7 +435,7 @@ pub(super) fn step(
         if g.instant.decision.reset_cut {
             rc.reset_cut();
         }
-        let n = rc.picks.tracking(rc.changes, g.players.len());
+        let n = rc.tracking(g.players.len());
         rc.start(n, false);
         rc.pick_at = rc.recs.first().map_or(0, |r| r.tick + rc.picks.lists.windows[0].0 as i32);
     }
@@ -506,7 +511,7 @@ pub(super) fn step(
                 // B1029b: the shot showing holds half a second, and a tracking shot that would only flash is skipped
                 rc.window = t + 1;
             } else if rc.listed && t == rc.window {
-                let n = rc.picks.tracking(rc.changes, g.players.len());
+                let n = rc.tracking(g.players.len());
                 rc.start(n, false);
             }
         }
