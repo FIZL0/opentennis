@@ -8,12 +8,18 @@ version = "2.3.0"
 
 # B791: bevy's default features less `bevy_gilrs` (bevy 0.20's `default` spelled out), shared by hst, hst-base and hst-play:
 # the desktops read pads through SDL3 (`hst-base/src/sdl_pad.rs`). hst turns `bevy_gilrs` back on for iOS, Android and the
-# browser (crates/hst/Cargo.toml), which still read pads through gilrs
+# browser (crates/hst/Cargo.toml), which still read pads through gilrs.
+# B1045: and less what the game never uses (no glTF loader: hst-base reads mods' .glb itself; no scenes, animation,
+# gizmos, anti-aliasing passes, tonemapping/SMAA LUTs (every 3D camera is Linear or None), ktx2/zstd, .hdr images,
+# Ogg/Vorbis (mod sounds are WAV, read by hst-base), sysinfo, mesh/sprite picking): stripped binaries ~9 % smaller on
+# Linux, Android and iOS, menus and matches draw the same. `default_font` stays: the fps counter's text uses it
 [workspace.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = [
     "default_app", "std", "bevy_winit", "bevy_clipboard", "default_font", "multi_threaded", "webgl2", "x11", "wayland",
-    "custom_cursor", "sysinfo_plugin", "2d_bevy_render", "3d_bevy_render", "scene", "picking", "ui_api", "ui_bevy_render",
-    "bevy_ui_widgets", "audio",
+    "custom_cursor", "bevy_render", "bevy_core_pipeline", "bevy_post_process", "bevy_pbr", "bevy_light", "bevy_mikktspace",
+    "morph", "bevy_camera", "bevy_color", "bevy_image", "bevy_mesh", "bevy_shader", "bevy_material", "bevy_text",
+    "bevy_window", "png", "bevy_sprite", "bevy_sprite_render", "bevy_ui", "bevy_ui_render", "bevy_input_focus",
+    "bevy_ui_widgets", "bevy_picking", "ui_picking", "bevy_audio",
     # `bevy_gilrs` brought this: the `Gamepad` input the SDL pads (and the menus) go through
     "gamepad",
 ] }
@@ -26,6 +32,9 @@ bevy = { version = "0.20.1", default-features = false, features = [
 debug-assertions = false
 overflow-checks = false
 debug = false
+# B1045: no `lto` / `codegen-units = 1`: fat LTO's link of hst was killed at ~8-9 GB on a 30 GB machine, and thin LTO made
+# the stripped binary 4 % bigger with no clear speed gain. No `panic = "abort"`: mods run under catch_unwind
+# (hst-base/src/mods.rs), and abort would turn a mod's panic into a crash
 
 [profile.dev]
 debug = "line-tables-only"  # panics keep file:line; full debug info made every build and link of the game slower
