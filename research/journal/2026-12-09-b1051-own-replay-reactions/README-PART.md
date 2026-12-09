@@ -30,6 +30,25 @@ See `SPEC.md`. In short:
 - After the own replay, the replay's post-point runs to its end (154 frames) before the next serve. The players react
   once, and the generator restarts at the next serve.
 
+## Spec phase 2: open questions answered (2026-12-09)
+
+The open questions in `SPEC.md` are answered there, and that section now reads "none".
+
+- The "umpire voiced line" from the first spec phase is really the finish banner ("Service Ace", "Return Ace",
+  "Smash Ace", "Counter") and its sound. The original does not raise it live while its own replay is coming. It raises
+  it in the replay. The scoreboard also does not switch to its new-score or change-of-ends display while the replay is
+  coming. In practice the replay is committed first, so that never shows. The "other listener" is court 5's creature
+  crowd, which our port already handles.
+- □ while the own replay is coming does nothing before the board's pause ends. A □ landing on the tick the pause ends
+  turns it into a □ replay from the serve, but the point keeps the own-replay skips (no team-reaction pick, voice still
+  draws once at reaction frame 5). After that tick, □ changes nothing. This was measured on PCSX2 slot 4. Our port
+  takes □ for all 7 ticks of the delay and drops the skips. That gap is in `instant_replay.rs` (`buttons`,
+  `own_replay`), outside the task's listed files.
+- The replay's cut-away is the point's only one. Its choice state (the next shot from each list, the orbit side) must
+  move once, in the replay. The framing is checked by eye: a side-by-side screenshot at reaction frame 5.
+- New probe runs: `context/b1051/probe2.py` and `probe3.py`, with logs in `context/b1051/run2/` (plain, force,
+  forcesq, forcesq2). Scratch, not in git.
+
 ## Reproduction
 
 The probe, not a test: `context/b1051/probe.py` against PCSX2 save slot 4, once with no replay and once with the own
@@ -42,16 +61,24 @@ muted the voice). A failing test belongs to the port phase.
 ## Not verified / not 1:1
 
 - Only one rally, on slot 4, in doubles. The 31-frame and 154-frame counts come from that rally. Singles not probed.
-- The umpire's voiced line and one other listener also check "own replay coming". Not measured; see the open questions
-  in `SPEC.md`.
-- A square press during the coming window is untested.
-- Our replay's cut-away framing need not match the original's, and that has not been checked.
+- The finish banner and scoreboard-display parts are read from the original's logic only. The measured point had no
+  banner, and the replay started before the board would have switched.
+- The voice keys in a □-turned own replay (instant-replay keys) are read from the original's logic. The run logged the
+  draw, not the keys.
+- △ asking again in a replay's post-point (spec R7) is read from the original's logic only and left out of the port.
+- Our replay's cut-away framing against the original's is left to the port phase's by-eye screenshot check.
 
 ## Next (port phase)
 
 Implement from `SPEC.md` and the recordings in `context/b1051/`, with the decompile locked (`.cleanroom`,
-`tools/guard_decomp.py`). Files: `play.rs`, `reaction_voices.rs`, `cutaway.rs`, and `instant_replay/resume.rs`, plus the
-task's own files. Prove it with a test on our sim:
+`tools/guard_decomp.py`). Files: `play.rs`, `reaction_voices.rs`, `cutaway.rs`, `instant_replay.rs`, and
+`instant_replay/resume.rs`, plus the task's own files. Also:
+
+- the finish banner only in the replay for an own-replay point;
+- □ taken only on the tick the board's pause ends, with the own-replay skips kept (`instant_replay.rs`);
+- the cut-away choice state moved once per own-replay point.
+
+Prove it with a test on our sim:
 
 - no reaction, and no shared-generator draws, live while the own replay is coming;
 - plain motions and no team pick in the replay's post-point, with the voice still drawing once;
