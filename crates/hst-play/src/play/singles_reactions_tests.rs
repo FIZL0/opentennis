@@ -92,3 +92,17 @@ fn singles_reactions_draw_a_team_pick() {
     assert!(starts.iter().any(|s| s.draws == 2), "no plain point among the starts: {starts:?}");
     assert!(starts.iter().flat_map(|s| &s.motions).any(|&m| m >= id::TEAM), "no team reaction in singles: {starts:?}");
 }
+
+/// The original's plain singles point draws nothing at reaction frame 5: its winner, on a team motion, voices nothing
+/// and draws no roll for it (its loser stood ~20 m from the cut-away camera, out of close view).
+#[test]
+fn a_singles_winner_on_a_team_reaction_draws_no_voice_roll() {
+    for k in 0..5 {
+        let mut rolled = false;
+        let rv = hst_sim::sound::reaction_voice(2, id::TEAM + k, false, false, || {
+            rolled = true;
+            0
+        });
+        assert!(rv.is_none() && !rolled, "team motion {k}: {rv:?}, rolled {rolled}");
+    }
+}
