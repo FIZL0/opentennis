@@ -37,10 +37,18 @@ pub(super) fn put_back(w: &mut World) -> bool {
     super::super::carts::put_back(w, carts);
     super::run_on_heard(w, heard);
     w.insert_resource(recorder);
-    camera.map(|c| w.insert_resource(c));
-    pace.map(|p| w.insert_resource(p));
-    director.map(|d| w.insert_resource(d));
-    debris.map(|d| w.insert_resource(d));
+    if let Some(c) = camera {
+        w.insert_resource(c);
+    }
+    if let Some(p) = pace {
+        w.insert_resource(p);
+    }
+    if let Some(d) = director {
+        w.insert_resource(d);
+    }
+    if let Some(d) = debris {
+        w.insert_resource(d);
+    }
     let mut g = w.resource_mut::<Game>();
     (g.instant, g.rng.rand, g.rng.flare, g.cam, g.prev_view) = ours;
     let diverged = match_hash(w) != replayed;

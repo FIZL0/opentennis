@@ -63,7 +63,7 @@ impl Person {
             self.1 = 5 + self.next() % 30;
         }
         self.1 -= 1;
-        if self.next() % 12 == 0 {
+        if self.next().is_multiple_of(12) {
             pad.shot = Some([0, 1, 3][self.next() as usize % 3]);
         }
     }
@@ -186,13 +186,3 @@ fn a_replay_that_goes_its_own_way_leaves_the_match_as_it_was() {
     assert!(replays >= 3 && other_way >= 1, "{replays} replays, {other_way} went another way");
 }
 
-#[test]
-#[ignore]
-fn sweep() {
-    for court in [0usize, 4, 6, 5] {
-        for seed in 1..6 {
-            let r = replay_every_point(seed, false, court);
-            eprintln!("court {court} seed {seed}: {r:?}");
-        }
-    }
-}
