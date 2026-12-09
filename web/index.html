@@ -163,9 +163,20 @@ if (!('game' in document.documentElement.dataset))
      button. -->
 <div id="disc">
   <div class="discord"><div class="wrap">
-    <span><b>OpenTennis has a Discord.</b> Find people to play, share mods, report bugs.</span>
+    <span><b>OpenTennis has a Discord.</b> Find people to play, share mods, report bugs.<span id="discord-online"></span></span>
     <a class="pill small discord-pill" href="https://discord.gg/kCkz5hFNXG" target="_blank" rel="noopener">Join the Discord</a>
   </div></div>
+  <script>
+  // F120: live online count from the server's public widget (presence_count only; no names, avatars or its invite).
+  // Any failure leaves the banner as it was.
+  fetch('https://discord.com/api/guilds/1560263369108365403/widget.json')
+    .then(r => r.ok ? r.json() : null)
+    .then(w => {
+      const n = w && w.presence_count;
+      if (Number.isInteger(n) && n > 0) document.getElementById('discord-online').textContent = ` ${n} online now.`;
+    })
+    .catch(() => {});
+  </script>
   <header class="band"><div class="slides" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="wrap">
     <img class="logo" src="logo.webp" alt="OpenTennis" width="760" height="551">
     <!-- B660: the build (version and commit, tools/web.sh's build.txt) small in the corner -->
