@@ -615,6 +615,10 @@ pub(super) fn fill(menu: Res<Menu>, last: Res<Last>, bind: Res<Bindings>, mut le
     let style = dev_style(last.dev());
     LAST_STYLE.store(Style::ALL.iter().position(|s| *s == style).unwrap_or(0) as u8, Ordering::Relaxed);
     legend.0 = groups(&menu, dev, &bind);
+    // F110: Edit Touch Layout over the menus takes every touch: no menu's buttons to name under it
+    if super::super::touch_pad::editing() {
+        legend.0.clear();
+    }
 }
 
 #[cfg(test)]

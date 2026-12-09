@@ -251,6 +251,8 @@ fn opened(
             Ok("graphics") => Screen::Graphics,
             Ok("sound") => Screen::Sound,
             Ok("controls") => Screen::Controls,
+            // F110: the Touch Controls page, for a `--shot` of Edit Touch Layout from the pause
+            Ok("touch") => Screen::TouchControls,
             _ => Screen::Display,
         };
         *menu = Menu { screen, settings, ..default() };
