@@ -89,7 +89,8 @@ impl Menu {
 
 /// The page: the title, the cards, the panel beside them (or under them on a tall view).
 pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    super::super::arena::over_wall(d, m.grid.view, 0.0, &super::super::arena::ORBIT, |d| {
+    // B1049: the stage and its photo out to the window's edges (past the safe area and margin), the page inside the view
+    super::super::arena::over_wall(d, m.grid.reach.out_to_window(m.grid.view), 0.0, &super::super::arena::ORBIT, |d| {
         d.wall(super::super::WALL);
         d.title_bar("Daily Challenge", BAND);
         d.anchor = Anchor::Centre;
