@@ -1,0 +1,179 @@
+//! B1051: the players' reactions around the game's own instant replay, against the original's (PCSX2 slot 4, a
+//! doubles match, the replay forced as the point ends: research/journal/2026-12-09-b1051-own-replay-reactions).
+//!
+//! With its own replay coming, the original's live post-point runs no reaction and draws nothing from the shared
+//! generator up to the replay; the replay's post-point reacts once, with every player's plain motion and no team
+//! pick draw; its cut-away has the camera from the reactions' 2nd frame through the 5th (the voice's view test);
+//! the match goes on from the replay's post-point, so nobody reacts again. Needs the ISO.
+
+use super::super::*;
+use crate::{Args, GameSpace};
+use std::time::Duration;
+
+/// One reaction start: during a replay or not, the game's own replay as it stood, the shared draws the start made,
+/// each player's motion.
+#[derive(Clone, Debug)]
+struct Start {
+    replaying: bool,
+    own: Option<bool>,
+    draws: usize,
+    motions: Vec<i32>,
+}
+
+#[derive(Resource, Default)]
+struct Log {
+    /// The shared generator's index before the reactions' check.
+    before: usize,
+    reacted: bool,
+    starts: Vec<Start>,
+    /// Frames since the reactions started (the voice's count: 1 on the start's tick), 0 without.
+    frames: u32,
+    /// Per reaction start: (frame, the cut-away on screen, the camera's view, the view the last frame drew) for frames
+    /// 1–5.
+    views: Vec<Vec<(u32, bool, hst_sim::camera::View, hst_sim::camera::View)>>,
+    /// The live post-point with the game's own replay coming: the shared index at its first tick, and at its last.
+    live: Option<(usize, usize)>,
+    /// Shared draws in each live post-point before its own replay started.
+    live_draws: Vec<usize>,
+    was_replaying: bool,
+}
+
+fn index(g: &Game) -> usize {
+    g.rng.shared.0.1
+}
+
+fn draws(from: usize, to: usize) -> usize {
+    (to + 624 - from) % 624
+}
+
+fn before(g: Res<Game>, mut log: ResMut<Log>) {
+    log.before = index(&g);
+    log.reacted = g.post.as_ref().is_some_and(|p| p.reacted);
+}
+
+/// After the reactions' first check (`react_first`), or a tick's `simulate` for a start it made.
+fn after(g: Res<Game>, held: Res<ReactionRoots>, mut log: ResMut<Log>) {
+    let reacted = g.post.as_ref().is_some_and(|p| p.reacted);
+    if reacted && !log.reacted {
+        let start = Start {
+            replaying: g.instant.replaying,
+            own: super::own_replay(&g, None, false),
+            draws: draws(log.before, index(&g)),
+            // `react_first` holds the reaction's roots through its tick's `control`
+            motions: g.players.iter().enumerate().map(|(i, p)| held.0.get(i).copied().flatten().or(p.root).map_or(-1, |r| r.motion as i32)).collect(),
+        };
+        log.starts.push(start);
+        log.views.push(vec![]);
+    }
+    log.reacted = reacted;
+}
+
+/// After the cut-away and the replay camera: the camera each reaction frame shows.
+fn camera(g: Res<Game>, d: Res<cutaway::Director>, mut log: ResMut<Log>) {
+    log.frames = if g.post.as_ref().is_some_and(|p| p.reacted) { log.frames + 1 } else { 0 };
+    let f = log.frames;
+    if (1..=5).contains(&f)
+        && let Some(v) = log.views.last_mut()
+    {
+        v.push((f, d.on_screen(), g.cam.view, g.prev_view));
+    }
+}
+
+/// Before the replay's start (end of tick): the live post-point's draws while its own replay is coming.
+fn live(g: Res<Game>, mut log: ResMut<Log>) {
+    let coming = super::own_replay(&g, None, false) == Some(false);
+    if g.phase == Phase::Post && !g.instant.replaying && coming {
+        let i = index(&g);
+        log.live = Some(log.live.map_or((i, i), |(first, _)| (first, i)));
+    }
+}
+
+fn started(g: Res<Game>, mut log: ResMut<Log>) {
+    if g.instant.replaying && !log.was_replaying
+        && let Some((first, last)) = log.live.take()
+    {
+        log.live_draws.push(draws(first, last));
+    }
+    if g.phase == Phase::Serve && !g.instant.replaying {
+        log.live = None;
+    }
+    log.was_replaying = g.instant.replaying;
+}
+
+/// A doubles bot match on the frame loop, with the reactions' first check, the cut-away, the replay cameras and pacing
+/// and the reaction voices.
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+    app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+    app.insert_resource(Args { iso: hst_data::fixture::ISO_PATH.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles: false, chars: vec![6, 1, 2, 5], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 2, pads: None });
+    app.insert_resource(Pads { seats: Some([false; 4]), autoplay: true, ..default() });
+    app.insert_resource(crate::replay_choice::Choice { replays: crate::replay_choice::Replays::On, ..default() });
+    app.init_resource::<tick_input::TickPads>();
+    app.init_resource::<Log>();
+    app.world_mut().spawn((GameSpace, Transform::default(), Visibility::default()));
+    app.add_systems(Startup, setup);
+    app.init_resource::<super::Recorder>();
+    app.add_plugins((cutaway::plugin, replay_camera::plugin, replay_pace::plugin, reaction_voices::plugin));
+    app.add_systems(FixedUpdate, (remember, tick_input::systems(), control, simulate, motions, character::tick, played_out, held_ball, super::run).chain());
+    app.init_resource::<ReactionRoots>();
+    app.add_systems(FixedUpdate, (react_first.after(remember).before(control), reaction_roots.after(control).before(simulate)));
+    app.add_systems(FixedUpdate, (before.after(remember).before(react_first), after.after(react_first).before(control)));
+    app.add_systems(FixedUpdate, after.after(simulate).before(motions));
+    app.add_systems(FixedUpdate, camera.after(replay_camera::step).before(super::run));
+    app.add_systems(FixedUpdate, (live.after(held_ball).after(camera).before(super::run), started.after(super::run)));
+    app.insert_resource(Time::<Fixed>::from_hz(60.0));
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
+    app.update();
+    app
+}
+
+/// The match's first `points` points, the game's own replay forced at each that allows one when `replay`.
+fn run(replay: bool, points: usize) -> Log {
+    let mut app = app();
+    let (mut seen, mut was_post) = (0, false);
+    for _ in 0..60 * 60 * 8 {
+        app.update();
+        let mut g = app.world_mut().resource_mut::<Game>();
+        if replay && !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown == 0 {
+            g.instant.decision.replay = true;
+        }
+        let post = g.phase == Phase::Post && !g.instant.replaying;
+        if was_post && !post && g.phase == Phase::Serve && !g.instant.replaying {
+            seen += 1;
+            if seen == points {
+                break;
+            }
+        }
+        was_post = post || was_post && g.phase != Phase::Serve;
+    }
+    app.world_mut().remove_resource::<Log>().unwrap()
+}
+
+#[test]
+fn own_replay_reactions_run_once_in_the_replay() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let plain = run(false, 4);
+    eprintln!("without replays: {:?}", plain.starts);
+    assert!(plain.starts.iter().all(|s| !s.replaying && s.own.is_none() && s.draws == 4), "a plain doubles reaction start made other than its 4 team draws: {:?}", plain.starts);
+    let forced = run(true, 4);
+    eprintln!("forced: {:?}\n  live draws {:?}", forced.starts, forced.live_draws);
+    assert!(!forced.live_draws.is_empty(), "no own replay started");
+    assert!(forced.live_draws.iter().all(|&d| d == 0), "the live post-point drew with its own replay coming: {:?}", forced.live_draws);
+    let live: Vec<_> = forced.starts.iter().filter(|s| !s.replaying).collect();
+    assert!(live.is_empty(), "the live post-point reacted with its own replay coming: {live:?}");
+    assert_eq!(forced.starts.len(), forced.live_draws.len(), "not one reaction per replayed point: {:?}", forced.starts);
+    for (s, views) in forced.starts.iter().zip(&forced.views) {
+        assert_eq!(s.own, Some(true), "{s:?}");
+        assert_eq!(s.draws, 0, "the replay's reaction start drew: {s:?}");
+        assert!(s.motions.iter().all(|&m| m < hst_sim::motion::id::TEAM), "a team reaction in the own replay: {s:?}");
+        // the cut-away has the camera from the reactions' 2nd frame through the voice's 5th, whose view test sees the
+        // cut-away's 4th-frame view (the last drawn)
+        let held: Vec<_> = views.iter().filter(|v| v.0 >= 2).collect();
+        assert_eq!(held.len(), 4, "{views:?}");
+        assert!(held.iter().all(|v| v.1), "the cut-away isn't on screen by the reactions' 2nd frame: {views:?}");
+        assert_eq!(held[3].3, held[2].2, "the voice's frame doesn't see the cut-away's last drawn view: {views:?}");
+    }
+}

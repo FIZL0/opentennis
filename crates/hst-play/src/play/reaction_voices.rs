@@ -1,13 +1,13 @@
 //! The reaction voices after a point (`hst_sim::sound::reaction_voice`): on the reactions' 5th frame each player
-//! the post-point camera has in close view (`sound::reaction_view`) cheers or groans by their reaction motion. The
+//! the post-point camera (as the last frame drew it) has in close view (`sound::reaction_view`) cheers or groans by their reaction motion. The
 //! view test takes the model's origin, its pelvis as last posed, and the player's spot: its position, or for
 //! character 13 the head the last cut-away it was in predicted (`cutaway::Director::head`).
 //!
-//! B1034: around the game's own instant replay (`instant_replay::own_replay`) the original voices a reaction once, in
-//! the replay's post-point, on the instant replay's keys; its live post-point, with the replay coming, has no
-//! reactions. Ours reacts there (its draws are match state), but the line goes unheard. A replay's post-point voices
-//! the players the live view test saw (`LiveViews`). A replay's start cuts the reaction lines still to key on or
-//! sounding (`cut`), as the original's start keys off what sounds; B1052: every match sound, a few ticks in.
+//! B1034, B1051: around the game's own instant replay (`instant_replay::own_replay`) the original voices a reaction
+//! once, in the replay's post-point, on the instant replay's keys: its live post-point, with the replay coming, has no
+//! reactions (`instant_replay::own_coming`), so nothing to voice. The replay's view test sees its post-point cut-away,
+//! which has the camera from the reactions' 2nd frame, as live. A replay's start cuts the reaction lines still to key
+//! on or sounding (`cut`), as the original's start keys off what sounds; B1052: every match sound, a few ticks in.
 
 use bevy::prelude::*;
 use hst_sim::sound;
@@ -15,18 +15,15 @@ use hst_sim::sound;
 use super::Game;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Frames>().init_resource::<LiveViews>().init_resource::<Sounding>().add_systems(FixedUpdate, step.after(super::simulate).before(super::start_effects));
+    app.init_resource::<Frames>().init_resource::<Sounding>().add_systems(FixedUpdate, step.after(super::simulate).before(super::start_effects));
 }
 
 /// Frames since the reactions started.
 #[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Frames(u32);
 
-pub(super) fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, mut live: ResMut<LiveViews>, posed: Option<Res<super::bodyhit::Posed>>, bones: Option<Res<super::bodyhit::Bones>>, director: Option<Res<super::cutaway::Director>>, rules: Option<Res<crate::replay_choice::Choice>>, net: Option<Res<super::netplay::Netplay>>) {
+pub(super) fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, posed: Option<Res<super::bodyhit::Posed>>, bones: Option<Res<super::bodyhit::Bones>>, director: Option<Res<super::cutaway::Director>>, rules: Option<Res<crate::replay_choice::Choice>>, net: Option<Res<super::netplay::Netplay>>) {
     let frames = &mut frames.0;
-    if g.phase == super::Phase::Serve && !g.instant.replaying {
-        live.0 = None;
-    }
     if !g.post.as_ref().is_some_and(|p| p.reacted) {
         return *frames = 0;
     }
@@ -35,7 +32,9 @@ pub(super) fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, mut live: Re
         return;
     }
     let g = &mut *g;
-    let v = g.cam.view;
+    // B1051: the camera the last frame was drawn with (the cut-away's, from the reactions' 2nd frame), whichever of
+    // this tick's camera steps (`cutaway::step`) has run
+    let v = g.prev_view;
     let [x, y, z] = v.eye;
     let eye = [x, y, z, 1.0];
     let [x, y, z] = v.rot[2];
@@ -45,43 +44,23 @@ pub(super) fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, mut live: Re
     let n = g.players.len() as u32;
     // B1034: the original reacts after a point its own replay will show only in that replay, on the replay's keys
     let own = super::instant_replay::own_replay(g, rules.as_deref(), net.is_some());
-    let mut views = Vec::with_capacity(g.players.len());
     for i in 0..g.players.len() {
         let p = &g.players[i];
         let pos = [p.pos[0], p.pos[1], p.pos[2], 1.0];
         let origin = pelvis(g, i, posed.as_deref(), bones.as_deref()).unwrap_or(pos);
         let at = spot(g.chars.get(i).copied(), pos, director.as_deref().and_then(|d| d.head(i)));
-        let seen = match live.0 {
-            Some(live) if g.instant.replaying => live[i],
-            _ => sound::reaction_view(eye, look, &view, focal, origin, at),
-        };
-        views.push(seen);
-        if !seen {
+        if !sound::reaction_view(eye, look, &view, focal, origin, at) {
             continue;
         }
         // ponytail: a body-hit player standing has no reaction motion; any other motion voices alike
         let motion = p.root.map_or(-1, |r| r.motion as i32);
         let lost = i as i32 & 1 != g.post_winner & 1;
         let Some(rv) = sound::reaction_voice(n, motion, lost, own.is_some(), || g.rng.shared.r15() % 100) else { continue };
-        // the pick and its draws stay with the replay coming: only the line goes unheard (presentation)
-        if let Some(play) = g.voices[i].react(i, rv, || g.rng.shared.r15())
-            && own != Some(false)
-        {
+        if let Some(play) = g.voices[i].react(i, rv, || g.rng.shared.r15()) {
             g.lines.push(super::emote::Line::Reaction(i, play));
         }
     }
-    if !g.instant.replaying {
-        let mut all = [false; 4];
-        all.iter_mut().zip(views).for_each(|(a, v)| *a = v);
-        live.0 = Some(all);
-    }
 }
-
-/// B1034: the live point's view test at its reactions' 5th frame, per player (`None` before it, and from the next
-/// serve's set-up). A replay of the point voices those players: its post-point's camera on that frame is still the
-/// replay's own (`replay_camera`), not the post-point shot the live test saw. Sound side, outside the snapshot.
-#[derive(Resource, Default)]
-pub(super) struct LiveViews(Option<[bool; 4]>);
 
 /// B1034: the reaction lines played (`emote::play_lines`), while still sounding or to key on.
 #[derive(Resource, Default)]
