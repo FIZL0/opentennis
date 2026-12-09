@@ -33,7 +33,7 @@ const CHECK_MICROS: i64 = 3_000_000;
 /// After a failed fetch or send, the next try waits this long.
 const RETRY_MICROS: i64 = 60_000_000;
 /// Sends are at least this far apart (several saves in a row go as one).
-const SEND_GAP_MICROS: i64 = 20_000_000;
+const SEND_GAP_MICROS: i64 = 5_000_000;
 /// The largest blob the server takes.
 pub const MAX_BYTES: usize = 256 * 1024;
 /// A request gives up after this long.
@@ -205,14 +205,22 @@ impl Cloud {
         }
         let files = local();
         let hash = digest(&files);
-        match &mut s.stamp {
+        let changed = match &mut s.stamp {
             // a box this install never synced: its files' age isn't known, so any cloud copy is newer
-            None => s.stamp = Some(Stamp { box_id: id.clone(), hash: hash.clone(), at: 0 }),
-            Some(st) if st.hash != hash => (st.hash, st.at) = (hash.clone(), now),
-            Some(_) => {}
-        }
+            None => {
+                s.stamp = Some(Stamp { box_id: id.clone(), hash: hash.clone(), at: 0 });
+                true
+            }
+            Some(st) if st.hash != hash => {
+                (st.hash, st.at) = (hash.clone(), now);
+                true
+            }
+            Some(_) => false,
+        };
         let stamp = s.stamp.clone().unwrap_or_default();
-        self.write_stamp(&stamp);
+        if changed {
+            self.write_stamp(&stamp);
+        }
         if !s.fetched {
             s.busy = true;
             drop(s);
