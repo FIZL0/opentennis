@@ -1,0 +1,181 @@
+//! F111 (concept K24, option A, approved 2026-12-09): a local run's Setup and Ladder pages as one layout: the Singles /
+//! Doubles tabs along the top (each saying what waits on it: the run's next match, or New), the ladder down the left,
+//! one card on the right (the new run's settings, or the next match), its buttons under it. Switching tabs swaps the
+//! card's contents and nothing else moves. A team-up run's pages keep their own layout, without tabs.
+
+use super::*;
+
+/// The tabs' height and the gap under them.
+const TAB_H: f32 = 26.0;
+const TAB_GAP: f32 = 8.0;
+
+/// Where a page's parts go in its room.
+pub(super) struct PageGeo {
+    /// Singles' and Doubles' tabs (none on a team-up run's pages).
+    pub tabs: Option<[[f32; 4]; 2]>,
+    /// The ladder's column, under its heading (none where the page is too narrow for it beside the card).
+    pub ladder: Option<[f32; 4]>,
+    pub card: [f32; 4],
+    /// The row of buttons under the card.
+    pub buttons: [f32; 4],
+}
+
+/// The page laid out in `[x, y, w, h]`, with the tabs along its top or not.
+pub(super) fn page_geo([x, y, w, h]: [f32; 4], tabs: bool) -> PageGeo {
+    let wide = w >= 520.0;
+    let cw = if wide { (w * 0.52).min(360.0) } else { w.min(400.0) };
+    // wide: the ladder and the card side by side, the pair centred (extra width goes around it, not between)
+    let lw = (w - 60.0 - cw - 40.0).min(240.0);
+    let lx = x + ((w - lw - 40.0 - cw) / 2.0).max(30.0);
+    let cx = if wide { lx + lw + 40.0 } else { x + (w - cw) / 2.0 };
+    let top = if tabs { y + TAB_H + TAB_GAP } else { y };
+    let tabs = tabs.then(|| {
+        let tx = if wide { lx } else { cx };
+        let tw = ((cx + cw - tx) / 2.0 - 4.0).min(190.0);
+        [[tx, y, tw, TAB_H], [tx + tw + 8.0, y, tw, TAB_H]]
+    });
+    let ladder = (wide && lw >= 120.0).then_some([lx, top + 28.0, lw, y + h - top - 28.0]);
+    let ch = y + h - top - 60.0;
+    PageGeo { tabs, ladder, card: [cx, top, cw, ch], buttons: [cx + 10.0, top + ch + 16.0, cw - 20.0, 36.0] }
+}
+
+/// A tab's words: the format, then the run waiting on it ("Match 4") or "New".
+pub(super) fn tab_words(doubles: bool, run: Option<&Run>) -> String {
+    let format = if doubles { "Doubles" } else { "Singles" };
+    match run {
+        Some(r) => format!("{format} - Match {}", r.wins() + 1),
+        None => format!("{format} - New"),
+    }
+}
+
+impl Menu {
+    /// Each format's run waiting on its tab: the shown format's own, the other's as kept.
+    pub(super) fn gauntlet_tab_runs(&self) -> [Option<Run>; 2] {
+        let g = &self.gauntlet;
+        let other = saved().of(!g.doubles).0;
+        if g.doubles { [other, g.run.clone()] } else { [g.run.clone(), other] }
+    }
+}
+
+/// The Singles / Doubles tabs: the shown one lit, a gold dot on one with a run in progress; a tap on the other
+/// switches to it (□, or L1 / R1, on a pad).
+pub(super) fn tabs(d: &mut Draw, m: &Menu, rects: [[f32; 4]; 2]) {
+    let runs = m.gauntlet_tab_runs();
+    for (k, rect) in rects.into_iter().enumerate() {
+        let on = m.gauntlet.doubles == (k == 1);
+        d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
+        let words = tab_words(k == 1, runs[k].as_ref());
+        let dot = runs[k].is_some();
+        let pad = if dot { 14.0 } else { 0.0 };
+        let size = 14.0;
+        let tw = d.width(&words, size).min(rect[2] - 20.0 - pad);
+        let tx = rect[0] + (rect[2] - tw - pad) / 2.0;
+        if dot {
+            let r = 4.0;
+            super::super::frame::rounded(d, [tx, rect[1] + rect[3] / 2.0 - r, 2.0 * r, 2.0 * r], r, if on { INK } else { GOLD }, 128.0);
+        }
+        fit_text(d, &words, tx + pad, rect[1] + (rect[3] - size) / 2.0, size, rect[2] - 20.0 - pad, if on { INK } else { WHITE });
+        if !on {
+            d.hit(rect, pointer::Act::Press(Press { page: true, ..default() }));
+        }
+    }
+}
+
+/// The ladder's heading and rungs in its column: `mark` the rung that glows, tagged `tag` unless won (`from` the run's
+/// start, `beaten` the ranks won).
+pub(super) fn ladder_column(d: &mut Draw, l: &[Rung], mark: usize, from: Option<u8>, beaten: &[Beat], tag: &str, [x, y, w, h]: [f32; 4]) {
+    d.outlined(|d| d.text("The ladder", x, y - 28.0, 18.0, WHITE));
+    super::draw::rungs_tagged(d, l, mark, from, beaten, tag, [x, y, w, h]);
+}
+
+/// The Setup card's rows (Start rank, Sets, Games, Offbeat Rules, Mod opponents) in the card, under its header and
+/// your faces; the rest of the card's foot holds the best line.
+pub(super) fn setup_rows(card: [f32; 4], n: usize) -> Vec<[f32; 4]> {
+    let [cx, cy, cw, ch] = card;
+    let top = cy + 84.0;
+    let room = cy + ch - 28.0 - top;
+    let pitch = (room / n.max(1) as f32).min(36.0);
+    (0..n).map(|i| [cx + 14.0, top + pitch * i as f32, cw - 28.0, pitch - 5.0]).collect()
+}
+
+/// A local run's Setup page: the tabs, the ladder with the start rank glowing, and the new run's card: your
+/// character(s) (a tap: the character select, as Start run), the settings, the best run; Start run under it.
+pub(super) fn local_setup(d: &mut Draw, m: &Menu, l: &[Rung], area: [f32; 4], hand_x: f32) {
+    let geo = page_geo(area, true);
+    if let Some(t) = geo.tabs {
+        tabs(d, m, t);
+    }
+    let g = &m.gauntlet;
+    if let Some(col) = geo.ladder {
+        ladder_column(d, l, g.start.min(l.len().saturating_sub(1)), None, &[], "START", col);
+    }
+    let [cx, cy, cw, ch] = geo.card;
+    d.box3(geo.card, 14.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
+    let head = if g.doubles { "NEW DOUBLES RUN" } else { "NEW SINGLES RUN" };
+    d.label(head, cx + cw / 2.0, cy + 12.0, 12.0, cw - 30.0, MUTED);
+    let rows = m.gauntlet_setup_rows();
+    let go = rows.iter().position(|r| r.0 == SetupRow::Go).unwrap_or(rows.len());
+    // your character (and your partner): faces and names, a tap opening the character select
+    let side: Vec<Option<Who>> = if g.doubles { vec![g.you, g.partner] } else { vec![g.you] };
+    let names: Vec<String> = side.iter().map(|w| w.and_then(|w| m.gauntlet_char(w)).map_or("Random".into(), |c| m.gauntlet_name(&c))).collect();
+    let face_y = cy + 52.0;
+    let mut fx = cx + 36.0;
+    for w in &side {
+        let face = match w {
+            Some(w) => (Tex::Face(*w), [0.0, 0.0, 64.0, 64.0]),
+            None => (super::super::C02, super::super::RANDOM_TILE),
+        };
+        face_frame(d, face, fx, face_y, 40.0, WHITE);
+        fx += 44.0;
+    }
+    let (tx, tw) = (fx - 14.0, cx + cw - 14.0 - (fx - 14.0));
+    fit_text(d, &names.join(" & "), tx, face_y - 17.0, 15.0, tw, INK);
+    fit_text(d, "tap to change", tx, face_y + 3.0, 12.0, tw, MUTED);
+    d.hit([cx + 10.0, cy + 30.0, cw - 20.0, 44.0], pointer::Act::Row(go, pointer::OK));
+    // the settings, one row each: ←→ (or a tap) change them; Offbeat Rules opens its box
+    let list: Vec<usize> = (0..rows.len()).filter(|&i| i != go).collect();
+    let rects = setup_rows(geo.card, list.len());
+    let busy = m.rules.is_some() || g.quit.is_some();
+    for (&i, &rect) in list.iter().zip(&rects) {
+        let (row, name) = rows[i];
+        let on = i == m.sel && !busy;
+        d.pill_at(rect, [INK, if on { WHITE } else { [80.0; 3] }, if on { ON } else { OFF }], 128.0);
+        let size = (rect[3] * 0.45).min(14.0);
+        let ty = rect[1] + (rect[3] - size) / 2.0;
+        fit_text(d, &name.to_uppercase(), rect[0] + 16.0, ty, size, rect[2] * 0.42, if on { INK } else { [100.0; 3] });
+        let v = match row {
+            SetupRow::Rules => format!("{}  >", setup_value(m, l, row)),
+            _ => format!("<  {}  >", setup_value(m, l, row)),
+        };
+        let vw = d.width(&v, size).min(rect[2] * 0.5);
+        fit_text(d, &v, rect[0] + rect[2] - 16.0 - vw, ty, size, rect[2] * 0.5, if on { INK } else { WHITE });
+        d.hit(rect, pointer::Act::Row(i, pointer::OK));
+        if on {
+            d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rect[0] - 52.0 + hand_x, rect[1] + rect[3] / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
+        }
+    }
+    let best = best_named(g.doubles, g.best.as_ref());
+    d.label(&best, cx + cw / 2.0, cy + ch - 22.0, 13.0, cw - 30.0, MUTED);
+    if go < rows.len() {
+        super::draw::pill(d, geo.buttons, "Start run", go == m.sel && !busy, go, hand_x);
+    }
+}
+
+/// A Setup row's value in words.
+pub(super) fn setup_value(m: &Menu, l: &[Rung], row: SetupRow) -> String {
+    let g = &m.gauntlet;
+    match row {
+        SetupRow::Start => super::draw::value(m, l, 0),
+        SetupRow::Sets => SETS[g.rules.sets.min(SETS.len() - 1)].to_string(),
+        SetupRow::Games => GAMES[g.games.min(GAMES.len() - 1)].to_string(),
+        SetupRow::Mods => if g.rules.mods { "On" } else { "Off" }.into(),
+        SetupRow::Rules => g.rules.rules_list(m.gauntlet_court_players()),
+        SetupRow::Go => String::new(),
+    }
+}
+
+/// The format's best run in words ("Best doubles run: none yet").
+pub(super) fn best_named(doubles: bool, b: Option<&Best>) -> String {
+    let line = super::draw::best_line(b);
+    line.replacen("Best run", if doubles { "Best doubles run" } else { "Best singles run" }, 1)
+}
