@@ -339,14 +339,14 @@ pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virt
         let one = fixed.timestep();
         virt.set_max_delta(one);
     } else {
-        // B1025: any long frame of the replay (an iPhone stalled 105 ms as one began) runs at most two ticks' time,
-        // not 250 ms of it at full speed in one go
+        // B1025: any long frame of the replay (an iPhone stalled 105 ms as one began) runs at most three ticks' time
+        // (real time down to 20 fps), not 250 ms of it at full speed in one go
         clamp_real(&mut virt, fixed.timestep() * REPLAY_FRAME_TICKS);
     }
 }
 
 /// B1025: the most ticks' worth of real time one frame of a shown replay runs.
-const REPLAY_FRAME_TICKS: u32 = 2;
+const REPLAY_FRAME_TICKS: u32 = 3;
 
 /// B1025: a slowed tick waits its in-between frames even after a long frame: whole ticks of time the frame banked
 /// at the speed before (at most `REPLAY_FRAME_TICKS`) are dropped instead of running the slowed ticks back to back in
