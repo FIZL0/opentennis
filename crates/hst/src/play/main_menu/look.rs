@@ -179,6 +179,15 @@ pub(super) fn keyed_words(d: &mut Draw, b: [f32; 4], i: Option<u8>, words: &str,
     keyed_words_in(d, legend::last_style(), b, i, words, size, ink);
 }
 
+/// B1072a: the size up to `size` at which key glyph `i` (in `style`), its gap and `words` fit across `w` in
+/// [`keyed_words_in`] without squeezing the words (a wide key, as Options or Enter, takes much of a narrow pill); no
+/// smaller than 60 % of `size`.
+pub(super) fn keyed_fit(d: &Draw, style: legend::Style, w: f32, i: Option<u8>, words: &str, size: f32) -> f32 {
+    let key = i.map_or(0.0, |i| KEY_H * legend::glyph_aspect(style, i) + KEY_GAP);
+    let need = d.width(words, size) + size * (key + 0.3);
+    size * (w / need.max(1.0)).clamp(0.6, 1.0)
+}
+
 /// [`keyed_words`] in `style` (a player's own device's).
 pub(super) fn keyed_words_in(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4], i: Option<u8>, words: &str, size: f32, ink: [f32; 3]) {
     let gh = (size * KEY_H).min(h * 0.8);

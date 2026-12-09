@@ -23,6 +23,14 @@ fn keyed(tag: &str, glyphs: &[[f32; 4]], rects: &[[f32; 4]]) {
     }
 }
 
+/// No key glyph sits inside any of `rects` (a pill only the cursor's ✕ presses).
+fn unkeyed(tag: &str, glyphs: &[[f32; 4]], rects: &[[f32; 4]]) {
+    assert!(!rects.is_empty(), "{tag}: no pill");
+    for r in rects {
+        assert!(!glyphs.iter().any(|g| inside(*g, *r)), "{tag}: pill {r:?} has a key glyph");
+    }
+}
+
 /// The hits whose tap is a button's press (△, □, Select, L3, ○, Start); not the title tab's Back (the screen's title,
 /// not a pill: `Draw::title_bar`'s hit hangs from past the window's top left).
 fn pressed(hits: &[pointer::Hit]) -> Vec<[f32; 4]> {
@@ -68,5 +76,44 @@ fn online_pills_show_their_keys() {
         let (g, hits) = drawn(&m);
         let n = m.keys().len();
         keyed(&format!("relay delete / back {aspect}"), &g, &[row(&hits, n), row(&hits, n + 3)].concat());
+        // B1072a: Paste and Save have no button of their own (✕ on them only): no key
+        unkeyed(&format!("relay paste / save {aspect}"), &g, &[row(&hits, n + 1), row(&hits, n + 2)].concat());
+    }
+}
+
+/// The Names typer's Back (○ / Esc) and OK (Start / Enter: a pad's Start and the keyboard's Enter finish the name)
+/// show their keys, for a keyboard's seat and a pad's.
+#[test]
+fn names_typer_shows_its_keys() {
+    let pad = super::super::Dev::Pad(bevy::prelude::Entity::from_raw_u32(9).unwrap());
+    for aspect in [9.0 / 19.5, 4.0 / 3.0, 16.0 / 9.0] {
+        for (p, dev) in [(0, super::super::Dev::Keys), (1, pad)] {
+            let mut m = Menu { screen: Screen::Chars, seats: [Some(super::super::Dev::Keys), Some(pad), None, None], ..Default::default() };
+            m.grid = super::super::Grid::fit(aspect);
+            m.names.demo(p, dev, true);
+            let (g, hits) = drawn(&m);
+            // the typer's buttons, drawn last: Back, Caps, OK
+            let mine: Vec<_> = hits.iter().filter(|h| matches!(h.act, pointer::Act::Name(q, i) if q == p && i != usize::MAX)).map(|h| h.rect).collect();
+            assert!(mine.len() > 3, "names {p} {aspect}: no typer");
+            let n = mine.len();
+            keyed(&format!("names back {p} {aspect}"), &g, &[mine[n - 3]]);
+            keyed(&format!("names ok {p} {aspect}"), &g, &[mine[n - 1]]);
+            // Caps has no button of its own: no key
+            unkeyed(&format!("names caps {p} {aspect}"), &g, &[mine[n - 2]]);
+        }
+    }
+}
+
+/// The keyboard pop-up's Delete (□ / Tab) and Done (Start / Enter) show their keys.
+#[test]
+fn keyboard_popup_shows_its_keys() {
+    for aspect in [9.0 / 19.5, 4.0 / 3.0, 16.0 / 9.0] {
+        let mut m = Menu { screen: Screen::Code, ..Default::default() };
+        m.grid = super::super::Grid::fit(aspect);
+        m.net.naming = true;
+        m.net.entry = "Ann".into();
+        let (g, hits) = drawn(&m);
+        use super::super::osk::{DONE, SPACE};
+        keyed(&format!("osk delete / done {aspect}"), &g, &[row(&hits, SPACE + 1), row(&hits, DONE)].concat());
     }
 }

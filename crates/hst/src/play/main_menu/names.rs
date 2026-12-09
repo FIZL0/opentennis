@@ -488,16 +488,27 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4]) {
                 d.pill_at([bx + 1.0, by, bw - 2.0, 26.0], [INK, WHITE, if on { ON } else { OFF }], 128.0);
                 // Caps lit gold while it's on
                 let rgb = if i == CAPS && !m.names.lower[p] { GOLD } else if on { WHITE } else { [100.0; 3] };
-                // B1072: Back is also ○ (Esc): that key, the seat's own device's, before the word
+                // B1072: Back is also ○ (Esc), OK Start (Enter): that key, the seat's own device's, before the word
                 let dev = match m.name_dev(p) {
                     Some(Dev::Pad(e)) => Some(e),
                     _ => None,
                 };
-                let key = (i == BACK).then_some(super::legend::BACK_GLYPH);
-                super::look::keyed_words_in(d, super::legend::dev_style(dev), [bx + 4.0, by, bw - 8.0, 26.0], key, l, if key.is_some() { 16.0 } else { 18.0 }, rgb);
+                let (key, style) = (typer_key(i), super::legend::dev_style(dev));
+                let size = if key.is_some() { super::look::keyed_fit(d, style, bw - 8.0, key, l, 16.0) } else { 18.0 };
+                super::look::keyed_words_in(d, style, [bx + 4.0, by, bw - 8.0, 26.0], key, l, size, rgb);
                 d.hit([bx, by, bw, 26.0], Act::Name(p, i));
             }
         }
+    }
+}
+
+/// B1072: the key art of the Names typer's button `i` (Back: ○ / Esc; OK: Start / Enter, which finish the name; Caps
+/// has no key).
+fn typer_key(i: usize) -> Option<u8> {
+    match i {
+        BACK => Some(super::legend::BACK_GLYPH),
+        OK => Some(super::legend::GO_GLYPH),
+        _ => None,
     }
 }
 
