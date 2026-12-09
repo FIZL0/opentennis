@@ -121,7 +121,10 @@ fn open_default_sink(fallback: bool) -> Option<Opened> {
     // ponytail: fixed 512; make it a setting if a device crackles at this size
     let default = DeviceSinkBuilder::from_default_device()
         .and_then(|b| {
-            b.with_buffer_size(rodio::cpal::BufferSize::Fixed(512))
+            // HST (PortMaster): AUDIO_FRAMES sets the period; slow handhelds' ALSA (AmberELEC) can't recover
+            // from the underruns 512 frames give and the stream dies
+            let frames = std::env::var("AUDIO_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(512);
+            b.with_buffer_size(rodio::cpal::BufferSize::Fixed(frames))
                 .with_error_callback(callback.clone())
                 .open_stream()
         })
