@@ -32,8 +32,10 @@ bevy = { version = "0.20.1", default-features = false, features = [
 debug-assertions = false
 overflow-checks = false
 debug = false
-# B1045: no `lto` / `codegen-units = 1`: fat LTO's link of hst was killed at ~8-9 GB on a 30 GB machine, and thin LTO made
-# the stripped binary 4 % bigger with no clear speed gain. No `panic = "abort"`: mods run under catch_unwind
+# B1045: no `lto` / `codegen-units = 1`: thin LTO made the stripped binary 4 % bigger with no clear speed gain.
+# B1055: fat LTO + codegen-units = 1 cuts the stripped desktop binary 24 % (159.2 → 120.4 MB; gzipped 53.1 → 47.1 MB,
+# −11 %), with no measured speed gain (noisy, if anything slower), but its link of hst peaks at 10.7 GB and the build
+# takes 758 s against 326 s. No `panic = "abort"`: mods run under catch_unwind
 # (hst-base/src/mods.rs), and abort would turn a mod's panic into a crash
 
 [profile.dev]
