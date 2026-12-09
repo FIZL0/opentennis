@@ -430,6 +430,9 @@ fn start(argv: Vec<String>) {
     handshake::set_disc(&args.iso);
     // M166: the other releases' discs beside it: their voices read in, their gameplay data registered
     releases::start(&args.iso, store::path(&args.iso, "voices"));
+    // B1044: the European disc's 60 Hz shot tables kept between runs
+    #[cfg(not(target_arch = "wasm32"))]
+    hst_sim::shot::regen::cache_in(store::path(&args.iso, "cache/traj60"));
     // nothing asked for: the main menu, which starts matches in this app (`mode.rs`) with the flags above
     // a bad archive name would otherwise panic inside `load` and take the renderer down with it
     if !args.archives.is_empty() && let Ok(mut iso) = Iso::open(&args.iso) {
