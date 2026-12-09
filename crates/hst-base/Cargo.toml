@@ -38,6 +38,8 @@ sha2 = "0.11"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 # F78: the player's locale, for the Daily page's date order and clock (`net/daily.rs`; already in the lock)
 sys-locale = "0.3"
+# B1054: a court mod's `sound/bgm.ogg` (`audio.rs`): Ogg Vorbis, pure Rust, decoded once when the match loads
+lewton = "0.10"
 
 # B788: desktop controllers through SDL3's gamepad API (`sdl_pad.rs`), built from source and linked in statically, so no
 # player build needs an SDL library beside it (mobile and the browser keep their own pad input)

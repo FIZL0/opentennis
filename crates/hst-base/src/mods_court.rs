@@ -1,6 +1,6 @@
 //! Court mods (M8f6; the mods repo's `standard/HST-COURT-UMPIRE-STANDARD.md` §2): a `mod.json` of `kind` `court`
 //! names a disc `layout` (0..=10, the court select's order: `--stage layout + 1`) and ships `court.glb` (and
-//! optionally `sky.glb`, `gimmick.glb`, `sound/bgm.wav`, `sound/ambience_<n>.wav`). The match plays on the layout
+//! optionally `sky.glb`, `gimmick.glb`, `sound/bgm.{wav,ogg}`, `sound/ambience_<n>.wav`). The match plays on the layout
 //! court: its collision, lines, net, judging, umpire chair, serve placement, cameras and court generator are the
 //! disc's, so replays, rollback and online stay bit-exact whatever is installed; only what is seen and heard
 //! changes (`court_mod`). The court select lists them after the disc eleven (`play/main_menu/court_mods.rs`);
