@@ -372,16 +372,17 @@ pub(super) fn popup(d: &mut Draw, m: &Menu) {
         (None, _) => "Makes a new code for this profile.",
     });
     d.label(help, sx + sw / 2.0, sy + sh - 28.0, 10.0, sw - 20.0, super::super::BROWN);
-    if p.copied > 0 {
-        let w = 80.0;
-        d.pill_at([320.0 - w / 2.0, sy + sh + 8.0, w, 22.0], [INK, INK, [30.0, 26.0, 36.0]], 128.0);
-        d.label("Copied", 320.0, sy + sh + 13.0, 12.0, w - 12.0, WHITE);
-    }
     if let (Some(r), Some((code, _))) = (p.removing, &acct) {
         remove_popup(d, code, r);
     }
     if let Some((code, r)) = &p.import {
         import_popup(d, code, *r);
+    }
+    // over Remove account too (its card has a Copy)
+    if p.copied > 0 {
+        let w = 80.0;
+        d.pill_at([320.0 - w / 2.0, sy + sh + 8.0, w, 22.0], [INK, INK, [30.0, 26.0, 36.0]], 128.0);
+        d.label("Copied", 320.0, sy + sh + 13.0, 12.0, w - 12.0, WHITE);
     }
     if let Some((text, at)) = &p.typing {
         let full = text.chars().count() >= TYPED_MAX;
@@ -425,7 +426,12 @@ fn import_popup(d: &mut Draw, code: &str, at: usize) {
 
 /// Copy, Import code's clipboard read and Copied's time, each frame the pop-up is up (before the menu's step, so the
 /// browser's clipboard answer comes here while Import code waits for it, not to Join by Code).
-fn clip(mut menu: bevy::prelude::ResMut<Menu>, mut clipboard: Option<bevy::prelude::ResMut<bevy::clipboard::Clipboard>>, _main: bevy::ecs::system::NonSendMarker) {
+fn clip(
+    mut menu: bevy::prelude::ResMut<Menu>,
+    mut clipboard: Option<bevy::prelude::ResMut<bevy::clipboard::Clipboard>>,
+    (sound, art): (Option<bevy::prelude::Res<crate::audio::Sound>>, Option<bevy::prelude::Res<super::super::Art>>),
+    _main: bevy::ecs::system::NonSendMarker,
+) {
     let Some(p) = menu.club.account.as_ref() else { return };
     let (copy, paste, copied) = (p.copy, p.paste, p.copied);
     if copied > 0 {
@@ -435,17 +441,20 @@ fn clip(mut menu: bevy::prelude::ResMut<Menu>, mut clipboard: Option<bevy::prelu
         let done = account::current().map_or(Some(false), |a| write(&a.code(), clipboard.as_deref_mut()));
         menu.account_copied(done);
     }
-    // the press already sounded (the answer's own sound is the step's, for the tests)
+    // the clipboard's answer: a buzz for no code, a tick for one taken in
     let mut out = Vec::new();
     match paste {
         Paste::No => {}
         #[cfg(not(target_arch = "wasm32"))]
         Paste::Ask | Paste::Waiting => menu.account_pasted(read(clipboard.as_deref_mut()), false, &mut out),
         #[cfg(target_arch = "wasm32")]
-        Paste::Ask => match crate::web::take_pasted() {
-            // a Ctrl+V on the page
-            Some(t) if code_in(&t).is_some() => menu.account_pasted(Some(t), false, &mut out),
-            _ => {
+        // a Ctrl+V on the page holding a code (anything else stays for Join by Code)
+        Paste::Ask => match crate::web::pasted().filter(|t| code_in(t).is_some()) {
+            Some(t) => {
+                crate::web::take_pasted();
+                menu.account_pasted(Some(t), false, &mut out);
+            }
+            None => {
                 menu.club.account.as_mut().unwrap().paste = Paste::Waiting;
                 crate::web::read_clipboard();
             }
@@ -455,6 +464,11 @@ fn clip(mut menu: bevy::prelude::ResMut<Menu>, mut clipboard: Option<bevy::prelu
             if let Some((text, again)) = crate::web::clipboard_read() {
                 menu.account_pasted(text, again, &mut out);
             }
+        }
+    }
+    for e in out {
+        if let (Effect::Sound(k), Some(s), Some(super::super::Art(_, Some(b), _))) = (e, &sound, art.as_deref()) {
+            s.play_menu(b, k);
         }
     }
 }
@@ -491,29 +505,9 @@ fn read(clipboard: Option<&mut bevy::clipboard::Clipboard>) -> Option<String> {
 /// F122: the Account pop-up's clipboard system.
 pub(in crate::play::main_menu) fn plugin(app: &mut bevy::prelude::App) {
     use bevy::prelude::*;
-    app.add_systems(Update, (clip.before(super::super::step), shot_demo));
+    app.add_systems(Update, clip.before(super::super::step));
 }
 
-/// `HST_MENU=main HST_ACCOUNT_SHOT=<profile, account, remove, import or copied>` (for `--shot`s): home with the
-/// Profile pop-up up, the Account pop-up over it, and Remove account, Import code (a made-up code) or Copied over that.
-/// It shows the account in use and never changes it.
-fn shot_demo(mut menu: bevy::prelude::ResMut<Menu>, mut done: bevy::prelude::Local<bool>) {
-    if *done || menu.screen != Screen::Main {
-        return;
-    }
-    *done = true;
-    let Ok(v) = std::env::var("HST_ACCOUNT_SHOT") else { return };
-    menu.club.profile = Some(1);
-    let has = account::current().is_some();
-    let p = match v.as_str() {
-        "account" => Pop::default(),
-        "remove" if has => Pop { row: 2, removing: Some(KEEP), ..Pop::default() },
-        "import" => Pop { row: 1, import: Some(("HST-7K2M-QX9P-4RTA-81ZC".into(), USE)), ..Pop::default() },
-        "copied" => Pop { copied: u16::MAX, ..Pop::default() },
-        _ => return,
-    };
-    menu.club.account = Some(p);
-}
 
 /// The keyboard while the code keys are up (`names::typing`): letters, digits and Backspace go into the code; Enter
 /// (a phone keyboard's Return) puts the cursor on Use, which the menu's OK then takes (a phone's Return taps it).
