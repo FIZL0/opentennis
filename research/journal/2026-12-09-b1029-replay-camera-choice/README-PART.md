@@ -1,4 +1,4 @@
-# B1029: instant replay camera choice (black-box, part 1)
+# B1029: instant replay camera choice (black-box, part 1: B1047)
 
 ## What was done
 
@@ -7,9 +7,10 @@
   `research/b1029_replay_probe.py` (bot, forced) and `research/b1029_replay_probe_human.py` (human slot, □ asked or
   forced). Captures are in `context/b1029/`, `context/b1016/log.txt` and `context/b996/run1`.
 - Added the test `replay_shots_hold_and_end_on_the_close` in
-  `crates/hst-play/src/play/replay_camera/hold_tests.rs`. It is ignored until B1029a. It runs through the frame loop
-  and checks: no replay shot but the last one is on screen for under 30 frames; every replay ends on a closing shot;
-  a replay won by its last shot shows a close-up of it.
+  `crates/hst-play/src/play/replay_camera/hold_tests.rs`. It was added ignored; B1029b
+  (journal 2026-12-09-b1029b-replay-director-rules) made the director follow the rules and turned it on.
+  It runs through the frame loop and checks: no replay shot but the last one is on screen for under 30 frames;
+  every replay ends on a closing shot; a replay won by its last shot shows a close-up of it.
 
 ## Reproduced (before)
 
@@ -37,7 +38,7 @@ Bug reports `context/bug-reports/20261209-042054`, `-042436` and `-042616` (buil
   10 ticks after the serve, then it cuts straight to the closing shot.
 - Pick and end windows per recorder kind, in ticks: serve (−10, 10), plain 10, and kinds 2 to 6: 20, 15, 30, 15, 15.
 
-## Left for B1029a
+## Left for B1029b (done there)
 
 - Make the director follow these rules. Unmarked own replays open on the first-shot pair at the first drawn tick; the
   pick counter already exists but is unused.
@@ -47,9 +48,18 @@ Bug reports `context/bug-reports/20261209-042054`, `-042436` and `-042616` (buil
   with a minimum hold of about 0.5 s.
 - Then un-ignore the test and make side-by-side sheets, ours against the original.
 
+All of these landed in B1029b, except that sheets compare different points (see its journal).
+
+## Reproduced (B1047)
+
+- The test, run with --ignored on the branch base (654353e7, before B1029b), fails: "[6, 1] replay 1: shot 0x6 on
+  screen 2 frames, [(6, 2), (38, 6f), (53, 6d), (0, 74)]". After B1029b it passes.
+- The B1047 session restored this work from the runner's leftover/B1029 branch (the B1029 session ended before
+  committing it), keeping B1028a's replay_camera.rs and adding only the test module line.
+
 ## Not verified / not 1:1
 
-- No change to the director yet. No side-by-side sheets yet.
+- The director change and side-by-side sheets are B1029b's (see its journal).
 - The 0x5b to 0x5c pair is inferred from the other two pairs, not seen.
 - The slot-4 □ capture is not analysed.
 - Where the camera sits relative to the hitter and ball was logged (camera matrices in the captures) but not compared
