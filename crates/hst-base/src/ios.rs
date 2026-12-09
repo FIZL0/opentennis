@@ -823,3 +823,32 @@ extern "C" fn apply_awake(_: *mut std::ffi::c_void) {
     }
     set_idle_timer_disabled(AWAKE.load(Ordering::Relaxed));
 }
+
+/// F122: `text` onto the system clipboard (UIPasteboard's general pasteboard), for the Account pop-up's Copy.
+pub fn clip_set(text: &str) -> bool {
+    use objc2::runtime::AnyObject;
+    let s = objc2_foundation::NSString::from_str(text);
+    // SAFETY: UIPasteboard's shared general pasteboard and its string property (iOS 3+)
+    unsafe {
+        let pb: *mut AnyObject = objc2::msg_send![objc2::class!(UIPasteboard), generalPasteboard];
+        if pb.is_null() {
+            return false;
+        }
+        let _: () = objc2::msg_send![pb, setString: &*s];
+    }
+    true
+}
+
+/// F122: the system clipboard's text, if it holds any (iOS asks the player to allow the paste), for Import code.
+pub fn clip_get() -> Option<String> {
+    use objc2::runtime::AnyObject;
+    // SAFETY: as `clip_set`; the string is autoreleased and copied out at once
+    unsafe {
+        let pb: *mut AnyObject = objc2::msg_send![objc2::class!(UIPasteboard), generalPasteboard];
+        if pb.is_null() {
+            return None;
+        }
+        let s: *mut objc2_foundation::NSString = objc2::msg_send![pb, string];
+        s.as_ref().map(|s| s.to_string())
+    }
+}

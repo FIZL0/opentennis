@@ -2101,6 +2101,8 @@ pub fn plugin(app: &mut App) {
     tour::plugin(app);
     gauntlet::plugin(app);
     challenge_screen::plugin(app);
+    // F122: the Account pop-up's Copy and Import code
+    clubhouse::account_plugin(app);
     // B221/B244: the menus take taps, so the on-screen pad's stick keeps to its corner there; the match frees it
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Startup, || crate::web::touch_menu(true));

@@ -471,3 +471,42 @@ pub fn tls() -> rustls::ClientConfig {
 pub fn keep_awake(on: bool) {
     with_env(|env, activity| env.call_method(activity, "keepAwake", "(Z)V", &[JValue::Bool(on.into())]).map(drop));
 }
+
+/// F122: the activity's ClipboardManager (null-checked).
+fn clipboard_manager<'a>(env: &mut JNIEnv<'a>, activity: &JObject) -> jni::errors::Result<Option<JObject<'a>>> {
+    let name = env.new_string("clipboard")?;
+    let cm = env.call_method(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&name)])?.l()?;
+    Ok((!cm.is_null()).then_some(cm))
+}
+
+/// F122: `text` onto the system clipboard as plain text, for the Account pop-up's Copy.
+pub fn clip_set(text: &str) -> bool {
+    with_env(|env, activity| {
+        let Some(cm) = clipboard_manager(env, activity)? else { return Ok(false) };
+        let (label, t) = (env.new_string("code")?, env.new_string(text)?);
+        let sig = "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;";
+        let clip = env.call_static_method("android/content/ClipData", "newPlainText", sig, &[JValue::Object(&label), JValue::Object(&t)])?.l()?;
+        env.call_method(&cm, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[JValue::Object(&clip)])?;
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// F122: the system clipboard's first item as text, if any, for Import code.
+pub fn clip_get() -> Option<String> {
+    with_env(|env, activity| {
+        let Some(cm) = clipboard_manager(env, activity)? else { return Ok(None) };
+        let clip = env.call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?.l()?;
+        if clip.is_null() || env.call_method(&clip, "getItemCount", "()I", &[])?.i()? < 1 {
+            return Ok(None);
+        }
+        let item = env.call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[JValue::Int(0)])?.l()?;
+        let cs = env.call_method(&item, "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;", &[JValue::Object(activity)])?.l()?;
+        if cs.is_null() {
+            return Ok(None);
+        }
+        let s = env.call_method(&cs, "toString", "()Ljava/lang/String;", &[])?.l()?;
+        Ok(Some(env.get_string(&jni::objects::JString::from(s))?.into()))
+    })
+    .flatten()
+}

@@ -262,3 +262,28 @@ fn profile_name_row_locked_in_a_lobby() {
     assert_eq!((m.screen, m.club.profile, m.net.naming), (Screen::Main, Some(0), false));
     assert_eq!(out, [Effect::Sound(1)]);
 }
+
+/// F122: with no account the Profile pop-up shows the make-an-account ribbon over its rows, growing the box upward:
+/// the rows stay where they are either way, so a tap lands on the same row whether an account was just made or not.
+#[test]
+fn profile_rows_stay_put_under_the_ribbon() {
+    let _one = super::tests_account::ACCOUNT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = home("ROBIN");
+    ok(&mut m);
+    let rows = |m: &Menu| -> Vec<[f32; 4]> {
+        let (h, _) = super::super::pointer::tests::hits(m);
+        (0..3).map(|i| h.iter().rev().find(|x| x.act == pointer::Act::Row(i, pointer::OK)).expect("a row").rect).collect()
+    };
+    crate::net::account::forget();
+    let without = rows(&m);
+    crate::net::account::make();
+    assert_eq!(rows(&m), without);
+    // the Account pop-up's code card has a Copy button of its own (the Copy code row's choice)
+    m.step(Dev::Keys, press(|k| k.down = true));
+    ok(&mut m);
+    let (h, _) = super::super::pointer::tests::hits(&m);
+    let copies: Vec<_> = h.iter().filter(|x| x.act == pointer::Act::Row(0, pointer::OK)).map(|x| x.rect).collect();
+    assert_eq!(copies.len(), 2, "the card's Copy and the Copy code row (the pop-ups under it take no taps): {copies:?}");
+    assert!(copies.iter().any(|r| r[2] < 80.0), "a small Copy button in the card: {copies:?}");
+    crate::net::account::forget();
+}
