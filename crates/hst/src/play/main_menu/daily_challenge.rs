@@ -54,6 +54,8 @@ mod tests_run;
 mod tests_celebrate;
 #[cfg(test)]
 mod tests_name;
+#[cfg(test)]
+mod tests_bleed;
 
 use std::sync::{Arc, Mutex};
 

@@ -778,7 +778,8 @@ pub(super) const DONE_FILL: [f32; 3] = [70.0, 100.0, 70.0];
 pub(super) const LOCKED: [f32; 3] = [36.0, 36.0, 42.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    super::arena::over_wall(d, m.grid.view, 0.0, &super::arena::ORBIT, |d| d.frame(13, super::WALL));
+    // B1049: the stage and its photo out to the window's edges (past the safe area and margin), the page inside the view
+    super::arena::over_wall(d, m.grid.reach.out_to_window(m.grid.view), 0.0, &super::arena::ORBIT, |d| d.frame(13, super::WALL));
     let (top, foot) = home::span(&m.grid);
     let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     // F25: the classes as medals up the right edge under the trophy, as the original stacks them
