@@ -2114,7 +2114,7 @@ fn auto_shot(mut commands: Commands, args: Res<Args>, time: Res<Time>, mut taken
 }
 
 /// The window's icon (taskbar, title bar; Wayland takes it from `hst.desktop` by the window's name instead), set once
-/// the window exists. `icon/hst-128.rgba` is web/icon.svg at 128×128.
+/// the window exists. `icon/hst-128.rgba` is crates/hst/icon/icon.png at 128×128.
 #[cfg(not(target_arch = "wasm32"))]
 fn window_icon(mut done: Local<bool>, _main_thread: bevy::ecs::system::NonSendMarker) {
     if *done {
