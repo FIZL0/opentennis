@@ -455,6 +455,17 @@ fn lies_on(t: &[Vec3; 3], o: &[Vec3; 3]) -> bool {
 
 /// [`solid`]'s triangles, each with whether its material is blended.
 fn triangles(c: &Court, singles: bool) -> Vec<([Vec3; 3], bool)> {
+    triangles_alpha(c, singles).into_iter().map(|(t, mode)| (t, mode == gltf::material::AlphaMode::Blend)).collect()
+}
+
+/// B1062: what of `court.glb` a replay camera can't see through: [`solid`]'s triangles of opaque materials only (a
+/// see-through fence, foliage cut out by its texture or a glass pane is left out), in the layout court's game space.
+pub fn opaque(c: &Court, singles: bool) -> Vec<[Vec3; 3]> {
+    triangles_alpha(c, singles).into_iter().filter(|t| t.1 == gltf::material::AlphaMode::Opaque).map(|t| t.0).collect()
+}
+
+/// [`triangles`] with each triangle's material's alpha mode.
+fn triangles_alpha(c: &Court, singles: bool) -> Vec<([Vec3; 3], gltf::material::AlphaMode)> {
     let Ok((doc, blob)) = crate::mods::open(&c.dir.join("court.glb")).inspect_err(|e| warn!("court mod {}: {e}", c.id)) else { return Vec::new() };
     let worlds = worlds(&doc);
     let space = doc.nodes().find(|n| n.name() == Some("game_space")).map_or(Mat4::IDENTITY, |n| worlds[n.index()]);
@@ -478,8 +489,8 @@ fn triangles(c: &Court, singles: bool) -> Vec<([Vec3; 3], bool)> {
             let Some(pos) = r.read_positions() else { continue };
             let pos: Vec<Vec3> = pos.map(|v| m.transform_point3(Vec3::from(v))).collect();
             let idx: Vec<u32> = r.read_indices().map_or_else(|| (0..pos.len() as u32).collect(), |i| i.into_u32().collect());
-            let blend = p.material().alpha_mode() == gltf::material::AlphaMode::Blend;
-            out.extend(idx.as_chunks::<3>().0.iter().filter_map(|t| Some(([*pos.get(t[0] as usize)?, *pos.get(t[1] as usize)?, *pos.get(t[2] as usize)?], blend))));
+            let mode = p.material().alpha_mode();
+            out.extend(idx.as_chunks::<3>().0.iter().filter_map(|t| Some(([*pos.get(t[0] as usize)?, *pos.get(t[1] as usize)?, *pos.get(t[2] as usize)?], mode))));
         }
     }
     out
