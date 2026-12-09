@@ -23,6 +23,9 @@ pub use hst_play::*;
 mod challenge_career;
 // B1002: a lost graphics device recovers with lighter graphics
 mod gpu_recover;
+// B1039: GL programs kept on disk between launches
+#[cfg(not(target_arch = "wasm32"))]
+mod gl_programs;
 mod loading;
 mod mash;
 mod sandbox;
@@ -504,6 +507,8 @@ fn start(argv: Vec<String>) {
     // B707: Settings → Graphics → Rendering's Software (test windows keep the graphics chip unless `HST_SOFTWARE=1`)
     let saved = if bg { String::new() } else { store::read_to_string(play::main_menu::Settings::path(&args.iso)).unwrap_or_default() };
     let settings_file = store::settings(&args.iso);
+    #[cfg(not(target_arch = "wasm32"))]
+    gl_programs::setup(&store::path(&args.iso, gl_programs::FOLDER), BUILD_ID);
     render_mode::apply(&mut render, &saved, settings_file.parent().filter(|_| !bg));
     // B1002: the same settings make the device again after a loss
     app.insert_resource(gpu_recover::RenderSettings(render.clone()));
