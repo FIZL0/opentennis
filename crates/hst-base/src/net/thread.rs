@@ -98,13 +98,27 @@ impl Ctx {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn endpoint(relay: &Relay) -> Result<(Endpoint, Option<MdnsAddressLookup>), String> {
+    endpoint_on(relay, None, true).await
+}
+
+/// [`endpoint`] whose bare-ID address lookups go to `dht` (the public DHT if None), with mDNS on the LAN or not
+/// (T153: a test's network on a local testnet looks up IDs there, not on the internet or the machine's shared mDNS).
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) async fn endpoint_on(
+    relay: &Relay,
+    dht: Option<n0_mainline::DhtBuilder>,
+    mdns: bool,
+) -> Result<(Endpoint, Option<MdnsAddressLookup>), String> {
     let mode = match relay {
         Relay::N0 => RelayMode::Default,
         Relay::Own(url) => RelayMode::Custom(url.parse::<RelayUrl>().map_err(|e| format!("relay_url {url}: {e}"))?.into()),
         Relay::Off => RelayMode::Disabled,
     };
     // the DHT record carries the direct addresses too, so a peer with relays off can still be dialled by ID
-    let lookup = DhtAddressLookup::builder().addr_filter(AddrFilter::unfiltered());
+    let mut lookup = DhtAddressLookup::builder().addr_filter(AddrFilter::unfiltered());
+    if let Some(d) = dht {
+        lookup = lookup.dht_builder(d);
+    }
     let mut b = Endpoint::builder(presets::Minimal).secret_key(SecretKey::generate()).alpns(vec![ALPN.to_vec()]).relay_mode(mode).address_lookup(lookup);
     if std::env::var_os("HST_RELAY_ONLY").is_some() {
         // testing: no direct UDP paths, everything through the relay
@@ -114,7 +128,9 @@ pub async fn endpoint(relay: &Relay) -> Result<(Endpoint, Option<MdnsAddressLook
     // and a join wait for it themselves
     let ep = b.bind().await.map_err(|e| e.to_string())?;
     // LAN: bare IDs resolve by mDNS and hosts' listings ride on it (no internet needed)
-    let mdns = with_mdns(&ep, MdnsAddressLookup::builder().service_name(MDNS).build(ep.id()).map_err(|e| e.to_string()));
+    let mdns = mdns
+        .then(|| with_mdns(&ep, MdnsAddressLookup::builder().service_name(MDNS).build(ep.id()).map_err(|e| e.to_string())))
+        .flatten();
     Ok((ep, mdns))
 }
 
@@ -187,7 +203,7 @@ pub(super) async fn run(cfg: Online, mut cmds: amp::UnboundedReceiver<Cmd>, ev: 
     let _ = ev.send(Event::Status("Connecting...".into()));
     // timed (B151): binding with a home relay ~3 s; the short code ~1-2 s more (DHT), the pkarr relay's copy 5-20 s
     let t0 = n0_future::time::Instant::now();
-    let (ep, mdns) = match bind(&cfg.relay).await {
+    let (ep, mdns) = match warm::bind_for(&cfg.name, &cfg.relay).await {
         Ok(ep) => ep,
         Err(e) => {
             refuse_peeks(&mut cmds, &ev, &e);
