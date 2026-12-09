@@ -258,6 +258,8 @@ fn square_takes_over_the_own_replay_only_as_the_pause_ends() {
 /// and whether it was a replay's point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Timing {
+    /// Which point: the live post-points before it (a replay's post-point shares its live one's).
+    point: usize,
     replaying: bool,
     react: Option<u32>,
     serve: Option<u32>,
@@ -271,6 +273,8 @@ struct Clock {
     was_post: bool,
     was_reacted: bool,
     points: Vec<Timing>,
+    /// Live post-points so far.
+    live: usize,
 }
 
 /// End of each tick: the post-point's first tick starts a point's clock; its reaction start and the next serve read it.
@@ -280,7 +284,12 @@ fn clock(g: Res<Game>, mut c: ResMut<Clock>) {
     let post = g.phase == Phase::Post;
     if post && !c.was_post {
         c.start = Some(t);
-        c.points.push(Timing { replaying: g.instant.replaying, react: None, serve: None });
+        c.was_reacted = false;
+        if !g.instant.replaying {
+            c.live += 1;
+        }
+        let point = c.live;
+        c.points.push(Timing { point, replaying: g.instant.replaying, react: None, serve: None });
     }
     let reacted = g.post.as_ref().is_some_and(|p| p.reacted);
     let was_reacted = c.was_reacted;
@@ -335,13 +344,14 @@ fn own_replay_post_point_runs_as_long_as_the_original() {
         // a point with its own replay serves twice: the replay, then the next point
         let forced = reacting(timings(singles, true, 12));
         eprintln!("singles {singles}\n  plain {plain:?}\n  forced {forced:?}");
-        let n = plain.len().min(forced.len());
-        assert!(n >= 4 && forced[..n].iter().filter(|p| p.replaying).count() >= 2, "singles {singles}: too few reacting or replayed post-points: {forced:?}");
-        for (f, p) in forced[..n].iter().zip(&plain) {
+        let paired: Vec<_> = forced.iter().filter_map(|f| plain.iter().find(|p| p.point == f.point).map(|p| (f, p))).collect();
+        let replayed: Vec<_> = paired.iter().filter(|(f, _)| f.replaying).collect();
+        assert!(paired.len() >= 4 && replayed.len() >= 2, "singles {singles}: too few reacting or replayed post-points: {forced:?}");
+        for (f, p) in &paired {
             assert_eq!((f.react, f.serve), (p.react, p.serve), "singles {singles}: a replay's post-point ran other than its point's without replays: {forced:?} against {plain:?}");
         }
-        // the measured points: reactions 32 ticks after the post-point's first, the serve 149 after it
-        assert!(forced.iter().take(2).all(|p| p.react == Some(32) && p.serve == Some(149)), "singles {singles}: a post-point off the original's 33/149 ticks: {forced:?}");
+        // the kind of point measured: reactions 32 ticks after the post-point's first, the serve 149 after it
+        assert!(replayed.iter().filter(|(f, _)| f.react == Some(32) && f.serve == Some(149)).count() >= 2, "singles {singles}: no replayed post-point at the original's 33/149 ticks: {forced:?}");
     }
 }
 
