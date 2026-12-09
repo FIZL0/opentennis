@@ -22,6 +22,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 mod memory;
+#[cfg(test)]
+#[path = "mode/loading_tests.rs"]
+mod loading_tests;
 
 type Build = Box<dyn FnOnce(&mut App) + Send + Sync>;
 type Cover = Box<dyn FnOnce(&mut World, Entity) + Send + Sync>;
@@ -127,6 +130,7 @@ pub struct Loading {
     pub(crate) built: bool,
     after: u32,
     idle: u32,
+    since: Option<bevy::platform::time::Instant>,
 }
 
 /// The running mode's last frame asked for (a screenshot), `waited` frames ago, at `at`.
@@ -662,7 +666,9 @@ fn loaded(world: &mut World) {
     let Some((e, mut l)) = q.iter_mut(world).next().filter(|(_, l)| l.built) else { return };
     l.after += 1;
     l.idle = if compiling == 0 && !unsettled { l.idle + 1 } else { 0 };
-    if (l.after < 5 || l.idle < 3) && l.after < 600 {
+    // the 600-frame cap is 10 s at 60 fps; at 7 fps (RK3326) it was 90 s: cap at 10 s of real time too
+    let since = *l.since.get_or_insert_with(bevy::platform::time::Instant::now);
+    if (l.after < 5 || l.idle < 3) && l.after < 600 && since.elapsed().as_secs() < 10 {
         return;
     }
     info!("loading screen down after {} frames at {:.2} s", l.after, crate::stall::since_start());

@@ -789,6 +789,14 @@ impl crate::Instance for Instance {
                 .map_err(instance_err("failed to get Wayland display"))?;
                 (display, WindowKind::Wayland)
             }
+            // HST (PortMaster): the Mali blob's EGL is 1.4 (ROCKNIX libmali under sway): the wl_display through
+            // eglGetDisplay, which it takes as a Wayland display; else the default display, no window surface
+            (Some(Rdh::Wayland(wayland_display_handle)), None) => {
+                log::debug!("Using Wayland platform (EGL 1.4)");
+                let display = unsafe { egl.get_display(wayland_display_handle.display.as_ptr()) }
+                    .ok_or_else(|| crate::InstanceError::new("Failed to get Wayland display".into()))?;
+                (display, WindowKind::Wayland)
+            }
             (Some(Rdh::Xlib(xlib_display_handle)), Some(egl))
                 if client_ext_str.contains("EGL_EXT_platform_x11") =>
             {
@@ -1004,7 +1012,8 @@ impl crate::Instance for Instance {
             // HST (M155b): an OhosNdk handle off OpenHarmony is the game's Mali fbdev window (crates/hst-base/src/fbdev.rs),
             // whose blob EGL has window configs but none marked NATIVE_RENDERABLE; it presents all the same, as on OHOS
             // HST (PortMaster KMS): the same for the KMS window's GBM surface
-            presentable: inner.supports_native_window || matches!(window_handle, Rwh::OhosNdk(_) | Rwh::Gbm(_)),
+            // HST (PortMaster): and a Wayland window (the blob's configs under sway aren't NATIVE_RENDERABLE either)
+            presentable: inner.supports_native_window || matches!(window_handle, Rwh::OhosNdk(_) | Rwh::Gbm(_) | Rwh::Wayland(_)),
             raw_window_handle: window_handle,
             swapchain: RwLock::new(None),
             srgb_kind: inner.srgb_kind,
