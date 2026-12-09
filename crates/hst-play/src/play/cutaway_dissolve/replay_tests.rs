@@ -25,7 +25,7 @@ pub(super) fn app() -> App {
     app
 }
 
-/// One frame as `draw` sees it with a screen: the copying pass draws when it is on with a shot shown.
+/// One frame as `draw` sees it with a screen: the copying pass draws when it is on (the post-point phase).
 pub(super) fn drawn(d: &mut Dissolve) {
     if d.keep && !d.kept {
         d.copy_drawn();

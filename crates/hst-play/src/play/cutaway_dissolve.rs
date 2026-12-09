@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(d.court_share(0.99), 1.0, "the live court with the reactions shows on the pick's tick");
         d.run.as_mut().unwrap().k += 1; // as `step` steps it
         tick_picked(&mut d, true, true, true, false);
-        assert!(d.run.as_ref().is_some_and(|r| !r.to_court && r.k == 1), "the dissolve restarted at the camera change");
+        assert!(d.run.as_ref().is_some_and(|r| !r.to_court && r.k == 1), "the camera change started the dissolve over");
         assert!(d.court_share(0.5) < 1.0, "the shot doesn't show from the camera change");
         // no copy drawn before the cut: plain
         let mut d = Dissolve::default();
