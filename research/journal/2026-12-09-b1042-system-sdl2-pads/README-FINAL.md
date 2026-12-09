@@ -35,7 +35,7 @@ PortMaster's build.sh can drop the patch and build with `cargo build -p hst --fe
 
 - Not run on a PortMaster handheld, and not with a firmware's real SDL2 (only sdl2-compat on an Arch desktop).
 - Not run with a CFW gamecontrollerdb mapping.
-- Rumble through SDL2 not exercised (the live check made no rumble request).
+- Rumble through SDL2 not exercised (the live check made no rumble request). An SDL2 older than 2.0.9 has no rumble function: it is looked up on its own, so such an SDL2 still reads pads, just without rumble.
 - Not compiled for aarch64, or for macOS or Windows, with the feature.
 - The full `hst` binary was not built with the feature. Only hst-base's test binary ran, and it links sdl3-sys too.
 - The static SDL3 is still compiled in the system-sdl2 build. Dropping it needs a default `sdl3` feature in hst and hst-play's dependency lines, which is outside this task.
