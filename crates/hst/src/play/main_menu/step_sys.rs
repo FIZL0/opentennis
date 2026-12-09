@@ -80,7 +80,9 @@ pub(super) fn step(
     }
     // B1004: Edit Touch Layout over the court has every touch; the pause under it (hidden) takes nothing
     let editing = super::super::touch_pad::editing();
-    if editing {
+    // F123: the Hint Viewer over the page takes its own presses (`hints_page::drive`)
+    let viewing = super::hints_page::is_open();
+    if editing || viewing {
         acts.clear();
     }
     let pointed = pointer::device(&menu, &pads);
@@ -160,7 +162,7 @@ pub(super) fn step(
             play(1);
         }
         // B795: online, a controller drives only the window in front (`pad_heard`)
-        if editing || !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
+        if editing || viewing || !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
             k = Press::default();
         }
         // B752: the on-screen pad is the screen's own: it takes what a tap took

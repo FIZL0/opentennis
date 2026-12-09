@@ -98,6 +98,8 @@ pub(super) enum Opt {
     Name,
     /// F55: the relay online play falls back on (`online.txt`'s): n0's, none, or the player's own (✕ lists them).
     Relay,
+    /// F123: ✕ opens the Hint Viewer, the disc's loading hints one at a time (`hints_page`).
+    LoadingHints,
 }
 use Opt::*;
 
@@ -149,13 +151,13 @@ const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads,
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
 /// M165: Add Disc (the AddVoices row) first, but in the browser (it can't keep another disc).
 /// T35: Save Bug Report before Vibration, but in the browser (it records nothing).
-const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport] };
+const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport] };
 /// M176: Gameplay's rows where 60 Hz is the only speed.
-const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport] };
+const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport] };
 /// M180: [`GAMEPLAY`] and [`GAMEPLAY_60`] with Base Disc first, where 2+ releases' discs are here (`disc::bases`:
 /// never in the browser).
-const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport];
-const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport];
+const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport];
+const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport];
 /// Gameplay's rows on this device: Base Disc only with another release's disc here (M180), Match Speed only with a
 /// choice to make (F109: the touch rows have a page of their own, `TOUCH`).
 fn gameplay() -> &'static [Opt] {
@@ -245,6 +247,7 @@ fn label(o: Opt) -> &'static str {
         TouchLayout => "Touch Layout",
         TouchFixedStick => "Fixed Stick",
         TouchEdit => "Edit Touch Layout",
+        LoadingHints => "Loading Hints",
         MatchRumble => "Match Rumble",
         Rules => "Rules",
         MatchSpeed => "Match Speed",
@@ -309,6 +312,7 @@ fn about(o: Opt) -> &'static str {
         TouchLayout => "The on-screen buttons. Standard: Topspin, Slice and Lob in a curve under the right thumb, Pause and Camera at the top left, the emotes at the top right. Classic: the four buttons in a diamond, the small ones along the top.",
         TouchFixedStick => "On: the stick stays in its circle at the bottom left during a match too. Off: it comes to wherever your left thumb lands.",
         TouchEdit => "Drag the stick and the buttons where your thumbs want them, and size them. Tap one, then - or + to size it; Reset puts them back; Done saves, Back leaves them as they were.",
+        LoadingHints => "Look through all of the loading screen's hints, one at a time, whether you've seen them before a match or not. Left and right turn the page (or swipe, or tap the arrows); Back returns here.",
         MatchRumble => "Controllers rumble in a match: hard on a mistimed or framed hit, a short crisp tick on a sweet-spot hit, a thump when a hard serve lands (the receiver's, and softer the server's) and when the ball hits you. Your own controller only; never in replays.",
         MatchSpeed => "How many times a second the match moves on. 60 Hz is the US and Japanese game. 50 Hz is the European original (Everybody's Tennis), retimed by its makers for 50 Hz television: the same game at its own timing, from the European disc's data, so it shows once that disc is here (the game's own, or beside it). Online, the lobby always plays its host's speed.",
         InstantReplays => "On: the game shows its own instant replays of great points, and you can ask for the last point's replay after it ends. Asked Only: only the replays you ask for. Off: no replays at all. Online, the lobby plays its host's choice.",
@@ -585,7 +589,7 @@ fn choices(o: Opt) -> Vec<String> {
         ReplaysPerPoint => crate::replay_choice::PER_POINT.into_iter().map(crate::replay_choice::per_point_name).collect(),
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
         Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
-        Advanced | AddVoices | SaveBugReport | Name | TouchEdit => Vec::new(),
+        Advanced | AddVoices | SaveBugReport | Name | TouchEdit | LoadingHints => Vec::new(),
         _ => words(&["Off", "On"]),
     }
 }
@@ -596,7 +600,7 @@ const LIST: usize = 3;
 
 /// B498: whether `o` opens a dropdown (a slider or a way in never does).
 pub(super) fn listed(o: Opt) -> bool {
-    !locked(o) && !matches!(o, Volume(_) | Advanced | AddVoices | SaveBugReport) && choices(o).len() >= LIST
+    !locked(o) && !matches!(o, Volume(_) | Advanced | AddVoices | SaveBugReport | LoadingHints) && choices(o).len() >= LIST
 }
 
 /// B498: a dropdown choice's short hint (the presets'), so Low and Phone tell apart without the side panel.
@@ -756,7 +760,7 @@ impl Settings {
             Mesh => g.mesh = cycle(&MESHES, g.mesh, d),
             // M180: changes only through its confirm popup (`Menu::switch_step`): the game restarts on the disc
             // F55: Name and Relay are `online.txt`'s (`Menu::online_row_step`)
-            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay | TouchEdit => {}
+            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay | TouchEdit | LoadingHints => {}
         }
     }
 
@@ -795,6 +799,7 @@ impl Settings {
         let g = &self.graphics;
         match o {
             TouchEdit => if locked(o) { "Off" } else { "Edit" }.into(),
+            LoadingHints => "View".into(),
             _ if locked(o) => "Off".into(),
             Display => if g.windowed { "Window" } else { "Fullscreen" }.into(),
             Aspect => ASPECTS[self.aspect as usize].into(),
@@ -858,7 +863,7 @@ impl Menu {
     pub(super) fn step_page(&mut self, k: Press, out: &mut Vec<Effect>) {
         let o = page(self.screen).get(self.sel).copied().filter(|&o| !locked(o));
         // B411: Advanced is never picked (it opens its page); M165: nor Add Voices (it opens the file picker)
-        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc | TouchEdit)) {
+        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc | TouchEdit | LoadingHints)) {
             self.editing = None;
         }
         // F55: Name and Relay are `online.txt`'s, not `Settings`' (`online::settings`)
@@ -926,6 +931,12 @@ impl Menu {
         }
         if k.ok && o == Some(TouchEdit) {
             super::super::touch_pad::EDITING.store(true, std::sync::atomic::Ordering::Relaxed);
+            out.push(Effect::Sound(2));
+            return;
+        }
+        // F123: Loading Hints opens the Hint Viewer over the page, on its first hint
+        if k.ok && o == Some(LoadingHints) {
+            super::hints_page::open();
             out.push(Effect::Sound(2));
             return;
         }
@@ -1471,7 +1482,7 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             value = format!("{value} ({running})");
         }
         let editing = on && m.editing.is_some() && !locked(o);
-        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name | TouchEdit) || o == BaseDisc && !listed(o) {
+        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name | TouchEdit | LoadingHints) || o == BaseDisc && !listed(o) {
             // (a way in, not a value: no arrows; B707: Rendering's ✕ asks, ◀ ▶ do nothing)
             look::steps(d, vb, false, &value, size, locked(o), [false; 2]);
         } else if listed(o) {
@@ -2197,7 +2208,7 @@ mod tests {
             }
             // (B707: Rendering asks first: `rendering_asks_first`; M165: Add Voices opens the picker: `add_voices_row`;
             // F55: Name and Relay are online.txt's: `online::settings`' tests)
-            if matches!(o, Rendering | AddVoices | SaveBugReport | Name | Relay) {
+            if matches!(o, Rendering | AddVoices | SaveBugReport | Name | Relay | LoadingHints) {
                 continue;
             }
             // (added3: Voice Language with only the disc's voices has nothing to change to: `voice_language_row`)
@@ -2506,7 +2517,7 @@ mod tests {
     #[test]
     fn choices_are_each_rows_own_values() {
         let all = [DISPLAY, &[Display, Renderer], GRAPHICS, ADVANCED, SOUND, MODS, GAMEPLAY].concat();
-        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | Name | Relay | TouchEdit)) {
+        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | Name | Relay | TouchEdit | LoadingHints)) {
             let mut s = Settings::default();
             let want = choices(o);
             let seen: Vec<_> = (0..want.len()).map(|_| (s.value(o), s.step(o, 1)).0).collect();

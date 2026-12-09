@@ -308,6 +308,63 @@ pub fn cover_in(iso: String, court: usize, picture: Option<std::path::PathBuf>, 
     })
 }
 
+/// F123: how many loading hints the disc has.
+pub const HINT_COUNT: usize = HINTS;
+
+/// F123: hint `hint`'s picture (0-based), read from the disc and replaced as the loading screen's is (the texture
+/// pack's upscale where it has one); nothing is marked seen.
+pub fn hint_picture(disc: &mut Iso, images: &mut Assets<Image>, hint: usize) -> Option<Handle<Image>> {
+    let d = entry(disc, &format!("MENU/WALL/WALL{:02}.XB0", hint + 1), &format!("/l_txt{hint:02}.tm2"))?;
+    let h = sheet(images, &d)?;
+    crate::asset_use::source(h.id(), &d, "loading");
+    Some(h)
+}
+
+/// F123: disc court `court`'s loading picture (1-based, as [`cover`]'s), replaced as the loading screen's is.
+pub fn court_picture(disc: &mut Iso, images: &mut Assets<Image>, court: usize) -> Option<Handle<Image>> {
+    let c = court.checked_sub(1)?;
+    let d = entry(disc, &format!("MENU/WALL/SUB{court:02}.XB"), &format!("/l_bg{c:02}.bmp"))?;
+    let h = bmp(images, &d)?;
+    crate::asset_use::source(h.id(), &d, "loading");
+    Some(h)
+}
+
+/// F123: the loading screen's pane art (`Loading.tm2`), for [`pane_nodes`].
+pub fn pane_art(disc: &mut Iso, images: &mut Assets<Image>) -> Option<Handle<Image>> {
+    entry(disc, "MENU/MENU00B.XB0", "/loading.tm2").map(|d| crate::play::menu_art::image(images, &d, "loading"))
+}
+
+/// F123: the loading screen's 640×448 screen, the largest centred 4:3 box in the window.
+pub fn screen_node() -> Node {
+    screen_43()
+}
+
+/// F123: a rect on the 640×448 screen as a node of [`screen_node`].
+pub fn screen_rect([x, y, w, h]: [f32; 4]) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Percent(x / 6.4),
+        top: Val::Percent(y / 4.48),
+        width: Val::Percent(w / 6.4),
+        height: Val::Percent(h / 4.48),
+        ..default()
+    }
+}
+
+/// F123: the pane and logo panel as the loading screen draws them, back to front, then the hint `wall` on the pane;
+/// not "Now Loading...". Children of a [`screen_node`].
+pub fn pane_nodes(art: &Handle<Image>, wall: Option<Handle<Image>>) -> Vec<(ImageNode, Node)> {
+    let mut out: Vec<_> = pieces()
+        .into_iter()
+        .map(|(src, dst, a)| {
+            let img = ImageNode { image: art.clone(), rect: Some(Rect::new(src[0], src[1], src[0] + src[2], src[1] + src[3])), color: Color::WHITE.with_alpha(a), image_mode: NodeImageMode::Stretch, ..default() };
+            (img, screen_rect(dst))
+        })
+        .collect();
+    out.extend(wall.map(|w| (ImageNode::new(w), screen_rect(HINT))));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
