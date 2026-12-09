@@ -115,11 +115,8 @@ const SAVE_LABEL: &str = "Save and Quit";
 const NOTES: [&str; 3] = ["Keep this match to continue later", "Drop this match and go to the menu", "Back to the pause menu"];
 const NOTE: usize = 19;
 const NOTE_W: usize = 448;
-/// F108: "P1 paused".."P4 paused" ([`pauser::WORDS`]), set as [`LABEL`] after the notes.
+/// F108: "P1 paused".."P4 paused" ([`pauser::WORDS`]), set as [`LABEL`] after the notes (B1068: the top bar's words).
 const PAUSED_BY: usize = NOTE + NOTES.len();
-/// F108: the who-paused tag's pill over the dialog, and its gap to the box.
-const TAG_W: f32 = 176.0;
-const TAG_GAP: f32 = 8.0;
 /// The dialog's colours (ours, B141): rims, its fill, a pill's fill chosen and not.
 const INK: [f32; 3] = [15.0; 3];
 pub(super) const PANEL: [f32; 3] = [52.0, 44.0, 36.0];
@@ -258,7 +255,7 @@ struct Menu {
     save: bool,
     saving: bool,
     saved: Option<bool>,
-    /// F108: who paused, in a match of more than one person: their tag shows, the others' presses wait out its guard.
+    /// F108, B1068: who paused, in a match of more than one person: their colours show, only their presses count.
     by: Option<pauser::Pauser>,
 }
 
@@ -269,9 +266,6 @@ impl Menu {
 
     /// One tick of the open menu with up/down held; returns the system sound to play.
     fn tick(&mut self, up: bool, down: bool) -> Option<usize> {
-        if let Some(p) = &mut self.by {
-            p.tick();
-        }
         if self.quitting.is_some() {
             self.quitting = self.quitting.map(|t| t + 1);
             return None;
@@ -612,7 +606,9 @@ fn dialog(v: &View) -> (Vec<Quad>, f32, Vec<[f32; 4]>) {
         out.push(quad(note_tex(row), [0.0, 0.0, NOTE_W as f32, 32.0], [BOX_W / 2.0 - w / 2.0, end + NOTE_GAP, w, NOTE_H], UNCHOSEN.map(|c| c + 24.0), 128.0));
     }
     if let Some(r) = pills.get(sel) {
-        out.push(quad(HAND, [0.0, 0.0, 64.0, 32.0], [v.hand_x + r[0] - 48.0 - HAND_IN, r[1] + 8.0, 64.0, 32.0], WHITE, 128.0));
+        // B1068: in the pauser's colour
+        let rgb = v.by.map_or(WHITE, |s| pauser::tint(super::main_menu::COLOURS[s]));
+        out.push(quad(HAND, [0.0, 0.0, 64.0, 32.0], [v.hand_x + r[0] - 48.0 - HAND_IN, r[1] + 8.0, 64.0, 32.0], rgb, 128.0));
     }
     (out, h, pills)
 }
@@ -643,7 +639,11 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
     q(BAR, [0, 0, 16, 64], r(0, 0, 352, 64), WHITE, 128);
     q(BAR, [16, 0, 32, 64], r(352, 0, 32, 64), WHITE, 128);
     q(BAR, [48, 0, 16, 64], r(384, 0, 256, 64), WHITE, 128);
-    q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128);
+    match v.by {
+        // B1068: "P2 paused" in the pauser's colour, 24 px high as the rules, its middle where "Paused" is wide
+        Some(s) => q(Tex::Own(PAUSED_BY + s), [0, 0, 256, 32], TOP_WORDS, pauser::tint(super::main_menu::COLOURS[s]), 128),
+        None => q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128),
+    }
     q(TEXT, [(v.sets_to_win * 2 - 2) * 16, 40, 16, 24], r(176, 24, 16, 24), [127.0, 59.0, 59.0], 128);
     // F115: "1 set", "1 game": the word without its "s"
     let (set_w, game_w) = (if v.sets_to_win == 1 { SET_W } else { 56 }, if v.games == 1 { GAME_W } else { 104 });
@@ -657,9 +657,7 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
     let (dialog, box_h, pills) = dialog(v);
     let tab = v.tab;
     let cw = tab.map_or(BOX_W, |t| t[0].max(BOX_W));
-    // F108: who paused, a tag over the dialog (in the column, so it scales with it)
-    let top = if v.by.is_some() { PILL_H + TAG_GAP } else { 0.0 };
-    let ch = top + box_h + tab.map_or(0.0, |t| TAB_GAP + t[1]);
+    let ch = box_h + tab.map_or(0.0, |t| TAB_GAP + t[1]);
     let place = Place::new(&at.board, [cw, ch], at.vis);
     out.extend(at.board.iter().enumerate().map(|(i, &dst)| Quad { tex: Tex::Live(i), src: [0.0; 4], dst: place.map(dst), rgb: WHITE, alpha: 128.0 }));
     let dim = |out: &mut Vec<Quad>, alpha: i32| out.push(Quad { tex: DIM, src: [0.0, 0.0, 8.0, 8.0], dst: [0.0, 0.0, 640.0, 448.0], rgb: [0.0; 3], alpha: alpha as f32 });
@@ -672,36 +670,21 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
         return (out, Vec::new());
     }
     let dx = (cw - BOX_W) / 2.0;
-    if let Some(seat) = v.by {
-        out.extend(tag(seat).into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1], q.dst[2], q.dst[3]]), ..q }));
-    }
-    out.extend(dialog.into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1] + top, q.dst[2], q.dst[3]]), ..q }));
+    out.extend(dialog.into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1], q.dst[2], q.dst[3]]), ..q }));
     if let Some(t) = tab {
         let mut quads = Vec::new();
-        rules_tab_quads(&mut quads, [(cw - t[0]) / 2.0, top + box_h + TAB_GAP], t);
+        rules_tab_quads(&mut quads, [(cw - t[0]) / 2.0, box_h + TAB_GAP], t);
         out.extend(quads.into_iter().map(|q| Quad { dst: place.col(q.dst), ..q }));
     }
     if let Some(t) = v.fade {
         dim(&mut out, (128 * t / 60).min(128));
     }
-    (out, pills.into_iter().map(|[x, y, w, h]| place.col([x + dx, y + top, w, h])).collect())
+    (out, pills.into_iter().map(|[x, y, w, h]| place.col([x + dx, y, w, h])).collect())
 }
 
-/// F108: the who-paused tag in the dialog's units (its top-left at 0, 0, the box's width): a pill in the seat's
-/// colour with "P2 paused" on it, the menus' hand in that colour pointing at it as at a chosen row.
-fn tag(seat: usize) -> Vec<Quad> {
-    let colour = super::main_menu::COLOURS[seat];
-    let r = [(BOX_W - TAG_W) / 2.0, 0.0, TAG_W, PILL_H];
-    let mut out: Vec<Quad> = [INK, WHITE, colour]
-        .into_iter()
-        .enumerate()
-        .flat_map(|(i, rgb)| super::pill::pill_pieces(i, r).into_iter().map(move |(src, dst)| Quad { tex: PILL, src, dst, rgb, alpha: 128.0 }))
-        .collect();
-    let (w, h) = (256.0 * FIT, 32.0 * FIT);
-    out.push(Quad { tex: Tex::Own(PAUSED_BY + seat), src: [0.0, 0.0, 256.0, 32.0], dst: [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h], rgb: WHITE, alpha: 128.0 });
-    out.push(Quad { tex: HAND, src: [0.0, 0.0, 64.0, 32.0], dst: [r[0] - 48.0, r[1] + 8.0, 64.0, 32.0], rgb: pauser::hand_tint(colour), alpha: 128.0 });
-    out
-}
+/// B1068: where "P1 paused".."P4 paused" go on the top bar (its 256×32 sheet at 24 px high, the words centred), their
+/// left end about where "Paused" starts.
+const TOP_WORDS: [f32; 4] = [-12.0, 20.0, 192.0, 24.0];
 
 /// The match HUD's root nodes, hidden under the pause and result screens. Not B5b's composite node (aimed at its own
 /// output camera): it draws the whole frame, and hiding it leaves the clear colour (the "blue screen").
@@ -892,11 +875,11 @@ fn step(
     bind: Option<Res<super::controls::Bindings>>,
     (hits, mut board, slots, mut pause_by): (Res<Hits>, ResMut<PauseBoard>, Res<super::controls::PadSlots>, ResMut<super::front_end::PausedBy>),
 ) {
-    // F108: each device's seat (the keyboard's, the pointer's with it); while the pauser's guard runs, only theirs count
+    // F108: each device's seat (the keyboard's, the pointer's with it); B1068: while the pause is open, only the pauser's count
     let key_seat = slots.keys();
     let pad_seat = |e: Entity| slots.0.iter().position(|s| *s == Some(e));
-    let guard = menu.by.filter(|_| menu.open);
-    let lets = |seat: Option<usize>| guard.is_none_or(|p| p.lets(seat));
+    let (by, open) = (menu.by, menu.open);
+    let lets = |seat: Option<usize>| pauser::gate(by, open, seat);
     let keys_on = lets(key_seat);
     let readable = || gamepads.iter().filter(|(e, g)| super::controls::readable(g) && lets(pad_seat(*e))).map(|(_, g)| g);
     let any = |b: GamepadButton| readable().any(|g| g.just_pressed(b));
@@ -1240,7 +1223,7 @@ fn draw(
         }
         // widescreen: the dimmer and the top bar span the window, "Paused" and the rules keep to its left
         // B293: the court and umpire pinned to the window's right, under the bar's right end
-        let anchor = if [DIM, BAR, TEXT].contains(&quad.tex) {
+        let anchor = if [DIM, BAR, TEXT].contains(&quad.tex) || pauser::top_words(quad.tex, PAUSED_BY) {
             Anchor::Span
         } else if [COURT, UMPIRE].contains(&quad.tex) {
             Anchor::Sides
@@ -1336,10 +1319,11 @@ mod tests {
         assert!(!front_end::paused(&w));
     }
 
-    /// F108: a peer's pause carries who paused: the screen shows their tag, this machine's players wait out the guard
-    /// (its menu ticks count it down), and the next pause without one (a background, a lone player) has none.
+    /// F108, B1068: a peer's pause carries who paused and keeps them in charge the whole pause; the next pause without
+    /// one (a background, a lone player) has none. Drawn: "P2 paused" in 2P's colour in place of "Paused", the one
+    /// hand in it, no tag over the dialog.
     #[test]
-    fn a_peer_pause_names_the_pauser_and_guards() {
+    fn pauser_from_a_peer_and_its_colours() {
         use super::super::front_end;
         let mut w = World::new();
         w.insert_resource(Menu::default());
@@ -1349,20 +1333,59 @@ mod tests {
         front_end::set_paused(&mut w, true);
         let by = w.resource::<Menu>().by.expect("the pauser");
         assert_eq!(by.seat, 1);
-        assert!(by.lets(Some(1)) && !by.lets(Some(0)));
         let mut m = w.resource_mut::<Menu>();
-        for _ in 0..pauser::GUARD {
+        for _ in 0..600 {
             m.tick(false, false);
         }
-        assert!(m.by.unwrap().lets(Some(0)), "free after the guard");
+        assert!(pauser::gate(m.by, m.open, Some(1)) && !pauser::gate(m.by, m.open, Some(0)), "still the pauser's after 10 s");
         front_end::set_paused(&mut w, false);
         front_end::set_paused(&mut w, true);
         assert_eq!(w.resource::<Menu>().by, None);
-        // the pauser's tag over the dialog, the dialog moved down under it
         let (plain, _) = scene(&view(), &around(SCREENS[0]));
-        let (tagged, _) = scene(&View { by: Some(1), ..view() }, &around(SCREENS[0]));
-        assert!(tagged.iter().any(|q| q.tex == Tex::Own(PAUSED_BY + 1)) && !plain.iter().any(|q| matches!(q.tex, Tex::Own(k) if k >= PAUSED_BY)));
-        assert_eq!(tagged.iter().filter(|q| q.tex == HAND).count(), 2);
+        let (by2, _) = scene(&View { by: Some(1), ..view() }, &around(SCREENS[0]));
+        let words = |qs: &[Quad]| qs.iter().filter(|q| matches!(q.tex, Tex::Own(k) if k >= PAUSED_BY)).map(|q| (q.tex, q.dst, q.rgb)).collect::<Vec<_>>();
+        let orange = pauser::tint(super::super::main_menu::COLOURS[1]);
+        assert_eq!(words(&plain), []);
+        assert_eq!(words(&by2), [(Tex::Own(PAUSED_BY + 1), TOP_WORDS, orange)], "only the top bar's words");
+        let paused = |qs: &[Quad]| qs.iter().any(|q| q.tex == TEXT && q.src == [0.0, 0.0, 64.0, 32.0]);
+        assert!(paused(&plain) && !paused(&by2), "\"P2 paused\" in place of \"Paused\"");
+        let hands = |qs: &[Quad]| qs.iter().filter(|q| q.tex == HAND).map(|q| (q.dst, q.rgb)).collect::<Vec<_>>();
+        let (h_plain, h2) = (hands(&plain), hands(&by2));
+        assert_eq!((h_plain.len(), h2.len()), (1, 1), "one hand");
+        assert_eq!((h_plain[0].0, h_plain[0].1, h2[0].0, h2[0].1), (h_plain[0].0, WHITE, h_plain[0].0, orange), "same place, 2P's colour");
+        assert_eq!(by2.iter().filter(|q| q.tex == PILL).count(), plain.iter().filter(|q| q.tex == PILL).count(), "no tag's pill");
+    }
+
+    /// B1068: a second (third, fourth) player's ✕, ○, Start and up/down a second and more into 2P's pause neither move
+    /// the hand nor choose nor resume; 2P's own still do. `step`'s gate drops the press before the menu sees it.
+    #[test]
+    fn pauser_others_cannot_work_the_menu() {
+        let mut m = Menu::opened();
+        m.by = Some(pauser::Pauser::new(1));
+        for _ in 0..60 {
+            m.tick(false, false);
+        }
+        for seat in [0, 2, 3] {
+            let lets = pauser::gate(m.by, m.open, Some(seat));
+            for (up, down) in [(true, false), (false, true)] {
+                for _ in 0..40 {
+                    m.tick(up && lets, down && lets);
+                }
+                assert_eq!(m.sel, 0, "{seat}P's up/down");
+            }
+            m.confirm |= lets;
+            m.cancel |= lets;
+            m.start |= lets;
+            m.tick(false, false);
+            assert!(m.open && m.ask.is_none() && !m.settings && !m.seats, "{seat}P's ✕ / ○ / Start");
+        }
+        let lets = pauser::gate(m.by, m.open, Some(1));
+        m.tick(false, lets);
+        assert_eq!(m.sel, 1, "2P's down moves the hand");
+        m.tick(false, false);
+        m.confirm |= lets;
+        m.tick(false, false);
+        assert!(m.settings || m.seats || m.ask.is_some() || !m.open, "2P's ✕ chooses");
     }
 
     /// Slot 3's pause (doubles, one set to 4 games, 0-0): the rules digits on the top bar, the court and umpire; the old
