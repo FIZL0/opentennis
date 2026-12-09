@@ -550,6 +550,10 @@ mod speed_lines;
 #[cfg(test)]
 mod feel;
 
+/// B1029: replay shots' choice and hold.
+#[cfg(test)]
+mod hold_tests;
+
 #[cfg(test)]
 mod tests {
     use super::super::*;
