@@ -197,13 +197,13 @@ pub(super) fn page(s: Screen) -> &'static [Opt] {
 /// The options the browser build keeps off and locked (B227: Upscaled Downloads, `modstore::install`; P54:
 /// Anti-aliasing on WebGL2, `graphics::webgl2`; M5a: Texture Replacements is open there, for the texture packs).
 pub(super) fn locked(o: Opt) -> bool {
-    cfg!(target_arch = "wasm32") && matches!(o, Downloads) || o == Msaa && crate::graphics::webgl2() || o == TouchEdit && touch_edit_locked(super::super::touch_pad::shown())
+    locked_with(o, super::super::touch_pad::shown())
 }
 
-/// F110: Edit Touch Layout opens wherever the on-screen pad is on show (`shown`), in a match or not: locked only
-/// without it, as a controller took its place and there'd be nothing to move.
-fn touch_edit_locked(shown: bool) -> bool {
-    !shown
+/// [`locked`] with the on-screen pad on show or not (`shown`). F110: Edit Touch Layout opens wherever the pad is on
+/// show, in a match or not: locked only without it, as a controller took its place and there'd be nothing to move.
+fn locked_with(o: Opt, shown: bool) -> bool {
+    cfg!(target_arch = "wasm32") && matches!(o, Downloads) || o == Msaa && crate::graphics::webgl2() || o == TouchEdit && !shown
 }
 
 fn label(o: Opt) -> &'static str {
@@ -2986,8 +2986,9 @@ mod tests {
     #[test]
     fn touch_edit_opens_outside_a_match() {
         assert!(!super::super::super::touch_pad::in_match());
-        assert!(!touch_edit_locked(true));
-        assert!(touch_edit_locked(false));
+        assert!(!locked_with(TouchEdit, true));
+        assert!(locked_with(TouchEdit, false));
+        assert_eq!(locked(TouchEdit), !super::super::super::touch_pad::shown());
         assert!(!about(TouchEdit).contains("pause"));
     }
 }
