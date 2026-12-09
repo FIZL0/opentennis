@@ -220,10 +220,11 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, text: &Text) {
 
 /// A surface's words on a card and on the pause screen's court banner (0 grass, 1 clay, 2 hard).
 const SURFACE_WORDS: [&str; 3] = ["Grass Court", "Clay Court", "Hard Court"];
-/// F125: each surface's ball meters as the original's confirm screen showed them, out of 4: speed, bounce.
+/// F125: each surface's ball meters, out of 4: speed, bounce. B40e5 read them off the original's confirm screen over
+/// all 11 courts (bounce/speed: grass 2/4, clay 3/2, hard 4/3; they follow the surface alone).
 const METERS: [[u8; 2]; 3] = [[4, 2], [2, 3], [3, 4]];
 
-/// F125: the court a match plays on (`--court`, 1–11; a court mod's is its layout court's) as the pause screen's court
+/// F125: the court a match plays on (`--court`, 1–11; a court mod sets it to its layout court's) as the pause screen's court
 /// banner says it: its surface's words and ball meters (speed, bounce). None off the disc's courts.
 pub(in crate::play) fn surface(court: usize) -> Option<(&'static str, [u8; 2])> {
     let s = SURFACE[court.checked_sub(1).filter(|&c| c < COURTS)?];
