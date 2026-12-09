@@ -49,7 +49,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(court_clear::plugin);
     app.init_resource::<Ambience>()
         .add_systems(PostStartup, setup.after(super::setup))
-        .add_systems(FixedUpdate, step.after(character::tick).before(super::play_sounds))
+        .add_systems(FixedUpdate, step.after(character::tick).after(super::replay_camera::shared::keep).before(super::play_sounds))
         .add_systems(FixedUpdate, hear_strike.before(super::control))
         .add_systems(Update, (draw_cheers.after(super::split_view::split), draw_crowd, look.after(character::animate)))
         .add_systems(FixedUpdate, mod_umpire.after(step).before(super::play_sounds))
@@ -64,7 +64,7 @@ pub(super) fn sim_plugin(app: &mut App) {
     app.init_asset::<crate::gs::GsMaterial>()
         .init_resource::<Ambience>()
         .add_systems(PostStartup, setup)
-        .add_systems(FixedUpdate, step.after(character::tick).before(super::play_sounds))
+        .add_systems(FixedUpdate, step.after(character::tick).after(super::replay_camera::shared::keep).before(super::play_sounds))
         .add_systems(FixedUpdate, hear_strike.before(super::control));
 }
 

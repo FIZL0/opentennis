@@ -18,12 +18,17 @@ pub(in crate::play) struct MatchCam(Option<(i32, i32, Camera)>);
 impl MatchCam {
     /// The match camera's eye this replayed tick, once the replay camera has drawn over `Game::cam`.
     pub(in crate::play) fn eye(&self) -> Option<[f32; 3]> {
-        self.0.map(|(_, _, c)| c.view.eye)
+        self.camera().map(|c| c.view.eye)
+    }
+
+    /// The match camera itself this replayed tick (from the end of the match's tick to the next one's start).
+    pub(in crate::play) fn camera(&self) -> Option<Camera> {
+        self.0.map(|(_, _, c)| c)
     }
 }
 
 /// After the match ticked (and stepped its camera), before the cut-aways and the replay camera write it.
-pub(super) fn keep(g: Res<Game>, mut kept: ResMut<MatchCam>) {
+pub(in crate::play) fn keep(g: Res<Game>, mut kept: ResMut<MatchCam>) {
     kept.0 = g.instant.replaying.then_some((g.instant.replays, g.instant.ticks, g.cam));
 }
 

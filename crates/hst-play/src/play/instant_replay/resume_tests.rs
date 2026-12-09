@@ -36,14 +36,18 @@ fn app(games: i32, court: usize) -> App {
     app
 }
 
-/// The match state hash without what a replay changes on purpose: its own counts and flags (`instant`) and `rand()`,
-/// which runs on through it (B989).
+/// The match state hash without what a replay changes on purpose: its own counts and flags (`instant`), `rand()`,
+/// which runs on through it (B989), and the drawn camera (B1028a: the match camera under it counts, the blend doesn't).
 fn hash(w: &mut bevy::prelude::World) -> u64 {
     let (instant, rand, cam, prev_view, cut) = {
         let mut g = w.resource_mut::<Game>();
         let blank = Camera::new();
-        (std::mem::take(&mut g.instant), std::mem::take(&mut g.rng.rand), std::mem::replace(&mut g.cam, blank), std::mem::replace(&mut g.prev_view, blank.view), std::mem::take(&mut g.cam_cut))
+        (std::mem::take(&mut g.instant), std::mem::take(&mut g.rng.rand), g.cam, std::mem::replace(&mut g.prev_view, blank.view), std::mem::take(&mut g.cam_cut))
     };
+    // B1028a: the match camera the tick stepped is held to the live one's; the replay camera's view drawn over it isn't
+    if let Some(kept) = w.get_resource::<replay_camera::shared::MatchCam>().and_then(|m| m.camera()) {
+        w.resource_mut::<Game>().cam = kept;
+    }
     let h = snapshot::state_hash(w);
     let mut g = w.resource_mut::<Game>();
     (g.instant, g.rng.rand, g.cam, g.prev_view, g.cam_cut) = (instant, rand, cam, prev_view, cut);
