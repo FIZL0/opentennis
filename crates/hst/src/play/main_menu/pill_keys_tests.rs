@@ -23,6 +23,14 @@ fn keyed(tag: &str, glyphs: &[[f32; 4]], rects: &[[f32; 4]]) {
     }
 }
 
+/// No key glyph sits inside any of `rects` (a pill only the cursor's ✕ presses).
+fn unkeyed(tag: &str, glyphs: &[[f32; 4]], rects: &[[f32; 4]]) {
+    assert!(!rects.is_empty(), "{tag}: no pill");
+    for r in rects {
+        assert!(!glyphs.iter().any(|g| inside(*g, *r)), "{tag}: pill {r:?} has a key glyph");
+    }
+}
+
 /// The hits whose tap is a button's press (△, □, Select, L3, ○, Start); not the title tab's Back (the screen's title,
 /// not a pill: `Draw::title_bar`'s hit hangs from past the window's top left).
 fn pressed(hits: &[pointer::Hit]) -> Vec<[f32; 4]> {
@@ -68,6 +76,8 @@ fn online_pills_show_their_keys() {
         let (g, hits) = drawn(&m);
         let n = m.keys().len();
         keyed(&format!("relay delete / back {aspect}"), &g, &[row(&hits, n), row(&hits, n + 3)].concat());
+        // B1072a: Paste and Save have no button of their own (✕ on them only): no key
+        unkeyed(&format!("relay paste / save {aspect}"), &g, &[row(&hits, n + 1), row(&hits, n + 2)].concat());
     }
 }
 
@@ -88,6 +98,8 @@ fn names_typer_shows_its_keys() {
             let n = mine.len();
             keyed(&format!("names back {p} {aspect}"), &g, &[mine[n - 3]]);
             keyed(&format!("names ok {p} {aspect}"), &g, &[mine[n - 1]]);
+            // Caps has no button of its own: no key
+            unkeyed(&format!("names caps {p} {aspect}"), &g, &[mine[n - 2]]);
         }
     }
 }
