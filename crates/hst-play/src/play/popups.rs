@@ -385,7 +385,8 @@ fn board(v: &View, out: &mut Vec<Quad>) {
         q(b0, [u, 24, 16, 16], rect(x, bottom, w, 16), WHITE, a);
     }
     q(b0, [65, 41, 14, 14], rect(centre_x, y0, centre_w, centre_h), WHITE, a);
-    let bars: &[i32] = if game { &[248, 390] } else { &[248, 390, 184, 454] };
+    // F115: the final board's right bar against its right card (as the left one is), not over its edge
+    let bars: &[i32] = if game { &[248, 390] } else if v.fin.is_some() { &[248, 390, 184, 448] } else { &[248, 390, 184, 454] };
     for &x in bars {
         q(b0, [64, 9, 8, 22], rect(x, y0, 8, centre_h), WHITE, a);
     }
