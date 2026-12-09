@@ -99,7 +99,7 @@ mod trace;
 mod umpire_mods;
 mod umpire_picker;
 mod court_mods;
-mod court_picker;
+pub(super) mod court_picker;
 mod disc_text;
 pub(super) mod pause;
 mod plate_emote;

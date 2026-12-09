@@ -78,6 +78,7 @@ mod ai_setup;
 mod flare;
 mod markers;
 pub mod name_tags;
+pub mod conditions_art;
 mod mod_match;
 mod skeleton_reach;
 pub mod hand_swap;
