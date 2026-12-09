@@ -333,6 +333,8 @@ fn draw(
         Source::Held => None,
     });
     let shown = main.is_some() && (warming || dis.run.is_some() || dis.was_on);
+    // B1025a: the copying pass was on through the last frame, so a frame has rendered it
+    let copied = cams.get(rig.keep).is_ok_and(|(c, ..)| c.is_active);
     let on = [
         (rig.source, warming || court.is_some()),
         (rig.keep, warming || dis.keep),
@@ -345,8 +347,10 @@ fn draw(
             c.is_active = want && shown;
         }
     }
-    // this frame copies the shot into the picture (its render comes before any frame the composite shows it in)
-    if dis.keep && shown && !dis.kept {
+    // the copy the last frame rendered is in the picture, and this frame copies again (its render comes before any frame
+    // the composite shows it in); B1025a: not the frame that turns the pass on, which may not render it yet (a phone
+    // reported a black frame there)
+    if dis.keep && shown && copied && !dis.kept {
         dis.copy_drawn();
     }
     let Some((main, main_tf, msaa)) = main.filter(|_| shown) else { return };
