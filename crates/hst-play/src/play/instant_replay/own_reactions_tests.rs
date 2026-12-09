@@ -177,3 +177,68 @@ fn own_replay_reactions_run_once_in_the_replay() {
         assert_eq!(held[3].3, held[2].2, "the voice's frame doesn't see the cut-away's last drawn view: {views:?}");
     }
 }
+
+/// B1058: the first point's game-own replay forced as in `run`, with □ pressed to land `at` ticks after the board's
+/// pause ran out (a dry run finds that tick: the match plays the same each time). The log up to the next live serve,
+/// and what started each replay.
+fn square_run(at: i32) -> (Log, Vec<super::Start>) {
+    let pause_end = |press: Option<i32>| {
+        let mut app = app();
+        let (mut end, mut kinds, mut was, mut pressed) = (None, vec![], false, false);
+        for _ in 0..60 * 60 * 8 {
+            app.update();
+            let mut g = app.world_mut().resource_mut::<Game>();
+            if !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown == 0 {
+                g.instant.decision.replay = true;
+            }
+            let own = !g.instant.replaying && g.phase == Phase::Post && g.instant.decision.replay;
+            if own && end.is_none() && g.instant.shown != 0 {
+                end = Some(g.instant.shown);
+            }
+            // a press set now is read on the next tick
+            if let Some(t) = press
+                && own
+                && !pressed
+                && g.instant.ticks + 1 == t
+            {
+                pressed = true;
+                app.world_mut().resource_mut::<Pads>().slots[0].serve = true;
+            }
+            let g = app.world().resource::<Game>();
+            if g.instant.replaying && !was {
+                kinds.push(g.instant.start);
+            }
+            was = g.instant.replaying;
+            if !kinds.is_empty() && !g.instant.replaying {
+                break;
+            }
+        }
+        (end, kinds, app.world_mut().remove_resource::<Log>().unwrap())
+    };
+    let end = pause_end(None).0.expect("no own replay coming");
+    let (_, kinds, log) = pause_end(Some(end + at));
+    (log, kinds)
+}
+
+/// B1058: the original takes □ while its own replay is coming only on the tick the board's pause runs out (PCSX2 slot
+/// 4, SPEC R6): the replay it starts plays from the serve, but its post-point keeps the own replay's skips (no team
+/// pick, the instant replay's voice keys). A press a tick later leaves the game's own replay as it was.
+#[test]
+fn square_takes_over_the_own_replay_only_as_the_pause_ends() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let (log, kinds) = square_run(0);
+    eprintln!("□ at the pause end: {kinds:?} {:?}", log.starts);
+    assert_eq!(kinds, [super::Start::Toss], "□ on the pause-end tick didn't start its replay");
+    assert!(log.starts.iter().all(|s| s.replaying), "the live post-point reacted: {:?}", log.starts);
+    assert_eq!(log.starts.len(), 1, "not one reaction, in the replay: {:?}", log.starts);
+    let s = &log.starts[0];
+    assert_eq!(s.own, Some(true), "the □ replay's reactions aren't on the instant replay's keys: {s:?}");
+    assert_eq!(s.draws, 0, "the □ replay's reaction start drew the team pick: {s:?}");
+    assert!(s.motions.iter().all(|&m| m < hst_sim::motion::id::TEAM), "a team reaction in the □ replay: {s:?}");
+    for at in [1, 4, 7] {
+        let (_, kinds) = square_run(at);
+        assert_eq!(kinds, [super::Start::Highlight], "□ {at} ticks after the pause end changed the game's own replay");
+    }
+}

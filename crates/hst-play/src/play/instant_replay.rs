@@ -96,6 +96,10 @@ pub(super) struct Instant {
     /// B1051: F107's settings let the game's own replay start (as of the last tick's button check).
     #[serde(default)]
     pub auto: bool,
+    /// B1058: □ took over the game's own replay as the board's pause ran out: the point stays its own replay's (the
+    /// □ replay's reactions skip the team pick and voice on the instant replay's keys) till the next serve set-up.
+    #[serde(default)]
+    pub own_point: bool,
 }
 
 /// B997: what starts a replay, which picks the tick it starts showing from (`replay_pace`).
@@ -242,12 +246,14 @@ pub(super) fn askable(g: &Game, rules: Option<&replay_choice::Choice>, online: b
 }
 
 /// B1034: the game's own replay of this point: `Some(false)` decided and coming (the rules let it start), `Some(true)`
-/// playing, `None` neither (no replay, or one □/△ asked for). The original's flag for it changes the reaction voices.
+/// playing (B1058: or a □ replay that took over from it), `None` neither (no replay, or one □/△ asked for). The
+/// original's flag for it changes the reaction voices.
 pub(super) fn own_replay(g: &Game, rules: Option<&replay_choice::Choice>, online: bool) -> Option<bool> {
     let i = &g.instant;
     let r = rules.copied().unwrap_or_else(replay_choice::current);
     if i.replaying {
-        (i.start == Start::Highlight).then_some(true)
+        // B1058: a □ replay that took over the game's own keeps its keys
+        (i.start == Start::Highlight || i.own_point).then_some(true)
     } else {
         (i.decision.replay && asks(r, online, i.point_asked).0).then_some(false)
     }
@@ -264,7 +270,7 @@ pub(super) fn own_coming(g: &Game) -> bool {
 /// B1051: the point is the game's own replay's: it is coming, or playing. Its reactions (in the replay) skip the
 /// doubles team pick.
 pub(super) fn own_point(g: &Game) -> bool {
-    own_coming(g) || g.instant.replaying && g.instant.start == Start::Highlight
+    own_coming(g) || g.instant.replaying && (g.instant.start == Start::Highlight || g.instant.own_point)
 }
 
 /// B1051: with the game's own replay coming, a point won outright gets its finish banner in the replay only, not
@@ -318,8 +324,12 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
         (i.pending, i.start) = (true, Start::Highlight);
     }
     let can = i.decision.allowed && i.shown != 0;
+    // B1058: with the game's own replay coming, □ is taken only on the tick the board's pause runs out
+    let coming = !i.replaying && i.decision.replay && auto;
+    let pressed = if coming && post != Some(true) { pressed & !SQUARE } else { pressed };
     match phase {
         Phase::Post if can && ask && (pressed & SQUARE != 0 || i.replaying && pressed & TRIANGLE != 0) => {
+            i.own_point |= coming;
             (i.pending, i.decision.replay) = (true, false);
             i.start = if pressed & SQUARE != 0 { Start::Toss } else { Start::Serve };
         }
@@ -459,7 +469,7 @@ pub(super) fn new_point(g: &mut Game) {
     i.decision.allowed = false;
     i.decision.recorded = false;
     i.decision.replay = false;
-    (i.cancelled, i.pending, i.shown, i.point_asked) = (false, false, 0, 0);
+    (i.cancelled, i.pending, i.shown, i.point_asked, i.own_point) = (false, false, 0, 0, false);
     i.shot_ticks.clear();
     i.set_up = true;
 }
