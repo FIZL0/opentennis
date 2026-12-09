@@ -29,6 +29,15 @@ pub(super) struct Director {
     held: bool,
     /// Each player's head as last predicted for a cut-away (shown or other), kept until they are a subject again.
     heads: [Option<[f32; 4]>; 4],
+    /// B1066: how the shot on screen was picked, to pick again on a court mod when it can't see its player.
+    #[serde(default)]
+    repick: Option<sight::Repick>,
+    /// B1066: frames in a row the shot on screen hasn't seen its player.
+    #[serde(default)]
+    hidden: u32,
+    /// B1066: no pick could see the player this point: the match camera stays until the next.
+    #[serde(default)]
+    given_up: bool,
 }
 
 impl Director {
@@ -49,6 +58,12 @@ impl Director {
         let side = self.mirror;
         self.mirror = !side;
         side
+    }
+
+    /// The player the cut-away picked or on screen films.
+    #[cfg(test)]
+    pub(super) fn subject(&self) -> Option<usize> {
+        self.shot.as_ref().map(|s| s.2)
     }
 
     /// Player `i`'s head as the last cut-away they were in predicted it (`None` before their first).
@@ -76,6 +91,9 @@ fn setup(mut commands: Commands, args: Res<Args>) {
         shot: None,
         held: false,
         heads: [None; 4],
+        repick: None,
+        hidden: 0,
+        given_up: false,
     });
     commands.insert_resource(super::replay_camera::ReplayCamera::new(game.camera_shots(), game.replay_cameras()));
 }
@@ -140,11 +158,12 @@ fn pick(lists: &[Vec<u8>; 3], counters: &mut [usize; 3], i: &PickInput, own_reac
     n
 }
 
-pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figure, &Motion)>, mods: Option<Res<crate::mods::MatchMod>>) {
+pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figure, &Motion)>, mods: Option<Res<crate::mods::MatchMod>>, seen: sight::Seen) {
     // a replay runs on its own cameras (`replay_camera`); after the match-ending one its closing shot holds. B996: a
     // replay's post-point plays its cut-away as a live one does (the original's), over the closing shot
     if g.instant.replaying && (g.phase != Phase::Post || g.score.match_over) {
         d.shot = None;
+        d.given_up = false;
         return;
     }
     if g.last_hitter >= 0 && g.last_hitter as usize != d.roles[0] {
@@ -164,9 +183,13 @@ pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figu
             g.prev_view = g.cam.view; // a cut doesn't blend
         }
         d.held = false;
+        d.given_up = false;
         return;
     };
     let d = &mut *d;
+    if d.shot.is_none() && d.given_up {
+        return;
+    }
     if d.shot.is_none() {
         let game_end = matches!(event, Event::Game | Event::Set);
         let winner = |i: usize| i as i32 & 1 == g.post_winner & 1;
@@ -190,27 +213,25 @@ pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figu
             head: cutaway::IDENTITY,
             spot: [p.pos[0], p.pos[1], p.pos[2], 1.0],
         };
-        let n = pick(
-            &d.lists,
-            &mut d.counters,
-            &PickInput {
-                team: p.root.is_some_and(|r| r.motion >= id::TEAM as usize),
-                game_end,
-                lost: !winner(shown),
-                low: frames.shown[0][2][3][1] > -0.8,
-                replays: g.instant.replays,
-                character: g.chars[shown],
-            },
-            // the match's mods, the same on every peer online (a stand-in without the looks too)
-            mods.as_ref().is_some_and(|m| m.get(shown).is_some()),
-        );
+        let input = PickInput {
+            team: p.root.is_some_and(|r| r.motion >= id::TEAM as usize),
+            game_end,
+            lost: !winner(shown),
+            low: frames.shown[0][2][3][1] > -0.8,
+            replays: g.instant.replays,
+            character: g.chars[shown],
+        };
+        // the match's mods, the same on every peer online (a stand-in without the looks too)
+        let own = mods.as_ref().is_some_and(|m| m.get(shown).is_some());
+        let n = pick(&d.lists, &mut d.counters, &input, own);
+        d.repick = Some(sight::Repick::new(&input, own));
         d.mirror = !d.mirror;
         info!("cut-away shot {n:#x} on player {shown} (other {other}), mirror {}", d.mirror);
         d.shot = Some((Shot::new(&d.shots, n, d.mirror), frames, shown));
         // picked the tick the reactions start, as the game; its camera switches to it (and steps it) the next
         return;
     }
-    show(&mut g, d, &q);
+    sight::show(&mut g, d, &q, &seen);
 }
 
 /// Steps the shot and shows it.
@@ -234,6 +255,8 @@ fn show(g: &mut Game, d: &mut Director, q: &Query<(&Figure, &Motion)>) {
 }
 
 impl super::snapshot::Wire for Director {}
+
+mod sight;
 
 #[cfg(test)]
 mod tests {

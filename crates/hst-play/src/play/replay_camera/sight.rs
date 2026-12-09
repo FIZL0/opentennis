@@ -17,10 +17,10 @@ use super::{ReplayCamera, ReplayFloor};
 use crate::character::Motion;
 
 /// Frames in a row a running shot may lose sight of the play (a pillar passing in front) before it gives way.
-pub(super) const HIDDEN_FRAMES: u32 = 8;
+pub(in crate::play) const HIDDEN_FRAMES: u32 = 8;
 
 /// Picks tried in one frame before the match camera takes over.
-const TRIES: usize = 4;
+pub(in crate::play) const TRIES: usize = 4;
 
 /// How far short of the ball (or a player's chest) the sight line stops, so the ground it lies on or a wall it
 /// touches doesn't count (m).
@@ -63,7 +63,7 @@ pub(in crate::play) struct ReplaySight {
 
 /// Why a replay view can't see the play.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Blind {
+pub(in crate::play) enum Blind {
     /// The eye stands out past the court's scenery.
     Outside,
     /// Scenery stands between the eye and the ball.
@@ -118,6 +118,23 @@ impl ReplaySight {
             return Some(Blind::Players);
         }
         None
+    }
+
+    /// B1066: a court mod's sight check (a disc court has nothing to check).
+    pub(in crate::play) fn checks(&self) -> bool {
+        !self.tris.is_empty()
+    }
+
+    /// B1066: why a post-point cut-away's eye at `eye` can't see the player it films, standing at `feet`: out past the
+    /// court's scenery, or scenery between the eye and their chest; `None` when it can, or on a disc court.
+    pub(in crate::play) fn cut_away_blind(&self, eye: Vec3, feet: Vec3) -> Option<Blind> {
+        if self.tris.is_empty() || self.match_eyes.iter().any(|e| e.distance(eye) < SAME_EYE) {
+            return None;
+        }
+        if eye.x < self.lo.x || eye.x > self.hi.x || eye.z < self.lo.z || eye.z > self.hi.z {
+            return Some(Blind::Outside);
+        }
+        self.blocked(eye, feet - Vec3::Y * CHEST).then_some(Blind::Players)
     }
 
     /// Whether an opaque triangle crosses the line from `eye` to [`SHORT`] before `to`.
@@ -249,3 +266,7 @@ pub(super) fn show(
 #[cfg(test)]
 #[path = "sight_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cutaway_sight_tests.rs"]
+mod cutaway_tests;
