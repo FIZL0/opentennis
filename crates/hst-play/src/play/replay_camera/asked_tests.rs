@@ -112,7 +112,7 @@ fn asked_replay_opens_on_serve_then_closes() {
 }
 
 /// B1057: the game's own replay of a point with no marked shot leaves the serve list's counter alone (its fast-forward
-/// shows no serve), and one with a marked shot moves it on by one, as the original's did over 27 forced replays on
+/// shows no serve) and moves the first-shot list on; one with a marked shot moves only the serve list on by one, as the original's did over 27 forced replays on
 /// slot 5 (context/b1016/log.txt: 0x1d, 0x21, 0x1e, unmarked, 0x22, ... unmarked, 0x22). Bot matches, the game's own
 /// replay forced at every point.
 #[test]
@@ -123,7 +123,7 @@ fn unmarked_replay_leaves_the_serve_list() {
     let mut seen = [0; 2];
     for chars in [vec![6, 1], vec![3, 6]] {
         let mut app = app_of(chars.clone());
-        let (mut was, mut before, mut start, mut half) = (false, 0, 0, false);
+        let (mut was, mut before, mut start, mut half) = (false, (0, 0), (0, 0), false);
         for _ in 0..60 * 60 * 3 {
             app.update();
             let w = app.world_mut();
@@ -133,7 +133,8 @@ fn unmarked_replay_leaves_the_serve_list() {
             }
             let replaying = g.instant.replaying;
             let over = g.score.match_over && g.phase != Phase::Post;
-            let serve = w.resource::<ReplayCamera>().picks.by_type[0];
+            let picks = &w.resource::<ReplayCamera>().picks;
+            let serve = (picks.by_type[0], picks.serve);
             // the instant skip runs in the frame the replay starts: the counter as the last frame before it left it
             if replaying && !was {
                 start = before;
@@ -146,9 +147,11 @@ fn unmarked_replay_leaves_the_serve_list() {
             }
             if !replaying && was {
                 let before = start;
-                let want = if half { before } else { before + 1 };
-                eprintln!("{chars:?} unmarked {half}: serve counter {before} -> {serve}");
-                assert_eq!(serve, want, "{chars:?}: unmarked {half}, serve counter {before} -> {serve}");
+                // (serve list, first-shot list): an unmarked replay moves only the first-shot list, a marked one
+                // only the serve list (the original's first-shot list moved once over 24 marked replays: 0x5f, 0x5d)
+                let want = if half { (before.0, before.1 + 1) } else { (before.0 + 1, before.1) };
+                eprintln!("{chars:?} unmarked {half}: counters {before:?} -> {serve:?}");
+                assert_eq!(serve, want, "{chars:?}: unmarked {half}, counters (serve, first shot) {before:?} -> {serve:?}");
                 seen[half as usize] += 1;
             }
             was = replaying;
