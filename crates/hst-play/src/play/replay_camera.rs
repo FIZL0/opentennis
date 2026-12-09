@@ -543,7 +543,7 @@ pub(super) fn step(
     let none = ReplayFloor::default();
     let ground = ground.as_deref().unwrap_or(&none);
     match sight {
-        Some(mut sight) => sight::show(&mut g, rc, &q, ground, &mut sight),
+        Some(mut sight) => sight::show(&mut g, rc, &q, ground, &mut sight, cut_away),
         None => show(&mut g, rc, &q, ground),
     }
 }

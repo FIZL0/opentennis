@@ -192,9 +192,13 @@ pub(super) fn show(
     q: &Query<(&Figure, &Motion)>,
     ground: &ReplayFloor,
     sight: &mut ReplaySight,
+    cut_away: bool,
 ) {
     let match_view = g.cam.view;
-    sight.match_eye(Vec3::from(match_view.eye));
+    // (a post-point cut-away's eye is no match camera's: it may stand in the scenery itself)
+    if !cut_away {
+        sight.match_eye(Vec3::from(match_view.eye));
+    }
     for _ in 0..TRIES {
         let fresh = rc.shot.as_ref().is_some_and(|s| s.fov == 0.0);
         if fresh {
