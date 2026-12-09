@@ -45,17 +45,17 @@ pub(super) fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, mut live: Re
     let n = g.players.len() as u32;
     // B1034: the original reacts after a point its own replay will show only in that replay, on the replay's keys
     let own = super::instant_replay::own_replay(g, rules.as_deref(), net.is_some());
-    let mut views = [false; 4];
+    let mut views = Vec::with_capacity(g.players.len());
     for i in 0..g.players.len() {
         let p = &g.players[i];
         let pos = [p.pos[0], p.pos[1], p.pos[2], 1.0];
         let origin = pelvis(g, i, posed.as_deref(), bones.as_deref()).unwrap_or(pos);
         let at = spot(g.chars.get(i).copied(), pos, director.as_deref().and_then(|d| d.head(i)));
         let seen = match live.0 {
-            Some(views) if g.instant.replaying => views[i],
+            Some(live) if g.instant.replaying => live[i],
             _ => sound::reaction_view(eye, look, &view, focal, origin, at),
         };
-        views[i] = seen;
+        views.push(seen);
         if !seen {
             continue;
         }
@@ -71,7 +71,9 @@ pub(super) fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, mut live: Re
         }
     }
     if !g.instant.replaying {
-        live.0 = Some(views);
+        let mut all = [false; 4];
+        all.iter_mut().zip(views).for_each(|(a, v)| *a = v);
+        live.0 = Some(all);
     }
 }
 
