@@ -37,6 +37,9 @@ fn heard(angle: i32) -> i32 {
 
 /// Output samples per 60 Hz frame.
 const FRAME: usize = 48_000 / 60;
+/// B1052: the envelope's second word an instant replay's cut sets on each sounding voice before its key-off: a linear
+/// release at rate 8 (about 11 ms from full), as the original's replay start sends.
+const CUT_RELEASE: u16 = 0x0008;
 
 /// A sound bank: `.hd` header and `.bd` samples, or a mod's voice takes (`wav`, by program: mono samples and their
 /// rate; empty on disc banks).
@@ -829,6 +832,19 @@ impl Sound {
         playing.retain(|p| tags.held && tags.ids.contains(&p.id));
     }
 
+    /// B1052: the original's cut as an instant replay starts: every match voice still sounding gets the fast release
+    /// (`CUT_RELEASE`) and keys off, every match play still to key on is dropped. Sounds outside the match, the BGM
+    /// and the streamed loops (`play_loop`) play on.
+    pub fn cut_match(&self) {
+        let mut m = self.0.lock().unwrap();
+        let Mix { voices, playing, tags, .. } = &mut *m;
+        playing.retain(|q| !tags.ids.contains(&q.id));
+        for (v, ..) in voices.iter_mut().filter(|v| tags.ids.contains(&v.2)) {
+            v.adsr = (0, CUT_RELEASE);
+            v.key_off();
+        }
+    }
+
     /// Ends the play `id`: no more key-ons, its voices released.
     pub fn stop(&self, id: u64) {
         let mut m = self.0.lock().unwrap();
@@ -1033,6 +1049,29 @@ fn mix(iso: &mut Iso) -> Mix {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B1052: an instant replay's cut fast-releases the match's sounding voices and drops its plays still to key on;
+    /// a sound from outside the match plays on.
+    #[test]
+    fn a_replay_cut_silences_the_match_sounds() {
+        let sound = Sound::bare();
+        let outside = sound.endless();
+        sound.begin_match();
+        let (queued, voiced) = (sound.endless(), sound.endless());
+        {
+            let mut m = sound.0.lock().unwrap();
+            m.playing.retain(|q| q.id != voiced);
+            let bank = Arc::new(SoundBank { hd: Vec::new(), bd: Vec::new(), wav: Default::default(), takes: Default::default(), stream: None, language: Default::default() });
+            m.voices.push((Voice::key_on(0, (0x80ff, 0x9fe0), 0x1000, [0x3fff; 2]), bank, voiced, 60, 0, default()));
+        }
+        sound.cut_match();
+        let m = sound.0.lock().unwrap();
+        let v = &m.voices.iter().find(|v| v.2 == voiced).expect("released, still fading").0;
+        assert_eq!((v.phase, v.adsr), (4, (0, CUT_RELEASE)), "the match voice isn't on the cut's fast release");
+        drop(m);
+        assert!(!sound.playing(queued), "a match play still to key on stays queued");
+        assert!(sound.playing(outside), "a sound outside the match was cut");
+    }
 
     /// Every character's voice banks (0..13, singles and doubles, variants a and b, and court 7's c and d) load from
     /// the disc.
