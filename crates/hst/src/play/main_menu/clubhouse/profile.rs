@@ -28,6 +28,8 @@ impl Menu {
     pub(in crate::play::main_menu) fn profile_due(&mut self, out: &mut Vec<Effect>) {
         // F113: the account's name kept online
         self.account_code_due(out);
+        // F114: campaign progress and stats kept in the account's cloud save
+        super::super::cloud_save::due(self);
         if on() && self.screen == Screen::Main && self.net.cfg.is_none() {
             out.push(Effect::Online(super::super::online::Fx::Cfg));
         }

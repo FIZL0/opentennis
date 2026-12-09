@@ -331,6 +331,11 @@ fn load() {
     *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = s;
 }
 
+/// F114: the kept run and best read again (the cloud save wrote a newer copy).
+pub(super) fn reread() {
+    load();
+}
+
 /// `Effect::GauntletSave`: the run under way (or none) and the best written.
 pub(super) fn save(m: &Menu) {
     let s = kept(m, saved());

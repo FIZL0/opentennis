@@ -60,6 +60,8 @@ pub mod player;
 /// F41: the Daily challenge's online leaderboard.
 pub mod daily;
 pub mod account;
+/// F114: the account's cloud save.
+pub mod cloud_save;
 
 pub const ALPN: &[u8] = b"hst/lobby/1";
 #[cfg(not(target_arch = "wasm32"))]

@@ -123,6 +123,7 @@ mod tour_screen;
 mod tour_roster;
 /// F7: Gauntlet mode (`gauntlet.rs`): the rank ladder, its pages and the best run.
 mod gauntlet;
+mod cloud_save;
 mod menu_impl;
 mod menu_main_step;
 mod start_settings;
