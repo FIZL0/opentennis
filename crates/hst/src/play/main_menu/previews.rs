@@ -119,7 +119,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(PostStartup, (hover_all, start_baker))
         .add_systems(FixedUpdate, character::tick)
         // B140: before `inspect::place` (its clear and crop), so a camera spawned this frame renders cleared, not black
-        .add_systems(Update, ((receive, sync, fit_live, follow, bake, buttons, picked).chain().after(super::draw).before(inspect::place), character::animate, icons))
+        .add_systems(Update, ((receive, sync, fit_live, follow, bake, buttons, picked).chain().after(super::draw).before(inspect::place), character::animate, icons, worn_icons))
         .add_systems(Last, despawn);
     if let Some(secs) = std::env::var("HST_STRESS").ok().and_then(|s| s.parse::<f32>().ok()) {
         app.add_systems(Update, stress(secs).before(super::step));
@@ -442,6 +442,46 @@ fn icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::I
                     b.failed.remove(&(w, 0));
                     b.queue.push((w, 0));
                 }
+            }
+        }
+    }
+}
+
+/// B1070: the faces the screen up shows in a costume other than the first (the Continue screen's saves' players' picks),
+/// baked as the main screen's faces are and read into [`Icons`]' worn faces by [`worn_icons`].
+pub(super) fn worn_keys(menu: &Menu) -> Vec<Key> {
+    let mut v: Vec<Key> = match menu.screen {
+        Screen::Main => menu.save_picks().into_iter().filter(|k| k.1 > 0).collect(),
+        _ => Vec::new(),
+    };
+    let mut seen = HashSet::new();
+    v.retain(|k| seen.insert(*k));
+    v
+}
+
+/// B1070: [`worn_keys`]' faces read from their close-ups as they're baked, [`ICON_READS`] new ones a frame (`icons`
+/// reads the plain ones).
+fn worn_icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::Icons>, mut images: ResMut<Assets<Image>>, mut failed: Local<HashSet<Key>>, card: Res<ModCard>, mut baked: Local<u32>) {
+    if card.baked != *baked {
+        *baked = card.baked;
+        failed.clear();
+    }
+    let mut reads = 0;
+    for k in worn_keys(&menu) {
+        if reads == ICON_READS || icons.1.contains_key(&k) || failed.contains(&k) {
+            continue;
+        }
+        let Some(path) = loader.path(k, &menu) else { continue };
+        if !cached(&face_path(&path)) {
+            continue;
+        }
+        reads += 1;
+        match face_from(&path, 64) {
+            Some(img) => {
+                icons.1.insert(k, images.add(img));
+            }
+            None => {
+                failed.insert(k);
             }
         }
     }
@@ -1152,6 +1192,8 @@ fn bake(
     }
     .into_iter()
     .map(|w| (w, 0))
+    // B1070: the saves' cards' faces in their costumes
+    .chain(worn_keys(&menu))
     .collect();
     // B484: in the lobby and on the confirm, every pick (the other side's mods whose looks came here, a Random draw
     // hidden under its ? card): its costume's drawing (its face close-up is the match HUD's), before the match needs it

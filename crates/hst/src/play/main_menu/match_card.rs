@@ -64,7 +64,8 @@ pub(super) struct Card {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Score {
     pub board: saved_board::Board,
-    pub players: Vec<(Who, String, String)>,
+    /// B1070: the face with its costume.
+    pub players: Vec<((Who, usize), String, String)>,
 }
 
 /// The board's sheets as the menu loaded them (`saved_board::SHEETS`, after the courts' pictures).
@@ -135,7 +136,7 @@ fn board(d: &mut Draw, sc: &Score, court: [f32; 4]) {
     }
     for (p, (who, tag, name)) in sc.players.iter().enumerate().take(b.faces.len()) {
         let [fx, fy, fw, fh] = at(b.faces[p]);
-        d.q(Tex::Face(*who), [0.0, 0.0, 64.0, 64.0], [fx + fw * 0.06, fy + fh * 0.06, fw * 0.88, fh * 0.88], WHITE, 128.0);
+        d.q(Tex::Worn(who.0, who.1), [0.0, 0.0, 64.0, 64.0], [fx + fw * 0.06, fy + fh * 0.06, fw * 0.88, fh * 0.88], WHITE, 128.0);
         let [tx, ty, tw, th] = at(b.tags[p]);
         d.outlined(|d| fit_centred(d, tag, tx + tw / 2.0, ty + (th - TAG_SIZE * k) / 2.0, TAG_SIZE * k, tw, WHITE));
         let pill = at(b.pill(p, d.width(name, PILL_SIZE) + 10.0));
@@ -254,7 +255,7 @@ pub(super) fn of_save(m: &Menu, text: &super::Text, c: &super::continue_screen::
         dim: c.refusal.is_some(),
         score: Some(Score {
             board: saved_board::board(&h.summary, h.setup.sets, h.setup.games, if h.setup.singles { 2 } else { 4 }),
-            players: (0..if h.setup.singles { 2 } else { 4 }).map(|p| (m.save_who(h, p), seat_tag(h, p), m.save_name(h, p))).collect(),
+            players: (0..if h.setup.singles { 2 } else { 4 }).map(|p| (m.save_pick(h, p), seat_tag(h, p), m.save_name(h, p))).collect(),
         }),
     }
 }

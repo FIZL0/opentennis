@@ -1139,6 +1139,9 @@ enum Tex {
     Icon(Who),
     /// The main screen's face icons: [`Icons`]' only, nothing drawn until it's baked (no sheet square standing in).
     Face(Who),
+    /// B1070: a face as [`Face`](Tex::Face) in a costume (a saved match's players' picks): [`Icons`]' worn faces,
+    /// costume 0 its plain one; nothing drawn until it's baked.
+    Worn(Who, usize),
     /// A plain fill (as `Solid`) drawn only once that face is baked: covers what stands in for it until then (the
     /// main screen's Mods tiles' initials).
     Cover(Who),
@@ -1164,7 +1167,8 @@ enum Tex {
 
 /// B133: the select's face icons (B160: the disc grid's too), as `previews.rs` reads them.
 #[derive(Resource, Default)]
-struct Icons(std::collections::HashMap<Who, Handle<Image>>);
+/// B1070: the second map: faces in a costume other than the first, by character and costume (`previews::worn_keys`).
+struct Icons(std::collections::HashMap<Who, Handle<Image>>, std::collections::HashMap<(Who, usize), Handle<Image>>);
 
 /// Z21: only the sheets something draws (our titles, rows and cards replaced the disc's title bars, option and select
 /// sheets, the shots pictures, `info`, `Confirmation_01`/`04` and `KeyAssign_CharacterSelect2`; the umpire picker's

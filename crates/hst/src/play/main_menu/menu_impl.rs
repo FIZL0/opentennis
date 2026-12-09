@@ -326,7 +326,7 @@ impl Menu {
 
     /// B216: whether 1P's △ on the seat assignment adds or removes a computer player on seat `p` (local only).
     pub(super) fn can_bot(&self, p: usize) -> bool {
-        !self.online() && !self.paused && (1..self.players()).contains(&p) && self.seats[p].is_none()
+        !self.online() && !self.paused && !self.resume_seats_fixed() && (1..self.players()).contains(&p) && self.seats[p].is_none()
     }
 
     /// B216: the pick of a seat nobody took and no computer player was added to, as an online lobby's at Start: the
@@ -446,7 +446,7 @@ impl Menu {
         let dev = |s: &Option<Dev>| matches!(s, Some(Dev::Keys | Dev::Pad(_)));
         let first = self.seats.iter().position(Option::is_some) == Some(p);
         // a computer player's seat empties too (before a local match)
-        let com = self.screen == Screen::Assign && self.bots[p] && self.seats[p].is_none() && !self.paused && !self.online();
+        let com = self.screen == Screen::Assign && self.bots[p] && self.seats[p].is_none() && !self.paused && !self.online() && !self.resume_seats_fixed();
         // concept: on the local roster 1P leaves too (its seat waits open; the others keep theirs)
         com || self.net_pause.is_none() && dev(&self.seats[p]) && (!first || self.paused || self.local_roster() || self.screen == Screen::Assign)
     }
@@ -508,7 +508,7 @@ impl Menu {
     /// Whether 1P's ✕ picks up seat `p`'s controller: a device on it (or, before a match, a computer player) that can
     /// move at least one way.
     pub(super) fn pickable(&self, p: usize) -> bool {
-        (matches!(self.seats[p], Some(Dev::Keys | Dev::Pad(_))) || self.bots[p] && !self.paused) && (self.swap_at(p, false).is_some() || self.swap_at(p, true).is_some())
+        (matches!(self.seats[p], Some(Dev::Keys | Dev::Pad(_))) || self.bots[p] && !self.paused && !self.resume_seats_fixed()) && (self.swap_at(p, false).is_some() || self.swap_at(p, true).is_some())
     }
 
     /// [`host_swap`](Self::host_swap) from seat `p`.
@@ -516,8 +516,8 @@ impl Menu {
         let n = self.players();
         let next = |q: usize| if right { (q + 1) % n } else { (q + n - 1) % n };
         let mut q = next(p);
-        // B254: over a match the computer's seats stay put
-        if self.paused {
+        // B254: over a match the computer's seats stay put; F126: a resumed save's too
+        if self.paused || self.resume_seats_fixed() {
             if self.bots[p] {
                 return None;
             }
@@ -535,6 +535,9 @@ impl Menu {
     /// Leaves the assignment: `keep` on to the character select (over a match, back to it with the new seats),
     /// else back with the seats as they were (`host`, B437: the driver, as 1P).
     pub(super) fn assign_leave(&mut self, keep: bool, host: Option<Dev>, out: &mut Vec<Effect>) {
+        if self.resume_assign_leave(keep, out) {
+            return;
+        }
         if keep {
             for p in &mut self.players {
                 *p = Player::fresh();
