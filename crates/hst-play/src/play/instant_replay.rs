@@ -31,11 +31,19 @@ mod carry;
 mod resume;
 #[cfg(test)]
 mod resume_tests;
+/// B1035: when the game's own replay starts.
+#[cfg(test)]
+mod delay_tests;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;
 const TRIANGLE: u16 = hst_sim::replay::Pad::TRIANGLE;
 const SQUARE: u16 = hst_sim::replay::Pad::SQUARE;
+/// B1035: ticks from the board's pause end to the game's own replay. The original (PCSX2 slot 5, a replay forced at
+/// each point) runs two more ticks of the post-point, then holds its last picture about five vsyncs before the replay's
+/// first one: 37–38 vsyncs from the point's end where ours started at 30. The post-point plays on through the hold.
+/// Not after the match-ending point (`buttons`).
+const OWN_DELAY: i32 = 7;
 /// A rally this long (match-handler ticks at 60 Hz; `Build::frames` at 50 Hz) cancels its replay.
 const LONG_RALLY: i32 = 1800;
 
@@ -234,6 +242,9 @@ fn every_point(g: &mut Game) {
 fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
     let (phase, post) = (g.phase.clone(), g.post.as_ref().map(|p| p.pausing_out()));
     let long = g.build.frames(LONG_RALLY);
+    // B1035: the match-ending point's post-point ends with the umpire's match call (the port has no match-over
+    // phase), which can come before the delay is up: its replay starts as the pause runs out
+    let delay = if g.score.match_over { 0 } else { OWN_DELAY };
     let i = &mut g.instant;
     if phase == Phase::Rally && !i.cancelled && i.ticks >= long {
         (i.cancelled, i.decision.allowed, i.decision.recorded) = (true, false, false);
@@ -243,9 +254,10 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
     }
     if phase == Phase::Post && post == Some(true) && !i.replaying {
         i.shown = i.ticks;
-        if i.decision.replay && auto {
-            (i.pending, i.start) = (true, Start::Highlight);
-        }
+    }
+    // B1035: the game's own replay starts `OWN_DELAY` ticks after the board's pause ran out, as the original's does
+    if phase == Phase::Post && !i.replaying && !i.pending && i.shown != 0 && i.ticks == i.shown + delay && i.decision.replay && auto {
+        (i.pending, i.start) = (true, Start::Highlight);
     }
     let can = i.decision.allowed && i.shown != 0;
     match phase {
