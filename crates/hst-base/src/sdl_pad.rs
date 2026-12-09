@@ -12,6 +12,9 @@
 //! Rumble requests drive SDL's rumble; requests that overlap add up, as with gilrs.
 //!
 //! SDL is called only from the main thread (`NonSendMut`): macOS wants that.
+//!
+//! B1042: the `system-sdl2` Cargo feature reads the pads through the system's SDL2 instead (`sdl_pad/sdl2.rs`), for
+//! handheld firmwares whose controller mappings are written for it (PortMaster). The default stays the built-in SDL3.
 
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -19,7 +22,15 @@ use std::time::{Duration, Instant};
 
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent, GamepadInput, GamepadRumbleIntensity, GamepadRumbleRequest};
 use bevy::prelude::*;
+#[cfg(feature = "system-sdl2")]
+use sdl2 as sdl;
+#[cfg(not(feature = "system-sdl2"))]
 use sdl3_sys::everything as sdl;
+
+#[cfg(feature = "system-sdl2")]
+mod sdl2;
+#[cfg(feature = "system-sdl2")]
+use sdl2::poll;
 
 /// The pad button for an SDL gamepad button.
 fn button(b: u8) -> Option<GamepadButton> {
@@ -175,6 +186,7 @@ enum Event {
 }
 
 /// SDL's pending gamepad events (pumping it first: hot-plug, HID reads).
+#[cfg(not(feature = "system-sdl2"))]
 fn poll() -> Vec<Event> {
     let mut out = Vec::new();
     // SAFETY: SDL_Event is plain data; SDL_PollEvent fills it, and its `type` says which union member is valid
@@ -410,7 +422,10 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(16));
         }
+        #[cfg(feature = "system-sdl2")]
+        println!("SDL joysticks: {}", sdl::joysticks());
         // SAFETY: SDL is up (the plugin started it); the lists are SDL's to free
+        #[cfg(not(feature = "system-sdl2"))]
         unsafe {
             let mut n = 0;
             let sticks = sdl::SDL_GetJoysticks(&mut n);
