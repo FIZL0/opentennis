@@ -1364,6 +1364,11 @@ impl Finish {
         }
     }
 
+    /// B1051: the finish banner just raised waits for the game's own replay (its point's end there raises it).
+    pub(super) fn hold_banner(&mut self) {
+        self.banner = None;
+    }
+
     /// One tick of both banners.
     pub fn tick(&mut self) {
         if let Some((_, _, stage, t)) = &mut self.banner {

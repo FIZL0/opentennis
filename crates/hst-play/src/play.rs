@@ -797,6 +797,10 @@ pub fn plugin(app: &mut App) {
 fn react_first(mut game: ResMut<Game>, mut held: ResMut<ReactionRoots>) {
     let g = &mut *game;
     let Some(post) = g.post.as_ref().filter(|p| !p.reacted && p.event.is_some()) else { return };
+    // B1051: with the game's own replay coming the live post-point sends no reaction (the replay's does)
+    if instant_replay::own_coming(g) {
+        return;
+    }
     let (mut next, mut score, mut rally) = (post.clone(), g.score.clone(), g.rally);
     next.step_with(&mut score, &mut rally, &g.board, false, false);
     if next.reacted {
@@ -4142,6 +4146,10 @@ fn simulate(mut g: ResMut<Game>, hits: Option<Res<bodyhit::Hits>>, posed: Option
             let idle = post.tick > 0 && g.umpire_voice <= post.calling_match as u64;
             let press = std::mem::take(&mut g.post_press);
             let step = post.step_with(&mut g.score, &mut g.rally, &g.board, idle, press);
+            if instant_replay::own_coming(g) {
+                // B1051: held back for the game's own replay, whose post-point reacts instead
+                post.reacted = reacted;
+            }
             if let Some(event) = post.event {
                 if paused && !post.paused() {
                     g.umpire.call_score(&g.score, Some(event), g.post_winner);
@@ -4355,7 +4363,8 @@ fn react(g: &mut Game, event: Event) {
             matches!(event, Event::Game | Event::Set),
             false,
         );
-        let id = if n == 4 {
+        // B1051: on a point the game's own replay shows, every player plays the plain motion, with no team pick or draw
+        let id = if n == 4 && !instant_replay::own_point(g) {
             let draw = |m: u32| g.rng.shared.r15() % m;
             let id = motion::team_reaction(base, g.chars[i], &taken, draw);
             if id >= motion::id::TEAM {
