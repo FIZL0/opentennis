@@ -34,19 +34,26 @@ browser. The worker gets a signed wipe route.
   - wipe checks: unsigned, another account's signature, and a stale time each get 403; a signed wipe removes the box;
   - the site's `cloud` helpers are checked against values the game's Rust code produced for the code
     HST-7K3Q-9XMF-2PDA-V4CE: the account ID, the box name, and a blob the game sealed, which opens in JS.
-- Worker deploy: <filled in by me>
+- Worker deploy: deployed from this branch on 2026-12-09 (`npx wrangler deploy`, version 4ded236d). GET and PUT are
+  unchanged, so the game's sync works the same; the new DELETE route is live for the site's Wipe.
 
 ## Verified
 
 - `node tools/cloud-save/test.mjs` passes.
 - Headless Chromium screenshots of the Player panel, with and without a code. The layout is fine, the tag is
   derived from the code, and the live server answered "Nothing saved yet".
+- Against the live server, from Node with the site's own `cloud` helpers: a throwaway account's save stored, read
+  back and unlocked; an unsigned DELETE and another account's signed DELETE got 403; a signed wipe emptied the box.
+- In headless Chromium over CDP, with a test save on the live server for HST-7K3Q-9XMF-2PDA-V4CE: the row read
+  "Cloud save · changed 2 min ago" and "Challenge 14 / 40 cleared · Gauntlet best 6 wins · 112 matches played";
+  Wipe → Wipe it showed "Wiped. Nothing saved yet." and the server held nothing after. The tag #I8UWE6 matches the
+  ID the game's Rust code makes for that code.
 
 ## Not verified / not 1:1
 
-- The wipe was not run against the live Cloudflare server, and no save made by the browser game was tested end to
-  end. The wipe is checked only against the in-memory KV in `test.mjs`. The crypto is checked against the
-  Rust-made vector.
+- No save made by a running game (desktop or browser) was viewed on the page: the saves used were made by the
+  site's helpers and by the game's Rust seal in a test. Same format and keys, but not a live sync. Download was not
+  clicked in the browser (headless has no download prompt); it writes the unlocked save as JSON.
 - Browsers without Ed25519 in WebCrypto cannot open the cloud save. That is Chrome before 137, Firefox before 129,
   and Safari before 17. The row says so. There is no pure-JS fallback.
 - The summary reads the Challenge, Gauntlet and career JSON by field names today (`states`, `best.wins`,
