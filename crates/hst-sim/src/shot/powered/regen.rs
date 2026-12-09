@@ -22,6 +22,7 @@ use crate::shot::{Bounds, N, RADIUS, class, kind};
 use hst_data::exe::{Game, ShotVariant};
 use hst_data::iso::Iso;
 use hst_data::xb::{self, Archive};
+use std::path::{Path, PathBuf};
 
 /// 50 Hz ÷ 60 Hz: what the authors scaled the per-frame amounts by.
 const RATE: f64 = 1.2;
@@ -179,26 +180,139 @@ fn fnv(data: &[u8]) -> u64 {
 }
 
 /// `TRAJ/TRAJnn{A,B}.XB` of a 50 Hz disc with every table at 60 Hz ([`Table::sixty_hz`], side by side on threads),
-/// as an archive of raw entries; anything else (or an archive that doesn't parse) as it is. Built once per run.
+/// as an archive of raw entries; anything else (or an archive that doesn't parse) as it is. Built once per run, and
+/// kept on disk between runs where [`cache_in`] named a folder ([`stored`]).
 pub fn rewrite(iso: &mut Iso, path: &str, data: Vec<u8>) -> Vec<u8> {
-    let Some(c) = path.strip_prefix("TRAJ/TRAJ").and_then(|r| r.get(..2)).and_then(|n| n.parse::<usize>().ok()) else { return data };
+    let Some(c) = character(path) else { return data };
     let key = (path.to_string(), fnv(&data));
     if let Some(d) = BUILT.lock().unwrap().get(&key) {
         return d.clone();
     }
-    let (Ok(cnf), Ok(bin)) = (iso.read_unlogged("SYSTEM.CNF"), iso.read_unlogged("ZZBIN/GAME.BIN")) else { return data };
-    let Ok(game) = Game::new(&cnf, &bin) else { return data };
+    let Some(out) = stored(CACHE.get().map(PathBuf::as_path), iso, path, c, &data) else { return data };
+    BUILT.lock().unwrap().insert(key, out.clone());
+    out
+}
+
+/// The character number of a trajectory archive's path (`TRAJ/TRAJ07B.XB`: 7).
+fn character(path: &str) -> Option<usize> {
+    path.strip_prefix("TRAJ/TRAJ").and_then(|r| r.get(..2)).and_then(|n| n.parse::<usize>().ok())
+}
+
+/// The program's shot records and character `c`'s variants, which the rebuild flies the tables with.
+fn program(iso: &mut Iso, c: usize) -> Option<(Vec<u8>, ShotParams, Vec<ShotVariant>)> {
+    let (cnf, bin) = (iso.read_unlogged("SYSTEM.CNF").ok()?, iso.read_unlogged("ZZBIN/GAME.BIN").ok()?);
+    let game = Game::new(&cnf, &bin).ok()?;
     let src = game.shot_params();
     let params = ShotParams::build(&src.base, &src.kinds, &src.weights, src.middle_mix);
     let variants = game.shot_variants(c);
-    let Some(out) = rebuild(&data, |name, t| what(name).map(|w| {
-        let (b, spin) = shape(&params, &variants, c, w);
-        t.sixty_hz(&b, |h, t| spin.at(h, t))
-    })) else {
-        return data;
-    };
-    BUILT.lock().unwrap().insert(key, out.clone());
-    out
+    Some((bin, params, variants))
+}
+
+/// Archive `data` of character `c` rebuilt at 60 Hz (no cache).
+fn build(data: &[u8], c: usize, params: &ShotParams, variants: &[ShotVariant]) -> Option<Vec<u8>> {
+    rebuild(data, |name, t| {
+        what(name).map(|w| {
+            let (b, spin) = shape(params, variants, c, w);
+            t.sixty_hz(&b, |h, t| spin.at(h, t))
+        })
+    })
+}
+
+// --- the tables kept on disk (B1044) ---
+//
+// A rebuild takes seconds per archive on a desktop and minutes on a small ARM handheld, every launch. The rebuilt
+// archive goes in a file named by the archive, a hash of the disc's own bytes it was built from (the archive and the
+// program the shot records come from) and [`SOLVER`], the hash of the rebuild's source: a changed solver, a changed
+// disc or another archive never finds an old file. The file carries its length and a checksum, so a cut short or
+// edited file is built again (and written over) rather than played: a match must play the same tables everywhere.
+
+/// The folder the rebuilt tables are kept in ([`cache_in`]); none: rebuilt every run.
+static CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// From now on rebuilt tables are kept in `dir` (the game's data folder's `cache/traj60/`) and read back from it on
+/// later runs. Once per run; a second call is ignored.
+pub fn cache_in(dir: PathBuf) {
+    let _ = CACHE.set(dir);
+}
+
+/// What a kept file starts with (then the payload's length and checksum, 8 bytes each, little-endian).
+const MAGIC: &[u8; 8] = b"HST60TR\x01";
+
+/// The hash of the source the rebuild runs: this module, the flight and table code, the ball's physics, the shot
+/// records, the PS2 float model and the locked dependency versions (the float and maths crates). Any change to them (even a comment) and the old files are never read again.
+pub const SOLVER: u64 = {
+    let parts: [&str; 8] = [
+        include_str!("regen.rs"),
+        include_str!("../powered.rs"),
+        include_str!("../../shot.rs"),
+        include_str!("../../ball.rs"),
+        include_str!("../../params.rs"),
+        include_str!("../../ps2.rs"),
+        include_str!("../../../../hst-data/src/exe.rs"),
+        include_str!("../../../../../Cargo.lock"),
+    ];
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut p = 0;
+    while p < parts.len() {
+        let b = parts[p].as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            h = (h ^ b[i] as u64).wrapping_mul(0x100_0000_01b3);
+            i += 1;
+        }
+        h = (h ^ 0xff).wrapping_mul(0x100_0000_01b3);
+        p += 1;
+    }
+    h
+};
+
+/// The kept file of archive `path` built from disc bytes hashed `disc`, in `dir`.
+fn kept_file(dir: &Path, path: &str, disc: u64) -> PathBuf {
+    let stem = path.rsplit('/').next().unwrap_or(path).split('.').next().unwrap_or(path);
+    dir.join(format!("{stem}-{disc:016x}-{SOLVER:016x}.bin"))
+}
+
+/// Archive `data` of character `c` at 60 Hz: from `dir`'s kept file when there is a sound one, else rebuilt (and kept
+/// there). None: the program or the archive doesn't parse (the archive plays as it is).
+fn stored(dir: Option<&Path>, iso: &mut Iso, path: &str, c: usize, data: &[u8]) -> Option<Vec<u8>> {
+    let (bin, params, variants) = program(iso, c)?;
+    let Some(dir) = dir else { return build(data, c, &params, &variants) };
+    let file = kept_file(dir, path, fnv(data) ^ fnv(&bin).rotate_left(1));
+    if let Some(out) = std::fs::read(&file).ok().and_then(|f| unwrap_kept(&f)) {
+        return Some(out);
+    }
+    let out = build(data, c, &params, &variants)?;
+    keep(&file, &out);
+    Some(out)
+}
+
+/// `payload` with its header ([`MAGIC`], length, checksum).
+fn wrap_kept(payload: &[u8]) -> Vec<u8> {
+    let mut f = Vec::with_capacity(24 + payload.len());
+    f.extend_from_slice(MAGIC);
+    f.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    f.extend_from_slice(&fnv(payload).to_le_bytes());
+    f.extend_from_slice(payload);
+    f
+}
+
+/// A kept file's payload, if its header, length and checksum all agree.
+fn unwrap_kept(f: &[u8]) -> Option<Vec<u8>> {
+    let (head, payload) = (f.get(..24)?, f.get(24..)?);
+    let word = |i: usize| u64::from_le_bytes(head[i..i + 8].try_into().unwrap());
+    (&head[..8] == MAGIC && word(8) == payload.len() as u64 && word(16) == fnv(payload)).then(|| payload.to_vec())
+}
+
+/// Writes `out` to `file` whole or not at all (a temporary file renamed over it); a folder that won't take it only
+/// costs the next run a rebuild.
+fn keep(file: &Path, out: &[u8]) {
+    let Some(dir) = file.parent() else { return };
+    let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+    let ok = std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, wrap_kept(out)).is_ok() && std::fs::rename(&tmp, file).is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+        eprintln!("shot tables: can't keep {}", file.display());
+    }
 }
 
 /// `data`'s archive with each table `f` regenerates replaced (built on threads; the build is pure, so any order

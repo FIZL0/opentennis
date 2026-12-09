@@ -286,3 +286,65 @@ fn stock_serve_table_against_the_flight() {
     }
 }
 
+
+
+/// A fresh scratch folder for one test's kept files.
+fn scratch(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("hst-traj60-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    d
+}
+
+/// B1044: a kept file reads back only whole and unedited.
+#[test]
+fn kept_file_checks_length_and_checksum() {
+    let payload: Vec<u8> = (0..1000u32).flat_map(|i| i.to_le_bytes()).collect();
+    let f = wrap_kept(&payload);
+    assert_eq!(unwrap_kept(&f).as_deref(), Some(&payload[..]));
+    assert_eq!(unwrap_kept(&f[..f.len() - 1]), None, "cut short");
+    assert_eq!(unwrap_kept(&[&f[..], &[0]].concat()), None, "grown");
+    let mut edited = f.clone();
+    edited[100] ^= 1;
+    assert_eq!(unwrap_kept(&edited), None, "edited");
+    let mut magic = f.clone();
+    magic[0] ^= 1;
+    assert_eq!(unwrap_kept(&magic), None, "not ours");
+    assert_eq!(unwrap_kept(&f[..10]), None, "no header");
+}
+
+/// B1044: the file name carries the archive, the disc bytes' hash and the solver's.
+#[test]
+fn kept_file_name_has_every_key() {
+    let a = kept_file(Path::new("d"), "TRAJ/TRAJ07B.XB", 0x1234);
+    assert_eq!(a, Path::new("d").join(format!("TRAJ07B-0000000000001234-{SOLVER:016x}.bin")));
+    assert_ne!(a, kept_file(Path::new("d"), "TRAJ/TRAJ07A.XB", 0x1234));
+    assert_ne!(a, kept_file(Path::new("d"), "TRAJ/TRAJ07B.XB", 0x1235));
+}
+
+/// B1044: the European disc's archive read from the kept file equals a fresh rebuild byte for byte, and a damaged
+/// kept file is rebuilt (and written over) rather than played.
+#[test]
+fn cache_hit_equals_fresh_rebuild() {
+    let Some(mut iso) = europe() else { return };
+    let path = "TRAJ/TRAJ00A.XB";
+    let data = iso.read_unlogged(path).unwrap();
+    let dir = scratch("hit");
+    let fresh = stored(None, &mut iso, path, 0, &data).unwrap();
+    assert_ne!(fresh, data, "rebuilt");
+    // first run: rebuilt and kept
+    assert_eq!(stored(Some(&dir), &mut iso, path, 0, &data).unwrap(), fresh);
+    let files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(files.len(), 1, "one kept file, no temporary left: {files:?}");
+    let file = &files[0];
+    assert_eq!(unwrap_kept(&std::fs::read(file).unwrap()).unwrap(), fresh);
+    // a later run: read back, quickly
+    let t = std::time::Instant::now();
+    assert_eq!(stored(Some(&dir), &mut iso, path, 0, &data).unwrap(), fresh, "cache hit");
+    eprintln!("cache hit took {:?}", t.elapsed());
+    // cut short: rebuilt and written over
+    let whole = std::fs::read(file).unwrap();
+    std::fs::write(file, &whole[..whole.len() / 2]).unwrap();
+    assert_eq!(stored(Some(&dir), &mut iso, path, 0, &data).unwrap(), fresh, "after a cut-short file");
+    assert_eq!(std::fs::read(file).unwrap(), whole, "written over whole");
+    let _ = std::fs::remove_dir_all(&dir);
+}
