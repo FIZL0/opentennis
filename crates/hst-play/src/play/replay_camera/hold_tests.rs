@@ -10,7 +10,7 @@ use crate::{Args, GameSpace};
 use std::time::Duration;
 
 /// A bot match of `chars` on the frame loop, 60 Hz, with replay pacing, the cut-away director and the replay cameras.
-fn app_of(chars: Vec<usize>) -> App {
+pub(super) fn app_of(chars: Vec<usize>) -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()));
     app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();

@@ -22,7 +22,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 ### Match
 
 ### Presentation
-- [ ] **B1057** (follow-up, normal) Instant replay camera choice, part 2 (black-box over PINE, the rest of B1047): analyse the slot-4 □ capture (context/b1029/orig_ask4.txt, never analysed) and re-check asked (□/△) replays against the original after B1029b (rule from journal 2026-12-09-b1029-replay-camera-choice: serve shot from the toss to ~10 ticks after the serve, then straight to the closing shot); confirm on the original the inferred 0x5b→0x5c first-shot hand-over and whether its fast-forward advances the shot pick counters like our instant skip does; spot-check lets, double faults and a doubles point. Fit any difference into the director and add a test for asked replays. Presentation only: close, not 1:1 (user 2026-12-09). | files: crates/hst-play/src/play/replay_camera.rs, crates/hst-play/src/play/replay_camera/asked_tests.rs | after: B1029b | test: asked_replay_opens_on_serve_then_closes
 
 ### Confirmations
 
