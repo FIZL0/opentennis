@@ -34,6 +34,9 @@ matches too. One unrelated singles gap was found and filed as B1061.
 
 ## Singles
 
+Slot 4 is doubles. No singles save state exists among the user's slots. So singles was compared against the
+`bots_singles` recording's save state instead of slot 4.
+
 Original singles came from the `bots_singles` recording's save state, copied to scratch slot 8. The match is Carol
 against Lola, with bots. Captures: `context/b1060/singles/plain-noshot.txt` and
 `context/b1060/singles/force-noshot.txt`.
@@ -52,7 +55,9 @@ File: `crates/hst-play/src/play/instant_replay/own_reactions_tests.rs`, commit b
 - `own_replay_post_point_runs_as_long_as_the_original`: singles and doubles. The own replay is forced at each point,
   and compared with a run with no replays. Each replayed post-point's reaction tick and serve tick must equal the
   same point's tick without replays. The first points fall on 32 and 149, which is the original's 33 and 149 in its
-  numbering.
+  numbering. The test pairs each replayed post-point with the same point of the no-replay run by the point's
+  number. Live post-points are counted too. It asserts at least two replayed post-points at 32 and 149 ticks
+  (spec review fix).
 - `singles_own_replay_reactions_run_once_in_the_replay`: B1051's checks, run in singles.
 
 Both pass. With the existing B1051 and B1058 tests, the file's filter runs 6 tests.
@@ -63,9 +68,12 @@ Side by side, with labels above each picture: `context/b1060/side_by_side.jpg`.
 
 - Original, own replay's post-point cut-away: `context/b1060/run2/force-snap.png`. It was taken with the pad
   screenshot hotkey at reaction frame 3, and landed a few frames later.
+- The original's cut-away holds still from reaction frame 2 to the end of the post-point. B1051's `force.txt` has no
+  camera change from frame 2 until the serve. So the shot, landing a few frames after frame 3, shows the frame-5 view.
 - Original, live cut-away for the same point, no replay: `context/b1060/run2/plain-snap.png`.
 - Ours: `context/b1060/ours2/s19.75.png` and `context/b1060/ours2/s20.00.png`. This was an all-CPU doubles match
-  with `HST_REPLAY_EVERY=1`, on our first point's own replay.
+  with `HST_REPLAY_EVERY=1`, on our first point's own replay. They were picked by wall-clock second
+  (`s19.75`, `s20.00`). Their exact reaction frame is unknown.
 - Tooling note: `tools/screenshot.sh` took 5 to 7 seconds on this copy. F8 sent through hyprctl did not reach the
   copy, so it fell back to the pad hotkey after a 3 second wait. The first try therefore landed on the next point.
   Sending L3 and R3 straight from the probe landed within a few frames.
@@ -88,3 +96,8 @@ spec says. Ours fits that kind of shot.
 - Timing was compared on the first points of one doubles match and one singles match only. Longer game-point timings
   were not compared with the original.
 - The singles plain-point team pick and the frame-5 voice draw differ from the original. Tracked in B1061.
+- Our screenshots' reaction frame is not known. They were taken by wall-clock time, not by frame.
+- The vsync-to-tick reading of the spec's 31 and 154 rests on the new probe logs with the game's tick counter
+  (`context/b1060/run1/*-noshot.txt`). It does not rest on a test.
+- The live lead-in before an own replay stays as B1035 chose it. The original runs 32 ticks, then holds about 6
+  vsyncs (38 vsyncs in all). Ours runs 37 ticks.
