@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(count(turn(0, -1)), "38 / 38");
         assert_eq!(count(turn(37, 1)), "1 / 38");
         let mut at = 0;
-        let mut seen = vec![false; HINT_COUNT];
+        let mut seen = [false; HINT_COUNT];
         for _ in 0..HINT_COUNT {
             seen[at] = true;
             at = turn(at, 1);
@@ -339,7 +339,7 @@ mod tests {
             assert!(x >= 0.0 && y >= 0.0 && x + w <= 640.0 && y + h <= 448.0);
             assert!(y >= hy + hh || x + w <= hx || x >= hx + hw);
         }
-        assert!(BACK[0] + BACK[2] <= COUNT[0]);
+        const { assert!(BACK[0] + BACK[2] <= COUNT[0]) };
         assert!(inside(BACK, Vec2::new(BACK[0] + 1.0, BACK[1] + 1.0)) && !inside(BACK, Vec2::new(320.0, 223.0)));
     }
 
