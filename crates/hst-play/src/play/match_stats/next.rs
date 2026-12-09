@@ -258,7 +258,9 @@ const FIT: f32 = 0.625;
 /// The gap between the box and the board, and how far left of the box the hand reaches (the pause's: 48 left of the
 /// pill, then the 3D hand's own 12).
 const GAP: f32 = 24.0;
-const HAND_ROOM: f32 = 44.0;
+/// F115: the hand `HAND_IN` further left, its tip clear of the box's edge (the pause dialog's too).
+const HAND_ROOM: f32 = 56.0;
+const HAND_IN: f32 = 12.0;
 /// The screen's margins above and below (the key legend's strip at the bottom), and at the sides.
 const MARGIN: [f32; 2] = [6.0, 16.0];
 const SIDE: f32 = 8.0;
@@ -305,7 +307,7 @@ pub(super) fn menu(online: bool, sel: usize) -> Vec<Quad> {
     if let Some((&n, r)) = opts.get(sel).zip(rects(online).get(sel)) {
         // the hand as the pause menu draws its 3D one: its 64×32 quad 48 left of the pill and 8 down, moved 12 left
         // and 5 up, the picture three times the quad round its middle
-        let (x, y) = (r[0] - 48.0 - 12.0, r[1] + 8.0 - 5.0);
+        let (x, y) = (r[0] - 48.0 - 12.0 - HAND_IN, r[1] + 8.0 - 5.0);
         out.push(quad(Tex::Hand, [0.0; 4], [x - 64.0, y - 32.0, 192.0, 96.0], WHITE, 128.0));
         let w = NOTE_W as f32 * NOTE_H / 32.0;
         let y = FIRST + STEP * opts.len() as f32 - (STEP - PILL_H) + NOTE_GAP;

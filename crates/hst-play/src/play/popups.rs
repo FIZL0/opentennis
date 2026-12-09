@@ -355,6 +355,8 @@ fn board(v: &View, out: &mut Vec<Quad>) {
         [x + w / 2.0 - w * s / 2.0, y + w / 2.0 - w * s / 2.0, w * s, w * s]
     };
     let (x0, mid_w, centre_x, centre_w, stripe_x) = if game { (152, 304, 248, 144, [160, 392]) } else { (88, 432, 184, 272, [96, 456]) };
+    // F115: the final board (the pause and end screens') as wide as the stats board under it, its cards wider
+    let (x0, mid_w, stripe_x, card_w) = if v.fin.is_some() && !game { (FIN_X0, FIN_MID, FIN_STRIPES, FIN_CARD) } else { (x0, mid_w, stripe_x, 88) };
     let short = (1..=2).contains(&v.sets_to_win);
     let (rows, edge_h, top, y0, centre_h, diag_y) =
         if short { (6, 80, 320, 328, 96, 368) } else { (10, 144, 256, 264, 160, 336) };
@@ -364,16 +366,16 @@ fn board(v: &View, out: &mut Vec<Quad>) {
     for p in 0..n {
         let (count, off) = if n < 3 { (rows, 0) } else { (rows / 2, if p > 1 { rows * 8 } else { 0 }) };
         for r in 0..count {
-            q(b0, [1 + 16 * p as i32, 40, 14, 16], rect(stripe_x[p & 1], y0 + off + 16 * r, 88, 16), WHITE, a);
+            q(b0, [1 + 16 * p as i32, 40, 14, 16], rect(stripe_x[p & 1], y0 + off + 16 * r, card_w, 16), WHITE, a);
         }
     }
-    if n >= 3 {
+    if n >= 3 && v.fin.is_none() {
         for side in 0..2 {
             q(b0, [0, [56, 80][side], 88, 24], rect(stripe_x[side], diag_y, 88, 24), WHITE, a);
         }
     }
     if let Some(f) = v.fin {
-        q(b0, [96, 16, 4, 4], rect(stripe_x[v.scorer], y0, 88, rows * 16), WHITE, f.highlight);
+        q(b0, [96, 16, 4, 4], rect(stripe_x[v.scorer], y0, card_w, rows * 16), WHITE, f.highlight);
     }
     // the frame, nine pieces
     let bottom = top + 16 + edge_h;
@@ -391,7 +393,7 @@ fn board(v: &View, out: &mut Vec<Quad>) {
     // ribbon's rect, where `name_tags` sets the name
     for p in 0..n {
         let (side, tint) = (p & 1, v.pill[p].map(f32::from));
-        let ([x, y, ring], band) = card(n, short, stripe_x[side], y0, rows * 16, side, p / 2);
+        let ([x, y, ring], band) = card(n, short, [stripe_x[side], card_w], y0, rows * 16, side, p / 2);
         let k = ring as f32 / 48.0;
         q(b0, [80, 0, 48, 48], rect(x, y, ring, ring), WHITE, a);
         q(Tex::Face(p), [0, 0, 64, 64], [x as f32 + 2.0 * k, y as f32 + 2.0 * k, 64.0 * k, 64.0 * k], WHITE, a);
@@ -402,6 +404,12 @@ fn board(v: &View, out: &mut Vec<Quad>) {
         let room = ribbon_room(bw, bh);
         let at = [bx as f32 + (bw as f32 - room[0]) / 2.0, by as f32 + 2.0 + (bh as f32 - 2.0 - room[1]) / 2.0, room[0], room[1]];
         q(Tex::Slot, [v.slots[p] as i32 * 40, 0, 40, 24], at, tint, a);
+    }
+    if n >= 3 && v.fin.is_some() {
+        // F115: a straight white line between the partners on each card, where the diagonal was
+        for &x in &stripe_x {
+            q(b0, [97, 17, 2, 2], rect(x, y0 + rows * 8 - 1, card_w, 2), WHITE, a);
+        }
     }
     // each set's games; the set in play on the bright sheet, a set lost at half alpha
     let cur = if game { v.set } else { v.set - 1 };
@@ -447,6 +455,11 @@ fn board(v: &View, out: &mut Vec<Quad>) {
         }
     }
     if let Some(f) = v.fin {
+        // F115: the frame's foot ends on the sheet's row over the stripes: half a texel short, so the filtering
+        // draws no strip of them under the frame
+        for q in out.iter_mut().filter(|q| q.tex == b0 && q.src[1] == 24.0 && q.src[3] == 16.0 && q.dst[1] == bottom as f32) {
+            q.src[3] -= 0.5;
+        }
         for q in out.iter_mut() {
             q.dst[0] += f.dx;
             q.dst[1] -= 40.0;
@@ -460,23 +473,30 @@ fn board(v: &View, out: &mut Vec<Quad>) {
     });
 }
 
+/// F115: the final board's frame (its left and its middle piece's width), its cards' lefts and their width: the
+/// frame from 32 to 608 like the stats board's under it, each card its team's header width inside the frame's edge.
+const FIN_X0: i32 = 32;
+const FIN_MID: i32 = 544;
+const FIN_STRIPES: [i32; 2] = [40, 456];
+const FIN_CARD: i32 = 144;
+
 /// F101: a board card's name ribbon's darker shade of the stripes.
 const RIBBON_SHADE: [f32; 3] = [72.0; 3];
 
 /// F101 (concept K22 option B): a player's face ring (left, top, size) and name ribbon (x, y, w, h) on a board card
-/// of `players`, its stripes from `stripe_x` (88 wide), its rows from `y0` (`card_h` tall), the player on team
+/// of `players`, its stripes from `x` (`w` wide: 88, F115: the final board's wider), its rows from `y0` (`card_h` tall), the player on team
 /// `side`'s `half` (doubles). Singles: the face up in the middle, a 40-px ribbon along the foot. Doubles on a tall
 /// card (80 a player): the same in each half, a 28-px ribbon. On a short one (48 a player): no room under a face,
 /// so the ring shrinks to 36 at the card's outer end and the ribbon fills the stripes beside it.
-fn card(players: usize, short: bool, stripe_x: i32, y0: i32, card_h: i32, side: usize, half: usize) -> ([i32; 3], [i32; 4]) {
+fn card(players: usize, short: bool, [stripe_x, w]: [i32; 2], y0: i32, card_h: i32, side: usize, half: usize) -> ([i32; 3], [i32; 4]) {
     if players < 3 || !short {
         let (h, ribbon) = if players < 3 { (card_h, 40) } else { (card_h / 2, 28) };
         let top = y0 + h * half as i32;
         let gap = (h - ribbon - 48) / 2;
-        return ([stripe_x + 20, top + gap.max(1), 48], [stripe_x, top + h - ribbon, 88, ribbon]);
+        return ([stripe_x + (w - 48) / 2, top + gap.max(1), 48], [stripe_x, top + h - ribbon, w, ribbon]);
     }
     let top = y0 + card_h / 2 * half as i32;
-    if side == 0 { ([stripe_x + 2, top + 6, 36], [stripe_x + 40, top, 48, 48]) } else { ([stripe_x + 50, top + 6, 36], [stripe_x, top, 48, 48]) }
+    if side == 0 { ([stripe_x + 2, top + 6, 36], [stripe_x + 40, top, w - 40, 48]) } else { ([stripe_x + w - 38, top + 6, 36], [stripe_x, top, w - 40, 48]) }
 }
 
 /// F101: the name's room in a `w`×`h` ribbon (disc px): under its 2-px rule, 3 px in from either end, 2 off the
@@ -485,10 +505,11 @@ pub(super) fn ribbon_room(w: i32, h: i32) -> [f32; 2] {
     [w as f32 - 6.0, h as f32 - 6.0]
 }
 
-/// F101: the name's room in each player's board ribbon for a match of `players` to `sets_to_win` sets ([`card`]).
+/// F101: the name's room in each player's board ribbon for a match of `players` to `sets_to_win` sets ([`card`]);
+/// F115: on the final board, the only one these names are fitted for.
 pub(super) fn board_ribbon_room(players: usize, sets_to_win: i32) -> [f32; 2] {
     let short = (1..=2).contains(&sets_to_win);
-    let [_, _, w, h] = card(players, short, 0, 0, if short { 96 } else { 160 }, 0, 0).1;
+    let [_, _, w, h] = card(players, short, [0, FIN_CARD], 0, if short { 96 } else { 160 }, 0, 0).1;
     ribbon_room(w, h)
 }
 
@@ -1151,6 +1172,28 @@ mod tests {
         assert_eq!(games, [(6, 272, 328), (3, 272, 360), (6, 272, 392), (2, 336, 328), (6, 336, 360), (4, 336, 392)]);
         let sets: Vec<_> = quads(&v, |t| t == Tex::Board(3)).into_iter().filter(|q| q.1[1] == 0 && q.1[2] == 48).map(|q| q.1[0] / 48).collect();
         assert_eq!(sets, [2, 1]);
+    }
+
+    /// F115: the final board from 32 to 608 (the stats board's frame), its foot half a texel short of the stripes'
+    /// row; in doubles each card split by a straight white line, no diagonal; a set board mid-match as it was.
+    #[test]
+    fn final_board_wide() {
+        let mut v = singles(3, 0, 0, false);
+        (v.sets_to_win, v.set, v.match_over) = (2, 2, true);
+        v.show.event = Event::Set;
+        v.fin = Some(Final { highlight: 0, scale: 1.0, dx: 0.0 });
+        let frame = |v: &View| {
+            let f: Vec<_> = layout(v).into_iter().filter(|q| q.tex == Tex::Board(0) && q.src[1] == 24.0 && q.src[2] == 16.0).collect();
+            (f.iter().map(|q| q.dst[0]).fold(f32::MAX, f32::min), f.iter().map(|q| q.dst[0] + q.dst[2]).fold(0.0, f32::max), f[0].src[3])
+        };
+        assert_eq!(frame(&v), (32.0, 608.0, 15.5));
+        v.players = 4;
+        let lines = quads(&v, |t| t == Tex::Board(0)).into_iter().filter(|q| q.1 == [97, 17, 2, 2] && q.2[3] == 2 && q.2[1] == 328 - 40 + 47).count();
+        assert_eq!(lines, 2);
+        assert!(!quads(&v, |t| t == Tex::Board(0)).iter().any(|q| q.1[1] == 56 || q.1[1] == 80 && q.1[2] == 88));
+        v.fin = None;
+        v.match_over = false;
+        assert_eq!(frame(&v), (88.0, 552.0, 16.0));
     }
 
     /// Tiebreak 0-0 → 0-1 mid-swap: the old 0 slid up and fading, the new 1 under its fading white copy, the banner.
