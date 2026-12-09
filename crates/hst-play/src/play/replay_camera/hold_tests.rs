@@ -107,7 +107,7 @@ fn replay_shots_hold_and_end_on_the_close() {
             assert!(closing(last.0), "{chars:?} replay {}: ends on {:#x}, not a closing shot: {:x?}", i + 1, last.0, d.shown);
             if d.won().is_some() {
                 let close = before.iter().rev().find(|s| s.0 != hst_sim::cutaway::STILL).map(|s| s.0);
-                assert!(close.is_some_and(|n| n >= 0x26 && n <= 0x50), "{chars:?} replay {}: no close-up of the winning shot: {:x?}", i + 1, d.shown);
+                assert!(close.is_some_and(|n| (0x26..=0x50).contains(&n)), "{chars:?} replay {}: no close-up of the winning shot: {:x?}", i + 1, d.shown);
                 seen[0] += 1;
             } else {
                 seen[1] += 1;

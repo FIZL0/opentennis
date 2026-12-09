@@ -20,8 +20,9 @@ impl ReplayCamera {
     }
 }
 
-/// At the replay's first drawn tick `t`: the unmarked own replay opens on its first shot; any other replay brings on
-/// at once the shot that would replace the one showing within half a second.
+/// At the replay's first drawn tick `t`: the unmarked own replay opens on its first shot; any other replay brings on at
+/// once the shot that would replace the one showing within half a second. `replay_pace` plans that tick in the tick the
+/// replay starts, before this step first sees the replay; a first drawn tick already past is taken at once.
 pub(super) fn first_drawn(rc: &mut ReplayCamera, pace: &Pace, t: i32) {
     if rc.drawn || pace.first_drawn().is_none_or(|t0| t < t0) {
         return;
@@ -30,7 +31,7 @@ pub(super) fn first_drawn(rc: &mut ReplayCamera, pace: &Pace, t: i32) {
     if pace.half_speed() {
         let n = rc.picks.first_shot();
         rc.start(n, false);
-        (rc.opened, rc.closed, rc.hand_over) = (true, true, t + cutaway::FIRST_SHOT_HOLD);
+        (rc.opened, rc.closed, rc.hand_over, rc.hand_to) = (true, true, t + cutaway::FIRST_SHOT_HOLD, n + 1);
         return;
     }
     let pick = rc.recs.get(rc.next).filter(|r| rc.pick_at > t && rc.pick_starts(r)).map(|_| rc.pick_at);
@@ -48,11 +49,25 @@ pub(super) fn first_drawn(rc: &mut ReplayCamera, pace: &Pace, t: i32) {
 
 /// The unmarked own replay's first shot hands over to the one numbered after it.
 pub(super) fn hand_over(rc: &mut ReplayCamera, t: i32) {
-    if rc.hand_over != 0
-        && t >= rc.hand_over
-        && let Some(n) = rc.shot.as_ref().map(|s| s.number + 1)
-    {
+    if rc.hand_over != 0 && t >= rc.hand_over {
         rc.hand_over = 0;
-        rc.start(n, false);
+        rc.start(rc.hand_to, false);
     }
+}
+
+/// The drawn replay's frames the shot showing has been on screen, counted on from tick `t`.
+pub(super) fn count(rc: &mut ReplayCamera, pace: &Pace, t: i32) {
+    if rc.drawn && rc.shot.is_some() {
+        rc.drawn_frames += pace.frames(t);
+    }
+}
+
+/// At the end of a listed shot's window (tick `t`, not the last shot's): it stays on while it has been drawn under half
+/// a second, or while the tracking shot that would follow it would show under half a second before the next pick.
+pub(super) fn keeps(rc: &ReplayCamera, pace: &Pace, t: i32) -> bool {
+    if !rc.drawn {
+        return false;
+    }
+    let pick = rc.recs.get(rc.next).filter(|r| rc.pick_at > t && rc.pick_starts(r)).map(|_| rc.pick_at);
+    rc.drawn_frames < MIN_HOLD || pick.is_some_and(|p| (t..p).map(|k| pace.frames(k)).sum::<u32>() < MIN_HOLD)
 }

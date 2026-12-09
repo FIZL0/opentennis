@@ -106,6 +106,11 @@ pub(super) struct ReplayCamera {
     opened: bool,
     #[serde(default)]
     hand_over: i32,
+    /// B1029b: the shot the first shot hands over to; the frames the shot showing has been drawn.
+    #[serde(default)]
+    hand_to: u8,
+    #[serde(default)]
+    drawn_frames: u32,
 }
 
 impl ReplayCamera {
@@ -144,6 +149,8 @@ impl ReplayCamera {
             drawn: false,
             opened: false,
             hand_over: 0,
+            hand_to: 0,
+            drawn_frames: 0,
         }
     }
 
@@ -177,6 +184,7 @@ impl ReplayCamera {
         }
         self.shot = Some(shot);
         self.listed = listed;
+        self.drawn_frames = 0;
         self.snap = None; // taken by `show`
     }
 
@@ -481,6 +489,9 @@ pub(super) fn step(
                 let [a, b] = rc.roles;
                 let n = rc.picks.end(look(a), look(b));
                 rc.start(n, true);
+            } else if rc.listed && t == rc.window && pace.as_deref().is_some_and(|p| hold::keeps(rc, p, t)) {
+                // B1029b: the shot showing holds half a second, and a tracking shot that would only flash is skipped
+                rc.window = t + 1;
             } else if rc.listed && t == rc.window {
                 let n = rc.picks.tracking(rc.replay, g.players.len());
                 rc.start(n, false);
@@ -495,6 +506,9 @@ pub(super) fn step(
         && s.fov != 0.0
     {
         s.held_frames(((1.0 / v.relative_speed().max(1.0 / 60.0)).round() as u32).saturating_sub(1));
+    }
+    if let Some(pace) = pace.as_deref() {
+        hold::count(rc, pace, t);
     }
     show(&mut g, rc, &q, ground.as_deref().unwrap_or(&ReplayFloor::default()));
 }
