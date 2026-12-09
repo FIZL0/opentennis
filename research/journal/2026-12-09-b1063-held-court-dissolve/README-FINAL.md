@@ -38,7 +38,7 @@ changed. The fix makes the fade show a still picture of the court, held from bef
 - After-shots: `context/b1063/after2/`, `context/b1063/after2-crop.png`, `context/b1063/before-after.png`. The
   crouched pre-reaction pose is held through the fade.
 
-## Not verified
+## Not verified / not 1:1
 
 - Not compared against the original game in PCSX2. This is presentation, which only has to feel right (PLAN.md),
   and the task asked for a frozen court, not a match to a capture.
