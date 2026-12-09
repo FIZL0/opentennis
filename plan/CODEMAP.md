@@ -108,6 +108,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
 - `play/cpu_override.rs` CPU overrides (F40): `--cpu-overrides`, a computer player's own stats (select grades) and skill level (AI rank) on a stock costume, applied at match setup
 - `play/drop_in.rs` drop-in seat changes applied at the next point's set-up (F75)
 - `play/mod_test.rs` `--mod-test`: F6 free camera and F7 face/emote test menu for the 1P character; freezes the match while up, restores motions on close
+- `play/conditions_art.rs` the pause screen's court banner, match-conditions chips and top-bar match length (F125)
 - `play/cutaway_dissolve.rs` the post-point cut-away's dissolve (F63, K14): court ↔ close-up alpha blend over 14 ticks, its render rig (court camera, held frame copy, composite via `hst_base::dissolve`), score panel/pop-up fade shares
 - `play/npcs/intro_figures.rs` the court figures through the court intro (B853): walkers' cheer, court 5's creature crowd and marks tick once per intro tick on the intro's own generator copy (`intro.rs`)
 
@@ -118,7 +119,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
 
 - `main.rs` startup, disc load, auto_shot, wasm entry `run` · `play/main_menu.rs` + `play/main_menu/` the front-end
   (menu rows of the legend in `main_menu/legend.rs`; Mods → Installed → Texture packs' list in `main_menu/mods_screen/packs.rs`) · `play/menu.rs` the in-match pause screen (embeds the options
-  pages; `menu/pauser.rs` F108 who paused, tag + half-second guard on the other players' presses) · `loading.rs` · `sandbox.rs` · `mash.rs` · `asset_write.rs` B1037 asset fields written only when they change · `update.rs` self-updater
+  pages; `menu/pauser.rs` F108 who paused, tag + half-second guard on the other players' presses) · `menu/rules_tab.rs` builds the pause's court banner and match-conditions chips (F125) · `loading.rs` · `sandbox.rs` · `mash.rs` · `asset_write.rs` B1037 asset fields written only when they change · `update.rs` self-updater
 - `play/main_menu/safe_reach.rs` (B924) the window and touch pad around the menus' view in menu units: backdrop out to the window's edges, Clubhouse room under the pad's shoulder row, header clear of the face buttons
 - `play/main_menu/online/cup.rs` online tournament (F9): lobby Tournament mode, host's cup sent to every machine, entrants pick on their own select, watchers
 - `play/main_menu/online/team.rs` online Team up (F34): lobby players in doubles vs the computer sharing a Gauntlet run or Challenge list; host's line-up per match, guests follow the run (`Room::team`/`run`); F43 Team up Daily challenge mode (TEAM_DAILY): the host's team run page over the lobby, doubles tiers with a second CPU per tier
