@@ -10,6 +10,9 @@
 //! Hint 0 (the welcome) comes first; then the mode's first list in order while any of it is unseen; then a random
 //! unseen one of its second list; once all are seen, a random one of both. Challenge puts its own hints over that pick:
 //! court sizes and teamwork in an unseen doubles match, "don't give up" after a third loss, announcers past rank 5.
+//! F121 (ours, not the original's): Fun Time's and Challenge's second lists hold every hint not in their first list,
+//! but the Challenge-only overrides (28/29 doubles, 32 announcers, 33 don't give up, 34 Training), so every hint can
+//! show; Fun Time keeps 28/29, which its original list had. Training is unchanged.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -46,10 +49,16 @@ impl HintMode {
     /// the mode's seen bit.
     fn lists(self) -> (&'static [usize], &'static [usize], u8) {
         match self {
-            Self::FunTime => (&[1, 2, 3, 7], &[4, 5, 6, 11, 12, 13, 15, 28, 29, 30, 31, 35, 37], 4),
+            // F121: each second list is every hint not in its first, but the Challenge-only overrides; Fun Time keeps
+            // the doubles pair (28, 29) its original list had
+            Self::FunTime => (
+                &[1, 2, 3, 7],
+                &[4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 35, 36, 37],
+                4,
+            ),
             Self::Challenge { .. } => (
                 &[1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 7],
-                &[13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 37],
+                &[13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 36, 37],
                 2,
             ),
             Self::Training => (&[34], &[1, 2, 3, 13, 17, 19, 20, 24], 2),
@@ -354,7 +363,7 @@ mod tests {
         }
         let (first, second, _) = CH.lists();
         assert_eq!(first, [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 7]);
-        assert_eq!(second, [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 37]);
+        assert_eq!(second, [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 36, 37]);
         // a hint seen in Training counts as seen in Challenge, not in Fun Time
         let mut seen = welcomed();
         assert_eq!(pick(HintMode::Training, &mut seen, 0), 34);
@@ -411,5 +420,32 @@ mod tests {
         // the welcome still comes first
         let mut seen = [0u8; HINTS];
         assert_eq!(pick(top, &mut seen, 0), WELCOME);
+    }
+
+    /// F121: every hint but the Challenge-only overrides is reachable in Fun Time; Challenge reaches all but those.
+    #[test]
+    fn every_hint_reachable() {
+        let overrides = [COURT_SIZES, TEAMWORK, ANNOUNCERS, DONT_GIVE_UP, 34];
+        let reach = |mode: HintMode| {
+            let mut seen = [0u8; HINTS];
+            let mut shown = std::collections::BTreeSet::new();
+            for k in 0..2000u32 {
+                shown.insert(pick(mode, &mut seen, k.wrapping_mul(2_654_435_761)));
+            }
+            shown
+        };
+        let ft = reach(FT);
+        for h in (1..HINTS).filter(|h| !overrides.contains(h)) {
+            assert!(ft.contains(&h), "hint {h} never shows in Fun Time");
+        }
+        let ch = reach(CH);
+        for h in 0..HINTS {
+            assert_eq!(ch.contains(&h), !overrides.contains(&h), "hint {h} in Challenge");
+        }
+        // Fun Time's second list: all not in its first, but the overrides other than its own doubles pair
+        let (first, second, _) = FT.lists();
+        let want: Vec<usize> =
+            (1..HINTS).filter(|h| !first.contains(h) && ![ANNOUNCERS, DONT_GIVE_UP, 34].contains(h)).collect();
+        assert_eq!(second, want);
     }
 }
