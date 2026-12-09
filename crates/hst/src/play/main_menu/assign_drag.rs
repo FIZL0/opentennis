@@ -35,7 +35,7 @@ impl Menu {
         if self.net_pause.is_some_and(|r| r[p] || r[q]) || self.online() && !self.paused && p.max(q) >= self.local_max() {
             return false;
         }
-        if self.paused && (self.bots[p] || self.bots[q]) {
+        if (self.paused || self.resume_seats_fixed()) && (self.bots[p] || self.bots[q]) {
             return false;
         }
         let differ = self.seats[p] != self.seats[q] || !self.paused && self.bots[p] != self.bots[q];
