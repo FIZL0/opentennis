@@ -23,9 +23,11 @@
 //! on that Settings screen (or the controller assignment), or with `HST_PAUSE_ASK=1` on the Quit the match? confirm.
 //! `HST_PAUSE_FOR=<seconds>` (P148) closes it again after that long, for pause → play frame logs.
 //! M194 (ours): "Save and Quit" (a local match, or the host's online one; the browser too, M198; F2: in the Quit
-//! confirm) saves the match as its point started (`save_game`) and shows "Match saved" in the dialog's style
-//! (`main_menu/pause.rs` `SavedBox`): the score where it picks up and how to go on; OK fades out to the menu.
-//! `HST_PAUSE_SAVE=1` (with `HST_PAUSE`) saves at once, for `--shot`.
+//! confirm) saves the match as its point started (`save_game`). B1069: the save is written off the main thread
+//! while the screen fades to black in a quarter second under an animated "Saving..." (`hst_play::play::saving`),
+//! then straight on to the menu, the indicator on its loading screen too; only a failed save shows a box ("Not
+//! saved", `main_menu/pause.rs` `SavedBox`, OK back to the dialog). `HST_PAUSE_SAVE=1` (with `HST_PAUSE`) saves at
+//! once, for `--shot`; `HST_SAVE_DELAY=<secs>` holds the write that long (a slow phone's storage).
 //! F108 (ours): with more than one person in the match, a tag over the dialog says who paused, and for half a second
 //! only the pauser's presses work the menu (`pauser.rs`); `HST_PAUSE_BY=<1..4>` (with `HST_PAUSE`) pauses as that seat.
 
@@ -255,6 +257,10 @@ struct Menu {
     save: bool,
     saving: bool,
     saved: Option<bool>,
+    /// B1069: the fade out is Save and Quit's ([`SAVE_FADE`] ticks, "Saving..." over it); its save is still being
+    /// written off the main thread (`SaveJob`): the match isn't left until it's done.
+    save_out: bool,
+    writing: bool,
     /// F108, B1068: who paused, in a match of more than one person: their colours show, only their presses count.
     by: Option<pauser::Pauser>,
 }
@@ -827,6 +833,7 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
     for s in pauser::WORDS {
         art.push(super::main_menu::pause::label(&mut iso, &mut images, s));
     }
+    commands.insert_resource(SavingWords(super::main_menu::pause::label(&mut iso, &mut images, SAVING_WORDS)));
     let bank = SoundBank::load(&mut iso, "SND/SE/SYS/SYS_SE00.XB", "data/sound/SE/sys/sys_se00.hd").map(Arc::new);
     commands.insert_resource(Art(art, bank));
     commands
@@ -1014,7 +1021,7 @@ fn step(
     if std::mem::take(&mut menu.seats) {
         settings.open_seats();
     }
-    if menu.quitting.is_some_and(|t| t >= 60) {
+    if menu.quitting.is_some_and(|t| t >= 60) && !menu.save_out {
         exit.write(AppExit::Success);
     }
     if !menu.open {
@@ -1043,59 +1050,94 @@ fn can_save(host: Option<&str>) -> bool {
     host.is_none_or(|me| me == "host")
 }
 
-/// M194: the score where a save picks up, from the left team's side: `who`, each set's games (`past` the sets played,
-/// then the set in play) and the point, as "Carol 6-4 4-2, 30-15.".
-fn score_line(who: &str, past: &[[i32; 2]], s: &super::save_game::Summary) -> String {
-    let games: Vec<String> = past.iter().chain([&s.games]).map(|g| format!("{}-{}", g[0], g[1])).collect();
-    let call = |p: i32| ["0", "15", "30", "40"][p.clamp(0, 3) as usize];
-    let [a, b] = s.points;
-    let point = if s.tiebreak {
-        format!("{a}-{b}")
-    } else if s.deuce {
-        "40-40".into()
-    } else if s.advantage {
-        (if a > b { "Ad-40" } else { "40-Ad" }).into()
-    } else {
-        format!("{}-{}", call(a), call(b))
-    };
-    format!("{who} {}, {point}.", games.join(" "))
+/// B1069: Save and Quit's fade to black, in ticks: short, the save written behind it.
+const SAVE_FADE: i32 = 15;
+/// B1069: the words over Save and Quit's wait, and their sheet (`setup`).
+const SAVING_WORDS: &str = "Saving...";
+#[derive(Resource)]
+struct SavingWords(Handle<Image>);
+
+/// B1069: the save being written off the main thread, with the "Saving..." indicator over the fade.
+#[derive(Resource)]
+struct SaveJob {
+    writing: super::save_game::Writing,
+    indicator: Entity,
 }
 
-/// M194: "Save and Quit" chosen: the match saved as its point started (`save_game`), then the "Match saved" box.
+/// B1069: Save and Quit's fade is through and its save written: time to leave the match.
+fn save_quit_due(m: &Menu) -> bool {
+    m.save_out && !m.writing && m.quitting.is_some_and(|t| t >= SAVE_FADE)
+}
+
+/// M194, B1069: "Save and Quit" chosen: the match captured as its point started (`save_game`), then written off the
+/// main thread while the screen fades to black under "Saving..." and goes straight on to the menu (its loading screen
+/// says "Saving..." too). No point to pick up from yet, or the write failed: the "Not saved" box. Each step's time is
+/// logged ("save and quit: ...").
 fn save_match(w: &mut World) {
     use super::save_game::{self, Mode, Saves};
-    if !w.get_resource::<Menu>().is_some_and(|m| m.saving) {
+    use hst_play::play::saving;
+    let Some(m) = w.get_resource::<Menu>() else { return };
+    if m.save_out {
+        return save_quit_wait(w);
+    }
+    if !m.saving {
         return;
     }
+    let at = std::time::Instant::now();
+    info!("save and quit: picked at {:.2} s", crate::stall::since_start());
     let mode = if w.contains_resource::<super::netplay::Netplay>() { Mode::Online } else { Mode::Local };
     // M198: the flags the match was started with, so Continue can start it again
     let flags = w.get_resource::<save_game::StartFlags>().map_or_else(Vec::new, |f| f.0.clone());
-    let save = save_game::capture(w, mode, flags).ok_or_else(|| "The match has no point to pick up from yet.".to_string());
-    let save = save.and_then(|s| Saves::user().write(&s).map(|_| s));
-    let lines = match &save {
-        Ok(s) => {
-            // the left team by character (a mod by its own name), each set before the one in play
-            let n = w.resource::<Game>().players.len();
-            let args = w.resource::<Args>();
-            let mods = w.get_resource::<crate::mods::MatchMod>();
-            let who: Vec<String> = (0..n).step_by(2).map(|p| plate::character(args, mods, p)).collect();
-            let sc = &w.resource::<Game>().score;
-            let played = (s.head.summary.sets[0] + s.head.summary.sets[1]).clamp(0, sc.set_games[0].len() as i32) as usize;
-            let past: Vec<[i32; 2]> = (0..played).map(|c| [sc.set_games[0][c], sc.set_games[1][c]]).collect();
-            let score = score_line(&who.join(" & "), &past, &s.head.summary);
-            // M199: an online one is hosted again (its lobby offers it to the same players)
-            let how = if mode == Mode::Online { "Host it again from Continue;" } else { "Continue it from the main menu;" };
-            vec!["Match saved".into(), score, how.into(), "it picks up at the start of this point.".into()]
-        }
-        Err(e) => {
-            warn!("pause: the match wasn't saved: {e}");
-            vec!["Not saved".into(), "The match couldn't be saved:".into(), e.clone()]
-        }
+    let Some(save) = save_game::capture(w, mode, flags) else {
+        return not_saved(w, "The match has no point to pick up from yet.");
     };
+    info!("save and quit: match captured in {:.1} ms", at.elapsed().as_secs_f64() * 1000.0);
+    let words = w.get_resource::<SavingWords>().map(|s| s.0.clone()).unwrap_or_default();
+    let indicator = saving::spawn(w, words, None, FADE_Z + 1);
+    let writing = save_game::Writing::start(Saves::user(), save);
+    w.insert_resource(SaveJob { writing, indicator });
     let mut m = w.resource_mut::<Menu>();
-    (m.saving, m.saved, m.hand) = (false, Some(save.is_ok()), Hand::default());
+    (m.saving, m.save_out, m.writing, m.quitting, m.hand) = (false, true, true, Some(0), Hand::default());
+    save_quit_wait(w);
+}
+
+/// B1069: Save and Quit's wait: the write landing (failed: the "Not saved" box), then once the fade's through the way
+/// back to the menu, quick and with "Saving..." on its loading screen.
+fn save_quit_wait(w: &mut World) {
+    use hst_play::play::saving;
+    if w.resource::<Menu>().writing {
+        let Some(r) = w.get_resource_mut::<SaveJob>().and_then(|mut j| j.writing.poll()) else { return };
+        w.resource_mut::<Menu>().writing = false;
+        if let Err(e) = r {
+            let job = w.remove_resource::<SaveJob>().expect("save job");
+            w.despawn(job.indicator);
+            let mut m = w.resource_mut::<Menu>();
+            (m.save_out, m.quitting) = (false, None);
+            return not_saved(w, &e);
+        }
+    }
+    if !save_quit_due(w.resource::<Menu>()) {
+        return;
+    }
+    if let Some(job) = w.remove_resource::<SaveJob>() {
+        info!("save and quit: leaving the match at {:.2} s", crate::stall::since_start());
+        let words = w.get_resource::<SavingWords>().map(|s| s.0.clone()).unwrap_or_default();
+        // the same indicator on the loading screen, its dots going on where they were
+        let since = saving::since(w, job.indicator).unwrap_or_else(|| saving::now(w));
+        hst_play::mode::back_covered(w, move |w, cover| {
+            saving::spawn_since(w, words, Some(cover), 0, since);
+        });
+    }
+    w.write_message(AppExit::Success);
+}
+
+/// M194: the "Not saved" box, with why.
+fn not_saved(w: &mut World, why: &str) {
+    warn!("pause: the match wasn't saved: {why}");
+    let mut m = w.resource_mut::<Menu>();
+    (m.saving, m.saved, m.hand) = (false, Some(false), Hand::default());
     let mut b = w.resource_mut::<SavedBox>();
-    (b.lines, b.tapped) = (lines, false);
+    (b.lines, b.tapped) = (vec!["Not saved".into(), "The match couldn't be saved:".into(), why.into()], false);
 }
 
 fn draw(
@@ -1158,7 +1200,7 @@ fn draw(
             sel: menu.sel,
             // B179: the 3D hand wags in place (`cursor.ani`) as on the main menus; `hsm_yubi` swings
             hand_x: if cursor.is_some() { 0.0 } else { menu.hand.x },
-            fade: menu.quitting,
+            fade: menu.quitting.map(|t| if menu.save_out { t * 60 / SAVE_FADE } else { t }),
             ask: menu.ask,
             local: menu.local,
             save: menu.save,
@@ -1664,15 +1706,19 @@ mod tests {
         assert_eq!((can_save(None), can_save(Some("host")), can_save(Some("g"))), (!cfg!(target_arch = "wasm32"), !cfg!(target_arch = "wasm32"), false));
     }
 
-    /// M194: the box's score from the left team's side, each set then the point.
+    /// B1069: Save and Quit leaves after its short fade only once the save is written, never through the 60-tick
+    /// fade or the "Match saved" box; the fade it draws still reaches black.
     #[test]
-    fn saved_score_line() {
-        use super::super::save_game::Summary;
-        let s = Summary { games: [4, 2], points: [2, 1], sets: [1, 0], ..default() };
-        assert_eq!(score_line("Carol", &[[6, 4]], &s), "Carol 6-4 4-2, 30-15.");
-        let s = Summary { points: [3, 3], deuce: true, ..default() };
-        assert_eq!(score_line("Carol & Will", &[], &s), "Carol & Will 0-0, 40-40.");
-        assert_eq!(score_line("A", &[], &Summary { points: [3, 4], advantage: true, ..default() }), "A 0-0, 40-Ad.");
-        assert_eq!(score_line("A", &[], &Summary { games: [6, 6], points: [5, 3], tiebreak: true, ..default() }), "A 6-6, 5-3.");
+    fn save_and_quit_leaves_once_written() {
+        let mut m = Menu { save_out: true, writing: true, quitting: Some(0), ..Menu::opened() };
+        for _ in 0..SAVE_FADE {
+            assert_eq!(m.tick(false, false), None);
+        }
+        assert!(!save_quit_due(&m), "still writing");
+        m.writing = false;
+        assert!(save_quit_due(&m) && m.saved.is_none());
+        let fade = |t: i32| t * 60 / SAVE_FADE;
+        assert_eq!((fade(0), fade(SAVE_FADE)), (0, 60));
+        assert!(!save_quit_due(&Menu { quitting: Some(60), ..Menu::opened() }), "Quit without Saving's own exit");
     }
 }

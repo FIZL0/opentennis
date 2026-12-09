@@ -245,6 +245,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(First, (crate::jobs::run, crate::play::menu_art::land, switch, |w: &mut World| run(w, First), loaded).chain())
         .add_systems(Update, zoom)
         .add_systems(Update, quick_fade)
+        .add_systems(Update, crate::play::saving::animate)
         .add_systems(Last, warm_up)
         .add_systems(First, unwarm.before(switch))
         .add_systems(PostUpdate, warm.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
@@ -830,6 +831,15 @@ fn teardown(world: &mut World) {
 /// (still true while the loading screen goes up over a mode being left).
 pub fn running(world: &World) -> bool {
     world.contains_resource::<Running>()
+}
+
+/// B1069: the running mode's way back goes as a quick switch with `cover` on its loading screen (the pause menu's Save
+/// and Quit, its screen already faded to black: no last frame to zoom, a "Saving..." indicator over the wait).
+pub fn back_covered(world: &mut World, cover: impl FnOnce(&mut World, Entity) + Send + Sync + 'static) {
+    if let Some(back) = world.get_resource_mut::<Running>().as_mut().and_then(|r| r.back.as_mut()) {
+        back.quick = true;
+        back.cover = Some(Box::new(cover));
+    }
 }
 
 /// The running mode's `AppExit` → its way back, while the primary window is open (closing it still quits).
