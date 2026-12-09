@@ -320,6 +320,18 @@ impl Menu {
         }
     }
 
+    /// B1070: save `h`'s match player `p` as drawn: its character and the costume it picked (a costume pack's past a
+    /// disc character's own, as the select resolves it).
+    pub(super) fn save_pick(&self, h: &Head, p: usize) -> (Who, usize) {
+        self.resolve(self.save_who(h, p), h.setup.outfits.get(p).copied().unwrap_or(0))
+    }
+
+    /// B1070: every face in its costume the saves' cards show, for `previews.rs` to bake and read.
+    pub(super) fn save_picks(&self) -> Vec<(Who, usize)> {
+        let n = if self.saved.open { self.saved.list.len() } else { self.saved.list.len().min(1) };
+        self.saved.list[..n].iter().flat_map(|c| (0..c.head.setup.chars.len()).map(|p| self.save_pick(&c.head, p))).collect()
+    }
+
     /// Match player `p`'s name in save `h`.
     pub(super) fn save_name(&self, h: &Head, p: usize) -> String {
         let pin = h.setup.mods.get(p).and_then(|m| m.as_ref());
@@ -689,13 +701,15 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
         let setup = Setup { lobby: (mode == Mode::Online).then(Default::default), ..setup };
         Head { build: crate::handshake::build().into(), mode, saved: t.saturating_sub(ago), setup, summary }
     };
-    let heads = [
+    let mut heads = [
         local(vec![6, 11], [4, 2], [2, 1], 0, vec![[6, 4]], 300, Mode::Local),
         local(vec![0, 9, 4, 2], [3, 3], [3, 3], 1, vec![], 3 * 3600, Mode::Online),
         local(vec![7, 12], [5, 6], [0, 2], 1, vec![[3, 6], [7, 5]], 2 * 86400, Mode::Local),
         local(vec![1, 3], [1, 0], [0, 0], 0, vec![], 3 * 86400, Mode::Local),
         local(vec![2, 5, 8, 10], [2, 4], [1, 3], 0, vec![[6, 2]], 6 * 86400, Mode::Local),
     ];
+    // B1070: the newest save's players in costumes other than their first
+    heads[0].setup.outfits = vec![2, 1];
     // B805: `continue-screen-one` / `-five`: the screen open with one save and with the most kept
     // B803: `continue-cup` the main list with only a saved tournament, `continue-screen-cup` the screen with two saves
     // and the tournament chosen, `continue-mode-cup` the mode list with a tournament saved
