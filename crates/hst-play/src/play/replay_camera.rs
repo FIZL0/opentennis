@@ -114,6 +114,10 @@ pub(super) struct ReplayCamera {
     /// B1057: the tracking pair replays show (`cutaway::ReplayPicks::tracking`): the times △ started one over this match.
     #[serde(default)]
     changes: i32,
+    /// B1062: how the shot showing was picked, to pick again on a court mod when it can't see the play (`None`: not
+    /// from a list).
+    #[serde(skip)]
+    pick: Option<sight::Pick>,
 }
 
 impl ReplayCamera {
@@ -155,6 +159,7 @@ impl ReplayCamera {
             hand_to: 0,
             drawn_frames: 0,
             changes: 0,
+            pick: None,
         }
     }
 
@@ -190,6 +195,7 @@ impl ReplayCamera {
         self.listed = listed;
         self.drawn_frames = 0;
         self.snap = None; // taken by `show`
+        self.pick = None;
     }
 
     /// B1057: the tracking shot: the pair and the shot in it both follow the match's △ changes (the original: 0x6 on
@@ -308,6 +314,7 @@ pub(super) fn uncull(mut commands: Commands, g: Option<Res<Game>>, mut held: Loc
 /// B995's systems: the replay floor and the replay's cull hold.
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ReplayFloor>().add_systems(Update, (floor, uncull));
+    app.init_resource::<sight::ReplaySight>().add_systems(Update, sight::build);
     speed_lines::plugin(app);
 }
 
@@ -320,6 +327,7 @@ pub(super) fn step(
     director: Option<ResMut<super::cutaway::Director>>,
     virt: Option<Res<Time<Virtual>>>,
     pace: Option<Res<super::replay_pace::Pace>>,
+    sight: Option<ResMut<sight::ReplaySight>>,
 ) {
     let rc = &mut *rc;
     let t = g.instant.ticks;
@@ -437,6 +445,7 @@ pub(super) fn step(
         }
         let n = rc.tracking(g.players.len());
         rc.start(n, false);
+        rc.pick = Some(sight::Pick::Tracking);
         rc.pick_at = rc.recs.first().map_or(0, |r| r.tick + rc.picks.lists.windows[0].0 as i32);
     }
     if let Some(pace) = pace.as_deref() {
@@ -490,6 +499,7 @@ pub(super) fn step(
             if rc.pick_starts(&r) {
                 let n = rc.picks.shot(r.ty, look(r.hitter));
                 rc.start(n, true);
+                rc.pick = Some(sight::Pick::Shot(r.ty, look(r.hitter)));
                 // B1014: a close-up from the hitter's swing tilts in by the hit
                 if r.tick > t
                     && let Some(s) = rc.shot.as_mut()
@@ -507,12 +517,14 @@ pub(super) fn step(
                 let [a, b] = rc.roles;
                 let n = rc.picks.end(look(a), look(b));
                 rc.start(n, true);
+                rc.pick = Some(sight::Pick::End(look(a), look(b)));
             } else if rc.listed && t == rc.window && pace.as_deref().is_some_and(|p| hold::keeps(rc, p, t)) {
                 // B1029b: the shot showing holds half a second, and a tracking shot that would only flash is skipped
                 rc.window = t + 1;
             } else if rc.listed && t == rc.window {
                 let n = rc.tracking(g.players.len());
                 rc.start(n, false);
+                rc.pick = Some(sight::Pick::Tracking);
             }
         }
     }
@@ -528,7 +540,12 @@ pub(super) fn step(
     if let Some(pace) = pace.as_deref() {
         hold::count(rc, pace, t);
     }
-    show(&mut g, rc, &q, ground.as_deref().unwrap_or(&ReplayFloor::default()));
+    let none = ReplayFloor::default();
+    let ground = ground.as_deref().unwrap_or(&none);
+    match sight {
+        Some(mut sight) => sight::show(&mut g, rc, &q, ground, &mut sight, cut_away),
+        None => show(&mut g, rc, &q, ground),
+    }
 }
 
 /// Steps the shot and shows it, on the game's reference frames: the last hitter and the one before (live and as
@@ -596,6 +613,9 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
 impl super::snapshot::Wire for ReplayCamera {}
 
 mod speed_lines;
+
+/// B1062: on a court mod, replay shots that can't see the play give way.
+pub(super) mod sight;
 
 /// B1029b: how long replay shots hold once drawn.
 mod hold;
