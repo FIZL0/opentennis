@@ -65,7 +65,7 @@ use bevy_render::{
         RenderCommandResult, SortedRenderPhasePlugin, TrackedRenderPass,
     },
     render_resource::*,
-    renderer::{RenderAdapter, RenderDevice, RenderQueue},
+    renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderQueue},
     sync_world::MainEntityHashSet,
     texture::{DefaultImageSampler, GpuImage},
     view::{self, NoIndirectDrawing, RenderVisibilityRanges, RetainedViewEntity},
@@ -4014,7 +4014,11 @@ pub fn prepare_mesh_bind_groups(
     render_lightmaps: Res<RenderLightmaps>,
     metadata_fallback_buffer: Res<MeshMetadataFallbackBuffer>,
     mut mesh_bind_groups: Option<ResMut<MeshBindGroups>>,
+    // opentennis B1037: one tuple, as a system takes at most 16 parameters
+    (mut bind_group_cache, adapter_info): (Local<MeshBindGroupCache>, Res<RenderAdapterInfo>),
 ) {
+    let mut bind_group_cache =
+        bind_group_cache.start(&adapter_info, &mesh_pipeline.mesh_layouts, &pipeline_cache);
     // CPU mesh preprocessing path.
     if let Some(cpu_batched_instance_buffer) = cpu_batched_instance_buffer
         && let Some(instance_data_binding) = cpu_batched_instance_buffer
@@ -4049,6 +4053,7 @@ pub fn prepare_mesh_bind_groups(
             &render_morph_target_allocator,
             &render_lightmaps,
             &metadata_fallback_buffer,
+            bind_group_cache.as_deref_mut(),
         );
 
         commands.insert_resource(MeshBindGroups::CpuPreprocessing(
@@ -4094,6 +4099,7 @@ pub fn prepare_mesh_bind_groups(
                 &render_morph_target_allocator,
                 &render_lightmaps,
                 &metadata_fallback_buffer,
+                bind_group_cache.as_deref_mut(),
             );
         }
 
@@ -4117,6 +4123,7 @@ fn prepare_mesh_bind_groups_for_phase(
     render_morph_target_allocator: &RenderMorphTargetAllocator,
     render_lightmaps: &RenderLightmaps,
     metadata_fallback_buffer: &MeshMetadataFallbackBuffer,
+    mut cache: Option<&mut MeshBindGroupCache>,
 ) {
     let layouts = &mesh_pipeline.mesh_layouts;
 
@@ -4124,33 +4131,30 @@ fn prepare_mesh_bind_groups_for_phase(
         let metadata_buffer = mesh_allocator
             .buffer_for_slab(metadata_slab_id)
             .unwrap_or(&metadata_fallback_buffer.buffer);
-        groups.model_only.insert(
-            metadata_slab_id,
-            layouts.model_only(render_device, pipeline_cache, &model, metadata_buffer),
-        );
+        // opentennis B1037: through the cache where it runs (GL ES), made as before elsewhere
+        let mut made = |kind: MeshBindGroupKind, skins: [Option<&Buffer>; 2], make: &dyn Fn() -> BindGroup| {
+            match cache.as_deref_mut() {
+                Some(cache) => cache.get(kind, &model, metadata_buffer, skins, make),
+                None => make(),
+            }
+        };
+        let model_only = made(MeshBindGroupKind::ModelOnly, [None, None], &|| {
+            layouts.model_only(render_device, pipeline_cache, &model, metadata_buffer)
+        });
+        groups.model_only.insert(metadata_slab_id, model_only);
 
         // Create the skinned mesh bind group with the current and previous buffers
         // (the latter being for motion vector computation).
         let (skin, prev_skin) = (&skins_uniform.current_buffer, &skins_uniform.prev_buffer);
+        let motion_vectors = made(MeshBindGroupKind::SkinnedMotion, [Some(skin), Some(prev_skin)], &|| {
+            layouts.skinned_motion(render_device, pipeline_cache, &model, metadata_buffer, skin, prev_skin)
+        });
+        let no_motion_vectors = made(MeshBindGroupKind::Skinned, [Some(skin), None], &|| {
+            layouts.skinned(render_device, pipeline_cache, &model, metadata_buffer, skin)
+        });
         groups.skinned.insert(
             metadata_slab_id,
-            MeshBindGroupPair {
-                motion_vectors: layouts.skinned_motion(
-                    render_device,
-                    pipeline_cache,
-                    &model,
-                    metadata_buffer,
-                    skin,
-                    prev_skin,
-                ),
-                no_motion_vectors: layouts.skinned(
-                    render_device,
-                    pipeline_cache,
-                    &model,
-                    metadata_buffer,
-                    skin,
-                ),
-            },
+            MeshBindGroupPair { motion_vectors, no_motion_vectors },
         );
 
         // Create the morphed bind groups with storage buffers.
@@ -4968,5 +4972,96 @@ mod tests {
             // Check for equality.
             assert_eq!(test_zero_positions, reference_zero_positions);
         }
+    }
+}
+
+/// opentennis B1037 (from PortMaster's bind-groups patch, reworked): the per-slab model-only, skinned and
+/// skinned-with-motion bind groups kept from frame to frame, on the GL ES backend only.
+///
+/// `prepare_mesh_bind_groups_for_phase` makes these three bind groups again for every metadata slab on each frame. On
+/// GL ES (no storage buffers) a match has hundreds of slabs, so that is hundreds of bind groups a frame, a CPU cost a
+/// handheld's slow cores feel. A bind group whose layout and buffers (the model binding with its offset and size, the
+/// slab's metadata buffer, the skin buffers) are the ones it was made with is taken from here instead; anything else is
+/// made as before. Holding the buffers keeps their identities from being reused while a bind group is kept. One not
+/// asked for in [`Self::KEEP`] frames is dropped. Vulkan, Metal and DX12 builds share few slabs, so they skip it.
+/// `HST_MESH_BIND_CACHE=1` turns it on anywhere and `=0` off (A/B runs).
+#[derive(Default)]
+pub struct MeshBindGroupCache {
+    bind_groups: HashMap<MeshBindGroupKey, (BindGroup, u32)>,
+    frame: u32,
+    /// Whether this backend uses it, decided on the first frame.
+    on: Option<bool>,
+    /// This frame's layouts, by kind.
+    layouts: [Option<BindGroupLayoutId>; 3],
+}
+
+#[derive(Clone, Copy)]
+enum MeshBindGroupKind {
+    ModelOnly,
+    Skinned,
+    SkinnedMotion,
+}
+
+type CachedWgpuBuffer = <Buffer as core::ops::Deref>::Target;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MeshBindGroupKey {
+    layout: BindGroupLayoutId,
+    model: (CachedWgpuBuffer, u64, Option<core::num::NonZeroU64>),
+    metadata: CachedWgpuBuffer,
+    skins: [Option<CachedWgpuBuffer>; 2],
+}
+
+impl MeshBindGroupCache {
+    /// Frames an unused bind group is kept.
+    const KEEP: u32 = 8;
+
+    /// Starts a frame: the cache if this backend uses it, with bind groups unused for too long gone.
+    fn start(
+        &mut self,
+        adapter_info: &RenderAdapterInfo,
+        layouts: &MeshLayouts,
+        pipeline_cache: &PipelineCache,
+    ) -> Option<&mut Self> {
+        let on = *self.on.get_or_insert_with(|| {
+            match std::env::var("HST_MESH_BIND_CACHE").as_deref() {
+                Ok("0") => false,
+                Ok("1") => true,
+                _ => adapter_info.backend == wgpu_types::Backend::Gl,
+            }
+        });
+        if !on {
+            return None;
+        }
+        self.frame = self.frame.wrapping_add(1);
+        let frame = self.frame;
+        self.bind_groups.retain(|_, (_, used)| frame.wrapping_sub(*used) <= Self::KEEP);
+        self.layouts = [&layouts.model_only, &layouts.skinned, &layouts.skinned_motion]
+            .map(|l| Some(pipeline_cache.get_bind_group_layout(l).id()));
+        Some(self)
+    }
+
+    /// The bind group of `kind` binding these buffers: kept, or made with `make` and kept.
+    fn get(
+        &mut self,
+        kind: MeshBindGroupKind,
+        model: &BindingResource,
+        metadata: &Buffer,
+        skins: [Option<&Buffer>; 2],
+        make: &dyn Fn() -> BindGroup,
+    ) -> BindGroup {
+        let (BindingResource::Buffer(model), Some(layout)) = (model, self.layouts[kind as usize]) else {
+            return make();
+        };
+        let key = MeshBindGroupKey {
+            layout,
+            model: ((*model.buffer).clone(), model.offset, model.size),
+            metadata: (**metadata).clone(),
+            skins: skins.map(|b| b.map(|b| (**b).clone())),
+        };
+        let frame = self.frame;
+        let (bind_group, used) = self.bind_groups.entry(key).or_insert_with(|| (make(), frame));
+        *used = frame;
+        bind_group.clone()
     }
 }
