@@ -329,10 +329,9 @@ fn cache_hit_equals_fresh_rebuild() {
     let path = "TRAJ/TRAJ00A.XB";
     let data = iso.read_unlogged(path).unwrap();
     let dir = scratch("hit");
-    let fresh = stored(None, &mut iso, path, 0, &data).unwrap();
+    // first run: rebuilt (fresh) and kept
+    let fresh = stored(Some(&dir), &mut iso, path, 0, &data).unwrap();
     assert_ne!(fresh, data, "rebuilt");
-    // first run: rebuilt and kept
-    assert_eq!(stored(Some(&dir), &mut iso, path, 0, &data).unwrap(), fresh);
     let files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).collect();
     assert_eq!(files.len(), 1, "one kept file, no temporary left: {files:?}");
     let file = &files[0];

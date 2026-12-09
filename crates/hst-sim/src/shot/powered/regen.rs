@@ -239,15 +239,20 @@ pub fn cache_in(dir: PathBuf) {
 const MAGIC: &[u8; 8] = b"HST60TR\x01";
 
 /// The hash of the source the rebuild runs: this module, the flight and table code, the ball's physics, the shot
-/// records, the PS2 float model and the locked dependency versions (the float and maths crates). Any change to them (even a comment) and the old files are never read again.
+/// records, the court lines and world, the PS2 float, VU0 and maths models, the program and archive readers and the locked dependency versions (the float and maths crates). Any change to them (even a comment) and the old files are never read again.
 pub const SOLVER: u64 = {
-    let parts: [&str; 8] = [
+    let parts: [&str; 13] = [
         include_str!("regen.rs"),
         include_str!("../powered.rs"),
         include_str!("../../shot.rs"),
         include_str!("../../ball.rs"),
         include_str!("../../params.rs"),
         include_str!("../../ps2.rs"),
+        include_str!("../../vu0.rs"),
+        include_str!("../../libm.rs"),
+        include_str!("../../lines.rs"),
+        include_str!("../../world.rs"),
+        include_str!("../../../../hst-data/src/xb.rs"),
         include_str!("../../../../hst-data/src/exe.rs"),
         include_str!("../../../../../Cargo.lock"),
     ];
