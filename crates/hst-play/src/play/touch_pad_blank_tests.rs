@@ -25,3 +25,18 @@ fn pad_buttons_on_screen() {
         }
     }
 }
+
+/// B1031: the main menus (no match on) take a tap on every option, so the whole shoulder row is off the pad there,
+/// words or not; the pause over a match keeps the ones with words, and a match keeps its row.
+#[test]
+fn main_menus_have_no_shoulder_row() {
+    let words: [String; 8] = ["Choose", "Back", "", "", "Online on/off", "Online on/off", "", "Settings"].map(String::from);
+    let shown = |play: bool, in_match: bool| {
+        let mut w = words.clone();
+        super::menu_row_off(&mut w, play, in_match);
+        (FACE..8).filter(|&k| !hidden_with(play, &w, k)).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(false, false), Vec::<usize>::new(), "main menu: no shoulder row");
+    assert_eq!(shown(false, true), vec![4, 5, 7], "pause: the row's buttons with words stay");
+    assert_eq!(shown(true, true), vec![4, 5, 6, 7], "match: the whole row");
+}
