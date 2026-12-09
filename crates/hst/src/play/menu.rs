@@ -75,8 +75,11 @@ enum Tex {
     /// B671: player `p`'s name in the tag's place, and their character's pill (`plate.rs`), each its whole image.
     Name(usize),
     Chara(usize),
-    /// B671a: the Offbeat rules tab (`rules_tab.rs`), its whole image.
+    /// B671a: the Offbeat rules tab (`rules_tab.rs`), its whole image; F125: the match conditions' chips.
     Rules,
+    /// F125: the court banner and the top bar's match length (`rules_tab.rs`), each its whole image.
+    Banner,
+    Length,
     /// F2: the live stats board's picture `i` (`match_stats::pause_board`), its own image, part and colour.
     Live(usize),
 }
@@ -409,8 +412,11 @@ struct View {
     saved: bool,
     /// B671: each player's name and character pill widths (`plate.rs`), once set: drawn in place of the slot tag.
     words: [Option<[f32; 2]>; 4],
-    /// B671a: the rules tab's size (`rules_tab.rs`) while any Offbeat rule is on.
+    /// B671a: the rules tab's size (`rules_tab.rs`) while any Offbeat rule is on; F125: the match conditions' chips'.
     tab: Option<[f32; 2]>,
+    /// F125: the court banner's size, over the dialog, and the top bar's match length's, once made.
+    banner: Option<[f32; 2]>,
+    length: Option<[f32; 2]>,
     /// F108: the seat that paused, in a match of more than one person: its tag over the dialog.
     by: Option<usize>,
 }
@@ -518,6 +524,8 @@ const GAP: f32 = 24.0;
 const HAND_ROOM: f32 = 56.0;
 const HAND_IN: f32 = 12.0;
 const TAB_GAP: f32 = 8.0;
+/// F125: the court banner's gap over the dialog.
+const BANNER_GAP: f32 = 8.0;
 /// The room kept under the top bar (64 high) and over the key legend's strip, and at the sides.
 const BAR_H: f32 = 64.0;
 const MARGIN: [f32; 2] = [6.0, 16.0];
@@ -619,19 +627,6 @@ fn dialog(v: &View) -> (Vec<Quad>, f32, Vec<[f32; 4]>) {
     (out, h, pills)
 }
 
-/// B671a: the Offbeat rules tab `[w, h]` with its top-left at `x`, `y`: the board frame's corners, rim and fill around
-/// its words (F2: on its own under the dialog, all four sides).
-fn rules_tab_quads(out: &mut Vec<Quad>, [x, y]: [f32; 2], [w, h]: [f32; 2]) {
-    let quad = |src: [i32; 4], dst| Quad { tex: BOARD, src: src.map(|c| c as f32), dst, rgb: WHITE, alpha: 128.0 };
-    out.push(quad([65, 41, 14, 14], [x + 6.0, y + 6.0, w - 12.0, h - 12.0]));
-    for (u, px, pw) in [(0, x, 16.0), (16, x + 16.0, w - 32.0), (40, x + w - 16.0, 16.0)] {
-        out.push(quad([u, 0, 16, 16], [px, y, pw, 16.0]));
-        out.push(quad([u, 16, 16, 8], [px, y + 16.0, pw, h - 32.0]));
-        out.push(quad([u, 24, 16, 16], [px, y + h - 16.0, pw, 16.0]));
-    }
-    out.push(Quad { tex: Tex::Rules, src: [0.0; 4], dst: [x, y, w, h], rgb: WHITE, alpha: 128.0 });
-}
-
 /// The pause screen: the court dimmed, the top bar and the rules, (F2) the live board with the dialog left of it (the
 /// rules tab under the dialog), all [`Place`]d; the pills' rects on the screen.
 fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
@@ -650,20 +645,27 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
         Some(s) => q(Tex::Own(PAUSED_BY + s), [0, 0, 256, 32], TOP_WORDS, super::main_menu::COLOURS[s], 128),
         None => q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128),
     }
-    q(TEXT, [(v.sets_to_win * 2 - 2) * 16, 40, 16, 24], r(176, 24, 16, 24), [127.0, 59.0, 59.0], 128);
-    // F115: "1 set", "1 game": the word without its "s"
-    let (set_w, game_w) = (if v.sets_to_win == 1 { SET_W } else { 56 }, if v.games == 1 { GAME_W } else { 104 });
-    q(TEXT, [0, 64, set_w, 24], r(192, 24, set_w, 24), WHITE, 128);
-    q(TEXT, [(v.games - 1) * 16, 40, 16, 24], r(248, 24, 16, 24), [127.0, 97.0, 24.0], 128);
-    q(TEXT, [0, 88, game_w, 24], r(264, 24, game_w, 24), WHITE, 128);
+    if let Some([w, h]) = v.length {
+        // F125 (K29's T2): "1 Set 4 Games" in the court banner's gold and cyan, where the sheet's digits and words were
+        q(Tex::Length, [0; 4], [176.0, 25.0, w, h], WHITE, 128);
+    } else {
+        q(TEXT, [(v.sets_to_win * 2 - 2) * 16, 40, 16, 24], r(176, 24, 16, 24), [127.0, 59.0, 59.0], 128);
+        // F115: "1 set", "1 game": the word without its "s"
+        let (set_w, game_w) = (if v.sets_to_win == 1 { SET_W } else { 56 }, if v.games == 1 { GAME_W } else { 104 });
+        q(TEXT, [0, 64, set_w, 24], r(192, 24, set_w, 24), WHITE, 128);
+        q(TEXT, [(v.games - 1) * 16, 40, 16, 24], r(248, 24, 16, 24), [127.0, 97.0, 24.0], 128);
+        q(TEXT, [0, 88, game_w, 24], r(264, 24, game_w, 24), WHITE, 128);
+    }
     // B293 (ours): the court in the rules' yellow over the umpire, right of the rules, the court on the bar above its rim, the umpire under it
     q(COURT, [0, 0, 256, 32], r(408, 3, 192, 24), [127.0, 110.0, 40.0], 128);
     q(UMPIRE, [0, 0, 256, 32], r(424, 34, 160, 20), WHITE, 128);
 
     let (dialog, box_h, pills) = dialog(v);
     let tab = v.tab;
-    let cw = tab.map_or(BOX_W, |t| t[0].max(BOX_W));
-    let ch = box_h + tab.map_or(0.0, |t| TAB_GAP + t[1]);
+    // F125: the court banner over the dialog, the match conditions' chips under it
+    let cw = [tab, v.banner].iter().flatten().fold(BOX_W, |w, t| w.max(t[0]));
+    let dy = v.banner.map_or(0.0, |b| b[1] + BANNER_GAP);
+    let ch = dy + box_h + tab.map_or(0.0, |t| TAB_GAP + t[1]);
     let place = Place::new(&at.board, [cw, ch], at.vis);
     out.extend(at.board.iter().enumerate().map(|(i, &dst)| Quad { tex: Tex::Live(i), src: [0.0; 4], dst: place.map(dst), rgb: WHITE, alpha: 128.0 }));
     let dim = |out: &mut Vec<Quad>, alpha: i32| out.push(Quad { tex: DIM, src: [0.0, 0.0, 8.0, 8.0], dst: [0.0, 0.0, 640.0, 448.0], rgb: [0.0; 3], alpha: alpha as f32 });
@@ -676,16 +678,17 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
         return (out, Vec::new());
     }
     let dx = (cw - BOX_W) / 2.0;
-    out.extend(dialog.into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1], q.dst[2], q.dst[3]]), ..q }));
-    if let Some(t) = tab {
-        let mut quads = Vec::new();
-        rules_tab_quads(&mut quads, [(cw - t[0]) / 2.0, box_h + TAB_GAP], t);
-        out.extend(quads.into_iter().map(|q| Quad { dst: place.col(q.dst), ..q }));
+    if let Some([w, h]) = v.banner {
+        out.push(Quad { tex: Tex::Banner, src: [0.0; 4], dst: place.col([(cw - w) / 2.0, 0.0, w, h]), rgb: WHITE, alpha: 128.0 });
+    }
+    out.extend(dialog.into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1] + dy, q.dst[2], q.dst[3]]), ..q }));
+    if let Some([w, h]) = tab {
+        out.push(Quad { tex: Tex::Rules, src: [0.0; 4], dst: place.col([(cw - w) / 2.0, dy + box_h + TAB_GAP, w, h]), rgb: WHITE, alpha: 128.0 });
     }
     if let Some(t) = v.fade {
         dim(&mut out, (128 * t / 60).min(128));
     }
-    (out, pills.into_iter().map(|[x, y, w, h]| place.col([x + dx, y, w, h])).collect())
+    (out, pills.into_iter().map(|[x, y, w, h]| place.col([x + dx, y + dy, w, h])).collect())
 }
 
 /// B1068: where "P1 paused".."P4 paused" go on the top bar (its 256×32 sheet at 24 px high, the words centred), their
@@ -824,6 +827,8 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
     if let Some(u) = &umpire_mod {
         umpire = super::main_menu::pause::umpire_caption(&u.0.name);
     }
+    // F125: the court banner's name and surface (`rules_tab.rs`)
+    commands.insert_resource(rules_tab::Venue { name: court.clone(), court: args.stage.map_or(args.court, |s| s as usize) });
     art.push(super::main_menu::pause::label(&mut iso, &mut images, &court));
     art.push(super::main_menu::pause::label(&mut iso, &mut images, &umpire));
     art.push(super::main_menu::pause::label(&mut iso, &mut images, SAVE_LABEL));
@@ -1207,6 +1212,8 @@ fn draw(
             saved: menu.saved.is_some(),
             words: std::array::from_fn(|p| if p < n { plates.widths(p) } else { None }),
             tab: rules.size(),
+            banner: rules.banner_size(),
+            length: rules.length_size(),
             by: menu.by.map(|p| p.seat),
         };
         let (quads, pills) = scene(&view, &Around { board: board.quads.iter().map(|q| q.dst).collect(), vis });
@@ -1230,6 +1237,8 @@ fn draw(
             (_, Tex::Name(p)) => plates.name[p].as_ref().map_or_else(Handle::default, |w| w.0.clone()),
             (_, Tex::Chara(p)) => plates.chara[p].as_ref().map_or_else(Handle::default, |w| w.0.clone()),
             (_, Tex::Rules) => rules.tab.as_ref().map_or_else(Handle::default, |t| t.0.clone()),
+            (_, Tex::Banner) => rules.banner.as_ref().map_or_else(Handle::default, |t| t.0.clone()),
+            (_, Tex::Length) => rules.length.as_ref().map_or_else(Handle::default, |t| t.0.clone()),
             (_, Tex::Live(k)) => match board.quads.get(k) {
                 Some(b) => b.image.clone(),
                 None => {
@@ -1244,7 +1253,7 @@ fn draw(
         };
         let [u, v, w, h] = quad.src;
         // B160: a face is its whole image (INPANE's 64×64, or a baked one's larger square)
-        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Rules) && three_d.is_none()).then(|| Rect::new(u, v, u + w, v + h));
+        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Rules | Tex::Banner | Tex::Length) && three_d.is_none()).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = quad.rgb.map(|c| c / 128.0);
         img.color = Color::srgba(r, g, b, quad.alpha / 128.0);
         // F2: the board's pictures as it set them
@@ -1265,7 +1274,7 @@ fn draw(
         }
         // widescreen: the dimmer and the top bar span the window, "Paused" and the rules keep to its left
         // B293: the court and umpire pinned to the window's right, under the bar's right end
-        let anchor = if [DIM, BAR, TEXT].contains(&quad.tex) || pauser::top_words(quad.tex, PAUSED_BY) {
+        let anchor = if [DIM, BAR, TEXT, Tex::Length].contains(&quad.tex) || pauser::top_words(quad.tex, PAUSED_BY) {
             Anchor::Span
         } else if [COURT, UMPIRE].contains(&quad.tex) {
             Anchor::Sides
@@ -1310,6 +1319,8 @@ mod tests {
             saved: false,
             words: [None; 4],
             tab: None,
+            banner: None,
+            length: None,
             by: None,
         }
     }
@@ -1477,16 +1488,17 @@ mod tests {
 
     /// F2: the dialog left of the board, their middles level, the hand's room inside the screen; all of it at one
     /// scale, no larger than its own size, between the top bar and the legend's strip, at 16:9, 4:3 and 21:9, with
-    /// or without the rules tab (under the dialog, clear of it) or the confirm; the pills' rects are the pills drawn.
+    /// or without the rules tab (under the dialog, clear of it), F125's court banner (over it, clear of it) or the
+    /// confirm; the pills' rects are the pills drawn.
     #[test]
     fn fits_any_screen() {
         for vis in SCREENS {
-            for tab in [None, Some([300.0, 21.0]), Some([420.0, 81.0])] {
+            for (tab, banner) in [(None, None), (Some([300.0, 21.0]), Some([310.0, 48.0])), (Some([420.0, 81.0]), None), (Some([180.0, 23.0]), Some([150.0, 48.0]))] {
                 for (ask, save, local) in [(None, false, false), (None, true, true), (Some(0), true, false), (Some(1), false, true)] {
-                    let v = View { ask, save, local, tab, ..view() };
+                    let v = View { ask, save, local, tab, banner, length: Some([170.0, 23.0]), ..view() };
                     let (qs, pills) = scene(&v, &around(vis));
                     let (l, t) = (320.0 - vis[0] / 2.0, 224.0 - vis[1] / 2.0);
-                    let drawn: Vec<_> = qs.iter().filter(|q| !matches!(q.tex, DIM | BAR | TEXT | COURT | UMPIRE)).map(|q| q.dst).collect();
+                    let drawn: Vec<_> = qs.iter().filter(|q| !matches!(q.tex, DIM | BAR | TEXT | COURT | UMPIRE | Tex::Length)).map(|q| q.dst).collect();
                     for [x, y, w, h] in &drawn {
                         assert!(*x >= l + 7.9 && x + w <= l + vis[0] - 7.9, "{vis:?} {x} {w}");
                         assert!(*y >= t + 64.0 && y + h <= t + vis[1] - 15.9, "{vis:?} {y} {h}");
@@ -1505,6 +1517,12 @@ mod tests {
                     if let Some(tab) = qs.iter().find(|q| q.tex == Tex::Rules).map(|q| q.dst) {
                         let bottom = pill.iter().map(|d| d[1] + d[3]).fold(0.0, f32::max);
                         assert!(tab[1] >= bottom + TAB_GAP * k - 0.01);
+                    }
+                    let b = qs.iter().find(|q| q.tex == Tex::Banner).map(|q| q.dst);
+                    assert_eq!(b.is_some(), banner.is_some());
+                    if let Some(b) = b {
+                        let top = pill.iter().map(|d| d[1]).fold(f32::MAX, f32::min);
+                        assert!(b[1] + b[3] + BANNER_GAP * k <= top + 0.01, "{vis:?} the banner over the box");
                     }
                 }
             }
