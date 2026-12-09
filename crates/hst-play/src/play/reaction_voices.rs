@@ -2,6 +2,12 @@
 //! the post-point camera has in close view (`sound::reaction_view`) cheers or groans by their reaction motion. The
 //! view test takes the model's origin, its pelvis as last posed, and the player's spot: its position, or for
 //! character 13 the head the last cut-away it was in predicted (`cutaway::Director::head`).
+//!
+//! B1034: around the game's own instant replay (`instant_replay::own_replay`) the original voices a reaction once, in
+//! the replay's post-point, on the instant replay's keys; its live post-point, with the replay coming, has no
+//! reactions. Ours reacts there (its draws are match state), but the line goes unheard. A replay's post-point voices
+//! the players the live view test saw (`LiveViews`). A replay's start cuts the reaction lines still to key on or
+//! sounding (`cut`), as the original's start keys off what sounds.
 
 use bevy::prelude::*;
 use hst_sim::sound;
@@ -9,15 +15,18 @@ use hst_sim::sound;
 use super::Game;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Frames>().add_systems(FixedUpdate, step.after(super::simulate).before(super::start_effects));
+    app.init_resource::<Frames>().init_resource::<LiveViews>().init_resource::<Sounding>().add_systems(FixedUpdate, step.after(super::simulate).before(super::start_effects));
 }
 
 /// Frames since the reactions started.
 #[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Frames(u32);
 
-fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, posed: Option<Res<super::bodyhit::Posed>>, bones: Option<Res<super::bodyhit::Bones>>, director: Option<Res<super::cutaway::Director>>) {
+pub(super) fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, mut live: ResMut<LiveViews>, posed: Option<Res<super::bodyhit::Posed>>, bones: Option<Res<super::bodyhit::Bones>>, director: Option<Res<super::cutaway::Director>>, rules: Option<Res<crate::replay_choice::Choice>>, net: Option<Res<super::netplay::Netplay>>) {
     let frames = &mut frames.0;
+    if g.phase == super::Phase::Serve && !g.instant.replaying {
+        live.0 = None;
+    }
     if !g.post.as_ref().is_some_and(|p| p.reacted) {
         return *frames = 0;
     }
@@ -34,21 +43,56 @@ fn step(mut g: ResMut<Game>, mut frames: ResMut<Frames>, posed: Option<Res<super
     let view = matrix(&v);
     let focal = 240.0 / hst_sim::musl::tanf(v.fov);
     let n = g.players.len() as u32;
+    // B1034: the original reacts after a point its own replay will show only in that replay, on the replay's keys
+    let own = super::instant_replay::own_replay(g, rules.as_deref(), net.is_some());
+    let mut views = Vec::with_capacity(g.players.len());
     for i in 0..g.players.len() {
         let p = &g.players[i];
         let pos = [p.pos[0], p.pos[1], p.pos[2], 1.0];
         let origin = pelvis(g, i, posed.as_deref(), bones.as_deref()).unwrap_or(pos);
         let at = spot(g.chars.get(i).copied(), pos, director.as_deref().and_then(|d| d.head(i)));
-        if !sound::reaction_view(eye, look, &view, focal, origin, at) {
+        let seen = match live.0 {
+            Some(live) if g.instant.replaying => live[i],
+            _ => sound::reaction_view(eye, look, &view, focal, origin, at),
+        };
+        views.push(seen);
+        if !seen {
             continue;
         }
         // ponytail: a body-hit player standing has no reaction motion; any other motion voices alike
         let motion = p.root.map_or(-1, |r| r.motion as i32);
         let lost = i as i32 & 1 != g.post_winner & 1;
-        let Some(rv) = sound::reaction_voice(n, motion, lost, false, || g.rng.shared.r15() % 100) else { continue };
-        if let Some(play) = g.voices[i].react(i, rv, || g.rng.shared.r15()) {
+        let Some(rv) = sound::reaction_voice(n, motion, lost, own.is_some(), || g.rng.shared.r15() % 100) else { continue };
+        // the pick and its draws stay with the replay coming: only the line goes unheard (presentation)
+        if let Some(play) = g.voices[i].react(i, rv, || g.rng.shared.r15())
+            && own != Some(false)
+        {
             g.lines.push(super::emote::Line::Reaction(i, play));
         }
+    }
+    if !g.instant.replaying {
+        let mut all = [false; 4];
+        all.iter_mut().zip(views).for_each(|(a, v)| *a = v);
+        live.0 = Some(all);
+    }
+}
+
+/// B1034: the live point's view test at its reactions' 5th frame, per player (`None` before it, and from the next
+/// serve's set-up). A replay of the point voices those players: its post-point's camera on that frame is still the
+/// replay's own (`replay_camera`), not the post-point shot the live test saw. Sound side, outside the snapshot.
+#[derive(Resource, Default)]
+pub(super) struct LiveViews(Option<[bool; 4]>);
+
+/// B1034: the reaction lines played (`emote::play_lines`), while still sounding or to key on.
+#[derive(Resource, Default)]
+pub(super) struct Sounding(pub Vec<u64>);
+
+/// B1034: a replay starting cuts the reaction lines still sounding or to key on, as the original's start keys off
+/// what sounds: a line voiced just before □ isn't heard on into the replay, then again in its post-point.
+pub(super) fn cut(w: &mut World) {
+    let ids = w.get_resource_mut::<Sounding>().map(|mut s| std::mem::take(&mut s.0)).unwrap_or_default();
+    if let Some(sound) = w.get_resource::<crate::audio::Sound>() {
+        ids.into_iter().for_each(|id| sound.stop(id));
     }
 }
 
@@ -100,5 +144,20 @@ mod tests {
         assert_eq!(super::spot(Some(13), pos, Some(head)), head);
         assert_eq!(super::spot(Some(13), pos, None), pos);
         assert_eq!(super::spot(Some(12), pos, Some(head)), pos);
+    }
+
+    /// B1034: a replay's start cuts the reaction lines still sounding or to key on; the other sounds play on.
+    #[test]
+    fn a_replay_start_cuts_the_reaction_lines() {
+        let sound = crate::audio::Sound::bare();
+        sound.begin_match();
+        let (line, other) = (sound.endless(), sound.endless());
+        let mut w = bevy::prelude::World::new();
+        w.insert_resource(sound.clone());
+        w.insert_resource(super::Sounding(vec![line]));
+        super::cut(&mut w);
+        assert!(!sound.playing(line), "the reaction line plays on");
+        assert!(sound.playing(other), "another sound was cut");
+        assert!(w.resource::<super::Sounding>().0.is_empty());
     }
 }

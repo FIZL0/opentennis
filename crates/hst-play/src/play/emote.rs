@@ -222,6 +222,7 @@ pub(super) fn play_lines(
     mut played: ResMut<super::heard::Played>,
     mut commands: Commands,
     time: Res<Time<Virtual>>,
+    mut sounding: Option<ResMut<super::reaction_voices::Sounding>>,
 ) {
     let lines = std::mem::take(&mut g.lines);
     let (Some(sound), Some(voices)) = (sound, voices) else { return };
@@ -261,7 +262,13 @@ pub(super) fn play_lines(
             sound.emote(i, |s| bank.map_or(0, |b| s.play_at(b, p, at)))
         } else {
             sound.stop_emotes();
-            bank.map_or(0, |b| sound.play_at(b, p, at))
+            let id = bank.map_or(0, |b| sound.play_at(b, p, at));
+            // B1034: a replay's start cuts it
+            if let Some(s) = sounding.as_deref_mut() {
+                s.0.retain(|&id| sound.playing(id));
+                s.0.push(id);
+            }
+            id
         };
         // a mod's line (its own wav) moves the mouth with it
         if let (Some(b), Some((e, ..)), Some(d)) = (bank, figures.iter().find(|(_, f, ..)| f.0 == i), g.data.get(i))
