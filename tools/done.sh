@@ -10,6 +10,17 @@
 cd "$(dirname "$(realpath "$0")")/.." || exit 1
 paths=(); for ((i = 1; i <= $#; i++)); do [ "${!i}" = -- ] && { paths=("${@:i+1}"); set -- "${@:1:i-1}"; break; }; done
 [ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --blocked ]; } || { [ $# = 3 ] && [ "$3" = --spec ]; } || { sed -n 2,9p "$0"; exit 2; }
+# T42: in a runner slot (AGENT_RUNNER_SLOT), a committed wrap-up leaves the slot's done mark, as agent-runner's own
+# `done` does (its config.finished_mark, under the main checkout's notes dir): without it the runner's stop waiter keeps
+# the finished session open for hours. Asked of agent-runner's own Python, so the path follows its settings.
+finished_mark() {
+  [ -n "$AGENT_RUNNER_SLOT" ] || return 0
+  local py; py=$(sed -n '1s/^#! *//p' "$(command -v agent-runner)")
+  "${py:-python3}" -c 'from agent_runner.config import finished_mark as f
+m = f()
+m and m.touch()
+print("done mark:", m)' || echo "done.sh: could not leave the slot's done mark (run: agent-runner finish \"<summary>\")" >&2
+}
 main=; [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] && main=1
 # T11: a worktree's own context/ recordings go into the main checkout's context/ too (new files only), so they
 # outlive the worktree; a failed copy is reported, not fatal
@@ -18,7 +29,7 @@ main=; [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] &&
 if [ "$3" = --spec ]; then
   tools/audit.sh || exit 1
   if [ "$main" ]; then git add -- "${paths[@]}" && git commit -qm "$1 spec: $2" -- "${paths[@]}"
-  else git add -A && git commit -qm "$1 spec: $2"; fi && rm -f .cleanroom && git log -1 --oneline
+  else git add -A && git commit -qm "$1 spec: $2"; fi && rm -f .cleanroom && git log -1 --oneline && finished_mark
   exit
 fi
 # T31a: the main checkout, where no merge gate follows, runs the whole gate (tests, CI's clippy, browser build).
@@ -55,4 +66,4 @@ if [ $# = 2 ]; then
   done | sort -u | while read -r p; do rm -rf -- "$p"; done
 fi
 if [ "$main" ]; then git add -- "${paths[@]}" && git commit -qm "$2" -- plan/TODO.md plan/DONE.md "${paths[@]}"
-else git add -A && git commit -qm "$2"; fi && rm -f .cleanroom && git log -1 --oneline
+else git add -A && git commit -qm "$2"; fi && rm -f .cleanroom && git log -1 --oneline && finished_mark

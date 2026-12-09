@@ -323,6 +323,10 @@ mod rec {
     /// Flags: the subject turned round; kept upright.
     pub const TURN_ROUND: usize = 4;
     pub const UPRIGHT: usize = 5;
+    /// B1003: the reference frames are held as they were at the shot's first frame (the closing shots 0x53..0x55)
+    pub const HOLD_FRAMES: usize = 0x45;
+    /// Flag: the offset channels turn with the orbit's yaw (B1000: measured on the replay shots that set it).
+    pub const OFFSET_TURNS: usize = 0x47;
     /// The frame the view turns toward ([`super::frame::FOLLOW`] is the shown player's spot).
     pub const TARGET: usize = 0x48;
     /// Flags: follow the target's pitch (only upward with `PITCH_UP_ONLY`), its yaw (holding back what the pull
@@ -336,6 +340,9 @@ mod rec {
     pub const YAW_FRAMING: [usize; 4] = [0x60, 0x64, 0x68, 0x6c];
     /// Flag: the yaw error clamped to the pull limit.
     pub const CLAMP_YAW: usize = 0x70;
+    /// Flag (B1014: the replay's still shot 0x52 and 0x60): the framing's dead zones, scales and eases blend in from
+    /// (4, 1, 1) over [`super::EASE_FRAMING_FRAMES`].
+    pub const EASE_FRAMING: usize = 0x14;
     /// Frames of the heads kept in the picture, and the float share of the half-height they keep within.
     pub const HEADS: [usize; 2] = [0x84, 0x85];
     pub const HEAD_ROOM: usize = 0x88;
@@ -373,6 +380,74 @@ pub mod post {
     pub const CLOSE_UP: u8 = 0x64;
 }
 
+/// The game's reference frames (court spots, players' frames by role, the ball…).
+pub const FRAMES: u8 = 0x79;
+
+/// B1003: the closing shots that come round higher by turns ([`Shot::raise`]), and the height of one step: 7.5°.
+pub const CLOSING_RAISED: [u8; 2] = [0x54, 0x55];
+pub const CLOSING_STEP: f32 = 7.5 * DEG;
+
+/// B1014: the frames `rec::EASE_FRAMING` blends the framing in over.
+const EASE_FRAMING_FRAMES: f32 = 90.0;
+
+/// B1014: the replay's still shot: the camera stays where the stroke close-up before it ended (its subject,
+/// [`STILL_FRAME`], is that camera) and turns to follow the ball, zooming in to its own field of view by the time the
+/// ball lands. It follows the close-ups that hand over at the hit ([`Shot::hands_to_still`]) and runs [`STILL_TICKS`].
+pub const STILL: u8 = 0x52;
+/// B1014: the reference frame the still shot stands on: the view the close-up before it ended on.
+pub const STILL_FRAME: u8 = 0x70;
+/// B1014: ticks from the hit the still shot starts on to the closing shot (31 in every replay recorded).
+pub const STILL_TICKS: i32 = 31;
+/// B1015: how far round a replay close-up picked at the hitter's swing starts its orbit: 70° (the same way on
+/// either orbit side), sweeping onto the scripted yaw by the hit ([`Shot::roll_in`]).
+pub const SWING_SWEEP: f32 = 70.0 * DEG;
+/// B1014: the record flag of the close-ups that hand over to the still shot at the hit (0x37, 0x4d).
+const HANDS_TO_STILL: usize = 0xb8;
+
+impl Shot {
+    /// B1014: the framing ease clock (`rec::EASE_FRAMING`) counts drawn frames: a tick held on screen for `n` more
+    /// frames (the replay's slow motion) moves it on by `n`.
+    pub fn held_frames(&mut self, n: u32) {
+        self.steps += n;
+    }
+
+    /// B1014: a replay close-up that hands over to the [`STILL`] shot at its hit (the original's 0x37 and 0x4d).
+    pub fn hands_to_still(&self) -> bool {
+        self.record.get(HANDS_TO_STILL).is_some_and(|&b| b != 0)
+    }
+
+    /// B1014: the field of view and the roll start where `prev` (the shot before) left them and move to the scripted
+    /// ones in a straight line over `frames` steps, together (the still shot's zoom and level-out, timed to the
+    /// ball's landing).
+    pub fn blend_from(&mut self, prev: &Shot, frames: i32) {
+        for c in [ch::FOV, ch::ROLL] {
+            self.line(c, prev.ch(c), frames);
+        }
+    }
+
+    /// B1014: the roll starts level and tilts to the scripted one in a straight line over `frames` steps (a replay
+    /// close-up started at the hitter's swing, tilted fully by the hit). B1015: the orbit comes round with it, from
+    /// [`SWING_SWEEP`] further on to the scripted yaw, so the camera circles onto its angle as the player swings.
+    pub fn roll_in(&mut self, frames: i32) {
+        self.line(ch::ROLL, 0.0, frames);
+        let to = self.channels[ch::YAW].keys.iter().rev().find(|k| k.kind != END).map_or(0.0, |k| k.value);
+        self.line(ch::YAW, (F(to) + SWING_SWEEP).0, frames);
+    }
+
+    /// Channel `c` from `from` to its scripted end value in a straight line over `frames` steps.
+    fn line(&mut self, c: usize, from: f32, frames: i32) {
+        let c = &mut self.channels[c];
+        let to = c.keys.iter().rev().find(|k| k.kind != END).map_or(from, |k| k.value);
+        let key = |value, time| Key { value, kind: 0, time, ease: 1.0, ease_out: 0.0 };
+        *c = Channel::new(vec![key(from, 0.0), key(to, frames.max(1) as f32)]);
+    }
+}
+
+/// B1003: the step the closing shot after `before` earlier ones takes: 0, 2, 1, 0, 2, 1…
+pub fn closing_step(before: u32) -> u8 {
+    [0, 2, 1][(before % 3) as usize]
+}
+
 /// A running shot.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Shot {
@@ -385,6 +460,12 @@ pub struct Shot {
     /// Framing: the yaw the view has been held back by so far, and this frame's share of it.
     yaw_held: f32,
     yaw_over: f32,
+    /// B1003: the reference frames held from the first frame (`rec::HOLD_FRAMES`).
+    #[serde(default)]
+    held: Vec<M4>,
+    /// B1014: frames stepped so far (`rec::EASE_FRAMING`).
+    #[serde(default)]
+    steps: u32,
 }
 
 impl Shot {
@@ -392,7 +473,21 @@ impl Shot {
     pub fn new(shots: &[CameraShot], number: u8, mirror: bool) -> Self {
         let s = &shots[number as usize];
         let channels = compile(&s.script, mirror).into_iter().map(Channel::new).collect();
-        Shot { number, record: s.record.clone(), channels, cam: IDENTITY, fov: 0.0, yaw_held: 0.0, yaw_over: 0.0 }
+        Shot { number, record: s.record.clone(), channels, cam: IDENTITY, fov: 0.0, yaw_held: 0.0, yaw_over: 0.0, held: vec![], steps: 0 }
+    }
+
+    /// B1003: the closing shots looking down the court from behind the last bounce (0x54, 0x55) come round
+    /// `step` × [`CLOSING_STEP`] higher once their first segment has eased in. The game takes the steps 0, 2, 1 in
+    /// turn, one per such shot ([`closing_step`]).
+    pub fn raise(&mut self, step: u8) {
+        if !CLOSING_RAISED.contains(&self.number) {
+            return;
+        }
+        let lift = F(CLOSING_STEP) * step as f32;
+        let c = &mut self.channels[ch::PITCH];
+        for k in c.keys.iter_mut().skip(1).filter(|k| k.kind != END) {
+            k.value = (F(k.value) - lift).0;
+        }
     }
 
     fn byte(&self, o: usize) -> u8 {
@@ -417,10 +512,25 @@ impl Shot {
         for c in &mut self.channels[ch::FIRST..] {
             c.step();
         }
+        self.steps += 1;
         if self.byte(rec::FOLLOW_YAW) != 0 && self.byte(rec::HOLD_YAW) != 0 {
             self.yaw_held = (F(self.yaw_held) + self.yaw_over).0;
         }
-        self.build(&frame);
+        if self.byte(rec::HOLD_FRAMES) != 0 {
+            let held = self.hold(&frame);
+            self.build(&|i| held[i as usize]);
+            self.held = held;
+        } else {
+            self.build(&frame);
+        }
+    }
+
+    /// The frames as at the shot's first frame (taken then).
+    fn hold(&mut self, frame: &impl Fn(u8) -> M4) -> Vec<M4> {
+        if self.held.is_empty() {
+            self.held = (0..FRAMES).map(frame).collect();
+        }
+        std::mem::take(&mut self.held)
     }
 
     /// [`Shot::step`] with a shot's own `hook` run on the orbit view before the record's checks and framing (the
@@ -429,10 +539,17 @@ impl Shot {
         for c in &mut self.channels[ch::FIRST..] {
             c.step();
         }
+        self.steps += 1;
         if self.byte(rec::FOLLOW_YAW) != 0 && self.byte(rec::HOLD_YAW) != 0 {
             self.yaw_held = (F(self.yaw_held) + self.yaw_over).0;
         }
-        self.build_with(&frame, hook);
+        if self.byte(rec::HOLD_FRAMES) != 0 {
+            let held = self.hold(&frame);
+            self.build_with(&|i| held[i as usize], hook);
+            self.held = held;
+        } else {
+            self.build_with(&frame, hook);
+        }
     }
 
     /// Build the view for the current channel values (`step` without advancing).
@@ -548,10 +665,17 @@ impl Shot {
             }
         };
         let sign = |a: F| if a < 0.0 { -1.0 } else { 1.0 };
-        // ponytail: the record 0x14 blend of these from (4, 1, 1) over 90 frames and the eye move of record 0x49
-        // are left out: no cut-away sets them
+        // ponytail: the eye move of record 0x49 is left out: no cut-away or replay shot sets it
         let [p_off, p_dead, p_scale, p_ease] = rec::PITCH_FRAMING.map(|o| F(self.float(o)));
         let [y_off, y_dead, y_scale, y_ease] = rec::YAW_FRAMING.map(|o| F(self.float(o)));
+        let [p_dead, p_scale, p_ease, y_dead, y_scale, y_ease] = if self.byte(rec::EASE_FRAMING) != 0 {
+            // B1014: the dead zones, scales and eases come in from a loose follow over the first frames
+            let t = (F(self.steps as f32) / EASE_FRAMING_FRAMES).min(F(1.0));
+            let from = |a: F, f: f32| F(f) + (a - f) * t.0;
+            [from(p_dead, 4.0), from(p_scale, 1.0), from(p_ease, 1.0), from(y_dead, 4.0), from(y_scale, 1.0), from(y_ease, 1.0)]
+        } else {
+            [p_dead, p_scale, p_ease, y_dead, y_scale, y_ease]
+        };
         let target = frame(match self.byte(rec::TARGET) {
             frame::FOLLOW => frame::SPOT,
             b => b,
@@ -631,14 +755,27 @@ impl Shot {
             m[3] = frame(self.byte(rec::MOVE_TO))[3];
         }
         let o = ch::OFFSET.map(|c| self.ch(c));
-        let pos: [f32; 4] =
-            std::array::from_fn(|i| (F(m[3][i]) + F(m[2][i]) * o[2] + F(m[0][i]) * o[0] + F(m[1][i]) * o[1]).0);
         let look = if self.byte(rec::SECOND) != 0 { self.byte(rec::SECOND) } else { self.byte(rec::LOOK_AT) };
-        if look == 0 {
+        let turns = self.byte(rec::OFFSET_TURNS) != 0;
+        // B1003: a shot whose offset turns, with a look-at frame, faces it from the subject's own spot (before the
+        // offset), and the offset and the view both take those axes
+        if turns && look != 0 {
+            m = self.facing(&m, frame(look)[3], m[3]);
+        }
+        // B1000: some shots carry their offset round with the orbit's yaw (not its pitch)
+        let a = if turns { mul(&m, &rot_y(self.ch(ch::YAW))) } else { m };
+        let pos: [f32; 4] =
+            std::array::from_fn(|i| (F(m[3][i]) + F(a[2][i]) * o[2] + F(a[0][i]) * o[0] + F(a[1][i]) * o[1]).0);
+        if look == 0 || turns {
             m[3] = pos;
             return m;
         }
-        let t = frame(look)[3];
+        self.facing(&m, frame(look)[3], pos)
+    }
+
+    /// Axes at `pos` facing the spot `t` (`m`'s up kept as near as it goes, or upright on request).
+    fn facing(&self, m: &M4, t: [f32; 4], pos: [f32; 4]) -> M4 {
+        let up = [0.0, 1.0, 0.0, 0.0];
         let mut z = normalize(std::array::from_fn(|i| (F(t[i]) - pos[i]).0));
         let mut x = normalize(cross(m[1], z));
         let mut y = normalize(cross(z, x));
@@ -789,6 +926,24 @@ pub struct ReplayPicks {
     pub serve: usize,
     /// The last shot picked from a list.
     pub last: u8,
+}
+
+/// Whether a replay shows shot `n` from the other side (its orbit turned the other way, as [`Shot::new`]'s `mirror`).
+/// `side` is the post-point cut-aways' alternating side as the replay starts (the last cut-away's `mirror`; a replay
+/// turns it over once, `hst-play`'s director). Most shots take that side; some take the opposite, and some always
+/// orbit as scripted. Measured shot by shot against the game's own camera over natural and forced replays (B995,
+/// B1000: `tests/replay_camera.rs`). Shots a mirror doesn't move (tracking, most closing shots) and shots never seen
+/// in a replay orbit as scripted.
+pub fn replay_mirror(n: u8, side: bool) -> bool {
+    match n {
+        // the serve shots 0x1f, 0x21, 0x23 and the stroke close-ups 0x2d, 0x37, 0x38, 0x3d, 0x43, 0x4d
+        0x1f | 0x21 | 0x23 | 0x2d | 0x37 | 0x38 | 0x3d | 0x43 | 0x4d => side,
+        // the serve shot 0x20, the close-ups 0x26, 0x2b, 0x30, 0x31, 0x33, 0x3e and the closing shots 0x55, 0x56,
+        // 0x58, 0x5a, 0x5f, 0x60
+        0x20 | 0x26 | 0x2b | 0x30 | 0x31 | 0x33 | 0x3e | 0x55 | 0x56 | 0x58 | 0x5a | 0x5f | 0x60 => !side,
+        // 0x1d, 0x22 and 0x41 were scripted on both sides; the rest a mirror doesn't move, or weren't seen
+        _ => false,
+    }
 }
 
 /// What a replay pick knows of a player: the costume (0..9) and the character.
@@ -1061,6 +1216,8 @@ impl Shot {
             fov: 0.0,
             yaw_held: 0.0,
             yaw_over: 0.0,
+            held: vec![],
+            steps: 0,
         };
         s.build(&Self::court);
         s
@@ -1071,8 +1228,8 @@ impl Shot {
         if i == frame::COURT_CENTRE { IDENTITY } else { [[0.0; 4]; 4] }
     }
 
-    /// The view turned by the roll channel about its forward axis (the intro tilts the picture; the view the
-    /// shot builds never rolls).
+    /// The view turned by the roll channel about its forward axis (the intro and the replay's close-ups tilt the
+    /// picture; the view the shot builds never rolls).
     pub fn rolled(&self) -> View {
         let mut v = self.view();
         let (s, c) = musl::sincosf(self.ch(ch::ROLL));

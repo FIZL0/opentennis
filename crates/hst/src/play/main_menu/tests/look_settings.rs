@@ -76,6 +76,10 @@ fn safe_area_saved() {
     }
     assert_eq!(SAFE_AREAS.map(safe_area_name)[..4], ["Auto", "None", "1%", "2%"]);
     assert_eq!(Settings::parse("safe_area = 5%\n").safe_area, 10);
+    // F80: the steps past 10%, as the row and settings.txt say them.
+    assert_eq!(SAFE_AREAS.map(safe_area_name)[9..], ["12.5%", "15%", "20%"]);
+    assert_eq!(Settings::parse("safe_area = 12.5%\n").safe_area, 25);
+    assert_eq!(Settings::parse("safe_area = 20%\n").safe_area, 40);
     assert_eq!(Settings::parse("safe_area = 13%\n").safe_area, super::super::super::super::widescreen::AUTO_MARGIN);
 }
 
@@ -135,7 +139,10 @@ fn every_menu_grows_with_menu_size() {
                     let (cx, cy) = (q.dst[0] + q.dst[2] / 2.0, q.dst[1] + q.dst[3] / 2.0);
                     d.hits.iter().any(|h| h.anchor == Anchor::Centre && (h.rect[0]..h.rect[0] + h.rect[2]).contains(&cx) && (h.rect[1]..h.rect[1] + h.rect[3]).contains(&cy))
                 };
-                let font = || d.out.iter().filter(|q| q.tex == Tex::Font && q.anchor == Anchor::Centre);
+                // M209: Join by code's keys over the home screen: their own words, not the home's under them
+                let under = (screen == Screen::Code && !url).then(|| drawn(&m.under_code(), &t, &controls::Bindings::default(), &[], 0, 0.0).out);
+                let home = |q: &&Quad| under.as_ref().is_some_and(|u| u.iter().any(|h| h.tex == Tex::Font && h.dst == q.dst));
+                let font = || d.out.iter().filter(|q| q.tex == Tex::Font && q.anchor == Anchor::Centre && !home(q));
                 let mut hs: Vec<f32> = font().filter(on).map(|q| q.dst[3]).collect();
                 if hs.is_empty() {
                     hs = font().map(|q| q.dst[3]).collect();
@@ -179,8 +186,8 @@ fn settings_round_trip() {
     let a = Settings { online_mods: Ask::Never, ..Settings::default() };
     assert_eq!(Settings::parse(&a.text()), a);
     assert_eq!(Settings::parse("online_mods = maybe\n").online_mods, Ask::Each);
-    // M20: chat shown unless turned off
-    assert!(!Settings::parse("chat = off\n").chat && Settings::parse("").chat);
+    // an old file's `chat` line still loads, and changes nothing
+    assert!(Settings::parse("chat = on\n") == Settings::parse("") && Settings::parse("chat = off\n") == Settings::parse(""));
     // B474: emote voices default on, round-trip off
     let e = Settings::parse("emote_voices = off\n");
     assert!(!e.emote_voices && Settings::parse("").emote_voices && !Settings::parse(&e.text()).emote_voices);

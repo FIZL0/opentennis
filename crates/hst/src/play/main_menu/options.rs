@@ -55,8 +55,6 @@ pub(super) enum Opt {
     /// B289: what to do with an online lobby's mods.
     OnlineMods,
     KeepDownloads,
-    /// M20: online chat shown.
-    Chat,
     /// B737: this machine's own online input delay (`netplay::choose_delay`): Auto or 1–4 ticks.
     NetDelay,
     /// B273: the browser build's renderer.
@@ -65,12 +63,23 @@ pub(super) enum Opt {
     Rendering,
     /// B118: the on-screen pad buzzes on each press.
     Vibration,
+    /// B1004: the on-screen pad's layout, Standard or Classic.
+    TouchLayout,
+    /// B1004: the on-screen stick keeps its circle in a match too.
+    TouchFixedStick,
+    /// B1004: drag and size the on-screen pad, over the court from the pause or over the menu's backdrop (F110); locked
+    /// only while the pad isn't on show (a controller took its place).
+    TouchEdit,
     /// M172: controllers rumble in a match (`play::rumble`).
     MatchRumble,
     /// M175: which release's game a match plays (`rules_choice`).
     Rules,
     /// M176: a match's ticks a second, 60 or the European original's 50 (`match_speed`).
     MatchSpeed,
+    /// F107: the game's own instant replays and □'s (`replay_choice::Replays`).
+    InstantReplays,
+    /// F107: how many times □ may replay one point (`replay_choice::PER_POINT`).
+    ReplaysPerPoint,
     /// M180: which release's disc the game runs from (`disc::switch_base`); ✕ asks, then the game restarts on it.
     BaseDisc,
     /// B343: the speed-up switch (`Graphics::fewer_shadows`).
@@ -92,18 +101,26 @@ pub(super) enum Opt {
 }
 use Opt::*;
 
-/// The Settings tabs, in order, and the pages they open; Gameplay (M167) only while it has a row (`tabs_shown`).
-pub(super) const TABS: [(&str, Screen); 6] = [
+/// The Settings tabs, in order, and the pages they open; Gameplay (M167) only while it has a row, Touch Controls
+/// (F109) only on a touch screen (`tabs_shown`).
+pub(super) const TABS: [(&str, Screen); 7] = [
     ("Display", Screen::Display),
     ("Graphics", Screen::Graphics),
     ("Sound", Screen::Sound),
     ("Controls", Screen::Controls),
     ("Online & Mods", Screen::ModSettings),
     ("Gameplay", Screen::Gameplay),
+    ("Touch Controls", Screen::TouchControls),
 ];
-/// The tabs on show: Gameplay (last, so the rest stay `TABS`' own order) only where it has a row to show.
+/// The tabs on show, a front part of `TABS` (a tab's tap finds its page by place): Touch Controls (F109) only on a
+/// touch screen, Gameplay only where it has a row to show (it always has Rules, so never with Touch Controls hidden
+/// behind it).
 pub(super) fn tabs_shown() -> &'static [(&'static str, Screen)] {
-    if gameplay().is_empty() { &TABS[..5] } else { &TABS }
+    tabs_on(super::touch_page())
+}
+/// [`tabs_shown`] on a screen played by touch (`touch`) or not.
+fn tabs_on(touch: bool) -> &'static [(&'static str, Screen)] {
+    &TABS[..if touch { 7 } else if gameplay().is_empty() { 5 } else { 6 }]
 }
 /// `page`'s tab (B411: Advanced's is Graphics).
 pub(super) fn tab(page: Screen) -> usize {
@@ -126,29 +143,39 @@ const GRAPHICS: &[Opt] = &[Preset, Scale, Shadows, Msaa, Fps, Vsync, Original, S
 const ADVANCED: &[Opt] = &[Mesh, FewerShadows, Cull, CourtLife];
 const SOUND: &[Opt] = &[Volume(0), Volume(1), Volume(2), Volume(3), Volume(4), MenuMusic, MatchMusic, EmoteVoices, VoiceLanguage];
 /// F55: Name and Relay first (concept K10: they left the old Online menu for here).
-const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, Chat, NetDelay] } else { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, Chat, NetDelay, UpdateCheck] };
+const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, NetDelay] } else { &[Name, Relay, Downloads, AtOnce, OnlineMods, KeepDownloads, NetDelay, UpdateCheck] };
 /// M167: Gameplay's rows: how a match plays (offline Rules, match rumble go before Vibration), then the on-screen
 /// pad's Vibration (B118, was the Mobile tab's), last since only a touch screen shows it (`gameplay`).
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
 /// M165: Add Disc (the AddVoices row) first, but in the browser (it can't keep another disc).
 /// T35: Save Bug Report before Vibration, but in the browser (it records nothing).
-const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, Vibration] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, SaveBugReport, Vibration] };
+const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport] };
 /// M176: Gameplay's rows where 60 Hz is the only speed.
-const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, Vibration] } else { &[AddVoices, Rules, MatchRumble, SaveBugReport, Vibration] };
+const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport] };
 /// M180: [`GAMEPLAY`] and [`GAMEPLAY_60`] with Base Disc first, where 2+ releases' discs are here (`disc::bases`:
 /// never in the browser).
-const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, SaveBugReport, Vibration];
-const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, SaveBugReport, Vibration];
+const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport];
+const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport];
 /// Gameplay's rows on this device: Base Disc only with another release's disc here (M180), Match Speed only with a
-/// choice to make, Vibration only on a touch screen.
+/// choice to make (F109: the touch rows have a page of their own, `TOUCH`).
 fn gameplay() -> &'static [Opt] {
-    let rows = match (!base_disc::bases().is_empty(), crate::match_speed::available().len() > 1) {
+    match (!base_disc::bases().is_empty(), crate::match_speed::available().len() > 1) {
         (false, true) => GAMEPLAY,
         (false, false) => GAMEPLAY_60,
         (true, true) => GAMEPLAY_BASE,
         (true, false) => GAMEPLAY_60_BASE,
-    };
-    if super::touch_page() { rows } else { &rows[..rows.len() - 1] }
+    }
+}
+/// F109: the Touch Controls page, shown only on a touch screen (`tabs_shown`): the on-screen pad's layout, its stick,
+/// the way into editing it, then Vibration (B118); in the browser only Vibration (`web/touch.js` draws its own pad).
+const TOUCH: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchLayout, TouchFixedStick, TouchEdit, Vibration] };
+/// The Touch Controls page's rows on this device: none where the pad isn't on.
+fn touch() -> &'static [Opt] {
+    touch_rows(super::touch_page())
+}
+/// [`touch`] on a screen played by touch (`touch`) or not.
+fn touch_rows(touch: bool) -> &'static [Opt] {
+    if touch { TOUCH } else { &[] }
 }
 /// B289: Online Mod Downloads' values.
 const ASK_VALUES: [(Ask, &str); 3] = [(Ask::Each, "Ask"), (Ask::Always, "Always"), (Ask::Never, "Never")];
@@ -162,6 +189,7 @@ pub(super) fn page(s: Screen) -> &'static [Opt] {
         Screen::Sound => SOUND,
         Screen::ModSettings => MODS,
         Screen::Gameplay => gameplay(),
+        Screen::TouchControls => touch(),
         _ => &[],
     }
 }
@@ -169,7 +197,13 @@ pub(super) fn page(s: Screen) -> &'static [Opt] {
 /// The options the browser build keeps off and locked (B227: Upscaled Downloads, `modstore::install`; P54:
 /// Anti-aliasing on WebGL2, `graphics::webgl2`; M5a: Texture Replacements is open there, for the texture packs).
 pub(super) fn locked(o: Opt) -> bool {
-    cfg!(target_arch = "wasm32") && matches!(o, Downloads) || o == Msaa && crate::graphics::webgl2()
+    locked_with(o, super::super::touch_pad::shown())
+}
+
+/// [`locked`] with the on-screen pad on show or not (`shown`). F110: Edit Touch Layout opens wherever the pad is on
+/// show, in a match or not: locked only without it, as a controller took its place and there'd be nothing to move.
+fn locked_with(o: Opt, shown: bool) -> bool {
+    cfg!(target_arch = "wasm32") && matches!(o, Downloads) || o == Msaa && crate::graphics::webgl2() || o == TouchEdit && !shown
 }
 
 fn label(o: Opt) -> &'static str {
@@ -202,16 +236,20 @@ fn label(o: Opt) -> &'static str {
         AtOnce => "Downloads at Once",
         OnlineMods => "Online Mod Downloads",
         KeepDownloads => "Keep Online Downloads",
-        Chat => "Chat",
         NetDelay => "Netplay Delay",
         Name => "Name",
         Relay => "Relay",
         Renderer => "Renderer",
         Rendering => "Rendering",
         Vibration => "Vibration",
+        TouchLayout => "Touch Layout",
+        TouchFixedStick => "Fixed Stick",
+        TouchEdit => "Edit Touch Layout",
         MatchRumble => "Match Rumble",
         Rules => "Rules",
         MatchSpeed => "Match Speed",
+        InstantReplays => "Instant Replays",
+        ReplaysPerPoint => "Replays per Point",
         BaseDisc => "Base Disc",
         UpdateCheck => "Updates",
         FewerShadows => "Fewer Shadows",
@@ -264,13 +302,17 @@ fn about(o: Opt) -> &'static str {
         AtOnce => "How many mods the mod store downloads side by side (Download all, or several installs). Auto: 3 on a computer, 2 in a browser, 1 on a phone; a browser keeps each one in memory until it's saved, so it allows fewer.",
         OnlineMods => "When another player online picks a mod you don't have: ask each time, always download it, or never (you'll see the character it's based on instead).",
         KeepDownloads => "After an online match, the mods you downloaded for it: ask whether to add them to your mods, always add them, or never.",
-        Chat => "Show the online lobby's and match's text chat (T, or R2/L2 on a pad), or hide it.",
         NetDelay => "How long your own presses wait before they count in an online match, so they reach the other players in time. Higher: the other players warp (jump when your game corrects a guess) less often, but your controls feel later. Lower: quicker controls, more warping on a slow connection. A tick is 1/60 s. Auto is 2 ticks. Each player sets their own.",
         Renderer => "Auto: WebGPU when the browser has it, else WebGL2; the one in use shows in brackets, with Hardware (drawn by the graphics card) or Software (drawn by the CPU, much slower: turn on the browser's hardware acceleration). A change asks first: the page reloads into it.",
         Rendering => rendering_about(),
         Vibration => vibration_about(),
+        TouchLayout => "The on-screen buttons. Standard: Topspin, Slice and Lob in a curve under the right thumb, Pause and Camera at the top left, the emotes at the top right. Classic: the four buttons in a diamond, the small ones along the top.",
+        TouchFixedStick => "On: the stick stays in its circle at the bottom left during a match too. Off: it comes to wherever your left thumb lands.",
+        TouchEdit => "Drag the stick and the buttons where your thumbs want them, and size them. Tap one, then - or + to size it; Reset puts them back; Done saves, Back leaves them as they were.",
         MatchRumble => "Controllers rumble in a match: hard on a mistimed or framed hit, a short crisp tick on a sweet-spot hit, a thump when a hard serve lands (the receiver's, and softer the server's) and when the ball hits you. Your own controller only; never in replays.",
         MatchSpeed => "How many times a second the match moves on. 60 Hz is the US and Japanese game. 50 Hz is the European original (Everybody's Tennis), retimed by its makers for 50 Hz television: the same game at its own timing, from the European disc's data, so it shows once that disc is here (the game's own, or beside it). Online, the lobby always plays its host's speed.",
+        InstantReplays => "On: the game shows its own instant replays of great points, and you can ask for the last point's replay after it ends. Asked Only: only the replays you ask for. Off: no replays at all. Online, the lobby plays its host's choice.",
+        ReplaysPerPoint => "How many times you can ask to replay the same point; once they're used up the replay hint goes away. Online, a point replays at most once.",
         BaseDisc => "Which release's disc the game runs from: its menus and their text, its pictures, and the game Rules plays by default. The other releases' discs stay beside it, so Rules and Voice Language still offer them. A change asks first, then the game restarts on that disc (a disc image is copied in first, which takes a few seconds).",
         Rules => "Which release's game a match plays: the US one (Hot Shots Tennis) or the Japanese one (Minna no Tennis), an earlier build with a few rules of its own (no counters or special serves, a mistimed hard toss never strays, a different aim on lobs and smashes). A release shows once its disc is here: the game's own, or another release's disc in the same folder. Online, the lobby always plays its host's rules.",
         UpdateCheck => "Look for a newer version while the game runs. Ask: the main menu asks Update? the first time it finds one. Always: it installs by itself where it can (a phone's installer still asks you to confirm). Never: no looking.",
@@ -404,16 +446,36 @@ fn add_voices_note() -> Option<String> {
 /// T35: the last Save Bug Report's outcome: the file, or why there isn't one.
 static BUG_REPORT: std::sync::Mutex<Option<Result<std::path::PathBuf, String>>> = std::sync::Mutex::new(None);
 
+/// B962: how many bug reports this launch saved (each press writes a fresh one).
+static BUG_REPORTS_SAVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// B962: the folder this launch already opened for a bug report: not opened again, so the game keeps the focus.
+static BUG_REPORT_FOLDER: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
 /// T35: writes the bug report; on a desktop its folder opens for the player to send the file (phones show the path).
 fn save_bug_report() {
-    let r = crate::bug_record::save_report(crate::handshake::build());
+    #[cfg(test)]
+    if let Some(data) = tests::BUG_REPORT_DATA.lock().unwrap().clone() {
+        return save_bug_report_with(|| crate::bug_record::report::save(&data, "test"));
+    }
+    save_bug_report_with(|| crate::bug_record::save_report(crate::handshake::build()));
+}
+
+/// T35/B962: a Save Bug Report press: `save` writes the report, then its outcome is shown (and on a desktop its folder
+/// opened, the first time only).
+fn save_bug_report_with(save: impl FnOnce() -> Result<std::path::PathBuf, String>) {
+    let r = save();
     match &r {
         Ok(p) => {
             bevy::log::info!("bug report: {}", p.display());
+            BUG_REPORTS_SAVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let first = p.parent().is_some_and(|dir| BUG_REPORT_FOLDER.lock().unwrap().replace(dir.to_path_buf()).as_deref() != Some(dir));
             #[cfg(not(any(test, target_os = "ios", target_os = "android")))]
-            if let Some(dir) = p.parent() {
+            if let Some(dir) = p.parent().filter(|_| first) {
                 crate::modstore::open(&dir.to_string_lossy());
             }
+            #[cfg(any(test, target_os = "ios", target_os = "android"))]
+            let _ = first;
             #[cfg(target_os = "android")]
             BUG_REPORT_SHARED.store(crate::android::share(p, "application/zip"), std::sync::atomic::Ordering::Relaxed);
             #[cfg(target_os = "ios")]
@@ -424,7 +486,7 @@ fn save_bug_report() {
     *BUG_REPORT.lock().unwrap() = Some(r);
 }
 
-/// B874/B873: whether the last bug report went to the phone's share sheet (mail, chat, a drive: the player picks).
+/// B874/B873: whether the last bug report went to the phone's share sheet (mail, a messenger, a drive: the player picks).
 static BUG_REPORT_SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// B873: whether iOS showed the share sheet (it opens a moment after the save, on the main thread).
@@ -435,19 +497,24 @@ fn ios_shared() -> bool {
     false
 }
 
-/// T35: the Save Bug Report row's value: what ✕ does, or how the last one went.
-fn bug_report_value() -> &'static str {
+/// T35: the Save Bug Report row's value: what ✕ does, or how the last one went; B962: from the second report on, with
+/// how many were saved, so each press shows.
+fn bug_report_value() -> String {
     match &*BUG_REPORT.lock().unwrap() {
-        None => "Save",
-        Some(Ok(_)) => "Saved",
-        Some(Err(_)) => "Not saved",
+        None => "Save".into(),
+        Some(Ok(_)) => match BUG_REPORTS_SAVED.load(std::sync::atomic::Ordering::Relaxed) {
+            0 | 1 => "Saved".into(),
+            n => format!("Saved ({n})"),
+        },
+        Some(Err(_)) => "Not saved".into(),
     }
 }
 
 /// T35: the side panel's line under Save Bug Report: where the file is, or why it isn't.
 fn bug_report_note() -> Option<String> {
     let shown = if !cfg!(any(target_os = "ios", target_os = "android")) {
-        " (its folder is open)"
+        // B962: the folder opens with the first report only
+        if BUG_REPORTS_SAVED.load(std::sync::atomic::Ordering::Relaxed) > 1 { " (its folder opened with the first one)" } else { " (its folder is open)" }
     } else if BUG_REPORT_SHARED.load(std::sync::atomic::Ordering::Relaxed) || cfg!(target_os = "ios") && ios_shared() {
         " (the share sheet opened with it)"
     } else {
@@ -493,6 +560,7 @@ fn choices(o: Opt) -> Vec<String> {
         _ if locked(o) => words(&["Off"]),
         Display => words(&["Fullscreen", "Window"]),
         SplitScreen => words(&["Vertical", "Horizontal"]),
+        TouchLayout => words(&["Standard", "Classic"]),
         Aspect => words(&ASPECTS[..aspect_choices()]),
         MenuSize => MENU_SIZES.iter().map(|&t| menu_size_name(t)).collect(),
         SafeArea => SAFE_AREAS.iter().map(|&m| safe_area_name(m)).collect(),
@@ -513,9 +581,11 @@ fn choices(o: Opt) -> Vec<String> {
         VoiceLanguage => crate::voices::available().into_iter().map(|l| crate::voices::LANGS[l as usize].name.to_string()).collect(),
         Rules => crate::rules_choice::available().into_iter().map(|r| crate::rules_choice::name(r).to_string()).collect(),
         MatchSpeed => crate::match_speed::available().into_iter().map(|hz| crate::match_speed::name(hz).to_string()).collect(),
+        InstantReplays => crate::replay_choice::Replays::ALL.iter().map(|r| r.name().to_string()).collect(),
+        ReplaysPerPoint => crate::replay_choice::PER_POINT.into_iter().map(crate::replay_choice::per_point_name).collect(),
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
         Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
-        Advanced | AddVoices | SaveBugReport | Name => Vec::new(),
+        Advanced | AddVoices | SaveBugReport | Name | TouchEdit => Vec::new(),
         _ => words(&["Off", "On"]),
     }
 }
@@ -647,13 +717,11 @@ impl Settings {
                 self.net_delay = (self.net_delay as isize + d).rem_euclid(crate::play::netplay::MOST_DELAY as isize + 1) as u8;
                 crate::play::netplay::choose_delay(self.net_delay as usize);
             }
-            Chat => {
-                self.chat = !self.chat;
-                crate::chat::HIDDEN.store(!self.chat, std::sync::atomic::Ordering::Relaxed);
-            }
             Renderer => self.renderer = (self.renderer as isize + d).rem_euclid(RENDERERS.len() as isize) as u8,
             Rendering => self.software = !self.software,
             Vibration => self.vibration = !self.vibration,
+            TouchLayout => self.touch_classic = !self.touch_classic,
+            TouchFixedStick => self.touch_fixed_stick = !self.touch_fixed_stick,
             MatchRumble => {
                 self.match_rumble = !self.match_rumble;
                 crate::play::rumble::ON.store(self.match_rumble, std::sync::atomic::Ordering::Relaxed);
@@ -668,6 +736,14 @@ impl Settings {
                 self.match_speed = cycle(&crate::match_speed::available(), crate::match_speed::chosen(), d);
                 crate::match_speed::choose(self.match_speed);
             }
+            InstantReplays => {
+                self.replays.replays = cycle(&crate::replay_choice::Replays::ALL, self.replays.replays, d);
+                crate::replay_choice::choose(self.replays);
+            }
+            ReplaysPerPoint => {
+                self.replays.per_point = cycle(&crate::replay_choice::PER_POINT, self.replays.per_point, d);
+                crate::replay_choice::choose(self.replays);
+            }
             // M140: Ask / Always / Never, Never being the older Check for Updates off
             UpdateCheck => {
                 let a = cycle(&ASK_VALUES.map(|(a, _)| a), self.updates(), d);
@@ -680,7 +756,7 @@ impl Settings {
             Mesh => g.mesh = cycle(&MESHES, g.mesh, d),
             // M180: changes only through its confirm popup (`Menu::switch_step`): the game restarts on the disc
             // F55: Name and Relay are `online.txt`'s (`Menu::online_row_step`)
-            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay => {}
+            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay | TouchEdit => {}
         }
     }
 
@@ -718,6 +794,7 @@ impl Settings {
     pub(super) fn value(&self, o: Opt) -> String {
         let g = &self.graphics;
         match o {
+            TouchEdit => if locked(o) { "Off" } else { "Edit" }.into(),
             _ if locked(o) => "Off".into(),
             Display => if g.windowed { "Window" } else { "Fullscreen" }.into(),
             Aspect => ASPECTS[self.aspect as usize].into(),
@@ -749,14 +826,17 @@ impl Settings {
             Downloads => on_off(self.upscaled_downloads),
             AtOnce => at_once_name(self.downloads as usize),
             OnlineMods => ASK_VALUES.iter().find(|(a, _)| *a == self.online_mods).unwrap().1.into(),
-            Chat => on_off(self.chat),
             NetDelay => net_delay_name(self.net_delay as usize),
             Renderer => RENDERERS[self.renderer as usize].1.into(),
             Rendering => crate::render_mode::MODES[self.software as usize].1.into(),
             Vibration => on_off(self.vibration),
+            TouchLayout => if self.touch_classic { "Classic" } else { "Standard" }.into(),
+            TouchFixedStick => on_off(self.touch_fixed_stick),
             MatchRumble => on_off(self.match_rumble),
             Rules => crate::rules_choice::name(crate::rules_choice::chosen()).into(),
             MatchSpeed => crate::match_speed::name(crate::match_speed::chosen()).into(),
+            InstantReplays => self.replays.replays.name().into(),
+            ReplaysPerPoint => crate::replay_choice::per_point_name(self.replays.per_point),
             BaseDisc => base_value(),
             UpdateCheck => ASK_VALUES.iter().find(|(a, _)| *a == self.updates()).unwrap().1.into(),
             FewerShadows => on_off(g.fewer_shadows),
@@ -764,7 +844,7 @@ impl Settings {
             // F55: `online.txt`'s, shown by `Menu::row_value`
             Name | Relay => String::new(),
             AddVoices => add_voices_value(),
-            SaveBugReport => bug_report_value().into(),
+            SaveBugReport => bug_report_value(),
         }
     }
 }
@@ -778,7 +858,7 @@ impl Menu {
     pub(super) fn step_page(&mut self, k: Press, out: &mut Vec<Effect>) {
         let o = page(self.screen).get(self.sel).copied().filter(|&o| !locked(o));
         // B411: Advanced is never picked (it opens its page); M165: nor Add Voices (it opens the file picker)
-        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc)) {
+        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc | TouchEdit)) {
             self.editing = None;
         }
         // F55: Name and Relay are `online.txt`'s, not `Settings`' (`online::settings`)
@@ -810,7 +890,6 @@ impl Menu {
                 if self.settings != was {
                     let shown = self.settings.upscaled_textures && !self.settings.graphics.original;
                     self.settings = was;
-                    crate::chat::HIDDEN.store(!was.chat, std::sync::atomic::Ordering::Relaxed);
                     crate::audio::EMOTE_VOICES.store(was.emote_voices, std::sync::atomic::Ordering::Relaxed);
                     crate::play::rumble::ON.store(was.match_rumble, std::sync::atomic::Ordering::Relaxed);
                     crate::voices::choose(was.voice_language);
@@ -819,6 +898,7 @@ impl Menu {
                     }
                     crate::rules_choice::choose_soon(was.rules);
                     crate::match_speed::choose(was.match_speed);
+                    crate::replay_choice::choose(was.replays);
                     out.push(Effect::SaveSettings);
                 }
                 out.push(Effect::Sound(1));
@@ -841,6 +921,11 @@ impl Menu {
         // T35: Save Bug Report writes the report at once and shows where it went
         if k.ok && o == Some(SaveBugReport) {
             save_bug_report();
+            out.push(Effect::Sound(2));
+            return;
+        }
+        if k.ok && o == Some(TouchEdit) {
+            super::super::touch_pad::EDITING.store(true, std::sync::atomic::Ordering::Relaxed);
             out.push(Effect::Sound(2));
             return;
         }
@@ -1070,6 +1155,7 @@ fn band(s: Screen) -> [f32; 3] {
         Screen::Controls => 0xe8862e,
         Screen::ModSettings => 0x3aa45a,
         Screen::Gameplay => 0x1f9fae,
+        Screen::TouchControls => 0xc84a9a,
         _ => look::BLUE,
     })
 }
@@ -1332,6 +1418,10 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let opts = page(m.screen);
     let z = zoom(&m.grid).1;
     look::backdrop(d);
+    // F110: Edit Touch Layout opened from the menus: the backdrop alone under the pad being edited
+    if super::super::touch_pad::editing() && !super::super::touch_pad::in_match() {
+        return;
+    }
     let n0 = d.out.len();
     let (list, side) = chrome(d, m, opts.len(), page_name(m.screen), "Changes apply right away");
     let top = page_view(m);
@@ -1381,9 +1471,9 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             value = format!("{value} ({running})");
         }
         let editing = on && m.editing.is_some() && !locked(o);
-        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name) || o == BaseDisc && !listed(o) {
+        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name | TouchEdit) || o == BaseDisc && !listed(o) {
             // (a way in, not a value: no arrows; B707: Rendering's ✕ asks, ◀ ▶ do nothing)
-            look::steps(d, vb, false, &value, size, false, [false; 2]);
+            look::steps(d, vb, false, &value, size, locked(o), [false; 2]);
         } else if listed(o) {
             // B498: a dropdown's pill: its value and a ▼ (▲ blue while its list is open)
             let shown = on && m.listing.is_some();
@@ -1789,8 +1879,8 @@ pub(super) fn controls_layout(d: &mut Draw, m: &Menu, bind: &controls::Bindings,
             "emote_down" => "Emote: Game Lost".into(),
             "emote_left" => "Emote: Point Won".into(),
             "emote_right" => "Emote: Point Lost".into(),
-            // B655: □ does nothing in a match (no instant replays yet, B72), only the menus' delete / swap
-            "replay" => "Menu: delete / swap".into(),
+            // B983: □ replays the last point after it (instant replays), and deletes / swaps on the menus
+            "replay" => "Replay last point / menu delete".into(),
             _ => n[..1].to_uppercase() + &n[1..],
         })
         .collect();
@@ -2401,7 +2491,7 @@ mod tests {
         assert_eq!(at(0.14, 0.02, 0.6), None);
         assert_eq!(at(0.14, 0.02, 1.0), Some(pointer::Act::Tab(0)));
         let mut set = Settings::default();
-        assert_eq!((set.menu_scale(1440.0), set.menu_scale(2160.0), set.value(MenuSize).as_str()), (1.0, 0.8, "Auto"));
+        assert_eq!((set.menu_scale(1080.0), set.menu_scale(2160.0), set.value(MenuSize).as_str()), (1.0, 0.8, "Auto"));
         set.step(MenuSize, 1);
         assert_eq!((set.menu_scale(2160.0), set.value(MenuSize).as_str()), (0.5, "50%"));
         set.step(MenuSize, -1);
@@ -2416,7 +2506,7 @@ mod tests {
     #[test]
     fn choices_are_each_rows_own_values() {
         let all = [DISPLAY, &[Display, Renderer], GRAPHICS, ADVANCED, SOUND, MODS, GAMEPLAY].concat();
-        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | Name | Relay)) {
+        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | Name | Relay | TouchEdit)) {
             let mut s = Settings::default();
             let want = choices(o);
             let seen: Vec<_> = (0..want.len()).map(|_| (s.value(o), s.step(o, 1)).0).collect();
@@ -2528,12 +2618,19 @@ mod tests {
         assert_eq!(m.settings.value(AddVoices), "Choose disc");
     }
 
-    /// T35: Gameplay's Save Bug Report row (not in the browser): a button, never picked or changed with ◀ ▶, before
+    /// B962: the bug report statics are shared: their tests take turns.
+    static BUG_REPORT_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// B962: the data folder a test's Save Bug Report press writes to (the game's own isn't set in tests).
+    pub(super) static BUG_REPORT_DATA: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+    /// T35: Gameplay's Save Bug Report row (not in the browser): a button, never picked or changed with ◀ ▶, just before
     /// Vibration; ✕ writes the report at once (none in tests: no data folder, so "Not saved" with the reason under it).
     #[test]
     fn save_bug_report_row() {
+        let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        *BUG_REPORT.lock().unwrap() = None;
         let rows = [GAMEPLAY, GAMEPLAY_60, GAMEPLAY_BASE, GAMEPLAY_60_BASE];
-        assert!(rows.iter().all(|r| r[r.len() - 2] == SaveBugReport && r[r.len() - 1] == Vibration));
+        assert!(rows.iter().all(|r| r.last() == Some(&SaveBugReport)));
         assert!(choices(SaveBugReport).is_empty() && !listed(SaveBugReport) && !fixed(SaveBugReport));
         let i = page(Screen::Gameplay).iter().position(|&o| o == SaveBugReport).unwrap();
         let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
@@ -2546,6 +2643,34 @@ mod tests {
         assert!(m.editing.is_none() && m.settings == was && fx.contains(&Effect::Sound(2)), "{fx:?}");
         assert_eq!(m.settings.value(SaveBugReport), "Not saved");
         assert!(bug_report_note().is_some_and(|n| n.contains("no data folder")));
+    }
+
+    /// B962: two Save Bug Report presses in a row each write a report of their own, and the row shows the second.
+    #[test]
+    fn bug_reports_in_a_row() {
+        let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let data = std::env::temp_dir().join(format!("hst-b962-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        let saved = || std::fs::read_dir(data.join(crate::bug_record::report::DIR)).map_or(0, |d| d.count());
+        let before = BUG_REPORTS_SAVED.load(std::sync::atomic::Ordering::Relaxed);
+        *BUG_REPORT_DATA.lock().unwrap() = Some(data.clone());
+        let i = page(Screen::Gameplay).iter().position(|&o| o == SaveBugReport).unwrap();
+        let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
+        let mut notes = Vec::new();
+        for n in 1..=2 {
+            let fx = m.step(Dev::Keys, press(|k| &mut k.ok));
+            assert!(fx.contains(&Effect::Sound(2)), "press {n}: {fx:?}");
+            assert_eq!(saved(), n, "press {n} wrote no report of its own");
+            notes.push(bug_report_note().unwrap());
+        }
+        assert_ne!(notes[0], notes[1], "the second press showed nothing new");
+        assert_eq!(BUG_REPORTS_SAVED.load(std::sync::atomic::Ordering::Relaxed), before + 2);
+        assert!(bug_report_value().starts_with("Saved ("), "{}", bug_report_value());
+        assert!(notes[1].contains("its folder opened with the first one") || cfg!(any(target_os = "ios", target_os = "android")), "{}", notes[1]);
+        assert_eq!(BUG_REPORT_FOLDER.lock().unwrap().as_deref(), Some(std::fs::canonicalize(data.join(crate::bug_record::report::DIR)).unwrap().as_path()));
+        *BUG_REPORT_DATA.lock().unwrap() = None;
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     /// added3: the Sound page's Voice Language row: the disc's voices (English) until another release's are added, so ◀ ▶
@@ -2798,5 +2923,72 @@ mod tests {
         assert_eq!((s.value(AtOnce).as_str(), s.downloads_at_once(), Settings::parse(&s.text()) == s), ("1", 1, true));
         // B411: Sway LOD is gone; an old settings.txt's key is ignored
         assert_eq!(Settings::parse(&format!("{}sway_lod = on\n", s.text())), s);
+    }
+
+    /// F107: Gameplay's Instant Replays and Replays per Point: on the page, saved, their dropdowns inside the view at
+    /// any aspect (wide, 4:3, a phone either way up), on the list under or over their row, and a tapped choice picked.
+    #[test]
+    fn replay_rows() {
+        let mut s = Settings::default();
+        assert_eq!((s.value(InstantReplays).as_str(), s.value(ReplaysPerPoint).as_str()), ("On", "1"));
+        assert_eq!(choices(InstantReplays), ["On", "Asked Only", "Off"]);
+        assert_eq!(choices(ReplaysPerPoint), ["1", "2", "3", "Unlimited"]);
+        s.step(InstantReplays, -1);
+        s.step(ReplaysPerPoint, -1);
+        assert_eq!((s.value(InstantReplays).as_str(), s.value(ReplaysPerPoint).as_str()), ("Off", "Unlimited"));
+        assert!(Settings::parse(&s.text()) == s && s.text().contains("instant_replays = off\nreplays_per_point = unlimited"));
+        crate::replay_choice::choose(Default::default());
+        let t = super::super::pointer::tests::text_with_mods(0);
+        let rows = page(Screen::Gameplay);
+        for o in [InstantReplays, ReplaysPerPoint] {
+            let sel = rows.iter().position(|&r| r == o).expect("on the Gameplay page");
+            for a in [4.0, 21.0 / 9.0, 16.0 / 9.0, 4.0 / 3.0, 9.0 / 16.0, 0.4] {
+                let mut m = Menu { screen: Screen::Gameplay, sel, grid: Grid::fit(a), ..default() };
+                m.step(Dev::Keys, press(|k| &mut k.ok));
+                let d = super::super::drawn(&m, &t, &controls::Bindings::default(), &[], 0, 0.0);
+                let hits: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, pointer::Act::Row(..))).collect();
+                assert_eq!(hits.len(), choices(o).len(), "{o:?} {a}");
+                let [l, top, r, b] = m.grid.view;
+                let row = page_row(m.screen, boxes(&m.grid, rows.len()).0, rows.len(), sel, page_top(&m)).unwrap();
+                for h in &hits {
+                    let [x, y, w, hh] = h.rect;
+                    assert!(x >= l && x + w <= r && y >= top && y + hh <= b && hh >= 10.0, "{o:?} {a}: {:?} out of {:?}", h.rect, m.grid.view);
+                    assert!(y >= row[1] + row[3] || y + hh <= row[1], "{o:?} {a}: over its row");
+                }
+                let want = choices(o)[1].clone();
+                m.point(Dev::Keys, hits[1].act, true);
+                assert_eq!(m.settings.value(o), want, "{o:?} {a}");
+            }
+        }
+        crate::replay_choice::choose(Default::default());
+    }
+
+    /// F109: on a touch screen Settings ends with a Touch Controls tab holding the pad's rows (Vibration last; only
+    /// Vibration in the browser), and Gameplay keeps none of them; without touch there's no such tab or page.
+    #[test]
+    fn touch_controls_page() {
+        let want: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchLayout, TouchFixedStick, TouchEdit, Vibration] };
+        assert_eq!(touch_rows(true), want);
+        assert!(touch_rows(false).is_empty());
+        let on = tabs_on(true);
+        assert_eq!(on.last(), Some(&("Touch Controls", Screen::TouchControls)));
+        assert_eq!(&on[..on.len() - 1], tabs_on(false));
+        assert!(tabs_on(false).iter().all(|t| t.1 != Screen::TouchControls));
+        for rows in [GAMEPLAY, GAMEPLAY_60, GAMEPLAY_BASE, GAMEPLAY_60_BASE] {
+            assert!(rows.iter().all(|o| !want.contains(o)), "{rows:?}");
+        }
+        assert_eq!(page(Screen::TouchControls), touch_rows(super::super::touch_page()));
+        assert_eq!(page_name(Screen::TouchControls), "Touch Controls");
+    }
+
+    /// F110: Edit Touch Layout isn't locked on a touch screen (the pad on show) with no match on (none runs in a
+    /// test), only while the pad's hidden; its help says nothing of the pause menu.
+    #[test]
+    fn touch_edit_opens_outside_a_match() {
+        assert!(!super::super::super::touch_pad::in_match());
+        assert!(!locked_with(TouchEdit, true));
+        assert!(locked_with(TouchEdit, false));
+        assert_eq!(locked(TouchEdit), !super::super::super::touch_pad::shown());
+        assert!(!about(TouchEdit).contains("pause"));
     }
 }

@@ -794,6 +794,8 @@ pub fn install(e: &Entry, root: &Path, upscaled: bool) {
     let (mut e, root) = (e.clone(), root.to_path_buf());
     let key = e.key();
     spawn(async move {
+        // B940: this thread only installs; the game's own disk reads and writes come first
+        crate::slow_disk::idle_io();
         let got = async {
             let m = match fetch(&e, &root, upscaled).await {
                 // re-uploaded since the listing (cached up to an hour): its meta.json now, and that zip
@@ -840,20 +842,61 @@ fn looks_candidates(lists: Vec<Vec<Entry>>, id: &str, looks: u64) -> Vec<Entry> 
     out
 }
 
+/// B920: why [`fetch_looks`] came back without the looks: `store_down` when the store couldn't be reached or a
+/// download failed (it may have them), else it hasn't them.
+#[derive(Debug)]
+pub struct LooksMiss {
+    pub why: String,
+    pub store_down: bool,
+}
+
 /// M125: an online lobby's mod `id` with the looks `looks`, from the store instead of its owner's device (a phone
 /// sending tens of MB over the relay is slow and drags its frame rate): a listed copy that may have them
 /// ([`looks_candidates`]) is downloaded without its upscaled set into `stage` (on disk, the browser's in memory), packed
 /// and hashed, and `done` hears the pack if it hashes to `looks` (else why not: the owner is asked instead). `stage`
 /// is cleared afterwards either way; `tell` hears how far a download is (bytes so far, of all it will fetch: B601).
-pub fn fetch_looks(id: String, looks: u64, stage: std::path::PathBuf, tell: impl Fn(u64, u64) + Send + Sync + 'static, done: impl FnOnce(Result<Vec<u8>, String>) + Send + 'static) {
+pub fn fetch_looks(id: String, looks: u64, stage: std::path::PathBuf, tell: impl Fn(u64, u64) + Send + Sync + 'static, done: impl FnOnce(Result<Vec<u8>, LooksMiss>) + Send + 'static) {
+    fetch_looks_until(id, looks, stage, Default::default(), tell, done);
+}
+
+/// How often a stoppable fetch ([`fetch_looks_until`]) looks at its stop flag.
+const STOP_CHECK: n0_future::time::Duration = n0_future::time::Duration::from_millis(100);
+
+/// B1020: [`fetch_looks`], given up as soon as `stop` is set (the lobby no longer wants these looks): the download
+/// ends where it is, `stage` is cleared, and `done` hears nothing.
+pub fn fetch_looks_until(id: String, looks: u64, stage: std::path::PathBuf, stop: std::sync::Arc<std::sync::atomic::AtomicBool>, tell: impl Fn(u64, u64) + Send + Sync + 'static, done: impl FnOnce(Result<Vec<u8>, LooksMiss>) + Send + 'static) {
     spawn(async move {
-        let got = async {
-            // no internet (a LAN lobby) or a store that hangs: the owner it is, soon
-            let lists = n0_future::time::timeout(n0_future::time::Duration::from_secs(15), lists()).await.map_err(|_| "the store didn't answer".to_string())??;
-            for e in looks_candidates(lists, &id, looks) {
-                let b = ranged_with(&e, &stage, !cfg!(target_arch = "wasm32"), |_, got, len| tell(got, len)).await.and_then(|m| crate::mods_online::pack(&m.dir));
+        let stopped = async {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                n0_future::time::sleep(STOP_CHECK).await;
+            }
+            None
+        };
+        let fetched = async { Some(looks_from_store(&id, looks, &stage, &tell).await) };
+        match n0_future::future::race(fetched, stopped).await {
+            Some(got) => done(got),
+            None => {
+                bevy::log::info!("store mod {id}: not wanted any more, stopped");
                 modfs::remove(&stage);
                 let _ = std::fs::remove_dir_all(&stage);
+            }
+        }
+    });
+}
+
+/// `fetch_looks`'s work: the pack of the store's mod `id` with the looks `looks`, staged under `stage`.
+async fn looks_from_store(id: &str, looks: u64, stage: &std::path::Path, tell: &(impl Fn(u64, u64) + Send + Sync)) -> Result<Vec<u8>, LooksMiss> {
+    {
+        let got = async {
+            let down = |why: String| LooksMiss { why, store_down: true };
+            // no internet (a LAN lobby) or a store that hangs: the owner it is, soon
+            let lists = n0_future::time::timeout(n0_future::time::Duration::from_secs(15), lists()).await.map_err(|_| down("the store didn't answer".into()))?.map_err(down)?;
+            // B920: a candidate whose download failed may have been the one: the store couldn't say it lacks the mod
+            let mut failed = None;
+            for e in looks_candidates(lists, id, looks) {
+                let b = ranged_with(&e, stage, !cfg!(target_arch = "wasm32"), |_, got, len| tell(got, len)).await.inspect_err(|err| failed = Some(err.clone())).and_then(|m| crate::mods_online::pack(&m.dir));
+                modfs::remove(stage);
+                let _ = std::fs::remove_dir_all(stage);
                 match b {
                     Ok(b) if crate::mods_online::hash(&b) == looks => {
                         FETCHED.lock().unwrap().insert(looks, serde_json::to_vec(&Stamp::of(&e)).unwrap());
@@ -863,10 +906,13 @@ pub fn fetch_looks(id: String, looks: u64, stage: std::path::PathBuf, tell: impl
                     Err(err) => bevy::log::info!("store mod {}: {err}", e.key()),
                 }
             }
-            Err(format!("the store has no {id} with these looks"))
+            Err(match failed {
+                Some(err) => down(format!("the store's {id} didn't download: {err}")),
+                None => LooksMiss { why: format!("the store has no {id} with these looks"), store_down: false },
+            })
         };
-        done(got.await);
-    });
+        got.await
+    }
 }
 
 /// `e`'s whole `mod.zip` downloaded, checked and installed on disk.
@@ -906,17 +952,18 @@ async fn download(e: &Entry, zip: &mut Zip) -> Result<(u64, String), String> {
 /// A download's zip until it's installed: `mods/.download-<author>-<id>.zip` beside the game (B339: one each, as
 /// several download at once), removed when dropped.
 #[cfg(not(target_arch = "wasm32"))]
-struct Zip(std::fs::File, std::path::PathBuf);
+struct Zip(std::fs::File, std::path::PathBuf, crate::slow_disk::Settle);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Zip {
     async fn create(root: &Path, whose: &str) -> Result<Self, String> {
         let p = root.join(format!(".download-{whose}.zip"));
         let f = std::fs::create_dir_all(root).and_then(|_| std::fs::File::create(&p)).map_err(|e| format!("can't write {}: {e}", p.display()))?;
-        Ok(Zip(f, p))
+        Ok(Zip(f, p, Default::default()))
     }
     async fn write(&mut self, b: &[u8]) -> Result<(), String> {
-        std::io::Write::write_all(&mut self.0, b).map_err(|e| format!("can't write {}: {e}", self.1.display()))
+        // B940: saved to disk as it comes, never more than `SETTLE_EVERY` waiting
+        std::io::Write::write_all(&mut self.0, b).and_then(|_| self.2.appended(&self.0, b.len() as u64)).map_err(|e| format!("can't write {}: {e}", self.1.display()))
     }
     async fn install(&self, root: &Path, id: &str, owner: &str) -> Result<Mod, String> {
         modfs::install_file(&self.1, root, Some(id), Some(owner))
@@ -1512,16 +1559,18 @@ pub fn open(what: &str) {
     return crate::android::open_url(what);
     #[cfg(target_os = "ios")]
     return crate::ios::open_url(what);
-    #[allow(unreachable_code)]
-    let mut c = if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]);
-        c
-    } else {
-        std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
-    };
-    if let Err(e) = detach(c.arg(what)).spawn() {
-        bevy::log::warn!("opening {what}: {e}");
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    {
+        let mut c = if cfg!(target_os = "windows") {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "start", ""]);
+            c
+        } else {
+            std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
+        };
+        if let Err(e) = detach(c.arg(what)).spawn() {
+            bevy::log::warn!("opening {what}: {e}");
+        }
     }
 }
 
@@ -2054,6 +2103,33 @@ mod tests {
         eprintln!("{} MB of looks from the store", b.len() >> 20);
         assert!(ask(h ^ 1).is_err());
         std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    /// B1020 against the real store (`HST_LIVE_LOOKS=<id>`, network): a lobby's fetch of store mod `id`'s looks
+    /// stopped once its download is under way ends there: `done` never hears it and the staged files are gone.
+    #[test]
+    fn live_looks_stop() {
+        let Ok(id) = std::env::var("HST_LIVE_LOOKS") else { return eprintln!("HST_LIVE_LOOKS unset (skipped)") };
+        let stage = std::env::temp_dir().join(format!("hst-looks-stop-{}", std::process::id()));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (told, heard) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // the looks a listed copy says it has (none said: any looks downloads the first copies)
+        let lists = crate::runtime().block_on(lists()).unwrap();
+        let looks = lists.iter().flatten().filter(|e| e.meta.id == id).find_map(|e| e.meta.looks.as_deref().and_then(|l| u64::from_str_radix(l, 16).ok())).unwrap_or(1);
+        fetch_looks_until(id, looks, stage.clone(), stop.clone(), move |got, len| {
+            let _ = told.send((got, len));
+        }, move |r| {
+            let _ = tx.send(r.is_ok());
+        });
+        let (got, len) = heard.iter().find(|&(got, _)| got > 0).expect("the download never started");
+        eprintln!("stopped at {got} of {len} bytes");
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_err(), "done heard a stopped fetch");
+        let more = heard.try_iter().count();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert_eq!(heard.try_iter().count(), 0, "still downloading after the stop ({more} reports before it took)");
+        assert!(!stage.exists() && modfs::files_under(&stage).is_empty());
     }
 
     /// M19 against the real store (`HST_LIVE_MINE=<account>`): that account's uploads, read only.

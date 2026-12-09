@@ -169,4 +169,44 @@ mod tests {
         // the bot rarely lobs back at a lobber (`lob_places_its_own_marker` covers the opponent's lobs)
         assert!(own_lobs >= 2, "1P: {own} shots, {own_lobs} lobs; the opponent's lobs: {their_lobs}");
     }
+
+    /// B943 (the user's report: a lob hit after a fault whistles on, repeating and oddly pitched): a fault's receiver
+    /// may still strike the ball after the call (B69), and a lob's whistle stops only at its bounce, so one still in
+    /// the air when the next serve is set up sounded on (re-pitched by the ball in the server's hand) until the next
+    /// hit. The bots' first fault, then a lob by the receiver during the call (as B69's test): its whistle starts
+    /// once, and nothing sounds from the second serve's set-up until that serve's hit.
+    #[test]
+    fn lob_after_a_fault_whistles_once() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut app = bot_match([false; 4]);
+        for _ in 0..60 * 60 * 10 {
+            app.world_mut().run_schedule(FixedUpdate);
+            let g = app.world().resource::<Game>();
+            if g.phase == Phase::Post && g.rally.faults == 1 {
+                break;
+            }
+        }
+        let g = &mut *app.world_mut().resource_mut::<Game>();
+        assert_eq!((g.phase.clone(), g.rally.faults), (Phase::Post, 1), "no fault");
+        let (receiver, server) = (g.score.receiver as usize, g.score.server as usize);
+        let started = g.whistle.1;
+        let at = g.players[server].pos;
+        strike(g, receiver, class::STROKE, kind::LOB, at, (1, 0, 0));
+        assert!(matches!(g.flight_sound, Some(hst_sim::sound::Flight::Whistle { .. })) && g.whistle == (true, started + 1), "the lob doesn't whistle: {:?} {:?}", g.flight_sound, g.whistle);
+        let mut serve = false;
+        for t in 0..60 * 10 {
+            app.world_mut().run_schedule(FixedUpdate);
+            let g = app.world().resource::<Game>();
+            assert!(g.whistle.1 == started + 1 || serve, "tick {t}: another whistle in the call");
+            serve |= g.phase == Phase::Serve;
+            // the second serve's hit (and its own flight sound, if any)
+            if serve && g.shots > 0 {
+                return;
+            }
+            assert!(!(serve && g.whistle.0), "tick {t}: the lob's whistle sounds on into the second serve (ball bounces {})", g.flight.bounces);
+        }
+        panic!("no second serve's hit");
+    }
 }

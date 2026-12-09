@@ -198,8 +198,8 @@ pub struct Netplay {
     report: Option<String>,
     note: Option<(String, f32)>,
     paused: bool,
-    /// The last hashed tick and its state's text (`snapshot::state_text`), for a desync's report.
-    pub(super) state: (u32, String),
+    /// The last hashed tick and its hash (its state is the newest `kept`, for a desync's report).
+    pub(super) state: (u32, u64),
     pub(super) stalled: f32,
     ended: f32,
     /// `HST_NET_MASH=seed`: this machine's seats press random buttons (unattended tests).
@@ -211,9 +211,9 @@ pub struct Netplay {
     pub(super) intro: Option<Lockstep>,
     /// A peer gone silent: waiting, a bot taking over, a rejoin (B196).
     pub recover: super::recover::Recover,
-    /// B738: the last [`KEEP`] hashed ticks' state text and state, for a desync's report (the last in-sync state to
-    /// replay from, this machine's text at the bad tick).
-    pub(super) kept: BTreeMap<u32, (String, Kept)>,
+    /// B738: the last [`KEEP`] hashed ticks' hash and state, for a desync's report (the last in-sync state to replay
+    /// from, this machine's text at the bad tick: B960 builds it from the state only then).
+    pub(super) kept: BTreeMap<u32, (u64, Kept)>,
     /// B738: the peers' state texts for their bad tick (`Msg::Diverged`), by peer: (tick, text, all pieces in).
     pub(super) theirs: BTreeMap<String, (u32, String, bool)>,
     /// B738: the desync report's file and contents, written again as the peers' texts come in.
@@ -250,7 +250,7 @@ impl Netplay {
             report: None,
             note: None,
             paused: false,
-            state: (0, String::new()),
+            state: (0, 0),
             stalled: 0.0,
             ended: 0.0,
             mash,
@@ -273,8 +273,8 @@ impl Netplay {
     }
 
     /// B738: the state hashed before tick `t` (a rollback's re-run replaces it), the oldest beyond [`KEEP`] dropped.
-    pub(super) fn keep(&mut self, t: u32, text: String, state: Kept) {
-        self.kept.insert(t, (text, state));
+    pub(super) fn keep(&mut self, t: u32, hash: u64, state: Kept) {
+        self.kept.insert(t, (hash, state));
         while self.kept.len() > KEEP {
             self.kept.pop_first();
         }
@@ -334,8 +334,11 @@ fn save_desync(w: &mut World, why: &str, bad: Option<u32>) -> String {
     };
     let pads: Vec<[[u8; 6]; 4]> = np.lock.log.iter().map(|t| t.map(wire)).collect();
     // the bad tick's state (else the last hashed) and the newest kept before it
-    let state = bad.and_then(|t| np.kept.get(&t).map(|k| (t, k.0.clone()))).unwrap_or_else(|| np.state.clone());
-    let before = np.kept.range(..bad.unwrap_or(u32::MAX)).next_back().map(|(&t, k)| (t, snapshot::fnv(&k.0), k.1.clone()));
+    let at = bad.filter(|t| np.kept.contains_key(t)).unwrap_or(np.state.0);
+    let now = np.kept.get(&at).map(|k| k.1.clone());
+    let before = np.kept.range(..bad.unwrap_or(u32::MAX)).next_back().map(|(&t, k)| (t, k.0, k.1.clone()));
+    let state = (at, now.map_or_else(String::new, |k| with_kept(w, &k, snapshot::state_text)));
+    let np = w.resource::<Netplay>();
     let mut json = serde_json::json!({ "why": why, "room": np.room, "me": np.me, "pads": pads, "state_tick": state.0, "state": state.1 });
     let from = np.me.clone();
     if let Some((t, hash, kept)) = before {
@@ -413,12 +416,17 @@ fn heard_text(w: &mut World, from: String, tick: u32, text: String, last: bool) 
 
 /// B738: a kept state as `snapshot::encode` bytes (the match is put back as it is now), as `rollback::confirmed`.
 fn encode_kept(w: &mut World, kept: &Kept) -> Vec<u8> {
+    with_kept(w, kept, snapshot::encode)
+}
+
+/// `f` of the world with a kept state in it; the match is put back as it is now.
+fn with_kept<T>(w: &mut World, kept: &Kept, f: impl FnOnce(&mut World) -> T) -> T {
     let (now, queue) = (snapshot::save(w), w.get_resource::<Replay>().cloned());
     snapshot::restore(w, &kept.0);
     if let Some(q) = &kept.1 {
         w.insert_resource(q.clone());
     }
-    let data = snapshot::encode(w);
+    let data = f(w);
     snapshot::restore(w, &now);
     if let Some(q) = queue {
         w.insert_resource(q);
@@ -482,8 +490,10 @@ pub fn take(w: &mut World, e: Event) {
                 desync(w, bad);
             }
         }
-        Event::Match(_, Msg::Pause(open)) => {
+        Event::Match(_, Msg::Pause(open, by)) => {
             np.paused = open;
+            // F108: who paused, for the pause screen to show and guard
+            w.insert_resource(front_end::PausedBy(by.filter(|_| open)));
             front_end::set_paused(w, open);
         }
         Event::Datagram(from, data) => super::rollback::heard(w, from, &data),
@@ -614,15 +624,14 @@ pub fn gate(w: &mut World) -> bool {
     }
     let t = np.lock.tick;
     if t % HASH_EVERY == 0 {
-        let text = snapshot::state_text(w);
-        let h = snapshot::fnv(&text);
+        let h = snapshot::state_hash(w);
         if t % (HASH_EVERY * 60) == 0 {
             info!("online tick {t}: hash {h:016x}");
         }
         let kept = std::sync::Arc::new((snapshot::save(w), super::instant_replay::playing(w).then(|| w.get_resource::<Replay>().cloned()).flatten()));
         let mut np = w.resource_mut::<Netplay>();
-        np.keep(t, text.clone(), kept);
-        np.state = (t, text);
+        np.keep(t, h, kept);
+        np.state = (t, h);
         np.out.push(Msg::Hash { tick: t, hash: h });
         if let Some(bad) = np.lock.own_hash(t, h) {
             desync(w, bad);
@@ -716,6 +725,9 @@ pub(super) fn run_on(w: &mut World, now: [Pad; 4], last: [Pad; 4]) {
 
 fn setup(mut commands: Commands, np: Option<Res<Netplay>>) {
     let Some(np) = np else { return };
+    // B958: this launch's log outlives the launches after it, for a report about the match
+    #[cfg(unix)]
+    hst_base::logfile::keep_online();
     if np.room.lockstep {
         commands.insert_resource(crate::mode::Gate(gate));
     } else {
@@ -741,11 +753,13 @@ fn watch(w: &mut World) {
     let remote = w.get_resource::<super::rollback::Rollback>().map(|r| r.remote_seats());
     let dt = w.resource::<Time<Real>>().delta_secs();
     let open = front_end::paused(w);
+    // F108: this machine's pauser goes with the pause
+    let by = w.get_resource_mut::<front_end::PausedBy>().and_then(|mut p| p.0.take()).filter(|_| open);
     let result = w.get_resource::<Game>().is_some_and(|g| g.match_stats.result.is_some());
     let mut np = w.resource_mut::<Netplay>();
     if open != np.paused {
         np.paused = open;
-        np.out.push(Msg::Pause(open));
+        np.out.push(Msg::Pause(open, by));
     }
     if np.end.is_some() {
         np.ended += dt;
@@ -898,12 +912,15 @@ pub fn flags(room: &Room, me: &str, devices: &[Option<super::controls::Seat>], e
     a.extend(super::first_server::FirstServer(room.first_server).flag().into_iter().flatten());
     // M176: the host's Match Speed
     a.extend(crate::match_speed::flags(room.match_hz()));
+    // F107: the host's Instant Replays (□'s replays per point are one online, whatever the setting: `instant_replay`)
+    a.extend(crate::replay_choice::flags(crate::replay_choice::Choice { replays: crate::replay_choice::Replays::from_byte(room.replays), ..Default::default() }));
     // B370: the select's hand toggles, by match slot
     if order.iter().any(|&s| pick(s).is_some_and(|p| p.swap)) {
         a.extend(["--swap-hands".into(), order.iter().map(|&s| if pick(s).is_some_and(|p| p.swap) { "1" } else { "0" }).collect::<Vec<_>>().join(",")]);
     }
-    // B40g3: the host's handicaps, by match slot
-    if let Some(h) = super::handicap::Handicaps::flag(&order.iter().map(|&s| pick(s).map_or(0, |p| p.handicap)).collect::<Vec<_>>()) {
+    // B40g3, K23: the host's handicaps (grades, else the old weights), by match slot
+    let handicaps: Vec<(u8, crate::grades::Handicap)> = order.iter().map(|&s| pick(s).map_or((0, Default::default()), |p| (p.handicap, p.grades))).collect();
+    if let Some(h) = super::handicap::Handicaps::seats(&handicaps) {
         a.extend(["--handicap".into(), h]);
     }
     a.extend(extra.iter().cloned());
@@ -1128,6 +1145,26 @@ mod tests {
         assert_eq!((flag(&room, "g"), flag(&room, "host")), (Some("0,2,1,0".into()), Some("0,2,1,0".into())));
     }
 
+    /// K23: the host's handicap grades and assist reach every peer's match by match slot, in place of a seat's old
+    /// weights; they read back as the same handicaps.
+    #[test]
+    fn flags_carry_the_handicap_grades() {
+        use crate::grades::Handicap;
+        use crate::net::{Pick, Seat};
+        let s = |peer: &str| Some(Seat { peer: peer.into(), pick: Pick::disc(0, 0) });
+        let mut room = Room { doubles: true, seats: vec![s("host"), s("g"), s("cpu"), s("g")], ..Default::default() };
+        let flag = |room: &Room, me| {
+            let a = flags(room, me, &[None, None], &[]);
+            a.iter().position(|x| x == "--handicap").map(|i| a[i + 1].clone())
+        };
+        let fb = Handicap::parse("F---B+").unwrap();
+        room.seats[1].as_mut().unwrap().pick.handicap = 1;
+        room.seats[2].as_mut().unwrap().pick.grades = fb;
+        assert_eq!((flag(&room, "g"), flag(&room, "host")), (Some("0,F---B+,----1,0".into()), Some("0,F---B+,----1,0".into())));
+        let back = super::super::handicap::Handicaps::parse(&flag(&room, "g").unwrap());
+        assert_eq!(back.0, [Handicap::default(), fb, Handicap::from_weights(1), Handicap::default()]);
+    }
+
     /// The host's Markers Off reaches every peer's match.
     #[test]
     fn flags_carry_markers_off() {
@@ -1138,6 +1175,24 @@ mod tests {
         assert!(!off(&room));
         room.no_marks = true;
         assert!(off(&room));
+    }
+
+    /// F107: the host's Instant Replays reaches every peer's match (nothing at the default On).
+    #[test]
+    fn flags_carry_instant_replays() {
+        use crate::net::{Pick, Seat};
+        let s = |peer: &str| Some(Seat { peer: peer.into(), pick: Pick::disc(0, 0) });
+        let mut room = Room { seats: vec![s("host"), s("g")], ..Default::default() };
+        let said = |room: &Room| {
+            let a = flags(room, "g", &[None], &[]);
+            a.iter().position(|f| f == "--replays").map(|i| a[i + 1].clone())
+        };
+        assert_eq!(said(&room), None);
+        assert!(!serde_json::to_string(&room).unwrap().contains("replays"));
+        room.replays = crate::replay_choice::Replays::Off.byte();
+        assert_eq!(said(&room).as_deref(), Some("off"));
+        room.replays = crate::replay_choice::Replays::Asked.byte();
+        assert_eq!(said(&room).as_deref(), Some("asked"));
     }
 
     /// M176: the host's Match Speed reaches every peer's match (nothing at the default 60, so a 60 Hz lobby's wire and
@@ -1442,12 +1497,61 @@ mod tests {
             app_in(room, me, None)
         }
 
+        /// T62: how many of these tests hold match apps at once. Each holds 0.4-1 GB (two to four machines' matches
+        /// with their disc data); all of them at once came to 8 GB and the merge's memory watch ended the run.
+        /// T64: `HST_NETPLAY_MATCHES` overrides it.
+        fn match_turns() -> usize {
+            std::env::var("HST_NETPLAY_MATCHES").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(3)
+        }
+
+        /// T123: a match test's heavy turn (`heavy_tests`), MB: most of them peak at 500-600 alone. The bigger ones
+        /// take theirs at their start with [`BIG_MATCH_MB`].
+        const MATCH_MB: u32 = 600;
+
+        /// T123: the heavy turn of the match tests that peak at 700 MB to 1 GB alone (T58's measures).
+        const BIG_MATCH_MB: u32 = 1000;
+
+        /// T62: the match turns in use, and the wait for one.
+        static MATCH_TURNS_USED: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+        /// T62: a match turn, given back when its test's thread ends (pass, fail or panic).
+        struct MatchTurn;
+
+        impl Drop for MatchTurn {
+            fn drop(&mut self) {
+                let (used, freed) = &MATCH_TURNS_USED;
+                *used.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                freed.notify_one();
+            }
+        }
+
+        thread_local! {
+            /// T62: this test's match turn, once its first match app is built.
+            static TURN: std::cell::RefCell<Option<MatchTurn>> = const { std::cell::RefCell::new(None) };
+        }
+
+        /// T62: waits for a match turn before this test's first match app (its later ones share it), so at most
+        /// [`match_turns`] tests hold matches at once.
+        fn take_match_turn() {
+            if TURN.with_borrow(Option::is_some) {
+                return;
+            }
+            // T123: the heavy turn first (`heavy_tests`' lock order); the tests bigger than this took theirs already
+            crate::play::heavy_tests::take(MATCH_MB);
+            let (used, freed) = &MATCH_TURNS_USED;
+            let mut n = freed.wait_while(used.lock().unwrap_or_else(|e| e.into_inner()), |n| *n >= match_turns()).unwrap_or_else(|e| e.into_inner());
+            *n += 1;
+            drop(n);
+            TURN.set(Some(MatchTurn));
+        }
+
         /// The folder with a mod's looks, if this machine has it (`None`: the stand-in, as a peer that declined them).
         type Looks<'a> = &'a dyn Fn(&crate::mods_online::Wire) -> Option<std::path::PathBuf>;
 
         /// `app`, or with `looks` the room's own line-up as `flags` starts it (court, costumes, sets, the seats' mods by
         /// `looks`); the setup's seed and weather stay the harness's (`main.rs` draws those).
         fn app_in(room: &Room, me: &str, looks: Option<Looks>) -> App {
+            take_match_turn();
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, AssetPlugin::default()));
             app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -1653,6 +1757,9 @@ mod tests {
                 let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("saved")).unwrap();
                 assert!(saved["pads"].as_array().unwrap().len() >= 120);
                 assert!(saved["why"].as_str().unwrap().starts_with("Out of sync at tick 120 "), "{}", saved["why"]);
+                // B960: the bad tick's state text, written from its kept state only now
+                assert_eq!(saved["state_tick"], 120);
+                assert!(saved["state"].as_str().unwrap().starts_with("Some(Game {"), "{}", &saved["state"].as_str().unwrap()[..40]);
                 std::fs::remove_file(&path).unwrap();
                 // B276: going out of sync again after the note is down notes it, but the match's report isn't saved again
                 let t = a.world().resource::<Netplay>().state.0 + 30;
@@ -1759,7 +1866,7 @@ mod tests {
                 CLOUDS.set(Some(clouds));
                 let mut b = app_in(&room, "replay", Some(&looks));
                 let text = super::super::snapshot::state_text(b.world_mut());
-                let h = super::super::snapshot::fnv(&text);
+                let h = super::super::snapshot::state_hash(b.world_mut());
                 if let Ok(f) = std::env::var("HST_DESYNC_START") {
                     std::fs::write(f, &text).unwrap();
                 }
@@ -1839,7 +1946,7 @@ mod tests {
             for (t, &hash) in hashes.iter().enumerate() {
                 let w = a.world_mut();
                 let now = snapshot::state_text(w);
-                if snapshot::fnv(&now) != hash {
+                if snapshot::state_hash(w) != hash {
                     let (mut b, _) = straight(t);
                     let text = snapshot::state_text(b.world_mut());
                     let at = text.bytes().zip(now.bytes()).position(|(x, y)| x != y).unwrap_or(text.len().min(now.len()));
@@ -1947,10 +2054,12 @@ mod tests {
             let mut a = app_in(room, "replay", looks);
             a.world_mut().remove_resource::<Netplay>();
             super::super::snapshot::decode(a.world_mut(), &data).expect("the snapshot loads");
-            let h = super::super::snapshot::fnv(&super::super::snapshot::state_text(a.world_mut()));
+            let h = super::super::snapshot::state_hash(a.world_mut());
             let logged = saved["snapshot_hash"].as_str().unwrap_or_default();
             println!("tick {t}: the saved in-sync state put in, hash {h:016x} (the saving machine's {logged})");
-            assert_eq!(format!("{h:016x}"), logged, "the snapshot doesn't hash as it did on the saving machine");
+            // B960: a report from before B960 logged FNV over the state text
+            let old = super::super::snapshot::fnv(&super::super::snapshot::state_text(a.world_mut()));
+            assert!(format!("{h:016x}") == logged || format!("{old:016x}") == logged, "the snapshot doesn't hash as it did on the saving machine");
             a
         }
 
@@ -2265,8 +2374,49 @@ mod tests {
             let checked = a.state.0.min(b.state.0);
             assert!(checked >= (n as u32).saturating_sub(120), "the checksums stopped at tick {checked} of {n}");
             let replays = apps[0].world().resource::<Game>().instant.replays;
-            assert!(to_the_end || replays > 1, "{replays} instant replays");
+            // F107: online □ replays a point once, so the mashed pads get one replay a point, not one after another
+            assert!(to_the_end || replays >= 1, "{replays} instant replays");
             eprintln!("in sync over {n} ticks, {reruns:?} ticks re-run, {replays} instant replays, {:.0?}", t0.elapsed());
+        }
+
+        /// B958: what a tick costs online beyond the tick itself, on this machine (µs): the tick, a state save (every
+        /// tick), a restore (each rollback), the state hash (every [`super::super::HASH_EVERY`]th tick), and a whole
+        /// rollback session's ticks at 150 ms round trip. `cargo test --release -p hst-play online_tick_costs --
+        /// --ignored --nocapture`
+        #[test]
+        #[ignore]
+        fn online_tick_costs() {
+            if !hst_data::fixture::has_iso() {
+                return;
+            }
+            use super::super::super::snapshot;
+            REPLAYS.set(false);
+            let mut t0 = None;
+            let mut apps = play_rollback_with(5, 1800, false, 0..0, |r, _| _ = (r == 0).then(|| t0 = Some(std::time::Instant::now())));
+            let online = t0.unwrap().elapsed().as_secs_f64() * 1e6;
+            let ticks: usize = apps.iter().map(|a| a.world().resource::<Netplay>().lock.log.len()).sum();
+            let reruns: u64 = apps.iter().map(|a| a.world().resource::<Rollback>().reruns).sum();
+            let w = apps[0].world_mut();
+            let us = |n: u32, f: &mut dyn FnMut()| {
+                let t = std::time::Instant::now();
+                for _ in 0..n {
+                    f();
+                }
+                t.elapsed().as_secs_f64() * 1e6 / n as f64
+            };
+            let mut s = snapshot::save(w);
+            let save = us(600, &mut || s = snapshot::save(w));
+            let restore = us(600, &mut || snapshot::restore(w, &s));
+            let hash = us(60, &mut || _ = snapshot::fnv(&snapshot::state_text(w)));
+            // B960: the hash as the match takes it now, from the values (`hash via text`: B958's, FNV over the text)
+            let streamed = us(60, &mut || _ = snapshot::state_hash(w));
+            let text = snapshot::state_text(w).len();
+            let tick = us(600, &mut || step(w));
+            eprintln!(
+                "B958 µs: tick {tick:.0}, save {save:.0}, restore {restore:.0}, hash via text {hash:.0}, hash {streamed:.0} ({text} bytes, /30 ticks: {:.0}); rollback session {:.0} per tick ({ticks} ticks + {reruns} re-runs over 2 machines)",
+                streamed / 30.0,
+                online / ticks as f64
+            );
         }
 
         /// B737: Netplay Delay is each machine's own: Auto is [`rollback::MAX_DELAY`] whatever the host measured,
@@ -2291,6 +2441,48 @@ mod tests {
             assert_eq!(a.lock.log[..n], b.lock.log[..n]);
             let checked = a.state.0.min(b.state.0);
             assert!(checked >= (n as u32).saturating_sub(120), "the checksums stopped at tick {checked} of {n}");
+        }
+
+        /// F107: online, □ replays a point once whatever Replays per Point says (both machines set to Unlimited here):
+        /// a mashed match's points each replay at most once and it goes on, and with replays asked for, rollback's
+        /// checksums and pads agree; a lockstep match replays in step too.
+        #[test]
+        fn online_a_point_replays_once() {
+            if !hst_data::fixture::has_iso() {
+                return;
+            }
+            REPLAYS.set(true);
+            let unlimited = crate::replay_choice::Choice { per_point: 0, ..Default::default() };
+            let (mut most, mut moved_on, mut was) = (0, 0, [0; 2]);
+            let room = room(crate::net::delay_for(std::time::Duration::from_millis(100)));
+            let apps = play_rollback_at(room.clone(), None, 3, 3000, false, 0..0, |round, apps| {
+                for (k, a) in apps.iter_mut().enumerate() {
+                    if round == 0 {
+                        a.insert_resource(unlimited);
+                    }
+                    let asked = a.world().resource::<Game>().instant.point_asked;
+                    most = most.max(asked);
+                    moved_on += i32::from(k == 0 && asked < was[k]);
+                    was[k] = asked;
+                }
+            });
+            assert_eq!(most, 1, "a point replayed more than once online");
+            assert!(moved_on >= 2, "the match didn't go on past its replays ({moved_on} points)");
+            let [a, b] = apps.each_ref().map(|a| a.world().resource::<Netplay>());
+            assert_eq!((a.end.as_deref(), b.end.as_deref()), (None, None));
+            let n = a.lock.log.len().min(b.lock.log.len()) - rollback::WINDOW;
+            assert_eq!(a.lock.log[..n], b.lock.log[..n]);
+            assert!(a.state.0.min(b.state.0) >= (n as u32).saturating_sub(120), "the checksums stopped");
+            let asked = apps.each_ref().map(|a| a.world().resource::<Game>().instant.asked);
+            assert!(asked[0] >= 2, "{asked:?} replays asked for");
+
+            let apps = play_room(room, 6, 2400, None);
+            let [a, b] = apps.each_ref().map(|a| a.world().resource::<Netplay>());
+            assert_eq!((a.end.as_deref(), b.end.as_deref()), (None, None));
+            let n = a.lock.log.len().min(b.lock.log.len());
+            assert_eq!(a.lock.log[..n], b.lock.log[..n]);
+            let g = apps.each_ref().map(|a| a.world().resource::<Game>().instant.clone());
+            assert!(g[0].asked >= 1 && g[0].point_asked <= 1, "lockstep: {} asked, {} this point", g[0].asked, g[0].point_asked);
         }
 
         /// B162: the guest's frame loop stops (a hidden browser tab, a minimised window) at tick 300 for `away` of real
@@ -2707,12 +2899,14 @@ mod tests {
         /// sync, in lockstep and with rollback; without the data they go apart (the control).
         #[test]
         fn a_japanese_disc_plays_a_us_hosts_match() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             crossplay(false);
         }
 
         /// M171: the other way round: a Japanese host, a guest on the US disc, the Japanese rules on both.
         #[test]
         fn a_us_disc_plays_a_japanese_hosts_match() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             crossplay(true);
         }
 
@@ -2905,6 +3099,7 @@ mod tests {
 
         #[test]
         fn a_slow_peer_leaves_three_others_at_full_speed() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             a_slow_peer(false);
         }
 
@@ -3099,6 +3294,7 @@ mod tests {
             if !hst_data::fixture::has_iso() {
                 return;
             }
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             let (kill, s) = (600, |x: f32| (x * 60.0) as u32);
             let mut apps = peers(true, kill + s(recover::SILENT) + 240, |round, apps, live| {
                 if round == kill {
@@ -3171,6 +3367,74 @@ mod tests {
                 let g = &a.world().resource::<Game>().score;
                 assert_eq!((g.sets, g.games), (save.head.summary.sets, save.head.summary.games), "{}", np.me);
             }
+            in_step(&[&apps[0], &apps[1]], 300);
+        }
+
+        /// B932: a saved match resumed with 2P's character changed in the lobby: both machines play the new character
+        /// (its own data, not the save's) from the save's score, in step.
+        #[test]
+        fn a_resumed_match_takes_a_changed_character_at_the_saved_score() {
+            if !hst_data::fixture::has_iso() {
+                return;
+            }
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
+            // a save of the match at a point's start, its score moved on to 3-2 · 30-15
+            let mut apps = peers(true, 240, |_, _, _| {});
+            let w = apps[0].world_mut();
+            let mut save = super::super::super::save_game::capture(w, super::super::super::save_game::Mode::Online, Vec::new()).expect("a point under way");
+            snapshot::decode(w, &save.state).unwrap();
+            {
+                let mut g = w.resource_mut::<Game>();
+                (g.score.games, g.score.points, g.score.games_played) = ([3, 2], [2, 1], 5);
+            }
+            save.state = snapshot::encode(w);
+            let save = std::sync::Arc::new(save);
+            // 2P (seat 1, match player 2) changed from character 1 to 9
+            let mut room = room(0);
+            room.seats[1].as_mut().unwrap().pick.char = 9;
+            room.resume = Some(super::super::offer(&save, &room));
+            let new = app(&room, "host");
+            let g = new.world().resource::<Game>();
+            let want = (g.chars.clone(), format!("{:?} {:?} {:?}", g.aim_stats[2], g.reaches[2], g.strong_hand[2]));
+            assert_eq!(g.chars[2], 9);
+            let mut apps: Vec<App> = ["host", "g"]
+                .iter()
+                .map(|&me| {
+                    let mut a = app(&room, me);
+                    a.insert_resource(Rollback::new(&room, me, step as fn(&mut _)).unwrap());
+                    a
+                })
+                .collect();
+            apps[0].world_mut().resource_mut::<Netplay>().recover.resume = Some(save.clone());
+            let mut wire: Vec<(String, u32, Event)> = Vec::new();
+            let me = |a: &App| a.world().resource::<Netplay>().me.clone();
+            let mut got = [None, None];
+            for round in 0..600u32 {
+                for (to, at, e) in std::mem::take(&mut wire) {
+                    if at > round {
+                        wire.push((to, at, e));
+                    } else if let Some(i) = (0..2).find(|&i| me(&apps[i]) == to) {
+                        take(apps[i].world_mut(), e);
+                    }
+                }
+                for i in 0..2 {
+                    let w = apps[i].world_mut();
+                    rollback::gate(w);
+                    recover::tick(w, 1.0 / 60.0);
+                    // the restart just taken on: the score and 2P's character data then
+                    if got[i].is_none() && !w.resource::<Netplay>().recover.hold {
+                        let g = w.resource::<Game>();
+                        got[i] = Some((g.score.sets, g.score.games, g.score.points, (g.chars.clone(), format!("{:?} {:?} {:?}", g.aim_stats[2], g.reaches[2], g.strong_hand[2]))));
+                    }
+                    let from = w.resource::<Netplay>().me.clone();
+                    wire.extend(rollback::outgoing(w).into_iter().map(|(to, d)| (to, round + 3, Event::Datagram(from.clone(), d))));
+                    let out = std::mem::take(&mut w.resource_mut::<Netplay>().out);
+                    let to = if from == "host" { "g" } else { "host" };
+                    wire.extend(out.into_iter().map(|m| (to.to_string(), round + 3, via(&from, to, m))));
+                }
+            }
+            let start = Some(([0, 0], [3, 2], [2, 1], want));
+            assert_eq!(got, [start.clone(), start], "both machines at the saved score with 2P's new character");
             in_step(&[&apps[0], &apps[1]], 300);
         }
 
@@ -3264,9 +3528,11 @@ mod tests {
         /// B198: rollback peers (as `paced`, one gate call a round) over a bad network: each datagram lost with
         /// probability `loss`, the rest `lag` rounds on their way (the match's messages too, never lost: a stream),
         /// one bigger than [`crate::net::DATAGRAM_MAX`] lost always (as iroh's), and nothing at all through the
-        /// rounds in `outage`. A round in which no peer runs a tick takes a 60th of a second of real time (ggrs
-        /// resends on its clock). Each peer's ticks run after every round, and the biggest datagram sent.
+        /// rounds in `outage`. A round is a 60th of a second by ggrs' clock (B494, T128: driven, not real time, so
+        /// a round that runs slow on a loaded machine changes nothing the peers see). Each peer's ticks run after
+        /// every round, and the biggest datagram sent.
         fn lossy(two: bool, loss: f64, lag: u32, down: u32, oneway: bool) -> (Vec<App>, Vec<Vec<usize>>, usize, std::ops::Range<u32>) {
+            ggrs::clock::drive(true);
             let mut room = room(0);
             let names: &[&str] = if two { &["host", "g"] } else { &["host", "h", "g", "k"] };
             if !two {
@@ -3297,7 +3563,7 @@ mod tests {
                 if round == outage.end.saturating_add(300) {
                     break;
                 }
-                let t0 = std::time::Instant::now();
+                ggrs::clock::advance(std::time::Duration::from_micros(16_667));
                 for (to, at, e) in std::mem::take(&mut wire) {
                     if at <= round {
                         take(apps[to].world_mut(), e);
@@ -3305,7 +3571,6 @@ mod tests {
                         wire.push((to, at, e));
                     }
                 }
-                let before: Vec<usize> = apps.iter().map(|a| a.world().resource::<Rollback>().frame()).collect();
                 for i in 0..apps.len() {
                     let w = apps[i].world_mut();
                     rollback::gate(w);
@@ -3324,10 +3589,8 @@ mod tests {
                     }
                     ran[i].push(apps[i].world().resource::<Rollback>().frame());
                 }
-                if apps.iter().zip(&before).all(|(a, &b)| a.world().resource::<Rollback>().frame() == b) {
-                    std::thread::sleep(std::time::Duration::from_micros(16_667).saturating_sub(t0.elapsed()));
-                }
             }
+            ggrs::clock::drive(false);
             (apps, ran, big, outage)
         }
 
@@ -3369,6 +3632,7 @@ mod tests {
 
         #[test]
         fn four_peers_on_a_bad_network() {
+            crate::play::heavy_tests::take(BIG_MATCH_MB);
             on_a_bad_network(false, false);
         }
 

@@ -21,10 +21,13 @@
 //! paused match (`main_menu/pause.rs`) to move devices between the human seats.
 //! `HST_PAUSE=<seconds>` opens it after that long (for `--shot`), with `HST_PAUSE_SETTINGS=settings|graphics|controls|assign`
 //! on that Settings screen (or the controller assignment), or with `HST_PAUSE_ASK=1` on the Quit the match? confirm.
+//! `HST_PAUSE_FOR=<seconds>` (P148) closes it again after that long, for pause → play frame logs.
 //! M194 (ours): "Save and Quit" (a local match, or the host's online one; the browser too, M198; F2: in the Quit
 //! confirm) saves the match as its point started (`save_game`) and shows "Match saved" in the dialog's style
 //! (`main_menu/pause.rs` `SavedBox`): the score where it picks up and how to go on; OK fades out to the menu.
 //! `HST_PAUSE_SAVE=1` (with `HST_PAUSE`) saves at once, for `--shot`.
+//! F108 (ours): with more than one person in the match, a tag over the dialog says who paused, and for half a second
+//! only the pauser's presses work the menu (`pauser.rs`); `HST_PAUSE_BY=<1..4>` (with `HST_PAUSE`) pauses as that seat.
 
 use bevy::prelude::*;
 use hst_data::{iso::Iso, xb::Archive};
@@ -39,6 +42,7 @@ use super::{Game, Pads};
 use crate::Args;
 use crate::audio::{Sound, SoundBank};
 
+mod pauser;
 mod plate;
 mod rules_tab;
 /// B750: the score board for the Continue screen's save cards.
@@ -111,6 +115,11 @@ const SAVE_LABEL: &str = "Save and Quit";
 const NOTES: [&str; 3] = ["Keep this match to continue later", "Drop this match and go to the menu", "Back to the pause menu"];
 const NOTE: usize = 19;
 const NOTE_W: usize = 448;
+/// F108: "P1 paused".."P4 paused" ([`pauser::WORDS`]), set as [`LABEL`] after the notes.
+const PAUSED_BY: usize = NOTE + NOTES.len();
+/// F108: the who-paused tag's pill over the dialog, and its gap to the box.
+const TAG_W: f32 = 176.0;
+const TAG_GAP: f32 = 8.0;
 /// The dialog's colours (ours, B141): rims, its fill, a pill's fill chosen and not.
 const INK: [f32; 3] = [15.0; 3];
 pub(super) const PANEL: [f32; 3] = [52.0, 44.0, 36.0];
@@ -249,6 +258,8 @@ struct Menu {
     save: bool,
     saving: bool,
     saved: Option<bool>,
+    /// F108: who paused, in a match of more than one person: their tag shows, the others' presses wait out its guard.
+    by: Option<pauser::Pauser>,
 }
 
 impl Menu {
@@ -258,6 +269,9 @@ impl Menu {
 
     /// One tick of the open menu with up/down held; returns the system sound to play.
     fn tick(&mut self, up: bool, down: bool) -> Option<usize> {
+        if let Some(p) = &mut self.by {
+            p.tick();
+        }
         if self.quitting.is_some() {
             self.quitting = self.quitting.map(|t| t + 1);
             return None;
@@ -397,6 +411,8 @@ struct View {
     words: [Option<[f32; 2]>; 4],
     /// B671a: the rules tab's size (`rules_tab.rs`) while any Offbeat rule is on.
     tab: Option<[f32; 2]>,
+    /// F108: the seat that paused, in a match of more than one person: its tag over the dialog.
+    by: Option<usize>,
 }
 
 /// B750: the old pause screen's score board (frame, plates, each set's games, the points), which the Continue screen's
@@ -498,7 +514,9 @@ const BOTTOM: f32 = 20.0;
 /// The gap between the box and the board, and how far left of the box the hand reaches; the rules tab's gap under the
 /// box.
 const GAP: f32 = 24.0;
-const HAND_ROOM: f32 = 44.0;
+/// F115: the hand drawn `HAND_IN` further left than the original's place, its tip clear of the box's edge.
+const HAND_ROOM: f32 = 56.0;
+const HAND_IN: f32 = 12.0;
 const TAB_GAP: f32 = 8.0;
 /// The room kept under the top bar (64 high) and over the key legend's strip, and at the sides.
 const BAR_H: f32 = 64.0;
@@ -506,6 +524,9 @@ const MARGIN: [f32; 2] = [6.0, 16.0];
 const SIDE: f32 = 8.0;
 /// F2 (the concept's): the court under the board and the dialog dimmed this much more than the original's 64.
 const DIM_ALPHA: i32 = 104;
+/// F115: how much of the sheet's "sets" and "games" words is "set" and "game" (sheet px, up to the gap before the "s").
+const SET_W: i32 = 30;
+const GAME_W: i32 = 49;
 
 /// F2: what the screen is laid out around: the live board's pictures' places (`match_stats::pause_board`, from y 0,
 /// centred on x 320) and the visible part of the 640×448 screen.
@@ -591,7 +612,7 @@ fn dialog(v: &View) -> (Vec<Quad>, f32, Vec<[f32; 4]>) {
         out.push(quad(note_tex(row), [0.0, 0.0, NOTE_W as f32, 32.0], [BOX_W / 2.0 - w / 2.0, end + NOTE_GAP, w, NOTE_H], UNCHOSEN.map(|c| c + 24.0), 128.0));
     }
     if let Some(r) = pills.get(sel) {
-        out.push(quad(HAND, [0.0, 0.0, 64.0, 32.0], [v.hand_x + r[0] - 48.0, r[1] + 8.0, 64.0, 32.0], WHITE, 128.0));
+        out.push(quad(HAND, [0.0, 0.0, 64.0, 32.0], [v.hand_x + r[0] - 48.0 - HAND_IN, r[1] + 8.0, 64.0, 32.0], WHITE, 128.0));
     }
     (out, h, pills)
 }
@@ -624,9 +645,11 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
     q(BAR, [48, 0, 16, 64], r(384, 0, 256, 64), WHITE, 128);
     q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128);
     q(TEXT, [(v.sets_to_win * 2 - 2) * 16, 40, 16, 24], r(176, 24, 16, 24), [127.0, 59.0, 59.0], 128);
-    q(TEXT, [0, 64, 56, 24], r(192, 24, 56, 24), WHITE, 128);
+    // F115: "1 set", "1 game": the word without its "s"
+    let (set_w, game_w) = (if v.sets_to_win == 1 { SET_W } else { 56 }, if v.games == 1 { GAME_W } else { 104 });
+    q(TEXT, [0, 64, set_w, 24], r(192, 24, set_w, 24), WHITE, 128);
     q(TEXT, [(v.games - 1) * 16, 40, 16, 24], r(248, 24, 16, 24), [127.0, 97.0, 24.0], 128);
-    q(TEXT, [0, 88, 104, 24], r(264, 24, 104, 24), WHITE, 128);
+    q(TEXT, [0, 88, game_w, 24], r(264, 24, game_w, 24), WHITE, 128);
     // B293 (ours): the court in the rules' yellow over the umpire, right of the rules, the court on the bar above its rim, the umpire under it
     q(COURT, [0, 0, 256, 32], r(408, 3, 192, 24), [127.0, 110.0, 40.0], 128);
     q(UMPIRE, [0, 0, 256, 32], r(424, 34, 160, 20), WHITE, 128);
@@ -634,7 +657,9 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
     let (dialog, box_h, pills) = dialog(v);
     let tab = v.tab;
     let cw = tab.map_or(BOX_W, |t| t[0].max(BOX_W));
-    let ch = box_h + tab.map_or(0.0, |t| TAB_GAP + t[1]);
+    // F108: who paused, a tag over the dialog (in the column, so it scales with it)
+    let top = if v.by.is_some() { PILL_H + TAG_GAP } else { 0.0 };
+    let ch = top + box_h + tab.map_or(0.0, |t| TAB_GAP + t[1]);
     let place = Place::new(&at.board, [cw, ch], at.vis);
     out.extend(at.board.iter().enumerate().map(|(i, &dst)| Quad { tex: Tex::Live(i), src: [0.0; 4], dst: place.map(dst), rgb: WHITE, alpha: 128.0 }));
     let dim = |out: &mut Vec<Quad>, alpha: i32| out.push(Quad { tex: DIM, src: [0.0, 0.0, 8.0, 8.0], dst: [0.0, 0.0, 640.0, 448.0], rgb: [0.0; 3], alpha: alpha as f32 });
@@ -647,16 +672,35 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
         return (out, Vec::new());
     }
     let dx = (cw - BOX_W) / 2.0;
-    out.extend(dialog.into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1], q.dst[2], q.dst[3]]), ..q }));
+    if let Some(seat) = v.by {
+        out.extend(tag(seat).into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1], q.dst[2], q.dst[3]]), ..q }));
+    }
+    out.extend(dialog.into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1] + top, q.dst[2], q.dst[3]]), ..q }));
     if let Some(t) = tab {
         let mut quads = Vec::new();
-        rules_tab_quads(&mut quads, [(cw - t[0]) / 2.0, box_h + TAB_GAP], t);
+        rules_tab_quads(&mut quads, [(cw - t[0]) / 2.0, top + box_h + TAB_GAP], t);
         out.extend(quads.into_iter().map(|q| Quad { dst: place.col(q.dst), ..q }));
     }
     if let Some(t) = v.fade {
         dim(&mut out, (128 * t / 60).min(128));
     }
-    (out, pills.into_iter().map(|[x, y, w, h]| place.col([x + dx, y, w, h])).collect())
+    (out, pills.into_iter().map(|[x, y, w, h]| place.col([x + dx, y + top, w, h])).collect())
+}
+
+/// F108: the who-paused tag in the dialog's units (its top-left at 0, 0, the box's width): a pill in the seat's
+/// colour with "P2 paused" on it, the menus' hand in that colour pointing at it as at a chosen row.
+fn tag(seat: usize) -> Vec<Quad> {
+    let colour = super::main_menu::COLOURS[seat];
+    let r = [(BOX_W - TAG_W) / 2.0, 0.0, TAG_W, PILL_H];
+    let mut out: Vec<Quad> = [INK, WHITE, colour]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, rgb)| super::pill::pill_pieces(i, r).into_iter().map(move |(src, dst)| Quad { tex: PILL, src, dst, rgb, alpha: 128.0 }))
+        .collect();
+    let (w, h) = (256.0 * FIT, 32.0 * FIT);
+    out.push(Quad { tex: Tex::Own(PAUSED_BY + seat), src: [0.0, 0.0, 256.0, 32.0], dst: [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h], rgb: WHITE, alpha: 128.0 });
+    out.push(Quad { tex: HAND, src: [0.0, 0.0, 64.0, 32.0], dst: [r[0] - 48.0, r[1] + 8.0, 64.0, 32.0], rgb: pauser::hand_tint(colour), alpha: 128.0 });
+    out
 }
 
 /// The match HUD's root nodes, hidden under the pause and result screens. Not B5b's composite node (aimed at its own
@@ -692,6 +736,11 @@ pub(super) fn set_paused(w: &mut World, open: bool) {
         return;
     }
     *m = if open { Menu::opened() } else { Menu::default() };
+    // F108: a peer's pauser (`netplay.rs` leaves it with the pause)
+    let by = w.get_resource_mut::<super::front_end::PausedBy>().and_then(|mut p| p.0.take());
+    if open && let Some(s) = by {
+        w.resource_mut::<Menu>().by = Some(pauser::Pauser::new(s as usize));
+    }
     if let Some(s) = w.get_resource::<Sound>() {
         s.hold(open);
         if open {
@@ -712,6 +761,7 @@ pub(super) fn set_paused(w: &mut World, open: bool) {
 /// The pause screen, with the match (`main.rs` `add_match`).
 pub fn plugin(app: &mut App) {
     app.init_resource::<Menu>()
+        .init_resource::<super::front_end::PausedBy>()
         .insert_resource(super::front_end::FrontEnd { paused, set_paused, face: super::main_menu::face })
         .add_systems(PostStartup, setup.after(super::setup))
         .init_resource::<Hits>()
@@ -791,6 +841,9 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
     for s in NOTES {
         art.push(super::word_label::label_w(&mut iso, &mut images, s, NOTE_W));
     }
+    for s in pauser::WORDS {
+        art.push(super::main_menu::pause::label(&mut iso, &mut images, s));
+    }
     let bank = SoundBank::load(&mut iso, "SND/SE/SYS/SYS_SE00.XB", "data/sound/SE/sys/sys_se00.hd").map(Arc::new);
     commands.insert_resource(Art(art, bank));
     commands
@@ -803,8 +856,9 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
 
 /// P39: the menu's quads while it's open (`pool`), none in play: UI layout walks hidden nodes too.
 fn pool(mut commands: Commands, menu: Res<Menu>, root: Query<Entity, With<Root>>, slots: Query<Entity, With<Slot>>) {
+    let show = menu.open && !super::touch_pad::editing();
     for r in &root {
-        crate::ui_pool::keep(&mut commands, r, menu.open, slots, POOL, |i| (Slot(i), crate::ui_pool::quad(), super::widescreen::Bleed::default(), super::widescreen::BleedOutside));
+        crate::ui_pool::keep(&mut commands, r, show, slots, POOL, |i| (Slot(i), crate::ui_pool::quad(), super::widescreen::Bleed::default(), super::widescreen::BleedOutside));
     }
 }
 
@@ -822,7 +876,7 @@ fn spent(pads: &mut Pads) {
 
 fn step(
     keys: Res<ButtonInput<KeyCode>>,
-    gamepads: Query<&Gamepad>,
+    gamepads: Query<(Entity, &Gamepad)>,
     time: Res<Time>,
     mut fixed: ResMut<Time<Fixed>>,
     g: Res<Game>,
@@ -836,19 +890,32 @@ fn step(
     mut hovered: Local<Option<Vec2>>,
     net: Option<Res<super::netplay::Netplay>>,
     bind: Option<Res<super::controls::Bindings>>,
-    (hits, mut board): (Res<Hits>, ResMut<PauseBoard>),
+    (hits, mut board, slots, mut pause_by): (Res<Hits>, ResMut<PauseBoard>, Res<super::controls::PadSlots>, ResMut<super::front_end::PausedBy>),
 ) {
-    let any = |b: GamepadButton| gamepads.iter().filter(|g| super::controls::readable(g)).any(|g| g.just_pressed(b));
+    // F108: each device's seat (the keyboard's, the pointer's with it); while the pauser's guard runs, only theirs count
+    let key_seat = slots.keys();
+    let pad_seat = |e: Entity| slots.0.iter().position(|s| *s == Some(e));
+    let guard = menu.by.filter(|_| menu.open);
+    let lets = |seat: Option<usize>| guard.is_none_or(|p| p.lets(seat));
+    let keys_on = lets(key_seat);
+    let readable = || gamepads.iter().filter(|(e, g)| super::controls::readable(g) && lets(pad_seat(*e))).map(|(_, g)| g);
+    let any = |b: GamepadButton| readable().any(|g| g.just_pressed(b));
     // pause: Esc / Start, or what Controls binds it to
     let bind = bind.as_deref().cloned().unwrap_or_default();
     let pause = super::controls::Action::Pause;
-    let start = bind.key_just_pressed(&keys, pause) || gamepads.iter().filter(|g| super::controls::readable(g)).any(|g| bind.pad_just_pressed(g, pause));
-    let confirm = keys.any_just_pressed([KeyCode::Enter, KeyCode::Space, KeyCode::KeyJ]) || any(GamepadButton::South);
-    let cancel = keys.any_just_pressed([KeyCode::Backspace, KeyCode::KeyK]) || any(GamepadButton::East);
+    // F108: the seat of the device whose Start it was (the keyboard's first)
+    let start_by = if keys_on && bind.key_just_pressed(&keys, pause) {
+        Some(key_seat)
+    } else {
+        gamepads.iter().find(|(e, g)| super::controls::readable(g) && lets(pad_seat(*e)) && bind.pad_just_pressed(g, pause)).map(|(e, _)| pad_seat(e))
+    };
+    let start = start_by.is_some();
+    let confirm = keys_on && keys.any_just_pressed([KeyCode::Enter, KeyCode::Space, KeyCode::KeyJ]) || any(GamepadButton::South);
+    let cancel = keys_on && keys.any_just_pressed([KeyCode::Backspace, KeyCode::KeyK]) || any(GamepadButton::East);
     // the stick as the original's menus read it: its byte's held direction (|48| of 127, past the driver's deadzone)
     let stick = |g: &Gamepad| -hst_sim::player::pad_held(super::stick_byte(-g.left_stick().y)) as f32 + g.dpad().y;
-    let up = keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) || gamepads.iter().filter(|g| super::controls::readable(g)).any(|g| stick(g) > 0.5);
-    let down = keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) || gamepads.iter().filter(|g| super::controls::readable(g)).any(|g| stick(g) < -0.5);
+    let up = keys_on && keys.any_pressed([KeyCode::KeyW, KeyCode::ArrowUp]) || readable().any(|g| stick(g) > 0.5);
+    let down = keys_on && keys.any_pressed([KeyCode::KeyS, KeyCode::ArrowDown]) || readable().any(|g| stick(g) < -0.5);
     let play = |key: usize| {
         if let (Some(s), Some(Art(_, Some(b)))) = (&sound, art.as_deref()) {
             s.play_menu(b, key as u8);
@@ -862,6 +929,16 @@ fn step(
         if (start || timed) && g.match_stats.result.is_none() {
             *auto = true;
             *menu = Menu::opened();
+            // F108: who paused, when more than one person plays (online: every machine's people)
+            let humans = match &net {
+                Some(np) => np.room.seats.iter().flatten().filter(|s| s.human()).count(),
+                None => (0..g.players.len()).filter_map(|i| pads.slot_of(i, g.players.len())).count(),
+            };
+            let seat = start_by.flatten().or_else(|| pauser::shot_seat().filter(|_| timed && !start));
+            menu.by = pauser::of(seat, humans);
+            if net.is_some() {
+                pause_by.0 = menu.by.map(|p| p.seat as u8);
+            }
             // B77: the whistle and the like stop where they are until the match goes on
             if let Some(s) = &sound {
                 s.hold(true);
@@ -899,7 +976,8 @@ fn step(
     // B221: the mouse over a pill moves the hand there; a right click is Back (a click or tap off the pills does
     // nothing: a phone's swipe for its control centre unpaused the match)
     let (press, right) = super::main_menu::pause::pointer_press(&window, &mouse, &touches);
-    let at = super::main_menu::pause::cursor_point(&window);
+    let (press, right) = (press.filter(|_| keys_on), right && keys_on);
+    let at = super::main_menu::pause::cursor_point(&window).filter(|_| keys_on);
     // M194: the "Match saved" box takes only its OK (a click or tap on it, `pause.rs`), up until the fade
     let boxed = menu.saved.is_some() || menu.saving;
     if boxed {
@@ -937,7 +1015,7 @@ fn step(
         }
     }
     menu.cancel |= cancel;
-    menu.start |= start;
+    menu.start |= start || timed_close(time.elapsed_secs());
     menu.confirm |= confirm;
     menu.acc += time.delta_secs() * 60.0;
     while menu.acc >= 1.0 && menu.open {
@@ -966,6 +1044,14 @@ fn step(
         let over = fixed.overstep();
         fixed.discard_overstep(over);
     }
+}
+
+/// P148: `HST_PAUSE_FOR=<seconds>` (with `HST_PAUSE`) presses Start that long after the timed pause opened, once: a
+/// pause → play run for frame logs (`HST_FPS=1`). Not with `HST_PAUSE_SETTINGS`: a Settings screen keeps it open.
+fn timed_close(now: f32) -> bool {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let secs = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok());
+    secs("HST_PAUSE").zip(secs("HST_PAUSE_FOR")).is_some_and(|(at, hold)| now >= at + hold) && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// M194: whether this machine's pause has "Save and Quit": a local match (`host` none) or the online host's (the
@@ -1050,8 +1136,10 @@ fn draw(
     };
     let n = g.players.len();
     let s = &g.score;
+    // B1004: Edit Touch Layout shows the match under it
+    let editing = super::touch_pad::editing();
     // the pause and result screens replace the rest of the HUD (panel, pop-ups, the port's text)
-    let cover = menu.open || g.match_stats.result.is_some();
+    let cover = (menu.open && !editing) || g.match_stats.result.is_some();
     if cover && hidden.is_empty() {
         for (e, mut vis) in &mut others {
             hidden.push((e, *vis));
@@ -1071,7 +1159,7 @@ fn draw(
     let share = super::widescreen::window_share(&window);
     let aspect = super::widescreen::window_aspect(&window);
     let vis = [640.0 / hst_base::widescreen::share(aspect), 448.0 / hst_base::widescreen::vshare(aspect)];
-    let quads = if menu.open {
+    let quads = if menu.open && !editing {
         let view = View {
             players: n,
             slots: std::array::from_fn(|i| if i < n { pads.slot_of(i, n).unwrap_or(4) } else { 4 }),
@@ -1094,6 +1182,7 @@ fn draw(
             saved: menu.saved.is_some(),
             words: std::array::from_fn(|p| if p < n { plates.widths(p) } else { None }),
             tab: rules.size(),
+            by: menu.by.map(|p| p.seat),
         };
         let (quads, pills) = scene(&view, &Around { board: board.quads.iter().map(|q| q.dst).collect(), vis });
         hits.0 = pills;
@@ -1196,6 +1285,7 @@ mod tests {
             saved: false,
             words: [None; 4],
             tab: None,
+            by: None,
         }
     }
 
@@ -1244,6 +1334,35 @@ mod tests {
         assert_eq!(w.resource::<Time<Fixed>>().timestep(), Duration::from_secs(1 << 20));
         front_end::set_paused(&mut w, false);
         assert!(!front_end::paused(&w));
+    }
+
+    /// F108: a peer's pause carries who paused: the screen shows their tag, this machine's players wait out the guard
+    /// (its menu ticks count it down), and the next pause without one (a background, a lone player) has none.
+    #[test]
+    fn a_peer_pause_names_the_pauser_and_guards() {
+        use super::super::front_end;
+        let mut w = World::new();
+        w.insert_resource(Menu::default());
+        w.insert_resource(Time::<Fixed>::from_hz(60.0));
+        w.insert_resource(front_end::FrontEnd { paused, set_paused, face: super::super::main_menu::face });
+        w.insert_resource(front_end::PausedBy(Some(1)));
+        front_end::set_paused(&mut w, true);
+        let by = w.resource::<Menu>().by.expect("the pauser");
+        assert_eq!(by.seat, 1);
+        assert!(by.lets(Some(1)) && !by.lets(Some(0)));
+        let mut m = w.resource_mut::<Menu>();
+        for _ in 0..pauser::GUARD {
+            m.tick(false, false);
+        }
+        assert!(m.by.unwrap().lets(Some(0)), "free after the guard");
+        front_end::set_paused(&mut w, false);
+        front_end::set_paused(&mut w, true);
+        assert_eq!(w.resource::<Menu>().by, None);
+        // the pauser's tag over the dialog, the dialog moved down under it
+        let (plain, _) = scene(&view(), &around(SCREENS[0]));
+        let (tagged, _) = scene(&View { by: Some(1), ..view() }, &around(SCREENS[0]));
+        assert!(tagged.iter().any(|q| q.tex == Tex::Own(PAUSED_BY + 1)) && !plain.iter().any(|q| matches!(q.tex, Tex::Own(k) if k >= PAUSED_BY)));
+        assert_eq!(tagged.iter().filter(|q| q.tex == HAND).count(), 2);
     }
 
     /// Slot 3's pause (doubles, one set to 4 games, 0-0): the rules digits on the top bar, the court and umpire; the old

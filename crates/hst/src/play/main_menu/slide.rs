@@ -10,12 +10,16 @@ mod zoom;
 mod tests_splash;
 #[cfg(test)]
 mod tests_cursor;
+#[cfg(test)]
+mod tests_continue;
 
 use bevy::prelude::*;
 
 use super::super::widescreen::Anchor;
 use super::{Quad, Screen};
 pub(super) use zoom::Tile;
+#[cfg(test)]
+pub(super) use zoom::tab_of;
 use zoom::Zoom;
 
 /// F47: what the menu shows: its screen, and on the main screen whether Continue's saved games are up over it.
@@ -30,6 +34,8 @@ impl Page {
     /// a page of its own).
     pub(super) fn of(menu: &super::Menu) -> Self {
         let screen = if menu.screen == Screen::Confirm && !menu.online() { Screen::Chars } else { menu.screen };
+        // F88: the name keys opened from home's Profile pop-up are over home, unmoved: no slide in or out
+        let screen = if screen == Screen::Code && menu.names.from_home { Screen::Main } else { screen };
         Page { screen, saved: screen == Screen::Main && menu.saved.open }
     }
 
@@ -115,6 +121,11 @@ impl Slide {
                     // back into the tile it came from, where it is now (`Zoom::follow`, below; B841: the cursor may be
                     // on another tile already)
                     self.zoom = Some(Zoom::new(t, true));
+                } else if let Some((_, t)) = self.opened.filter(|(p, _)| p.saved && p.same(from) && page.screen == Screen::Lobby) {
+                    // B933: the lobby a saved online match hosts from Continue's page is the Continue tile's page too
+                    // (its colour and name; Back from it zooms into the tile)
+                    self.opened = Some((page, t));
+                    zoom::recolour(&mut quads, t.hue);
                 }
             }
             if page.home() {

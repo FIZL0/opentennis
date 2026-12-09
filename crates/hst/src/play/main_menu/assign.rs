@@ -16,10 +16,11 @@ use bevy::prelude::*;
 
 use super::super::controls::Bindings;
 use super::roster::{BG, PX, PY, Seat, band, dashed, ellipsis, hex, ringed, rounded, seat, stats};
-use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, Press, RANDOM_TILE, STYLE_NAMES, Text, WHITE, Who, dev_name, grades_of, legend, look, pointer};
+use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, Press, RANDOM_TILE, STYLE_NAMES, Text, WHITE, Who, dev_name, legend, look, pointer};
 
-/// The top bar's height, the margins round the cards and the gap between them, a card's padding (mockup px).
-const TOP_BAR: f32 = 60.0;
+/// The top bar's height (B976: the shared title band and tab's, `look::top`), the margins round the cards and the gap
+/// between them, a card's padding (mockup px).
+const TOP_BAR: f32 = look::TOP_BAR;
 const MARGIN: f32 = 64.0;
 /// Room between the cards for the pointing hand on the focused one's left.
 const GAP: f32 = 64.0;
@@ -85,25 +86,8 @@ impl Menu {
 
 /// The assignment screen.
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, _bind: &Bindings, pads: &[Entity]) {
-    let [l, t, r, _] = m.grid.view;
     super::look::backdrop(d);
-    let size = 30.0 * PY;
-    let title = "Controllers";
-    d.outlined(|d| d.text(title, l + 32.0, t + 16.0 * PY, size, WHITE));
-    d.hit([l, t, d.width(title, size) + 40.0, TOP_BAR * PY], pointer::press(|k| k.back = true));
-    // no Start / Done button: the key legend carries Start
-    let (bx, by) = (r - MARGIN * PX, t + 16.0 * PY);
-    let what = if m.net_pause.is_some() {
-        "Only your own controllers can move".to_string()
-    } else {
-        format!("{} - characters stay on their seats", if m.doubles { "Doubles" } else { "Singles" })
-    };
-    let ws = 14.0 * PY;
-    let room = bx - 12.0 * PX - (l + 40.0 + d.width(title, size));
-    let ww = d.width(&what, ws).min(room);
-    if ww > 20.0 {
-        d.outlined(|d| d.label(&what, bx - 12.0 * PX - ww / 2.0, by + 8.0 * PY, ws, ww, WHITE));
-    }
+    header(d, m);
     let n = m.players();
     let focus = m.sel.min(n - 1);
     let pending = m.lead_pending().flatten();
@@ -127,6 +111,58 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, _bind: &Bindings, pads
     d.out.extend(sliding);
     d.out.extend(lifted);
     keep_layout(d, m);
+}
+
+/// B976: the top bar every menu page wears (`look::top`): the blue band with the "Controllers" tab hanging from it (a
+/// tap on it is Back, its arrow before the words), and what the screen does in a white pill at the right of the bar's
+/// row, as the lobby's pills sit there; left out where the row has no room for it. Returns where the tab ends and the
+/// pill's rect, if drawn.
+fn header(d: &mut Draw, m: &Menu) -> (f32, Option<[f32; 4]>) {
+    use super::look::{INK, PILL, bar_y, c, top};
+    let [_, t, r, _] = m.grid.view;
+    let tab_end = top(d, m.grid.view, "Controllers", super::online::LOBBY_BAND);
+    let what = if m.net_pause.is_some() {
+        "Only your own controllers can move".to_string()
+    } else {
+        format!("{} - characters stay on their seats", if m.doubles { "Doubles" } else { "Singles" })
+    };
+    let (size, h, pad) = (14.0 * PY, PILL * PY, 12.0 * PX);
+    // B1008: Start (Done over a match) at the row's right end, for the mouse: only a pad's Start or Enter reached it
+    let right = start_pill(d, m, [tab_end, r - MARGIN * PX, bar_y(t), h], size) - 8.0 * PX;
+    let w = (d.width(&what, size) + 2.0 * pad).min(right - tab_end);
+    if w < 80.0 * PX {
+        return (tab_end, None);
+    }
+    let (x, y) = (right - w, bar_y(t));
+    d.pill_at([x, y, w, h], [c(INK), WHITE, WHITE], 128.0);
+    d.label(&what, x + w / 2.0, y + (h - size) / 2.0, size, w - 2.0 * pad, c(INK));
+    (tab_end, Some([x, y, w, h]))
+}
+
+/// B1008: the Controllers' Start (Done over a match) as a yellow pill ending at `right` in the top bar's row (top `y`,
+/// `h` tall), if it fits right of `left`: a tap is the pad's Start. Where the row's room now ends.
+fn start_pill(d: &mut Draw, m: &Menu, [left, right, y, h]: [f32; 4], size: f32) -> f32 {
+    let words = if m.paused { "Done" } else { "Start" };
+    let w = super::pad_pills::width(d, words, size) + 12.0 * PX;
+    if m.keep.is_some() || right - w < left {
+        return right;
+    }
+    let r = [right - w, y, w, h];
+    look::word_pill(d, r, true, words, size);
+    d.hit(r, pointer::press(|k| k.name = true));
+    r[0]
+}
+
+/// B1008: what △ does to seat `p` from its card, as the legend words it (Add COM; over a paused match To COM / Open
+/// Seat), if anything.
+fn card_com(m: &Menu, p: usize) -> Option<&'static str> {
+    if m.drop_in_open()[p] {
+        Some(if m.bots[p] { "Open Seat" } else { "To COM" })
+    } else if m.can_bot(p) && !m.bots[p] {
+        Some("Add COM")
+    } else {
+        None
+    }
 }
 
 /// Over a match, ○ after a change: Keep / Undo, in the newer-version popup's style (`home::stale_layout`).
@@ -206,14 +242,21 @@ fn seat_card(d: &mut Draw, m: &Menu, text: &Text, pads: &[Entity], card: [f32; 4
     if body[2] * 14.0 / 15.0 > body[3] * 1.1 {
         let half = (body[2] - 8.0 * PX) / 2.0;
         figure(d, m, text, &s, [ix, top, half, body[3]], p, picked, who);
-        style_stats(d, text, [ix + half + 8.0 * PX, top, half, body[3]], picked, who);
+        style_stats(d, m, text, [ix + half + 8.0 * PX, top, half, body[3]], p, picked, who);
     } else {
         let fh = (body[3] * 0.5).max(body[3] - 190.0 * PY).min(FACE * PY + FIGURE_LINES);
         figure(d, m, text, &s, [ix, top, iw, fh], p, picked, who);
-        style_stats(d, text, [ix, top + fh + 8.0 * PY, iw, body[3] - fh - 8.0 * PY], picked, who);
+        style_stats(d, m, text, [ix, top + fh + 8.0 * PY, iw, body[3] - fh - 8.0 * PY], p, picked, who);
     }
     let start = d.out.len();
     foot(d, m, pads, &s, [ix, foot_y, iw, FOOT * PY], p, kind, on, yours);
+    // B1008: △'s Add COM as a pill at the chip's right end (a tap focuses the card and presses △)
+    if let Some(words) = card_com(m, p) {
+        let (size, ph) = (12.0 * PY, (FOOT - 12.0) * PY);
+        let pw = super::pad_pills::width(d, words, size);
+        let r = [ix + iw - 6.0 * PX - pw, foot_y + (FOOT * PY - ph) / 2.0, pw, ph];
+        super::pad_pills::pill(d, r, words, size, pointer::Act::Row(p, Press { card: true, ..default() }));
+    }
     // a controller that just changed seats slides in from the one it left, over the other cards
     let [dx, dy] = m.slide[p];
     let chip: Vec<_> = if dx != 0.0 || dy != 0.0 {
@@ -283,7 +326,7 @@ fn figure(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, [x, y, w, h]: [f32; 4],
 }
 
 /// The play style bar over the stats card (the roster card's own).
-fn style_stats(d: &mut Draw, text: &Text, [x, y, w, h]: [f32; 4], picked: bool, who: Who) {
+fn style_stats(d: &mut Draw, m: &Menu, text: &Text, [x, y, w, h]: [f32; 4], p: usize, picked: bool, who: Who) {
     let sh = 24.0 * PY;
     rounded(d, [x, y, w, sh], 8.0, hex(look::INK), 128.0);
     let style = match who {
@@ -292,7 +335,7 @@ fn style_stats(d: &mut Draw, text: &Text, [x, y, w, h]: [f32; 4], picked: bool, 
         Who::Disc(c) => STYLE_NAMES[text.style[c].min(3)],
     };
     d.label(style, x + w / 2.0, y + 5.0 * PY, 14.0 * PY, w - 10.0 * PX, hex(0xffd23f));
-    let grades = (picked && !matches!(who, Who::Mod(i) if i >= text.mods.len())).then(|| grades_of(text, who));
+    let grades = (picked && !matches!(who, Who::Mod(i) if i >= text.mods.len())).then(|| super::played_grades::played(m, text, p, who));
     // rows as the select's, not stretched down a tall card
     stats(d, grades, [x, y + sh + 4.0 * PY, w, (h - sh - 4.0 * PY).clamp(0.0, 170.0 * PY)]);
 }
@@ -419,7 +462,7 @@ fn foot(d: &mut Draw, m: &Menu, pads: &[Entity], s: &Seat, [x, y, w, h]: [f32; 4
 }
 
 /// Whether a device not seated could take seat `p` with ✕ (it takes the first free one).
-fn can_join(m: &Menu, p: usize) -> bool {
+pub(super) fn can_join(m: &Menu, p: usize) -> bool {
     let n = if m.online() && !m.paused { m.local_max() } else { m.players() };
     p < n && m.seats[p].is_none() && !m.bots[p]
 }
@@ -428,6 +471,38 @@ fn can_join(m: &Menu, p: usize) -> bool {
 mod tests {
     use super::*;
     use crate::play::main_menu::Screen;
+
+    /// B976: Controllers wears the shared top bar (the blue band, the title tab that is Back), its subtitle pill right
+    /// of the tab in the bar's row and the cards under the bar, at any aspect, singles or doubles, paused or not, and
+    /// over an online match (its longer "Only your own controllers can move").
+    #[test]
+    fn controllers_have_the_shared_top_bar() {
+        use super::super::{Anchor, Quad, Tex, title_bar};
+        let t = super::super::pointer::tests::text_with_mods(0);
+        let band = |q: &[Quad]| q.iter().any(|q| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst == [0.0, 0.0, 640.0, title_bar::BAND_FILL]);
+        for a in [4.0, 21.0 / 9.0, 16.0 / 9.0, 4.0 / 3.0, 9.0 / 16.0] {
+            for (doubles, paused, online) in [(false, false, false), (true, false, false), (true, true, false), (true, true, true)] {
+                let net_pause = online.then_some([true, false, true, false]);
+                let mut m = Menu { screen: Screen::Assign, doubles, paused, net_pause, seats: [Some(Dev::Keys), None, None, None], grid: super::super::Grid::fit(a), ..Default::default() };
+                m.bots[1] = true;
+                let d = super::super::drawn(&m, &t, &super::super::controls::Bindings::default(), &[], 0, 0.0);
+                assert!(band(&d.out), "{a} {doubles}: no band");
+                assert!(super::super::slide::tab_of(&d.out).is_some(), "{a} {doubles}: no title tab");
+                let mut probe = super::super::drawn(&m, &t, &super::super::controls::Bindings::default(), &[], 0, 0.0);
+                let (tab_end, pill) = header(&mut probe, &m);
+                let [_, top, r, _] = m.grid.view;
+                if let Some([x, y, w, h]) = pill {
+                    assert!(x >= tab_end && x + w <= r, "{a} {doubles}: pill {x}..{} vs tab to {tab_end}, view to {r}", x + w);
+                    assert!(y == look::bar_y(top) && y + h <= top + look::TOP_BAR * PY, "{a}: pill {y}+{h} out of the bar");
+                } else {
+                    assert!(a < 1.0, "{a} {doubles}: subtitle left out on a wide view");
+                }
+                for c in cards(m.grid.view, if doubles { 4 } else { 2 }) {
+                    assert!(c[1] >= top + look::TOP_BAR * PY - 0.01, "{a}: card {c:?} under the bar's row");
+                }
+            }
+        }
+    }
 
     /// The pause overlay draws on a smaller quad pool than the menu: four full cards fit it on every aspect, all four
     /// flashing (B564).

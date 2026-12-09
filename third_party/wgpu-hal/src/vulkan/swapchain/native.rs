@@ -397,18 +397,28 @@ impl Swapchain for NativeSwapchain {
 
         // We cannot take this by value, as the function returns `self`.
         for semaphore in self.acquire_semaphores.drain(..) {
-            let arc_removed = Arc::into_inner(semaphore).expect(
-                "Trying to destroy a SwapchainAcquireSemaphore that is still in use by a SurfaceTexture",
-            );
+            // HST (B998): after a lost device the app quits with a SurfaceTexture
+            // still alive; panicking here hid the real error, so leak it instead.
+            let Some(arc_removed) = Arc::into_inner(semaphore) else {
+                log::error!(
+                    "Not destroying a SwapchainAcquireSemaphore still in use by a SurfaceTexture (device lost?)"
+                );
+                continue;
+            };
             let mutex_removed = arc_removed.into_inner();
 
             unsafe { mutex_removed.destroy(&device.shared.raw) };
         }
 
         for semaphore in self.present_semaphores.drain(..) {
-            let arc_removed = Arc::into_inner(semaphore).expect(
-                "Trying to destroy a SwapchainPresentSemaphores that is still in use by a SurfaceTexture",
-            );
+            // HST (B998): after a lost device the app quits with a SurfaceTexture
+            // still alive; panicking here hid the real error, so leak it instead.
+            let Some(arc_removed) = Arc::into_inner(semaphore) else {
+                log::error!(
+                    "Not destroying a SwapchainPresentSemaphores still in use by a SurfaceTexture (device lost?)"
+                );
+                continue;
+            };
             let mutex_removed = arc_removed.into_inner();
 
             unsafe { mutex_removed.destroy(&device.shared.raw) };

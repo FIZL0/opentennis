@@ -46,6 +46,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
     let mut v: Vec<(Act, &str)> = Vec::new();
     let host = if m.screen == Screen::Confirm { m.drives_foot(dev) } else { m.hosts(dev) };
     let s = m.sel;
+    // F105b: the handicap sheet's keys while it's open
+    if let Some(sheet) = super::handicap::legend(m) {
+        return sheet.into_iter().map(|(a, l)| (a, l.to_string())).collect();
+    }
     match m.screen {
         // B516: the splash's one press (none once 1P is taken)
         // B581: and △ for the New version card's button
@@ -89,23 +93,23 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             v.push((Act::Back, "Back"));
         }
         Screen::Main if m.stale.0.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Back")]),
+        // F88: the name chip's Profile pop-up
+        Screen::Main if m.club.profile.is_some() => v.extend(m.profile_legend().unwrap_or_default()),
+        // B929: the Online toggle switched off with others in the kept lobby: Leave / Cancel
+        Screen::Main if m.club.off_ask.is_some() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
         Screen::Main if m.update_ask.is_some() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "No")]),
         _ if m.mod_asking() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Stand-in")]),
         _ if m.switch.is_some() || m.reset_ask.is_some() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
-        Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::ModUpdates) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Select, "Update all"), (Act::Back, "Back")]),
-        Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::Update) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Select, crate::update::button()), (Act::Back, "Later")]),
+        Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::ModUpdates) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, "Update all"), (Act::Back, "Back")]),
+        Screen::Main if m.main_rows().get(s) == Some(&super::home::Row::Update) => v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, crate::update::button()), (Act::Back, "Later")]),
         Screen::Main => {
-            v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Select, if m.main_rows().get(s) == Some(&super::home::Row::Quit) { if cfg!(target_arch = "wasm32") { "Launcher" } else { "Quit" } } else { "Choose" }), (Act::Back, "Back")]);
-            // F53: ✕ on the who's-playing switch does nothing (←→ and a tap move it)
-            if m.main_rows().get(s) == Some(&super::home::Row::Switch) {
-                v.retain(|e| e.0 != Act::Select);
-            }
-            // F53: L1 / R1 flip the who's-playing switch
+            v.extend([(if super::clubhouse::moves(m) { Act::Move } else { Act::UpDown }, "Move"), (Act::Ok, if m.main_rows().get(s) == Some(&super::home::Row::Quit) { if cfg!(target_arch = "wasm32") { "Launcher" } else { "Quit" } } else { "Choose" }), (Act::Back, "Back")]);
+            // F77: L1 / R1 (Q / E) flip the Online toggle
             if super::clubhouse::card_flips(m) {
-                v.push((Act::Costume, "Who's playing"));
+                v.push((Act::Costume, "Online on/off"));
             }
         }
-        Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {
+        Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay => {
             let open = options::page(m.screen).get(s).is_some_and(|o| !options::locked(*o));
             let listed = open && options::page(m.screen).get(s).is_some_and(|o| options::listed(*o));
             let online = options::page(m.screen).get(s).copied().filter(|o| matches!(o, options::Opt::Name | options::Opt::Relay));
@@ -176,6 +180,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                     v.push((Act::Card, "Add COM"));
                 }
             }
+            // F75: over a paused match, a seat that may change hands
+            if m.drop_in_open()[m.sel.min(m.players() - 1)] {
+                v.push((Act::Card, if m.bots[m.sel.min(m.players() - 1)] { "Open Seat" } else { "To COM" }));
+            }
             v.extend([(Act::Go, if m.paused { "Done" } else { "Start" }), (Act::Back, "Back")]);
         }
         Screen::Assign => {
@@ -183,14 +191,22 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             let room = |q: usize| m.seats[q].is_none() && !(m.online() && q >= m.local_max());
             match m.seats[..n].iter().position(|d| *d == Some(dev)) {
                 None if (0..if m.online() { m.local_max() } else { n }).any(|p| m.seats[p].is_none() && !m.bots[p]) => v.push((Act::Ok, "Join")),
+                // F75: over a paused match, a computer player's seat
+                None if (0..n).any(|p| m.drop_in_open()[p] && m.bots[p] && m.seats[p].is_none()) => v.push((Act::Ok, "Join")),
                 // B437: the device the driver moved onto 1P waits for it to leave
                 None | Some(0) => {}
                 Some(p) => {
                     if (1..n).any(|q| q != p && room(q)) {
                         v.push((Act::Move, "Seat"));
                     }
-                    v.push((Act::Back, "Leave"));
+                    v.push((Act::Back, if m.drop_in_open()[p] { "To COM" } else { "Leave" }));
                 }
+            }
+        }
+        // F81: the local Mode menu over the Match roster: 1P's, its choices across and down
+        Screen::Chars if m.mode_local.is_some() && m.match_roster() => {
+            if m.lead() == Some(dev) {
+                v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]);
             }
         }
         // F31b: 1P up on the select's player cards, carrying one or not
@@ -223,11 +239,15 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.added_com_target(dev).is_some() {
                 // B881: □ takes off the computer player it just added (Remove is □ on every screen)
                 v.push((Act::Page, "Remove"));
-            } else if m.online_can_swap(dev) {
-                // B792: online the host's □ cycles Singles, Doubles, Tournament as the lobby's (`Mode`)
+            } else if m.quick_flips(dev) {
+                // B906: a quick match still looking: □ flips the mode it looks for
                 v.push((Act::Page, "Mode"));
             } else if m.can_swap(dev) {
                 v.push((Act::Page, "Singles / Doubles"));
+            }
+            // F81: the Mode menu: the online host's L3 (keyboard: M), and 1P's on a local Match roster
+            if !m.quick_flips(dev) && m.online_can_swap(dev) || m.mode_local_opens(dev) && m.driven(dev).is_some() {
+                v.push((Act::Mode, "Mode"));
             }
             if m.team_switch(dev).is_some() {
                 v.push((Act::Page, "Switch team"));
@@ -264,9 +284,9 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if !me.ready && m.grid_cell(p).is_some() {
                 v.push((Act::Card, "Favorite"));
             }
-            // B371 / B375: Start names the player on the device's own seat (Stats / Picture is the card's pill)
+            // B371 / B375: Start names the player on the device's own seat (Stats / Picture is the card's pill); B927: "Change name", so the Start glyph never reads as starting the match
             if m.name_hint() && (0..m.players()).any(|q| m.seats[q] == Some(dev)) {
-                v.push((Act::Name, "Name"));
+                v.push((Act::Name, "Change name"));
             }
             if !me.ready && !m.blocked(p) && !m.contest_barred(p, m.cell(p)) {
                 v.push((Act::Ok, "Ready"));
@@ -367,7 +387,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             }
             // the name picker, for the device's own seat
             if m.name_hint() && (0..m.players()).any(|p| m.seats[p] == Some(dev)) {
-                v.push((Act::Name, "Name"));
+                v.push((Act::Name, "Change name"));
             }
             v.push((Act::Back, "Back"));
         }
@@ -378,7 +398,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Lobbies => {
             let n = m.net.list.len();
             // B496: □ Join by Code from anywhere on the list
-            v.extend([(Act::UpDown, "Move"), (Act::Ok, if s < n { "Join" } else if s == n { "Refresh" } else if s == n + 1 { "Join by Code" } else { "Back" }), (Act::Page, "Join by Code"), (Act::Back, "Back")]);
+            v.extend([(Act::Move, "Move"), (Act::Ok, if s < n { "Join" } else if s == n { "Refresh" } else if s == n + 1 { "Join by Code" } else { "Back" }), (Act::Page, "Join by Code"), (Act::Back, "Back")]);
         }
         // B441: the name's and the code's popup (the Mods page's keyboard)
         Screen::Code if m.net.naming && !m.net.url => v.extend(super::osk::legend(s, (!m.net.entry.trim().is_empty()).then_some("Save"))),
@@ -402,6 +422,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             // B239: □ deletes, ○ leaves
             v.extend([(Act::Type, "Type"), (Act::Page, "Delete"), (Act::Back, "Back")].into_iter().filter(|a| grid || a.0 == Act::Back));
         }
+        // B938: the host's Mode menu, its choices across and down
+        Screen::Lobby if m.net.team.ask && m.net.ask.is_none() && m.net.keep.is_empty() => v.extend([(Act::Move, "Move"), (Act::Ok, "Choose"), (Act::Back, "Cancel")]),
         Screen::Lobby if m.net.ask.is_none() && !m.net.keep.is_empty() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Not this time")]),
         Screen::Lobby if m.net.ask.is_some() => v.extend([(Act::UpDown, "Move"), (Act::Ok, "Choose"), (Act::Back, "Leave")]),
         // B523: the host's kick prompt; a card carried to another
@@ -424,16 +446,16 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.lobby_own() {
                 v.extend([(Act::Costume, "Costume"), (Act::Hand, "Hand")]);
             }
-            // B40g3: the host's L2 / R2 on any player's card
+            // B40g3 / F105b: the host's △ on any player's card opens its handicap sheet
             if m.lobby_handicap_seat().is_some() {
-                v.push((Act::Kind, "Handicap"));
+                v.push((Act::Card, "Handicap"));
             }
             if let Some(ok) = m.lobby_ok() {
                 v.push((Act::Ok, ok));
             }
-            // B449: the host's △ (B880: □ is Remove, as on every screen) and Start, from anywhere
+            // F81: the host's L3 (keyboard: M; B880: □ is Remove, as on every screen) and Start, from anywhere
             if m.lobby_mode() {
-                v.push((Act::Card, "Mode"));
+                v.push((Act::Mode, "Mode"));
             }
             if m.lobby_team().is_some() {
                 v.push((Act::Card, "Swap team"));
@@ -441,7 +463,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.net.hosting && m.net.room.is_some() && m.counting() == 0 {
                 v.push((Act::Name, "Start"));
             }
-            v.push((Act::Back, "Leave"));
+            // B929: ○ keeps a lobby that can be kept (home, still in it)
+            v.push((Act::Back, if m.keepable() { "Back" } else { "Leave" }));
         }
         // B373: a kind the store doesn't carry yet has nothing to move to or choose
         // (B383: the kind switch only while the row shows more than one kind)
@@ -462,17 +485,13 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Challenge => v.extend(m.challenge_legend()),
         _ => {}
     }
-    // B817: Start on the main menu opens Settings (Enter on the keyboard, so ✕ above is the bound key alone)
+    // B817: Start on the main menu opens Settings (the keyboard's N; B966: Enter is ✕ there, as on other menus)
     if m.start_opens_settings() {
-        v.push((Act::Go, "Settings"));
+        v.push((Act::Name, "Settings"));
     }
     // B558: the Settings pages over the select and the lobby
     if m.settings_here(dev) {
         v.push((Act::Settings, "Settings"));
-    }
-    // B320: chat works in an online room's lobby and character select (`chat.rs`, unless Settings turned it off)
-    if m.net.room.is_some() && matches!(m.screen, Screen::Lobby | Screen::Chars) && !crate::chat::HIDDEN.load(std::sync::atomic::Ordering::Relaxed) {
-        v.push((Act::Chat, "Chat"));
     }
     v.into_iter().map(|(a, l)| (a, l.to_string())).collect()
 }
@@ -558,7 +577,7 @@ fn kind_ends(m: &Menu, act: Act, p: Option<usize>) -> [bool; 2] {
 /// group per player: each action once, in the select's order, its labels where players differ joined ("Cancel /
 /// Leave").
 fn shared(groups: Vec<Group>) -> Vec<Group> {
-    const ORDER: [Act; 7] = [Act::Move, Act::Costume, Act::Hand, Act::Page, Act::Ok, Act::Back, Act::Chat];
+    const ORDER: [Act; 6] = [Act::Move, Act::Costume, Act::Hand, Act::Page, Act::Ok, Act::Back];
     let rank = |a: Act| ORDER.iter().position(|&o| o == a).unwrap_or(ORDER.len());
     if groups.is_empty() {
         return groups;
@@ -600,6 +619,10 @@ pub(super) fn fill(menu: Res<Menu>, last: Res<Last>, bind: Res<Bindings>, mut le
     let style = dev_style(last.dev());
     LAST_STYLE.store(Style::ALL.iter().position(|s| *s == style).unwrap_or(0) as u8, Ordering::Relaxed);
     legend.0 = groups(&menu, dev, &bind);
+    // F110: Edit Touch Layout over the menus takes every touch: no menu's buttons to name under it
+    if super::super::touch_pad::editing() {
+        legend.0.clear();
+    }
 }
 
 #[cfg(test)]
@@ -776,6 +799,7 @@ mod tests {
                         h(|p| &mut p.kind_prev) || h(|p| &mut p.kind_next),
                         h(|p| &mut p.name),
                         h(|p| &mut p.settings),
+                        h(|p| &mut p.mode),
                     ];
                     let want = [
                         has(&[Act::Move, Act::UpDown]),
@@ -789,8 +813,9 @@ mod tests {
                         has(&[Act::Kind]),
                         has(&[Act::Name, Act::Go]),
                         has(&[Act::Settings]),
+                        has(&[Act::Mode]),
                     ];
-                    assert_eq!(got, want, "{:?} sel {} {dev:?}: [↕ ↔ ✕ ○ △ L1R1 □ Select L2R2 Start R3] handled vs legend {acts:?}", m.screen, m.sel);
+                    assert_eq!(got, want, "{:?} sel {} {dev:?}: [↕ ↔ ✕ ○ △ L1R1 □ Select L2R2 Start R3 L3] handled vs legend {acts:?}", m.screen, m.sel);
                     checked += 1;
                 }
             }
@@ -841,6 +866,26 @@ mod tests {
                     let it = g[0].items.iter().find(|it| it.act == a).expect("every player's action");
                     assert!(it.label.contains(&l), "{l} in {}", it.label);
                 }
+            }
+        }
+    }
+
+    /// B927: on the select and the Ready to play? screen a pad's Start opens the name picker, so its legend entry
+    /// says it changes the name, never a bare "Name" or "Start" that reads as starting the match.
+    #[test]
+    fn select_start_says_change_name() {
+        let pad = Dev::Pad(Entity::from_raw_u32(9).unwrap());
+        for screen in [Screen::Chars, Screen::Confirm] {
+            let mut m = Menu { screen, doubles: true, seats: [Some(Dev::Keys), Some(pad), None, None], ..default() };
+            m.players[0].cursor = 6;
+            if screen == Screen::Confirm {
+                (m.players[0].ready, m.players[1].ready) = (true, true);
+            }
+            for dev in [Dev::Keys, pad] {
+                let names: Vec<String> = acts(&m, dev).into_iter().filter(|(a, _)| *a == Act::Name).map(|(_, l)| l).collect();
+                // Ready to play?'s foot hints are the host's (the keyboard here) alone
+                let want: &[&str] = if screen == Screen::Chars || dev == Dev::Keys { &["Change name"] } else { &[] };
+                assert_eq!(names, want, "{screen:?} {dev:?}");
             }
         }
     }

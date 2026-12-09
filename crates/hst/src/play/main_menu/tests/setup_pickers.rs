@@ -12,8 +12,8 @@ fn back_calls_off_a_waiting_launch() {
     assert_eq!(m.screen, Screen::Confirm);
 }
 
-/// B297: Start leaves the match to play again; B821: as the Continue page's first card (with no saves, Continue
-/// starts it at once), never a Rematch row. It launches the same match flags, Local takes it off again, and Back
+/// B297: Start leaves the match to play again; B821: as the Continue page's first card (B931: with no saves too,
+/// Continue opens that page first), never a Rematch row. It launches the same match flags, Local takes it off again, and Back
 /// from Local lands on the Local row.
 #[test]
 fn rematch_replays_the_setup() {
@@ -25,6 +25,8 @@ fn rematch_replays_the_setup() {
     let first = m.args(&[]);
     (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Continue));
     assert_eq!(m.main_rows()[m.sel], home::Row::Continue);
+    // B931: Continue opens its page even with only the last match on it; ✕ there starts it
+    assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2)]);
     assert_eq!(m.step(Dev::Keys, press(|p| &mut p.ok)), [Effect::Sound(2), Effect::Launch]);
     assert_eq!((m.screen, m.args(&[])), (Screen::Playing, first));
     (m.screen, m.sel) = (Screen::Main, m.main_at(home::Row::Local));

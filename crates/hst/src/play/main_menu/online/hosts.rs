@@ -42,7 +42,7 @@ impl Host {
 
     fn help(self) -> &'static str {
         match self {
-            Host::Quick => "A singles match now: join the fullest open singles lobby with room, or open one and wait.",
+            Host::Quick => "A match now: pick Singles or Doubles, then join the fullest open lobby of it, or open one and wait.",
             Host::Singles => "Open a singles lobby: friends join by its code or the lobby list.",
             Host::Doubles => "Open a doubles lobby for up to four players: friends join by its code or the lobby list.",
             Host::Tournament => "Open a lobby for a knockout cup: friends join, you draw it and play it out match by match.",

@@ -402,8 +402,10 @@ fn icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::I
         Screen::Tournament => super::tour::faces(&menu),
         Screen::Gauntlet => super::gauntlet::faces(&menu),
         Screen::Challenge => super::challenge_screen::faces(&menu),
+        // M203: the lobbies' cards' faces
+        Screen::Lobbies | Screen::Code => super::online::lobby_faces(&menu),
         // F58: the Daily challenge's computer players
-        _ if menu.daily_page_up() => menu.daily_big_picks().into_iter().map(|p| p.0).collect(),
+        _ if menu.daily_page_up() => menu.daily_big_picks().into_iter().map(|p| p.0).chain(menu.daily_board_faces()).collect(),
         _ => return,
     };
     let mut reads = 0;
@@ -836,7 +838,7 @@ fn sync(
     for (p, slot) in shown.iter_mut().enumerate() {
         let want = quads.iter().enumerate().find(|(_, q)| q.tex == Tex::Preview(p));
         // F47: the leaving home's card still shows the player card's character
-        let key = want.map(|_| if leaving && p == 0 { (menu.card_who().0, 0) } else { menu.preview_pick(p) });
+        let key = want.map(|_| if leaving && p == 0 { (menu.card_who().0, 0) } else { card_key(&menu, p) });
         if since[p].map(|s| s.0) != key {
             since[p] = key.map(|k| (k, now));
             pending.0[p] = None;
@@ -912,7 +914,7 @@ fn sync(
                 let mut node = Node { position_type: PositionType::Absolute, ..default() };
                 place(&mut node, boxed(q.dst), q.anchor);
                 // B140: flipped as it spawns (else its first frame, and the PNG it covers, draws the other hand)
-                let flip = UiTransform { scale: Vec2::new(if menu.players[p].swap { -1.0 } else { 1.0 }, 1.0), ..default() };
+                let flip = UiTransform { scale: Vec2::new(if card_swap(&menu, p) { -1.0 } else { 1.0 }, 1.0), ..default() };
                 let node = (node, ZIndex(i as i32), flip);
                 if let Some((data, hand)) = live {
                     // a mod poses with its donor's timing and yaws
@@ -975,7 +977,7 @@ fn sync(
                 }
             }
             // the hand toggle: the drawing mirrored (the model faces the camera, so its mirror is the picture's)
-            let x = if menu.players[p].swap { -1.0 } else { 1.0 };
+            let x = if card_swap(&menu, p) { -1.0 } else { 1.0 };
             if flip.scale.x != x {
                 flip.scale.x = x;
             }
@@ -985,13 +987,24 @@ fn sync(
     // baked yet counted apart)
     for (p, s) in shown.iter().enumerate() {
         if quads.iter().any(|q| q.tex == Tex::Preview(p)) {
-            let key = menu.pick(p);
+            let key = card_key(&menu, p);
             let i = if s.as_ref().is_some_and(|s| s.key == key) { 1 } else if loader.pngs.get(&key).is_some_and(Option::is_some) { 0 } else { 2 };
             CHECK[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
     let keep: Vec<Key> = shown.iter().flatten().map(|s| s.key).chain(since.iter().flatten().map(|s| s.0)).chain(baker.job.as_ref().map(|j| j.key)).collect();
     loader.trim(&keep);
+}
+
+/// B934: what seat `p`'s 3D card draws: the pick its face shows (a computer player's COM cursor's while a human roams
+/// its grid, `roster::card_face`).
+pub(super) fn card_key(menu: &Menu, p: usize) -> Key {
+    super::roster::card_face(menu, p).preview_pick(p)
+}
+
+/// B934: seat `p`'s 3D card drawn mirrored (the hand its face shows swapped).
+pub(super) fn card_swap(menu: &Menu, p: usize) -> bool {
+    super::roster::card_face(menu, p).players[p].swap
 }
 
 /// The off-screen preview drawing uncached PNGs one at a time: hovered ones first (newest first), then every disc
@@ -1125,7 +1138,8 @@ fn bake(
         Screen::Tournament => super::tour::faces(&menu),
         Screen::Gauntlet => super::gauntlet::faces(&menu),
         Screen::Challenge => super::challenge_screen::faces(&menu),
-        _ if menu.daily_page_up() => menu.daily_big_picks().into_iter().map(|p| p.0).collect(),
+        Screen::Lobbies | Screen::Code => super::online::lobby_faces(&menu),
+        _ if menu.daily_page_up() => menu.daily_big_picks().into_iter().map(|p| p.0).chain(menu.daily_board_faces()).collect(),
         _ => Vec::new(),
     }
     .into_iter()
@@ -1156,7 +1170,7 @@ fn bake(
     }
     // a hovered card without a PNG jumps the queue (the tiles on view next, then the new installs)
     let now: Vec<Key> = match menu.screen {
-        Screen::Chars | Screen::Assign => view.iter().copied().chain((0..menu.players()).map(|p| menu.pick(p))).collect(),
+        Screen::Chars | Screen::Assign => view.iter().copied().chain((0..menu.players()).map(|p| card_key(&menu, p))).collect(),
         // a launch waits for the picks' faces (`picks_drawn`)
         Screen::Playing => picks.clone(),
         Screen::Main => fresh.iter().rev().chain(home.iter().rev()).copied().collect(),
@@ -1523,7 +1537,7 @@ pub(super) struct Card(pub(super) usize);
 /// past half way, again once the stick has come back. B475: the keyboard has none (its R / F unbound; the emote keys
 /// are its hint's only caps).
 #[allow(clippy::too_many_arguments)]
-fn buttons(
+pub(super) fn buttons(
     menu: Res<Menu>,
     mut held: Local<HashMap<Entity, i8>>,
     pads: Query<&Gamepad>,
@@ -1568,6 +1582,10 @@ fn buttons(
             continue;
         }
         let d = rig.data.clone();
+        // B945: nor while the card's last reaction (an emote, a win / loss) still plays
+        if rigs.get(p.rig).is_ok_and(|(m, ..)| super::plate_emote::reacting(m, &d)) {
+            continue;
+        }
         inspect::apply(&mut p, act, &mut rigs, &d);
         let Some(s) = &sound else { continue };
         if let Some((bank, mut play)) = voice(act, menu.pick(*player).0, menu.pick(*player).1, &menu.mods, &mut voices.banks, Path::new(&args.iso)) {
@@ -1588,7 +1606,7 @@ fn buttons(
 
 /// Each card's last R2/L2 voice (play id), and the banks it came from.
 #[derive(Resource, Default)]
-struct Voices {
+pub(super) struct Voices {
     playing: [u64; 4],
     /// Each card's last lock-in line (an index into its [`pick_voice`] list), so the next one differs.
     last_line: [usize; 4],

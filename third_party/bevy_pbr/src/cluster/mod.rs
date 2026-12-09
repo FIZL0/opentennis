@@ -489,6 +489,8 @@ pub fn prepare_clusters_for_cpu_clustering(
         Option<&mut ViewClusterBindings>,
     )>,
 ) {
+    // HST (B1002): a device made again after a loss gets new buffers; the kept ones belong to the lost device
+    let device_changed = render_device.is_changed();
     let render_device = render_device.into_inner();
     let supports_storage_buffers = matches!(
         mesh_pipeline.clustered_forward_buffer_binding_type,
@@ -500,7 +502,7 @@ pub fn prepare_clusters_for_cpu_clustering(
         // buffer (wgpu's web backend leaves it to the page's garbage collector), so those piled up in the browser.
         let mut fresh = None;
         let view_clusters_bindings = match kept {
-            Some(kept) if matches!(kept.buffers, ViewClusterBuffers::Storage { .. }) == supports_storage_buffers => {
+            Some(kept) if !device_changed && matches!(kept.buffers, ViewClusterBuffers::Storage { .. }) == supports_storage_buffers => {
                 let kept = kept.into_inner();
                 kept.n_indices = 0;
                 kept.n_offsets = 0;

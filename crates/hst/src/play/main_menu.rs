@@ -48,6 +48,9 @@ pub(super) mod cursor;
 pub(crate) mod flame;
 pub(crate) mod legend;
 mod child;
+mod safe_reach;
+mod pad_lane;
+mod auto_size;
 mod confirm;
 /// M195: the main menu's Continue card's saves and the Continue screen.
 mod continue_cup;
@@ -67,10 +70,15 @@ mod challenge_match;
 mod challenge_screen;
 /// F41: the Daily challenge on the Online menu (`daily_challenge.rs`): the day's tiers, the run, the leaderboard.
 mod daily_challenge;
+/// B942: the grades a pick really plays at, where a rule or a tier changes them (`played_grades.rs`).
+mod played_grades;
 mod arena;
 mod backdrop;
+mod soft_backdrop;
 mod match_panel;
+mod match_card;
 mod home;
+mod home_flow;
 mod look;
 mod last_picks;
 mod names;
@@ -80,6 +88,8 @@ mod options;
 mod osk;
 mod over;
 mod pill_words;
+mod settings_pill;
+mod pad_pills;
 mod mods_kind;
 mod mods_screen;
 mod pointer;
@@ -109,14 +119,19 @@ mod title_bar;
 /// F8: Tournament mode's pages (`tour.rs`) and their layout (`tour_screen.rs`).
 mod tour;
 mod tour_screen;
+/// F90: a cup match's select as the normal roster (card moves, who plays each entrant).
+mod tour_roster;
 /// F7: Gauntlet mode (`gauntlet.rs`): the rank ladder, its pages and the best run.
 mod gauntlet;
 mod menu_impl;
 mod menu_main_step;
 mod start_settings;
 mod menu_assign_step;
+/// F75: drop-in players over a paused match's controller assignment.
+mod drop_in;
 mod menu_chars_step;
 mod brain;
+mod mode_local;
 /// B799: the COM cursor of a human picking for a computer player (`com_cursor.rs`).
 mod com_cursor;
 /// B828a: computer players join the local select on 1P's ✕ on an open card (`com_join.rs`).
@@ -127,6 +142,8 @@ mod first_serve;
 mod render;
 mod setup;
 mod step_sys;
+mod report_mode;
+mod rumble_default;
 use render::*;
 use setup::*;
 use step_sys::*;
@@ -169,6 +186,8 @@ struct Grid {
     detail: [f32; 4],
     /// How far the view reaches past each side of the 4:3 screen (640 units; B297's main screen).
     extra: f32,
+    /// B924: the window and the touch pad around the view (`safe_reach`).
+    reach: safe_reach::Reach,
 }
 
 impl Default for Grid {
@@ -200,7 +219,7 @@ impl Grid {
         } else {
             [left, y + 8.0, w, bottom - y - 8.0]
         };
-        Grid { view: [-ex, -ey, 640.0 + ex, 432.0 + ey], strip, detail, extra: ex }
+        Grid { view: [-ex, -ey, 640.0 + ex, 432.0 + ey], strip, detail, extra: ex, reach: Default::default() }
     }
 }
 
@@ -245,7 +264,14 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
     super::split_view::STACKED.store(menu.settings.split_stacked, std::sync::atomic::Ordering::Relaxed);
     legend::LAYOUT.store(menu.settings.button_icons, std::sync::atomic::Ordering::Relaxed);
     let Ok(w) = window.single() else { return };
-    let g = Grid::fit_at(super::widescreen::aspect(w), menu.settings.apply_menu_scale_on(w, menu.screen));
+    let k = menu.settings.apply_menu_scale_on(w, menu.screen);
+    // B952: the online lobby a size smaller on a phone on its side, so it fits between the touch pad's stick and face buttons
+    let aspect = super::widescreen::aspect(w);
+    // B975: the online lobby and select at one size from the window alone, whatever the room holds
+    let k = online::lobby_scale::scale(&menu, aspect, k);
+    let k = pad_lane::scale(menu.bypass_change_detection(), k, |t| Grid { reach: safe_reach::of_window(w, t), ..Grid::fit_at(aspect, t) });
+    super::widescreen::MENU_SCALE.store(k.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    let g = Grid { reach: safe_reach::of_window(w, k), ..Grid::fit_at(super::widescreen::aspect(w), k) };
     let resized = menu.grid != g;
     if resized {
         menu.grid = g;
@@ -262,6 +288,10 @@ fn fit_grid(window: Query<&Window, With<PrimaryWindow>>, mut menu: ResMut<Menu>)
                 menu.follow_grid(p);
             }
         }
+    }
+    // B975a: the online lobby's rows area keeps the cursor on view where it scrolls
+    if online::lobby_scroll::follow(menu.bypass_change_detection()) {
+        menu.set_changed();
     }
     // B297: the main screen's New in the store column, on a window wide enough for it
     // (and for the Mods row's Updates and Store facts while it's highlighted: the listing is cached an hour)
@@ -284,7 +314,7 @@ const SETS: [i32; 3] = [1, 3, 5];
 /// Games to win a set on the confirm screen: the original's 2, 4 or 6 (its option steps by 2 and stops at the ends, B212).
 const GAMES: [i32; 3] = [2, 4, 6];
 /// Player colours: 1P pink, 2P orange, 3P blue, 4P green (`CharacterSelect2_03`'s cards, same order).
-const COLOURS: [[f32; 3]; 4] = [[128.0, 60.0, 90.0], [128.0, 80.0, 20.0], [40.0, 90.0, 128.0], [70.0, 115.0, 30.0]];
+pub(super) const COLOURS: [[f32; 3]; 4] = [[128.0, 60.0, 90.0], [128.0, 80.0, 20.0], [40.0, 90.0, 128.0], [70.0, 115.0, 30.0]];
 pub(super) use super::word_label::FONT;
 
 /// P53: the Auto preset's pick for this device (`graphics::pick`), logged.
@@ -329,10 +359,14 @@ pub struct Settings {
     upscaled_downloads: bool,
     /// B301: the match's keyboard hints (`play::key_hints`).
     key_hints: bool,
-    /// M20: online chat shown (`crate::chat`).
-    chat: bool,
     /// B118: the on-screen pad's buzz on each press (`web/touch.js`).
     vibration: bool,
+    /// B1004: Touch Layout's Classic (`touch_layout = classic`): the on-screen pad's diamond, else Standard's curve.
+    touch_classic: bool,
+    /// B1004: Fixed Stick: the on-screen stick keeps its circle in a match too (`touch_pad::FIXED_STICK`).
+    touch_fixed_stick: bool,
+    /// B1004: where Edit Touch Layout moved the on-screen pad's face buttons and stick, and their sizes.
+    touch_custom: super::touch_pad::CustomLayout,
     /// B374: look for a newer release at start (`crate::update`).
     update_check: bool,
     /// B474: the emotes' voice lines heard (`audio::EMOTE_VOICES`).
@@ -343,6 +377,8 @@ pub struct Settings {
     rules: u8,
     /// M176: Settings → Gameplay → Match Speed (60, or 50 for the European original; `match_speed`).
     match_speed: u32,
+    /// F107: Settings → Gameplay → Instant Replays and Replays per Point (`replay_choice`).
+    replays: crate::replay_choice::Choice,
     /// Split screen's halves stacked (Horizontal) instead of side by side (`split_view::STACKED`).
     split_stacked: bool,
     /// M172: controllers rumble on hits, hard serves' landings and the ball hitting the player (`play::rumble::ON`).
@@ -377,9 +413,9 @@ pub struct Settings {
 const RENDERERS: [(&str, &str); 3] = [("auto", "Auto"), ("webgpu", "WebGPU"), ("webgl2", "WebGL2")];
 /// The Menu Size setting's values: Auto (0), then 50% to 150% in tenths.
 const MENU_SIZES: [u8; 12] = [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
-/// B608: the Safe Area setting's values (`widescreen::MARGIN`): Auto (the device's), None, then margins of 1% to 10%
-/// of the screen (in halves of a per cent).
-const SAFE_AREAS: [u8; 9] = [super::widescreen::AUTO_MARGIN, super::widescreen::NO_MARGIN, 2, 4, 6, 8, 10, 14, 20];
+/// B608: the Safe Area setting's values (`widescreen::MARGIN`): Auto (the device's), None, then margins of 1% to 20%
+/// of the screen (in halves of a per cent; F80: 12.5% to 20% for TVs that crop more).
+const SAFE_AREAS: [u8; 12] = [super::widescreen::AUTO_MARGIN, super::widescreen::NO_MARGIN, 2, 4, 6, 8, 10, 14, 20, 25, 30, 40];
 
 /// A `SAFE_AREAS` value as the Safe Area row and settings.txt say it.
 fn safe_area_name(m: u8) -> String {
@@ -407,7 +443,7 @@ fn default_aspect() -> u8 {
 }
 
 impl Default for Settings {
-    /// Texture replacements and menu music on, match music off (user 2026-10-12); key hints on (B301); chat on (M20);
+    /// Texture replacements and menu music on, match music off (user 2026-10-12); key hints on (B301);
     /// vibration on (B118); update check on (B374); emote voices on (B474); the umpire Random (B191).
     fn default() -> Self {
         Settings {
@@ -416,15 +452,18 @@ impl Default for Settings {
             music: false,
             upscaled_downloads: true,
             key_hints: true,
-            chat: true,
             vibration: true,
+            touch_classic: false,
+            touch_fixed_stick: false,
+            touch_custom: super::touch_pad::CustomLayout::DEFAULT,
             update_check: true,
             emote_voices: true,
             voice_language: 0,
             rules: 0,
             match_speed: 60,
+            replays: crate::replay_choice::Choice::default(),
             split_stacked: false,
-            match_rumble: false,
+            match_rumble: true,
             graphics: Graphics::default(),
             volumes: Volumes::default(),
             aspect: default_aspect(),
@@ -453,8 +492,8 @@ impl Settings {
             ("music", &mut self.music),
             ("upscaled_downloads", &mut self.upscaled_downloads),
             ("key_hints", &mut self.key_hints),
-            ("chat", &mut self.chat),
             ("vibration", &mut self.vibration),
+            ("touch_fixed_stick", &mut self.touch_fixed_stick),
             ("update_check", &mut self.update_check),
             ("emote_voices", &mut self.emote_voices),
             ("split_stacked", &mut self.split_stacked),
@@ -500,6 +539,9 @@ impl Settings {
             } else if let Some((name, on)) = s.switches().into_iter().find(|(n, _)| *n == k.trim()) {
                 *on = v.trim() != "off";
                 downloads = downloads.or((name == "upscaled_downloads").then_some(*on));
+            } else if k.trim() == "touch_layout" {
+                s.touch_classic = v.trim() == "classic";
+            } else if s.touch_custom.parse(k.trim(), v) {
             } else if k.trim() == "uncapped_fps" {
                 // before the graphics settings: off waited for the display
                 s.graphics.vsync = v.trim() == "off";
@@ -519,10 +561,10 @@ impl Settings {
         s.aspect = aspect.or(wide).unwrap_or(s.aspect);
         s.volumes = Volumes::parse(text);
         s.update_check &= !never;
-        crate::chat::HIDDEN.store(!s.chat, std::sync::atomic::Ordering::Relaxed);
         crate::update::CHECK.store(s.update_check, std::sync::atomic::Ordering::Relaxed);
         crate::update::ALWAYS.store(s.updates_always, std::sync::atomic::Ordering::Relaxed);
         crate::audio::EMOTE_VOICES.store(s.emote_voices, std::sync::atomic::Ordering::Relaxed);
+        s.match_rumble = rumble_default::migrate(text, s.match_rumble);
         crate::play::rumble::ON.store(s.match_rumble, std::sync::atomic::Ordering::Relaxed);
         s.voice_language = crate::voices::parse_setting(text);
         crate::voices::choose(s.voice_language);
@@ -530,15 +572,27 @@ impl Settings {
         crate::rules_choice::choose(s.rules);
         s.match_speed = crate::match_speed::parse_setting(text);
         crate::match_speed::choose(s.match_speed);
+        s.replays = crate::replay_choice::parse_setting(text);
+        crate::replay_choice::choose(s.replays);
         s.net_delay = net_delay_setting(text);
         crate::play::netplay::choose_delay(s.net_delay as usize);
+        s.touch_live();
         s
     }
 
     fn text(&self) -> String {
         let mut s = *self;
         let on: String = s.switches().iter().map(|(n, on)| format!("{n} = {}\n", if **on { "on" } else { "off" })).collect();
-        format!("aspect = {}\n", super::widescreen::ASPECTS[self.aspect as usize]) + &on + &format!("online_mods = {}\n", self.online_mods.word()) + &format!("keep_downloads = {}\n", self.keep_downloads.word()) + &self.graphics.text() + &self.volumes.text() + &self.renderer_line() + &crate::render_mode::line(self.software) + &format!("umpire = {}\n", self.umpire) + &format!("menu_size = {}\n", if self.menu_size == 0 { "auto".into() } else { format!("{}", self.menu_size as u32 * 10) }) + &format!("safe_area = {}\n", safe_area_name(self.safe_area).to_lowercase()) + &format!("downloads_at_once = {}\n", if self.downloads == 0 { "auto".into() } else { self.downloads.to_string() }) + &format!("button_icons = {}\n", legend::LAYOUTS[self.button_icons as usize].1) + &crate::mods_textures::settings_text() + &crate::update::settings_line(self.update_check, self.updates_always) + &crate::voices::setting_line(self.voice_language) + &crate::rules_choice::setting_line(self.rules) + &crate::match_speed::setting_line(self.match_speed) + &net_delay_line(self.net_delay)
+        let touch = format!("touch_layout = {}\n", if self.touch_classic { "classic" } else { "standard" }) + &self.touch_custom.text();
+        format!("aspect = {}\n", super::widescreen::ASPECTS[self.aspect as usize]) + &on + &touch + &format!("online_mods = {}\n", self.online_mods.word()) + &format!("keep_downloads = {}\n", self.keep_downloads.word()) + &self.graphics.text() + &self.volumes.text() + &self.renderer_line() + &crate::render_mode::line(self.software) + &format!("umpire = {}\n", self.umpire) + &format!("menu_size = {}\n", if self.menu_size == 0 { "auto".into() } else { format!("{}", self.menu_size as u32 * 10) }) + &format!("safe_area = {}\n", safe_area_name(self.safe_area).to_lowercase()) + &format!("downloads_at_once = {}\n", if self.downloads == 0 { "auto".into() } else { self.downloads.to_string() }) + &format!("button_icons = {}\n", legend::LAYOUTS[self.button_icons as usize].1) + &crate::mods_textures::settings_text() + &crate::update::settings_line(self.update_check, self.updates_always) + &crate::voices::setting_line(self.voice_language) + &crate::rules_choice::setting_line(self.rules) + &crate::match_speed::setting_line(self.match_speed) + &crate::replay_choice::setting_lines(self.replays) + &net_delay_line(self.net_delay) + &rumble_default::line()
+    }
+
+    /// B1004: the on-screen pad's settings put to it: its style, Fixed Stick and the player's layout.
+    pub(super) fn touch_live(&self) {
+        use std::sync::atomic::Ordering;
+        super::touch_pad::CLASSIC.store(self.touch_classic, Ordering::Relaxed);
+        super::touch_pad::FIXED_STICK.store(self.touch_fixed_stick, Ordering::Relaxed);
+        super::touch_pad::set_custom_layout(self.touch_custom);
     }
 
     /// B339: how many store installs run at once: the setting, or on Auto 3 on desktop, 2 in a browser, 1 on a
@@ -552,10 +606,10 @@ impl Settings {
         }
     }
 
-    /// The Menu Size factor for a 640×448 screen `screen_h` logical px tall at 100%: Auto is 100%, 80% past 1440.
-    /// B570: logical px (the OS's DPI scale taken out) on the screen as the view letterboxes it, so a phone or a HiDPI
-    /// laptop, whose window is many physical px tall but small to the eye, keeps its menus at full size; only a
-    /// big monitor gets them smaller.
+    /// The Menu Size factor for a 640×448 screen `screen_h` px tall at 100%: Auto is 100%, easing to 80% on a tall
+    /// view (B969: `auto_size::desktop`, continuous, so the menus follow a window being resized with no jump).
+    /// B978/B979: on a desktop `screen_h` is the screen's physical px (`auto_size::measured_h`), so a 4K screen gets 80%
+    /// at any OS display scaling; on a touch screen it is logical px (B570, the OS's DPI scale taken out).
     /// B608: on a touch screen Auto is the size that gives the 448 units at least `PHONE_SCREEN` logical px (a
     /// phone's logical px are about 1/160 in on Android and 1/163 in on iOS, so ~2.75 in of glass), up to 130%:
     /// a phone held sideways (~390 px) gets ~113%, a small one (360 px) ~122%, a tablet 100%.
@@ -566,8 +620,7 @@ impl Settings {
     fn menu_scale_on(&self, screen_h: f32, touch: bool) -> f32 {
         match self.menu_size {
             0 if touch => (PHONE_SCREEN / screen_h.max(1.0)).clamp(1.0, 1.3),
-            0 if screen_h > 1440.0 => 0.8,
-            0 => 1.0,
+            0 => auto_size::desktop(screen_h),
             t => t as f32 / 10.0,
         }
     }
@@ -576,7 +629,7 @@ impl Settings {
     /// drawing and pointer read) and returns it: B608, no bigger than that screen's layout fits (`fit_scale`).
     fn apply_menu_scale_on(&self, w: &Window, screen: Screen) -> f32 {
         let a = super::widescreen::aspect(w);
-        let k = fit_scale(screen, a, self.menu_scale(super::widescreen::view_size(w).y * super::widescreen::vshare(a)));
+        let k = fit_scale(screen, a, self.menu_scale(auto_size::measured_h(super::widescreen::view_size(w).y * super::widescreen::vshare(a), w.scale_factor(), touch_page())));
         super::widescreen::MENU_SCALE.store(k.to_bits(), std::sync::atomic::Ordering::Relaxed);
         k
     }
@@ -648,6 +701,8 @@ struct Press {
     brain: bool,
     /// F71f: Shift+B or a tap on the left of the card's level line: the brain one step back.
     brain_back: bool,
+    /// F81: L3 (keyboard: M): the Mode menu on the local Match roster and the online lobby (`mode_local.rs`).
+    mode: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -667,7 +722,10 @@ enum Screen {
     Controls,
     /// Online & Mods: what the mod store and online lobbies download.
     ModSettings,
-    /// M167: how matches play (offline Rules, match rumble) and the touch pad's Vibration (was Mobile, B118).
+    /// F109: the touch pad's own page (Touch Layout, Fixed Stick, Edit Touch Layout, Vibration), only on a touch
+    /// screen (`touch_page`). Before Gameplay so `slide::settings`' `Display..=Gameplay` holds it.
+    TouchControls,
+    /// M167: how matches play (offline Rules, match rumble); F109: the touch pad's rows moved to `TouchControls`.
     Gameplay,
     Mode,
     Assign,
@@ -709,8 +767,8 @@ struct Player {
     /// B800: on the Random card, a computer player's picked difficulty, a rank (`None`: Random, any rank);
     /// readying draws a character and costume that play at it ([`Menu::random_rank`]).
     random_rank: Option<u8>,
-    /// B40g1: the handicap, 0 none, 1 or 2 weights (△ on the confirm screen's plate, `handicap.rs`).
-    handicap: u8,
+    /// B40g1 / F105b: the handicap, five grades and the sweet-spot assist (1P's handicap sheet, `handicap.rs`).
+    handicap: crate::grades::Handicap,
     /// B369 / B382: the roster section the cursor is in (`tabs.rs`: a favorite is in two).
     tab: u8,
 }
@@ -763,6 +821,8 @@ struct Menu {
     /// B609: the Controls table's first action on view (`options::controls_top`); a Settings page's first row
     /// (`options::page_top`).
     rows_top: usize,
+    /// B975a: how far up the online lobby's rows area is scrolled (menu units; `online::lobby_scroll`).
+    lobby_top: f32,
     /// The custom roster.
     mods: Vec<crate::mods::Mod>,
     /// M8f3: the installed umpire mods, on the umpire select after the disc five (`umpire_mods`).
@@ -797,6 +857,8 @@ struct Menu {
     flame: flame::Flame,
     /// B64: the court or umpire picker is open (on row `sel`), with the value it opened on (○ puts it back).
     picking: Option<usize>,
+    /// F105b: the handicap sheet, open on a player's card (`handicap.rs`).
+    sheet: Option<handicap::Sheet>,
     /// Concept: the device besides 1P's that tapped the local select's court / umpire strip and drives it.
     foot: Option<Dev>,
     /// B190: the custom grid's fit to the window.
@@ -897,6 +959,8 @@ struct Menu {
     carry: Option<usize>,
     /// F31b: the character select's player card 1P's cursor is up on (↑ above its grid), carrying or not.
     card_hover: Option<usize>,
+    /// F81: the local Match roster's Mode menu, up with its cursor on this choice (`mode_local.rs`).
+    mode_local: Option<usize>,
 }
 
 impl Default for Menu {
@@ -919,6 +983,7 @@ impl Default for Menu {
             rebinding: None,
             keys_tab: false,
             rows_top: 0,
+            lobby_top: 0.0,
             mods: Vec::new(),
             umpire_mods: Vec::new(),
             court_mods: Vec::new(),
@@ -935,6 +1000,7 @@ impl Default for Menu {
             net: online::View::default(),
             flame: flame::Flame::default(),
             picking: None,
+            sheet: None,
             foot: None,
             grid: Grid::default(),
             add: default(),
@@ -982,6 +1048,7 @@ impl Default for Menu {
             serve_dice: 0,
             carry: None,
             card_hover: None,
+            mode_local: None,
         }
     }
 }
@@ -1098,6 +1165,8 @@ enum Tex {
     Grades,
     /// F50: a menu backdrop photo (`backdrop::Backdrops`), in its pixels.
     Backdrop(backdrop::Backdrop),
+    /// B999: disc court `k`'s photo softened over the hour's sky (`soft_backdrop::SoftCourts`), in its pixels.
+    Soft(usize),
 }
 
 /// B133: the select's face icons (B160: the disc grid's too), as `previews.rs` reads them.
@@ -1671,7 +1740,7 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
     match m.screen {
         Screen::Press => splash::layout(&mut d, m, pads, controllers),
         Screen::Main => home::layout(&mut d, m, text, controllers, hand_x),
-        Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => options::page_layout(&mut d, m, hand_x),
+        Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay => options::page_layout(&mut d, m, hand_x),
         Screen::Controls => options::controls_layout(&mut d, m, bind, hand_x),
         // F8: Local's mode list: Singles, Doubles, Tournament (B803: just that; Continue lists a saved cup; F55: no
         // Tournament with the Clubhouse)
@@ -1710,9 +1779,19 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         // B451: the umpire picker over the players
         Screen::Confirm if m.picking.is_some() && m.sel == 4 => umpire_picker::draw_over(&mut d, m, text, bind, pads),
         Screen::Confirm | Screen::Playing => confirm(&mut d, m, text, bind, pads),
+        // F88: the name's keys over home (opened from the name chip's Profile pop-up)
+        Screen::Code if m.net.naming && !m.net.url && m.names.from_home => {
+            home::layout(&mut d, &m.under_keys(), text, controllers, hand_x);
+            online::layout(&mut d, m, hand_x);
+        }
         // F55: the name's keys over Settings' Online & Mods, Join by code's over the home screen
         Screen::Code if m.net.naming && !m.net.url => {
             options::page_layout(&mut d, &m.under_keys(), hand_x);
+            online::layout(&mut d, m, hand_x);
+        }
+        // M210: Join by code's opened from Find a lobby over its list
+        Screen::Code if !m.net.url && m.net.from_find => {
+            online::layout(&mut d, &m.under_find(), hand_x);
             online::layout(&mut d, m, hand_x);
         }
         Screen::Code if !m.net.url => {
@@ -1726,6 +1805,8 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         Screen::Gauntlet => gauntlet::layout(&mut d, m, hand_x),
         Screen::Challenge => challenge_screen::layout(&mut d, m, hand_x),
     }
+    // F105b: the handicap sheet over its player's card
+    handicap::sheet_draw(&mut d, m, text);
     // M136: the mod downloads / uploads under way, and the Reload popup once they've changed the mods (any screen)
     mods_screen::transfers_layout(&mut d, m);
     mods_screen::ask_layout(&mut d, m, hand_x);
@@ -1940,7 +2021,7 @@ impl Screen {
     fn bgm(self) -> Option<usize> {
         match self {
             Screen::Press => Some(0),
-            Screen::Main | Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::Controls | Screen::ModSettings | Screen::Gameplay => Some(1),
+            Screen::Main | Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::Controls | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay => Some(1),
             Screen::Mode | Screen::Assign | Screen::Chars => Some(2),
             Screen::Confirm => Some(3),
             Screen::Online | Screen::Lobbies | Screen::Lobby | Screen::Code => Some(1),
@@ -1991,6 +2072,8 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, track_focus.before(step));
     // P137: the menus draw only while something moves
     app.add_systems(Update, (|| hst_base::calm::want(), home::breath_marks.after(draw)));
+    // B999: the Clubhouse backdrop's soft photos
+    app.add_systems(Update, soft_backdrop::mix_asked);
     app.add_plugins((controls::plugin, super::widescreen::plugin))
         .add_systems(Startup, ((read_sheets, read_text, setup).chain(), load_bgm, cursor::setup))
         .add_systems(PreUpdate, pointer::mouse_idle.after(bevy::input::InputSystems))
@@ -1999,7 +2082,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Icons>()
         .init_resource::<names::NameArt>()
         .init_resource::<slide::Slide>()
-        .add_systems(Update, ((fit_grid, step.run_if(|| std::env::var_os("HST_STRESS").is_none()), flame::tick, splash::tick, draw, ticker_text).chain(), bgm, (cursor::follow_page, cursor::tick).chain()))
+        .add_systems(Update, ((fit_grid, step.run_if(|| std::env::var_os("HST_STRESS").is_none()), flame::tick, splash::tick, draw, ticker_text).chain(), bgm, cursor::tick))
         .add_systems(Startup, (splash::load, roster::load_grades, backdrop::load))
         .add_systems(Last, cursor::show);
     // M14: the button legend
@@ -2009,6 +2092,8 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Update, touch_seat::hold.after(step));
     app.add_systems(Update, takeover::updated.before(takeover::watch));
     app.add_systems(Update, last_picks::track.before(step));
+    app.add_systems(Update, handicap::own_grades.before(step));
+    app.add_systems(Update, played_grades::keep_csv.run_if(resource_exists_and_changed::<TParam>));
     app.init_resource::<umpire_mods::Pics>().add_systems(Update, umpire_mods::load.before(draw));
     app.init_resource::<court_mods::Pics>().add_systems(Update, court_mods::load.before(draw));
     app.add_systems(Update, trace::trace.after(online::poll).run_if(trace::on));
@@ -2016,9 +2101,6 @@ pub fn plugin(app: &mut App) {
         Update,
         (online::poll.after(step).before(draw), online::typing.before(step), names::typing.before(step), names::persist.after(step), names::name_art.after(step).before(draw), pointer::pointer.before(step).run_if(|| std::env::var_os("HST_STRESS").is_none())),
     );
-    // B531: a finger on the lobby's Chat button readies the phone's keyboard for its lift
-    #[cfg(target_arch = "wasm32")]
-    app.add_systems(Update, online::chat_arm.before(step));
     previews::plugin(app);
     plate_emote::plugin(app);
     assign_shake::plugin(app);

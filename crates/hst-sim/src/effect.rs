@@ -25,8 +25,9 @@ use crate::{
 pub(crate) struct Track {
     /// Morph target or material index.
     target: usize,
-    ticks: Vec<i32>,
-    values: Vec<[f32; 4]>,
+    /// The keys never change once loaded: shared, as `Effect`'s skeleton and clip (B958).
+    ticks: std::sync::Arc<[i32]>,
+    values: std::sync::Arc<[[f32; 4]]>,
     cursor: usize,
 }
 
@@ -44,7 +45,7 @@ impl Channel {
         let tracks: Vec<Track> = t
             .tracks
             .iter()
-            .filter_map(|tr| Some(Track { target: bind(&tr.name)?, ticks: tr.ticks.clone(), values: tr.values.clone(), cursor: 0 }))
+            .filter_map(|tr| Some(Track { target: bind(&tr.name)?, ticks: tr.ticks[..].into(), values: tr.values[..].into(), cursor: 0 }))
             .collect();
         let length = face::length(tracks.iter().map(|t| &t.ticks[..]), t.ticks_per_frame);
         Channel { tracks, ticks_per_frame: t.ticks_per_frame as f32, length, clock: Clock::start(1.0, false, None) }
@@ -61,8 +62,10 @@ impl Channel {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Effect {
-    pub skeleton: Skeleton,
-    pub clip: Clip,
+    /// The model's bones and animation never change once loaded: shared, so copying an effect (a rollback's state
+    /// save, every tick online) doesn't copy them (B958).
+    pub skeleton: std::sync::Arc<Skeleton>,
+    pub clip: std::sync::Arc<Clip>,
     model: Clock,
     morph: Channel,
     alpha: Channel,
@@ -86,8 +89,8 @@ impl Effect {
         let morph = Channel::new(mor, |n| mdl.morph_names.iter().position(|m| m == n));
         let alpha = Channel::new(mta, |n| materials.iter().position(|m| m.name == n));
         Effect {
-            skeleton,
-            clip,
+            skeleton: skeleton.into(),
+            clip: clip.into(),
             model: Clock::start(1.0, false, None),
             morph,
             alpha,
@@ -1013,7 +1016,9 @@ pub struct DebrisCourt {
 /// The ball's bounce debris: on the flight's first bounce off the court (no player struck this point) a smash
 /// landing throws a burst of clods (`par/tuti`) from the ball, up and along it, on any court. The clods fly, fall
 /// and shrink until they reach the court. The first bounce also files the court's kind (blades on grass, clods on
-/// clay), which only an instant replay's own bursts use. Draws on the sound manager's generator, four words a clod.
+/// clay), which only an instant replay's own bursts use: there the first bounce throws 30 clods on clay or 30 grass
+/// blades on grass (not in the rain) too. Draws on the sound manager's generator, four words a clod (five a blade, and
+/// three of the C library's `rand()` to spin it).
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct BounceBits {
     /// This flight's first bounce has been looked at.
@@ -1023,6 +1028,32 @@ pub struct BounceBits {
     /// The smash burst's clods (`foot::Bit`: at `m[3]`, `size` half wide, texture cell `cell`) and whether it shows.
     pub smash: [crate::foot::Bit; BOUNCE_BITS],
     pub smash_live: bool,
+    /// B984: an instant replay's first-bounce burst (`kind`'s clods or blades; a blade lies in its `m`) and whether it
+    /// shows.
+    #[serde(default)]
+    pub bits: [crate::foot::Bit; BOUNCE_BITS],
+    #[serde(default)]
+    pub bits_live: bool,
+    /// This frame's replay, set before each `tick`.
+    #[serde(skip)]
+    pub replay: Replayed,
+}
+
+/// What a frame tells the bounce debris of an instant replay (all off in live play).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Replayed {
+    /// An instant replay is showing: the first bounce throws the court's own burst.
+    pub on: bool,
+    /// The replay camera is on any shot but the wide tracking shots 6..=10 (close-ups included, and no shot at all):
+    /// the smash burst's clods are smaller.
+    pub far: bool,
+    /// It rains (the point's set-up said so): no blades, unless a smash burst shows.
+    pub wet: bool,
+    /// The weather's wind, which blows the blades along at half strength.
+    pub wind: [f32; 4],
+    /// The C library's `rand()` (shared with the dive debris, `Feet::crand`): a blade's spins; the caller takes it
+    /// back after the tick.
+    pub crand: crate::rng::Rand,
 }
 
 impl BounceBits {
@@ -1046,46 +1077,150 @@ impl BounceBits {
                 if smash {
                     self.throw_smash(t, dive, ground.court, c.vel, ball, rand);
                 }
-                // the clod and blade bursts only throw in an instant replay (B72)
+                // the court's own burst (an instant replay's only): no clods while a smash burst shows
+                match self.kind {
+                    0 if !self.smash_live => self.throw_clods(t, dive, c.vel, ball, rand),
+                    0 => {}
+                    1 => self.throw_blades(t, dive, c.vel, ball, rand),
+                    _ => self.bits_live = false,
+                }
             }
         }
         self.age(t);
+        self.age_bits(t);
+    }
+
+    /// An instant replay's clods: thrown from the ball along its way in.
+    fn throw_clods(&mut self, t: &hst_data::exe::BounceDebris, dive: &hst_data::exe::Debris, vel: [f32; 4], ball: [f32; 3], rand: &mut impl FnMut() -> u32) {
+        if !self.replay.on {
+            return;
+        }
+        let row = t.rows[0];
+        let n = (t.counts[0].max(0) as usize).min(BOUNCE_BITS);
+        clods(&mut self.bits[..n], row, dive, vel, vel, ball, (F(row.size[0]), F(row.size[1])), rand);
+        self.bits_live = true;
+    }
+
+    /// An instant replay's grass blades: dropped around the ball, pushed along its way in, each turned at random and
+    /// spinning on.
+    fn throw_blades(&mut self, t: &hst_data::exe::BounceDebris, dive: &hst_data::exe::Debris, vel: [f32; 4], ball: [f32; 3], rand: &mut impl FnMut() -> u32) {
+        if !self.replay.on || self.replay.wet && !self.smash_live {
+            return;
+        }
+        let row = t.rows[1];
+        let n = (t.counts[1].max(0) as usize).min(BOUNCE_BITS);
+        let span = |[lo, hi]: [f32; 2], x: u32| (F::ZERO + lo).madd((F(hi) - lo) * crate::ps2::utof(x), crate::rng::TWO_POW_M32);
+        let crand = &mut self.replay.crand;
+        // a spin (degrees, `lo..hi`) from the C library's generator: its word, low 11 bits cleared, over 2³¹
+        let mut spin = |[lo, hi]: [f32; 2]| {
+            let (lo, hi) = (F(lo) * crate::lines::DEG, F(hi) * crate::lines::DEG);
+            (F::ZERO + lo).madd((hi - lo) * 4.656_613e-10, (crand.next() & 0xffff_f800) as i32 as f32).0
+        };
+        for s in &mut self.bits[..n] {
+            // the throw's turn is drawn but a blade doesn't use it
+            rand();
+            s.alive = true;
+            // half wide, picked from the top of the row's range down, as a clod is
+            let r = F(crate::ps2::utof(rand())) * crate::rng::TWO_POW_M32;
+            s.size = ((F::ZERO + row.size[0]).madd(F::ONE - r, F(row.size[1]) - row.size[0]) / 2.0).0;
+            s.cell = dive.cells[1][(rand() >> 16 & 3) as usize];
+            let z = spin(row.spin[2]);
+            let y = spin(row.spin[1]);
+            let x = spin(row.spin[0]);
+            s.spin = [x, y, z, 0.0];
+            s.m = crate::foot::euler(s.spin);
+            s.vel = vel.map(|c| (F(c) * row.push).0);
+            s.vel[1] = 0.0;
+            s.m[3] = [ball[0], ball[1], ball[2], 1.0];
+            s.m[3][0] = (F(s.m[3][0]) + span(row.offset[0], rand())).0;
+            s.m[3][1] = (F(s.m[3][1]) + span(row.offset[1], rand())).0;
+        }
+        self.bits_live = true;
+    }
+
+    /// The replay burst flies on: clods fly, fall and shrink until they reach the court; blades drift with half the
+    /// wind, sink, shrink and spin until they reach it. It stops showing once none is left.
+    fn age_bits(&mut self, t: &hst_data::exe::BounceDebris) {
+        if !self.bits_live {
+            return;
+        }
+        let blades = self.kind == 1;
+        let row = t.rows[blades as usize];
+        let wind = self.replay.wind;
+        let mut any = false;
+        for s in self.bits.iter_mut().filter(|s| s.alive) {
+            any = true;
+            if blades {
+                s.m[3] = std::array::from_fn(|k| (F(s.m[3][k]) + F(s.vel[k]).madd(wind[k], 0.5)).0);
+                s.m[3][1] = (F(s.m[3][1]) + t.sink).0;
+                s.vel = s.vel.map(|v| (F(v) * row.decay).0);
+                s.size = (F(s.size) * row.shrink).0;
+                s.m = world::mat_mul(&crate::foot::euler(s.spin), &s.m);
+                s.alive = !(s.m[3][1] >= 0.0 || s.size < 0.0);
+            } else {
+                s.m[3] = std::array::from_fn(|k| (F(s.m[3][k]) + s.vel[k]).0);
+                s.alive = s.m[3][1] < 0.0;
+                s.vel = s.vel.map(|v| (F(v) * row.decay).0);
+                s.vel[1] = (F(s.vel[1]) + F(row.fall) * CLOD_GRAVITY).0;
+                s.size = (F(s.size) * row.shrink).0;
+            }
+        }
+        self.bits_live = any;
     }
 
     /// The smash burst: clods thrown from the ball up and along its way in, bigger on the dusty courts.
     fn throw_smash(&mut self, t: &hst_data::exe::BounceDebris, dive: &hst_data::exe::Debris, court: usize, vel: [f32; 4], ball: [f32; 3], rand: &mut impl FnMut() -> u32) {
         let row = t.rows[0];
-        // the hard and indoor courts throw smaller clods
-        let scale = if matches!(court, 4 | 7 | 11) { 2.5 } else { 3.0 };
+        // the hard and indoor courts throw smaller clods, and every replay shot but the wide tracking ones smaller still
+        let base = if matches!(court, 4 | 7 | 11) { 2.5 } else { 3.0 };
+        let scale = if self.replay.on && self.replay.far { F(base) - 0.5 } else { F(base) };
         let (lo, hi) = (F(row.size[0]) * scale, F(row.size[1]) * scale);
-        let dir = [vel[0], -1.0, vel[2], vel[3]];
-        let o = [ball[0], ball[1], ball[2], 1.0];
-        let b = impact_matrix(dir, [0.0; 3]);
-        let mut basis = [b[0], b[1], b[2], std::array::from_fn(|k| (F::ZERO + o[k]).madd(b[2][k], row.reach).0)];
-        let unit = |x: u32| F(crate::ps2::utof(x)) * crate::rng::TWO_POW_M32;
-        let mut reach = (F(vel[2]) * vel[2]).madd(vel[0], vel[0]).sqrt();
-        if row.power > 0.0 {
-            reach = F(crate::libm::powf(reach.0, row.power));
-        }
         let n = (t.counts[0].max(0) as usize).min(BOUNCE_BITS);
-        for k in 0..n {
-            // each clod turns the throw on about its way out by a random angle
-            basis = world::mat_mul(&crate::shot::rot_z((unit(rand()) * world::TWO_PI).0), &basis);
-            let r = unit(rand());
-            let d: [F; 4] = std::array::from_fn(|i| (F::ZERO + basis[3][i]).madd(F(basis[0][i]) * r, row.spread) - o[i]);
-            let q = F::ONE / (d[1] * d[1]).madd(d[0], d[0]).madd(d[2], d[2]).sqrt();
-            let [slow, fast] = row.speed;
-            let m = reach * (F::ZERO + slow).madd(F(fast) - slow, unit(rand()));
-            let s = &mut self.smash[k];
-            s.alive = true;
-            s.vel = d.map(|c| (c * q * m).0);
-            let y = if s.vel[1] > 0.0 { (-F(s.vel[1])).0 } else { s.vel[1] };
-            s.vel[1] = if dive.lift <= y { y } else { dive.lift };
-            s.size = ((F::ZERO + lo.0).madd(F::ONE - r, hi - lo) / 2.0).0;
-            s.m[3] = o;
-            s.cell = dive.cells[0][(rand() >> 16 & 3) as usize];
-        }
+        clods(&mut self.smash[..n], row, dive, [vel[0], -1.0, vel[2], vel[3]], vel, ball, (lo, hi), rand);
         self.smash_live = true;
+    }
+}
+
+/// Clods thrown from `ball` along `dir` into `bits`: each turns the throw about its way out by a random angle (the
+/// turns add up), heads out to `reach` and up to `spread` across, at a speed from `vel`'s across-court speed (raised to
+/// the row's `power`), never downward nor slower upward than the least lift; sized in `lo..hi` by how far across.
+#[allow(clippy::too_many_arguments)]
+fn clods(bits: &mut [crate::foot::Bit], row: hst_data::exe::DebrisRow, dive: &hst_data::exe::Debris, dir: [f32; 4], vel: [f32; 4], ball: [f32; 3], (lo, hi): (F, F), rand: &mut impl FnMut() -> u32) {
+    let o = [ball[0], ball[1], ball[2], 1.0];
+    let b = impact_matrix(dir, [0.0; 3]);
+    let mut basis = [b[0], b[1], b[2], std::array::from_fn(|k| (F::ZERO + o[k]).madd(b[2][k], row.reach).0)];
+    let unit = |x: u32| F(crate::ps2::utof(x)) * crate::rng::TWO_POW_M32;
+    let mut reach = (F(vel[2]) * vel[2]).madd(vel[0], vel[0]).sqrt();
+    if row.power > 0.0 {
+        reach = F(crate::libm::powf(reach.0, row.power));
+    }
+    for s in bits {
+        // each clod turns the throw on about its way out by a random angle
+        basis = world::mat_mul(&crate::shot::rot_z((unit(rand()) * world::TWO_PI).0), &basis);
+        let r = unit(rand());
+        let d: [F; 4] = std::array::from_fn(|i| (F::ZERO + basis[3][i]).madd(F(basis[0][i]) * r, row.spread) - o[i]);
+        let q = F::ONE / (d[1] * d[1]).madd(d[0], d[0]).madd(d[2], d[2]).sqrt();
+        let [slow, fast] = row.speed;
+        let m = reach * (F::ZERO + slow).madd(F(fast) - slow, unit(rand()));
+        s.alive = true;
+        s.vel = d.map(|c| (c * q * m).0);
+        let y = if s.vel[1] > 0.0 { (-F(s.vel[1])).0 } else { s.vel[1] };
+        s.vel[1] = if dive.lift <= y { y } else { dive.lift };
+        s.size = ((F::ZERO + lo.0).madd(F::ONE - r, hi - lo) / 2.0).0;
+        s.m[3] = o;
+        s.cell = dive.cells[0][(rand() >> 16 & 3) as usize];
+    }
+}
+
+impl BounceBits {
+    /// The replay burst's clods showing (none while it's blades or gone).
+    pub fn replayed_clods(&self) -> impl Iterator<Item = &crate::foot::Bit> {
+        self.bits.iter().filter(move |s| self.bits_live && self.kind == 0 && s.alive)
+    }
+
+    /// The replay burst's blades showing, with their places in the burst.
+    pub fn replayed_blades(&self) -> impl Iterator<Item = (usize, &crate::foot::Bit)> {
+        self.bits.iter().enumerate().filter(move |(_, s)| self.bits_live && self.kind == 1 && s.alive)
     }
 
     /// The smash burst's clods fly, fall and shrink; it stops showing once none is left.
@@ -1156,5 +1291,80 @@ mod bounce_bits_tests {
             b.age(&t);
         }
         assert!(!b.smash_live && b.smash.iter().all(|s| !s.alive));
+    }
+
+    /// B984: a first bounce in an instant replay on a `grass` (else clay) court: the sound generator's draws, the C
+    /// library `rand()`'s, and the debris after a frame.
+    fn replayed(grass: bool, smash: bool, wet: bool, far: bool) -> (usize, usize, BounceBits) {
+        let (mut t, d) = tables();
+        t.rows[1] = DebrisRow { size: [0.2, 0.3], decay: 1.0, shrink: 0.95, offset: [[-0.45, 0.45], [-0.4, -0.05]], spin: [[-15.0, 15.0], [-10.0, 10.0], [-10.0, 10.0]], push: 0.1, ..t.rows[0] };
+        let ground = DebrisCourt { grass, clay: !grass, court: if grass { 5 } else { 1 } };
+        let c = Contact { point: [1.0, 0.0, 5.0, 1.0], vel: [0.1, 0.3, 0.5, 0.0], normal: [0.0, -1.0, 0.0, 0.0], court: true };
+        let mut b = BounceBits { replay: Replayed { on: true, far, wet, ..Replayed::default() }, ..BounceBits::default() };
+        let (mut n, mut x) = (0, 1u32);
+        let mut rand = || {
+            n += 1;
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            x
+        };
+        let start = b.replay.crand;
+        b.tick(&t, &d, ground, 0, None, [1.0, -0.05, 5.0], false, false, &mut rand);
+        b.tick(&t, &d, ground, 1, Some(&c), [1.0, -0.05, 5.0], false, smash, &mut rand);
+        let (mut r, mut crand) = (start, 0);
+        while r.0 != b.replay.crand.0 {
+            r.next();
+            crand += 1;
+        }
+        (n, crand, b)
+    }
+
+    #[test]
+    fn a_replay_bounce_throws_the_courts_clods_or_blades() {
+        // grass: 30 blades, five draws each and three of rand()'s, half the row's size wide, spinning and lying above the court
+        let (n, crand, b) = replayed(true, false, false, false);
+        assert_eq!((n, crand), (150, 90));
+        assert!(b.bits_live && b.bits.iter().all(|s| s.alive && s.size >= 0.1 * 0.95 && s.size <= 0.15 && s.m[3][1] < 0.0 && s.vel[1] == 0.0));
+        assert!(b.bits.iter().any(|s| s.spin != b.bits[0].spin));
+        // clay: 30 clods, four draws each
+        let (n, crand, b) = replayed(false, false, false, false);
+        assert_eq!((n, crand), (120, 0));
+        assert!(b.bits_live && b.bits.iter().all(|s| s.alive && s.vel[1] <= 0.0));
+        // rain: no blades (unless a smash's clods show); a smash on clay throws only its own clods
+        assert_eq!(replayed(true, false, true, false).0, 0);
+        assert_eq!(replayed(true, true, true, false).0, 270);
+        let (n, _, b) = replayed(false, true, false, false);
+        assert!(n == 120 && b.smash_live && !b.bits_live);
+        // live play throws neither
+        let (t, d) = tables();
+        let mut live = BounceBits::default();
+        let c = Contact { point: [0.0; 4], vel: [0.1, 0.3, 0.5, 0.0], normal: [0.0; 4], court: true };
+        let mut n = 0;
+        live.tick(&t, &d, DebrisCourt { grass: true, clay: false, court: 5 }, 1, Some(&c), [0.0, -0.05, 0.0], false, false, &mut || {
+            n += 1;
+            7
+        });
+        assert!(n == 0 && !live.bits_live);
+    }
+
+    #[test]
+    fn a_far_replay_shot_throws_smaller_smash_clods() {
+        let (_, _, near) = replayed(false, true, false, false);
+        let (_, _, far) = replayed(false, true, false, true);
+        for (a, b) in near.smash.iter().zip(&far.smash) {
+            // court 1's 3.0 against 2.5
+            assert!((b.size / a.size - 2.5 / 3.0).abs() < 1e-3, "{} {}", a.size, b.size);
+        }
+    }
+
+    #[test]
+    fn replay_blades_settle_on_the_court() {
+        let (t, _) = tables();
+        let (_, _, mut b) = replayed(true, false, false, false);
+        let mut frames = 0;
+        while b.bits_live && frames < 5000 {
+            b.age_bits(&t);
+            frames += 1;
+        }
+        assert!(!b.bits_live && frames > 100, "{frames}");
     }
 }

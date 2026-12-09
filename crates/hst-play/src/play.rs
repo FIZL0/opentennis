@@ -63,10 +63,8 @@ pub mod challenge_setup;
 /// F40: a computer player's own stats and skill level (match flag).
 pub mod cpu_override;
 pub mod controls;
+pub mod drop_in;
 mod cutaway;
-// parked (F66): the between-point dissolve is off for now, the cut to the close-up and back is a hard cut; kept,
-// with `hst_base::dissolve`, to turn back on later. The panel and pop-ups show in full without its resource.
-#[allow(dead_code)]
 mod cutaway_dissolve;
 mod foot_fx;
 mod heard;
@@ -101,6 +99,7 @@ pub mod netplay;
 mod rollback;
 mod resync;
 mod recover;
+mod score_carry;
 mod npcs;
 pub mod panel;
 pub mod menu_art;
@@ -127,11 +126,14 @@ mod court_mod_match;
 mod replay_pace;
 mod weather;
 pub mod no_hud;
+pub mod mod_test;
 mod phase_code;
 mod court_load;
 mod carts;
 mod serve_retime;
 mod fifty_hz;
+#[cfg(test)]
+mod heavy_tests;
 mod doubles_lob;
 pub mod save_game;
 /// F8: a computer-only match played out unseen (the tournament's Skip to result).
@@ -688,9 +690,10 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(bodyhit::plugin);
     app.add_plugins(look::plugin);
     app.add_plugins(controls::plugin);
+    app.add_plugins(drop_in::plugin);
     app.add_plugins(cutaway::plugin);
-    // F66: the between-point dissolve is parked (see `mod cutaway_dissolve`)
-    // app.add_plugins(cutaway_dissolve::plugin);
+    app.add_plugins(replay_camera::plugin);
+    app.add_plugins(cutaway_dissolve::plugin);
     app.add_plugins(change_ends::plugin);
     app.add_plugins(ball_shadow::plugin);
     app.add_plugins(ball_spin::plugin);
@@ -722,6 +725,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(tornado::plugin);
     app.add_plugins(replay_pace::plugin);
     app.add_plugins(offbeat::plugin);
+    app.add_plugins(handicap::plugin);
     app.add_plugins(weather::plugin);
     app.add_plugins(widescreen::plugin);
     app.add_plugins(heard::plugin);
@@ -729,6 +733,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(key_hints::plugin);
     app.add_plugins(umpire_mod::plugin);
     app.add_plugins(no_hud::plugin);
+    app.add_plugins(mod_test::plugin);
     app.add_plugins(save_game::plugin);
     app.add_systems(Update, hair_after_match.before(hst_base::hair_chain::bend));
     #[cfg(target_arch = "wasm32")]
@@ -1483,7 +1488,7 @@ pub fn setup(
             mod_match::apply(&mut game, i, &mut iso, &shot_params, m, outfit, &mut voices);
         }
         hand_swap::apply(&mut game, i, swap.as_deref());
-        handicap::apply(&mut game, i, handicaps.as_deref());
+        handicap::apply(&mut game, &mut iso, match_mod.as_deref(), i, handicaps.as_deref());
         challenge_setup::apply(&mut game, &mut iso, i, c);
         // a CPU gets an AI object, and so does a human beside a CPU partner; making one restarts the AI generator
         // ponytail: who is human is taken from the pads at setup
@@ -2369,7 +2374,7 @@ fn serve_turn(g: &mut Game, i: usize, stick: Vec2, press: Option<i32>) {
                         } else {
                             press.unwrap_or(0)
                         };
-                        let (grade, offset) = offbeat::sweet(g, grades[k], k as i32 - SWEET_FRAME);
+                        let (grade, offset) = offbeat::sweet(g, i, grades[k], k as i32 - SWEET_FRAME);
                         s.swing = Some(ServeSwing { left: k as u32, frames: k as u32, offset, grade, kind, from: pos });
                         whoosh(g, i, 0, kind);
                     }
@@ -2815,7 +2820,7 @@ fn find_contact(g: &Game, i: usize) -> Option<Contact> {
     let p = &g.players[i];
     let path = recorded_path(g, swing::whiff_horizon(&g.reaches[i]));
     let s = swing::search(&g.reaches[i], &path, p.pos, p.end, p.kind)?;
-    let (grade, offset) = offbeat::sweet(g, g.reaches[i].grades[s.frame], s.frame as i32 - SWEET_FRAME);
+    let (grade, offset) = offbeat::sweet(g, i, g.reaches[i].grades[s.frame], s.frame as i32 - SWEET_FRAME);
     Some(Contact { frames: s.frame as u32, swing: s, grade, offset, cancelled: false })
 }
 
@@ -3241,7 +3246,7 @@ fn dive_frame(g: &mut Game, i: usize, aim: &impl Fn(&mut Game) -> Vec2) {
         let stick = aim(g);
         let kind = hst_sim::shot::stick_kind(branch::DIVE, g.players[i].kind, [stick.x, stick.y], end);
         let (grade, offset) = swing::dive_lock(d.frame);
-        let (grade, offset) = offbeat::sweet(g, grade, offset);
+        let (grade, offset) = offbeat::sweet(g, i, grade, offset);
         let target = aim_target(g, i, stick, branch::DIVE, kind, offset, false, 0.0);
         g.timing_error = Some(timing::dive_error(g, i, &d, g.players[i].kind == kind::LOB));
         g.mis_hit = Some(timing::mis_hit(g, i, (branch::DIVE, grade, kind), true));
@@ -4162,6 +4167,7 @@ fn simulate(mut g: ResMut<Game>, hits: Option<Res<bodyhit::Hits>>, posed: Option
                     redraw_effects_seed(g);
                     reseed_sound(g);
                     g.gallery.hush();
+                    g.whistle.0 = false;
                     g.umpire.start(true, g.flight.ball.pos);
                     // the change-ends tune, cued as the phase is entered
                     g.jingle = Some(0);
@@ -4403,6 +4409,8 @@ fn next_point(g: &mut Game, fresh: bool) {
     g.umpire.serve(fresh, false, g.flight.ball.pos);
     g.music_hold = false;
     g.gallery.hush();
+    // B943: a ball struck after the call (a fault's return) may still be in the air: its whistle ends here
+    g.whistle.0 = false;
     for e in &mut g.emitters {
         e.reset(None);
     }

@@ -43,7 +43,10 @@ fn list_online_opens_the_host_page() {
 #[test]
 fn list_online_rows_open_their_lobbies() {
     let mut m = on_row(Host::Quick);
-    let c = net(&ok(&mut m));
+    // B906: Quick play asks Singles or Doubles first
+    assert!(net(&ok(&mut m)).is_empty());
+    assert_eq!(m.screen, Screen::Mode);
+    let c = net(&m.step(Dev::Keys, OK_PRESS));
     assert!(matches!(&c[..], [Cmd::Quick(r)] if !r.doubles), "{c:?}");
     for (row, doubles) in [(Host::Singles, false), (Host::Doubles, true)] {
         let mut m = on_row(row);
@@ -53,6 +56,8 @@ fn list_online_rows_open_their_lobbies() {
     let mut m = on_row(Host::Tournament);
     let c = net(&ok(&mut m));
     assert!(matches!(c[0], Cmd::Host(_)) && c.contains(&Cmd::Tour(true)), "{c:?}");
+    // F76/B938: the Mode menu first, on Tournament: Singles, over the cup's Who's playing?
+    assert_eq!((m.screen, m.net.team.format_page.and_then(super::super::mode_menu::choice)), (Screen::Tournament, Some(super::super::mode_menu::Choice::Tour(false))));
     for (row, kind) in [(Host::Challenge, TEAM_CHALLENGE), (Host::Gauntlet, TEAM_GAUNTLET), (Host::Daily, TEAM_DAILY)] {
         let mut m = on_row(row);
         let c = net(&ok(&mut m));

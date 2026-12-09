@@ -3,7 +3,7 @@
   <game>
     <path>./OpenTennis.sh</path>
     <name>OpenTennis</name>
-    <desc>A fan remaster of Hot Shots Tennis (PS2, 2007): the original's AI, physics, shots and timing, on today's screens, with online play and character mods. Plays from your own Hot Shots Tennis (USA) disc image.</desc>
+    <desc>A fan remaster of Hot Shots Tennis (PS2, 2007): the original's AI, physics, shots and timing, on today's screens, with online play and character mods. Plays from your own disc image (any region).</desc>
     <developer>FIZL0</developer>
     <publisher>Open Source</publisher>
     <genre>Sports</genre>

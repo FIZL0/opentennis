@@ -43,6 +43,18 @@ thread_local! {
     static LABEL: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
     /// F53: the who's-playing chip this frame's title bar shows right of its tab (`chipped`).
     static CHIP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    /// B952: how far down this frame's title bar is drawn (`dropped`).
+    static DROP: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// B952: runs `f` (a frame's drawing) with the title bar's foot `dy` window units further down, its band that much
+/// taller (reaching up to the window's top) and the tab hung from it as ever: the online lobby's header under the
+/// touch pad's shoulder row on a phone on its side.
+pub(super) fn dropped<R>(dy: f32, f: impl FnOnce() -> R) -> R {
+    let was = DROP.replace(dy.max(0.0));
+    let out = f();
+    DROP.set(was);
+    out
 }
 
 /// F53: runs `f` (a frame's drawing) with the title bar showing `chip` (Just me / Friends here / Online) in a white
@@ -140,16 +152,19 @@ impl Draw<'_> {
         self.anchor = Anchor::Span;
         let words = LABEL.get().unwrap_or(words);
         let w = self.width(words, SIZE);
-        let tab = Trap::tab(w);
+        let drop = DROP.get();
+        let (quads, hits) = (self.out.len(), self.hits.len());
+        let mut tab = Trap::tab(w);
         // the outlines first, each as one shape with the band's edge (dark under white), then the fills over them
         for (grow, rgb) in [(EDGE, DARK), (RING, WHITE)] {
             self.q(Tex::Solid, [0.0; 4], [0.0, BAND_FILL, 640.0, grow], rgb, 128.0);
             self.out.extend(tab.quads(grow, 0.0, rgb, Anchor::Span));
         }
-        self.q(Tex::Solid, [0.0; 4], [0.0, 0.0, 640.0, BAND_FILL], band, 128.0);
+        // B952: dropped, the band reaches up to the window's top behind what's over it, the tab hung from inside it
+        self.q(Tex::Solid, [0.0; 4], [0.0, -drop, 640.0, BAND_FILL + drop], band, 128.0);
         self.out.extend(tab.quads(0.0, 0.0, band, Anchor::Span));
         // the stripes: across the band, then each row of the tab between its sides
-        let mut y = 1.0;
+        let mut y = 1.0 - drop;
         while y + STRIPE <= tab.foot {
             let (l, r) = if y < BAND_FILL { (0.0, 640.0) } else { tab.sides(y + STRIPE / 2.0) };
             self.q(Tex::Solid, [0.0; 4], [l, y, r - l, STRIPE], [0.0; 3], STRIPE_ALPHA);
@@ -164,13 +179,17 @@ impl Draw<'_> {
         self.hit([-30.0, -30.0, right + 30.0, FOOT + 30.0], pointer::press(|k| k.back = true));
         // F53: who's playing, right of the tab under the band; what sits right of the tab (`look::top`'s pills) moves
         // along past it
-        let mut tab = tab;
         if let Some(chip) = CHIP.get() {
             let w = self.width(chip, CHIP_SIZE) + 2.0 * CHIP_PAD;
             let x = tab.sides(CHIP_Y).1 + CHIP_GAP;
             self.pill_at([x, CHIP_Y, w, CHIP_H], [DARK, WHITE, WHITE], 128.0);
             self.label(chip, x + w / 2.0, CHIP_Y + (CHIP_H - CHIP_SIZE) / 2.0, CHIP_SIZE, w - 8.0, DARK);
             tab.right += w + CHIP_GAP;
+        }
+        if drop > 0.0 {
+            self.out[quads..].iter_mut().for_each(|q| q.dst[1] += drop);
+            self.hits[hits..].iter_mut().for_each(|h| h.rect[1] += drop);
+            (tab.top, tab.foot) = (tab.top + drop, tab.foot + drop);
         }
         self.anchor = anchor;
         tab

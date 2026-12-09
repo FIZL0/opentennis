@@ -246,7 +246,7 @@ impl Menu {
 
     /// F26: Select on the Ladder (B832c; Play before it): the normal character select on the run's latest pick (keep it or change it), the
     /// opponent this rung's computer player, locked.
-    fn gauntlet_rung_pick(&mut self, out: &mut Vec<Effect>) {
+    pub(super) fn gauntlet_rung_pick(&mut self, out: &mut Vec<Effect>) {
         // F30: a mod character uninstalled while the menu was up
         self.gauntlet_heal();
         let Some(r) = self.gauntlet.run.as_ref() else { return };
@@ -319,6 +319,7 @@ impl Menu {
                 ("SETS", SETS[r.sets.min(SETS.len() - 1)].to_string()),
                 ("GAMES", value(self, &l, 1)),
                 ("OFFBEAT RULES", r.rules_list(n)),
+                (run_rules::MARKERS_CELL.0, run_rules::MARKERS_CELL.1.into()),
             ];
         }
         vec![
@@ -328,6 +329,7 @@ impl Menu {
             ("OPPONENTS", format!("{} rungs to {top}", l.len().saturating_sub(g.start))),
             ("RULE", "One loss ends the run".into()),
             ("BEST", best_line(g.best.as_ref()).trim_start_matches("Best run: ").to_string()),
+            (run_rules::MARKERS_CELL.0, run_rules::MARKERS_CELL.1.into()),
         ]
     }
 
@@ -466,7 +468,10 @@ impl Menu {
         if self.gauntlet.playing {
             save_game::clear_result();
         }
-        a
+        // F91: past the top rung, the computer players on the climb's override
+        let a = self.gauntlet_raised_flags(a);
+        // F93: a run's matches play with shot markers off
+        self.gauntlet_markers_off(a)
     }
 
     /// Every frame (`after_result`): back from a run's match, its result taken: a win is a rung up and the Ladder, a
@@ -489,6 +494,12 @@ impl Menu {
     /// else) goes on to the Ladder or the Run over page, Return to the Menu home with the run left as it is.
     pub(in crate::play::main_menu) fn gauntlet_back(&mut self, pick: Option<crate::play::match_stats::next::Next>, result: Option<(usize, [i32; 2])>, out: &mut Vec<Effect>) {
         self.gauntlet_rules_restore();
+        // B904: the second human kept for the next rung, on the controller the match left them on
+        self.gauntlet_partner_back();
+        // F75: a partner handed back to the computer during the match (or on its end screen) stays a computer partner
+        if self.doubles && self.bots[1] && self.seats[1].is_none() {
+            self.gauntlet.partner_dev = None;
+        }
         (self.screen, self.gauntlet.page, self.sel) = (Screen::Gauntlet, Page::Ladder, 0);
         match result {
             Some((winner, games)) => self.gauntlet_record(winner, games, out),

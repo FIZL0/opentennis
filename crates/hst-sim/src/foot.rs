@@ -510,7 +510,7 @@ impl Feet {
 }
 
 /// A turn by x, y and z (radians) about z, then y, then x.
-fn euler([x, y, z, _]: V4) -> world::M4 {
+pub(crate) fn euler([x, y, z, _]: V4) -> world::M4 {
     world::mat_mul(&world::mat_mul(&world::mat_mul(&world::IDENTITY, &shot::rot_z(z)), &world::rot_y(y)), &world::rot_x(x))
 }
 

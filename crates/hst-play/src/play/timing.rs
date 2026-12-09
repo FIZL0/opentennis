@@ -88,7 +88,7 @@ impl Timing {
 /// The timing error of player `i`'s dive `d` at its contact (the ball where it is), the lob button `lob`: its bias is
 /// its offset (`swing::dive_lock`), its error along the dive's direction.
 pub fn dive_error(g: &Game, i: usize, d: &hst_sim::swing::Dive, lob: bool) -> TimingError {
-    if g.offbeat.sweet {
+    if super::offbeat::all_sweet(g, i) {
         return TimingError::default();
     }
     let (t, p) = (&g.timing[i], &g.players[i]);
@@ -101,7 +101,7 @@ pub fn dive_error(g: &Game, i: usize, d: &hst_sim::swing::Dive, lob: bool) -> Ti
 // ponytail: the contact height is the ball's at the contact frame
 pub fn error(g: &Game, i: usize, c: &Contact, branch: u8, lob: bool) -> TimingError {
     // offbeat sweet spot: no timing or height error
-    if g.offbeat.sweet {
+    if super::offbeat::all_sweet(g, i) {
         return TimingError::default();
     }
     let (t, p) = (&g.timing[i], &g.players[i]);

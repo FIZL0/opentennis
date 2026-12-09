@@ -10,7 +10,8 @@ pub(super) fn name(r: Row) -> &'static str {
         Row::Daily => "Daily",
         Row::FindLobby => "Find a lobby",
         Row::JoinCode => "Join by code",
-        Row::Switch => "Who's playing",
+        Row::Switch => "Online",
+        Row::Profile => "Profile",
         Row::Gauntlet => "Gauntlet",
         Row::Challenge => "Challenge",
         Row::Online => "Online",
@@ -41,13 +42,13 @@ pub(super) fn tagline(m: &Menu, r: Row) -> String {
         Row::Local => match party {
             Solo => "Singles or doubles against the computer",
             Friends => "Singles or doubles with 2 to 4 pads",
-            Online => "A quick match against someone online",
+            Online => return format!("Open a lobby: friends join with {}", crate::net::session_code()),
         }
         .into(),
         Row::Tournament => match party {
             Solo => "A cup with computer entrants",
             Friends => "A cup with friends, pass the pad",
-            Online => "A cup in a lobby over the internet",
+            Online => "A cup with friends online",
         }
         .into(),
         Row::Challenge if party == Online => "Team up in a lobby against the computer's classes".into(),
@@ -80,7 +81,10 @@ pub(super) fn tagline(m: &Menu, r: Row) -> String {
             (n, _) => format!("{n} mods have updates"),
         },
         Row::Update => "A new version is out".into(),
-        Row::Quit | Row::Switch | Row::FindLobby | Row::JoinCode => String::new(),
+        // M203: with Online on, how many are open now (`lobby_count`)
+        Row::FindLobby => m.lobby_count_line().unwrap_or_else(|| "See who's hosting, here and online".into()),
+        Row::JoinCode => "A friend's 4 letters".into(),
+        Row::Quit | Row::Switch | Row::Profile => String::new(),
     }
 }
 
@@ -92,7 +96,8 @@ pub(super) fn hue(r: Row) -> [f32; 3] {
         Row::Challenge => [60.0, 100.0, 50.0],
         Row::Tournament => [112.0, 88.0, 30.0],
         Row::Daily => [40.0, 96.0, 104.0],
-        Row::Online => [50.0, 80.0, 120.0],
+        Row::Online | Row::FindLobby => [50.0, 80.0, 120.0],
+        Row::JoinCode => [42.0, 92.0, 108.0],
         Row::Mods => [100.0, 60.0, 115.0],
         Row::Settings => [80.0, 80.0, 90.0],
         _ => [110.0, 95.0, 40.0],
@@ -109,7 +114,7 @@ pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::
     let sel = m.sel.min(rows.len().checked_sub(1)?);
     let shown = shown(&rows);
     let k = shown.iter().position(|&(i, _)| i == sel)?;
-    let lay = lay(m.grid.view, &rows);
+    let lay = lay(home_view(m), &rows);
     let [x0, y0, w0, h0] = *lay.tiles.get(k)?;
     // its size as drawn chosen (`tiles`; B816b: not grown), and B809: breathing about its centre as drawn this frame
     let grow = 0.0;
@@ -130,7 +135,7 @@ pub(in crate::play::main_menu) fn faces(_: &Menu) -> Vec<Who> {
     Vec::new()
 }
 
-/// The tiles shown (not the switch or the pills): each with its place in `main_rows`.
+/// The tiles shown (not the toggle or the pills): each with its place in `main_rows`.
 pub(super) fn shown(rows: &[Row]) -> Vec<(usize, Row)> {
     rows.iter()
         .copied()
@@ -139,9 +144,10 @@ pub(super) fn shown(rows: &[Row]) -> Vec<(usize, Row)> {
         .collect()
 }
 
-/// F53: the pills: Mods, Settings, Extras and Quit top right, online's under the tiles; the chosen one in gold.
+/// F53: the pills: Settings, Extras and Quit top right; the chosen one in gold.
 pub(super) fn pills(d: &mut Draw, rows: &[Row], sel: usize, lay: &Lay) {
-    for &(i, rect @ [x, y, w, h]) in &lay.pills {
+    // F88: the name chip is drawn by `profile::chip`
+    for &(i, rect @ [x, y, w, h]) in lay.pills.iter().filter(|p| rows[p.0] != Row::Profile) {
         let on = i == sel;
         d.pill_at(
             rect,

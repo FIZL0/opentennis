@@ -909,6 +909,9 @@ fn limit(g: Res<Graphics>, monitors: Query<&bevy::window::Monitor>, mut next: Lo
     let fps = g.fps_drawn();
     let fps = if MAILBOX_VSYNC && g.vsync && std::env::var_os("HST_PRESENT").is_none() { if fps == 0 { hz } else { fps.min(hz) } } else { fps };
     LIMIT.store(fps, Ordering::Relaxed);
+    // `HST_PACE=fixed`: the fixed beat under vsync too (as before P148, to compare)
+    let fixed = std::env::var("HST_PACE").is_ok_and(|v| v == "fixed");
+    VSYNC_PACED.store(!fixed && matches!(g.present_mode(), PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync), Ordering::Relaxed);
     // the browser paces frames itself (and can't sleep)
     if fps == 0 || cfg!(target_arch = "wasm32") || !PACE_MAIN.load(Ordering::Relaxed) {
         *next = None;
@@ -950,12 +953,31 @@ fn limit_present(mut next: Local<Option<Instant>>) {
     }
     let frame = Duration::from_secs_f64(1.0 / fps as f64);
     let now = Instant::now();
-    let at = next.filter(|&t| t + frame > now).unwrap_or(now);
+    let (at, then) = present_at(*next, now, frame, VSYNC_PACED.load(Ordering::Relaxed));
     SLEPT_US.store(at.saturating_duration_since(now).as_micros() as u32, Ordering::Relaxed);
     if at > now {
         std::thread::sleep(at - now);
     }
-    *next = Some(at + frame);
+    *next = Some(then);
+}
+
+/// P148: the present is waited for by vsync (Fifo: iOS, Android, macOS, Windows), not a Mailbox the limit alone paces.
+static VSYNC_PACED: AtomicBool = AtomicBool::new(false);
+
+/// `limit_present`'s schedule: when to present this frame (`now` or later) and the earliest the next one may, from the
+/// earliest this one could (`next`). On its own it keeps a fixed beat of `frame`. Under vsync (`vsynced`) a frame that
+/// comes at most an eighth of a frame early doesn't wait and the beat restarts from it: the display's own refresh at
+/// the limit (an iPhone's 60 Hz under a 60 cap, a 240.08 Hz monitor under a 240 cap) is never exactly the limit, and a
+/// fixed beat a hair slower than it slid its sleep a little later every frame until the present missed its vsync, a
+/// dropped frame every few seconds for as long as the two stayed in step (P148). A display faster than the limit by
+/// more than that (120 Hz under a 60 cap) still waits the full frame.
+fn present_at(next: Option<Instant>, now: Instant, frame: Duration, vsynced: bool) -> (Instant, Instant) {
+    // fell behind by more than a frame: start over from now rather than rushing to catch up
+    let at = next.filter(|&t| t + frame > now).unwrap_or(now);
+    if vsynced && at <= now + frame / 8 {
+        return (now, now + frame);
+    }
+    (at, at + frame)
 }
 
 /// `limit_present`'s last sleep, µs (for Show FPS → Detailed's split).
@@ -1273,6 +1295,41 @@ fn sysctl_u64(name: &std::ffi::CStr) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    /// P148: under vsync, a display a hair faster than the limit never makes the limit sleep (the old fixed beat slid
+    /// its sleep later every frame until a present missed its vsync); one twice as fast still waits out the frame;
+    /// with no vsync the beat stays fixed.
+    #[test]
+    fn present_at_follows_vsync() {
+        use super::present_at;
+        use std::time::{Duration, Instant};
+        let frame = Duration::from_secs_f64(1.0 / 60.0);
+        let t0 = Instant::now();
+        // a 60.01 Hz display under a 60 cap, for a minute
+        let vsync = Duration::from_secs_f64(1.0 / 60.01);
+        let (mut next, mut slept) = (None, Duration::ZERO);
+        for i in 0..3600u32 {
+            let now = t0 + vsync * i;
+            let (at, then) = present_at(next, now, frame, true);
+            slept += at - now;
+            next = Some(then);
+        }
+        assert_eq!(slept, Duration::ZERO);
+        // the old beat: sleeps more every frame
+        let (mut next, mut last) = (None, Duration::ZERO);
+        for i in 0..3600u32 {
+            let now = t0 + vsync * i;
+            let (at, then) = present_at(next, now, frame, false);
+            last = at - now;
+            next = Some(then);
+        }
+        assert!(last > Duration::from_millis(1), "{last:?}");
+        // a 120 Hz display under a 60 cap: every other vsync waits for the beat
+        let (at, then) = present_at(None, t0, frame, true);
+        assert_eq!((at, then), (t0, t0 + frame));
+        let early = t0 + frame / 2;
+        assert_eq!(present_at(Some(then), early, frame, true), (then, then + frame));
+    }
+
     use super::*;
 
     #[test]

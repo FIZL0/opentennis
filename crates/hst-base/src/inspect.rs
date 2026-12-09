@@ -500,7 +500,8 @@ pub fn icon(png: &[u8], inner: u32) -> Option<Image> {
 /// B67: the match panel's head crop of a [`face_square`] (side, left, top as fractions of it): INPANE's
 /// `face_CC_OO.tm2` frames hair top to chin in its 40 px, tighter than the select grid. Fitted by grey correlation of
 /// every disc character's costume-0 close-up against its disc face (`research/journal/2026-10-13-b67-panel-faces/`).
-const PANEL_CROP: [f32; 3] = [0.68, 0.16, 0.085];
+/// F101 (concept K22): wider, so the whole head (hair and ears) sits inside the plates' rings rather than cut at them.
+const PANEL_CROP: [f32; 3] = [0.86, 0.07, 0.0];
 
 /// `head` cut to [`PANEL_CROP`] for the panel's 40-px faces (`inner` < 64); the select grid's (64) as is.
 fn panel(head: image::RgbaImage, inner: u32) -> image::RgbaImage {
@@ -819,7 +820,7 @@ mod tests {
         // B67: the panel's is PANEL_CROP of the square, the grid's the whole square
         let sq = image::RgbaImage::from_fn(100, 100, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
         let cut = panel(sq.clone(), 40);
-        assert_eq!((cut.dimensions(), cut.get_pixel(0, 0)[0], cut.get_pixel(0, 0)[1]), ((68, 68), 16, 8));
+        assert_eq!((cut.dimensions(), cut.get_pixel(0, 0)[0], cut.get_pixel(0, 0)[1]), ((86, 86), 7, 0));
         assert_eq!(panel(sq, 64).dimensions(), (100, 100));
     }
 }

@@ -351,13 +351,15 @@ fn save(w: &mut World, cell: ggrs::GameStateCell<Arc<(snapshot::Snapshot, Option
     let queue = super::instant_replay::playing(w).then(|| w.get_resource::<Replay>().cloned()).flatten();
     let state = Arc::new((s, queue));
     let hash = (frame % every == 0).then(|| {
-        let text = snapshot::state_text(w);
-        let h = snapshot::fnv(&text);
+        let h = snapshot::state_hash(w);
         // progress in the log, as lockstep's (a rolled-back frame logs again, corrected)
         if frame % (every * 60) == 0 {
             info!("rollback tick {}: hash {h:016x}", frame as usize + w.get_resource::<Rollback>().map_or(0, |rb| rb.base));
         }
-        if let Some(mut rb) = w.get_resource_mut::<Rollback>().filter(|rb| rb.sync.is_some()) {
+        // the sync test (a test knob) keeps each tick's first text, to write out beside a re-run that differs
+        if w.get_resource::<Rollback>().is_some_and(|rb| rb.sync.is_some()) {
+            let text = snapshot::state_text(w);
+            let mut rb = w.resource_mut::<Rollback>();
             match rb.texts.get(&frame) {
                 Some(first) if *first != text => {
                     for (n, t) in [("first", first), ("rerun", &text)] {
@@ -366,15 +368,15 @@ fn save(w: &mut World, cell: ggrs::GameStateCell<Arc<(snapshot::Snapshot, Option
                 }
                 Some(_) => {}
                 None => {
-                    rb.texts.insert(frame, text.clone());
+                    rb.texts.insert(frame, text);
                     rb.texts.remove(&(frame - 64));
                 }
             }
         }
         let base = w.get_resource::<Rollback>().map_or(0, |rb| rb.base) as u32;
         if let Some(mut np) = w.get_resource_mut::<Netplay>() {
-            np.keep(base + frame as u32, text.clone(), state.clone());
-            np.state = (base + frame as u32, text);
+            np.keep(base + frame as u32, h, state.clone());
+            np.state = (base + frame as u32, h);
         }
         h as u128
     });

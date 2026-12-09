@@ -367,6 +367,13 @@ fn bits(fx: &FootFx, cam: &Transform) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32
     (pos, uv, colour, index)
 }
 
+impl FootFx {
+    /// B984: the C library's `rand()` the dive debris spins its blades with; the ball's bounce debris goes on with it.
+    pub(super) fn crand(&mut self) -> &mut hst_sim::weather::Rand {
+        &mut self.feet.crand
+    }
+}
+
 // a resync's state (`snapshot::encode`) keeps this machine's drawing entities and handles
 impl super::snapshot::Wire for FootFx {
     fn local(&mut self, l: &Self) {

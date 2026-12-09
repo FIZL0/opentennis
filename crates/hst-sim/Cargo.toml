@@ -12,7 +12,7 @@ ps2-float = { git = "https://github.com/FIZL0/ps2-float", tag = "v0.3.2", featur
 # musl's libm in pure Rust: the same transcendental results on every target (std's come from each platform's libm)
 musl = { package = "libm", version = "0.2.16" }
 # the online resync's state transfer (hst `play/snapshot.rs`)
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 
 [features]
 # test-only helpers the integration tests in `tests/` call (on through the dev-dependency on this crate below)

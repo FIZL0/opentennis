@@ -13,10 +13,12 @@ mod hands_pads;
 mod osk_done;
 mod tour_setup;
 mod tour_teams;
+mod tour_roster;
 mod carry_select;
 mod card_remove;
 mod remove_square;
 mod com_join;
+mod carry_picks;
 
 fn press(f: impl FnOnce(&mut Press) -> &mut bool) -> Press {
     let mut p = Press::default();

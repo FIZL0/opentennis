@@ -37,6 +37,8 @@ pub(super) fn read_sheets(mut commands: Commands, args: Res<Args>, mut images: R
     }
     let _pre = crate::textures::prefetch_tim2(sheets.iter().map(|s| s.1.as_slice()));
     art.extend(sheets.iter().map(|(name, d)| super::super::menu_art::image(&mut images, d, name)));
+    // B999: the court photos' pixels, for the Clubhouse backdrop's soft pictures
+    soft_backdrop::keep_photos(&mut commands, &mut images, &art);
     commands.insert_resource(Sheets { art });
 }
 
@@ -76,6 +78,8 @@ pub(super) fn read_text(mut commands: Commands, args: Res<Args>, mut sheets: Res
         })
         .collect();
     info!("{} custom characters in {}", roster.len(), mods_dir.display());
+    // F95: the computer teams' play styles (the disc's and the mod characters')
+    gauntlet::set_team_styles(&style, roster.iter().map(|((st, _), m)| (m.id.clone(), *st)));
     let (mod_text, mods) = roster.into_iter().unzip();
     art.push(super::super::menu_art::pill_layers(&mut images));
     commands.insert_resource(Art(art, bank, Text { msg, glyphs, grades, style, hands: hands(&csv), ranks, mods: mod_text }));
@@ -152,23 +156,27 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         "sound" | "sound-edit" => Screen::Sound,
         "mod-settings" => Screen::ModSettings,
         "gameplay" | "mobile" => Screen::Gameplay,
+        "touch" => Screen::TouchControls,
         "controls" | "controls-keys" | "controls-bind" | "controls-last" | "controls-reset" | "controls-ask" => Screen::Controls,
         "mode" => Screen::Mode,
         "assign" | "assign-moved" | "assign-drag" => Screen::Assign,
         "chars" | "chars2" | "chars4" | "chars4-pads" | "roster1" | "roster2" | "roster3" | "roster4" | "roster4-names" | "roster2-favs" | "roster4-favs" | "roster2-deep" | "mods" | "attrs" | "mods-attrs" | "coms" | "coms-human" | "coms-random" | "chars-online" | "chars-hosting" | "chars-joining" | "chars-relay" | "chars-random" | "names" | "names-type" | "names-card" => Screen::Chars,
         "confirm" | "confirm-random" | "confirm-court" | "confirm-handicap" | "confirm-offbeat" | "courts" | "umpires" | "umpires-mod" | "confirm-umpire-mod" | "courts-mod" | "confirm-court-mod" | "sets" | "games" => Screen::Confirm,
-        "online-daily" | "online-daily-narrow" | "online-daily-board" | "online-daily-doubles" | "online-daily-doubles-board" => Screen::Online,
+        // F105b: the handicap sheet open on a card, a card the sheet changed
+        "confirm-sheet" | "confirm-sheet-wide" | "confirm-sheet4" | "confirm-handicapped" => Screen::Confirm,
+        "lobby-sheet" | "lobby-sheet-guest" => Screen::Lobby,
+        "online-daily" | "online-daily-narrow" | "online-daily-board" | "online-daily-doubles" | "online-daily-doubles-board" | "online-daily-champion" => Screen::Online,
         // F57: the list menu's Online page
         "online-hosts" => Screen::Online,
         "lobbies" | "lobbies-searching" | "lobbies-more" | "lobbies-none" | "lobbies-failed" => Screen::Lobbies,
-        "lobby" | "lobby-ios" | "lobby-bot" | "lobby-move" | "lobby-kick" | "lobby-singles" | "lobby-courts" | "lobby-ask" | "lobby-wait" | "lobby-fetching" | "lobby-guest" | "lobby-hosting" | "lobby-joining" | "lobby-failed" | "lobby-relay" | "lobby-gauntlet" => Screen::Lobby,
+        "lobby" | "lobby-ios" | "lobby-bot" | "lobby-move" | "lobby-kick" | "lobby-singles" | "lobby-courts" | "lobby-ask" | "lobby-wait" | "lobby-fetching" | "lobby-guest" | "lobby-hosting" | "lobby-joining" | "lobby-failed" | "lobby-relay" | "lobby-gauntlet" | "lobby-mode" => Screen::Lobby,
         // B839: a Challenge match opened to online
         "lobby-challenge" => Screen::Lobby,
         // F69: a Daily challenge team-up lobby
         "lobby-daily" => Screen::Lobby,
         // M197: a lobby resuming an unfinished match (and its New match)
         "lobby-resume" | "lobby-resume-new" => Screen::Lobby,
-        "code" | "name" | "relay-url" => Screen::Code,
+        "code" | "code-found" | "code-none" | "name" | "relay-url" => Screen::Code,
         "addmods" | "browsemods" | "uploadmods" | "mymods" | "signinmods" | "phonemods" | "phonemods-ask" => Screen::Mods,
         "extras" => Screen::Extras,
         // B825: the online Who's playing? (host, guest)
@@ -362,7 +370,7 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         if screen == "confirm-handicap" {
             (menu.doubles, menu.bots[1], menu.sel) = (false, true, CONFIRM_ROWS);
             for (p, h) in menu.players.iter_mut().zip([1, 2]) {
-                (p.ready, p.handicap) = (true, h);
+                (p.ready, p.handicap) = (true, crate::grades::Handicap::from_weights(h));
             }
         }
         // B40g2 (concept): the Offbeat Rules box up over a ready singles confirm, two rules on, Slow motion chosen
@@ -428,6 +436,8 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         if matches!(menu.screen, Screen::Online | Screen::Lobby | Screen::Lobbies | Screen::Code) || matches!(screen.as_str(), "chars-online" | "chars-hosting" | "chars-joining" | "chars-relay") {
             online::sample(&mut menu);
         }
+        // F105b: the handicap sheet's shots (`confirm-sheet`, `lobby-sheet`, …)
+        handicap::sample(&mut menu, &screen);
     }
     commands.insert_resource(menu);
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };

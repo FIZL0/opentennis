@@ -27,8 +27,8 @@ use super::tick_input::Replay;
 use super::{Game, Pads};
 use hst_sim::serve::Balloon;
 
-/// Settings → Gameplay → Match Rumble, as the menus last had it (off until they say otherwise).
-pub static ON: AtomicBool = AtomicBool::new(false);
+/// Settings → Gameplay → Match Rumble, as the menus last had it (on until they say otherwise).
+pub static ON: AtomicBool = AtomicBool::new(true);
 
 /// One rumble: the big (low, thumping) and small (high, buzzing) motors' strengths (0..1) and its length (seconds).
 #[derive(Clone, Copy, Debug, PartialEq)]

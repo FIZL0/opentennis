@@ -59,8 +59,6 @@ pub enum Act {
     Cancel,
     /// B301: a match key hint, keycaps only (`key_hints.rs`).
     Key,
-    /// B320: text chat in an online lobby (`chat.rs`): T (a pad has no chat key: the lobby's Chat button).
-    Chat,
     /// B373: L2 / R2 (keyboard 1 / 3): the Mods pages' kind tab; B382: the character select's sections.
     Kind,
     /// B463: the match's emote keys (1–4) and the right stick: the select's preview plays an emote (B475: its up / down
@@ -68,6 +66,8 @@ pub enum Act {
     Emote,
     /// B558: O / R3: the Settings pages over the character select and the online lobby.
     Settings,
+    /// F81: L3 (keyboard: M): the Mode menu on the local Match roster and the online lobby.
+    Mode,
     /// ✕ / the keyboard's bound Normal key (J), not Enter: the Controllers screen's select.
     Select,
     /// Start / Enter: the Controllers screen's Start.
@@ -179,10 +179,10 @@ pub fn menu_keys(act: Act, bind: &Bindings, select: bool) -> Vec<String> {
         Act::Start | Act::Cancel => vec!["Esc".into()],
         Act::Name => vec!["N".into()],
         Act::Type => vec!["A-Z".into()],
-        Act::Chat => vec!["T".into()],
         Act::Kind => vec!["1".into(), "3".into()],
         Act::Settings => vec!["O".into()],
         Act::Brain => vec!["B".into()],
+        Act::Mode => vec!["M".into()],
         Act::Key => vec![],
     }
     .into_iter()
@@ -280,7 +280,8 @@ pub fn last_style() -> Style {
 
 /// B383: the Mods page's button art, as the legend draws it in `style`: 0 / 1 the kind switch (L2 / R2, ZL / ZR,
 /// LT / RT; the keyboard's 1 / 3), 2 ✕ (Enter), 3 △ and 4 □ (their keys) for the detail panel's buttons; B448: 5 / 6
-/// L1 / R1 (Q / E) round the Settings tabs and a stepped pill, 7 Select (C) on the Mods filter pill.
+/// L1 / R1 (Q / E) round the Settings tabs and a stepped pill, 7 Select (C) on the Mods filter pill; F81: 8 L3 (M) on
+/// the Mode button ([`MODE_GLYPH`]).
 fn page_glyphs(style: Style) -> Vec<Glyph> {
     let it = |a: Act| Item { keys: menu_keys(a, &Bindings::default(), false), ..item(a, "", &[]) };
     let mut v = glyphs(style, &it(Act::Kind));
@@ -292,11 +293,15 @@ fn page_glyphs(style: Style) -> Vec<Glyph> {
     lr.truncate(2);
     v.extend(lr);
     v.extend(glyphs(style, &it(Act::Hand)).into_iter().take(1));
+    v.extend(glyphs(style, &it(Act::Mode)).into_iter().take(1));
     v
 }
 
 /// The number of [`page_glyphs`] (`Tex::Glyph(style, i)` for `i` below it).
-pub const PAGE_GLYPHS: usize = 8;
+pub const PAGE_GLYPHS: usize = 9;
+
+/// F81: the Mode button's L3 / M art (`Tex::Glyph(style, MODE_GLYPH)`).
+pub const MODE_GLYPH: u8 = 8;
 
 /// B291: pad button `b`'s icon in `style` (the Controls page's Controller tab): its face button, shoulder, d-pad arm,
 /// stick click or Select / Start / home, named as the legend names them.
@@ -552,10 +557,11 @@ pub fn glyphs(style: Style, it: &Item) -> Vec<Glyph> {
         Act::Emote => vec![Glyph::Stick],
         Act::Settings => vec![button_glyph_of(style, GamepadButton::RightThumb)],
         Act::Brain => vec![button_glyph_of(style, GamepadButton::LeftThumb)],
+        Act::Mode => vec![button_glyph_of(style, GamepadButton::LeftThumb)],
         Act::Hand => vec![Glyph::Small(if ps { "Create" } else if sw { "-" } else { "Select" })],
         Act::Start | Act::Name | Act::Go => vec![Glyph::Small(if ps { "Options" } else if sw { "+" } else if generic { "Start" } else { "Menu" })],
-        // the chat is the typed box (T, or the lobby's Chat button): no pad button
-        Act::Type | Act::Chat | Act::Cancel | Act::Key => vec![],
+        // typing has no pad button
+        Act::Type | Act::Cancel | Act::Key => vec![],
     }
 }
 
@@ -775,7 +781,7 @@ fn chip(styles: &[Style], it: &Item) -> Option<Pixmap> {
         }));
     }
     // a pad can't type: no entry for it
-    if parts.is_empty() && matches!(it.act, Act::Type | Act::Chat) && !styles.contains(&Style::Keys) {
+    if parts.is_empty() && matches!(it.act, Act::Type) && !styles.contains(&Style::Keys) {
         return None;
     }
     Some(row(parts, &it.label, WHITE))
@@ -991,8 +997,8 @@ mod tests {
         }
         let it = |act| Item { act, label: String::new(), keys: vec![], dim: [false; 2] };
         assert_eq!(glyphs(Style::Switch, &it(Act::Costume)), [Glyph::Shoulder("L"), Glyph::Shoulder("R")]);
-        assert_eq!(glyphs(Style::Switch, &it(Act::Chat)), [], "a pad has no chat button");
-        assert!(chip(&[Style::Ps], &it(Act::Chat)).is_none(), "nor a Chat entry for a pad alone");
+        assert_eq!(glyphs(Style::Switch, &it(Act::Type)), [], "a pad has no typing button");
+        assert!(chip(&[Style::Ps], &it(Act::Type)).is_none(), "nor a Type entry for a pad alone");
         assert_eq!(glyphs(Style::Switch, &it(Act::Kind)), [Glyph::Shoulder("ZL"), Glyph::Shoulder("ZR")]);
         assert_eq!(glyphs(Style::Ps, &it(Act::Kind)), [Glyph::Shoulder("L2"), Glyph::Shoulder("R2")]);
         assert_eq!(glyphs(Style::Switch, &it(Act::Hand)), [Glyph::Small("-")]);

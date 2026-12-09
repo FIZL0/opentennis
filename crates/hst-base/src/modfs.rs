@@ -618,7 +618,9 @@ pub async fn install_planned<F: Future<Output = Result<Vec<u8>, String>>>(
     };
     clear();
     let checked = async {
-        let put = |n: &str, b: Vec<u8>| {
+        // B940: on disk, at most `SETTLE_EVERY` of it waits to be written at once
+        let mut settle = crate::slow_disk::Settle::default();
+        let mut put = |n: &str, b: Vec<u8>| {
             let p = stage.join(n);
             if !disk {
                 return {
@@ -626,7 +628,7 @@ pub async fn install_planned<F: Future<Output = Result<Vec<u8>, String>>>(
                     Ok(())
                 };
             }
-            std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::write(&p, b)).map_err(|e| format!("can't write {}: {e}", p.display()))
+            std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| settle.write(&p, &b)).map_err(|e| format!("can't write {}: {e}", p.display()))
         };
         // M5c: a pack's cap while unpacking (the kind is in mod.json, read after), then the kind's own
         let mut total = 0;
@@ -635,6 +637,7 @@ pub async fn install_planned<F: Future<Output = Result<Vec<u8>, String>>>(
             put(n, b)
         };
         let names = unpack_planned(len, zip, |n| with_upscaled || !upscaled(n), count, MAX_FILE, MAX_PACK, plan).await?;
+        settle.settle().map_err(|e| format!("can't write {}: {e}", stage.display()))?;
         let j: serde_json::Value = serde_json::from_slice(&read(&stage.join("mod.json")).map_err(|e| e.to_string())?).map_err(|e| format!("mod.json: not JSON: {e}"))?;
         if total > max_total(&mods::Kind::of(&j)) {
             return Err(format!("more than {} MB unpacked", MAX_TOTAL >> 20));

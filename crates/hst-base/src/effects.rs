@@ -796,6 +796,11 @@ pub struct BallBounce {
     clod_rgb: [f32; 3],
     #[serde(skip)]
     clods: Handle<Mesh>,
+    /// B984: an instant replay's grass blades (`par/siba`, lying in their turn) and the court's two blade colours.
+    #[serde(skip)]
+    blades: Handle<Mesh>,
+    #[serde(default)]
+    blade_rgb: [[f32; 3]; 2],
     /// Last frame was in a point's serve: a new one sets the bounce objects up.
     serving: bool,
     /// The ball's bounces as `frame` last saw them.
@@ -842,6 +847,7 @@ pub fn load_bounce(
     let dust = mesh("run/kemuri_00", true, commands)?;
     let spray_puffs = mesh("run/spray", true, commands)?;
     let clods = mesh("par/tuti", true, commands)?;
+    let blades = mesh("par/siba", false, commands)?;
     Ok(BallBounce {
         bounce: Bounce::new(ring, crater, colours.puffs).with_spray(spray),
         spray: spray_view,
@@ -851,6 +857,8 @@ pub fn load_bounce(
         ground: DebrisCourt { grass: fc.grass, clay: fc.clay, court },
         clod_rgb: fc.clod_rgb,
         clods,
+        blades,
+        blade_rgb: fc.blade_rgb,
         serving: false,
         bounces: 0,
         ring: ring_view,
@@ -881,6 +889,18 @@ impl BallBounce {
     pub fn debris(&mut self, ball: [f32; 3], smash: bool, rand: &mut impl FnMut() -> u32) {
         let body_hit = self.bounce.body_hit;
         self.bits.tick(&self.debris.0, &self.debris.1, self.ground, self.bounces, self.contacts.first(), ball, body_hit, smash, rand);
+    }
+
+    /// B984: before `debris`, this frame's instant replay: `on` one is showing, `far` its camera is on a far shot (not a
+    /// close-up), `wind` the weather's, `crand` the C library's `rand()` as the dive debris left it (`crand` after
+    /// `debris` gives it back).
+    pub fn replay(&mut self, on: bool, far: bool, wind: [f32; 4], crand: hst_sim::rng::Rand) {
+        self.bits.replay = hst_sim::effect::Replayed { on, far, wet: self.bounce.wet, wind, crand };
+    }
+
+    /// The C library's `rand()` after `debris`' blades.
+    pub fn crand(&self) -> hst_sim::rng::Rand {
+        self.bits.replay.crand
     }
 
     /// One game frame of the ball (`bounces` so far, the last landing `at` on `court` ground moving at `vel`);
@@ -962,7 +982,9 @@ pub fn draw_bounce(
         put(dust, b.dust.iter().map(|(p, _, _)| billboard(p)).collect());
         // a clod faces the camera (`size` each way) over a dark shadow on the court, one 32-pixel cell of its sheet
         let (mut pos, mut uv, mut colour, mut index) = (vec![], vec![], vec![], vec![]);
-        for s in fx.bits.smash.iter().filter(|s| fx.bits.smash_live && s.alive) {
+        // B984: an instant replay's own clods too
+        let replayed = fx.bits.replayed_clods();
+        for s in fx.bits.smash.iter().filter(|s| fx.bits.smash_live && s.alive).chain(replayed) {
             // ponytail: the sheet is 64 pixels square (the cells sit at 0 and 32)
             let [u0, v0] = s.cell.map(|c| (c as f32 + 0.5) / 64.0);
             let [u1, v1] = s.cell.map(|c| (c as f32 + 31.5) / 64.0);
@@ -993,6 +1015,31 @@ pub fn draw_bounce(
     for (h, (pos, uv, colour, index)) in clods {
         fill(&mut meshes, &h, pos, uv, colour, index);
     }
+    let (pos, uv, colour, index) = blades(&fx);
+    fill(&mut meshes, &fx.blades, pos, uv, colour, index);
+}
+
+/// B984: an instant replay's grass blades, each one 32-pixel cell of `par/siba` lying in its turn's rows 0 and 2,
+/// the first half in the court's first blade colour and the rest in its second.
+#[allow(clippy::type_complexity)]
+fn blades(fx: &BallBounce) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 4]>, Vec<u32>) {
+    let lin = |v: f32| Color::srgb(v / 128.0, 0.0, 0.0).to_linear().red;
+    let v3 = |r: [f32; 4]| Vec3::new(r[0], r[1], r[2]);
+    let (mut pos, mut uv, mut colour, mut index) = (vec![], vec![], vec![], vec![]);
+    let half = fx.debris.0.counts[1].max(0) as usize / 2;
+    for (k, s) in fx.bits.replayed_blades() {
+        // ponytail: the sheet is 64 pixels square (the cells sit at 0 and 32)
+        let [u0, v0] = s.cell.map(|c| (c as f32 + 0.5) / 64.0);
+        let [u1, v1] = s.cell.map(|c| (c as f32 + 31.5) / 64.0);
+        let [r, g, b] = fx.blade_rgb[(k > half) as usize].map(lin);
+        let (at, a, b2) = (v3(s.m[3]), v3(s.m[0]) * s.size, v3(s.m[2]) * s.size);
+        let n = pos.len() as u32;
+        pos.extend([at - a + b2, at + a + b2, at - a - b2, at + a - b2].map(|v| v.to_array()));
+        uv.extend([[u0, v0], [u1, v0], [u0, v1], [u1, v1]]);
+        colour.extend([[r, g, b, 1.0]; 4]);
+        index.extend([n, n + 1, n + 2, n + 2, n + 1, n + 3]);
+    }
+    (pos, uv, colour, index)
 }
 
 /// The landing markers: `chakudan_p` (red, a looping pulse) at the shot's aim and `smash_p` (yellow, one 120-frame
@@ -1118,7 +1165,7 @@ impl crate::Wire for BallBounce {
     fn local(&mut self, l: &Self) {
         (self.ring, self.crater, self.spray) = (l.ring.clone(), l.crater.clone(), l.spray.clone());
         (self.marks, self.puffs, self.dust) = (l.marks.clone(), l.puffs.clone(), l.dust.clone());
-        (self.spray_puffs, self.clods) = (l.spray_puffs.clone(), l.clods.clone());
+        (self.spray_puffs, self.clods, self.blades) = (l.spray_puffs.clone(), l.clods.clone(), l.blades.clone());
     }
 }
 

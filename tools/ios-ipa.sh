@@ -49,14 +49,13 @@ cat > "$app/Info.plist" <<EOF
 	<key>UILaunchScreen</key><dict/>
 	<key>UIRequiresFullScreen</key><true/>
 	<key>UIStatusBarHidden</key><true/>
-	<!-- M144: portrait too; with rotation lock on the game holds landscape, island on the left (B694, ios.rs orientation) -->
+	<!-- B1005: landscape only (the touch pad is laid out on its side); with rotation lock on the game holds landscape,
+	     island on the left (B694, ios.rs orientation) -->
 	<key>UISupportedInterfaceOrientations</key><array>
 		<string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string>
-		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key><array>
 		<string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string>
-		<string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>UIFileSharingEnabled</key><true/>

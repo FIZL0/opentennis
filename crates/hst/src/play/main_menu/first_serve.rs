@@ -84,10 +84,10 @@ impl Menu {
         format!("{}P serves", self.first_server().0 + 1)
     }
 
-    /// The strip's note on who serves: a Random draw's result or a player picked; none when 1P serves by default (the
-    /// original's start, nothing to tell).
+    /// The strip's note on who serves: only when the player picked a First serve rule other than the default (B947:
+    /// the default, 1P or a Random draw, tells nothing).
     pub(super) fn first_server_note(&self) -> Option<String> {
-        (self.first_serve_set() || self.first_serve_shown() == 0).then(|| self.first_server_words())
+        self.first_serve_set().then(|| self.first_server_words())
     }
 
     /// `--first-server` for the match (none for 1P, the original's start).
@@ -124,8 +124,7 @@ mod tests {
         // a person on each side: Random by default, and the strip names the draw
         m.doubles = false;
         m.seats[1] = Some(Dev::Keys);
-        assert_eq!((m.first_serve_shown(), m.first_serve_set()), (0, false));
-        assert!(m.first_server_note().is_some());
+        assert_eq!((m.first_serve_shown(), m.first_serve_set(), m.first_server_note()), (0, false, None));
         m.cycle_first_serve();
         m.cycle_first_serve();
         assert_eq!((m.first_serve, m.first_server()), (2, (1, true)), "Random → 1P → 2P");
@@ -136,5 +135,20 @@ mod tests {
         assert_eq!((m.first_serve, m.first_serve_set()), (1, true), "1P picked with a person each side");
         m.seats[1] = None;
         assert_eq!((m.first_serve_set(), m.first_server_note(), m.rules_label()), (false, None, Some("Rules")), "2P now the computer: 1P is the default");
+    }
+
+    /// B947: with no First serve rule picked the setup shows no serve line, whoever is on court and whatever the dice.
+    #[test]
+    fn default_setup_shows_no_serve_line() {
+        for seats in [[Some(Dev::Keys), None, None, None], [Some(Dev::Keys), Some(Dev::Keys), None, None]] {
+            for doubles in [false, true] {
+                let mut m = Menu { seats, doubles, ..Default::default() };
+                for d in 0..16u64 {
+                    m.serve_dice = d << 24;
+                    assert_eq!(m.first_server_note(), None, "{seats:?} doubles {doubles} dice {d}");
+                    assert_eq!(m.rules_label(), Some("Rules"));
+                }
+            }
+        }
     }
 }

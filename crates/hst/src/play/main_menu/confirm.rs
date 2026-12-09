@@ -22,7 +22,7 @@ impl Menu {
             g.plates = (0..c.n).map(|p| c.parts(p).card).collect();
             return g;
         }
-        let mut g = frame::layout(self.grid.reach(), Spec { n: self.players(), code: false, public: false, chat: false });
+        let mut g = frame::layout(self.grid.reach(), Spec { n: self.players(), code: false, public: false });
         // Handicap is hidden until handicaps work (B482; B40g1 brings it back)
         frame::spread(&mut g, 5);
         g

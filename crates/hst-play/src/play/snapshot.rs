@@ -5,9 +5,10 @@
 //! outside `Game`: the pads (`TickPads`, the `Pads` latches), every rig's `Motion` (`played_out`/`held_ball` read the
 //! players'; the umpire, walkers and creatures play theirs), and the `play/` modules' own tick state.
 //!
-//! [`state_hash`] is a 64-bit FNV-1a over `Game` (constants left out), the players' motions and the tick's pads, fed by
-//! their `Debug` text: Rust prints an f32 as its shortest round-trip decimal, so different bits print differently
-//! (NaNs aside, which all read "NaN"). It leaves out `Game`'s pure cosmetics (B744: [`Cosmetic`]).
+//! [`state_hash`] is a 64-bit hash over `Game` (constants left out), the players' motions and the tick's pads, fed by
+//! their values (B960: [`hash`]; floats by their bits, NaNs aside, which all hash alike). A desync's report keeps their
+//! `Debug` text ([`state_text`]): Rust prints an f32 as its shortest round-trip decimal, so different bits print
+//! differently. It leaves out `Game`'s pure cosmetics (B744: [`Cosmetic`]).
 
 use super::{Figure, Game, Pads, tick_input::TickPads};
 use hst_sim::rng::Mt;
@@ -15,6 +16,8 @@ use crate::character::{Motion, Rig};
 use bevy::prelude::*;
 use std::fmt::{self, Write};
 use std::sync::Arc;
+
+mod hash;
 
 /// A per-match constant inside `Game`: copies share it, the hash skips it. Only setup (and a mod's overrides) write
 /// it, before any copy exists. A resync's state goes without them (`None` until `decode` puts the local ones in).
@@ -90,10 +93,14 @@ impl Write for Fnv {
 }
 
 /// The match's 64-bit state hash this tick: `Game` without its constants, the players' motions, the tick's pads.
-/// ponytail: Debug text through FNV (~0.1 ms a tick); a hand-written field walk if netplay ever measures it.
-#[cfg(test)]
+/// B960: from their values ([`hash`]), not their text: the text took ~100 µs to write each hashed tick; a desync's
+/// report writes it from the kept state only then.
 pub fn state_hash(w: &mut World) -> u64 {
-    fnv(&state_text(w))
+    with_state(w, |game, figures, pads| {
+        let mut h = hash::State::default();
+        h.add(&(game, figures, pads));
+        h.finish()
+    })
 }
 
 pub fn fnv(text: &str) -> u64 {
@@ -102,18 +109,23 @@ pub fn fnv(text: &str) -> u64 {
     h.0
 }
 
-/// What `state_hash` hashes (a desync's report keeps it, to diff the machines'). A motion's drawn clock goes as its
-/// gameplay one (B556): it runs a mod's own clip, which a peer without the mod's looks doesn't have, and only draws.
-/// B744: `Game`'s pure cosmetics ([`Cosmetic`]) are left out, so they can't split an online match.
+/// What `state_hash` hashes, as text (a desync's report keeps it, to diff the machines').
 pub fn state_text(w: &mut World) -> String {
+    with_state(w, |game, figures, pads| format!("{game:?}{figures:?}{pads:?}"))
+}
+
+/// `f` of what the state hash covers. A motion's drawn clock goes as its gameplay one (B556): it runs a mod's own
+/// clip, which a peer without the mod's looks doesn't have, and only draws. B744: `Game`'s pure cosmetics
+/// ([`Cosmetic`]) are left out, so they can't split an online match.
+fn with_state<T>(w: &mut World, f: impl FnOnce(Option<&Game>, &[(usize, Motion)], Option<&TickPads>) -> T) -> T {
     let cosmetic = w.get_resource_mut::<Game>().map(|mut g| Cosmetic::take(g.bypass_change_detection()));
     let mut figures: Vec<_> = w.query::<(&Figure, &Motion)>().iter(w).map(|(f, m)| (f.0, Motion { drawn: m.clock, drawn_prev: m.prev, ..*m })).collect();
     figures.sort_by_key(|f| f.0);
-    let text = format!("{:?}{:?}{:?}", w.get_resource::<Game>(), figures, w.get_resource::<TickPads>());
+    let out = f(w.get_resource::<Game>(), &figures, w.get_resource::<TickPads>());
     if let (Some(c), Some(mut g)) = (cosmetic, w.get_resource_mut::<Game>()) {
         c.put(g.bypass_change_detection());
     }
-    text
+    out
 }
 
 /// B744: the pure cosmetics in `Game`, which the state text (the online hash) leaves out: the court's generator
@@ -410,8 +422,18 @@ mod tests {
 
     const ISO: &str = hst_data::fixture::ISO_PATH;
     const FIXTURE: &str = "fixtures/round1.bin";
+    /// T138: the MB one test match app peaks at alone, and a test that runs two of them side by side (sizes from T135/T137's
+    /// measurements: up to 390 MB for one world through a rally, about 400 MB for two).
+    const APP_MB: u32 = 390;
+    const TWO_APPS_MB: u32 = 400;
 
     fn app() -> App {
+        // T135: a heavy turn too (`heavy_tests`): these tests peak at 300-390 MB alone, and taking none they overlapped
+        // freely with each other and the match tests, taking the test binary to 1.2 GB
+        // T137: one of these worlds played through a rally peaks at about 320 MB; three snapshot tests at once held 1 GB
+        // T138: a dozen of these tests building theirs at once took the test binary past 1 GB. A test with two apps takes
+        // its bigger turn first.
+        crate::play::heavy_tests::take(APP_MB);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -471,6 +493,8 @@ mod tests {
 
     /// A singles match on the disc, 1P a person (`autoplay`: a bot too), its sound the test's.
     fn match_app(autoplay: bool) -> (App, crate::audio::Sound) {
+        // T123: a heavy turn (`heavy_tests`): these match tests peak at 340-470 MB alone
+        crate::play::heavy_tests::take(470);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()));
         app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -586,6 +610,30 @@ mod tests {
         assert_eq!(views(app.world()), before);
     }
 
+    /// B960: the state hash (from the values) and the state text (the report's) see the same changes: over a
+    /// match, the hash changes on exactly the ticks the text does, and a restore brings both back.
+    #[test]
+    fn state_hash_follows_the_text() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut app = app();
+        let mut last = (state_hash(app.world_mut()), super::state_text(app.world_mut()));
+        let (mut changed, mut same) = (0, 0);
+        for t in 0..600 {
+            let s = save(app.world_mut());
+            run(&mut app, &[[tick_input::IDLE; 4]]);
+            let now = (state_hash(app.world_mut()), super::state_text(app.world_mut()));
+            assert_eq!(now.0 != last.0, now.1 != last.1, "tick {t}: the hash and the text disagree on a change");
+            *if now.1 != last.1 { &mut changed } else { &mut same } += 1;
+            restore(app.world_mut(), &s);
+            assert_eq!((state_hash(app.world_mut()), super::state_text(app.world_mut())), last, "tick {t}: restore");
+            run(&mut app, &[[tick_input::IDLE; 4]]);
+            last = now;
+        }
+        assert!(changed > 500, "{changed} changes, {same} unchanged");
+    }
+
     #[test]
     fn save_run_restore_rerun() {
         let (Ok(data), true) = (hst_data::fixture::read(FIXTURE), hst_data::fixture::has_iso()) else {
@@ -624,6 +672,8 @@ mod tests {
             return;
         };
         let pads: Vec<_> = hst_sim::replay::frames(&data).iter().take(900).map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
+        // T137: two worlds at once peak at about 400 MB: the bigger turn first (`app` keeps the one held)
+        crate::play::heavy_tests::take(TWO_APPS_MB);
         let sounding = || {
             let mut app = app();
             let mut iso = hst_data::fixture::iso().unwrap();
@@ -667,6 +717,8 @@ mod tests {
             return;
         };
         let pads: Vec<_> = hst_sim::replay::frames(&data).iter().take(1200).map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
+        // T137: two worlds at once peak at about 400 MB alone: the bigger turn first (`app` keeps the one held)
+        crate::play::heavy_tests::take(TWO_APPS_MB);
         let (mut a, mut b) = (app(), app());
         assert_eq!(run(&mut a, &pads[..300]), run(&mut b, &pads[..300]));
         {

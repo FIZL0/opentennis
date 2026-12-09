@@ -15,6 +15,8 @@ use super::menu_art::{self, Look};
 use super::panel::Colours;
 use super::Game;
 
+pub mod fit;
+
 /// The players' names by match slot (empty: no name, the marker shows).
 #[derive(Resource, Clone, Default, Debug, PartialEq)]
 pub struct Names(pub Vec<String>);
@@ -65,14 +67,20 @@ impl Style {
 /// descender's rows.
 pub const PLATE_H: f32 = 19.0;
 /// How narrow a plate's words get (`squeeze`) before a long name shrinks instead: a condensed face, still the tag's
-/// height.
-const CONDENSE: f32 = 0.7;
+/// height (F101: 85 %, [`fit::SQUEEZE`]).
+const CONDENSE: f32 = fit::SQUEEZE;
 /// A tag's room for the words' antialiased edge either side (disc px).
 const PAD: f32 = 1.0;
 /// The head tag's cell (`i_playerinfo`): no narrower than the original's, as tall.
 const HEAD: [f32; 2] = [40.0, 32.0];
-/// A pill's name over its label and the (human's empty) rank row: this much the label's height.
-const BIG: f32 = 1.4;
+/// F101: a named player's slot tag on a pill, this much its own height, over the name in the rank row.
+const SMALL_TAG: f32 = 0.7;
+/// F101: a pill's name lines under the small tag: their box's top and bottom in the label's cell (disc px; the pill
+/// is twice the cell's height), and the tallest a line gets.
+const PILL_NAME: [f32; 2] = [16.0, 46.0];
+const PILL_LINE: f32 = 17.0;
+/// F101: a ribbon's name lines: the tallest a line gets (disc px).
+pub const RIBBON_LINE: f32 = 18.0;
 
 /// `name` set as `style`'s tag: its size in disc px (the head tag's pointer tip mid-bottom) and how far above the
 /// tag's own top an accent reaches (the image's extra rows, included in the size).
@@ -171,6 +179,28 @@ pub(super) struct Plate {
     alpha: f32,
     /// Disc px right of the label's cell that are clear for a left-half name (a human's row has no rank under it).
     extra: f32,
+    /// F101: the match player it is for, and how it is set.
+    player: usize,
+    kind: Kind,
+}
+
+/// F101 (concept K22, option B): how a plate's words are set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Kind {
+    /// Where the slot label was, its size.
+    Tag,
+    /// A named player's slot tag on a pill: smaller, at the top of the label's row, the name under it.
+    SmallTag,
+    /// A pill's name (`text`), in its rank row under the small tag: lines in this rect (640×448), from its inner end.
+    PillName([f32; 4]),
+    /// A board card's name ribbon: the player's name, else their character's, centred in this rect (640×448).
+    Ribbon([f32; 4]),
+}
+
+/// F101: whether a slot label drawn to `dst` from its cell `src` is a board card's name ribbon: a ribbon's rect is
+/// the band along the card's foot, never the cell's own shape.
+pub fn is_ribbon(dst: [f32; 4], src: [f32; 4]) -> bool {
+    (dst[2] / src[2] - dst[3] / src[3]).abs() > 0.01 * (dst[3] / src[3])
 }
 
 /// Which HUD a pool of labels is on.
@@ -189,7 +219,8 @@ struct Label(usize, usize);
 
 /// Spawns `hud`'s labels under its 4:3 root, after its quads so they draw over them.
 pub(super) fn pool(p: &mut bevy::ecs::hierarchy::ChildSpawnerCommands, hud: usize) {
-    for k in 0..4 {
+    // F101: a named player's pill sets two (the small tag and the name)
+    for k in 0..8 {
         p.spawn((Label(hud, k), ImageNode { image_mode: NodeImageMode::Stretch, ..default() }, Node { position_type: PositionType::Absolute, ..default() }, Visibility::Hidden));
     }
 }
@@ -206,14 +237,39 @@ pub(super) fn take<Q>(
     parts: impl Fn(&Q) -> ([f32; 4], [f32; 4], [f32; 3], f32),
 ) -> Vec<Plate> {
     let mut out = Vec::new();
+    // F101: CPUs share the COM slot: its n-th label (of a kind, ribbons apart) is the n-th CPU's
+    let mut seen = [[0usize; 5]; 2];
     quads.retain(|q| {
-        let Some((s, player)) = label(q).filter(|&s| s <= 4).and_then(|s| Some((s, slots.iter().position(|&x| x == s)?))) else { return true };
-        let name = names.and_then(|n| n.get(player)).filter(|_| s < 4);
+        let Some(s) = label(q).filter(|&s| s <= 4) else { return true };
         let (dst, src, rgb, alpha) = parts(q);
-        out.push(Plate { text: name.map_or_else(|| slot_label(s).to_string(), str::to_string), named: name.is_some(), dst, src, rgb, alpha, extra });
+        let n = &mut seen[is_ribbon(dst, src) as usize][s];
+        let nth = if s < 4 { 0 } else { *n };
+        let Some(player) = slots.iter().enumerate().filter(|&(_, &x)| x == s).map(|(i, _)| i).nth(nth) else { return true };
+        *n += 1;
+        let name = names.and_then(|n| n.get(player)).filter(|_| s < 4);
+        let plate = |text: String, kind| Plate { text, named: name.is_some(), dst, src, rgb, alpha, extra, player, kind };
+        match name {
+            // F101: a board card's ribbon names the player (`labels` sets a character's name for one without)
+            _ if is_ribbon(dst, src) => out.push(plate(name.unwrap_or_default().to_string(), Kind::Ribbon(dst))),
+            // F101: on a pill the tag stays, smaller, and the name takes the rank row under it
+            Some(n) if src[2] == 40.0 && extra > 0.0 => {
+                out.push(plate(slot_label(s).to_string(), Kind::SmallTag));
+                out.push(plate(n.to_string(), Kind::PillName(pill_name(dst, src, extra))));
+            }
+            _ => out.push(plate(name.map_or_else(|| slot_label(s).to_string(), str::to_string), Kind::Tag)),
+        }
         false
     });
     out
+}
+
+/// F101: a pill's name box (640×448) under the small tag: from the label's words' left to the clear room past the
+/// cell (`extra`), on either half (the pill's face, label and score run the same way on both).
+fn pill_name([x, y, w, h]: [f32; 4], src: [f32; 4], extra: f32) -> [f32; 4] {
+    let (kx, ky) = (w / src[2], h / src[3]);
+    let [l, _, _] = ink(src);
+    let (from, to) = (l - PAD, src[2] + extra);
+    [x + from * kx, y + PILL_NAME[0] * ky, (to - from) * kx, (PILL_NAME[1] - PILL_NAME[0]) * ky]
 }
 
 /// Slot `s`'s label (0..3 humans, 4 COM).
@@ -236,8 +292,8 @@ fn place(p: &Plate, size: [f32; 2], above: f32) -> ([f32; 4], f32) {
     let ([x, y, w, h], [_, _, sw, sh]) = (p.dst, p.src);
     let (kx, ky) = (w / sw, h / sh);
     let [l, t, r] = ink(p.src);
-    // a pill's label (`inpane_p`): a named player is human, so no rank row under it; the name takes both rows
-    let (big, t) = if sw == 40.0 && p.named { (BIG, sh - PLATE_H / 2.0) } else { (1.0, t) };
+    // F101: a named player's tag on a pill: smaller, its words' top 3 px into the cell, the name under it
+    let (big, t) = if p.kind == Kind::SmallTag { (SMALL_TAG, 3.0 + (SMALL_TAG - 1.0) * PLATE_H / 2.0) } else { (1.0, t) };
     let (size, above) = ([size[0] * big, size[1] * big], above * big);
     let right = x + w / 2.0 > 320.0;
     let room = if right { r + PAD } else { sw - l + PAD + p.extra };
@@ -250,25 +306,68 @@ fn place(p: &Plate, size: [f32; 2], above: f32) -> ([f32; 4], f32) {
     ([left, mid - (above + big * PLATE_H / 2.0) * f * ky, tw, size[1] * f * ky], squeeze)
 }
 
-/// Sets each HUD's plates' names where their labels were ([`place`]), in the label's tint.
-#[allow(clippy::type_complexity)]
+/// F101: each name plate's lines on a HUD (ribbons and pill names), every one of a kind the same size
+/// ([`fit::fit_all`]); None for a tag.
+fn fits(plates: &[Plate], character: impl Fn(usize) -> String) -> Vec<Option<(String, fit::Fit, [f32; 4], f32)>> {
+    let text = |p: &Plate| if p.text.is_empty() { character(p.player) } else { p.text.clone() };
+    let mut out: Vec<Option<(String, fit::Fit, [f32; 4], f32)>> = vec![None; plates.len()];
+    for ribbon in [true, false] {
+        let of: Vec<(usize, String, [f32; 4])> = plates
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| match p.kind {
+                Kind::Ribbon(r) if ribbon => Some((i, text(p), r)),
+                Kind::PillName(r) if !ribbon => Some((i, text(p), r)),
+                _ => None,
+            })
+            .collect();
+        let rooms: Vec<(&str, [f32; 2])> = of.iter().map(|(_, t, r)| (t.as_str(), [r[2], r[3]])).collect();
+        let cap = if ribbon { RIBBON_LINE } else { PILL_LINE };
+        for ((i, t, r), f) in of.iter().zip(fit::fit_all(&rooms, cap)) {
+            // a pill's name from the label's left (the face's side, on either half), a ribbon's centred
+            let align = if ribbon { 0.5 } else { 0.0 };
+            out[*i] = Some((t.clone(), f, *r, align));
+        }
+    }
+    out
+}
+
+/// Sets each HUD's plates' names where their labels were ([`place`]), in the label's tint; F101: ribbons and pill
+/// names as their lines in their rects, white.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn labels(
     plates: Res<Plates>,
     mut images: ResMut<Assets<Image>>,
     mut sizes: Local<std::collections::HashMap<String, ([f32; 2], f32)>>,
     mut made: Local<std::collections::HashMap<(String, u8), Handle<Image>>>,
+    mut lines: Local<std::collections::HashMap<(Vec<String>, u32, u8, u8), (Handle<Image>, [f32; 2], f32)>>,
     mut q: Query<(&Label, &mut Node, &mut ImageNode, &mut Visibility)>,
     window: Query<&Window>,
+    (args, mods): (Option<Res<crate::Args>>, Option<Res<crate::mods::MatchMod>>),
 ) {
     let room = super::panel::Room::of(&window);
+    let character = |i: usize| args.as_deref().map_or_else(String::new, |a| super::match_stats::plate::character(a, mods.as_deref(), i));
+    let fitted: [Vec<_>; 3] = std::array::from_fn(|h| fits(&plates.0[h], character));
     for (Label(h, k), mut node, mut img, mut vis) in &mut q {
         let Some((p, name)) = plates.0[*h].get(*k).map(|p| (p, p.text.as_str())) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let (size, above) = *sizes.entry(name.to_string()).or_insert_with(|| tag_size(name, Style::Plate));
-        let ([x, y, w, hh], squeeze) = place(p, size, above);
-        let handle = made.entry((name.to_string(), (squeeze * 20.0).round() as u8)).or_insert_with(|| images.add(tag_image(name, Style::Plate, squeeze))).clone();
+        let ([x, y, w, hh], handle, rgb) = if let Some((_, f, rect, align)) = fitted[*h][*k].as_ref() {
+            let key = (f.lines.clone(), (f.h * 64.0).round() as u32, (f.squeeze * 20.0).round() as u8, (align * 2.0) as u8);
+            let (handle, size, top) = lines
+                .entry(key)
+                .or_insert_with(|| {
+                    let (img, size, top) = fit::image(f, *align);
+                    (images.add(img), size, top)
+                })
+                .clone();
+            (fit::place(f, size, top, *rect, *align), handle, [128.0; 3])
+        } else {
+            let (size, above) = *sizes.entry(name.to_string()).or_insert_with(|| tag_size(name, Style::Plate));
+            let (at, squeeze) = place(p, size, above);
+            (at, made.entry((name.to_string(), (squeeze * 20.0).round() as u8)).or_insert_with(|| images.add(tag_image(name, Style::Plate, squeeze))).clone(), p.rgb)
+        };
         if *h == PANEL {
             let [left, top, width, height] = room.place([x, y, w, hh]);
             super::widescreen::put(&mut node, left, top, width, height);
@@ -279,7 +378,7 @@ fn labels(
         if img.image != handle {
             img.image = handle;
         }
-        let [r, g, b] = p.rgb.map(|c| (c / 128.0).min(1.0));
+        let [r, g, b] = rgb.map(|c| (c / 128.0).min(1.0));
         let colour = Color::srgba(r, g, b, p.alpha / 128.0);
         if img.color != colour {
             img.color = colour;
@@ -526,25 +625,43 @@ mod tests {
         assert_eq!(quads.iter().map(|q| q.1).collect::<Vec<_>>(), [40.0]);
     }
 
-    /// B541: "1P" set as either tag comes out the size of the disc's own (the head cell 40×32; the plate's words
-    /// 25–28 px across with their outline, 19 tall), a six-letter name is wider but no taller, and an accent or a
-    /// descender gets its own rows. `HST_TAG_ART=DIR` saves the tags as PNGs to look at.
-    /// A plate's name starts where the label's words did (left half) or ends where they did (right half), 1.4× the
-    /// label's words over the label and the (empty) rank row; a long one shrinks into the cell's room round the
-    /// middle.
+    /// F101: on a pill (room past its label) a named player's tag stays, smaller, and the name gets the rank row
+    /// under it, from the label's words to the room's end; a ribbon-shaped label is a ribbon, the player's name or
+    /// (empty) their character's; elsewhere the name takes the label's place.
+    #[test]
+    fn named_pills_keep_their_tag() {
+        let names = Names::parse("ANNA,,BO");
+        let mut quads = vec![(Some(1), [100.0, 100.0, 40.0, 24.0]), (Some(0), [200.0, 100.0, 82.0, 40.0]), (Some(4), [300.0, 100.0, 40.0, 24.0])];
+        let got = take(&mut quads, Some(&names), &[1, 0, 4], 32.0, |q| q.0, |q| (q.1, [0.0, 0.0, 40.0, 24.0], [128.0; 3], 128.0));
+        let kinds: Vec<_> = got.iter().map(|p| (p.text.as_str(), p.kind)).collect();
+        assert_eq!(kinds, [("2P", Kind::SmallTag), ("ANNA", Kind::PillName([104.0, 116.0, 68.0, 30.0])), ("", Kind::Ribbon([200.0, 100.0, 82.0, 40.0])), ("COM", Kind::Tag)]);
+        // two CPUs' ribbons: each its own player
+        let mut quads = vec![(Some(4), [0.0, 0.0, 82.0, 34.0]), (Some(4), [0.0, 50.0, 82.0, 34.0])];
+        let got = take(&mut quads, None, &[0, 4, 1, 4], 0.0, |q| q.0, |q| (q.1, [0.0, 0.0, 40.0, 24.0], [128.0; 3], 128.0));
+        assert_eq!(got.iter().map(|p| p.player).collect::<Vec<_>>(), [1, 3]);
+        let mut quads = vec![(Some(1), [100.0, 100.0, 40.0, 24.0])];
+        let got = take(&mut quads, Some(&names), &[1], 0.0, |q| q.0, |q| (q.1, [0.0, 0.0, 40.0, 24.0], [128.0; 3], 128.0));
+        assert_eq!(got.iter().map(|p| (p.text.as_str(), p.kind)).collect::<Vec<_>>(), [("ANNA", Kind::Tag)]);
+        // the small tag's words sit at the cell's top, 0.7 of the tag's height
+        let ([_, t, _, h], _) = place(&got[0].clone().with(Kind::SmallTag), [30.0, PLATE_H], 0.0);
+        assert!((t - 103.0).abs() < 1e-3 && (h - 0.7 * PLATE_H).abs() < 1e-3, "{t} {h}");
+    }
+
+    /// A plate's name starts where the label's words did (left half) or ends where they did (right half); a long
+    /// one is condensed to 0.85, then shrinks into the cell's room round the middle.
     #[test]
     fn plates_fit_their_cells() {
-        let plate = |x: f32, extra: f32| Plate { text: String::new(), named: true, dst: [x, 100.0, 80.0, 48.0], src: [0.0, 0.0, 40.0, 24.0], rgb: [128.0; 3], alpha: 128.0, extra };
+        let plate = |x: f32, extra: f32| Plate { text: String::new(), named: true, dst: [x, 100.0, 80.0, 48.0], src: [0.0, 0.0, 40.0, 24.0], rgb: [128.0; 3], alpha: 128.0, extra, player: 0, kind: Kind::Tag };
         let close = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
-        // 30 wide at 1.4 = 42 in 36 + 40 of room: whole, its middle on the label's bottom edge (the pill's middle)
+        // 30 wide in 36 + 40 of room: whole, its middle on the words' middle
         let (r, squeeze) = place(&plate(100.0, 40.0), [30.0, PLATE_H], 0.0);
-        assert!(close(r, [108.0, 148.0 - 26.6, 84.0, 53.2]) && squeeze == 1.0, "{r:?}");
-        // right half: no extra, condensed to 0.8 of 42 into 34, ending where the words did
-        let ([l, _, w, _], squeeze) = place(&plate(400.0, 40.0), [30.0, PLATE_H], 0.0);
-        assert!((l + w - (400.0 + 34.0 * 2.0)).abs() < 1e-3 && squeeze == 0.8);
-        // 72 wide (100.8) in 36: condensed to 0.7, then shrunk, its middle still the pill's
+        assert!(close(r, [108.0, 100.0 + 2.0 * (4.0 + PLATE_H / 2.0) - PLATE_H, 60.0, 2.0 * PLATE_H]) && squeeze == 1.0, "{r:?}");
+        // right half: no extra, condensed to 0.9 of 30 into 34... whole at 30 ending where the words did
+        let ([l, _, w, _], squeeze) = place(&plate(400.0, 40.0), [36.0, PLATE_H], 0.0);
+        assert!((l + w - (400.0 + 34.0 * 2.0)).abs() < 1e-3 && squeeze == 0.90, "{l} {w} {squeeze}");
+        // 72 wide in 36: condensed to 0.85, then shrunk, its middle still the words'
         let ([_, t, _, h], squeeze) = place(&plate(100.0, 0.0), [72.0, PLATE_H], 0.0);
-        assert!(squeeze == 0.7 && (h - 2.0 * 26.6 * 36.0 / 70.56).abs() < 1e-3 && (t + h / 2.0 - 148.0).abs() < 1e-3, "{t} {h}");
+        assert!(squeeze == 0.85 && (h - 2.0 * PLATE_H * 36.0 / (72.0 * 0.85)).abs() < 1e-3 && (t + h / 2.0 - (100.0 + 2.0 * (4.0 + PLATE_H / 2.0))).abs() < 1e-3, "{t} {h}");
     }
 
     /// B648: on the game and set boards (no room past a label: its stripe's bar) every slot's label, COM the widest,
@@ -555,13 +672,23 @@ mod tests {
             let text = slot_label(s);
             let (size, above) = tag_size(text, Style::Plate);
             for x in [208.0, 144.0, 392.0, 456.0] {
-                let p = Plate { text: text.into(), named: false, dst: [x, 278.0, 40.0, 24.0], src: [s as f32 * 40.0, 0.0, 40.0, 24.0], rgb: [128.0; 3], alpha: 128.0, extra: 0.0 };
+                let p = Plate { text: text.into(), named: false, dst: [x, 278.0, 40.0, 24.0], src: [s as f32 * 40.0, 0.0, 40.0, 24.0], rgb: [128.0; 3], alpha: 128.0, extra: 0.0, player: 0, kind: Kind::Tag };
                 let ([l, _, w, _], _) = place(&p, size, above);
                 assert!(l >= x - 1e-3 && l + w <= x + 40.0 + 1e-3, "{text} at {x}: {l}..{}", l + w);
             }
         }
     }
 
+    impl Plate {
+        fn with(mut self, kind: Kind) -> Self {
+            self.kind = kind;
+            self
+        }
+    }
+
+    /// B541: "1P" set as either tag comes out the size of the disc's own (the head cell 40×32; the plate's words
+    /// 25–28 px across with their outline, 19 tall), a six-letter name is wider but no taller, and an accent or a
+    /// descender gets its own rows. `HST_TAG_ART=DIR` saves the tags as PNGs to look at.
     #[test]
     fn tags_are_the_originals_size() {
         let (head, _) = tag_size("1P", Style::Head);

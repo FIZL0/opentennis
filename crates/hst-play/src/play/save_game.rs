@@ -266,9 +266,9 @@ pub struct Setup {
     pub outfits: Vec<usize>,
     /// Seats 1P..4P with a person at them (the rest are the computer).
     pub humans: [bool; 4],
-    /// The hand toggle and handicap, by match player.
+    /// The hand toggle and handicap (K23: a `--handicap` word; old saves' weights read as Footwork down), by match player.
     pub swap_hands: [bool; 4],
-    pub handicaps: [u8; 4],
+    pub handicaps: [crate::grades::Handicap; 4],
     pub court: usize,
     pub stage: Option<u32>,
     pub umpire: u8,
@@ -329,7 +329,7 @@ impl Setup {
             outfits: args.outfits.clone(),
             humans,
             swap_hands: w.get_resource::<super::hand_swap::SwapHands>().map_or([false; 4], |s| s.0),
-            handicaps: w.get_resource::<super::handicap::Handicaps>().map_or([0; 4], |h| h.0),
+            handicaps: w.get_resource::<super::handicap::Handicaps>().map_or_else(Default::default, |h| h.0),
             court: args.court,
             stage: args.stage,
             umpire: args.umpire,
@@ -876,6 +876,8 @@ mod tests {
         let (Ok(rec), true) = (hst_data::fixture::read("fixtures/round1.bin"), hst_data::fixture::has_iso()) else {
             return;
         };
+        // T123: a heavy turn (its peak alone, MB) before the match
+        crate::play::heavy_tests::take(600);
         let pads: Vec<_> = hst_sim::replay::frames(&rec).iter().map(|f| [tick_input::recorded(f.pad(0)), tick_input::IDLE, tick_input::IDLE, tick_input::IDLE]).collect();
         let setup = Setup { singles: true, chars: vec![6, 1], outfits: vec![], humans: [true, false, false, false], court: 0, umpire: 4, sets: 1, games: 4, hz: 60, ..default() };
         let mut a = app(&setup);

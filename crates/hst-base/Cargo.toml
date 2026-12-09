@@ -34,6 +34,8 @@ reqwest = { version = "0.13", default-features = false, features = ["stream"] }
 miniz_oxide = "0.8"
 # the mod store's download check (M17, `modstore.rs`; already built for iroh)
 sha2 = "0.11"
+# F78: the player's locale, for the Daily page's date order and clock (`net/daily.rs`; already in the lock)
+sys-locale = "0.3"
 
 # B788: desktop controllers through SDL3's gamepad API (`sdl_pad.rs`), built from source and linked in statically, so no
 # player build needs an SDL library beside it (mobile and the browser keep their own pad input)
@@ -72,6 +74,8 @@ rustls-platform-verifier = "0.7"
 jni22 = { package = "jni", version = "0.22", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# F78: the browser's language for the Daily page's date order and clock
+sys-locale = { version = "0.3", features = ["js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

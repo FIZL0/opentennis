@@ -211,19 +211,18 @@ pub(super) fn legend(at: usize, done: Option<&'static str>) -> Vec<(super::legen
     [(L::Move, "Move")].into_iter().chain(ok.map(|w| (L::Ok, w))).chain(start).chain([(L::Page, "Delete"), (L::Back, "Close")]).collect()
 }
 
-/// A popup is up: the Mods page's keyboard, the Online menu's name or code, or a tournament player's name (F8).
+/// A popup is up: the Mods page's keyboard, the Online menu's name or code, a tournament player's name (F8), or the
+/// Daily page's name (F85).
 fn up(m: &Menu) -> bool {
-    m.screen == Screen::Mods && m.add.osk_up() || m.screen == Screen::Code && !m.net.url || m.screen == Screen::Tournament && m.tour.typing.as_ref().is_some_and(|t| t.2)
+    m.daily_naming() || m.account_code_typing() || m.screen == Screen::Mods && m.add.osk_up() || m.screen == Screen::Code && !m.net.url || m.screen == Screen::Tournament && m.tour.typing.as_ref().is_some_and(|t| t.2)
 }
 
 /// The native apps' system keyboard: up while a popup is in mobile keyboard mode (iOS and Android show it for an
-/// allowed IME); a tap on the field puts it down for a frame and up again. While the chat's typed box is open the
-/// chat holds it (`chat::system_keyboard`, which runs in matches too). Also notes a real controller (`mobile`).
+/// allowed IME); a tap on the field puts it down for a frame and up again. Also notes a real controller (`mobile`).
 fn system_keyboard(menu: Res<Menu>, pads: Query<(&Gamepad, Option<&Name>)>, mut window: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
     PAD.store(pads.iter().any(|(_, n)| !n.is_some_and(|n| super::super::emote::is_touch(n))), Relaxed);
-    crate::chat::TOUCH.store(mobile(), Relaxed);
     let raise = RAISE.swap(false, Relaxed);
-    if !cfg!(any(target_os = "ios", target_os = "android")) || crate::chat::OPEN.load(Relaxed) {
+    if !cfg!(any(target_os = "ios", target_os = "android")) {
         return;
     }
     let want = mobile() && (up(&menu) || menu.screen == Screen::Code);

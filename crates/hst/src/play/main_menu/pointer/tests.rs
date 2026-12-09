@@ -42,12 +42,13 @@ fn taps_from_main_menu_to_match() {
     assert_eq!(m.screen, Screen::Mode);
     tap(&mut m, 320.0, 150.0); // Singles
     assert_eq!(m.screen, Screen::Chars);
-    // F25: the mode pill over the roster only says the format (Play's mode list picked it): no tap swaps it
-    let [sx, sy, sw, _] = m.grid.strip;
+    // F81: the mode pill over the roster is the Mode button: a tap opens the Mode menu, ○ leaves the roster as it was
     let (h, _) = hits(&m);
-    // (B828b: 2P's open "✕ Add CPU" card under it takes the tap)
-    assert!(hit_at(&h, Vec2::new((sx + sw - 60.0) / 640.0, (sy - 19.0) / 448.0), 4.0 / 3.0, 1.0, SLOP_TOUCH).is_none_or(|a| a == Act::Grid(1)));
-    assert!(!m.doubles);
+    let pill = h.iter().find(|h| h.act == Act::Press(super::super::mode_local::TAP)).expect("the Mode button").rect;
+    tap(&mut m, pill[0] + pill[2] / 2.0, pill[1] + pill[3] / 2.0);
+    assert!(m.mode_local.is_some(), "the Mode menu");
+    m.step(Dev::Keys, Press { back: true, ..Press::default() });
+    assert!(m.mode_local.is_none() && !m.doubles && m.screen == Screen::Chars);
     // a face (B296: roster cell 1 + its place in the disc grid, after the Random card) in 1P's column (B368): 1P
     // moves there and is ready; B828a: 2P stays an open slot, no computer pick asked
     let [x, y, w, h] = m.tile_rect(0, 6).unwrap();
@@ -197,7 +198,7 @@ fn touches_and_clicks_reach_pending() {
 }
 
 /// The tests that drive the mouse through `pointer`, one at a time (one toggles the shared `MOUSE_IDLE`).
-static MOUSE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(in crate::play::main_menu) static MOUSE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// B233: a resting mouse that jitters (sub-pixel moves every frame) over Copy Link, or over E on the name
 /// entry, doesn't pull the pad's cursor back: → from Copy Link stays on Leave while the code fills in, and the
@@ -210,6 +211,8 @@ fn resting_mouse_keeps_the_pads_cursor() {
     app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
     // the mouse counts 0.6 s after the last touch: past that from the first frame
     app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+    // T151: the whole window at Menu Size 1, not the process-wide ones parallel tests change
+    app.insert_resource(PinnedView(1.0));
     (0..4).for_each(|_| app.update());
     // 4:3, so a 640×448 point (x, y) is at (x, y × 480 / 448)
     let win = app.world_mut().spawn((Window { resolution: (640, 480).into(), ..default() }, PrimaryWindow)).id();
@@ -425,6 +428,8 @@ fn the_mouse_drags_a_player_card() {
         app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
         // the mouse counts 0.6 s after the last touch: past that from the first frame
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+        // T151: the whole window at Menu Size 1, not the process-wide ones parallel tests change
+        app.insert_resource(PinnedView(1.0));
         (0..4).for_each(|_| app.update());
         let win = app.world_mut().spawn((Window { resolution: (w, h).into(), ..default() }, PrimaryWindow)).id();
         let mut m = Menu { screen: Screen::Confirm, doubles: true, seats: [Some(Dev::Keys), None, Some(pad), None], bots: [false, true, false, false], ..default() };
@@ -492,4 +497,42 @@ fn click_on_an_open_card_adds_a_computer() {
     tap(&mut m, x + w / 2.0, y + h / 2.0);
     assert!(m.players[2].ready);
     assert_eq!(m.driven(Dev::Keys), Some(0));
+}
+
+/// B964: a click that opens another window (Save Bug Report's folder, a link) takes the focus before the button comes
+/// up, so the game never hears the release: the next click must still act, not be lost to a button held down.
+#[test]
+fn a_click_after_the_window_lost_focus_acts() {
+    use bevy::input::ButtonState;
+    use bevy::input::mouse::MouseButtonInput;
+    use bevy::window::WindowFocused;
+    let _one = MOUSE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
+    app.init_resource::<Pending>().init_resource::<Hits>().add_systems(Update, pointer);
+    app.add_message::<WindowFocused>();
+    // the mouse counts 0.6 s after the last touch: past that from the first frame
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)));
+    // T151: the whole window at Menu Size 1, not the process-wide ones parallel tests change
+    app.insert_resource(PinnedView(1.0));
+    (0..4).for_each(|_| app.update());
+    let win = app.world_mut().spawn((Window { resolution: (800, 448).into(), ..default() }, PrimaryWindow)).id();
+    app.insert_resource(Hits(vec![Hit { rect: [220.0, 100.0, 200.0, 40.0], anchor: Anchor::Centre, act: Act::Row(3, OK) }], None));
+    app.world_mut().get_mut::<Window>(win).unwrap().set_cursor_position(Some(Vec2::new(400.0, 120.0)));
+    app.update();
+    std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0);
+    let press = |app: &mut App| {
+        app.world_mut().write_message(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window: win });
+        app.update();
+        std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0)
+    };
+    assert_eq!(press(&mut app), [(Act::Row(3, OK), true)]);
+    // another window takes the focus; the release goes to it
+    app.world_mut().write_message(WindowFocused { window: win, focused: false });
+    app.update();
+    app.update();
+    app.world_mut().write_message(WindowFocused { window: win, focused: true });
+    app.update();
+    std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0);
+    assert_eq!(press(&mut app), [(Act::Row(3, OK), true)]);
 }

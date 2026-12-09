@@ -105,7 +105,8 @@ impl Menu {
         if !self.others_here() {
             return false;
         }
-        // B831: the prompt's own cursor on Cancel; the lobby's stays put under it (from the select: its first item)
+        // B831: the prompt's own cursor off Leave (on Cancel: a stray ✕ never leaves); the
+        // lobby's stays put under it (from the select: its first item)
         if self.screen != Screen::Lobby {
             self.sel = 0;
         }
@@ -115,22 +116,27 @@ impl Menu {
         true
     }
 
+    /// The leave prompt's rows (B929: no Keep open row, ○ keeps a lobby that can be kept).
+    pub(super) fn leave_rows(&self) -> &'static [&'static str] {
+        &LEAVE_ROWS
+    }
+
     /// A press on the leave prompt: ↑↓ a row, ✕ Leave or Cancel, ○ Cancel.
     pub(super) fn leave_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         let Some(back) = self.net.leave else { return };
+        let rows = self.leave_rows();
         if k.up || k.down {
-            self.net.ask_row = 1 - self.net.ask_row.min(1);
-            return out.push(Effect::Sound(0));
+            super::super::step_rows(k, rows.len(), &mut self.net.ask_row, out);
+            return;
         }
         if !k.ok && !k.back {
             return;
         }
-        let leave = k.ok && self.net.ask_row == 0;
+        let row = if k.ok { rows[self.net.ask_row.min(rows.len() - 1)] } else { "Cancel" };
         (self.net.leave, self.sel) = (None, back);
-        if leave {
-            self.chars_back(out);
-        } else {
-            out.push(Effect::Sound(1));
+        match row {
+            "Leave" => self.chars_back(out),
+            _ => out.push(Effect::Sound(1)),
         }
     }
 

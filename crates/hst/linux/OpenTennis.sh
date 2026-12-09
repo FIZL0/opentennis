@@ -40,15 +40,15 @@ export WGPU_BACKEND="${WGPU_BACKEND:-gl}"
 # no udev daemon (muOS): SDL (B788; gilrs before it) finds the pads in /dev/input itself; the mapping above names their buttons
 [ -e /run/udev/control ] || [ -d /run/udev/data ] || export GILRS_DISABLE_UDEV=1 SDL_JOYSTICK_DISABLE_UDEV=1
 # no file dialog on these systems: with no disc imported yet, the first ISO in this folder or in the PS2 roms folder
-# (the game checks it is Hot Shots Tennis (USA), SCUS-97610, and keeps its own copy, so the ISO can go afterwards)
+# (the game checks it is Hot Shots Tennis, Everybody's Tennis or Minna no Tennis v1.00, and keeps its own copy, so the ISO can go afterwards)
 if [ $# -eq 0 ] && [ ! -f "$XDG_DATA_HOME/hst/disc.pack" ]; then
-    for iso in ./*.iso ./*.ISO ../../ps2/*[Hh]ot*[Ss]hots*[Tt]ennis*.iso ../../ps2/*[Hh]ot*[Ss]hots*[Tt]ennis*.ISO \
-        /mnt/*/ROMS/[Pp][Ss]2/*[Hh]ot*[Ss]hots*[Tt]ennis*.[Ii][Ss][Oo]; do
+    for iso in ./*.iso ./*.ISO ../../ps2/*[Tt]ennis*.iso ../../ps2/*[Tt]ennis*.ISO \
+        /mnt/*/ROMS/[Pp][Ss]2/*[Tt]ennis*.[Ii][Ss][Oo]; do
         if [ -f "$iso" ]; then
             set -- --import "$iso"
             break
         fi
     done
-    [ $# -gt 0 ] || echo "No disc yet: put your Hot Shots Tennis (USA) ISO in $PWD or the PS2 roms folder (an .iso, not a .chd)"
+    [ $# -gt 0 ] || echo "No disc yet: put your Hot Shots Tennis ISO (any region, v1.00) in $PWD or the PS2 roms folder (an .iso, not a .chd)"
 fi
 exec ./opentennis "$@"

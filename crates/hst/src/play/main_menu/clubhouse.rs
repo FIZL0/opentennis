@@ -1,8 +1,8 @@
-//! F53 (concept K10, option 1, approved 2026-12-01): the Clubhouse is the one play menu, offline and online. The
-//! who's-playing switch (`switch.rs`: Just me / Friends here / Online) sits over five mode tiles, Match, Tournament,
-//! Challenge, Gauntlet and Daily, two across and centred (B816c: Match top left and Continue the last tile while there's one; B821: no Rematch tile, the last match is Continue's first card); Mods,
-//! Settings, Extras and Quit are pills top right; no player card. Online adds Find a lobby and Join by code under the
-//! tiles. What a tile opens follows the switch (`club_open`).
+//! F53 (concept K10, option 1, approved 2026-12-01): the Clubhouse is the one play menu, offline and online. F77 (concept
+//! K17, option A): the Online toggle top left (`switch.rs`) sits over five mode tiles, Match, Tournament,
+//! Challenge, Gauntlet and Daily, two across and centred (B816c: Match top left and Continue the last tile while there's one; B821: no Rematch tile, the last match is Continue's first card);
+//! Settings, Extras and Quit are pills top right; no player card. Find a lobby and Mods are the last line of
+//! tiles (M209: Mods took Join by code's place, which Find a lobby opens). What a mode tile opens follows the toggle (`club_open`).
 //!
 //! F22: the Clubhouse main menu (concept K3, round 2, approved 2026-11-30; F25: concept K4 round 3, approved 2026-12-01). A sky that follows
 //! the local hour (morning, day, sunset, night) behind the disc's court photo, softened and slowly panning; the main
@@ -21,8 +21,18 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 mod backdrop;
 mod bar;
 mod co_op;
+mod contest;
 mod layout;
+// F87: Online on, a mode tile's own page first
+mod page_first;
+// M203: the Find a lobby tile's live count
+mod lobby_count;
 mod player_card;
+mod profile;
+// F113: the Profile pop-up's Account code
+mod account;
+pub(super) use self::account::account_keys;
+mod reach;
 mod switch;
 #[cfg(test)]
 mod tests;
@@ -34,6 +44,18 @@ mod tests_back;
 mod tests_hover;
 #[cfg(test)]
 mod tests_order;
+#[cfg(test)]
+mod tests_page_first;
+#[cfg(test)]
+mod tests_profile;
+#[cfg(test)]
+mod tests_account;
+#[cfg(test)]
+mod tests_find_kept;
+#[cfg(test)]
+mod tests_pad_home;
+#[cfg(test)]
+mod tests_reach;
 mod tiles;
 
 use self::backdrop::*;
@@ -81,10 +103,23 @@ pub(super) struct Club {
     /// home, the cursor lands on it again (`club_return`).
     opener: Option<Row>,
     away: bool,
+    /// M203: the Find a lobby tile's count of open lobbies and its search.
+    count: lobby_count::Count,
+    /// B929: the Online toggle switched off with another person in the kept lobby: Leave / Cancel asked, its row.
+    pub(in crate::play::main_menu) off_ask: Option<usize>,
+    /// F87: the host played alone from a lobby a mode's page opened (nobody joined): that page's next character
+    /// selects open here, not a lobby, until home (`club_lobby_at_select`).
+    alone: bool,
+    /// F88: the name chip's Profile pop-up is up: its row (`profile`).
+    pub(in crate::play::main_menu) profile: Option<usize>,
+    /// F113: the Profile pop-up's Account code pop-up is up over it.
+    pub(in crate::play::main_menu) account: Option<account::Pop>,
+    /// B950: the ask came from Find a lobby (who pressed): Leave opens the lobby list instead of switching Online off.
+    find_ask: Option<Dev>,
 }
 
 /// F53: the Clubhouse's rows: Match, the other four mode tiles, the update
-/// tiles, Continue while there's one (B816c: last, bottom right), online's pills (with Online on the switch), the switch, then Mods, Settings, Extras and Quit.
+/// tiles, Continue while there's one (B816c: last, bottom right), Find a lobby and Mods, the switch, then Settings, Extras and Quit.
 pub(super) fn rows(m: &Menu) -> Vec<Row> {
     // B816c: Match first (top left), Continue the last tile (bottom right); the rest in their old order
     let mut v = vec![Row::Local];
@@ -98,11 +133,9 @@ pub(super) fn rows(m: &Menu) -> Vec<Row> {
     if m.continue_len() > 0 {
         v.push(Row::Continue);
     }
-    if m.club.party == Party::Online {
-        // F55: Name and Relay are in Settings › Online & Mods now (F53's pill for them gone)
-        v.extend([Row::FindLobby, Row::JoinCode]);
-    }
-    v.extend([Row::Switch, Row::Mods, Row::Settings, Row::Extras]);
+    // F77: Find a lobby and (M209) Mods, tiles on a line of their own under the rest, whatever the Online toggle
+    v.extend([Row::FindLobby, Row::Mods]);
+    v.extend([Row::Switch, Row::Profile, Row::Settings, Row::Extras]);
     if cfg!(not(any(target_os = "ios", target_os = "android"))) {
         v.push(Row::Quit);
     }
@@ -116,8 +149,7 @@ pub(super) fn on() -> bool {
     !*LIST
 }
 
-/// B817: a tile's name as drawn (the Extras tile reads Donate).
-#[cfg(test)]
+/// B817: a tile's name as drawn (the Extras tile reads Donate); B933: an online lobby's title tab reads its opener's.
 pub(super) fn tile_name(r: Row) -> &'static str {
     name(r)
 }
@@ -199,47 +231,29 @@ impl Menu {
         }
     }
 
-    /// A main-screen press the Clubhouse takes: L1 / R1 flip the switch; ↑↓←→ to the nearest tile, pill or the switch
-    /// that way (←→ on the switch move it along); ✕ squashes a tile first (`club_due` opens it). True when handled here.
+    /// A main-screen press the Clubhouse takes: L1 / R1 (Q / E) flip the Online toggle; ↑↓←→ to the nearest tile, pill or
+    /// the toggle that way; ✕ on the toggle flips it; ✕ squashes a tile first (`club_due` opens it). True when handled here.
     pub(super) fn club_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         if !on() {
             return false;
         }
-        if self.club.press.is_some() {
+        if self.club.press.is_some() || self.off_ask_step(k, out) || self.account_code_step(k, out) || self.profile_step(k, out) {
             return true;
         }
+        // F77: L1 / R1 (Q / E on the keyboard) flip the Online toggle
         if k.prev || k.next {
-            self.party_step(if k.next { 1 } else { -1 }, out);
+            self.party_flip(out);
             return true;
         }
         let rows = self.main_rows();
         let sel = self.sel.min(rows.len() - 1);
         let on_switch = rows[sel] == Row::Switch;
-        if on_switch && (k.left || k.right) {
-            self.party_step(if k.right { 1 } else { -1 }, out);
-            return true;
-        }
         if k.up || k.down || k.left || k.right {
-            let lay = lay(self.grid.view, &rows);
+            let lay = lay(home_view(self), &rows);
             let rects = lay.rects(&rows);
-            // ↑ from the top tiles: the switch over them (not a pill beside it)
             let top = lay.tiles.first().map_or(f32::MIN, |t| t[1]);
-            let tiles = shown(&rows);
-            let mid = |r: [f32; 4]| r[0] + r[2] / 2.0;
-            let to = if k.up && tiles.iter().any(|&(i, _)| i == sel) && rects[sel][1] <= top {
-                self.main_at(Row::Switch)
-            } else if k.down && on_switch {
-                // ↓ from the switch: the top tile under the middle of it
-                let x = mid(rects[sel]);
-                tiles
-                    .iter()
-                    .map(|&(i, _)| i)
-                    .filter(|&i| rects[i][1] <= top)
-                    .min_by(|&a, &b| (mid(rects[a]) - x).abs().total_cmp(&(mid(rects[b]) - x).abs()))
-                    .unwrap_or(sel)
-            } else {
-                super::online::pill_step(&rects, sel, k)
-            };
+            // B1021: to, from and along the toggle's and pills' lines (`reach`), else the nearest box that way
+            let to = reach::header_step(&rows, &rects, sel, top, k).unwrap_or_else(|| super::online::pill_step(&rects, sel, k));
             if to != sel {
                 self.sel = to;
                 out.push(Effect::Sound(0));
@@ -247,6 +261,7 @@ impl Menu {
             return true;
         }
         if k.ok && on_switch {
+            self.party_flip(out);
             return true;
         }
         // F56: the row ✕ (or a tap) lands on is the one whose pages wear the chip, whatever was hovered before
@@ -266,21 +281,28 @@ impl Menu {
     /// F53: whether ✕ on row `r` is the Clubhouse's to open (`club_open`): the tiles and pills that are new with it, and
     /// every mode tile with Online on the switch.
     pub(super) fn club_opens(&self, r: Row) -> bool {
-        on() && (matches!(r, Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::JoinCode)
+        on() && (matches!(r, Row::Tournament | Row::Daily | Row::Switch | Row::FindLobby | Row::Profile)
             || self.club.party == Party::Online && matches!(r, Row::Local | Row::Challenge | Row::Gauntlet))
     }
 
     /// F53: ✕ on row `r` as who's playing has it. Just me and Friends here: Tournament its cup, Daily the day's page.
     /// Online (after the newer-version popup, once): Match a quick match, Tournament a lobby cup, Challenge, Gauntlet
-    /// and Daily a lobby teaming up against the computer in that mode; Find a lobby and Join by code as their names say.
+    /// and Daily their own page (F87: the lobby teaming up in that mode at its character select; a kept lobby at
+    /// once); Find a lobby the lobbies found.
     pub(super) fn club_open(&mut self, dev: Dev, r: Row, out: &mut Vec<Effect>) {
-        let online = self.club.party == Party::Online || matches!(r, Row::FindLobby | Row::JoinCode);
+        let online = self.club.party == Party::Online || r == Row::FindLobby;
         match r {
             Row::Switch => {}
+            // F88: the name chip opens its Profile pop-up, whoever's playing
+            Row::Profile => self.profile_open(out),
+            // B950: the kept lobby with someone in it is left only once asked (as switching Online off asks)
+            Row::FindLobby if self.kept_with_others() => self.find_ask(dev, out),
             _ if online && !self.stale.1 && crate::update::latest().is_some() => {
                 (self.stale, self.club.pending) = ((Some(0), true), Some(r));
                 out.push(Effect::Sound(2));
             }
+            // F87: Challenge, Gauntlet and Daily open their own page first; the lobby comes at the character select
+            _ if online && self.club_page_first(r) => self.club_page_open(r, out),
             _ if online => {
                 self.online_prep(dev, out);
                 self.club.came = Some(r);
@@ -324,6 +346,7 @@ impl Menu {
     pub(super) fn club_settle(&mut self) {
         let home = self.screen == Screen::Main && !self.saved.open;
         if home {
+            self.club.alone = false;
             let rows = self.main_rows();
             self.club.mode = rows.get(self.sel).copied().filter(|r| switch::MODES.contains(r));
         }
@@ -359,7 +382,7 @@ impl Menu {
         if !on() || !deeper || self.club.mode.is_none() {
             return None;
         }
-        Some(if self.online() { Party::Online.words() } else { self.club.party.words() })
+        Some(if self.online() && self.club.party != Party::Online { Party::Online.words() } else { self.party_chip() })
     }
 
     /// B815: ✕ on home row `r`: the page it opens comes back to it (`club_return`).
@@ -418,7 +441,7 @@ impl Menu {
     }
 }
 
-/// Whether L1 / R1 do something on the main screen (F53: they flip the who's-playing switch), for the legend.
+/// Whether L1 / R1 do something on the main screen (F77: they flip the Online toggle), for the legend.
 pub(super) fn card_flips(_: &Menu) -> bool {
     on()
 }
@@ -434,7 +457,7 @@ pub(super) fn moves(m: &Menu) -> bool {
     if rows[sel] == Row::Switch {
         return true;
     }
-    let rects = lay(m.grid.view, &rows).rects(&rows);
+    let rects = lay(home_view(m), &rows).rects(&rows);
     [Press { left: true, ..Default::default() }, Press { right: true, ..Default::default() }]
         .into_iter()
         .any(|k| super::online::pill_step(&rects, sel, k) != sel)
@@ -443,13 +466,17 @@ pub(super) fn moves(m: &Menu) -> bool {
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize) {
     let rows = m.main_rows();
     let sel = m.sel.min(rows.len() - 1);
-    let lay = lay(m.grid.view, &rows);
+    let lay = lay(home_view(m), &rows);
     let t = d.clock;
     let hour = hour(t);
     let (top, low, wash) = time_of_day(hour);
-    backdrop(d, m, lay.view, t, top, low, wash);
+    // B924: the backdrop out to the window's edges, past the safe area and the Safe Area margin the UI keeps in from
+    backdrop(d, m, m.grid.reach.out_to_window(lay.view), t, top, low, wash);
     tiles(d, m, text, &rows, sel, &lay, t);
     switch::draw(d, m, &lay, rows[sel] == Row::Switch, t);
     pills(d, &rows, sel, &lay);
+    profile::chip(d, m, &rows, sel, &lay);
     header(d, m, pads);
+    switch::off_ask_draw(d, m);
+    profile::popup(d, m);
 }

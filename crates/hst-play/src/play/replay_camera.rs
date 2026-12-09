@@ -3,7 +3,8 @@
 //! ball's class, a recorder kind); the replay starts on a tracking shot, cuts to a shot of the serve 10 ticks
 //! before it, back to tracking 10 ticks after, to a shot of each marked shot (the point's winning shot) from the
 //! hitter's swing, and once the last shot's window is over (or the point is all but over) to a closing shot that
-//! holds until the replay ends. No cut-away runs during a replay.
+//! holds until the post-point cut-away takes over (B996; after the match-ending point it holds to the end). △ starts a replay over (B992) as the match's next
+//! replay: its own tracking pair from the serve, the lists' counters running on.
 
 use bevy::prelude::*;
 use hst_sim::cutaway::{self, CameraShot, IDENTITY, Look, M4, ReplayCameras, ReplayPicks, Shot};
@@ -26,6 +27,9 @@ struct Rec {
     /// The ball at the hit, and the hitter's [`At`] frames.
     pos: [f32; 4],
     at: At,
+    /// B1014: the tick the ball first bounced after the hit (0: it didn't).
+    #[serde(default)]
+    land: i32,
 }
 
 /// What the recorder keeps of its subject for the replay's frames: the facing (z) and the place in the subject's
@@ -46,7 +50,8 @@ struct Snap {
 
 #[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct ReplayCamera {
-    shots: Vec<CameraShot>,
+    /// Shared, as the director's (B958).
+    shots: std::sync::Arc<[CameraShot]>,
     pub(super) picks: ReplayPicks,
     /// The last point played (its shots and the tick it ended), and the one a replay shows.
     live: Vec<Rec>,
@@ -62,6 +67,18 @@ pub(super) struct ReplayCamera {
     /// Replays this match, from −1.
     replay: i32,
     on: bool,
+    /// B992: the match's replay count when this one started (△ starts it over as the next).
+    #[serde(default)]
+    count: i32,
+    /// B1000: the cut-aways' side as this replay started (`cutaway::replay_mirror`).
+    #[serde(default)]
+    side: bool,
+    /// B1025: the server was tossing the tick before.
+    #[serde(default)]
+    tossing: bool,
+    /// B1003: the closing shots that come round higher by turns started so far (`cutaway::closing_step`).
+    #[serde(default)]
+    closing: u32,
     /// The next shot to come (the recorder's index), its pick tick, the window's end, the closing shot is on.
     next: usize,
     pick_at: i32,
@@ -78,12 +95,15 @@ pub(super) struct ReplayCamera {
     /// From the coming hit's spot along the ball (frame 14), and the pick's snapshot.
     spot: M4,
     snap: Option<Snap>,
+    /// B1014: the still shot's eye, the close-up's last view (frame 112).
+    #[serde(default)]
+    still: M4,
 }
 
 impl ReplayCamera {
     pub(super) fn new(shots: Vec<CameraShot>, lists: ReplayCameras) -> Self {
         ReplayCamera {
-            shots,
+            shots: shots.into(),
             picks: ReplayPicks::new(lists),
             live: vec![],
             live_end: 0,
@@ -96,6 +116,10 @@ impl ReplayCamera {
             roles: [0, 1],
             replay: -1,
             on: false,
+            count: 0,
+            side: false,
+            tossing: false,
+            closing: 0,
             next: 0,
             pick_at: 0,
             window: 0,
@@ -108,6 +132,7 @@ impl ReplayCamera {
             bounces: 0,
             spot: IDENTITY,
             snap: None,
+            still: IDENTITY,
         }
     }
 
@@ -121,9 +146,25 @@ impl ReplayCamera {
         self.on && self.shot.as_ref().is_some_and(|s| (0x56..=0x59).contains(&s.number))
     }
 
+    /// B990: a replayed smash throws full-size clods only under the replay's wide tracking shots (shots 6..10);
+    /// under any other replay shot, close-ups included, or none, they're smaller (`BounceBits::replay`'s `far`).
+    pub(super) fn full_size_smash(&self) -> bool {
+        self.on && self.shot.as_ref().is_some_and(|s| (6..=10).contains(&s.number))
+    }
+
+    /// B1016: the still shot is on screen (`speed_lines` draws over it).
+    fn still_on(&self) -> bool {
+        self.on && self.shot.as_ref().is_some_and(|s| s.number == cutaway::STILL)
+    }
+
     fn start(&mut self, n: u8, listed: bool) {
         info!("replay camera {n:#x}");
-        self.shot = Some(Shot::new(&self.shots, n, false));
+        let mut shot = Shot::new(&self.shots, n, cutaway::replay_mirror(n, self.side));
+        shot.raise(cutaway::closing_step(self.closing));
+        if cutaway::CLOSING_RAISED.contains(&n) {
+            self.closing += 1;
+        }
+        self.shot = Some(shot);
         self.listed = listed;
         self.snap = None; // taken by `show`
     }
@@ -186,9 +227,73 @@ fn rebuilt(at: &At, b: &M4) -> [M4; 5] {
     at.map(|[z, l]| cutaway::facing(z, std::array::from_fn(|i| b[3][i] + l[0] * b[0][i] + l[1] * b[1][i] + l[2] * b[2][i])))
 }
 
-pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<Args>, q: Query<(&Figure, &Motion)>) {
+/// B995: how far the replay's eye stays above the ground under it (the original's lowest replay eyes sit 1 cm up).
+const CLEAR: f32 = 0.01;
+
+/// B995: what a replay's eye stays above: the court mod's flat pieces lying on its ground, up to half a metre high
+/// (a layer of leaves over the court surface, a raised walk), as triangles in game space. Empty on a disc court:
+/// its ground is the court plane.
+#[derive(Resource, Default)]
+pub(super) struct ReplayFloor(Vec<[Vec3; 3]>);
+
+impl ReplayFloor {
+    /// The ground's height under `eye` (game space: up is −y).
+    fn under(&self, eye: [f32; 3]) -> f32 {
+        let (x, z) = (eye[0], eye[2]);
+        self.0.iter().fold(0.0f32, |top, t| {
+            let side = |a: Vec3, b: Vec3| (b.x - a.x) * (z - a.z) - (b.z - a.z) * (x - a.x);
+            let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+            if !(s.iter().all(|&s| s >= 0.0) || s.iter().all(|&s| s <= 0.0)) {
+                return top;
+            }
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            top.min(t[0].y - (n.x * (x - t[0].x) + n.z * (z - t[0].z)) / n.y)
+        })
+    }
+
+    /// Keeps `eye` [`CLEAR`] above the ground under it.
+    fn lift(&self, eye: &mut [f32; 3]) {
+        eye[1] = eye[1].min(self.under(*eye) - CLEAR);
+    }
+}
+
+/// B995: the replay floor's triangles, built again whenever a match (or its court mod) is set up.
+pub(super) fn floor(mut commands: Commands, court: Option<Res<crate::mods_court::MatchCourt>>, g: Option<Res<Game>>) {
+    let Some(g) = g else { return };
+    if !g.is_added() && !court.as_ref().is_some_and(|c| c.is_added()) {
+        return;
+    }
+    let tris = court.map_or_else(Vec::new, |c| crate::court_mod::solid(&c.0, g.players.len() <= 2));
+    let flat = |t: &[Vec3; 3]| (t[1] - t[0]).cross(t[2] - t[0]).try_normalize().is_some_and(|n| n.y.abs() >= 0.9);
+    let low = |t: &[Vec3; 3]| t.iter().all(|v| (-0.5..0.05).contains(&v.y));
+    commands.insert_resource(ReplayFloor(tris.into_iter().filter(|t| flat(t) && low(t) && t.iter().any(|v| v.y < -0.001)).collect()));
+}
+
+/// B995 (user 2026-12-08): nothing culled and nothing hidden or moved out of the way while a replay runs
+/// (`crate::cull::Off`: the eye's hide passes, the crowd's cull and a court mod's clear view all stand down).
+pub(super) fn uncull(mut commands: Commands, g: Option<Res<Game>>, mut held: Local<bool>) {
+    crate::cull::hold(&mut commands, g.is_some_and(|g| g.instant.replaying), &mut held);
+}
+
+/// B995's systems: the replay floor and the replay's cull hold.
+pub(super) fn plugin(app: &mut App) {
+    app.init_resource::<ReplayFloor>().add_systems(Update, (floor, uncull));
+    speed_lines::plugin(app);
+}
+
+pub(super) fn step(
+    mut g: ResMut<Game>,
+    mut rc: ResMut<ReplayCamera>,
+    args: Res<Args>,
+    q: Query<(&Figure, &Motion)>,
+    ground: Option<Res<ReplayFloor>>,
+    director: Option<ResMut<super::cutaway::Director>>,
+    virt: Option<Res<Time<Virtual>>>,
+) {
     let rc = &mut *rc;
     let t = g.instant.ticks;
+    // B996: the replay's post-point cut-away has taken the camera: the closing shot is over
+    let cut_away = director.as_ref().is_some_and(|d| d.on_screen());
     for (i, p) in g.players.iter().enumerate() {
         let s = p.swing.is_some();
         if s && !rc.swinging[i] {
@@ -196,6 +301,9 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
         }
         rc.swinging[i] = s;
     }
+    let toss = g.phase == Phase::Serve && g.serving.toss.is_some();
+    let was_tossing = std::mem::replace(&mut rc.tossing, toss);
+    let toss_began = toss && !was_tossing;
     if g.shots < rc.hits {
         // a new point (or the replay back at its serve)
         rc.hits = 0;
@@ -218,7 +326,7 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
             // ponytail: a human's strong shots are kind 1 in the game (from a character stat and the ball's speed);
             // every shot is plain here, as every bot shot is
             let b = g.flight.ball.pos;
-            rc.live.push(Rec { tick: t, hitter: h, ty, kind: 0, lead, pos: [b[0], b[1], b[2], 1.0], at: at(&g, &q, h) });
+            rc.live.push(Rec { tick: t, hitter: h, ty, kind: 0, lead, pos: [b[0], b[1], b[2], 1.0], at: at(&g, &q, h), land: 0 });
         }
     }
     if !g.instant.replaying {
@@ -233,6 +341,11 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
             let [a, b] = rc.roles.map(|i| g.players[i].pos);
             let away = m[2][0] * (b[0] - a[0]) + m[2][2] * (b[2] - a[2]) < 0.0;
             rc.bounce = if away { [m[0].map(|v| -v), m[1], m[2].map(|v| -v), m[3]] } else { m };
+            if let Some(r) = rc.live.last_mut()
+                && r.land == 0
+            {
+                r.land = t;
+            }
         }
     }
     let post = g.phase == Phase::Post;
@@ -266,9 +379,17 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
         return;
     }
     let look = |i: usize| Look { costume: args.outfits.get(i).copied().unwrap_or(0) as i32, character: g.chars[i] };
+    // B992: △ started it over: the next replay's cameras from its serve
+    if rc.on && rc.count != g.instant.replays {
+        (rc.on, rc.shot) = (false, None);
+    }
     if !rc.on {
         rc.on = true;
+        rc.count = g.instant.replays;
         rc.replay += 1;
+        if let Some(mut d) = director {
+            rc.side = d.replay_side();
+        }
         // the last point played is the one replayed
         (rc.recs, rc.end, rc.tail) = (rc.live.clone(), rc.live_end, rc.live_tail);
         rc.spot = rc.recs.first().map_or(IDENTITY, |r| cutaway::facing([0.0; 4], r.pos));
@@ -284,6 +405,17 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
         // the hit just replayed: the next recorded shot's pick is set from its kind and the hitter's swing
         if rc.next < rc.hits as usize {
             rc.next = rc.hits as usize;
+            // B1014: a close-up that hands over to the still shot does so at its hit
+            if let Some(r) = rc.recs.get(rc.next - 1).copied()
+                && let Some(prev) = rc.shot.as_ref().filter(|s| rc.listed && s.hands_to_still())
+            {
+                let prev = prev.clone();
+                rc.start(cutaway::STILL, true);
+                rc.still = prev.cam;
+                let land = if r.land > r.tick { r.land } else { r.tick + cutaway::STILL_TICKS };
+                rc.shot.as_mut().unwrap().blend_from(&prev, land - r.tick);
+                rc.window = r.tick + cutaway::STILL_TICKS;
+            }
             if let Some(r) = rc.recs.get(rc.next) {
                 let v = g.flight.ball.vel;
                 rc.spot = cutaway::facing([v[0], v[1], v[2], 0.0], r.pos);
@@ -300,6 +432,12 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
                 None => 0,
             };
         }
+        // B1025: the serve's camera is picked as the server begins the toss (the original's recorder notes the toss),
+        // so a replay a button asked for opens on it, as the original's do (context/b1025: □ on slots 3 and 4), not
+        // on a tracking shot that hands over to it just before the serve
+        if toss_began && rc.next == 0 && rc.pick_at > t && rc.recs.first().is_some_and(|r| r.ty == 0) {
+            rc.pick_at = t;
+        }
         if let Some(r) = rc.recs.get(rc.next).copied()
             && rc.pick_at != 0
             && t == rc.pick_at
@@ -309,6 +447,12 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
             if (r.ty == 0 || r.kind != 0) && (!tracking_fixed || matches!(r.kind, 3 | 6)) {
                 let n = rc.picks.shot(r.ty, look(r.hitter));
                 rc.start(n, true);
+                // B1014: a close-up from the hitter's swing tilts in by the hit
+                if r.tick > t
+                    && let Some(s) = rc.shot.as_mut()
+                {
+                    s.roll_in(r.tick - t);
+                }
             }
         }
         if rc.listed && !rc.closed {
@@ -325,13 +469,22 @@ pub(super) fn step(mut g: ResMut<Game>, mut rc: ResMut<ReplayCamera>, args: Res<
             }
         }
     }
-    show(&mut g, rc, &q);
+    if cut_away && g.instant.replaying {
+        rc.shot = None;
+    }
+    // B1014: the last tick's slow-motion frames (each tick lasts 1 / speed frames) move the shot's ease clock on
+    if let (Some(v), Some(s)) = (virt, rc.shot.as_mut())
+        && s.fov != 0.0
+    {
+        s.held_frames(((1.0 / v.relative_speed().max(1.0 / 60.0)).round() as u32).saturating_sub(1));
+    }
+    show(&mut g, rc, &q, ground.as_deref().unwrap_or(&ReplayFloor::default()));
 }
 
 /// Steps the shot and shows it, on the game's reference frames: the last hitter and the one before (live and as
 /// at the shot's start), the coming record's subject (its frames as recorded at the hit, carried on their live body)
 /// and the next hitter, the ball, the point's last bounce and court spots.
-fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>) {
+fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, ground: &ReplayFloor) {
     if rc.shot.is_none() {
         return;
     }
@@ -351,9 +504,13 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>) {
     let p = g.flight.ball.pos;
     let ball = cutaway::facing([v[0], v[1], v[2], 0.0], [p[0], p[1], p[2], 1.0]);
     let side = if a[0][3][2] < 0.0 { -6.4 } else { 6.4 };
+    let still = rc.still;
     let frame = |i: u8| -> M4 {
         let row = |f: [M4; 5]| f[(i as usize - 19) / 16];
         match i {
+            // B1014: "no frame", the identity with no spot (w 0, as the original keeps it): the close-ups that read
+            // it aim by it
+            0 => [IDENTITY[0], IDENTITY[1], IDENTITY[2], [0.0; 4]],
             // the far court half's spot, turned round (frame 4 mirrored)
             5 => [[-1.0, 0.0, 0.0, 0.0], IDENTITY[1], [0.0, 0.0, -1.0, 0.0], [0.0, 0.0, side, 1.0]],
             // the net's top at the court centre
@@ -362,6 +519,7 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>) {
             11 => rc.bounce,
             14 => rc.spot,
             17 => snap.spot,
+            cutaway::STILL_FRAME => still,
             19 | 35 | 51 | 67 | 83 => row(a),
             20 | 36 | 52 | 68 | 84 => row(b),
             21 | 37 | 53 | 69 | 85 => row(sa),
@@ -377,7 +535,9 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>) {
     let shot = rc.shot.as_mut().unwrap();
     let first = shot.fov == 0.0;
     shot.step(frame);
-    g.cam.view = shot.view();
+    // B1014: tilted by its roll (the close-ups)
+    g.cam.view = shot.rolled();
+    ground.lift(&mut g.cam.view.eye);
     if first {
         g.prev_view = g.cam.view; // a cut doesn't blend
     }
@@ -385,10 +545,15 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>) {
 
 impl super::snapshot::Wire for ReplayCamera {}
 
+mod speed_lines;
+
+#[cfg(test)]
+mod feel;
+
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use super::ReplayCamera;
+    use super::{CLEAR, ReplayCamera, ReplayFloor};
     use crate::{Args, GameSpace};
 
     const ISO: &str = hst_data::fixture::ISO_PATH;
@@ -441,6 +606,68 @@ mod tests {
         assert!(lists.end.iter().flatten().any(|&e| Some(e) == *cams.last().unwrap()), "didn't close on an end shot");
     }
 
+    /// B992: △ during the match point's replay starts it over as the match's next replay: on that replay's tracking
+    /// shot (the pair after the first, its counter running on), counted as asked.
+    #[test]
+    fn triangle_starts_the_replay_over_on_the_next_tracking_shot() {
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+        app.insert_resource(Args { iso: ISO.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 0, stage: None, play: true, singles: true, chars: vec![6, 1], outfits: vec![], viewer: None, sound: None, music: false, umpire: 4, sets: 1, games: 1, pads: None });
+        app.insert_resource(Pads { seats: Some([false; 4]), autoplay: true, ..default() });
+        app.init_resource::<tick_input::TickPads>();
+        app.world_mut().spawn((GameSpace, Transform::default(), Visibility::default()));
+        app.add_systems(Startup, setup);
+        app.init_resource::<instant_replay::Recorder>();
+        app.add_plugins(cutaway::plugin);
+        app.add_systems(FixedUpdate, (remember, tick_input::systems(), control, simulate, motions, character::tick, played_out, held_ball, instant_replay::run).chain());
+        app.update();
+        let (mut pressed, mut first) = (false, None);
+        for _ in 0..60 * 60 * 30 {
+            app.world_mut().run_schedule(FixedUpdate);
+            let (g, rc) = (app.world().resource::<Game>(), app.world().resource::<ReplayCamera>());
+            if !g.instant.replaying {
+                assert!(!pressed, "the replay ended before it started over");
+                continue;
+            }
+            if !pressed && g.phase == Phase::Rally && g.shots >= 1 {
+                assert!(instant_replay::restartable(g, false), "△ wouldn't start it over");
+                app.world_mut().resource_mut::<Pads>().slots[0].shot = Some(hst_sim::shot::kind::LOB);
+                pressed = true;
+            } else if pressed && g.instant.replays == 2 {
+                first = rc.shot.as_ref().map(|s| s.number);
+                assert_eq!((rc.replay, g.instant.asked, g.instant.ticks), (1, 1, 0), "not the next replay from its serve");
+                break;
+            }
+        }
+        let lists = &app.world().resource::<ReplayCamera>().picks.lists;
+        let pair = lists.tracking[1];
+        assert_eq!(first, Some(if pair[1] == 0 { pair[0] } else { pair[1] }), "not the second replay's tracking shot");
+    }
+
+    /// B995: a replay's eye stays above the ground under it: the court plane on a disc court, a court mod's
+    /// low flat pieces (a layer of leaves 4 cm over its court) where it has them; higher eyes stay put.
+    #[test]
+    fn the_replay_eye_stays_above_the_ground() {
+        let disc = ReplayFloor::default();
+        let mut eye = [1.0, 0.3, 2.0];
+        disc.lift(&mut eye);
+        assert_eq!(eye, [1.0, -CLEAR, 2.0], "under the disc court");
+        let leaves = ReplayFloor(vec![[Vec3::new(-6.0, -0.04, -13.0), Vec3::new(6.0, -0.04, -13.0), Vec3::new(6.0, -0.04, 13.0)]]);
+        let mut low = [3.0, -0.01, 0.0];
+        leaves.lift(&mut low);
+        assert!((low[1] + 0.04 + CLEAR).abs() < 1e-6, "under the leaves: {low:?}");
+        let mut beside = [-3.0, -0.01, 0.0];
+        leaves.lift(&mut beside);
+        assert_eq!(beside[1], -0.01, "lifted where there are no leaves");
+        let mut high = [3.0, -1.5, 0.0];
+        leaves.lift(&mut high);
+        assert_eq!(high[1], -1.5);
+    }
+
     /// B366: the frames come from the clip drawn: a stock player's gameplay clip as before, a mod's own clip on its own
     /// clock (a team reaction here: the won/lost ones also turn, `cutaway::bone`).
     #[test]
@@ -458,5 +685,26 @@ mod tests {
         assert_eq!(head(&data, &m), cutaway::bone(&p, &data, 0x30, 0, 5.0, pos, "Bip01Head").unwrap(), "stock frames changed");
         data.visual.insert(0x30, data.motions[&0x10].clone());
         assert_eq!(head(&data, &m), cutaway::bone(&p, &data, 0x10, 0, 9.0, pos, "Bip01Head").unwrap(), "not the drawn clip");
+    }
+
+    /// B990: as measured on the original (the camera's shot set by hand at a replayed smash): shots 6..10 throw the
+    /// smash burst full size, every other shot (5, 11, a stroke shot, the close-ups 0x56/0x59) the smaller one.
+    #[test]
+    fn only_the_wide_tracking_shots_throw_a_full_size_smash() {
+        let shots = vec![hst_data::exe::CameraShot { record: vec![0; 0x80], script: vec![] }; hst_data::exe::CAMERA_SHOTS];
+        let lists = hst_data::exe::ReplayCameras {
+            by_type: Default::default(),
+            tracking: [[6, 0]; 5],
+            end: [[0; 3]; 2],
+            serve: [0; 3],
+            windows: [(0, 0); 9],
+        };
+        let mut rc = ReplayCamera::new(shots, lists);
+        assert!(!rc.full_size_smash(), "no replay shot on");
+        for n in [5u8, 6, 8, 9, 10, 0xb, 0x53, 0x56, 0x59] {
+            rc.start(n, false);
+            rc.on = true;
+            assert_eq!(rc.full_size_smash(), (6..=10).contains(&n), "shot {n:#x}");
+        }
     }
 }

@@ -73,12 +73,12 @@ fn back_then_move(m: Menu, r: Row) -> (Menu, Vec<Vec<Quad>>, Vec<Option<(&'stati
     (m, frames, zooms)
 }
 
-/// The zoom back into a tile (Match's page; Continue's page over home): it keeps heading for the tile it left, drawn
+/// The zoom back into a tile (Match's page; Continue's page over home; M209: Mods' page): it keeps heading for the tile it left, drawn
 /// as that tile now is (not chosen), never the one the cursor moved to; the new tile's gold border shows with the
 /// home from its first visible frame; it settles on the home as drawn.
 #[test]
 fn back_then_move_mid_zoom() {
-    for (m, r) in [(Menu::default(), Row::Local), (super::super::continue_screen::tests::with_saves(2), Row::Continue)] {
+    for (m, r) in [(Menu::default(), Row::Local), (super::super::continue_screen::tests::with_saves(2), Row::Continue), (Menu::default(), Row::Mods)] {
         let (m, frames, zooms) = back_then_move(m, r);
         let home = quads(&m);
         let k = border(&home, &m);
@@ -108,11 +108,11 @@ fn back_then_move_mid_zoom() {
     }
 }
 
-/// A plain slide back (Settings' pill opened its page; Mods' too): → a frame after Back: the page leaves, then the
+/// A plain slide back (Settings' pill opened its page; Extras' too): → a frame after Back: the page leaves, then the
 /// home (the cursor where it moved) comes in and stays, never the page again; it settles on the home as drawn.
 #[test]
 fn back_then_move_mid_slide() {
-    for r in [Row::Settings, Row::Mods] {
+    for r in [Row::Settings, Row::Extras] {
         let (m, frames, _) = back_then_move(Menu::default(), r);
         let home = quads(&m);
         let is_home = |out: &Vec<Quad>| out.len() == home.len() && out.iter().zip(&home).all(|(a, b)| a.tex == b.tex && a.rgb == b.rgb && a.dst[1..] == b.dst[1..]);

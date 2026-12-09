@@ -25,8 +25,9 @@ pub mod needs_tap;
 pub mod install_info;
 #[cfg(target_os = "android")]
 pub mod android;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(unix)]
 pub mod logfile;
+pub mod utc_stamp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod start_page;
 pub mod effects;
@@ -41,6 +42,7 @@ pub mod grades;
 pub mod gs;
 pub mod modfs;
 pub mod modstore;
+pub mod slow_disk;
 pub mod mod_debug;
 pub mod mods;
 pub mod mods_online;
@@ -51,12 +53,12 @@ pub mod mods_textures;
 pub mod court_mod;
 pub mod net;
 pub mod first_serve;
-pub mod chat;
 pub mod hud_gamma;
 pub mod inspect;
 pub mod lod;
 /// M176: Settings → Gameplay → Match Speed, a match's ticks a second (60, or 50 for the European original).
 pub mod match_speed;
+pub mod replay_choice;
 pub mod mips;
 pub mod noise;
 pub mod occlusion;
@@ -68,6 +70,7 @@ pub mod seats;
 pub mod shade;
 pub mod shadow;
 pub mod spring;
+pub mod speed_lines;
 pub mod stall;
 pub mod textures;
 pub mod twin_view;

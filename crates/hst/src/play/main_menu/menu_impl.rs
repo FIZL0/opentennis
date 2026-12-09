@@ -250,16 +250,24 @@ impl Menu {
 
     /// B368: the select's player columns on this window.
     pub(super) fn columns(&self) -> roster::Columns {
-        // B519: online, the relay's notice band over the top bar pushes the columns down
+        self.columns_at(self.lobby_rows())
+    }
+
+    /// B975a: [`Self::columns`] over the online lobby's rows area laid out as `rows` (taller and scrolled up where the
+    /// cards wouldn't keep a row of tiles; `online::lobby_scroll`).
+    pub(super) fn columns_at(&self, rows: online::lobby_scroll::Rows) -> roster::Columns {
+        // B519: online, the relay's notice band pushes the columns down; B911: and the taller top bar over it
         let [l, t, r, b] = self.grid.view;
-        let band = online::band_h(self, r - l - 2.0 * roster::MARGIN * roster::PX);
+        let band = online::top_h(self);
+        // B1009: local, the top bar's drop under the touch pad's shoulder row
+        let band = band + roster::pad_drop_local(self);
         // B854: a doubles cup's team names over the cards
-        let band = band + roster::teams::team_line_h(self);
+        let band = band + roster::teams::team_line_h(self) - rows.off;
         // M121: online, the lobby's strip and bottom row under them; local, the strip too, also while the match
         // starts (the confirm screen stays up under the switch's zoom-out as `Playing`)
         let b = match self.online() || matches!(self.screen, Screen::Chars | Screen::Confirm | Screen::Playing) {
             true => {
-                let [_, y, _, h] = self.lobby_foot().stage;
+                let [_, y, _, h] = self.lobby_foot_at(rows).stage;
                 y + h
             }
             false => b,
@@ -267,6 +275,11 @@ impl Menu {
         // B616: the local confirm screen's cards carry the handicap stepper
         let stepper = !self.online() && matches!(self.screen, Screen::Confirm | Screen::Playing);
         let compact = std::array::from_fn(|p| self.compact(p));
+        // B952: online on a touch screen on its side, between the touch pad's stick and face buttons
+        let (l, r) = match self.lobby_sides() {
+            [left, right] if self.online() => (left - roster::MARGIN * roster::PX, right + roster::MARGIN * roster::PX),
+            _ => (l, r),
+        };
         if stepper { roster::columns_stepped([l, t + band, r, b], self.lobby_cards(), compact, true) } else { roster::columns_mixed([l, t + band, r, b], self.lobby_cards(), compact) }
     }
 
@@ -441,6 +454,10 @@ impl Menu {
     /// The device driving the menu's 1P screens: 1P's, except on the controller assignment after it moved its own
     /// seat there (B437: still the one that came in, until it leaves or the controller now on 1P presses something).
     pub(super) fn lead(&self) -> Option<Dev> {
+        // F90: a cup's select: whoever is seated drives it, on any card
+        if let Some(d) = self.tour_lead() {
+            return Some(d);
+        }
         // concept: online, 1P off its seat still works the lobby
         let seat = match self.seats[self.first_seat()] {
             Some(Dev::Open) if self.online() => self.p1,
@@ -740,6 +757,10 @@ impl Menu {
         if self.rules_note_step(k, &mut out) {
             return out;
         }
+        // F105b: the handicap sheet takes every press while it's open
+        if self.sheet_step(dev, k, &mut out) {
+            return out;
+        }
         if self.switch_step(k, &mut out) || self.reset_step(k, &mut out) {
             return out;
         }
@@ -766,7 +787,7 @@ impl Menu {
         let screen = if self.screen == Screen::Confirm && !self.online() && !self.drives_foot(dev) { Screen::Chars } else { self.screen };
         match screen {
             Screen::Main => self.main_step(dev, k, &mut out),
-            Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::Gameplay => {
+            Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay => {
                 // (an open dropdown takes ↑ ↓ even on a row that's never picked: Base Disc)
                 let was = self.sel;
                 if self.editing.is_none() && self.listing.is_none() {
@@ -782,6 +803,8 @@ impl Menu {
             Screen::Tournament => self.tour_step(dev, k, &mut out),
             Screen::Gauntlet => self.gauntlet_step(k, &mut out),
             Screen::Challenge => self.challenge_step(k, &mut out),
+            // B906: online Match's Singles / Doubles pick
+            Screen::Mode if self.quick_picking() && self.hosts(dev) => self.quick_pick_step(k, &mut out),
             Screen::Mode if self.hosts(dev) => {
                 if k.up || k.down || k.left || k.right {
                     self.doubles = !self.doubles;

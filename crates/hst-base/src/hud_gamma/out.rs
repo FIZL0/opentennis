@@ -51,7 +51,8 @@ pub fn plugin(app: &mut App) {
         .add_systems(Out, draw)
         .init_gpu_resource::<Pipeline>()
         .init_gpu_resource::<SpecializedRenderPipelines<Pipeline>>()
-        .init_resource::<Ids>()
+        // B1002: made again with the device (a new pipeline cache has none of the old ids)
+        .init_gpu_resource::<Ids>()
         .add_systems(Render, prepare.in_set(RenderSystems::Prepare));
 }
 

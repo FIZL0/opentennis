@@ -21,6 +21,8 @@
 pub use hst_play::*;
 
 mod challenge_career;
+// B1002: a lost graphics device recovers with lighter graphics
+mod gpu_recover;
 mod loading;
 mod mash;
 mod sandbox;
@@ -58,7 +60,7 @@ struct Cli {
     swap_hands: play::hand_swap::SwapHands,
     /// `--names a,,b`: the players' names by match slot (B371, `play::name_tags`).
     names: play::name_tags::Names,
-    /// B40g1: `--handicap 0,1,2,0`: each match slot's weights (`play::handicap`).
+    /// K23: `--handicap F---B+,0,…`: each match slot's handicap grades and assist, or the old 0/1/2 weights (`play::handicap`).
     handicaps: play::handicap::Handicaps,
     /// B40g2: `--offbeat irregular,slow,turbo,ghost`: the match's offbeat rules (`play::offbeat`).
     offbeat: play::offbeat::Offbeat,
@@ -78,6 +80,7 @@ fn parse(mut a: impl Iterator<Item = String>) -> Cli {
     let mut no_marks = false;
     // M176: the match's ticks a second (Settings → Match Speed, online the host's)
     let mut match_hz = 60;
+    let mut replays = replay_choice::Choice::default();
     let mut shot_at = 0.5;
     let mut sound = None;
     let mut swap_hands = play::hand_swap::SwapHands::default();
@@ -168,10 +171,14 @@ fn parse(mut a: impl Iterator<Item = String>) -> Cli {
             // F71f: human-like computer players, read by `play::bot_pad`
             "--human-cpu" => _ = a.next(),
             "--match-hz" => match_hz = a.next().and_then(|r| r.parse().ok()).unwrap_or(match_hz),
+            // F107: Instant Replays and Replays per Point
+            f @ ("--replays" | "--replays-per-point") => _ = replay_choice::read_flag(&mut replays, f, a.next().as_deref()),
             // M98: no HUD in the match (promo screenshots)
             "--no-hud" => play::no_hud::OFF.store(true, std::sync::atomic::Ordering::Relaxed),
             // B505: F10 toggles the HUD only with this
             "--hud-key" => play::no_hud::KEY.store(true, std::sync::atomic::Ordering::Relaxed),
+            // F104: mod test mode, the free camera and the test menu in the match
+            "--mod-test" => play::mod_test::ON.store(true, std::sync::atomic::Ordering::Relaxed),
             // B374: no check for a newer release this run
             "--no-update-check" => update::NO_CHECK_FLAG.store(true, std::sync::atomic::Ordering::Relaxed),
             "--sound" => {
@@ -254,6 +261,7 @@ fn parse(mut a: impl Iterator<Item = String>) -> Cli {
     // each match's flags set it afresh (the menu's next match parses its own)
     play::NO_MARKS.store(no_marks, std::sync::atomic::Ordering::Relaxed);
     match_speed::set_current(match_hz);
+    replay_choice::set_current(replays);
     let args = Args { iso, archives, shot, shot_at, radius, ball, court, stage, play, singles, chars, outfits, viewer: viewer_char.map(|c| (c, viewer_motion)), sound, music, umpire, sets, games, pads };
     Cli { args, gfx, upscale, viewer_mod, mod_slot, slot_mods, roster, swap_hands, names, handicaps, offbeat, umpire_mod, court_mod }
 }
@@ -348,6 +356,8 @@ fn main() {
     #[cfg(target_os = "ios")]
     {
         ios::log_to_documents(&disc::data_dir());
+        // B951: a bug report carries the log's last lines
+        bug_record::report::log_dir(&disc::data_dir());
         // as on Android: files kept by bare name (saves/, the store's) go in Documents, not `/` (read-only)
         let _ = std::env::set_current_dir(disc::data_dir());
     }
@@ -377,6 +387,8 @@ fn main() {
     logfile::unwatched_to(&log_dir(&argv[0]));
     #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
     steam_log_to(&log_dir(&argv[0]));
+    #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+    bug_record::report::log_dir(&log_dir(&argv[0]));
     start(argv);
 }
 
@@ -394,6 +406,7 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
         modstore::keep_token_in(&private);
     }
     android::log_to_files(&dir);
+    bug_record::report::log_dir(&dir);
     let _ = bevy::android::ANDROID_APP.set(app);
     android::init_tls();
     // mods/ and the other paths the desktop build keeps beside the binary land in the same dir
@@ -410,7 +423,7 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
 fn start(argv: Vec<String>) {
     // T35: the bug recording from launch (the session's seed and clock, the frames' keys and pads)
     #[cfg(not(target_arch = "wasm32"))]
-    bug_record::begin(bug_record::Start { build: BUILD_ID, utc_offset: chrono::Local::now().offset().local_minus_utc(), args: &argv, data: store::dir(argv.first().map_or("", String::as_str)) });
+    bug_record::begin(bug_record::Start { build: BUILD_ID, utc_offset: jiff::ZonedDateTime::now().offset().seconds(), args: &argv, data: store::dir(argv.first().map_or("", String::as_str)) });
     let start_flags = play::save_game::StartFlags(match_flags(&argv));
     let challenge = play::challenge_setup::Flags::from_args(&argv);
     let first_server = play::first_server::FirstServer::from_args(&argv);
@@ -437,7 +450,9 @@ fn start(argv: Vec<String>) {
         modstore::keep_token_in(dir);
     }
     // the menu opens the window as settings.txt's graphics say, so it doesn't start fullscreen and then shrink
-    if menu && let Ok(t) = store::read_to_string(play::main_menu::Settings::path(&args.iso)) {
+    // B959: `hst net … --play` holds to its command line's graphics, as offline `--play` does, not settings.txt's
+    let net_play = play::netplay::PENDING.lock().unwrap().is_some();
+    if menu && !net_play && let Ok(t) = store::read_to_string(play::main_menu::Settings::path(&args.iso)) {
         for (k, v) in t.lines().filter_map(|l| l.split('#').next()?.split_once('=')) {
             gfx.set(k, v);
         }
@@ -492,6 +507,8 @@ fn start(argv: Vec<String>) {
     let saved = if bg { String::new() } else { store::read_to_string(play::main_menu::Settings::path(&args.iso)).unwrap_or_default() };
     let settings_file = store::settings(&args.iso);
     render_mode::apply(&mut render, &saved, settings_file.parent().filter(|_| !bg));
+    // B1002: the same settings make the device again after a loss
+    app.insert_resource(gpu_recover::RenderSettings(render.clone()));
     let plugins = DefaultPlugins.set(bevy::render::RenderPlugin {
         render_creation: render.into(),
         // P47: `HST_SYNC_PIPELINES=1` compiles pipelines on the render thread, as the browser and macOS always do; so does
@@ -502,7 +519,8 @@ fn start(argv: Vec<String>) {
     // iOS: the log goes to Documents/hst-log.txt too (`ios.rs`); winit logs every redraw at info there, a line a frame,
     // and warns of each event it hands over while redrawing (P49: 14.5k of a 4-minute log's 15.8k lines)
     #[cfg(target_os = "ios")]
-    let plugins = plugins.set(bevy::log::LogPlugin { custom_layer: ios::log_layer, filter: format!("{},winit=warn,winit::platform_impl::ios::app_state=error", bevy::log::DEFAULT_FILTER), ..default() });
+    // B951: and iroh's net report and relay connection at debug, so a bug report's log shows why the relay isn't up
+    let plugins = plugins.set(bevy::log::LogPlugin { custom_layer: ios::log_layer, filter: format!("{},winit=warn,winit::platform_impl::ios::app_state=error,iroh::net_report=debug,iroh::socket::transports::relay=debug", bevy::log::DEFAULT_FILTER), ..default() });
     // B515: iOS Safari never picks a home relay; iroh's net report and relay picking at debug show which probe stalls
     #[cfg(target_arch = "wasm32")]
     let plugins = plugins.set(bevy::log::LogPlugin { filter: format!("{},iroh::net_report=debug,iroh::socket=debug,iroh_relay=debug", bevy::log::DEFAULT_FILTER), ..default() });
@@ -526,7 +544,7 @@ fn start(argv: Vec<String>) {
     if fbdev {
         app.add_plugins(fbdev::plugin);
     }
-    // every Text (chat, the description bar, the FPS counter) is set in the menus' own font, not Bevy's Fira Mono
+    // every Text (the description bar, the FPS counter) is set in the menus' own font, not Bevy's Fira Mono
     let _ = app.world_mut().resource_mut::<Assets<Font>>().insert(AssetId::default(), Font::from_bytes(play::menu_art::BOLD.to_vec()));
     if quiet {
         seats::ignore_input(&mut app);
@@ -568,6 +586,7 @@ fn start(argv: Vec<String>) {
     }
     app.add_plugins((audio::plugin, gs::plugin, shadow::plugin, court_anim::plugin, effects::plugin, textures::plugin, hud_gamma::plugin, weather::plugin, mips::plugin));
     app.add_plugins(asset_use::plugin);
+    app.add_plugins(gpu_recover::plugin);
     app.add_plugins(shade::plugin);
     app.add_plugins(cull::plugin);
     // the match's effect material: render side, so here in the base app (`mode.rs`), not in `play::plugin` (B148)
@@ -582,8 +601,9 @@ fn start(argv: Vec<String>) {
     graphics::MESH.store(gfx.mesh, std::sync::atomic::Ordering::Relaxed);
     graphics::SHADING.store(gfx.shading && !gfx.original, std::sync::atomic::Ordering::Relaxed);
     let _ = graphics::SAVE.set(play::main_menu::save_graphics);
+    let cli_match = cli_match_flags(&gfx, upscale, args.music);
     app.add_plugins(graphics::plugin::<play::Game>).insert_resource(gfx);
-    app.add_plugins((noise::plugin, mash::plugin, spring::plugin, chat::plugin, vertex_patch::plugin));
+    app.add_plugins((noise::plugin, mash::plugin, spring::plugin, vertex_patch::plugin));
     app.add_plugins(device::plugin);
     // B870: the disc characters' back hair kept outside the body
     app.add_plugins(hst_base::hair_chain::plugin);
@@ -620,7 +640,7 @@ fn start(argv: Vec<String>) {
             Some((net, room, me)) => {
                 use play::controls::Seat;
                 let devices: Vec<_> = (0..4).map(|j| Some(if j == 0 { Seat::Keys } else { Seat::Pad(j - 1) })).collect();
-                let flags = play::netplay::flags(&room, &me, &devices, &[]);
+                let flags = play::netplay::flags(&room, &me, &devices, &cli_match);
                 let back = mode::Mode::new(|app| {
                     // no lobby screen to go back to from here (B279's hand-over): the connection ends
                     play::netplay::LOBBY.lock().unwrap().take();
@@ -792,6 +812,13 @@ fn match_flags(argv: &[String]) -> Vec<String> {
         }
     }
     out
+}
+
+/// B959: what the menu's settings would add to a match's flags (`Settings::flags`), from the command line instead:
+/// `hst net … --play`'s match is a menu match (`match_mode`), whose graphics come from its flags alone.
+fn cli_match_flags(gfx: &graphics::Graphics, upscale: bool, music: bool) -> Vec<String> {
+    let on = [(!upscale, "--no-upscale"), (music, "--music")].into_iter().filter(|(on, _)| *on).map(|(_, f)| f.to_string());
+    on.chain(gfx.flags()).collect()
 }
 
 /// The menu's match in this app: `flags` read as on the command line (the settings' `--no-upscale` and
@@ -1822,10 +1849,9 @@ fn steam_log_to(dir: &std::path::Path) {
     if kind.is_some_and(|k| k.is_file()) || !(piped || deck) {
         return;
     }
-    let path = dir.join("hst-log.txt");
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::rename(&path, dir.join("hst-log-previous.txt"));
-    let Ok(mut file) = std::fs::File::create(&path) else { return };
+    // B850b: this launch's own log, shown as hst-log.txt unless it's a `--shot` run
+    let Some(mut file) = hst_base::logfile::launch_log(dir) else { return };
     let Ok((mut rx, tx)) = std::io::pipe() else { return };
     // SAFETY: dup2 of a pipe this function opened onto stderr, before any other thread of ours writes
     if unsafe { dup2(tx.as_raw_fd(), 2) } < 0 {
@@ -1936,7 +1962,7 @@ fn log_assets(w: &World, mut next: Local<f32>) {
 }
 
 /// `HST_KEYS="2:Enter 9:Escape 10:ArrowDown 11:Enter 15:shot=a.png"`: at each real-time second a key is pressed for one
-/// frame (Enter, Space, Escape, Arrow*, Digit1–4, KeyK, KeyO, KeyW/A/S/D, KeyC, F10) or the window saved, for unattended runs across modes (`--shot` takes one and quits).
+/// frame (Enter, Space, Escape, Arrow*, Digit1–4, KeyK, KeyL, KeyO, KeyW/A/S/D, KeyC, F10) or the window saved, for unattended runs across modes (`--shot` takes one and quits).
 /// `KEY*S` holds it S seconds (`5:KeyD*3` walks 1P right). `size=W,H` resizes the window (logical px) mid-run.
 /// `HST_KEYS=@FILE`: the steps are read from FILE every frame, so a test driver can append to it while the app runs; there
 /// a step's number is the seconds after the step before it (`0:Enter` presses Enter as soon as it's written).
@@ -1945,7 +1971,7 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
     let fed = script.strip_prefix('@').map(|f| std::fs::read_to_string(f).unwrap_or_default());
     let script = fed.clone().unwrap_or(script);
     let steps: Vec<_> = script.split_whitespace().filter_map(|s| s.split_once(':')).collect();
-    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10] {
+    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10, KeyCode::F6, KeyCode::F7] {
         // held through at least one 60 Hz menu tick (a fast display's frame may fall between two)
         if keys.pressed(k) && !keys.just_pressed(k) && time.elapsed_secs() - *pressed_at >= hold.max(1.0 / 30.0) {
             keys.release(k);
@@ -1975,6 +2001,8 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
         "Digit4" => KeyCode::Digit4,
         // ○, a slice (a curve serve)
         "KeyK" => KeyCode::KeyK,
+        // △, a lob; in a replay Change Camera (B992)
+        "KeyL" => KeyCode::KeyL,
         // B558: the select's and lobby's Settings key
         "KeyO" => KeyCode::KeyO,
         // Start on the select and in a lobby
@@ -1990,6 +2018,9 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
         "KeyE" => KeyCode::KeyE,
         // the camera switch (Select, B651)
         "KeyC" => KeyCode::KeyC,
+        // F104: mod test mode's free camera and test menu
+        "F6" => KeyCode::F6,
+        "F7" => KeyCode::F7,
         // the HUD on/off (M98); a scripted F10 turns the key on (B505)
         "F10" => {
             play::no_hud::KEY.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2092,6 +2123,25 @@ mod tests {
     /// M8f3: `--umpire-mod DIR` plays the mod over its donor (the donor in the chair unless `--umpire` says
     /// otherwise, as the menu's and the online room's always do); `--umpire-mod-id` of a mod not installed: none.
     /// M198: a command line's match flags leave the disc and the screenshot out.
+    #[test]
+    fn net_play_keeps_the_command_lines_graphics() {
+        // B959: `hst net … --play --fps 120 --no-vsync` played uncapped with vsync: its match parsed default graphics
+        let cli = parse(["x.iso", "--fps", "120", "--no-vsync", "--scale", "67", "--music"].map(String::from).into_iter());
+        let extra = cli_match_flags(&cli.gfx, cli.upscale, cli.args.music);
+        let m = parse(std::iter::once("x.iso".to_string()).chain(extra));
+        assert_eq!((m.gfx.fps, m.gfx.vsync, m.gfx.scale, m.args.music), (120, false, 67, true));
+        assert_eq!(m.gfx.flags(), cli.gfx.flags());
+    }
+
+    /// F104: `--mod-test` turns mod test mode on (its binds: `play::mod_test`'s own test).
+    #[test]
+    fn mod_test_flag() {
+        let c = parse(["x.iso", "--mod", "starter", "--play", "--court", "4", "--mod-test"].iter().map(|s| s.to_string()));
+        assert!(play::mod_test::ON.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(c.viewer_mod.as_deref(), Some("starter"));
+        play::mod_test::ON.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
     #[test]
     fn match_flags_drop_the_shot() {
         let v = |f: &[&str]| f.iter().map(|s| s.to_string()).collect::<Vec<_>>();

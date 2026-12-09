@@ -33,6 +33,10 @@ impl Menu {
     /// Opens the roster for the highlighted Challenge match: 1P on your last pick, the partner (doubles) on theirs,
     /// the opponents locked on the match's characters.
     pub(super) fn contest_challenge(&mut self, out: &mut Vec<Effect>) {
+        // F87: a page opened with Online on: the lobby is its character select
+        if self.club_lobby_at_select(crate::net::TEAM_CHALLENGE, out) {
+            return;
+        }
         let c = &self.challenge;
         let Some(t) = c.table.get(c.at).cloned() else { return };
         let (you, partner, swaps, partner_picked) = (c.you, c.partner, c.swaps, c.partner_picked);
@@ -70,6 +74,10 @@ impl Menu {
     /// Opens the roster for a Gauntlet run: singles, 1P picks (Random allowed), the opponent a Random card (drawn at
     /// each rung).
     pub(super) fn contest_gauntlet(&mut self, out: &mut Vec<Effect>) {
+        // F87: a page opened with Online on: the lobby is its character select
+        if self.club_lobby_at_select(crate::net::TEAM_GAUNTLET, out) {
+            return;
+        }
         // F37: a doubles run seats your partner beside you
         let doubles = self.gauntlet.doubles && !self.gauntlet.team;
         self.contest_seat(doubles);

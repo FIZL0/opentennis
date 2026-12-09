@@ -78,13 +78,14 @@ there. It never names `hst`: hooks the top fills in go through statics/generics 
   pinning (B17) · `seats.rs` pads → seats · `ui_pool.rs` overlay quad pools only while shown (P39) · `ui_census.rs`
   `HST_UI_CENSUS=1` UI node counts/changes per root · `pipelines.rs` render pipelines recorded to `pipelines.json`,
   pre-warmed from the menu (P55; the dedup is in third_party/bevy_render's `pipeline_cache.rs`) · `web.rs` `ios.rs` `android.rs` platform glue
-  (`android_pad.rs` pads) · `disc.rs` ISO import → disc pack · `jobs.rs` work off the frame (B409) · `chat.rs` lobby/match
-  chat (M20) · `device.rs` platform + last input · `vertex_patch.rs` per-frame vertex writes without touching the mesh asset
+  (`android_pad.rs` pads) · `disc.rs` ISO import → disc pack · `jobs.rs` work off the frame (B409) · `device.rs` platform + last input · `vertex_patch.rs` per-frame vertex writes without touching the mesh asset
   (B357) · `effects.rs` hit effects · `court_anim.rs` `weather.rs` `noise.rs` sim parts on court · `spring.rs` mod spring
   bones · `hair_chain.rs` disc characters' back hair kept outside the body (B870) · `occlusion.rs` Character Shading (baked vertex AO) · `inspect.rs` 3D character preview · `hud_gamma.rs` GS-style HUD blend · `mips.rs` menu art mips ·
   `asset_use.rs` drawn-texture log (Z2) · `scene_census.rs` `stall.rs` `HST_SCENE_CENSUS`/`HST_FPS` diagnostics
 - `net/daily.rs` F41 Daily challenge leaderboard on pkarr records: slots per day, post, read, refresh; F58 a Singles and a Doubles board per day (Doubles daily runs on the Doubles one, team runs still on the Singles one), mod names on entries
+- `net/account.rs` F113 optional account code: code → ed25519 key (the account ID), signed Daily entries (forged ones dropped on read), the name on the account's own relay record; the Profile pop-up's Account code row is `hst` `main_menu/clubhouse/account.rs`
 - `bug_record.rs` `bug_record/` T35 bug recorder: session recordings in `bugrec/` (`HST_REPLAY` playback, Save Bug Report zip); B890 `bug_record/match_start.rs` each match's setup and seed, `HST_REPLAY=FILE --match N` plays one match
+- `logfile.rs` hst-log.txt for unwatched launches, each launch's own log in `logs/` (`launch_log`, B850b) · `utc_stamp.rs` UTC time text
 - test helpers `hst`'s tests use are `#[cfg(any(test, feature = "testing"))]` (hst's dev-dependency turns `testing` on)
 
 
@@ -102,8 +103,10 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
   above · `play/fifty_hz.rs` the European disc at 50 Hz: motions/paths retimed to `Build::motion_rate`, umpire
   voice ticks, the 50 Hz bot-match test (`EU_DISC` lock for European-disc tests) · `play/dive_ik.rs` a contact dive's arm
   solve (`pose::DiveIk`) into `Player::arm`/`racket` · `play/save_game.rs` match saves (M193): setup + point-start
-  state (`PointStart`, `capture`/`resume`), `Saves` (data dir `saves/`, one per line-up+mode, newest 5), `Head::check` · `play/player_stats.rs` career stats per player name (F23): match-end counts summed, saves/career.json, read by the Clubhouse card · `mode.rs` mode switches/teardown · `preload.rs` · `stage.rs` court models/layout/sky (from main.rs)
+  state (`PointStart`, `capture`/`resume`), `Saves` (data dir `saves/`, one per line-up+mode, newest 5), `Head::check` · `play/player_stats.rs` career stats per player name (F23): match-end counts summed, saves/career.json, read by the Clubhouse card · `mode.rs` mode switches/teardown · `debug_report.rs` the match debug report (B850b): one file per match in the data folder's `match-debug/` (what was played, how it ended, graphics/GPU, mods, the menu hand back at the menu via `menu_hand`) · `preload.rs` · `stage.rs` court models/layout/sky (from main.rs)
 - `play/cpu_override.rs` CPU overrides (F40): `--cpu-overrides`, a computer player's own stats (select grades) and skill level (AI rank) on a stock costume, applied at match setup
+- `play/drop_in.rs` drop-in seat changes applied at the next point's set-up (F75)
+- `play/mod_test.rs` `--mod-test`: F6 free camera and F7 face/emote test menu for the 1P character; freezes the match while up, restores motions on close
 - `play/cutaway_dissolve.rs` the post-point cut-away's dissolve (F63, K14): court ↔ close-up alpha blend over 14 ticks, its render rig (court camera, held frame copy, composite via `hst_base::dissolve`), score panel/pop-up fade shares
 - `play/npcs/intro_figures.rs` the court figures through the court intro (B853): walkers' cheer, court 5's creature crowd and marks tick once per intro tick on the intro's own generator copy (`intro.rs`)
 
@@ -114,9 +117,11 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
 
 - `main.rs` startup, disc load, auto_shot, wasm entry `run` · `play/main_menu.rs` + `play/main_menu/` the front-end
   (menu rows of the legend in `main_menu/legend.rs`; Mods → Installed → Texture packs' list in `main_menu/mods_screen/packs.rs`) · `play/menu.rs` the in-match pause screen (embeds the options
-  pages) · `loading.rs` · `sandbox.rs` · `mash.rs` · `update.rs` self-updater
+  pages; `menu/pauser.rs` F108 who paused, tag + half-second guard on the other players' presses) · `loading.rs` · `sandbox.rs` · `mash.rs` · `update.rs` self-updater
+- `play/main_menu/safe_reach.rs` (B924) the window and touch pad around the menus' view in menu units: backdrop out to the window's edges, Clubhouse room under the pad's shoulder row, header clear of the face buttons
 - `play/main_menu/online/cup.rs` online tournament (F9): lobby Tournament mode, host's cup sent to every machine, entrants pick on their own select, watchers
-- `play/main_menu/online/team.rs` online Team up (F34): lobby players in doubles vs the computer sharing a Gauntlet run or Challenge list; Team up pop-up (team-up lobby's mode pill), host's line-up per match, guests follow the run (`Room::team`/`run`); F43 Team up Daily challenge mode (TEAM_DAILY): the host's team run page over the lobby, doubles tiers with a second CPU per tier
+- `play/main_menu/online/team.rs` online Team up (F34): lobby players in doubles vs the computer sharing a Gauntlet run or Challenge list; host's line-up per match, guests follow the run (`Room::team`/`run`); F43 Team up Daily challenge mode (TEAM_DAILY): the host's team run page over the lobby, doubles tiers with a second CPU per tier
+- `play/main_menu/online/mode_menu.rs` the lobby's Mode menu (B938): the host's mode pill opens every mode at once (Match, Tournament, Team up), the only way to change it; also over the host's Who's playing? from the Clubhouse's Tournament tile
 - `play/main_menu/online/open.rs` Open to online (F27): △ on Gauntlet's Setup/Ladder or Challenge's list hosts a team-up lobby whose run is the host's own (`Team::own`/`open`, `Fx::Open`); a singles rung's second CPU (`second_foe`), a singles Challenge match as doubles (`as_doubles`); nobody joined → Play leaves and plays alone; leaving returns to the page
 - `play/main_menu/online/settings.rs` Settings › Online & Mods (F55): its Name and Relay rows, read from `online.txt` (not `settings.txt`); Relay's dropdown and the Own relay... URL keys; both rows locked while Settings is open over a lobby or select, or a lobby is up
 - `play/main_menu/daily_challenge.rs` F41 Daily challenge page: day's tiers from the date, run, launch, leaderboard view; F43 team variant (host's team run page over the lobby, team tiers as doubles, team board entry); F58 Singles / Doubles dailies, `draw.rs` the page (tier cards, Match conditions panel with the other team's previews and stats, leaderboard), `pick.rs` the roster pick (`Contest::Daily`: any character or own mod, any costume, partner CPU or second human)
@@ -124,8 +129,10 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
 - `play/main_menu/challenge_screen.rs` Challenge mode's screens (F13): main menu row, match list by class, conditions panel, character pick, result page (class up, unlocks); `challenge_match.rs` its launch (F14), with the computer players' CPU overrides (F40)
 - `play/main_menu/clubhouse.rs` the Clubhouse home (F22; F53 one play menu): who's-playing switch (`clubhouse/switch.rs`), mode tiles, pills, sky by local hour, layout by view; Friends here co-op (F54: `clubhouse/co_op.rs`): player 2 on the partner seat in Challenge, Gauntlet, Daily · `play/main_menu/contest.rs` Challenge / Gauntlet picks on the roster (F22): locked opponents, greyed disallowed characters, conditions strip · `play/main_menu/arena.rs` the orbit stage behind Challenge and Gauntlet (F25): sky, stars, planet, trophy and the medals column · `play/main_menu/backdrop.rs` the NASA photo backdrops over the Challenge, Gauntlet and tournament bracket skies (F50; baked by `tools/backdrops.py`)
 - `play/main_menu/tour_screen.rs` Tournament pages laid out (F8): Who's playing?, the bracket page on a night stadium sky closing in on the cup with faces, gold winner paths and the VS bar with Play, the standings table over it on Tab (F38), the champion page
+- `play/main_menu/tour_roster.rs` a cup match's select as the normal roster (F90): whoever is seated drives it, cards move onto their entrant's card, ✕ up on a card switches who plays that entrant this match (computer or person), a device's ✕ takes a computer's seat
 - `play/main_menu/card_remove.rs` F33 local □ Remove / Tab and the card's Remove pill on the select and Ready to play? (online host's remove, shared `hint`)
 - `play/main_menu/com_join.rs` B828a: computer players join the local select only on 1P's ✕ on an open "✕ Add CPU" card; open slots fill at Start
+- `play/main_menu/drop_in.rs` F75 pause-menu drop-in: a free controller's ✕ takes a computer seat, a person's ○ hands it back, 1P's △ toggles a seat; `Seating` handed to the match
 - no `tests/` dir on purpose (in either crate): any file there makes `cargo test -p <crate>` build the whole game a
   second time (as a binary for it); sim-only tests go in hst-sim
 

@@ -8,6 +8,10 @@ impl Menu {
         let was = match self.screen {
             _ if self.add.ask.is_some() => self.add.ask.replace(i),
             Screen::Main if self.stale.0.is_some() => self.stale.0.replace(i),
+            Screen::Main if self.club.off_ask.is_some() => self.club.off_ask.replace(i),
+            // F113: the Account code pop-up over the Profile pop-up
+            Screen::Main if self.club.account.is_some() => self.account_code_choose(i),
+            Screen::Main if self.club.profile.is_some() => self.club.profile.replace(i),
             Screen::Main | Screen::Press if self.update_ask.is_some() => self.update_ask.replace(i),
             Screen::Press if self.quit.is_some() => self.quit.replace(i),
             _ if self.switch.is_some() => self.switch.as_mut().map(|s| std::mem::replace(&mut s.1, i)),
@@ -42,6 +46,14 @@ impl Menu {
     pub(in crate::play::main_menu) fn point(&mut self, dev: Dev, act: Act, tap: bool) -> Vec<Effect> {
         // M127: the pad takeover prompt's pills
         if let Some(fx) = self.takeover_point(act, tap) {
+            return fx;
+        }
+        // F81: the local Mode menu's choices
+        if let Some(fx) = self.mode_local_point(dev, act, tap) {
+            return fx;
+        }
+        // F105b: the handicap sheet's rows, the rest dead while it's open
+        if let Some(fx) = self.sheet_point(dev, act, tap) {
             return fx;
         }
         // B799: hovering a face for a computer player moves the picking human's cursor, not the card; a tap picks
@@ -161,10 +173,10 @@ impl Menu {
             Act::Drop(p) if tap && self.local_roster() && self.remove_tap(dev, p, &mut out) => {}
             Act::Drop(p) if tap && self.drop_seat(p) => out.push(Effect::Sound(1)),
             Act::Drop(_) => {}
-            // F53: a tap on a part of the Clubhouse's who's-playing switch picks it
-            Act::Tab(i) if self.screen == Screen::Main => {
+            // F77: a tap on the Clubhouse's Online toggle flips it
+            Act::Tab(_) if self.screen == Screen::Main => {
                 if tap {
-                    self.party_tap(i, &mut out);
+                    self.party_flip(&mut out);
                 }
             }
             Act::Tab(i) if self.screen == Screen::Mods => {

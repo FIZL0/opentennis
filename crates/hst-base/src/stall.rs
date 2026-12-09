@@ -31,6 +31,8 @@ const STALL: f32 = 50.0;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(First, game_start).add_systems(Last, game_end);
+    use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems as F};
+    app.add_systems(RunFixedMainLoop, (ticks_start.in_set(F::BeforeFixedMainLoop), ticks_end.in_set(F::AfterFixedMainLoop)));
     let Some(r) = app.get_sub_app_mut(RenderApp) else { return };
     use bevy::render::view::prepare_windows;
     use bevy::render::renderer::{RenderGraph, RenderGraphSystems as G};
@@ -62,6 +64,29 @@ fn gpu_bytes(d: &wgpu_types::TextureDescriptor<Option<&'static str>, &'static [w
         .sum::<u64>()
         * d.size.depth_or_array_layers as u64
         * d.sample_count as u64
+}
+
+/// B958: when this frame's match ticks (Bevy's fixed loop) started.
+static TICKS_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn ticks_start() {
+    *TICKS_AT.lock().unwrap() = Some(Instant::now());
+}
+
+/// B958: every 5 s, the CPU time the match ticks took a frame (on average and at most): offline the ticks, online
+/// also rollback's state saves and re-runs, so an online match's log compares with an offline one's on one device.
+fn ticks_end(mut acc: Local<(f32, f32, u32, f32)>) {
+    let Some(t0) = TICKS_AT.lock().unwrap().take() else { return };
+    let ms = t0.elapsed().as_secs_f32() * 1000.0;
+    let (sum, worst, frames, next) = &mut *acc;
+    (*sum, *worst, *frames) = (*sum + ms, worst.max(ms), *frames + 1);
+    let now = since_start();
+    if now >= *next {
+        if *next > 0.0 {
+            diag!("match ticks {:.2} ms/frame (most {:.1} ms) at {now:.0} s", *sum / *frames as f32, *worst);
+        }
+        *acc = (0.0, 0.0, 0, now + 5.0);
+    }
 }
 
 /// B538: every 5 s, the textures the render world holds (all levels) and the biggest of them, to find a phone's

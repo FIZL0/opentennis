@@ -22,6 +22,11 @@ const BALL_SCALE: f32 = 2.0;
 /// The shadow's scale over the ball object's, and its alpha.
 const SHADOW_SCALE: f32 = 2.5;
 const SHADOW_ALPHA: f32 = 0.7;
+/// B972: sort offset (m nearer) of both discs' draws, so they go after all of the court's blended scenery, as the game
+/// draws the ball after the court. A court mod's pieces all sort at the court's middle (its water 5 m nearer still):
+/// a disc beyond that went first and the water, a fence or glass drawn over it hid the outline's soft edge, which
+/// writes no Z. Far more than any ball's distance from the court's middle.
+const AFTER_SCENERY: f32 = 1000.0;
 
 /// The outline billboard.
 #[derive(Component)]
@@ -71,6 +76,7 @@ fn fade(
             let Ok(h) = parts.get(c) else { continue };
             if let Some(mut m) = materials.get_mut(&h.0) {
                 m.uniform.color.w *= alpha;
+                m.order = AFTER_SCENERY;
                 // TFX as `GsMaterial::for_batch` picks it: HIGHLIGHT2 only at colour alpha 0x80
                 m.key.modulate |= (m.uniform.color.w * 128.0) as i32 != 0x80;
                 commands.entity(c).insert(Faded);

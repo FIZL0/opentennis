@@ -10,8 +10,7 @@ use super::*;
 pub(super) fn meters(d: &mut Draw, grades: Option<[u8; 5]>, [x, y, w, h]: [f32; 4], row: f32) {
     const FULL: [&str; 5] = ["Serve", "Stroke", "Volley", "Impact", "Footwork"];
     const SHORT: [&str; 5] = ["Serv", "Strk", "Vol", "Imp", "Foot"];
-    // F E D C B A
-    const COLOURS: [u32; 6] = [0x909090, 0x8c3cd2, 0x2072e2, 0x2fae24, 0xe3262c, 0xff9d00];
+    const COLOURS: [u32; 6] = GRADE_COLOURS;
     let rh = (h / 5.0).min(row * PY);
     let ls = (rh * 0.66).min((13.0 + (row - METER_ROW) * 0.25) * PY);
     let widest = |l: &[&str; 5], d: &Draw| l.iter().map(|l| d.width(l, ls)).fold(1.0, f32::max);
@@ -31,11 +30,11 @@ pub(super) fn meters(d: &mut Draw, grades: Option<[u8; 5]>, [x, y, w, h]: [f32; 
         let g = grades.map(|g| g[k]);
         let by = ry + (rh - bh) / 2.0;
         if g.is_some_and(|g| g > 5) {
-            rounded(d, [bx - 2.0 * PX, by - 2.0 * PY, bw + 4.0 * PX, bh + 4.0 * PY], bh / 2.0 + 2.0, hex(0xffe7a0), 70.0);
+            rounded(d, [bx - 2.0 * PX, by - 2.0 * PY, bw + 4.0 * PX, bh + 4.0 * PY], bh / 2.0 + 2.0, hex(S_GLOW), 70.0);
         }
         for i in 0..6u8 {
             let c = match g {
-                Some(6..) => hex(0xf2d47e),
+                Some(6..) => hex(S_GOLD),
                 Some(g) if i <= g => hex(COLOURS[g as usize]),
                 _ => empty,
             };
@@ -49,6 +48,12 @@ pub(super) fn meters(d: &mut Draw, grades: Option<[u8; 5]>, [x, y, w, h]: [f32; 
         }
     }
 }
+
+/// The meters' steps' colours by grade, F E D C B A (S: [`S_GOLD`] on every step, [`S_GLOW`] round them); F105b's
+/// handicap sheet fills its steppers alike.
+pub(in crate::play::main_menu) const GRADE_COLOURS: [u32; 6] = [0x909090, 0x8c3cd2, 0x2072e2, 0x2fae24, 0xe3262c, 0xff9d00];
+pub(in crate::play::main_menu) const S_GOLD: u32 = 0xf2d47e;
+pub(in crate::play::main_menu) const S_GLOW: u32 = 0xffe7a0;
 
 /// The meters' most row height (menu px): past it a big window leaves the room under them.
 pub(super) const METER_ROW: f32 = 19.0;
@@ -68,7 +73,7 @@ pub(in crate::play::main_menu) fn load_grades(mut commands: Commands, mut images
 
 /// Grade `g`'s letter (0 F … 5 A, 6 S) as a square centred in `[x, y, w, h]`; S twinkles, three sparkles round it
 /// growing and fading in turn.
-pub(super) fn letter(d: &mut Draw, g: u8, [x, y, w, h]: [f32; 4]) {
+pub(in crate::play::main_menu) fn letter(d: &mut Draw, g: u8, [x, y, w, h]: [f32; 4]) {
     let c = h.min(w * PY / PX);
     let cw = c * PX / PY;
     let (cx, cy) = (x + (w - cw) / 2.0, y + (h - c) / 2.0);

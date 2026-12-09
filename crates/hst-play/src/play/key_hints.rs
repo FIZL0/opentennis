@@ -30,6 +30,7 @@ fn items(bind: &Bindings, camera: bool) -> Vec<Item> {
         v.push((Act::Key, "Camera", caps(&[Action::Camera])));
     }
     v.push((Act::Key, "Pause", caps(&[Action::Pause])));
+    // B983: □'s Replay is its own hint at the top right (`instant_replay::hints`), for every device
     v.into_iter().filter(|(_, _, keys)| !keys.is_empty()).map(|(act, label, keys)| Item { act, label: label.into(), keys, dim: [false; 2] }).collect()
 }
 
@@ -39,7 +40,7 @@ fn shown(on: bool, last: Last, keys_seat: bool, autoplay: bool) -> bool {
     on && last != Last::Touch && keys_seat && !autoplay
 }
 
-fn fill(
+pub(super) fn fill(
     bind: Res<Bindings>,
     last: Res<Last>,
     slots: Res<PadSlots>,
@@ -61,6 +62,8 @@ fn fill(
 
 pub fn plugin(app: &mut App) {
     legend::plugin(app);
+    // B983: the instant replay's own marker and button hints, for every device
+    app.add_plugins(super::instant_replay::hints::plugin);
     app.add_systems(PostUpdate, fill.before(legend::draw));
 }
 

@@ -29,7 +29,9 @@ impl Menu {
         debug_assert!(picks.iter().all(|&(ch, _)| grade_allows(s.grade, ch as u8)), "a pick outside the grade limit");
         let human_side = picks.clone();
         picks.extend(s.cpus.iter().map(|c| cpu_pick(c, &human_side)));
-        (self.doubles, self.rematch, self.bots) = (s.doubles, false, [false; 4]);
+        // B899: every seat but yours is the computer's, so the pause's controller cards show COM and no pad joins them
+        let bots = [false, true, s.doubles, s.doubles];
+        (self.doubles, self.rematch, self.bots) = (s.doubles, false, bots);
         self.players = [Player::default(); 4];
         for (p, &(ch, costume)) in picks.iter().enumerate() {
             let cursor = GRID.iter().position(|g| g.0 == ch).unwrap_or(0);
@@ -245,5 +247,37 @@ mod tests {
         let a = challenge_rules(stale(), &s);
         assert_eq!(flag(&a, "--cpu-overrides"), None);
         assert_eq!(play::challenge_setup::Flags::from_args(&a).cpus, [Override::default(); 4]);
+    }
+
+    /// B899: a Challenge launch seats the computer: on the pause's controller cards every seat but yours (the
+    /// opponents and, in doubles, your partner) is COM and no pad can join it; the match's pads are as before.
+    #[test]
+    fn challenge_computer_seats_not_joinable() {
+        use super::super::assign::{Kind, can_join};
+        let cpu = Cpu { character: 9, costume: Some(0), setup: 9, over: Default::default() };
+        for (doubles, pads) in [(false, "k,-"), (true, "k,-,-,-")] {
+            let s = Setup {
+                entry: Entry { id: 0, rank: 0, wins_needed: 4, reward: None, was_cleared: false, cleared_count: 0 },
+                doubles,
+                court: 0,
+                umpire: 0,
+                sets: 1,
+                games: 4,
+                grade: None,
+                handicap: None,
+                fixed_camera: false,
+                markers_off: false,
+                cpus: vec![cpu; if doubles { 2 } else { 1 }],
+            };
+            let mut m = Menu { bots: [true; 4], ..Menu::default() };
+            m.challenge_launch(&s, (2, 1), (5, 0), &mut Vec::new());
+            assert_eq!(flag(&challenge_rules(m.args(&[]), &s), "--pads").as_deref(), Some(pads), "doubles {doubles}");
+            (m.screen, m.paused) = (Screen::Assign, true);
+            let n = m.players();
+            assert_eq!(m.assign_kind(0), Kind::Device(Dev::Keys), "doubles {doubles}");
+            for p in 1..n {
+                assert_eq!((m.assign_kind(p), can_join(&m, p)), (Kind::Com, false), "doubles {doubles}, seat {p}");
+            }
+        }
     }
 }

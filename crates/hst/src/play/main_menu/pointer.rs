@@ -72,7 +72,7 @@ pub(super) enum Act {
 }
 
 /// ✕.
-pub(super) const OK: Press = Press { up: false, down: false, left: false, right: false, ok: true, back: false, card: false, prev: false, next: false, page: false, name: false, hand: false, kind_prev: false, kind_next: false, settings: false, brain: false, brain_back: false };
+pub(super) const OK: Press = Press { up: false, down: false, left: false, right: false, ok: true, back: false, card: false, prev: false, next: false, page: false, name: false, hand: false, kind_prev: false, kind_next: false, settings: false, mode: false, brain: false, brain_back: false };
 
 pub(super) fn press(f: impl FnOnce(&mut Press)) -> Act {
     let mut k = Press::default();
@@ -90,6 +90,13 @@ pub(super) struct Hit {
 /// The last drawn screen's hit rects (later drawn on top) and what a tap outside them does.
 #[derive(Resource, Default)]
 pub(super) struct Hits(pub Vec<Hit>, pub Option<Act>);
+
+/// T150: the view and Menu Size `pointer` measures in, pinned: the whole window at this Menu Size, not the ones in force
+/// (`widescreen::view`, `widescreen::menu_scale`, which are one per process). The live game never sets it; a test that
+/// drives `pointer` does, since other tests running beside it change those.
+#[derive(Resource, Clone, Copy)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(in crate::play) struct PinnedView(pub f32);
 
 /// Acts waiting for `super::step` (tapped or only hovered).
 #[derive(Resource, Default)]
@@ -179,21 +186,6 @@ pub(super) fn device(m: &Menu, pads: &[Entity]) -> Dev {
         _ => Dev::Keys,
     }
 }
-
-/// B531: what a finger at `p` (window px) lands on, as `pointer` hit-tests it.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(super) fn touch_act(win: &Window, hits: &Hits, p: Vec2) -> Option<Act> {
-    #[allow(unused_mut)]
-    let mut size = Vec2::new(win.width().max(1.0), win.height().max(1.0));
-    #[cfg(target_arch = "wasm32")]
-    if let Some(css) = crate::web::page_size() {
-        size = css;
-    }
-    let off = widescreen::view(size).min;
-    let size = widescreen::in_view(size, off).0;
-    hit_at(&hits.0, (p - off) / size, size.x / size.y, widescreen::menu_scale(), SLOP_TOUCH)
-}
-
 
 mod point;
 mod system;

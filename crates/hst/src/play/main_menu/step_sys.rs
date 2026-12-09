@@ -69,15 +69,26 @@ pub(super) fn step(
     crate::web::touch_buzz(menu.settings.vibration);
     #[cfg(not(target_arch = "wasm32"))]
     super::super::touch_pad::BUZZ.store(menu.settings.vibration, std::sync::atomic::Ordering::Relaxed);
+    // B1004: Touch Layout and Fixed Stick, live as they're changed
+    super::super::touch_pad::CLASSIC.store(menu.settings.touch_classic, std::sync::atomic::Ordering::Relaxed);
+    super::super::touch_pad::FIXED_STICK.store(menu.settings.touch_fixed_stick, std::sync::atomic::Ordering::Relaxed);
     let dt = time.delta_secs();
     // B221: the pointer's acts (`pointer.rs`), as its device's
     let mut acts = pending.as_mut().map(|p| std::mem::take(&mut p.0)).unwrap_or_default();
     if trace::on() && !acts.is_empty() {
         eprintln!("{:9.3} pointer acts {acts:?}", time.elapsed_secs());
     }
+    // B1004: Edit Touch Layout over the court has every touch; the pause under it (hidden) takes nothing
+    let editing = super::super::touch_pad::editing();
+    if editing {
+        acts.clear();
+    }
     let pointed = pointer::device(&menu, &pads);
     let mut devices = vec![(Dev::Keys, None)];
     devices.extend(pads.iter().map(|&e| (Dev::Pad(e), Some(e))));
+    // B968: a controller's Start this frame (a pad that also types a key for it: Start wins on the main menu)
+    let pad_start = pads.iter().any(|&e| gamepads.get(e).is_ok_and(|(_, g)| g.just_pressed(GamepadButton::Start)));
+    let on_main = menu.start_opens_settings();
     for (dev, id) in devices {
         let held: [bool; 4];
         let mut k = Press::default();
@@ -102,15 +113,15 @@ pub(super) fn step(
                 let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
                 k.brain = keys.just_pressed(KeyCode::KeyB) && !shift;
                 k.brain_back = keys.just_pressed(KeyCode::KeyB) && shift;
+                k.mode = keys.just_pressed(KeyCode::KeyM);
                 // the Controllers screen: Enter starts, the bound Normal key (J) / Space selects
                 if menu.screen == Screen::Assign {
                     k.name |= keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
                     k.ok = bind.key_just_pressed(&keys, Action::Normal) || keys.just_pressed(KeyCode::Space);
                 }
-                // B817: on the main menu Enter is Start (Settings); J / Space choose the tile; B842: N too
+                // B817 / B842: on the main menu the keyboard's N is Start (Settings); B966: Enter / J / Space choose the tile
                 if menu.start_opens_settings() {
-                    k.name = keys.any_just_pressed(super::start_settings::START_KEYS);
-                    k.ok &= !k.name;
+                    super::start_settings::main_menu_keys(&keys, &mut k);
                 }
                 // B463: on the select Q / E are the sections (Settings' tab keys), Z / X the costume; 1–4 its emotes
                 if menu.screen == Screen::Chars {
@@ -139,15 +150,22 @@ pub(super) fn step(
                 k.kind_prev = g.just_pressed(GamepadButton::LeftTrigger2);
                 k.kind_next = g.just_pressed(GamepadButton::RightTrigger2);
                 k.settings = g.just_pressed(GamepadButton::RightThumb);
+                k.mode = g.just_pressed(GamepadButton::LeftThumb);
             }
         }
+        Menu::start_wins(on_main, id.is_some(), pad_start, &mut k);
         let mut dirs = [false; 4];
         for (i, h) in held.into_iter().enumerate() {
             dirs[i] = repeat.entry((id, i)).or_default().step(h, dt);
         }
         [k.up, k.down, k.left, k.right] = dirs;
+        // F110: Back (Esc, a phone's back gesture) shuts Edit Touch Layout, its unsaved moves undone (`touch_pad::drive`)
+        if editing && (k.back || id.is_none() && keys.just_pressed(KeyCode::BrowserBack)) {
+            super::super::touch_pad::EDITING.store(false, std::sync::atomic::Ordering::Relaxed);
+            play(1);
+        }
         // B795: online, a controller drives only the window in front (`pad_heard`)
-        if !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
+        if editing || !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
             k = Press::default();
         }
         // B752: the on-screen pad is the screen's own: it takes what a tap took
@@ -177,6 +195,11 @@ pub(super) fn step(
         if dev == Dev::Keys && std::mem::take(&mut *launching) {
             fx.push(Effect::Launch);
         }
+        // B1004: Edit Touch Layout's Done: its layout saved with the rest
+        if dev == Dev::Keys && super::super::touch_pad::SAVE_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            menu.settings.touch_custom = super::super::touch_pad::custom_layout();
+            fx.push(Effect::SaveSettings);
+        }
         // M196: the result screen's choice, back from the match
         if dev == Dev::Keys {
             menu.after_result(&mut fx);
@@ -192,6 +215,12 @@ pub(super) fn step(
         #[cfg(target_arch = "wasm32")]
         if dev == Dev::Keys && let Some((text, again)) = crate::web::clipboard_read() {
             fx.push(Effect::Online(online::Fx::Clip(text, again)));
+        }
+        // M203: the Find a lobby tile's count looked for now and again while Online is on
+        if dev == Dev::Keys {
+            menu.lobby_count_due(time.elapsed_secs(), &mut fx);
+            // F88: the name chip's name, read once home is up
+            menu.profile_due(&mut fx);
         }
         // F22: a Clubhouse tile's press, opened once its squash has played
         if dev == Dev::Keys && let Some((d, k)) = menu.club_due(dt) {
@@ -255,6 +284,12 @@ pub(super) fn step(
                         continue_screen::cancelled(&mut menu);
                         continue;
                     }
+                    // B904: a doubles Gauntlet run's second human gone: the select, their seat open to join
+                    if menu.gauntlet_partner_gone(&pads, &mut Vec::new()) {
+                        *baking = None;
+                        play(2);
+                        continue;
+                    }
                     // M195: a saved match resumed: its own setup
                     // F8: a cup's match: its people on controllers, its names
                     menu.tour_seats(&pads);
@@ -277,6 +312,8 @@ pub(super) fn step(
                     }
                     *baking = None;
                     info!("starting the match: {}", a.join(" "));
+                    // B905: the menu mode into the match debug report (asked before `started` clears a resume)
+                    crate::debug_report::started_from(menu.report_mode(continue_screen::launch_flags(&menu, &pads).is_some()));
                     continue_screen::started(&mut menu);
                     crate::rules_choice::settle();
                     // F13: a Challenge match's loading hint, picked before the menu is kept
@@ -284,7 +321,8 @@ pub(super) fn step(
                     // the match in this app; its quit comes back to this menu as it is now
                     // the offbeat rules don't carry over: back from this match (rematch too), they're all off
                     let (base, kept) = (args.clone(), Menu { offbeat: default(), ..menu.clone() });
-                    let back = crate::mode::Mode::new(move |app| {
+                    // B914: a lobby kept open stays open through the match
+                    let back = online::local_back(&menu, &mut commands, move |app| {
                         app.insert_resource(base).insert_resource(Kept(kept));
                         crate::menu_mode(app);
                     });

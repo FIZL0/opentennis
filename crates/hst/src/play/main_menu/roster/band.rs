@@ -122,6 +122,10 @@ pub(super) fn heading_w(d: &Draw, sec: &Section) -> f32 {
     2.0 * PX + star + d.width(&sec.name, size) + 6.0 * PX + d.width(&sec.cells.len().to_string(), cs) + 10.0 * PX
 }
 
+/// B927: the name pill's words: it says Start (Options / + / N) changes the name, so a pad's Start glyph beside it
+/// never reads as starting the match (short, to fit beside the seat's name).
+const NAME_PILL: &str = "Rename";
+
 /// B422: seat `p`'s header band in `[x, y, w, h]`: `solid` the seat's colour (a computer player's dark, its words in
 /// the seat's colour), its top corners the card's; a big `1P` (B541: the player's `own` name in its place, set as the
 /// original's slot-label tags are), the character's `name` over `device`, and the `side`
@@ -186,11 +190,11 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
     } else {
         x + w - 8.0 * PX - if drop { 30.0 } else { 0.0 }
     };
-    // concept: the seat's name button (Start / Options / + / N) in a pill like the costume's: [N] Name
+    // concept: the seat's name button (Start / Options / + / N) in a pill like the costume's: [N] Rename
     let end = match naming {
         Some((dev, b)) => {
             let (ts, gh, ph) = (13.0 * PY, 18.0 * PY, 26.0 * PY);
-            let pw = 8.0 * PX + key_w(d, dev, GamepadButton::Start, b, gh) + 6.0 * PX + d.width("Name", ts) + 10.0 * PX;
+            let pw = 8.0 * PX + key_w(d, dev, GamepadButton::Start, b, gh) + 6.0 * PX + d.width(NAME_PILL, ts) + 10.0 * PX;
             if end - pw - nx < 48.0 * PX {
                 end
             } else {
@@ -198,7 +202,7 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
                 let grey = hex(look::GREY);
                 look::outlined_pill(d, [px, py, pw, ph], grey, 2.0);
                 let cw = key(d, dev, GamepadButton::Start, b, [px + 8.0 * PX, py + (ph - gh) / 2.0], gh);
-                d.text("Name", px + 8.0 * PX + cw + 6.0 * PX, py + (ph - ts) / 2.0, ts, WHITE);
+                d.text(NAME_PILL, px + 8.0 * PX + cw + 6.0 * PX, py + (ph - ts) / 2.0, ts, WHITE);
                 px - 8.0 * PX
             }
         }

@@ -73,17 +73,33 @@ fn back_returns_to_continue() {
 
 #[test]
 fn back_returns_to_the_pills() {
-    for r in [Row::Mods, Row::Settings, Row::Extras] {
+    for r in [Row::Settings, Row::Extras] {
         back_lands_on(home(), Party::Solo, r);
     }
 }
 
-/// With Online on the switch: every mode tile, Find a lobby and Join by code.
+/// With Online on the switch: every mode tile, Find a lobby and Mods.
 #[test]
 fn back_returns_to_online_tiles() {
-    for r in [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily, Row::FindLobby, Row::JoinCode] {
+    for r in [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily, Row::FindLobby, Row::Mods] {
         back_lands_on(home(), Party::Online, r);
     }
+}
+
+/// M209: the Mods tile (bottom right, where Join by code was) opens the Mods page, and Back comes home on it; no Mods
+/// pill is left top right.
+#[test]
+fn mods_tile_opens_mods_and_back_returns_to_it() {
+    let mut m = home();
+    let rows = m.main_rows();
+    let tiles: Vec<Row> = shown(&rows).into_iter().map(|p| p.1).collect();
+    assert_eq!(tiles.last(), Some(&Row::Mods));
+    let lay = lay(m.grid.view, &rows);
+    assert!(lay.pills.iter().all(|p| rows[p.0] != Row::Mods) && !rows.contains(&Row::JoinCode));
+    m.sel = m.main_at(Row::Mods);
+    step(&mut m, ok());
+    assert_eq!(m.screen, Screen::Mods);
+    back_lands_on(home(), Party::Solo, Row::Mods);
 }
 
 /// A page that sends the cursor elsewhere on its way home (Tournament's own Back used to land on Match) is put right;

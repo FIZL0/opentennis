@@ -148,8 +148,23 @@ impl Menu {
         self.go(Screen::Code, out);
     }
 
+    /// F88: the online name's keys (the ones Settings' Name row opens) over home, from the name chip's Profile pop-up.
+    pub(in super::super) fn name_keys_from_home(&mut self, out: &mut Vec<Effect>) {
+        let cfg = self.net.cfg.get_or_insert_with(Online::default);
+        self.net.entry = cfg.name.to_ascii_uppercase().chars().take(NAME_MAX).collect();
+        self.names.from_home = true;
+        self.keys_open(false, out);
+    }
+
     /// Out of the name's or the relay URL's keys: back on its row of Online & Mods.
     pub(super) fn keys_to_settings(&mut self, out: &mut Vec<Effect>) {
+        if self.names.from_home && !self.net.url {
+            self.names.from_home = false;
+            (self.net.naming, self.net.url) = (false, false);
+            self.net.status.clear();
+            out.push(Effect::Sound(1));
+            return self.home_name_back();
+        }
         let row = if self.net.url { Opt::Relay } else { Opt::Name };
         (self.screen, self.sel) = (Screen::ModSettings, settings_row(row));
         (self.net.naming, self.net.url) = (false, false);
@@ -159,15 +174,20 @@ impl Menu {
 
     /// The page the name's keys are drawn over: Online & Mods on the Name row (Relay's while its URL is typed).
     pub(in super::super) fn under_keys(&self) -> Menu {
+        // F88: home, the Profile pop-up up (it comes back when they close)
+        if self.names.from_home && !self.net.url {
+            return self.under_home_name();
+        }
         let row = if self.net.url { Opt::Relay } else { Opt::Name };
         Menu { screen: Screen::ModSettings, sel: settings_row(row), editing: None, listing: None, ..self.clone() }
     }
 }
 
 impl Menu {
-    /// The home screen Join by code's keys are drawn over: on the tile that opened them.
+    /// The home screen Join by code's keys are drawn over: on the tile that opened them, else Match's (M210: Join by
+    /// code is no home tile; opened from Find a lobby they're over its list, `under_find`).
     pub(in super::super) fn under_code(&self) -> Menu {
-        let at = self.main_at(self.club.came.unwrap_or(super::super::home::Row::JoinCode));
+        let at = self.main_at(self.club.came.unwrap_or(super::super::home::Row::Local));
         Menu { screen: Screen::Main, sel: at, ..self.clone() }
     }
 }

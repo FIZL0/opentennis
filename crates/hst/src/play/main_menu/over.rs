@@ -10,7 +10,7 @@ use super::{Dev, Effect, Menu, Press, Screen};
 
 /// A Settings tab (`options.rs`).
 pub(super) fn page(s: Screen) -> bool {
-    matches!(s, Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::Controls | Screen::ModSettings | Screen::Gameplay)
+    matches!(s, Screen::Display | Screen::Graphics | Screen::Advanced | Screen::Sound | Screen::Controls | Screen::ModSettings | Screen::TouchControls | Screen::Gameplay)
 }
 
 /// Screens running a lobby underneath (online), the ones the pages open over.
@@ -19,13 +19,13 @@ fn lobby(s: Screen) -> bool {
 }
 
 impl Menu {
-    /// Whether `dev`'s Settings key opens the pages here: on the select (no name picker or chat typing) and the
+    /// Whether `dev`'s Settings key opens the pages here: on the select (no name picker typing) and the
     /// online lobby (no prompt over it, no card carried).
     pub(super) fn settings_here(&self, dev: Dev) -> bool {
-        let typing = crate::chat::OPEN.load(std::sync::atomic::Ordering::Relaxed) || (0..self.players()).any(|q| self.naming(q));
+        let typing = (0..self.players()).any(|q| self.naming(q));
         let chars = self.screen == Screen::Chars && (self.driven(dev).is_some() || self.online());
         let lobby = self.screen == Screen::Lobby && self.net.room.is_some() && !self.lobby_asking() && self.carrying().is_none();
-        (chars || lobby) && !typing && !self.mod_asking() && !self.takeover_asking()
+        (chars || lobby) && !typing && !self.mod_asking() && !self.takeover_asking() && self.mode_local.is_none()
     }
 
     /// The Settings key: the pages open on the first tab, where this screen was kept for Back.

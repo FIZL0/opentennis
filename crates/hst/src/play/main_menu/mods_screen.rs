@@ -1756,6 +1756,11 @@ pub(super) struct Shelf {
     pub thumbs: Vec<Option<Handle<Image>>>,
 }
 
+/// T125: store events handed to `page` directly; while this resource is in the world `page` reads only these, not
+/// the store's shared queue (which every test in the process drains), so a test's event can't be taken by another.
+#[derive(Resource, Default)]
+pub(super) struct StoreInbox(pub Vec<Event>);
+
 /// The list read on coming to the screen; the page's file input follows the Add mod row; an import's, a store
 /// listing's, a download's or an upload's outcome comes back as the status; the hovered store mod's preview is
 /// fetched once.
@@ -1772,6 +1777,7 @@ fn page(
     (mut card, mut baked): (ResMut<super::previews::ModCard>, Local<u32>),
     time: Res<Time>,
     (tparam, mut graded): (Option<Res<super::TParam>>, Local<std::collections::HashSet<PathBuf>>),
+    inbox: Option<ResMut<StoreInbox>>,
 ) {
     if (menu.screen == Screen::Mods) != *on {
         *on = !*on;
@@ -1845,7 +1851,11 @@ fn page(
     // (M5d: what a pack's install saves, the pack order with it)
     let menu_settings = menu.settings;
     let mods_up = menu.screen == Screen::Mods;
-    for e in modstore::take() {
+    let events = match inbox {
+        Some(mut i) => std::mem::take(&mut i.0),
+        None => modstore::take(),
+    };
+    for e in events {
         let v = &mut menu.add;
         match e {
             Event::Listing(r) => {
@@ -2197,7 +2207,8 @@ mod tests {
         app.insert_resource(m);
         app.add_systems(Update, page);
         let e = |id: &str| Entry { meta: Meta { id: id.into(), name: id.into(), author: "ann".into(), sha256: id.repeat(64), size: 1, ..Default::default() }, rev: "main".into(), verified: true };
-        modstore::inject(Event::Listing(Ok(vec![e("a"), e("b")])));
+        // T125: its own inbox, not the store's shared queue, which the suite's other tests drain meanwhile
+        app.insert_resource(StoreInbox(vec![Event::Listing(Ok(vec![e("a"), e("b")]))]));
         app.update();
         let m = app.world().resource::<Menu>();
         assert_eq!((m.sel, m.add.store.as_ref().map(Vec::len)), (0, Some(2)));

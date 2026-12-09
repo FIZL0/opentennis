@@ -1,7 +1,6 @@
 //! F34: an online lobby's Team up (concept K5, option A): the lobby's people play doubles together against the
-//! computer, sharing one run of Gauntlet or Challenge. The host picks the mode (the Online menu's Team up bar, or the
-//! lobby's mode pill on from Tournament or once in team-up: a small menu of Gauntlet, Challenge, or Singles, the party
-//! kept; F42) and
+//! computer, sharing one run of Gauntlet or Challenge. The host picks the mode (a Clubhouse tile with Online on, or the
+//! lobby's Mode menu, B938: the party kept) and
 //! drives the run's pages; the room carries the run to every machine (`Room::run`), which follows it.
 //!
 //! Each match is a line-up as the online cup's are (`Cmd::Lineup`): the first two players (the host's first, a
@@ -22,8 +21,7 @@ use web_time::Instant;
 
 use super::super::challenge_match::challenge_rules;
 use super::super::gauntlet::{self, Page, Run};
-use super::super::pointer::Act;
-use super::super::{COURTS, Draw, Effect, Menu, Press, SETS, Screen, dice, step_rows};
+use super::super::{COURTS, Draw, Effect, Menu, Press, SETS, Screen, dice};
 use super::Fx;
 use crate::net::daily::TEAM_DAILY;
 use crate::net::{CPU, Cmd, Net, Pick, Room, Seat, TEAM_CHALLENGE, TEAM_GAUNTLET};
@@ -34,16 +32,12 @@ use crate::play::tournament::Dice;
 /// The lobby's name for the host's machine.
 const HOST: &str = "host";
 
-/// The Team up menu's rows over a lobby (Singles leaves team-up, the party kept).
-const LOBBY_ROWS: [&str; 5] = ["Gauntlet", "Challenge", "Daily challenge", "Singles", "Cancel"];
-const SINGLES_ROW: usize = 3;
-
 /// Team up's state on this machine (`View::team`).
 #[derive(Clone, Debug, Default)]
 pub struct Team {
-    /// The Team up menu is up over the lobby (F55: the Online menu's went with it).
+    /// B938: the Mode menu is up over the lobby (`mode_menu`).
     pub ask: bool,
-    /// F42: the screen (and its row) the lobby's Team up menu was opened from, where closing it goes back: the online
+    /// F42: the screen (and its row) the lobby's Mode menu was opened from, where closing it goes back: the online
     /// character select's Tab opens it over the lobby.
     pub from: Option<(Screen, usize)>,
     /// The host has the run's pages up (its run goes out to the lobby).
@@ -61,6 +55,11 @@ pub struct Team {
     pub own: bool,
     /// B838: the room version the host last seated the next rung's computer players at (`open_seat_foes`).
     pub seated: Option<u32>,
+    /// F73: the cup this lobby's Tournament plays is doubles (the host's choice on the Mode menu, B938).
+    pub cup_doubles: bool,
+    /// F76/B938: the Mode menu's place while it's up over the host's Who's playing? (a cup lobby opened from the
+    /// Clubhouse's Tournament tile or the list menu's Host Tournament, before the cup's format is set).
+    pub format_page: Option<usize>,
 }
 
 /// A team-up run as the room carries it: the Gauntlet's pages, or the Challenge (or Daily challenge) match being lined
@@ -86,6 +85,10 @@ struct Wire {
     own: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     doubles: bool,
+    /// F94: a Gauntlet run past its top rung: the climb's override for the next match's computer pair, so every
+    /// machine plays the same one (none below the climb).
+    #[serde(default, skip_serializing_if = "crate::play::cpu_override::Override::is_none")]
+    raised: crate::play::cpu_override::Override,
 }
 
 /// A Challenge match as the host's start built it: every machine plays it under the same rules.
@@ -147,7 +150,7 @@ impl Menu {
         self.net.room.as_ref().map_or(0, |r| r.team)
     }
 
-    /// The host's mode pill on a team-up lobby: the Team up menu over the lobby.
+    /// The host's mode pill: the Mode menu over the lobby (`mode_menu_open` puts its cursor on the lobby's mode).
     pub(super) fn team_ask(&mut self, out: &mut Vec<Effect>) {
         self.net.team.from = (self.screen != Screen::Lobby).then_some((self.screen, self.sel));
         // B831: the menu's own cursor; the lobby's stays put under it (from another screen: its first item)
@@ -158,66 +161,6 @@ impl Menu {
         out.push(Effect::Sound(2));
     }
 
-    /// The host's mode pill (□, Tab or a tap): Singles → Doubles → Tournament as before; from Tournament (F42) or on a
-    /// team-up lobby, the Team up menu (Gauntlet, Challenge, or on to Singles), the party kept. From Tournament its
-    /// Singles row is chosen already, so ✕ goes on round the cycle as before.
-    pub(super) fn mode_next(&mut self, sound: u8, out: &mut Vec<Effect>) {
-        let Some(r) = self.net.room.as_ref() else { return };
-        if r.team != 0 || r.tour {
-            let tour = r.tour;
-            self.team_ask(out);
-            if tour {
-                self.net.ask_row = SINGLES_ROW;
-            }
-            return;
-        }
-        let c = Menu::mode_cmd(r);
-        out.extend([Effect::Sound(sound), Effect::Online(Fx::Net(c))]);
-    }
-
-    /// A press on the Team up menu: ↑↓ a row, ✕ chooses, ○ cancels. The lobby changes mode for everyone (Singles: out
-    /// of team-up), its people kept.
-    pub(super) fn team_ask_step(&mut self, k: Press, out: &mut Vec<Effect>) {
-        if !self.net.team.ask {
-            return;
-        }
-        let rows = LOBBY_ROWS.len();
-        step_rows(k, rows, &mut self.net.ask_row, out);
-        if !k.ok && !k.back {
-            return;
-        }
-        self.net.team.ask = false;
-        // back where it was opened: the lobby, or (F42) the online character select
-        let back = |m: &mut Self| {
-            if let Some((screen, sel)) = m.net.team.from.take() {
-                (m.screen, m.sel) = (screen, sel);
-            }
-        };
-        let row = self.net.ask_row.min(rows - 1);
-        if k.back || row + 1 == rows {
-            back(self);
-            return out.push(Effect::Sound(1));
-        }
-        let tour = self.net.room.as_ref().is_some_and(|r| r.tour);
-        let cmd = match row {
-            0 => Cmd::TeamUp(TEAM_GAUNTLET),
-            1 => Cmd::TeamUp(TEAM_CHALLENGE),
-            2 => Cmd::TeamUp(TEAM_DAILY),
-            // from Tournament, on round the cycle as its pill always went
-            _ if tour => Cmd::Tour(false),
-            _ => Cmd::Doubles(false),
-        };
-        back(self);
-        if cmd == Cmd::TeamUp(self.team_mode()) {
-            // the mode it's in already: nothing changes, a run under way kept
-            return out.push(Effect::Sound(1));
-        }
-        // the lobby's pages close on a mode change (a run under way with them)
-        self.team_pages_off();
-        self.net.team.on = false;
-        out.extend([Effect::Sound(2), Effect::Online(Fx::Net(cmd))]);
-    }
-
     /// A lobby hosted already in the team-up mode `cmd` (F53: the Clubhouse's Challenge, Gauntlet and Daily tiles with
     /// Online on the switch).
     pub(super) fn team_host(&mut self, cmd: Cmd, out: &mut Vec<Effect>) {
@@ -226,12 +169,12 @@ impl Menu {
         out.push(Effect::Online(Fx::Net(cmd)));
     }
 
-    /// The Team up menu drawn over the lobby (true: it's up).
+    /// B938: the Mode menu drawn over the lobby (true: it's up).
     pub(super) fn draw_team_ask(d: &mut Draw, m: &Menu) -> bool {
         if !m.net.team.ask {
             return false;
         }
-        super::rows_popup(d, "Team up", &LOBBY_ROWS, "Everyone stays in the lobby.", m.net.ask_row, Some(Act::Press(Press { back: true, ..Default::default() })));
+        super::mode_menu::draw_menu(d, super::popup_room_now(), m.net.ask_row, m.mode_now());
         true
     }
 
@@ -534,6 +477,7 @@ impl Menu {
                 challenge: None,
                 own: self.net.team.own,
                 doubles: self.net.team.own && g.doubles,
+                raised: self.gauntlet_raised(),
             },
             TEAM_CHALLENGE | TEAM_DAILY => Wire { challenge: self.team_rules().map(Match::of), own: self.net.team.own, ..Wire::default() },
             _ => return String::new(),
@@ -664,7 +608,11 @@ impl Menu {
         let Ok(w) = serde_json::from_str::<Wire>(&room.run) else { return flags };
         if room.team == TEAM_GAUNTLET {
             self.gauntlet.playing = self.net.hosting && self.gauntlet.team && self.gauntlet.run.is_some();
-            return flags;
+            // F94: past the top rung, the computer pair on the climb's override the host sent (a team-up match is
+            // always doubles)
+            let flags = Menu::gauntlet_raised_into(flags, w.raised, true);
+            // F93: a team-up run's match plays with shot markers off on every machine too
+            return super::super::gauntlet::markers_off(flags);
         }
         let Some(m) = w.challenge else { return flags };
         if room.team == TEAM_DAILY {
@@ -724,98 +672,6 @@ mod tests {
 
     fn ladder() -> Vec<gauntlet::Rung> {
         (0..5u8).map(|r| gauntlet::Rung { rank: r, picks: vec![(gauntlet::Char::Disc(r as usize * 2), 0), (gauntlet::Char::Disc(r as usize * 2 + 1), 5), (gauntlet::Char::Disc(13), r as usize % 4)] }).collect()
-    }
-
-    /// The mode pill cycles Singles / Doubles / Tournament as before; on a team-up lobby it opens the Team up menu,
-    /// whose rows change the lobby's mode for everyone; Singles leaves team-up, Cancel changes nothing.
-    #[test]
-    fn mode_pill_opens_the_team_menu() {
-        let mut m = lobby(0, true);
-        let mut out = Vec::new();
-        m.mode_next(2, &mut out);
-        assert_eq!(net(&out), [Cmd::Tour(true)], "plain doubles: on to Tournament as before");
-        m.net.room.as_mut().unwrap().tour = true;
-        out.clear();
-        m.mode_next(2, &mut out);
-        assert_eq!((m.net.team.ask, m.net.ask_row, net(&out).len()), (true, SINGLES_ROW, 0), "Tournament: the Team up menu, on Singles");
-        m.team_ask_step(Press { ok: true, ..Default::default() }, &mut out);
-        assert_eq!((m.net.team.ask, net(&out)), (false, vec![Cmd::Tour(false)]), "✕: back to Singles as before");
-        m.net.room.as_mut().unwrap().tour = false;
-        m.net.room.as_mut().unwrap().team = TEAM_GAUNTLET;
-        out.clear();
-        m.mode_next(2, &mut out);
-        assert_eq!((m.net.team.ask, net(&out).len()), (true, 0));
-        let down = Press { down: true, ..Default::default() };
-        let ok = Press { ok: true, ..Default::default() };
-        m.team_ask_step(down, &mut out);
-        out.clear();
-        m.team_ask_step(ok, &mut out);
-        assert_eq!((m.net.team.ask, net(&out)), (false, vec![Cmd::TeamUp(TEAM_CHALLENGE)]));
-        let mut m = lobby(TEAM_GAUNTLET, true);
-        m.mode_next(2, &mut out);
-        for _ in 0..3 {
-            m.team_ask_step(down, &mut out);
-        }
-        out.clear();
-        m.team_ask_step(ok, &mut out);
-        assert_eq!(net(&out), [Cmd::Doubles(false)], "Singles: out of team-up, the party kept");
-        m.mode_next(2, &mut out);
-        out.clear();
-        m.team_ask_step(Press { back: true, ..Default::default() }, &mut out);
-        assert_eq!((m.net.team.ask, net(&out).len(), m.screen), (false, 0, Screen::Lobby));
-    }
-
-    /// F42: an ordinary lobby goes into Team up without re-hosting: Doubles → Tournament → the Team up menu, whose
-    /// Gauntlet, Challenge or (F43) Daily challenge changes the lobby's mode for everyone.
-    #[test]
-    fn ordinary_lobby_into_team_up() {
-        let up = Press { up: true, ..Default::default() };
-        let ok = Press { ok: true, ..Default::default() };
-        for (ups, mode) in [(3, TEAM_GAUNTLET), (2, TEAM_CHALLENGE), (1, TEAM_DAILY)] {
-            let mut m = lobby(0, true);
-            m.net.room.as_mut().unwrap().tour = true;
-            let mut out = Vec::new();
-            m.mode_next(2, &mut out);
-            for _ in 0..ups {
-                m.team_ask_step(up, &mut out);
-            }
-            out.clear();
-            m.team_ask_step(ok, &mut out);
-            assert_eq!((m.net.team.ask, m.screen, net(&out)), (false, Screen::Lobby, vec![Cmd::TeamUp(mode)]));
-        }
-    }
-
-    /// F42: the Team up menu opened by Tab on the online character select goes back there on Cancel (or ○), and after
-    /// a mode change too; from the lobby it stays in the lobby.
-    #[test]
-    fn team_menu_from_chars_goes_back() {
-        let back = Press { back: true, ..Default::default() };
-        let ok = Press { ok: true, ..Default::default() };
-        let down = Press { down: true, ..Default::default() };
-        let mut m = lobby(TEAM_GAUNTLET, true);
-        (m.screen, m.sel) = (Screen::Chars, 5);
-        let mut out = Vec::new();
-        m.mode_next(0, &mut out);
-        assert_eq!((m.net.team.ask, m.screen), (true, Screen::Lobby), "drawn over the lobby");
-        m.team_ask_step(back, &mut out);
-        assert_eq!((m.net.team.ask, m.screen, m.sel), (false, Screen::Chars, 5), "○: the select again");
-        m.mode_next(0, &mut out);
-        for _ in 0..4 {
-            m.team_ask_step(down, &mut out);
-        }
-        out.clear();
-        m.team_ask_step(ok, &mut out);
-        assert_eq!((m.screen, net(&out).len()), (Screen::Chars, 0), "Cancel: the select again");
-        m.mode_next(0, &mut out);
-        m.team_ask_step(down, &mut out);
-        out.clear();
-        m.team_ask_step(ok, &mut out);
-        assert_eq!((m.screen, net(&out)), (Screen::Chars, vec![Cmd::TeamUp(TEAM_CHALLENGE)]), "a mode change: the select too");
-        m.screen = Screen::Lobby;
-        m.mode_next(0, &mut out);
-        m.team_ask_step(back, &mut out);
-        // B831: from the lobby, its focus where it was
-        assert_eq!((m.screen, m.sel, m.net.team.from), (Screen::Lobby, 5, None));
     }
 
     /// F42: a machine's second local player joins the team in a seat no other machine's player takes: the host's two
@@ -968,6 +824,7 @@ mod tests {
         let gf = lobby(TEAM_DAILY, false).team_kept(&room, vec!["--play".into()]);
         assert_eq!(hf, gf, "host and guest play the same match");
         assert_eq!(hf, challenge_rules(vec!["--play".into()], &team_setup_of(&day, 0).unwrap()));
+        assert!(hf.contains(&"--no-shot-markers".to_string()), "F93: a Daily team-up's tier plays with shot markers off");
         let f = crate::play::challenge_setup::Flags::from_args(&hf);
         assert_eq!((f.cpus[1], f.cpus[3]), (t.over, t.over));
         assert!(kept.net.daily.playing && kept.net.daily.saved.team.as_ref().unwrap().playing, "the host's launch takes the result");
@@ -1000,5 +857,45 @@ mod tests {
         assert_eq!(Match::of(&s), m);
         let f = crate::play::challenge_setup::Flags::from_args(&challenge_rules(vec![], &s));
         assert_eq!(f.cpus[3], over);
+    }
+
+    /// F93: a team-up Gauntlet run's match plays with shot markers off on the host's and a guest's machine alike.
+    #[test]
+    fn team_gauntlet_match_plays_with_shot_markers_off() {
+        let room = Room { team: TEAM_GAUNTLET, run: serde_json::to_string(&Wire { page: 1, ..Wire::default() }).unwrap(), ..Room::default() };
+        for hosting in [true, false] {
+            let f = lobby(TEAM_GAUNTLET, hosting).team_kept(&room, vec!["--play".into()]);
+            assert_eq!(f, ["--play", "--no-shot-markers"], "hosting {hosting}");
+        }
+    }
+
+    /// F94: past the top rung, the host's wire carries the climb's override for the computer pair, and every machine's
+    /// launch puts it on both computer players' match slots (1 and 3); below the climb nothing goes out.
+    #[test]
+    fn gauntlet_wire_carries_the_climb() {
+        gauntlet::set_ranks(&gauntlet::test_ranks());
+        let mut m = lobby(TEAM_GAUNTLET, true);
+        m.net.team.on = true;
+        m.gauntlet = gauntlet::Gauntlet { team: true, page: Page::Ladder, ..Default::default() };
+        let l = m.gauntlet_ladder();
+        let mut r = Run::team(&l, l.len() - 1, (3, 1), 4, 9);
+        m.gauntlet.run = Some(r.clone());
+        let w: Wire = serde_json::from_str(&m.team_wire()).unwrap();
+        assert!(w.raised.is_none() && !m.team_wire().contains("raised"), "the top rung's first match plays as it is");
+        r.won(&l, [4, 1]); // the top rung beaten
+        let want = r.raised(&l);
+        assert!(!want.is_none());
+        m.gauntlet.run = Some(r);
+        let wire = m.team_wire();
+        assert_eq!(serde_json::from_str::<Wire>(&wire).unwrap().raised, want);
+        let room = Room { team: TEAM_GAUNTLET, run: wire, ..Room::default() };
+        let mut guest = lobby(TEAM_GAUNTLET, false);
+        for at in [&mut m, &mut guest] {
+            let stale = vec!["--play".to_string(), "--cpu-overrides".into(), "A:,,,".into()];
+            let flags = at.team_kept(&room, stale);
+            assert_eq!(flags.iter().filter(|f| *f == "--cpu-overrides").count(), 1, "{flags:?}");
+            let f = crate::play::challenge_setup::Flags::from_args(&flags);
+            assert_eq!((f.cpus[0], f.cpus[1], f.cpus[2], f.cpus[3]), (Default::default(), want, Default::default(), want));
+        }
     }
 }

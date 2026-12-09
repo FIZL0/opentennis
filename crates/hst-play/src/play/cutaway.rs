@@ -14,7 +14,9 @@ use crate::character::{CharacterData, Motion};
 
 #[derive(Resource, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Director {
-    pub(super) shots: Vec<CameraShot>,
+    /// The disc's camera shots, shared: copying the director (a rollback's state save, every tick online) doesn't
+    /// copy them (B958).
+    pub(super) shots: std::sync::Arc<[CameraShot]>,
     lists: [Vec<u8>; 3],
     /// Each list's own counter.
     counters: [usize; 3],
@@ -41,6 +43,14 @@ impl Director {
         self.shot.as_ref().is_some_and(|s| s.0.fov != 0.0)
     }
 
+    /// B1000: an instant replay's side (`cutaway::replay_mirror`): the side the last cut-away orbited, which the
+    /// replay then turns over once, so the cut-away after it orbits the same side as the one before.
+    pub(super) fn replay_side(&mut self) -> bool {
+        let side = self.mirror;
+        self.mirror = !side;
+        side
+    }
+
     /// Player `i`'s head as the last cut-away they were in predicted it (`None` before their first).
     pub(super) fn head(&self, i: usize) -> Option<[f32; 4]> {
         self.heads.get(i).copied().flatten()
@@ -57,7 +67,7 @@ fn setup(mut commands: Commands, args: Res<Args>) {
     let (cnf, bin) = (iso.read("SYSTEM.CNF").expect("SYSTEM.CNF"), iso.read("ZZBIN/GAME.BIN").expect("GAME.BIN"));
     let game = hst_data::exe::Game::new(&cnf, &bin).expect("supported disc");
     commands.insert_resource(Director {
-        shots: game.camera_shots(),
+        shots: game.camera_shots().into(),
         lists: game.cutaway_lists(),
         counters: [0; 3],
         mirror: true,
@@ -130,8 +140,9 @@ fn pick(lists: &[Vec<u8>; 3], counters: &mut [usize; 3], i: &PickInput, own_reac
 }
 
 pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figure, &Motion)>, mods: Option<Res<crate::mods::MatchMod>>) {
-    // a replay runs on its own cameras (`replay_camera`); after the match-ending one its closing shot holds
-    if g.instant.replaying {
+    // a replay runs on its own cameras (`replay_camera`); after the match-ending one its closing shot holds. B996: a
+    // replay's post-point plays its cut-away as a live one does (the original's), over the closing shot
+    if g.instant.replaying && (g.phase != Phase::Post || g.score.match_over) {
         d.shot = None;
         return;
     }

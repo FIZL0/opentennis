@@ -18,12 +18,28 @@ const WIDE: f32 = 560.0;
 const PANEL_H: f32 = 300.0;
 const CARD: f32 = 34.0;
 
-/// The YYYYMMDD day as YYYY-MM-DD.
-fn dashed(day: &str) -> String {
-    match (day.get(..4), day.get(4..6), day.get(6..)) {
-        (Some(y), Some(m), Some(dd)) => format!("{y}-{m}-{dd}"),
-        _ => day.into(),
+/// F78: the player's zone at the next day's start (F97: the next US Eastern midnight; a clock change before then
+/// counted), in seconds east of UTC.
+fn reset_offset(now: i64) -> i32 {
+    let next = crate::net::daily::next_reset(now);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        jiff::Timestamp::from_second(next).map_or(0, |t| jiff::tz::TimeZone::system().to_offset(t).seconds())
     }
+    // the browser's offset is minutes west of UTC
+    #[cfg(target_arch = "wasm32")]
+    {
+        let at = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(next as f64 * 1000.0));
+        (-at.get_timezone_offset() * 60.0) as i32
+    }
+}
+
+/// F78: the day in the player's date order and when it rolls over in their time: ("12/04/2026", "Resets 7:00 PM").
+fn day_words(day: &str) -> (String, String) {
+    use crate::net::daily::{LocalStyle, reset_time, slashed};
+    let style = LocalStyle::system();
+    let now = crate::bug_record::unix_micros() / 1_000_000;
+    (slashed(day, style.order), format!("Resets {}", reset_time(now, reset_offset(now), style.clock12)))
 }
 
 /// A tier's state in the shown run.
@@ -48,7 +64,8 @@ fn state(d: &Daily, t: usize) -> State {
 impl Menu {
     /// The tier the panel shows: the highlighted card's, else (Play) the next one's; `None` on the Leaderboard row.
     pub(in crate::play::main_menu) fn daily_panel_tier(&self) -> Option<usize> {
-        match self.sel {
+        // F85: under the name keys, the row they came from
+        match self.daily_row() {
             t if t < TIERS => Some(t),
             PLAY_ROW => Some(self.net.daily.next_tier().unwrap_or(TIERS - 1)),
             _ => None,
@@ -57,7 +74,8 @@ impl Menu {
 
     /// The computer players the panel shows big in 3D (character, costume), in preview order.
     pub(in crate::play::main_menu) fn daily_big_picks(&self) -> Vec<(Who, usize)> {
-        let Some(t) = self.daily_panel_tier() else { return vec![] };
+        // F84: the celebration shows no computer players
+        let Some(t) = self.daily_panel_tier().filter(|_| !self.net.daily.celebrate) else { return vec![] };
         // F59: the lineup's (a store character not here yet has no preview: the ones after it move up)
         self.daily_shown(t).into_iter().filter_map(|f| Some((f.who?, f.costume))).collect()
     }
@@ -76,6 +94,10 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         d.title_bar("Daily Challenge", BAND);
         d.anchor = Anchor::Centre;
     });
+    // F84: every tier won: the celebration in the page's place
+    if m.net.daily.celebrate {
+        return super::celebrate::layout(d, m, hand_x);
+    }
     let (top, foot) = home::span(&m.grid);
     let [x, y, w, h] = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     let [l, t, r, b] = m.grid.view;
@@ -105,14 +127,17 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
     let dl = &m.net.daily;
     let kind = dl.kind();
     d.outlined(|d| d.text("Today's tiers", x, y, 22.0, WHITE));
-    let day = dashed(&dl.saved.day);
+    // F78: the day and its reset in the player's own date order and time, right of the heading
+    let (day, reset) = day_words(&dl.saved.day);
     let dw = d.width(&day, 13.0);
-    d.outlined(|d| d.text(&day, x + w - dw, y + 6.0, 13.0, GOLD));
+    d.outlined(|d| d.text(&day, x + w - dw, y - 1.0, 13.0, GOLD));
+    let rw = d.width(&reset, 11.0);
+    d.outlined(|d| d.text(&reset, x + w - rw, y + 14.0, 11.0, WHITE));
     let about = match (kind, dl.modded) {
         (Kind::Singles, false) => "The same five tiers for every player today, stock players only. One loss ends the run.",
         (Kind::Doubles, false) => "You and a partner against two computer players a tier, stock players only.",
-        (Kind::Singles, true) => "The same five tiers for every player today, mod store players too. One loss ends the run.",
-        (Kind::Doubles, true) => "You and a partner against two computer players a tier, mod store players too.",
+        (Kind::Singles, true) => "Five tiers of mod store players, the same for every player today. One loss ends the run.",
+        (Kind::Doubles, true) => "You and a partner against two mod store players a tier, the same for everyone today.",
         (Kind::Team, _) => "Your lobby's first two players against two computer players a tier. One team run a day.",
     };
     para(d, about, x, y + 28.0, w, 12.0, 2, WHITE);
@@ -199,7 +224,7 @@ fn column(d: &mut Draw, m: &Menu, [x, y, w, _h]: [f32; 4], hand_x: f32) {
 }
 
 /// The hand by a chosen row.
-fn hand(d: &mut Draw, x: f32, y: f32, h: f32, hand_x: f32) {
+pub(super) fn hand(d: &mut Draw, x: f32, y: f32, h: f32, hand_x: f32) {
     d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [x - 56.0 + hand_x, y + h / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
 }
 
@@ -242,8 +267,10 @@ fn conditions(d: &mut Draw, m: &Menu, t: usize, [x, y, w, h]: [f32; 4]) {
     }
     let mut preview = 0;
     for (k, c) in s.cpus.iter().enumerate() {
-        let grades = c.over.stats.unwrap_or_else(|| d.text.grades[(c.character as usize).min(CHARS - 1)]);
         let f = shown.get(k);
+        // B942: what its graded row plays at (a store character's own row once it's here)
+        let who = f.and_then(|f| f.who).unwrap_or(Who::Disc((c.character as usize).min(CHARS - 1)));
+        let grades = super::super::played_grades::daily_foe(m, d.text, who, c.over.stats);
         let here = f.is_none_or(|f| f.who.is_some());
         let sub = if here { format!("Computer - {}", letters(&c.over)) } else { format!("From the mod store - {}", letters(&c.over)) };
         let name = f.map_or_else(|| char_name(c.character as usize).to_string(), |f| f.name.clone());
@@ -271,8 +298,41 @@ fn foe_card(d: &mut Draw, i: Option<usize>, name: &str, sub: &str, grades: [u8; 
     super::super::roster::stats(d, Some(grades), [ix, ny + 36.0, iw, stats_h]);
 }
 
-/// The shown run's board in `[x, y, w, h]`: place, name, characters, tiers, games, rating; your place under it when
-/// it's off the rows shown.
+/// F86: the board's medal colours, first to third.
+pub(super) const MEDALS: [[f32; 3]; 3] = [[128.0, 102.0, 16.0], [76.0, 80.0, 90.0], [108.0, 62.0, 28.0]];
+/// F86: a tier bar's cleared and missed segments.
+const BAR_ON: [f32; 3] = [44.0, 96.0, 52.0];
+const BAR_OFF: [f32; 3] = [100.0, 98.0, 104.0];
+/// F86: the player's own row.
+pub(super) const MINE: [f32; 3] = [128.0, 116.0, 60.0];
+
+impl Menu {
+    /// F86: the character a board entry names as a roster face: a disc character, or a mod character on this machine
+    /// (`None`: one this machine doesn't have).
+    fn daily_board_who(&self, c: &board::CharId) -> Option<Who> {
+        match c {
+            board::CharId::Disc(n) => Some(Who::Disc((*n as usize).min(CHARS - 1))),
+            board::CharId::Mod(id) => (0..self.own_mods()).find(|&i| self.mods[i].id == *id).map(Who::Mod),
+        }
+    }
+
+    /// F86: the mod characters' faces the Leaderboard shows (a disc character's comes off the disc's sheet), for the
+    /// face baker while the Daily page is up.
+    pub(in crate::play::main_menu) fn daily_board_faces(&self) -> Vec<Who> {
+        let d = &self.net.daily;
+        if !d.open && !d.team || self.daily_panel_tier().is_some() {
+            return vec![];
+        }
+        let b = d.board_of(d.kind()).lock().unwrap();
+        let list = b.list.as_deref().unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        list.iter().flat_map(|e| [Some(e.char_id()), e.partner_id()]).flatten().filter_map(|c| self.daily_board_who(&c)).filter(|w| matches!(w, Who::Mod(_)) && seen.insert(*w)).collect()
+    }
+}
+
+/// The shown run's board in `[x, y, w, h]`: how many are on it and when it resets; each row's place (a medal for the
+/// top three), face(s), name, tiers as a bar, games and rating; your row highlighted, and your place under the rows
+/// when it's off them.
 fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
     let dl = &m.net.daily;
     let kind = dl.kind();
@@ -283,50 +343,119 @@ fn leaderboard(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4]) {
         (_, true) => "Stock singles leaderboard",
         (_, false) => "Modded singles leaderboard",
     };
+    let reset = crate::net::daily::reset_in(crate::bug_record::unix_micros() / 1_000_000);
     d.label("TODAY", x + w / 2.0, y, 11.0, w, MUTED);
     d.label(title, x + w / 2.0, y + 14.0, 18.0, w, INK);
-    let pitch = 20.0;
-    let shown = (((h - 76.0) / pitch).floor().max(0.0) as usize).min(12);
     let note = match (&b.list, &b.why, b.busy) {
         (Some(l), _, _) if !l.is_empty() => None,
         (_, _, true) => Some("Reading the leaderboard...".to_string()),
         (_, Some(why), _) => Some(format!("Couldn't read the leaderboard: {why}")),
         _ => Some("Nobody has finished today's run yet.".to_string()),
     };
+    // F85: the name the runs go under, along the bottom
+    super::name::name_line(d, m, [x, y + h - super::name::NAME_H, w]);
+    let h = h - super::name::NAME_H;
     let (Some(list), None) = (&b.list, note.as_ref()) else {
-        para(d, note.as_deref().unwrap_or_default(), x, y + 46.0, w, 12.0, 4, INK);
+        d.label(&reset, x + w / 2.0, y + 38.0, 11.0, w, MUTED);
+        para(d, note.as_deref().unwrap_or_default(), x, y + 58.0, w, 12.0, 4, INK);
         return;
     };
-    let me = match kind {
-        Kind::Singles => dl.saved.id.clone(),
-        Kind::Doubles => pair_id(&dl.saved.id),
-        Kind::Team => team_id(&dl.saved.id),
+    let count = match list.len() {
+        1 => "1 player".to_string(),
+        n => format!("{n} players"),
     };
+    d.label(&format!("{count}  -  {reset}"), x + w / 2.0, y + 38.0, 11.0, w, MUTED);
+    let me = match kind {
+        Kind::Singles => dl.player_id(),
+        Kind::Doubles => pair_id(&dl.player_id()),
+        Kind::Team => team_id(&dl.player_id()),
+    };
+    let mine = list.iter().position(|e| e.id == me);
+    // the columns from the right: rating, games, the tier bar; the place, faces and name from the left
+    let pitch = 24.0;
+    let rate_w = d.width("100", 12.0).max(d.width("RATING", 9.0));
+    let games_w = d.width("00-00", 12.0).max(d.width("GAMES", 9.0));
+    let seg = ((w * 0.13 - 4.0 * 1.5) / TIERS as f32).clamp(3.0, 8.0);
+    let bar_w = seg * TIERS as f32 + 1.5 * (TIERS - 1) as f32;
+    let rate_x = x + w - rate_w / 2.0;
+    let games_x = rate_x - rate_w / 2.0 - 8.0 - games_w / 2.0;
+    let bar_x = games_x - games_w / 2.0 - 10.0 - bar_w;
+    let two = list.iter().any(|e| e.partner_id().is_some());
+    let face = 20.0;
+    let faces_w = if two { face * 1.6 } else { face };
+    let name_x = x + 24.0 + faces_w + 6.0;
+    let name_w = (bar_x - 8.0 - name_x).max(10.0);
+    let head_y = y + 56.0;
+    for (word, cx) in [("TIERS", bar_x + bar_w / 2.0), ("GAMES", games_x), ("RATING", rate_x)] {
+        d.label(word, cx, head_y, 9.0, games_w + 10.0, MUTED);
+    }
+    let top = head_y + 14.0;
+    // the footer line: your place (always), under the rows
+    let foot_h = 18.0;
+    let room = ((y + h - foot_h - top) / pitch).floor().max(0.0) as usize;
+    let off = mine.is_some_and(|at| at >= room);
+    let shown = if off { room.saturating_sub(1) } else { room }.min(list.len());
     let row = |d: &mut Draw, place: usize, e: &Entry, ry: f32| {
-        let mine = e.id == me;
-        if mine {
-            d.box3([x - 4.0, ry - 2.0, w + 8.0, pitch - 2.0], 6.0, [None, None, Some([200.0, 170.0, 80.0])], 128.0);
+        let ink = INK;
+        if e.id == me {
+            d.box3([x - 6.0, ry, w + 12.0, pitch - 2.0], (pitch - 2.0) / 2.0, [None, None, Some(MINE)], 128.0);
         }
-        d.text(&format!("{place}"), x, ry, 12.0, INK);
-        fit_text(d, &e.name, x + 22.0, ry, 12.0, w * 0.32, INK);
+        let mid = ry + (pitch - 2.0) / 2.0;
+        match MEDALS.get(place - 1) {
+            Some(&medal) => {
+                d.disc([x - 1.0, mid - 9.5, 19.0, 19.0], INK);
+                d.disc([x + 0.5, mid - 8.0, 16.0, 16.0], medal);
+                d.label(&place.to_string(), x + 8.5, mid - 6.5, 11.0, 16.0, WHITE);
+            }
+            None => d.label(&place.to_string(), x + 8.5, mid - 7.0, 12.0, 22.0, ink),
+        }
+        let picks = [Some(e.char_id()), e.partner_id()];
+        let fx = x + 24.0 + face / 2.0;
+        for (k, c) in picks.iter().enumerate().rev() {
+            let Some(c) = c else { continue };
+            let cx = fx + face * 0.6 * k as f32;
+            match m.daily_board_who(c) {
+                Some(w) => super::super::face_frame(d, super::super::cell_face(Some(w)), cx, mid, face, WHITE),
+                // a mod character this machine doesn't have: its name's first letter
+                None => {
+                    d.disc([cx - face / 2.0, mid - face / 2.0, face, face], INK);
+                    d.disc([cx - face / 2.0 + 1.5, mid - face / 2.0 + 1.5, face - 3.0, face - 3.0], [62.0, 60.0, 75.0]);
+                    // the entry's shown names (F58) carry a mod character's name; its id otherwise
+                    let name = e.names.as_deref().and_then(|n| n.split(" & ").nth(k)).map_or_else(|| m.daily_id_name(c), str::to_string);
+                    let initial = name.chars().next().unwrap_or('?').to_uppercase().to_string();
+                    d.label(&initial, cx, mid - 6.0, 11.0, face, WHITE);
+                }
+            }
+        }
         let who = match (&e.names, e.partner_id()) {
             (Some(n), _) => n.clone(),
             (None, Some(p)) => format!("{} & {}", m.daily_id_name(&e.char_id()), m.daily_id_name(&p)),
             (None, None) => m.daily_id_name(&e.char_id()),
         };
-        fit_text(d, &who, x + 26.0 + w * 0.32, ry, 12.0, w * 0.26, INK);
-        let rating = e.rating.map_or("-".into(), |r| r.to_string());
-        let stats = format!("{}/{TIERS}  {}-{}  {rating}", e.tiers, e.games[0], e.games[1]);
-        let sw = d.width(&stats, 12.0).min(w * 0.38);
-        fit_text(d, &stats, x + w - sw, ry, 12.0, w * 0.38, INK);
+        // F113: a run signed under an account wears its ID's tag
+        let name = e.account_tag().map_or_else(|| e.name.clone(), |t| format!("{} {t}", e.name));
+        fit_text(d, &name, name_x, ry + 1.0, 12.0, name_w, ink);
+        fit_text(d, &who, name_x, ry + 13.0, 8.0, name_w, MUTED);
+        for t in 0..TIERS {
+            let fill = if t < e.tiers as usize { BAR_ON } else { BAR_OFF };
+            d.box3([bar_x + (seg + 1.5) * t as f32, mid - 4.0, seg, 8.0], 1.5, [None, None, Some(fill)], 128.0);
+        }
+        d.label(&format!("{}-{}", e.games[0], e.games[1]), games_x, mid - 7.0, 12.0, games_w + 6.0, ink);
+        d.label(&e.rating.map_or("-".into(), |r| r.to_string()), rate_x, mid - 7.0, 12.0, rate_w + 4.0, ink);
     };
-    let head = "TIERS  GAMES  RATING";
-    let hw = d.width(head, 10.0).min(w * 0.45);
-    fit_text(d, head, x + w - hw, y + 42.0, 10.0, w * 0.45, MUTED);
     for (i, e) in list.iter().take(shown).enumerate() {
-        row(d, i + 1, e, y + 58.0 + pitch * i as f32);
+        row(d, i + 1, e, top + pitch * i as f32);
     }
-    if let Some(at) = list.iter().position(|e| e.id == me).filter(|&at| at >= shown) {
-        row(d, at + 1, &list[at], y + 62.0 + pitch * shown as f32);
+    if let Some(at) = mine.filter(|_| off) {
+        let gap_y = top + pitch * shown as f32;
+        if shown > 0 {
+            d.label("...", x + 8.5, gap_y - 8.0, 11.0, 20.0, MUTED);
+        }
+        row(d, at + 1, &list[at], gap_y);
     }
+    let you = match mine {
+        Some(at) => format!("Your place: {} of {}", at + 1, list.len()),
+        None => "You're not on today's board yet: finish a run to join it.".into(),
+    };
+    d.label(&you, x + w / 2.0, y + h - foot_h + 2.0, 12.0, w, INK);
 }

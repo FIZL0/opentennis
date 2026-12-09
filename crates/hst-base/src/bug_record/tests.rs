@@ -548,3 +548,33 @@ fn intro_clock_starts_the_same_after_a_loading_screen_of_another_length() {
         assert_eq!(&got[..want.len()], &want[..], "a loading screen of {cover} frames");
     }
 }
+
+/// B951: a report carries the log's last lines (this launch's and the one before's), so a phone's network trouble can
+/// be read from it; a long log keeps only its end.
+#[test]
+fn report_carries_the_log() {
+    let d = scratch("report-log");
+    std::fs::create_dir_all(d.join(super::DIR)).unwrap();
+    let long: String = (0..100_000).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(d.join("hst-log.txt"), format!("{long}WARN iroh::socket: relay error\n")).unwrap();
+    std::fs::write(d.join("hst-log-previous.txt"), "INFO short code AB23 shown\n").unwrap();
+    let path = super::report::save(&d, "0.1 test").unwrap();
+    let files = super::report::unzip(&std::fs::read(&path).unwrap()).unwrap();
+    let log = |name: &str| files.iter().find(|(n, _)| n == name).map(|(_, b)| String::from_utf8_lossy(b).into_owned());
+    let now = log("hst-log.txt").expect("no log in the report");
+    assert!(now.ends_with("WARN iroh::socket: relay error\n") && now.len() < long.len() && now.starts_with("line "), "{}", &now[..80]);
+    assert_eq!(log("hst-log-previous.txt").as_deref(), Some("INFO short code AB23 shown\n"));
+    // the recordings still read back past the logs
+    assert!(super::report::recordings(&std::fs::read(&path).unwrap()).unwrap().iter().all(|(n, _)| n.starts_with("recordings/")));
+}
+
+/// B962: two reports saved in a row (the same second) are two files, the first kept.
+#[test]
+fn reports_in_a_row_are_each_kept() {
+    let d = scratch("twice");
+    let a = super::report::save(&d, "0.1 test").unwrap();
+    let b = super::report::save(&d, "0.1 test").unwrap();
+    assert_ne!(a, b, "the second report overwrote the first");
+    assert!(a.exists() && b.exists());
+    assert_eq!(std::fs::read_dir(d.join(super::report::DIR)).unwrap().count(), 2);
+}

@@ -666,12 +666,14 @@ fn draw(
         clock: *clock,
     };
     let mut quads = match super::split_view::split_shown() {
+        // B1004: with the touch pad, 1P's team top left (else the near one), the other top right, clear of its buttons
+        None if super::touch_pad::scores_on_top() => along_top(view, (0..n).find(|&i| slot(i) == 0).map_or(usize::from(!first_near), |i| i % 2)),
         None => layout(&view),
         Some(_) => halves(view),
     };
     // named players' slot labels give way to their names; the points sit 48 px past a label
     let label = |q: &Quad| matches!(q.tex, Tex::Slot).then(|| (q.src[0] / 40.0) as usize);
-    plates.0[super::name_tags::PANEL] = super::name_tags::take(&mut quads, names.as_deref(), &view.slots[..n], 8.0, label, |q| (q.dst, q.src, q.rgb, q.alpha));
+    plates.0[super::name_tags::PANEL] = super::name_tags::take(&mut quads, names.as_deref(), &view.slots[..n], 8.0, label, |q| (q.dst, q.src, q.rgb, q.alpha * shown));
     let room = Room::of(&window);
     for (Slot(i), mut img, mut node, mut vis, mut bleed) in &mut q {
         let Some(quad) = quads.get(*i) else {
@@ -724,6 +726,13 @@ fn halves(v: View) -> Vec<Quad> {
         }));
     }
     out
+}
+
+/// B1004: both teams' sides of the panel along the top, team `left`'s on the left: as `halves`, each laid out at the
+/// top on its side, the top half kept, but on the one screen (its top rows drop under the touch pad's, `Room::place`).
+fn along_top(v: View, left: usize) -> Vec<Quad> {
+    // `court` 1 puts the team at the top on the left, 0 on the right
+    (0..2).flat_map(|t| layout(&View { first_near: t == 1, court: i32::from(t == left), ..v }).into_iter().filter(|q| q.dst[1] + q.dst[3] / 2.0 < 224.0)).collect()
 }
 
 /// Where the panel's quads go this frame: the view's aspect, the touch pad's shoulder row (percent down the view) and
@@ -872,6 +881,30 @@ mod tests {
             let ring = at(Tex::Ring);
             assert_eq!(ring.len(), 1);
             assert_eq!(ring[0][1] >= 448, server & 1 == 1, "{ring:?}");
+        }
+    }
+
+    /// B1004: with the touch pad, both teams' sides along the top, the asked-for team's on the left whatever the ends
+    /// and court; placed on a phone and a tablet on their sides, the top rows clear the pad's shoulder row and nothing
+    /// but the edge pieces leaves the view.
+    #[test]
+    fn touch_scores_along_the_top() {
+        for (first_near, court, left) in [(true, 0, 0), (false, 1, 0), (true, 1, 1), (false, 0, 1)] {
+            let v = View { first_near, court, ..doubles(Clock { serve: 40, fade: 0 }) };
+            let quads = along_top(v, left);
+            assert!(quads.iter().all(|q| q.dst[1] + q.dst[3] / 2.0 < 224.0));
+            let x = |tex: Tex| quads.iter().find(|q| q.tex == tex).unwrap().dst[0];
+            assert!(x(Tex::Face(left)) < 320.0 && x(Tex::Face(1 - left)) > 320.0, "{first_near} {court} {left}");
+            assert_eq!(quads.iter().filter(|q| q.tex == Tex::Sets).count(), 4);
+            for (aspect, row) in [(852.0 / 372.0, 12.0), (4.0 / 3.0, 10.0)] {
+                let room = Room { aspect, row, split: None };
+                for q in &quads {
+                    let [l, t, w, h] = room.place(q.dst);
+                    // (B657: the edge pieces run on past the view's sides on purpose)
+                    let across = q.dst[0] < 0.0 || q.dst[0] + q.dst[2] > 640.0 || l >= -1e-3 && l + w <= 100.0 + 1e-3;
+                    assert!(t >= row && across && t + h <= 100.0, "{aspect} {q:?}");
+                }
+            }
         }
     }
 

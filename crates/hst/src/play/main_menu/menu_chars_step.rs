@@ -4,6 +4,10 @@ use super::*;
 impl Menu {
     /// The character select: a device's own card.
     pub(super) fn chars_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) {
+        // F81: the local Mode menu up takes every press
+        if self.mode_local_step(dev, k, out) {
+            return;
+        }
         // F33: 1P's □ on another player's card removes them
         if self.remove_step(dev, k, out) {
             return;
@@ -59,8 +63,13 @@ impl Menu {
             out.push(Sound(1));
             return;
         }
+        if k.back && self.unseated_lead_back(dev, out) {
+            return;
+        }
         let Some(p) = self.driven(dev) else { return };
         self.focus = p;
+        // F112: on a pad L3 is both the brain and the Mode menu: on a computer player's card picking its brain wins
+        let k = if k.brain && k.mode && self.brain_open(p) { Press { mode: false, ..k } } else { k };
         // B375: a seated pad's Start is the name picker's, not ✕
         let k = Press { ok: k.ok && !k.name, ..k };
         // B371: Start the name picker for the device's own seat; while open it takes the presses
@@ -69,8 +78,12 @@ impl Menu {
         if self.name_step(np, dev, k, out) {
             return;
         }
-        // B392: online, the host's 1P swaps the lobby's
-        if k.page && self.online_swap(dev, out) {
+        // F81: 1P's L3 (keyboard: M) on a local Match roster: the Mode menu
+        if self.mode_local_open(dev, k, out) {
+            return;
+        }
+        // B392 / F81: online, the host's L3 opens the lobby's Mode menu (B906: a quick match still looking flips on □)
+        if (k.mode || k.page && self.quick_flips(dev)) && self.online_swap(dev, out) {
             return;
         }
         // B522: a guest's moves its player to the other team
@@ -180,7 +193,7 @@ impl Menu {
                 // B238: a joined device's ○ takes it off its seat
                 out.push(Sound(LEAVE_SOUND));
             } else if p == 0 && self.online() && self.net.first {
-                if !self.ask_leave(out) {
+                if !self.back_out(out) {
                     self.chars_back(out);
                 }
             } else if p == 0 && self.online() {
@@ -197,6 +210,21 @@ impl Menu {
                 out.push(Sound(1));
             }
         }
+    }
+
+    /// B929: online, 1P's own seat empty ('Press to join') with a computer seated: 1P's ○ still backs out, as from its
+    /// own seat (the first time on the select out of the lobby, kept; else back on the lobby). True: taken.
+    fn unseated_lead_back(&mut self, dev: Dev, out: &mut Vec<Effect>) -> bool {
+        if !self.online() || self.lead() != Some(dev) || self.seats.contains(&Some(dev)) {
+            return false;
+        }
+        if !self.net.first {
+            self.screen = Screen::Lobby;
+            out.push(Effect::Sound(1));
+        } else if !self.back_out(out) {
+            self.chars_back(out);
+        }
+        true
     }
 
     /// F31b: 1P's presses up on the select's player cards (`card_carry.rs`), and ↑ off its grid's top row onto them
@@ -244,11 +272,13 @@ impl Menu {
                 // on its own card it's put down; on one it can't trade with (1P's left without a device) it stays up
                 if from != at && self.card_swaps(from, at) {
                     self.swap_players(from, at);
-                    self.swap_com_cursors(from, at);
                     self.carry = None;
                     // 1P's slot has another device now: it drives the menus from its own grid, the old one picks on
                     if self.lead() != Some(dev) {
                         self.card_hover = None;
+                    } else {
+                        // B902: on to the next open card after the moved one's old slot, to add a computer there
+                        self.card_hover = Some(self.open_card_after(from).unwrap_or(at));
                     }
                 } else if from == at {
                     self.carry = None;

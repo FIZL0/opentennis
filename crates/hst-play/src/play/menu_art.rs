@@ -56,47 +56,16 @@ const SHEETS: &[Sheet] = &[
     sheet("inpane_team", TEAMS),
     sheet("result_status01", STATS),
     sheet("keyassign_inpane", RESULT_KEYS),
-    stamped("result_gameset01", &[], &DIGITS_PAST),
-    stamped("result_gameset02", &[], &DIGITS_NOW),
-    stamped("inpane_pause00", &[], POINTS),
-    stamped("inpane_pause01", &[], TIEBREAK),
-    // the match's pop-ups: the game/set result words, the result board's sets, the shot banners
-    stamped("result_game", &[], &two_rows((12, 7, 120, 47), "Game", ORANGE)),
-    stamped("result_set", &[], &two_rows((29, 3, 92, 56), "Set", RED_UP)),
-    stamped("result_verblue", &[], &SERVER[0]),
-    stamped("result_verred", &[], &SERVER[1]),
-    stamped("result_gameset03", &[], &BOARD_SETS),
-    stamped("inpane_mini0", &[], &MINI[0]),
-    stamped("inpane_mini1", &[], &MINI[1]),
-    stamped("inpane_tiebreak02", &[], &[((33, 2, 191, 34), "Tie break", RED_UP)]),
-    stamped("inpane_finish00", &[], &ACES[0]),
-    stamped("inpane_finish01", &[], &ACES[1]),
-    stamped("inpane_finish02", &[], &ACES[2]),
-    stamped("inpane_finish03", &[], &[((14, 1, 146, 22), "On the Line", LINE)]),
-    stamped("inpane_finish", &[], &ACES_WHITE),
-    stamped("inpane_match", &[], &[((4, 6, 250, 36), "Match Point", MATCH)]),
-    stamped("inpane_set", &[], &[((32, 5, 195, 37), "Set Point", SET_POINT)]),
-    stamped("inpane_counter", &[], &[((47, 28, 130, 32), "Counter", COUNTER)]),
-    stamped("inpane_speed00", &[], &SPEED_DIGITS),
+    // F100: the score board's digits (`result_gameset01`/`02`) and the pause board's points (`inpane_pause00`/`01`)
+    // are the disc's own pictures (or a texture pack's), not stamps of ours
+    // F102: the match's pop-ups (the game/set result words, the server tags, the result board's sets, the shot
+    // banners, Match/Set Point, Tie break, Counter, the serve speed and the intro's Set digits) are the disc's own
+    // pictures (or a texture pack's) too, the panel's small "Games:"/"Sets:" and their digits with them
     stamped("inpane_start01", &[(0, 3, 53, 26, "Sets"), (1, 33, 77, 30, "Games")], &START_DIGITS),
-    stamped("inpane_start02", &[], &START_SET),
     sheet("i_gameinfo_00", GAMEINFO),
     sheet("inpane_dani", RANKS),
     sheet("inpane_p", &[(5, 3, 27, 21, "1P"), (45, 3, 29, 21, "2P"), (85, 3, 29, 21, "3P"), (125, 3, 29, 21, "4P"), (162, 3, 37, 21, "COM")]),
 ];
-
-/// The serve/smash speed: cyan digits in 24-px cells and "mph".
-const SPEED_DIGITS: [Stamp; 11] = {
-    const S: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-    let l = look([225, 255, 255], [70, 205, 225], [10, 60, 85], 2.0, 0.0);
-    let mut out = [((252, 3, 48, 29), "mph", Look { ew: 1.5, rw: 1.25, ..l }); 11];
-    let mut d = 0;
-    while d < 10 {
-        out[d] = ((d as u16 * 24 + 1, 3, 22, 29), S[d], l);
-        d += 1;
-    }
-    out
-};
 
 /// The intro's sets and games to win: white digits 1–6 (tinted when drawn) over their thick white outlines below.
 const START_DIGITS: [Stamp; 12] = {
@@ -108,19 +77,6 @@ const START_DIGITS: [Stamp; 12] = {
         let u = 112 + 24 * d as u16;
         out[d] = ((u + 3, 3, 18, 26), S[d], fill);
         out[d + 6] = ((u + 1, 33, 22, 30), S[d], Look { ew: 1.2, rw: 0.8, ..fill });
-        d += 1;
-    }
-    out
-};
-
-/// The intro's "Set" and its red digits 1–6.
-const START_SET: [Stamp; 7] = {
-    const S: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
-    let l = Look { ew: 1.5, rw: 1.25, ..RED_UP };
-    let mut out = [((0, 6, 32, 24), "Set", l); 7];
-    let mut d = 0;
-    while d < 6 {
-        out[d + 1] = ((d as u16 * 24 + 1, 33, 22, 31), S[d], l);
         d += 1;
     }
     out
@@ -165,88 +121,6 @@ const RANKS: &[Label<'static>] = &[
     (0, 481, 32, 14, "Server"),
 ];
 
-/// The flash's copy of a look: the same shape, all white.
-const fn white(l: Look) -> Look {
-    Look { top: [255; 3], bottom: [255; 3], edge: [255; 3], ring: [255; 3], ..l }
-}
-
-/// A word over its white flash 64 px below.
-const fn two_rows((x, y, w, h): (u16, u16, u16, u16), words: &'static str, l: Look) -> [Stamp; 2] {
-    [((x, y, w, h), words, l), ((x, y + 64, w, h), words, white(l))]
-}
-
-const ORANGE: Look = look([255, 225, 160], [220, 100, 30], [95, 40, 10], 3.0, 0.0);
-const RED_UP: Look = look([255, 170, 170], [195, 40, 55], [85, 10, 20], 3.0, 0.0);
-const BLUE: Look = look([215, 235, 255], [40, 110, 190], [15, 40, 90], 3.0, 0.0);
-const PINK: Look = look([255, 215, 225], [205, 55, 85], [90, 15, 35], 3.0, 0.0);
-const LINE: Look = look([255, 255, 150], [240, 215, 0], [70, 55, 0], 1.5, 0.0);
-const MATCH: Look = look([255, 225, 90], [230, 95, 10], [90, 30, 0], 2.5, 0.0);
-const SET_POINT: Look = look([255, 205, 215], [210, 60, 85], [90, 15, 30], 2.5, 0.0);
-const COUNTER: Look = look([225, 250, 255], [60, 170, 225], [10, 60, 105], 2.5, 0.0);
-
-/// "Server" and "Receiver" over their white flashes, blue (the second team) and red (the first).
-const SERVER: [[Stamp; 4]; 2] = [server4(BLUE), server4(PINK)];
-const fn server4(l: Look) -> [Stamp; 4] {
-    [
-        ((0, 5, 174, 52), "Server", l),
-        ((0, 70, 222, 50), "Receiver", l),
-        ((0, 133, 174, 52), "Server", white(l)),
-        ((0, 198, 222, 50), "Receiver", white(l)),
-    ]
-}
-
-/// The result board's sets won (48-px cells 0–5 over their white flash) and its small "Set".
-const BOARD_SETS: [Stamp; 13] = {
-    const S: [&str; 6] = ["0", "1", "2", "3", "4", "5"];
-    let mut out = [((292, 2, 48, 20), "Set", Look { ew: 1.5, rw: 1.0, ..RED_UP }); 13];
-    let mut d = 0;
-    while d < 6 {
-        out[d] = ((d as u16 * 48 + 1, 1, 46, 45), S[d], RED_UP);
-        out[d + 6] = ((d as u16 * 48 + 1, 49, 46, 45), S[d], white(RED_UP));
-        d += 1;
-    }
-    out
-};
-
-/// The panel's small "Games:" (orange) and "Sets:" (red), each over its digits 0–6 in 16-px cells.
-const MINI: [[Stamp; 8]; 2] = [mini8("Games:", 72, MINI_ORANGE), mini8("Sets:", 58, MINI_RED)];
-const MINI_ORANGE: Look = look([255, 225, 160], [235, 120, 20], [90, 35, 0], 1.25, 0.0);
-const MINI_RED: Look = look([255, 180, 180], [215, 50, 60], [85, 10, 20], 1.25, 0.0);
-const fn mini8(word: &'static str, w: u16, l: Look) -> [Stamp; 8] {
-    const S: [&str; 7] = ["0", "1", "2", "3", "4", "5", "6"];
-    let mut out = [((0, 0, w, 23), word, l); 8];
-    let mut d = 0;
-    while d < 7 {
-        out[d + 1] = ((d as u16 * 16, 24, 16, 24), S[d], l);
-        d += 1;
-    }
-    out
-}
-
-/// The untouchable-shot banners: a small "Untouchable" over the shot's name, each in its colour.
-const ACES: [[Stamp; 2]; 3] = [
-    ace((13, 27, 198, 33), "Service Ace", look([215, 255, 150], [90, 185, 40], [25, 75, 10], 2.0, 0.0)),
-    ace((19, 27, 187, 33), "Return Ace", look([255, 245, 160], [205, 170, 40], [85, 65, 10], 2.0, 0.0)),
-    ace((25, 28, 173, 32), "Smash Ace", look([255, 220, 190], [225, 115, 75], [100, 40, 20], 2.0, 0.0)),
-];
-const fn ace(cell: (u16, u16, u16, u16), words: &'static str, l: Look) -> [Stamp; 2] {
-    [((34, 1, 156, 22), "Untouchable", Look { ew: 1.25, rw: 1.0, ..l }), (cell, words, l)]
-}
-
-/// [`ACES`] and "On the Line" again in white, 64 px apart (the flash's sheet).
-const ACES_WHITE: [Stamp; 7] = {
-    let mut out = [((14, 233, 146, 22), "On the Line", white(LINE)); 7];
-    let mut i = 0;
-    while i < 3 {
-        let [(c0, w0, l0), (c1, w1, l1)] = ACES[i];
-        out[2 * i] = ((c0.0, c0.1 + 64 * i as u16, c0.2, c0.3), w0, white(l0));
-        out[2 * i + 1] = ((c1.0, c1.1 + 64 * i as u16, c1.2, c1.3), w1, white(l1));
-        i += 1;
-    }
-    out
-};
-
-
 /// B141a: our look for a stylised word or digit (nothing sampled from the disc): a fill fading from `top` to `bottom`,
 /// a dark `edge` outline `ew` disc px wide and a light `ring` `rw` px round that, slanted by `slant` (x per y).
 #[derive(Clone, Copy)]
@@ -260,51 +134,13 @@ pub(crate) struct Look {
     pub slant: f32,
 }
 
+#[cfg(test)]
 const fn look(top: [u8; 3], bottom: [u8; 3], edge: [u8; 3], ew: f32, slant: f32) -> Look {
     Look { top, bottom, edge, ring: [255; 3], ew, rw: ew * 0.75, slant }
 }
 
 /// A stamp: its cell on the disc sheet (x, y, w, h: the outer edge of its ring), its words and look.
 type Stamp = ((u16, u16, u16, u16), &'static str, Look);
-
-/// The score digits: a past set's games (green) and the set in play (orange), 32-px cells, "-" after the 9.
-const DIGITS_PAST: [Stamp; 11] = digits(look([200, 250, 160], [50, 150, 50], [20, 70, 20], 2.0, 0.0));
-const DIGITS_NOW: [Stamp; 11] = digits(look([255, 225, 160], [220, 100, 30], [95, 40, 10], 2.0, 0.0));
-
-const fn digits(l: Look) -> [Stamp; 11] {
-    const S: [&str; 11] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "-"];
-    let mut out = [((0, 0, 0, 0), "", l); 11];
-    let mut d = 0;
-    while d < 11 {
-        out[d] = ((d as u16 * 32 + 2, 2, if d == 10 { 20 } else { 28 }, 28), S[d], l);
-        d += 1;
-    }
-    out
-}
-
-/// The pause board's points (64×48 cells as `menu::POINT_U`/`POINT_V` place them): gold, the tiebreak's red.
-const GOLD: Look = look([255, 240, 130], [230, 160, 20], [90, 50, 10], 2.5, 0.15);
-const RED: Look = look([255, 160, 160], [190, 35, 50], [80, 10, 20], 2.5, 0.15);
-const POINTS: &[Stamp] = &[
-    ((4, 4, 56, 40), "0", GOLD),
-    ((68, 4, 56, 40), "15", GOLD),
-    ((4, 52, 56, 40), "30", GOLD),
-    ((68, 52, 56, 40), "40", GOLD),
-    ((4, 100, 56, 40), "D", GOLD),
-    ((68, 100, 56, 40), "A", GOLD),
-];
-const TIEBREAK: &[Stamp] = &[
-    ((4, 4, 56, 40), "0", RED),
-    ((68, 4, 56, 40), "1", RED),
-    ((4, 52, 56, 40), "2", RED),
-    ((68, 52, 56, 40), "3", RED),
-    ((4, 100, 56, 40), "4", RED),
-    ((68, 100, 56, 40), "5", RED),
-    ((4, 148, 56, 40), "6", RED),
-    ((68, 148, 56, 40), "7", RED),
-    ((4, 196, 56, 40), "D", RED),
-    ((68, 196, 56, 40), "A", RED),
-];
 
 /// The attribute card: play styles, stat names and the A–F grades.
 const ATTRS: &[Label<'static>] = &[
@@ -1023,9 +859,14 @@ impl Style {
         let bright = |c: &[f32; 4]| c[3] > 0.6 && (flat || luma(c) > lo + 0.6 * (hi - lo));
         let dark = |c: &[f32; 4]| c[3] > 0.6 && !flat && luma(c) < lo + 0.4 * (hi - lo);
         let mut rows = vec![];
+        // B971: a row's colour comes from its fill's inside (all four neighbours bright): a stroke's anti-aliased top
+        // or bottom pixels pass `bright` too, and averaged in they striped a white label grey. A row with no inside
+        // is left out and the gradient blends past it; a glyph too thin to have any inside keeps every bright pixel.
+        let mut inner = vec![];
         let (mut edge, mut nd, mut border) = ([0.0f32; 3], 0.0f32, 0.0f32);
         for y in y0..y1 {
             let (mut sum, mut n) = ([0.0; 3], 0.0);
+            let (mut isum, mut ni) = ([0.0; 3], 0.0);
             for x in x0..x1 {
                 let c = at(x, y);
                 if bright(&c) {
@@ -1034,16 +875,24 @@ impl Style {
                     let nb = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)];
                     if nb.iter().any(|&(u, v)| u >= w || v >= h || !bright(&at(u, v))) {
                         border += 1.0;
+                    } else {
+                        (0..3).for_each(|i| isum[i] += c[i]);
+                        ni += 1.0;
                     }
                 } else if dark(&c) {
                     (0..3).for_each(|i| edge[i] += c[i]);
                     nd += 1.0;
                 }
             }
+            let t = ((y - y0) as f32 + 0.5) / (y1 - y0) as f32;
             if n > 0.0 {
-                rows.push((((y - y0) as f32 + 0.5) / (y1 - y0) as f32, sum.map(|s| s / n)));
+                rows.push((t, sum.map(|s| s / n)));
+            }
+            if ni > 0.0 {
+                inner.push((t, isum.map(|s| s / ni)));
             }
         }
+        let rows = if inner.is_empty() { rows } else { inner };
         // under 10 px (the hand tags' words) the dark round the letters is the tag, not an outline
         let rows = if rows.is_empty() { vec![(0.5, [1.0; 3])] } else { rows };
         Style { rows, edge: if nd > 0.0 { edge.map(|e| e / nd) } else { [0.0; 3] }, width: if nd > 0.0 && lh >= 10 { (nd / border.max(1.0)).clamp(0.5, 4.0) } else { 0.0 } }
@@ -1382,6 +1231,29 @@ mod tests {
         assert!(inked.iter().any(|&(x, y)| px(x, y).red() < 20), "black ring");
     }
 
+    /// B971: a white letter on a dark ring samples white on every row, though its strokes' anti-aliased top and
+    /// bottom pixels (grey, but brighter than the threshold) fill rows of their own.
+    #[test]
+    fn white_label_samples_solid_white() {
+        let (w, h) = (40usize, 20usize);
+        let mut px = vec![[0.0, 0.0, 0.0, 1.0f32]; w * h];
+        let mut put = |x: usize, y: usize, v: f32| px[y * w + x] = [v, v, v, 1.0];
+        // a "T": crossbar rows 5..8, stem x 18..22 down to row 16, a grey half-covered row above and below the bar
+        for x in 5..35 {
+            put(x, 4, 0.75);
+            put(x, 8, 0.7);
+            (5..8).for_each(|y| put(x, y, 1.0));
+        }
+        for y in 8..16 {
+            (18..22).for_each(|x| put(x, y, 1.0));
+        }
+        let st = Style::sample(&px, w, h, &(0, 0, w as u16, h as u16, "T"));
+        for &(t, c) in &st.rows {
+            assert!(c.iter().all(|&v| v > 0.97), "row at {t}: {c:?}");
+        }
+        assert!(st.width > 0.0, "still has its ring");
+    }
+
     /// B508: the stats sheet's point and units lie inside the cells `match_stats` cuts them from, and the point is
     /// a small white dot in a dark ring, not a solid box.
     #[test]
@@ -1409,12 +1281,13 @@ mod tests {
         assert!(white < (9 * k * k) as usize, "a small fill: {white} px");
     }
 
-    /// B141a: a stamp inks only inside its cell; the digit cells don't overlap; the meter icons ink their rects.
+    /// B141a: a stamp inks only inside its cell; the intro's digit cells don't overlap; the meter icons ink their rects.
     #[test]
     fn stamps_and_icons_ink_their_cells() {
         let font = ab_glyph::FontRef::try_from_slice(HEAVY).unwrap();
         let mut out = Pixmap::new(128 * K, 64 * K).unwrap();
-        stamp(&mut out, &font, [20.0, 10.0, 64.0, 41.0], "VS", &GOLD);
+        let gold = look([255, 240, 130], [230, 160, 20], [90, 50, 10], 2.5, 0.15);
+        stamp(&mut out, &font, [20.0, 10.0, 64.0, 41.0], "VS", &gold);
         let ink = |out: &Pixmap, [x, y, w, h]: [f32; 4]| {
             let k = K as f32;
             (0..out.height()).flat_map(|py| (0..out.width()).map(move |px| (px, py))).filter(|&(px, py)| out.pixel(px, py).unwrap().alpha() > 0).all(|(px, py)| {
@@ -1423,7 +1296,7 @@ mod tests {
             })
         };
         assert!(ink(&out, [20.0, 10.0, 64.0, 41.0]), "VS stays in its cell");
-        let cells: Vec<_> = DIGITS_NOW.iter().map(|s| s.0).collect();
+        let cells: Vec<_> = START_DIGITS[..6].iter().map(|s| s.0).collect();
         for (i, a) in cells.iter().enumerate() {
             for b in &cells[i + 1..] {
                 assert!(a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0, "{a:?} overlaps {b:?}");
@@ -1440,5 +1313,17 @@ mod tests {
             assert!(lit.flat_map(|y| ((r[0] * k) as u32..((r[0] + r[2]) * k) as u32).map(move |x| (x, y))).any(|(x, y)| sheet.pixel(x, y).unwrap().alpha() > 128), "{r:?} inked");
         }
         assert!(ink(&sheet, [0.0, ICON_Y, 48.0, 72.0]), "icons stay in their rows");
+    }
+
+    /// F102: the in-match pop-ups are the disc's (or a texture pack's) pictures, not stamps of ours.
+    #[test]
+    fn pop_ups_are_the_discs() {
+        for name in [
+            "result_game", "result_set", "result_verblue", "result_verred", "result_gameset03", "inpane_mini0", "inpane_mini1", "inpane_tiebreak02",
+            "inpane_finish00", "inpane_finish01", "inpane_finish02", "inpane_finish03", "inpane_finish", "inpane_match", "inpane_set", "inpane_counter",
+            "inpane_speed00", "inpane_start02",
+        ] {
+            assert!(SHEETS.iter().all(|s| s.name != name), "{name} rebuilt");
+        }
     }
 }

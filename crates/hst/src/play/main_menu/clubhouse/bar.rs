@@ -7,13 +7,22 @@ use super::*;
 /// view's foot (over the legend strip) and right edge, on a tall or short view as on 4:3.
 pub(super) fn header(d: &mut Draw, m: &Menu, pads: usize) {
     d.anchor = Anchor::Centre;
-    let [_, _, right, foot] = m.grid.view;
+    let [view_left, _, view_right, foot] = m.grid.view;
+    // B924: on a touch screen it ends left of the on-screen pad's face buttons, not under ✕
+    // B980: only while the pad is up (a controller hides it: the corner as on desktop)
+    let touch = super::layout::touch_laid(m);
+    let right = m.grid.reach.face_left.filter(|_| touch).map_or(view_right, |f| view_right.min(f + 4.0));
     let head = format!(
         "{pads} pad{}  -  Disc: {}",
         if pads == 1 { "" } else { "s" },
         super::super::disc_text::serial()
     );
-    let room = 640.0 + 2.0 * m.grid.extra - 16.0 - 180.0;
+    let room = if right < view_right {
+        // B924: the whole way from the view's left edge to there
+        right - view_left - 32.0
+    } else {
+        640.0 + 2.0 * m.grid.extra - 16.0 - 180.0
+    };
     let size = |d: &Draw, s: &str, size: f32| size * (room / d.width(s, size).max(1.0)).min(1.0);
     let (x, [head_y, version_y]) = (right - 16.0, header_rows(foot));
     let hs = size(d, &head, 14.0);

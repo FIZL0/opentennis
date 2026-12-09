@@ -1,7 +1,7 @@
 //! The winners' ceremony before the result page (the original's first result state): the shown side's camera clip
 //! (`AZUMA/C_EFF/EFFCT.XB0` `prize/CAM/win_99`, `lost_99` or `hand_99`), every player in its ceremony motion on its
-//! mark (`AZUMA/PRIZE/ANI/WINANI.XB`, `LOSTANI.XB`), confetti for a winner, the "NARROW WIN" etc. banner (F39: ours,
-//! [`super::banner_art`], laid out as `result_gameset05`'s rows) and in doubles the team's name plate (`inpane_team`), and the match-end sounds: the shown
+//! mark (`AZUMA/PRIZE/ANI/WINANI.XB`, `LOSTANI.XB`), confetti for a winner, the "NARROW WIN" etc. banner (F100: the disc's
+//! own row of `result_gameset05`, or a texture pack's) and in doubles the team's name plate (`inpane_team`), and the match-end sounds: the shown
 //! character's prize voice (a bit of the sound generator), the gallery's ovation or groan and, for a winner, four
 //! cheers, and the result music (`bgmm_10`, win or lose) coming in once the match-end jingle has ended. It runs for
 //! the camera clip's length, then the result page opens (the music plays on);
@@ -24,6 +24,49 @@ use crate::character::{CharacterData, Face, Rig};
 /// the sound generator): the ends as they stood, and the sound generator.
 /// ponytail: a static so play.rs's `Game` keeps its fields; one match ends at a time
 pub(super) static ENDING: Mutex<Option<(bool, Mt)>> = Mutex::new(None);
+
+/// B897: the match ticks that run from the one that ended the match (it counts) before the match's clock stops for
+/// the ceremony, the same on every machine and in every replay of a bug report. Before, the clock ran on until the
+/// ceremony's disc read finished, so the count varied. 15 is about what a desktop ran before (the dissolve's settle,
+/// its still and its few frames' wait); the picture is held from the match's end ([`super::hold`]), so none of them show.
+const TAIL: u32 = 15;
+/// B897: the tail's ticks run so far ([`tail`]); 0 while no match has ended.
+static TAILED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// B897: the tail's count after one more match tick (`ended`: a match has ended and its ceremony hasn't begun), and
+/// whether the match's clock stops after this tick.
+fn tail_step(count: u32, ended: bool) -> (u32, bool) {
+    if !ended {
+        return (0, false);
+    }
+    let next = (count + 1).min(TAIL);
+    (next, count < TAIL && next == TAIL)
+}
+
+/// B897: a match has just ended: its tail starts from nothing (one left behind by a match quit before its ceremony
+/// doesn't carry over).
+pub(super) fn start_tail() {
+    TAILED.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// B897: each match tick after the match has ended counts towards [`TAIL`]; on the last, the match's clock stops
+/// (as the ceremony's first tick stops it), so no more match ticks run, however long the disc read takes.
+/// Only while this match has its result (as [`begin`] needs): an ending left over from a match quit before its
+/// ceremony never stops the next match's clock.
+pub(super) fn tail(mut fixed: ResMut<Time<Fixed>>, g: Option<Res<super::super::Game>>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let ended = pending() && g.is_some_and(|g| g.match_stats.result.is_some());
+    let (count, stop) = tail_step(TAILED.load(Relaxed), ended);
+    TAILED.store(count, Relaxed);
+    if stop {
+        fixed.set_timestep(std::time::Duration::from_secs(1 << 20));
+    }
+}
+
+/// B897: the match has played its tail ([`tail`]), so the ceremony may begin.
+fn tailed() -> bool {
+    TAILED.load(std::sync::atomic::Ordering::Relaxed) >= TAIL
+}
 
 /// The players' marks: (x, y, z) for the near side, singles and doubles.
 const MARK: [[f32; 3]; 2] = [[0.0, 0.0, -6.4], [0.75, 0.0, -6.4]];
@@ -151,8 +194,8 @@ pub(super) fn plan(local: &[bool], chars: &[i32], winner: usize, swapped: bool, 
 /// The banner and, in doubles, the shown team's name plate (640×448).
 pub(super) fn quads(plan: &Plan, doubles: bool) -> Vec<Quad> {
     let q = |tex, src: [i32; 4], dst: [i32; 4], rgb| Quad { tex, src: src.map(|c| c as f32), dst: dst.map(|c| c as f32), rgb, alpha: 128.0 };
-    // F39: our crisp row, or the disc's with `--original`; F52: or a texture pack's
-    let row = if super::banner_art::rows_ours() { q(Tex::Own(super::banner_art::ROW + plan.row as u8), [0, 0, 256, 80], [192, 360, 256, 80], WHITE) } else { q(Tex::Gameset, [0, plan.row as i32 * 80, 256, 80], [192, 360, 256, 80], WHITE) };
+    // F100: the disc's row (or a texture pack's)
+    let row = q(Tex::Gameset, [0, plan.row as i32 * 80, 256, 80], [192, 360, 256, 80], WHITE);
     let mut out = vec![row];
     if doubles {
         let tint = if plan.shown == 0 { [127.0, 77.0, 77.0] } else { [67.0, 101.0, 127.0] };
@@ -220,13 +263,13 @@ impl Ceremony {
         self.t < self.length
     }
 
-    /// The camera at the clip's frame `t` (game space): eye, rows (right, down, forward), full FOV. Once the clip has
+    /// The camera at tick `t`, the clip's frame `t` (game space): eye, rows (right, down, forward), full FOV. Once the clip has
     /// ended and the result page is open, the page's own camera.
-    fn view(&self) -> ([f32; 3], [[f32; 3]; 3], f32) {
-        if self.t > self.length {
-            return orbit(&self.plan, self.t - self.length - 1);
+    fn view_at(&self, t: u32) -> ([f32; 3], [[f32; 3]; 3], f32) {
+        if t > self.length {
+            return orbit(&self.plan, (t - self.length - 1) as f32);
         }
-        let (q, p, fov) = self.cam[(self.t as usize).min(self.cam.len() - 1)];
+        let (q, p, fov) = self.cam[(t as usize).min(self.cam.len() - 1)];
         let m = q_matrix(q);
         let turn = |r: [f32; 3]| if self.plan.turned { [-r[0], r[1], -r[2]] } else { r };
         let rows = [0, 1, 2].map(|k| turn([m[k][0], m[k][1], m[k][2]]));
@@ -246,10 +289,46 @@ impl Ceremony {
     }
 }
 
+/// B903: the time since tick `t` (in ticks) after a frame of `dt` seconds, from `clock` (the last tick seen and the
+/// time since it). The ceremony ticks at 60 Hz off its own accumulator (the match's fixed clock is stopped), so this
+/// keeps one alongside it: whether the ticks of this frame ran before or after, `t` + the result is the same moment.
+/// A new ceremony (`t` back below the last seen) starts from its tick.
+fn between(clock: &mut (u32, f32), t: u32, dt: f32) -> f32 {
+    if t < clock.0 {
+        *clock = (t, 0.0);
+    }
+    let since = clock.1 + dt * 60.0 - (t - clock.0) as f32;
+    // up to 2: read before this frame's tick ran, a tick is due and the moment is past t + 1; no further while no tick
+    // comes (the clip's end held under its dissolve)
+    *clock = (t, since.clamp(0.0, 2.0));
+    clock.1
+}
+
+impl Ceremony {
+    /// B903: the camera `s` ticks after tick `t`, between the two whole ticks around it: eye and FOV lerped, the rows
+    /// slerped. Never across the cut from the clip's last frame to the result page's camera (held on the last frame).
+    fn view_between(&self, s: f32) -> ([f32; 3], [[f32; 3]; 3], f32) {
+        let mut at = self.t as f32 + s.max(0.0);
+        if self.t <= self.length {
+            at = at.min(self.length as f32);
+        }
+        let (t, s) = (at.floor() as u32, at.fract());
+        let a = self.view_at(t);
+        if s <= 0.0 {
+            return a;
+        }
+        let b = self.view_at(t + 1);
+        let rot = |r: [[f32; 3]; 3]| Quat::from_mat3(&Mat3::from_cols(r[0].into(), r[1].into(), r[2].into()));
+        let m = Mat3::from_quat(rot(a.1).slerp(rot(b.1), s));
+        let eye = Vec3::from(a.0).lerp(b.0.into(), s).to_array();
+        (eye, [m.x_axis.to_array(), m.y_axis.to_array(), m.z_axis.to_array()], a.2 + (b.2 - a.2) * s)
+    }
+}
+
 /// The result page's camera `k` ticks after it opened: level with the shown side's mark at [`ORBIT_HEIGHT`],
 /// [`ORBIT_RADIUS`] from it, starting on the ceremony camera's side and circling it [`ORBIT_STEP`] a tick.
-fn orbit(plan: &Plan, k: u32) -> ([f32; 3], [[f32; 3]; 3], f32) {
-    let a = -(k as f32) * ORBIT_STEP;
+fn orbit(plan: &Plan, k: f32) -> ([f32; 3], [[f32; 3]; 3], f32) {
+    let a = -k * ORBIT_STEP;
     let turn = |r: [f32; 3]| if plan.turned { [-r[0], r[1], -r[2]] } else { r };
     let out = turn([a.sin(), 0.0, a.cos()]);
     let o = plan.offset;
@@ -377,11 +456,13 @@ pub(super) fn begin(
         *r = Reading::Done(d);
     }
     // the match's last frame dissolves into the ceremony
-    if !dissolve.cut(&mut commands, super::dissolve::TO_CEREMONY, matches!(r, Reading::Done(_))) {
+    // B897: and not before the match has played its tail, so the ticks after match point don't depend on the read
+    if !dissolve.cut(&mut commands, super::dissolve::TO_CEREMONY, matches!(r, Reading::Done(_)) && tailed()) {
         return;
     }
     let Some((plan, Reading::Done(disc))) = reading.take() else { return };
     ENDING.lock().unwrap().take();
+    start_tail();
     let length = (disc.cam.len() as u32).saturating_sub(1);
     let slot = plan.start.iter().map(|&s| (s, 0.0)).collect();
     let speaker = c(&plan);
@@ -676,10 +757,18 @@ fn wrap(v: f32, half: f32) -> f32 {
 }
 
 /// The ceremony's view over the match camera (game space → Bevy: (x, −y, −z)).
-pub(super) fn show(cer: Option<Res<Ceremony>>, mut camera: Query<(&mut Transform, &mut Projection), With<crate::Orbit>>, window: Query<&Window>) {
+/// B903: drawn between ticks, so the camera glides on displays faster than 60 Hz: `clock` is (the last tick seen, the
+/// time since it in ticks).
+pub(super) fn show(
+    cer: Option<Res<Ceremony>>,
+    mut camera: Query<(&mut Transform, &mut Projection), With<crate::Orbit>>,
+    window: Query<&Window>,
+    time: Res<Time>,
+    mut clock: Local<(u32, f32)>,
+) {
     let Some(c) = cer else { return };
     let Ok((mut t, mut proj)) = camera.single_mut() else { return };
-    let (eye, rows, fov) = c.view();
+    let (eye, rows, fov) = c.view_between(between(&mut clock, c.t, time.delta_secs()));
     let b = |p: [f32; 3]| Vec3::new(p[0], -p[1], -p[2]);
     *t = Transform::from_translation(b(eye)).looking_to(b(rows[2]), -b(rows[1]));
     let aspect = window.single().map_or(4.0 / 3.0, crate::play::widescreen::scene_aspect);
@@ -803,6 +892,23 @@ pub(super) fn hide(
 mod tests {
     use super::*;
 
+    /// B897: the match's clock stops on the tail's last tick, once, and nothing counts with no match ended.
+    #[test]
+    fn tail_stops_the_clock_once() {
+        let mut count = 0;
+        let mut stops = Vec::new();
+        for _ in 0..TAIL + 5 {
+            let (c, stop) = tail_step(count, true);
+            count = c;
+            stops.push(stop);
+        }
+        assert_eq!(stops.iter().position(|&s| s), Some(TAIL as usize - 1));
+        assert_eq!(stops.iter().filter(|&&s| s).count(), 1);
+        assert_eq!(count, TAIL);
+        assert_eq!(tail_step(count, false), (0, false));
+        assert_eq!(tail_step(0, false), (0, false));
+    }
+
     /// The recorded doubles bot match (slot 5): team 0 won with a rating in the narrow band, the near end; the
     /// hand slap clip, team 0 shown at −6.4, players 0/2 slapping hands and 1/3 in their lost motions (3 in the pair 1 didn't take).
     #[test]
@@ -864,14 +970,39 @@ mod tests {
         let near = plan(&local(&[false; 4], None), &[0; 4], 0, false, 70.0);
         assert!(!near.turned && near.offset[2] == -6.4);
         let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3);
-        let (eye, rows, fov) = orbit(&near, 0);
+        let (eye, rows, fov) = orbit(&near, 0.0);
         assert!(close(eye, [0.0, -1.0, -4.3425]) && close(rows[2], [0.0, 0.0, -1.0]), "{eye:?} {rows:?}");
         assert!((fov - 70f32.to_radians()).abs() < 1e-6);
-        let (eye, rows, _) = orbit(&near, 360);
+        let (eye, rows, _) = orbit(&near, 360.0);
         assert!(close(eye, [-2.0575, -1.0, -6.4]) && close(rows[2], [1.0, 0.0, 0.0]), "{eye:?} {rows:?}");
         let far = Plan { turned: true, offset: [0.0, 0.0, 6.4], ..near };
-        let (eye, rows, _) = orbit(&far, 360);
+        let (eye, rows, _) = orbit(&far, 360.0);
         assert!(close(eye, [2.0575, -1.0, 6.4]) && close(rows[2], [-1.0, 0.0, 0.0]), "{eye:?} {rows:?}");
+    }
+
+    /// B903: the camera's time between ticks keeps pace with the frames whether the frame's ticks ran before or after
+    /// it's read, holds at the next tick while none comes, and starts over with a new ceremony.
+    #[test]
+    fn camera_between_ticks() {
+        let mut clock = (0, 0.0);
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // 144 Hz: 0.4167 of a tick a frame
+        assert!(close(between(&mut clock, 0, 1.0 / 144.0), 60.0 / 144.0));
+        assert!(close(between(&mut clock, 0, 1.0 / 144.0), 120.0 / 144.0));
+        // the tick ran before this frame's read: 1.25 ticks on, one of them counted
+        assert!(close(between(&mut clock, 1, 1.0 / 144.0), 180.0 / 144.0 - 1.0));
+        // read before a due tick ran: past the next tick, nothing lost
+        assert!(close(between(&mut clock, 1, 1.0 / 144.0), 240.0 / 144.0 - 1.0));
+        assert!(close(between(&mut clock, 1, 1.0 / 144.0), 300.0 / 144.0 - 1.0));
+        assert!(close(between(&mut clock, 2, 1.0 / 144.0), 360.0 / 144.0 - 2.0));
+        // no tick comes: held two ticks on
+        assert!(close(between(&mut clock, 2, 1.0), 2.0));
+        let mut clock = (500, 0.3);
+        assert!(close(between(&mut clock, 0, 1.0 / 120.0), 0.5));
+        // the page's camera half a tick on is half a step round
+        let near = plan(&local(&[false; 4], None), &[0; 4], 0, false, 70.0);
+        let (a, b, h) = (orbit(&near, 10.0).0, orbit(&near, 11.0).0, orbit(&near, 10.5).0);
+        assert!(h[0] < a[0] && h[0] > b[0], "{a:?} {h:?} {b:?}");
     }
 
     #[test]
@@ -928,8 +1059,8 @@ mod tests {
     fn banner_and_plate() {
         let p = plan(&[false; 4], &[0; 4], 1, false, 70.0);
         let q = quads(&p, true);
-        // F39: row 2's own crisp picture, where the disc's sheet row was
-        assert_eq!((q[0].tex, q[0].src, q[0].dst), (Tex::Own(super::super::banner_art::ROW + 2), [0.0, 0.0, 256.0, 80.0], [192.0, 360.0, 256.0, 80.0]));
+        // F100: the disc sheet's row 2
+        assert_eq!((q[0].tex, q[0].src, q[0].dst), (Tex::Gameset, [0.0, 160.0, 256.0, 80.0], [192.0, 360.0, 256.0, 80.0]));
         assert_eq!((q[7].rgb, q[10].src), ([67.0, 101.0, 127.0], [0.0, 32.0, 96.0, 32.0]));
         assert_eq!(quads(&p, false).len(), 1);
     }

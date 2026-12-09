@@ -97,6 +97,8 @@ impl Menu {
         let mut back = Vec::new();
         self.back_to_online(&mut back);
         out.extend(back.into_iter().filter(|e| !matches!(e, Effect::Sound(_))));
+        // F87: Online on, the page goes on to its own character select, not a lobby again
+        self.club_played_alone();
         let ok = Press { ok: true, ..Press::default() };
         match mode {
             TEAM_GAUNTLET => {

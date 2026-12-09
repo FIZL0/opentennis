@@ -6,10 +6,13 @@ use bevy::log::{BoxedLayer, tracing_subscriber};
 use bevy::prelude::*;
 use std::os::fd::AsRawFd;
 
-/// stderr into `Documents/hst-log.txt`, fresh each launch. Call first thing in `main`.
+/// stderr into `Documents/hst-log.txt`, fresh each launch (the one before kept as `hst-log-previous.txt`, older ones in
+/// `logs/`). Call first thing in `main`.
 pub fn log_to_documents(docs: &std::path::Path) {
     let _ = std::fs::create_dir_all(docs);
-    if let Ok(f) = std::fs::File::create(docs.join("hst-log.txt")) {
+    // B951: the launch before's kept (a bug report sent after reopening the app carries it); B958: and each launch's
+    // in Documents/logs/ as on the desktops, the newest of each kind (an online match's apart) kept (`logfile.rs`)
+    if let Some(f) = crate::logfile::launch_log(docs) {
         // SAFETY: plain dup2 of an open file over fd 2
         unsafe { libc::dup2(f.as_raw_fd(), 2) };
     }
@@ -213,6 +216,10 @@ fn watch_focus() {
                 // only a screenshot's preview keeps the pad's input; the app switcher and Control Center hand it back
                 if name == "UIApplicationUserDidTakeScreenshotNotification" {
                     crate::needs_tap::notice(pads);
+                }
+                // B951: iOS takes a suspended app's sockets away: the online endpoint looks at the network again
+                if name == "UIApplicationDidBecomeActiveNotification" {
+                    crate::net::network_maybe_changed();
                 }
             });
             let center: *mut AnyObject = objc2::msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
@@ -649,8 +656,8 @@ struct Acceleration {
 /// What `orientation` holds the window's view controller to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hold {
+    /// either side, iOS turns between them with the device
     Landscape,
-    Portrait,
     /// B694: rotation lock on: landscape with the camera / Dynamic Island on the left only
     Locked,
 }
@@ -689,13 +696,10 @@ fn poke(win: &winit::window::Window, sels: &[&std::ffi::CStr]) {
     }
 }
 
-/// M144: the game turns into portrait and back with the device, and holds landscape while rotation lock is on (B694).
-/// Info.plist allows both; the window's view controller is kept to the orientation the game is in (landscape or
-/// portrait, `ValidOrientations`), and moves to the other only when the device turns there. An iPhone's rotation lock
-/// makes UIDevice report portrait however the phone is held, so a turn to portrait the accelerometer doesn't agree
-/// with is the lock going on, not a turn: ignored, the game stays as it is, landscape included. Under the lock the
-/// device's orientation doesn't change again, so the game stays put until it's off. An iPad's lock holds the
-/// current orientation itself. Main thread (UIKit, winit's windows).
+/// B1005: the game is landscape only (Info.plist lists LandscapeLeft/Right, the touch pad is laid out on its side):
+/// held upright it stays on its side, and iOS turns it between the two sides with the device. An iPhone's rotation
+/// lock makes UIDevice report portrait however the phone is held; an iPad's lock holds the current side itself.
+/// Main thread (UIKit, winit's windows).
 ///
 /// B694: once the device has said portrait for a second while the accelerometer says the phone is held sideways,
 /// that's rotation lock, and the game turns to landscape with the camera / Dynamic Island on the left
@@ -741,7 +745,6 @@ pub fn orientation(mut state: Local<Orientation>, time: Res<Time<Real>>, _main_t
         }
         // portrait, upside down, landscape left/right; face up/down and unknown say nothing
         let turned = (1..=4).contains(&device).then_some(device >= 3);
-        let hold = |landscape: bool| if landscape { Hold::Landscape } else { Hold::Portrait };
         // rotation lock: portrait from the device with the phone held sideways, for longer than a turn takes to report
         if turned == Some(false) && gravity == Some(true) {
             state.across.get_or_insert(now);
@@ -756,9 +759,8 @@ pub fn orientation(mut state: Local<Orientation>, time: Res<Time<Real>>, _main_t
             (held, _) if locked => (held != Some(Hold::Locked)).then_some(Hold::Locked),
             // the lock was on last time: iOS can't say whether it still is, so start as it was
             (None, _) if std::fs::exists(crate::store::file("rotation-lock")).unwrap_or(false) => Some(Hold::Locked),
-            (None, _) => Some(hold(window)),
-            (Some(Hold::Locked), Some(false)) => None,
-            (Some(held), Some(to)) if hold(to) != held && now - state.since < 0.5 && gravity.is_none_or(|g| g == to) => Some(hold(to)),
+            (None, _) => Some(Hold::Landscape),
+            (Some(Hold::Locked), Some(true)) if now - state.since < 0.5 && gravity.is_none_or(|g| g) => Some(Hold::Landscape),
             _ => None,
         };
         let Some(held) = want else { return };
@@ -767,7 +769,6 @@ pub fn orientation(mut state: Local<Orientation>, time: Res<Time<Real>>, _main_t
         let _ = if held == Hold::Locked { std::fs::write(mark, "") } else { std::fs::remove_file(mark) };
         win.set_valid_orientations(match held {
             Hold::Landscape => ValidOrientations::Landscape,
-            Hold::Portrait => ValidOrientations::Portrait,
             Hold::Locked => ValidOrientations::LandscapeRight,
         });
         // iOS 16 rotates on this rather than winit's attemptRotationToDeviceOrientation

@@ -70,6 +70,9 @@ impl Menu {
                 }
             } else if k.page && self.drop_seat(p) {
                 out.push(Sound(1));
+            } else if k.card && self.drop_in_toggle(p) {
+                // F75: over a paused match, a person's seat to the computer or a computer's opened for a controller
+                out.push(Sound(if self.bots[p] { 1 } else { 2 }));
             } else if k.card && self.can_bot(p) {
                 // B216: △ adds a computer player to the focused empty seat (or takes it off)
                 self.bots[p] = !self.bots[p];
@@ -102,6 +105,9 @@ impl Menu {
                 }
                 self.seats[p] = Some(dev);
                 out.push(Sound(2));
+            } else if self.drop_in_join(dev) {
+                // F75: over a paused match, a free controller takes a computer player's seat
+                out.push(Sound(2));
             }
         } else if (k.left || k.right || k.up || k.down) && let Some(p) = seated.filter(|&p| p > 0) {
             // the next free seat that way (1P stays the host's)
@@ -112,8 +118,11 @@ impl Menu {
                 out.push(Sound(0));
             }
         } else if k.back && let Some(p) = seated.filter(|&p| p > 0) {
-            // B437: (the device the driver moved onto 1P stays there; the driver can take it off)
-            self.seats[p] = None;
+            // B437: (the device the driver moved onto 1P stays there; the driver can take it off); F75: over a paused
+            // match, its seat goes back to the computer
+            if !self.drop_in_leave(p) {
+                self.seats[p] = None;
+            }
             out.push(Sound(1));
         }
     }
