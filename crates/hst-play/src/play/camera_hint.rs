@@ -1,7 +1,8 @@
 //! B651 (ours, by the user's request), every match since 2026-10-23: when live play first starts in a match where
 //! Select switches the camera (the close one behind the player or the doubles zoom, `alt_camera.rs`: humans on one
-//! team on this machine, offline), a hint over the picture says so, flashing a few times, then goes. Presentation
-//! only: nothing here reaches the sim. Off with the Key Hints setting.
+//! team on this machine, offline), a hint over the picture says so, flashing a few times, then goes. B1030: it sits at
+//! the top right in the instant replay's □ Replay hint's style (`instant_replay::hints`), just left of □ Replay when
+//! that shows, else at its spot. Presentation only: nothing here reaches the sim. Off with the Key Hints setting.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -11,15 +12,13 @@ use super::controls::{Action, Bindings};
 use super::legend::{self, Act, Item, Last, Style};
 use super::{Game, Pads, Phase};
 
-/// The hint's place on the 640×448 screen: centred, under the score panel's top rows.
-const RECT: [f32; 4] = [170.0, 72.0, 300.0, 18.0];
 /// The flashes: this many, each shown then hidden for these seconds.
 const FLASHES: f32 = 4.0;
 const ON: f32 = 0.6;
 const OFF: f32 = 0.25;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Hint>().add_systems(Startup, setup).add_systems(PostUpdate, (new_match, judge, draw).chain().before(bevy::ui::UiSystems::Layout));
+    app.init_resource::<Hint>().add_systems(Startup, setup).add_systems(PostUpdate, (new_match, judge, draw.after(super::instant_replay::hints::Drawn)).chain().before(bevy::ui::UiSystems::Layout));
 }
 
 #[derive(Resource, Default)]
@@ -86,6 +85,7 @@ fn draw(
     hint: Res<Hint>,
     last: Res<Last>,
     bind: Option<Res<Bindings>>,
+    ask: Option<Res<super::instant_replay::hints::AskSpot>>,
     window: Query<&Window, With<PrimaryWindow>>,
     mut root: Query<(Entity, &mut Node, &mut Visibility), With<Root>>,
     mut images: ResMut<Assets<Image>>,
@@ -102,27 +102,20 @@ fn draw(
         *art = Some((k.clone(), images.add(img), aspect));
     }
     let Some((_, img, aspect)) = art.clone() else { return };
-    let aspect_w = crate::play::widescreen::aspect(win);
-    let share = crate::play::widescreen::share(aspect_w);
-    let drop = super::panel::touch_drop(win, aspect_w);
-    let [x, y, w, h] = RECT;
-    let (top, height) = super::panel::vplace_clear(y, h, aspect_w, drop);
-    let (left, width) = crate::play::widescreen::place(x, w, share, crate::play::widescreen::Anchor::Centre);
-    let key = format!("{k} {left} {top} {width} {height}");
+    let view = crate::play::widescreen::view_size(win);
+    let drop = super::panel::touch_drop(win, crate::play::widescreen::aspect(win));
+    let rect = super::instant_replay::hints::top_right(aspect, view, drop, ask.and_then(|a| a.0));
+    let key = format!("{k} {rect:?}");
     if *shown == key {
         return;
     }
     *shown = key;
-    // the chip 5/6 of the bar's height, centred in it at its own aspect
-    let view = crate::play::widescreen::view_size(win);
-    let chip_h = height / 100.0 * view.y * 10.0 / 12.0;
-    let chip_w = (chip_h * aspect).min(width / 100.0 * view.x - chip_h * 0.6);
-    let bar_w = (chip_w + chip_h * 0.8) / view.x * 100.0;
-    (node.left, node.width) = (Val::Percent(left + (width - bar_w) / 2.0), Val::Percent(bar_w));
-    (node.top, node.height) = (Val::Percent(top), Val::Percent(height));
+    (node.left, node.top, node.width, node.height) = (Val::Percent(rect[0]), Val::Percent(rect[1]), Val::Percent(rect[2]), Val::Percent(rect[3]));
+    // the chip 5/6 of the row's height at its own aspect, as □ Replay's
+    let chip_h = rect[3] / 100.0 * view.y * 10.0 / 12.0;
     commands.entity(e).despawn_related::<Children>();
     commands.entity(e).with_children(|p| {
-        p.spawn((ImageNode::new(img), Node { width: Val::Px(chip_w), height: Val::Px(chip_w / aspect), flex_shrink: 0.0, ..default() }));
+        p.spawn((ImageNode::new(img), Node { width: Val::Px(chip_h * aspect), height: Val::Px(chip_h), flex_shrink: 0.0, ..default() }));
     });
 }
 
@@ -145,5 +138,22 @@ mod tests {
         let (s, it) = item(Last::Keys, &b);
         assert_eq!((s, it.keys.as_slice()), (Style::Keys, ["C".to_string()].as_slice()));
         assert!(legend::chip_image(Style::Ps, &item(Last::Pad(Entity::PLACEHOLDER), &b).1).is_some());
+    }
+
+    /// B1030: at □ Replay's spot when alone, just left of it in its row when both show, the same height, inside the
+    /// window at any aspect.
+    #[test]
+    fn sits_beside_the_replay_hint() {
+        use super::super::instant_replay::hints::top_right;
+        for (w, h) in [(640.0, 480.0), (960.0, 720.0), (1680.0, 720.0), (2520.0, 1080.0), (720.0, 1280.0)] {
+            let view = Vec2::new(w, h);
+            let ask = top_right(3.0, view, 0.0, None);
+            let alone = top_right(5.0, view, 0.0, None);
+            // alone: □ Replay's right edge, row and height
+            assert!((alone[0] + alone[2] - (ask[0] + ask[2])).abs() < 1e-3 && alone[1] == ask[1] && alone[3] == ask[3], "{w}x{h}: {alone:?} {ask:?}");
+            let both = top_right(5.0, view, 0.0, Some(ask));
+            assert!(both[0] > 0.0 && both[0] + both[2] < ask[0] && ask[0] - (both[0] + both[2]) < 2.0, "{w}x{h}: {both:?} {ask:?}");
+            assert!(both[1] == ask[1] && both[3] == ask[3] && (both[2] - alone[2]).abs() < 1e-3, "{w}x{h}");
+        }
     }
 }
