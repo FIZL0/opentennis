@@ -299,6 +299,11 @@ fn hold_banner(g: &mut Game) {
 /// sim never reads the cue.
 fn hold_jingle(mut g: ResMut<Game>) {
     let g = &mut *g;
+    // a replay that won't come after all (its settings changed before it started) gives its jingle back while the
+    // post-point lasts
+    if g.instant.held_jingle.is_some() && g.phase == Phase::Post && !g.instant.replaying && !g.instant.pending && !own_coming(g) {
+        release_jingle(g);
+    }
     if g.jingle.is_none_or(|k| k == 0) {
         return;
     }
@@ -508,7 +513,8 @@ pub(super) fn new_point(g: &mut Game) {
     i.decision.recorded = false;
     i.decision.replay = false;
     (i.cancelled, i.pending, i.shown, i.point_asked, i.own_point) = (false, false, 0, 0, false);
-    // B1064: a held jingle always meets its replay's end first; none outlives its point
+    // B1064: a held jingle whose replay never came doesn't outlive its point (cued now, its BGM hold would last
+    // through the next one)
     i.held_jingle = None;
     i.shot_ticks.clear();
     i.set_up = true;
