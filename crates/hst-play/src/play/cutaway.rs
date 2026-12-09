@@ -60,6 +60,7 @@ impl Director {
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup)
         .add_systems(FixedUpdate, (step, super::replay_camera::step).chain().after(super::simulate).before(super::start_effects));
+    super::replay_camera::shared_plugin(app);
 }
 
 fn setup(mut commands: Commands, args: Res<Args>) {

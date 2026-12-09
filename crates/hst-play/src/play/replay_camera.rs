@@ -547,6 +547,16 @@ impl super::snapshot::Wire for ReplayCamera {}
 
 mod speed_lines;
 
+pub(super) mod shared;
+
+/// B1028a: the match camera kept apart from the replay camera's views while a replay re-runs its point.
+pub(super) fn shared_plugin(app: &mut App) {
+    app.init_resource::<shared::MatchCam>().add_systems(
+        FixedUpdate,
+        (shared::put_back.after(super::remember).before(super::control), shared::keep.after(super::simulate).before(super::cutaway::step)),
+    );
+}
+
 #[cfg(test)]
 mod feel;
 
