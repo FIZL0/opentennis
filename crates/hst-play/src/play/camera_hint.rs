@@ -2,7 +2,9 @@
 //! Select switches the camera (the close one behind the player or the doubles zoom, `alt_camera.rs`: humans on one
 //! team on this machine, offline), a hint over the picture says so, flashing a few times, then goes. B1030: it sits at
 //! the top right in the instant replay's □ Replay hint's style (`instant_replay::hints`), just left of □ Replay when
-//! that shows, else at its spot. Presentation only: nothing here reaches the sim. Off with the Key Hints setting.
+//! that shows, else at its spot; B1050: while the score panel's top block (Sets/Games strip, pills, points) is at the top
+//! right, left of it in the same row (under it when there's no room), and there for the rest of the match's flashes.
+//! Presentation only: nothing here reaches the sim. Off with the Key Hints setting.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -87,12 +89,17 @@ fn draw(
     bind: Option<Res<Bindings>>,
     ask: Option<Res<super::instant_replay::hints::AskSpot>>,
     window: Query<&Window, With<PrimaryWindow>>,
+    panel: Query<(&Node, &Visibility), (With<super::panel::Slot>, Without<Root>)>,
+    mut dodge: Local<Option<[f32; 4]>>,
     mut root: Query<(Entity, &mut Node, &mut Visibility), With<Root>>,
     mut images: ResMut<Assets<Image>>,
     mut shown: Local<String>,
     mut art: Local<Option<(String, Handle<Image>, f32)>>,
 ) {
     let (Ok(win), Ok((e, mut node, mut vis))) = (window.single(), root.single_mut()) else { return };
+    if hint.since.is_none() {
+        *dodge = None;
+    }
     let chip = bind.filter(|_| hint.want).map(|b| item(*last, &b));
     vis.set_if_neq(if chip.is_some() { Visibility::Inherited } else { Visibility::Hidden });
     let Some((style, it)) = chip else { return };
@@ -104,7 +111,14 @@ fn draw(
     let Some((_, img, aspect)) = art.clone() else { return };
     let view = crate::play::widescreen::view_size(win);
     let drop = super::panel::touch_drop(win, crate::play::widescreen::aspect(win));
-    let rect = super::instant_replay::hints::top_right(aspect, view, drop, ask.and_then(|a| a.0));
+    let spot = super::instant_replay::hints::top_right(aspect, view, drop, ask.and_then(|a| a.0));
+    // B1050: the panel's top-right block while the hint is over it, kept (grown) for the match's later flashes
+    let pct = |v: Val| if let Val::Percent(p) = v { Some(p) } else { None };
+    let placed = panel.iter().filter(|(_, v)| **v != Visibility::Hidden).filter_map(|(n, _)| Some([pct(n.left)?, pct(n.top)?, pct(n.width)?, pct(n.height)?]));
+    if let Some(block) = top_right_block(placed).filter(|b| dodge.is_some() || overlaps(spot, *b)) {
+        *dodge = Some(dodge.map_or(block, |d| union(d, block)));
+    }
+    let rect = clear_of(spot, *dodge, view);
     let key = format!("{k} {rect:?}");
     if *shown == key {
         return;
@@ -117,6 +131,36 @@ fn draw(
     commands.entity(e).with_children(|p| {
         p.spawn((ImageNode::new(img), Node { width: Val::Px(chip_h * aspect), height: Val::Px(chip_h), flex_shrink: 0.0, ..default() }));
     });
+}
+
+/// B1050: the bounds (percent of the window: left, top, width, height) of the panel quads placed in the window's top
+/// right quarter and on screen, None when there are none.
+fn top_right_block(placed: impl Iterator<Item = [f32; 4]>) -> Option<[f32; 4]> {
+    placed.filter(|[l, t, w, h]| l + w / 2.0 > 50.0 && t + h / 2.0 < 50.0 && *l < 100.0 && w * h > 0.0).reduce(union)
+}
+
+fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let (l, t) = (a[0].min(b[0]), a[1].min(b[1]));
+    [l, t, (a[0] + a[2]).max(b[0] + b[2]) - l, (a[1] + a[3]).max(b[1] + b[3]) - t]
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+/// B1050: the hint row `rect` moved clear of the panel's top-right `block`: in its own row ending a little left of the
+/// block, or, with no room there, at its own right edge just under the block. As is with no block or none in its way.
+fn clear_of(rect: [f32; 4], block: Option<[f32; 4]>, view: Vec2) -> [f32; 4] {
+    let Some(b) = block.filter(|b| overlaps(rect, *b)) else { return rect };
+    // the gap □ Replay's row keeps between its hints
+    let chip_h = rect[3] / 100.0 * view.y * 10.0 / 12.0;
+    let (gap_x, gap_y) = (chip_h * 0.3 / view.x.max(1.0) * 100.0, chip_h * 0.3 / view.y.max(1.0) * 100.0);
+    let left = b[0] - gap_x - rect[2];
+    if left > 0.0 {
+        [left, rect[1], rect[2], rect[3]]
+    } else {
+        [rect[0], b[1] + b[3] + gap_y, rect[2], rect[3]]
+    }
 }
 
 #[cfg(test)]
@@ -155,5 +199,30 @@ mod tests {
             assert!(both[0] > 0.0 && both[0] + both[2] < ask[0] && ask[0] - (both[0] + both[2]) < 2.0, "{w}x{h}: {both:?} {ask:?}");
             assert!(both[1] == ask[1] && both[3] == ask[3] && (both[2] - alone[2]).abs() < 1e-3, "{w}x{h}");
         }
+    }
+
+    /// B1050: over the panel's top-right block the hint moves left of it in its row, or under it with no room; clear
+    /// of it, as is.
+    #[test]
+    fn keeps_clear_of_the_score_panel() {
+        use super::super::instant_replay::hints::top_right;
+        for (w, h) in [(960.0, 720.0), (1680.0, 720.0)] {
+            let view = Vec2::new(w, h);
+            let spot = top_right(5.0, view, 0.0, None);
+            // a strip across the top right, and a quad of the left block that doesn't count
+            let strip = [spot[0] - 5.0, spot[1] - 2.0, 105.0 - spot[0], spot[3] + 1.0];
+            let block = top_right_block([strip, [1.0, 2.0, 30.0, 5.0], [130.0, 2.0, 10.0, 5.0]].into_iter()).unwrap();
+            assert_eq!(block, strip);
+            let r = clear_of(spot, Some(block), view);
+            assert!(!overlaps(r, block) && r[1] == spot[1] && r[3] == spot[3] && r[2] == spot[2] && r[0] > 0.0, "{w}x{h}: {r:?}");
+            assert!(block[0] - (r[0] + r[2]) < 2.0, "{w}x{h}: right beside it");
+            // no room left of it: under it
+            let wide = [0.5, block[1], 99.5, block[3]];
+            let r = clear_of(spot, Some(wide), view);
+            assert!(!overlaps(r, wide) && r[0] == spot[0] && r[1] > wide[1] + wide[3] && r[1] < 100.0, "{w}x{h}: {r:?}");
+            assert_eq!(clear_of(spot, Some([1.0, 60.0, 10.0, 10.0]), view), spot);
+            assert_eq!(clear_of(spot, None, view), spot);
+        }
+        assert_eq!(top_right_block([[1.0, 2.0, 30.0, 5.0]].into_iter()), None);
     }
 }
