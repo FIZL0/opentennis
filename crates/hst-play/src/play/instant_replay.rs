@@ -256,7 +256,7 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
         i.shown = i.ticks;
     }
     // B1035: the game's own replay starts `OWN_DELAY` ticks after the board's pause ran out, as the original's does
-    if phase == Phase::Post && !i.replaying && !i.pending && i.shown != 0 && i.ticks == i.shown + delay && i.decision.replay && auto {
+    if phase == Phase::Post && !i.replaying && !i.pending && i.shown != 0 && i.ticks >= i.shown + delay && i.decision.replay && auto {
         (i.pending, i.start) = (true, Start::Highlight);
     }
     let can = i.decision.allowed && i.shown != 0;
