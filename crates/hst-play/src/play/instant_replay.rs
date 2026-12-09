@@ -47,6 +47,9 @@ mod voice_tests;
 /// B1051: the reactions around the game's own replay.
 #[cfg(test)]
 mod own_reactions_tests;
+/// B1059: the finish banner around the game's own replay.
+#[cfg(test)]
+mod own_banner_tests;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;

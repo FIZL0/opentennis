@@ -1369,6 +1369,18 @@ impl Finish {
         self.banner = None;
     }
 
+    /// B1059: the finish banner is up (any stage).
+    #[cfg(test)]
+    pub(super) fn banner_up(&self) -> bool {
+        self.banner.is_some()
+    }
+
+    /// B1059: the last shot counts as a counter (a test's way to a finish banner from a bot rally).
+    #[cfg(test)]
+    pub(super) fn mark_counter(&mut self) {
+        self.last.1 = true;
+    }
+
     /// One tick of both banners.
     pub fn tick(&mut self) {
         if let Some((_, _, stage, t)) = &mut self.banner {
