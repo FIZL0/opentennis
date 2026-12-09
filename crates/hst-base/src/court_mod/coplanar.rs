@@ -76,7 +76,7 @@ fn once(pieces: &[Piece], at: &[Vec<Vec3>]) -> HashMap<(usize, u32), Vec3> {
     }
     let mut tris = Vec::new();
     for (k, (p, at)) in pieces.iter().zip(at).enumerate() {
-        for c in p.idx.chunks_exact(3) {
+        for c in p.idx.as_chunks::<3>().0 {
             let Some(at) = c.iter().map(|&i| at.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { continue };
             let at = [at[0], at[1], at[2]];
             let Some(n) = (at[1] - at[0]).cross(at[2] - at[0]).try_normalize() else { continue };
