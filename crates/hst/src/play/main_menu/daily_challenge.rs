@@ -435,9 +435,9 @@ impl Daily {
     fn entry_of(&self, r: &Run, kind: Kind, name: &str) -> Entry {
         let rating = (!r.ratings.is_empty()).then(|| (r.ratings.iter().map(|&x| x as u32).sum::<u32>() / r.ratings.len() as u32) as u16);
         let id = match kind {
-            Kind::Singles => self.saved.id.clone(),
-            Kind::Doubles => pair_id(&self.saved.id),
-            Kind::Team => team_id(&self.saved.id),
+            Kind::Singles => self.player_id(),
+            Kind::Doubles => pair_id(&self.player_id()),
+            Kind::Team => team_id(&self.player_id()),
         };
         let name = match (&r.team, kind) {
             (Some(t), Kind::Doubles | Kind::Team) => t.clone(),
@@ -539,6 +539,17 @@ impl Daily {
             Kind::Singles => tiers_for(&self.saved.day, modded).get(t).map(setup_of),
             Kind::Doubles | Kind::Team => team_setup_for(&self.saved.day, t, modded),
         }
+    }
+}
+
+impl Daily {
+    /// F113: this player's id on the boards: their account's ID when they have one (`net::account`), else the random
+    /// one the Daily keeps (the tests': always the Daily's).
+    pub(super) fn player_id(&self) -> String {
+        if cfg!(test) {
+            return self.saved.id.clone();
+        }
+        crate::net::account::id().unwrap_or_else(|| self.saved.id.clone())
     }
 }
 

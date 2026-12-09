@@ -506,11 +506,15 @@ pub(super) fn typing(
 ) {
     use bevy::input::keyboard::Key;
     // F85: the Daily page's name keys take the keyboard (and a phone's keyboard in the browser)
-    let daily = menu.daily_naming();
+    // F113: the Account code pop-up's code keys too
+    let daily = menu.daily_naming() || menu.account_code_typing();
     if daily != *was {
         *was = daily;
         #[cfg(target_arch = "wasm32")]
         crate::web::code_entry(daily, false);
+    }
+    if menu.account_code_typing() {
+        return super::clubhouse::account_keys(&mut menu, &mut keys, &mut typed, pending.as_deref_mut());
     }
     if daily {
         return super::daily_challenge::name_keys(&mut menu, &mut keys, &mut typed, pending.as_deref_mut());

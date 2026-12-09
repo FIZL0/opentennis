@@ -9,8 +9,10 @@ use super::*;
 
 /// The pop-up's rows.
 const NAME: usize = 0;
-const MORE: usize = 1;
-const ROWS: usize = 2;
+/// F113: Account code (its own pop-up, `account.rs`).
+const ACCOUNT: usize = 1;
+const MORE: usize = 2;
+const ROWS: usize = 3;
 
 /// The chip's words and whether they're the ask (Set your name, in gold): the name, else (still the default one, or
 /// not read yet) the ask.
@@ -23,7 +25,9 @@ pub(super) fn chip_words(m: &Menu) -> (String, bool) {
 
 impl Menu {
     /// Every frame: `online.txt` read for the chip while home is up and it isn't yet.
-    pub(in crate::play::main_menu) fn profile_due(&self, out: &mut Vec<Effect>) {
+    pub(in crate::play::main_menu) fn profile_due(&mut self, out: &mut Vec<Effect>) {
+        // F113: the account's name kept online
+        self.account_code_due(out);
         if on() && self.screen == Screen::Main && self.net.cfg.is_none() {
             out.push(Effect::Online(super::super::online::Fx::Cfg));
         }
@@ -51,6 +55,8 @@ impl Menu {
             out.push(Effect::Sound(1));
         } else if k.ok && row == NAME {
             self.name_keys_from_home(out);
+        } else if k.ok && row == ACCOUNT {
+            self.account_code_open(out);
         } else if k.ok && row == MORE {
             self.club.profile = None;
             self.go_tab(Screen::ModSettings, out);
@@ -75,6 +81,9 @@ impl Menu {
     pub(in crate::play::main_menu) fn profile_legend(&self) -> Option<Vec<(super::super::legend::Act, &'static str)>> {
         use super::super::legend::Act as L;
         let row = self.club.profile?;
+        if let Some(v) = self.account_code_legend() {
+            return Some(v);
+        }
         let mut v = vec![(L::UpDown, "Move")];
         match row {
             NAME => v.push((L::Ok, "Edit")),
@@ -115,7 +124,8 @@ pub(super) fn popup(d: &mut Draw, m: &Menu) {
     d.popup(Some(pointer::Act::Press(Press { back: true, ..Press::default() })));
     let cfg = m.net.cfg.clone().unwrap_or_default();
     let name = if default_name(&cfg.name) { "Set your name".to_string() } else { cfg.name.trim().to_string() };
-    let rows = [format!("Name: {name}"), "More online settings >".to_string()];
+    let code = if crate::net::account::current().is_some() { "On" } else { "Off" };
+    let rows = [format!("Name: {name}"), format!("Account code: {code}"), "More online settings >".to_string()];
     let (sw, sh) = (300.0, 74.0 + 40.0 * ROWS as f32 + 18.0);
     let [sx, sy] = [320.0 - sw / 2.0, 224.0 - sh / 2.0];
     d.box3([sx, sy, sw, sh], 14.0, [Some(INK), Some(WHITE), Some(super::super::CREAM)], 128.0);
@@ -128,7 +138,9 @@ pub(super) fn popup(d: &mut Draw, m: &Menu) {
     let help = match row {
         _ if m.online_rows_locked() => "Change these outside a lobby or a match's setup.",
         NAME => "Other players and the Daily leaderboard see this name.",
+        ACCOUNT => "Optional: keep your name and leaderboard ID on any install.",
         _ => "Relay, Chat and Netplay delay in Settings.",
     };
     d.label(help, sx + sw / 2.0, sy + sh - 30.0, 10.0, sw - 20.0, super::super::BROWN);
+    super::account::popup(d, m);
 }
