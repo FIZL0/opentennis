@@ -641,7 +641,7 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
     q(BAR, [48, 0, 16, 64], r(384, 0, 256, 64), WHITE, 128);
     match v.by {
         // B1068: "P2 paused" in the pauser's colour, 24 px high as the rules, its middle where "Paused" is wide
-        Some(s) => q(Tex::Own(PAUSED_BY + s), [0, 0, 256, 32], TOP_WORDS, pauser::tint(super::main_menu::COLOURS[s]), 128),
+        Some(s) => q(Tex::Own(PAUSED_BY + s), [0, 0, 256, 32], TOP_WORDS, super::main_menu::COLOURS[s], 128),
         None => q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128),
     }
     q(TEXT, [(v.sets_to_win * 2 - 2) * 16, 40, 16, 24], r(176, 24, 16, 24), [127.0, 59.0, 59.0], 128);
@@ -1344,7 +1344,7 @@ mod tests {
         let (plain, _) = scene(&view(), &around(SCREENS[0]));
         let (by2, _) = scene(&View { by: Some(1), ..view() }, &around(SCREENS[0]));
         let words = |qs: &[Quad]| qs.iter().filter(|q| matches!(q.tex, Tex::Own(k) if k >= PAUSED_BY)).map(|q| (q.tex, q.dst, q.rgb)).collect::<Vec<_>>();
-        let orange = pauser::tint(super::super::main_menu::COLOURS[1]);
+        let orange = super::super::main_menu::COLOURS[1];
         assert_eq!(words(&plain), []);
         assert_eq!(words(&by2), [(Tex::Own(PAUSED_BY + 1), TOP_WORDS, orange)], "only the top bar's words");
         let paused = |qs: &[Quad]| qs.iter().any(|q| q.tex == TEXT && q.src == [0.0, 0.0, 64.0, 32.0]);
@@ -1352,7 +1352,7 @@ mod tests {
         let hands = |qs: &[Quad]| qs.iter().filter(|q| q.tex == HAND).map(|q| (q.dst, q.rgb)).collect::<Vec<_>>();
         let (h_plain, h2) = (hands(&plain), hands(&by2));
         assert_eq!((h_plain.len(), h2.len()), (1, 1), "one hand");
-        assert_eq!((h_plain[0].0, h_plain[0].1, h2[0].0, h2[0].1), (h_plain[0].0, WHITE, h_plain[0].0, orange), "same place, 2P's colour");
+        assert_eq!((h_plain[0].0, h_plain[0].1, h2[0].0, h2[0].1), (h_plain[0].0, WHITE, h_plain[0].0, pauser::tint(orange)), "same place, 2P's colour");
         assert_eq!(by2.iter().filter(|q| q.tex == PILL).count(), plain.iter().filter(|q| q.tex == PILL).count(), "no tag's pill");
     }
 

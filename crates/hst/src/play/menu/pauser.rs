@@ -49,7 +49,7 @@ pub(super) fn top_words(tex: super::Tex, first: usize) -> bool {
     matches!(tex, super::Tex::Own(k) if (first..first + WORDS.len()).contains(&k))
 }
 
-/// A player's `colour` lifted halfway to white, so the mid-grey hand and the grey-on-white words read in it.
+/// A player's `colour` lifted halfway to white, so the mid-grey hand reads in it (the top bar's words take it as is).
 pub(super) fn tint(colour: [f32; 3]) -> [f32; 3] {
     colour.map(|c| (c + 128.0) / 2.0)
 }
