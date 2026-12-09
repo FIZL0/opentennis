@@ -6,7 +6,7 @@
 //!
 //! Behind it the confirm screen's court pictures (`MENU/WALL/COURTnn.XB`, read with the menus: nothing more to load)
 //! fill the window, still, crossfading slowly from court to court, dimmed and softened (568×256 is soft blown up
-//! to a big window), court mods with their own picture among them; the site's logo (`web/logo.svg`) over them.
+//! to a big window), court mods with their own picture among them; the site's logo (`crates/hst/icon/logo.png`) over them.
 //!
 //! B581: a newer version out (`crate::update::latest`) puts a card in the top right corner with the main menu's
 //! Update row's button in it (Update installs, Download opens the release page, Refresh reloads the page): △ or a
@@ -19,9 +19,9 @@ use bevy::prelude::*;
 use super::{COURTS, Dev, Draw, Effect, INK, Menu, Press, Screen, Tex, WHITE, court_pic, pointer};
 use hst_base::widescreen::Anchor;
 
-/// `web/logo.svg` drawn 640 wide (`rsvg-convert -w 640 web/logo.svg -o crates/hst/assets/logo.png`).
+/// `crates/hst/icon/logo.png` drawn 640 wide (`magick crates/hst/icon/logo.png -resize 640x crates/hst/assets/logo.png`).
 const LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo.png");
-const LOGO: [f32; 2] = [640.0, 505.0];
+const LOGO: [f32; 2] = [640.0, 464.0];
 /// Seconds a court is up, and the crossfade into the next at its end.
 /// Still, and slow: a moving or quickly changing backdrop is sickening (user 2026-10-16).
 const SHOW: f32 = 20.0;

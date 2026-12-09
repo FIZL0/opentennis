@@ -1,4 +1,4 @@
-// Windows: opentennis.exe's icon (icon/hst.ico, from web/icon.svg) as a resource, compiled with MinGW's windres (tools/build.sh).
+// Windows: opentennis.exe's icon (icon/hst.ico, from icon/icon.png) as a resource, compiled with MinGW's windres (tools/build.sh).
 // B302: the git commit for the main menu's version corner (HST_COMMIT), "unknown" outside a git checkout.
 // P59: release builds only (every shipped build and tools/shot.sh's): watching .git/logs/HEAD rebuilt hst's test
 // binary on every commit in the shared checkout; dev/test builds say "dev".
