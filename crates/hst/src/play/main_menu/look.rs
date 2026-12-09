@@ -131,6 +131,66 @@ pub(super) fn glyph_w(i: u8, h: f32) -> f32 {
     h * legend::glyph_aspect(legend::last_style(), i)
 }
 
+/// B1072: the baked key art ([`glyph`]'s `i`) of the button legend act `a`, as the legend shows it: ✕, △, □, Select,
+/// L3, ○, Start (the keyboard's N) and Start as Done (Enter); none for an act a pill doesn't stand for.
+pub(super) fn act_glyph(a: legend::Act) -> Option<u8> {
+    use legend::Act as A;
+    Some(match a {
+        A::Ok => 2,
+        A::Card => 3,
+        A::Page => 4,
+        A::Hand => 7,
+        A::Mode => legend::MODE_GLYPH,
+        A::Back => legend::BACK_GLYPH,
+        A::Name => legend::NAME_GLYPH,
+        A::Go => legend::GO_GLYPH,
+        _ => return None,
+    })
+}
+
+/// B1072: the button a pill's tap presses (`k`: △, □, Select, L3, ○ or Start), as its key art's [`act_glyph`]; none
+/// for ✕ and the arrows (a pill chosen with them is the cursor's).
+pub(super) fn press_glyph(k: super::Press) -> Option<u8> {
+    use legend::Act as A;
+    let a = [(k.card, A::Card), (k.page, A::Page), (k.hand, A::Hand), (k.mode, A::Mode), (k.back, A::Back), (k.name, A::Name)].into_iter().find(|x| x.0)?.1;
+    act_glyph(a)
+}
+
+/// [`press_glyph`] of the press a pointer act `a` sends.
+pub(super) fn tap_glyph(a: pointer::Act) -> Option<u8> {
+    match a {
+        pointer::Act::Press(k) | pointer::Act::Row(_, k) | pointer::Act::Lobby(_, k) => press_glyph(k),
+        _ => None,
+    }
+}
+
+/// B1072: the room a key glyph `i` and its gap take before words at `size` ([`keyed_words`]); none: no room.
+pub(super) fn key_room(i: Option<u8>, size: f32) -> f32 {
+    i.map_or(0.0, |i| glyph_w(i, size * KEY_H) + size * KEY_GAP)
+}
+
+/// A pill's key glyph's height and its gap to the words, in words' sizes.
+const KEY_H: f32 = 1.2;
+const KEY_GAP: f32 = 0.35;
+
+/// B1072: `words` at `size` in pill `b` after the key glyph `i` (none: the words alone) in the device last used's style,
+/// the two centred together as one; the words squeezed across where they'd not fit.
+pub(super) fn keyed_words(d: &mut Draw, b: [f32; 4], i: Option<u8>, words: &str, size: f32, ink: [f32; 3]) {
+    keyed_words_in(d, legend::last_style(), b, i, words, size, ink);
+}
+
+/// [`keyed_words`] in `style` (a player's own device's).
+pub(super) fn keyed_words_in(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4], i: Option<u8>, words: &str, size: f32, ink: [f32; 3]) {
+    let gh = (size * KEY_H).min(h * 0.8);
+    let (kw, gap) = i.map_or((0.0, 0.0), |i| (gh * legend::glyph_aspect(style, i), size * KEY_GAP));
+    let ww = d.width(words, size).min((w - size * 0.3 - kw - gap).max(1.0));
+    let x0 = x + (w - kw - gap - ww) / 2.0;
+    if let Some(i) = i {
+        d.q(Tex::Glyph(style, i), [0.0; 4], [x0, y + (h - gh) / 2.0, kw, gh], WHITE, 128.0);
+    }
+    d.label(words, x0 + kw + gap + ww / 2.0, y + (h - size) / 2.0, size, ww, ink);
+}
+
 /// How a row of tab pills draws: the top bar's (grey, the chosen one yellow) or a header strip's (translucent dark,
 /// the chosen one white).
 #[derive(Clone, Copy, PartialEq)]
@@ -342,3 +402,7 @@ pub(super) fn wrap(d: &Draw, s: &str, w: f32, size: f32, max: usize) -> Vec<Stri
     }
     lines
 }
+
+#[cfg(test)]
+#[path = "pill_keys_tests.rs"]
+mod pill_keys_tests;
