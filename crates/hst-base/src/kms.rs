@@ -7,7 +7,8 @@
 //!
 //! The probe ([`open`]) is what `fbdev::wanted` asks when there is no `/dev/fb0`: it takes a card only with a connected
 //! screen it can be the master of, so an ARM desktop with a DRM card and no screen, or with a compositor holding it
-//! (an SSH or TTY shell), still goes to winit. `HST_FBDEV=fb` keeps the framebuffer path without probing.
+//! (an SSH or TTY shell), still goes to winit; a machine with `/dev/fb0` (muOS, Knulli) never probes and keeps the
+//! framebuffer path.
 
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
@@ -124,10 +125,8 @@ struct Api {
     gbm_bo_get_height: unsafe extern "C" fn(*mut c_void) -> u32,
     /// optional: without it a flip is waited for right away, as on a two-buffer surface
     gbm_has_free_buffers: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
-    /// optional (libdrm 2.4.97+): whether this fd is the display's master; without it the probe doesn't check
-    is_master: Option<unsafe extern "C" fn(c_int) -> c_int>,
-    /// optional: become the master (root only while another program holds it)
-    set_master: Option<unsafe extern "C" fn(c_int) -> c_int>,
+    /// succeeds if this fd is (or could become) the display's master; fails while another program holds the display
+    set_master: unsafe extern "C" fn(c_int) -> c_int,
 }
 
 /// dlopen the first of `names` that loads.
@@ -184,10 +183,7 @@ impl Api {
             gbm_bo_get_height: sym!(gbm, "gbm_bo_get_height"),
             // SAFETY: gbm_surface_has_free_buffers(struct gbm_surface *) -> int, or absent
             gbm_has_free_buffers: unsafe { optional(gbm, c"gbm_surface_has_free_buffers") },
-            // SAFETY: drmIsMaster(int fd) -> int, or absent
-            is_master: unsafe { optional(drm, c"drmIsMaster") },
-            // SAFETY: drmSetMaster(int fd) -> int, or absent
-            set_master: unsafe { optional(drm, c"drmSetMaster") },
+            set_master: sym!(drm, "drmSetMaster"),
         })
     }
 }
@@ -206,6 +202,9 @@ struct Scan {
     /// DRM framebuffer ids by GBM buffer.
     fbs: HashMap<usize, u32>,
     warned: bool,
+    /// The buffer on the screen when a flip didn't land: it may still be shown, so it goes back to GBM only once the
+    /// next mode set has replaced it.
+    stale: *mut c_void,
 }
 
 /// The display: a DRM card with a connected screen, its mode and CRTC, and the GBM device on it.
@@ -277,23 +276,20 @@ fn pick(outputs: &[Output], crtcs: &[u32]) -> Result<(u32, u32, ModeInfo), Refus
     Err(refusal)
 }
 
-/// Whether the framebuffer/KMS plugin stands in for winit: `HST_FBDEV` (`0` winit; `1` or `fb` the plugin) decides
+/// Whether the framebuffer/KMS plugin stands in for winit: `HST_FBDEV` (`0` winit, `1` the plugin) decides
 /// if set; otherwise only with no display server (`display`: a Wayland or X variable is set) and a framebuffer
 /// (`fb`) or a KMS screen (`kms`, asked last: it opens the card).
 pub fn wanted(env: Option<&str>, display: bool, fb: bool, kms: impl FnOnce() -> bool) -> bool {
     match env {
-        Some("1" | "fb") => true,
+        Some("1") => true,
         Some("0") => false,
         _ => !display && (fb || kms()),
     }
 }
 
-/// The KMS screen, looked for once (`fbdev::wanted` and `fbdev::plugin` both ask); `HST_FBDEV=fb` skips it.
+/// The KMS screen, looked for once (`fbdev::wanted` and `fbdev::plugin` both ask, only where there's no `/dev/fb0`).
 pub fn open() -> Option<&'static Kms> {
     static KMS: OnceLock<Result<Kms, Refusal>> = OnceLock::new();
-    if std::env::var("HST_FBDEV").is_ok_and(|v| v == "fb") {
-        return None;
-    }
     KMS.get_or_init(probe).as_ref().ok()
 }
 
@@ -321,7 +317,7 @@ pub fn probe() -> Result<Kms, Refusal> {
                     continue;
                 }
                 hook();
-                let scan = Mutex::new(Scan { surface: std::ptr::null_mut(), current: std::ptr::null_mut(), pending: std::ptr::null_mut(), pending_n: 0, shown: false, fbs: HashMap::new(), warned: false });
+                let scan = Mutex::new(Scan { surface: std::ptr::null_mut(), current: std::ptr::null_mut(), pending: std::ptr::null_mut(), pending_n: 0, shown: false, fbs: HashMap::new(), warned: false, stale: std::ptr::null_mut() });
                 return Ok(Kms { api, fd, device, connector, crtc, mode, scan });
             }
             Err(r) => {
@@ -344,9 +340,10 @@ fn open_card(api: &Api, path: &str) -> Result<(c_int, u32, u32, ModeInfo), Refus
     }
     // SAFETY: an open DRM fd
     let found = unsafe { outputs(api, fd) }.and_then(|(outs, crtcs)| pick(&outs, &crtcs)).and_then(|s| {
-        // the first opener of a card nobody holds is its master; under a compositor only root could take it over
+        // the first opener of a card nobody holds is its master (setting it again succeeds); while another program
+        // (a desktop's compositor) holds the display it fails
         // SAFETY: an open DRM fd
-        let master = unsafe { api.is_master.is_none_or(|is| is(fd) != 0 || api.set_master.is_some_and(|set| set(fd) == 0)) };
+        let master = unsafe { (api.set_master)(fd) } == 0;
         if master { Ok(s) } else { Err(Refusal::NotMaster) }
     });
     match found {
@@ -498,9 +495,10 @@ unsafe fn land(k: &Kms, scan: &mut Scan) {
         }
     }
     if FLIPPED.load(Ordering::Acquire) != n {
+        // the next frame sets the mode instead (no flip is queued until then, so `stale` is free)
         scan.shown = false;
-    }
-    if !scan.current.is_null() {
+        scan.stale = scan.current;
+    } else if !scan.current.is_null() {
         // SAFETY: a buffer of this surface, locked by `flip`
         unsafe { (k.api.gbm_release_buffer)(scan.surface, scan.current) };
     }
@@ -561,6 +559,9 @@ fn flip() {
             warn!("kms: drmModeSetCrtc failed: {} (another program holds the display?)", std::io::Error::last_os_error());
         }
         scan.shown = r == 0;
+        if r == 0 && !scan.stale.is_null() {
+            (api.gbm_release_buffer)(scan.surface, std::mem::replace(&mut scan.stale, std::ptr::null_mut()));
+        }
         if !scan.current.is_null() {
             (api.gbm_release_buffer)(scan.surface, scan.current);
         }
@@ -631,7 +632,6 @@ mod tests {
         // HST_FBDEV decides
         assert!(!wanted(Some("0"), false, true, probe(true)));
         assert!(wanted(Some("1"), true, false, probe(false)));
-        assert!(wanted(Some("fb"), true, false, probe(false)));
         assert!(!asked.get());
     }
 

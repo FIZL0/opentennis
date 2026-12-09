@@ -18,9 +18,8 @@ use wgpu::rwh;
 const FB: &str = "/dev/fb0";
 
 /// No display server to open a window on, but a framebuffer or (B1040) a KMS screen: winit would panic, so this
-/// plugin runs instead. `HST_FBDEV=1` forces it (KMS if there's a screen, else the framebuffer), `HST_FBDEV=fb` forces
-/// the framebuffer, `HST_FBDEV=0` keeps winit. The KMS probe is asked last and only with no framebuffer, so a machine
-/// with a framebuffer, or with no connected screen it could drive, chooses as before.
+/// plugin runs instead. `HST_FBDEV=1` forces it, `HST_FBDEV=0` keeps winit. The KMS probe is asked only where there's
+/// no framebuffer, so a machine with one, or with no connected screen it could drive, chooses as before.
 pub fn wanted() -> bool {
     let set = |v: &str| std::env::var_os(v).is_some_and(|v| !v.is_empty());
     let display = set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET") || set("DISPLAY");
@@ -74,8 +73,8 @@ fn fb_size() -> Option<(u32, u32)> {
 
 /// Stands in for winit: sizes the primary window to the framebuffer, gives the renderer its handles, runs the loop.
 pub fn plugin(app: &mut App) {
-    // B1040: KMS (GBM and page flips) where the probe found a screen, else the framebuffer
-    let kms = crate::kms::open();
+    // B1040: with no framebuffer, KMS (GBM and page flips) where the probe found a screen; with one, as before
+    let kms = if std::path::Path::new(FB).exists() { None } else { crate::kms::open() };
     let size = match kms {
         Some(k) => Some(k.size()),
         None => {
