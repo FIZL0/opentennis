@@ -118,7 +118,7 @@ the front-end into its `play` module (`mod play { pub use hst_play::play::*; pub
 
 - `main.rs` startup, disc load, auto_shot, wasm entry `run` · `play/main_menu.rs` + `play/main_menu/` the front-end
   (menu rows of the legend in `main_menu/legend.rs`; Mods → Installed → Texture packs' list in `main_menu/mods_screen/packs.rs`) · `play/menu.rs` the in-match pause screen (embeds the options
-  pages; `menu/pauser.rs` F108 who paused, tag + half-second guard on the other players' presses) · `loading.rs` · `sandbox.rs` · `mash.rs` · `update.rs` self-updater
+  pages; `menu/pauser.rs` F108 who paused, tag + half-second guard on the other players' presses) · `loading.rs` · `sandbox.rs` · `mash.rs` · `asset_write.rs` B1037 asset fields written only when they change · `update.rs` self-updater
 - `play/main_menu/safe_reach.rs` (B924) the window and touch pad around the menus' view in menu units: backdrop out to the window's edges, Clubhouse room under the pad's shoulder row, header clear of the face buttons
 - `play/main_menu/online/cup.rs` online tournament (F9): lobby Tournament mode, host's cup sent to every machine, entrants pick on their own select, watchers
 - `play/main_menu/online/team.rs` online Team up (F34): lobby players in doubles vs the computer sharing a Gauntlet run or Challenge list; host's line-up per match, guests follow the run (`Room::team`/`run`); F43 Team up Daily challenge mode (TEAM_DAILY): the host's team run page over the lobby, doubles tiers with a second CPU per tier

@@ -20,6 +20,8 @@
 // hst-play (P61: the match, `mode`, `preload`), re-exported so `crate::audio`, `crate::play::…` resolve here
 pub use hst_play::*;
 
+// B1037: asset fields written only when they change
+mod asset_write;
 mod challenge_career;
 // B1002: a lost graphics device recovers with lighter graphics
 mod gpu_recover;
@@ -1749,8 +1751,10 @@ fn clouds(
         for (c, base) in children.iter().zip(&v.1) {
             // VU1 (flag bit 0): A = vc.a·mat.a·fade, highlight 0; the weather tint scales the light colour, the same
             // product (court 10 GS dump, research/journal/2026-10-07-p17-court-rendering/scripts/p17s7_cloud_gs.py)
-            if let Some(mut m) = parts.get(c).ok().and_then(|m| materials.get_mut(&m.0)) {
-                m.uniform.color = (base.truncate() * tint).extend(base.w * fade);
+            // B1037: only a changed colour is written (a written material re-makes its uniforms and bind group)
+            if let Ok(m) = parts.get(c) {
+                let color = (base.truncate() * tint).extend(base.w * fade);
+                asset_write::write_if_changed(&mut materials, &m.0, color, |m| m.uniform.color, |m, c| m.uniform.color = c);
             }
         }
     }
