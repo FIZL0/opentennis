@@ -77,3 +77,27 @@ fn two_lone_quickplay_lobbies_merge() {
     assert!(two.iter().all(|&b| b), "still two lobbies of one after {:?}", t.elapsed());
     assert_eq!(merged.iter().filter(|&&m| m).count(), 1, "exactly one side left its lobby");
 }
+
+/// B1048: a lone lobby whose host misses one ping (a slow network) is tried again on a later look, not passed over
+/// for good: two players who pressed Match together still end up in one lobby.
+#[test]
+fn a_missed_ping_is_tried_again_next_look() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let pings = std::sync::Arc::new(AtomicUsize::new(0));
+    let p = pings.clone();
+    let look = super::looks(
+        "b".into(),
+        quick_room(true, 1),
+        Vec::new(),
+        || -> Vec<super::Board<'static>> { vec![Box::pin(async { vec![lone("c", true, 1)] })] },
+        Vec::new,
+        // the host of "c" doesn't answer the first ping, then does
+        move |id: String| {
+            let n = p.fetch_add(1, Ordering::SeqCst);
+            async move { id == "c" && n > 0 }
+        },
+    );
+    let found = rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), look).await });
+    assert_eq!(found.ok().map(|l| l.id), Some("c".into()), "\"c\" passed over for good after {} ping(s)", pings.load(Ordering::SeqCst));
+}
