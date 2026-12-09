@@ -194,6 +194,8 @@ pub(super) struct Personal {
     press: bool,
     /// It plays (chosen, and the match can have it).
     showing: bool,
+    /// B1067: who is human, by seat, last tick (none before the match's first).
+    seats: Option<[bool; 4]>,
 }
 
 /// Each team's half (team 0's first) while split: the alternate camera behind that team's human (or B658 the doubles
@@ -274,7 +276,16 @@ fn step(
     let press = std::mem::take(&mut p.press);
     if g.is_added() {
         p.on = start_on();
+        p.seats = None;
     }
+    // B1067: a player joining or leaving mid-match drops the split for the shared camera, as at the match's start
+    let n = g.players.len();
+    let seats = std::array::from_fn(|s| (0..n).any(|i| pads.slot_of(i, n) == Some(s)));
+    if p.seats.is_some_and(|was| was != seats) && p.on {
+        info!("split view off: the players changed");
+        p.on = false;
+    }
+    p.seats = Some(seats);
     // B661: from the match point's end (the game-set-match call, the celebration, the result) the one full picture;
     // the next match starts on the shared camera, as every match does
     if g.score.match_over {
@@ -296,7 +307,6 @@ fn step(
         return;
     }
     let mut t = StickTurn::default();
-    let n = g.players.len();
     for i in 0..n {
         if let Some(s) = pads.slot_of(i, n) {
             t.0[s] = (g.players[i].end < 0.0) != own_camera::flipped(&g, i);
@@ -469,6 +479,11 @@ mod tests {
 
     /// A match app (singles: both human, doubles: all CPUs), this module's plugin added or not.
     fn match_app(split: bool, singles: bool, seats: [bool; 4]) -> App {
+        match_app_with(split, singles, seats, false)
+    }
+
+    /// `match_app`, with the alternate camera's plugin too or not.
+    fn match_app_with(split: bool, singles: bool, seats: [bool; 4], alt: bool) -> App {
         use super::super::*;
         use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
         let mut app = App::new();
@@ -481,6 +496,10 @@ mod tests {
         app.add_plugins((cutaway::plugin, change_ends::plugin, own_camera::plugin, tick_input::plugin));
         if split {
             app.add_plugins(super::plugin);
+        }
+        if alt {
+            app.init_asset::<crate::gs::GsMaterial>();
+            app.add_plugins(alt_camera::plugin);
         }
         app.add_systems(Startup, setup);
         let time = |mut g: ResMut<Game>| g.match_stats.tick();
@@ -621,5 +640,76 @@ mod tests {
                 assert!(eye[2] * z > 0.0 && eye[2].abs() > z.abs(), "tick {tick}: team {team}'s eye {eye:?}, its human at z {z}");
             }
         }
+    }
+
+    /// B1067: 1P on the alternate camera against the computer, and a 2P joins mid-match: the alternate camera and any
+    /// split go, the shared camera is back, and Select splits from there with each half behind its own human
+    /// (skipped without the ISO).
+    #[test]
+    fn a_player_joining_drops_the_alternate_camera() {
+        use super::super::*;
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut a = match_app_with(true, true, [true, false, false, false], true);
+        a.world_mut().run_schedule(FixedUpdate);
+        a.world_mut().resource_mut::<alt_camera::AltCamera>().select();
+        for _ in 0..40 {
+            a.world_mut().run_schedule(FixedUpdate);
+        }
+        let shown = |a: &App| {
+            let w = a.world();
+            own_camera::shown(w.resource::<Game>(), w.get_resource::<OwnCam>()).1
+        };
+        assert!(a.world().resource::<alt_camera::AltCamera>().chosen(), "the alternate camera is on");
+        assert_ne!(shown(&a), a.world().resource::<Game>().cam.view, "the alternate camera shows");
+        // 2P joins (the drop-in's seats taking effect)
+        a.world_mut().resource_mut::<Pads>().seats = Some([true, true, false, false]);
+        a.world_mut().run_schedule(FixedUpdate);
+        let w = a.world();
+        assert!(!w.resource::<alt_camera::AltCamera>().chosen(), "the alternate camera is off");
+        assert!(w.get_resource::<OwnCam>().is_none_or(|o| o.alt.is_none()), "no alternate view left behind");
+        assert_eq!(shown(&a), a.world().resource::<Game>().cam.view, "the shared camera shows");
+        assert!(!a.world().resource::<super::Personal>().showing, "no split");
+        // Select splits, each half behind its own human
+        a.world_mut().resource_mut::<super::Personal>().press = true;
+        for tick in 0..60 {
+            a.world_mut().run_schedule(FixedUpdate);
+            let w = a.world();
+            if !matches!(w.resource::<Game>().phase, Phase::Serve | Phase::Rally) {
+                continue;
+            }
+            assert!(w.resource::<super::Personal>().showing, "tick {tick}: split");
+            assert!(super::plain_play(w), "tick {tick}: each half shows its own camera");
+            let (g, t) = (w.resource::<Game>(), w.resource::<super::TeamCams>());
+            assert_eq!(t.0.len(), 2);
+            for i in 0..2 {
+                let (z, eye) = (g.players[i].pos[2], t.0[i].now.eye);
+                assert!(eye[2] * z > 0.0 && eye[2].abs() > z.abs(), "tick {tick}: player {i}'s eye {eye:?}, at z {z}");
+            }
+        }
+    }
+
+    /// B1067: split, and 2P hands their seat back mid-match: the split goes and the shared camera is back (skipped
+    /// without the ISO).
+    #[test]
+    fn a_player_leaving_drops_the_split() {
+        use super::super::*;
+        if !hst_data::fixture::has_iso() {
+            return;
+        }
+        let mut a = match_app_with(true, true, [true, true, false, false], true);
+        a.world_mut().run_schedule(FixedUpdate);
+        a.world_mut().resource_mut::<super::Personal>().on = true;
+        for _ in 0..10 {
+            a.world_mut().run_schedule(FixedUpdate);
+        }
+        assert!(a.world().resource::<super::Personal>().showing);
+        a.world_mut().resource_mut::<Pads>().seats = Some([true, false, false, false]);
+        a.world_mut().run_schedule(FixedUpdate);
+        let w = a.world();
+        assert!(!w.resource::<super::Personal>().showing && !w.resource::<super::Personal>().on, "no split");
+        assert!(!w.resource::<alt_camera::AltCamera>().chosen(), "and no alternate camera");
+        assert!(w.get_resource::<OwnCam>().is_none_or(|o| o.alt.is_none()));
     }
 }

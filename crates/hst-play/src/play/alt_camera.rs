@@ -54,12 +54,25 @@ pub(super) struct AltCamera {
     move_in: Option<(View, [f32; 3])>,
     /// B667: online, the newest tick it stepped (the lockstep's pad log length).
     tick: usize,
+    /// B1067: the humans playing on this machine last tick (none before the match's first).
+    locals: Option<Vec<usize>>,
 }
 
 impl AltCamera {
     /// The human's alpha this tick (1 when not faded).
     pub(super) fn alpha(&self) -> f32 {
         self.fade.alpha()
+    }
+
+    /// B1067: the alternate camera (or the doubles zoom) is chosen.
+    pub(super) fn chosen(&self) -> bool {
+        self.on
+    }
+
+    /// A Select press for the next tick (tests).
+    #[cfg(test)]
+    pub(super) fn select(&mut self) {
+        self.press = true;
     }
 }
 
@@ -173,7 +186,7 @@ fn step(
     pads: Option<Res<Pads>>,
     np: Option<Res<super::netplay::Netplay>>,
     d: Option<Res<super::cutaway::Director>>,
-    own: Option<ResMut<OwnCam>>,
+    mut own: Option<ResMut<OwnCam>>,
     args: Option<Res<crate::Args>>,
     intro: Option<Res<super::intro::Intro>>,
     mut commands: Commands,
@@ -183,7 +196,14 @@ fn step(
     if g.is_added() {
         alt.on = false;
         alt.start_on = saved(args.as_deref()).unwrap_or_else(touch);
+        alt.locals = None;
     }
+    // B1067: a player joining or leaving mid-match goes back to the shared camera, as at the match's start
+    let now = locals(&g, &pads, np.as_deref());
+    if alt.locals.as_ref().is_some_and(|was| *was != now) {
+        drop_choice(alt, own.as_deref_mut(), &mut commands);
+    }
+    alt.locals = Some(now);
     // B667: online, a rollback's re-run ticks (and a frame with no new tick) don't step it again
     if let Some(np) = np.as_deref() {
         let tick = np.lock.log.len();
@@ -314,6 +334,22 @@ fn step(
             commands.insert_resource(o);
         }
         None => {}
+    }
+}
+
+/// B1067: the humans on this machine changed (a player joined or left): the alternate camera and the start's choice
+/// go, with no glide or fade left over, and the shared camera shows (the human's carrier goes); Select switches from
+/// there as at the match's start. The saved choice stays for the next match.
+fn drop_choice(alt: &mut AltCamera, own: Option<&mut OwnCam>, commands: &mut Commands) {
+    if alt.on || alt.last.is_some() {
+        info!("alternate camera off: the players changed");
+    }
+    *alt = AltCamera { tick: alt.tick, ..default() };
+    if let Some(o) = own {
+        o.alt = None;
+        if o.is_passive() {
+            commands.remove_resource::<OwnCam>();
+        }
     }
 }
 
