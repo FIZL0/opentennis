@@ -2255,13 +2255,13 @@ async fn relay_put(code: &str, ticket: &str) -> Result<(), String> {
     if ticket.parse::<EndpointTicket>().is_ok_and(|t| CODE_SERVER_DOWN.lock().unwrap().contains(&EndpointAddr::from(t).id)) {
         return Err(relay_trouble(None, "unreachable (test)"));
     }
-    relay_put_as(&code_key(code), code, ticket).await
+    relay_put_as(&code_key(code), &format!("lobby code {code}"), ticket).await
 }
 
 /// F113: puts `text` on the pkarr relay under `key` (an account's own record; [`relay_put`]'s put), `what` naming it
 /// in the log.
 async fn relay_put_as(key: &SecretKey, what: &str, text: &str) -> Result<(), String> {
-    let (code, ticket) = (what, text);
+    let ticket = text;
     #[cfg(not(target_arch = "wasm32"))]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let (v, seq) = (dns_txt(ticket), unix_micros());
@@ -2286,7 +2286,7 @@ async fn relay_put_as(key: &SecretKey, what: &str, text: &str) -> Result<(), Str
             Ok(s) => why = relay_trouble(Some(s), ""),
             Err(e) => why = relay_trouble(None, &e.to_string()),
         }
-        bevy::log::warn!("lobby code {code}: {why}");
+        bevy::log::warn!("{what}: {why}");
         // (a browser's failed fetch may be a refusal too)
         if !why.contains("too many") && !cfg!(target_arch = "wasm32") {
             break;

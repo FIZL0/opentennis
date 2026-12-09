@@ -109,7 +109,7 @@ impl Menu {
     fn account_code_enter(&mut self, out: &mut Vec<Effect>) {
         let Some(p) = self.club.account.as_mut() else { return };
         let text = p.typing.as_ref().map(|t| t.0.clone()).unwrap_or_default();
-        if account::Account::from_code(&text).is_none() {
+        if !account::is_code(&text) {
             if out.last() == Some(&Effect::Sound(2)) {
                 out.pop();
             }
@@ -148,7 +148,7 @@ impl Menu {
         use super::super::legend::Act as L;
         let p = self.club.account.as_ref()?;
         if let Some((text, at)) = &p.typing {
-            return Some(osk::legend(*at, account::Account::from_code(text).is_some().then_some("Use")));
+            return Some(osk::legend(*at, account::is_code(text).then_some("Use")));
         }
         Some(vec![(L::UpDown, "Move"), (L::Ok, "Choose"), (L::Back, "Back")])
     }

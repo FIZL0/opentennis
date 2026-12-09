@@ -25,6 +25,10 @@ const LEN: usize = 16;
 const PREFIX: &str = "HST";
 /// An account ID's length (a public key in z-base-32).
 pub const ID_LEN: usize = 52;
+/// Hashes from a code to its key (`Account::of`).
+const STRETCH: u32 = 1 << 14;
+/// The characters of the ID a tag shows (30 bits).
+const TAG_LEN: usize = 6;
 /// Where the code is kept.
 const FILE: &str = "account.txt";
 /// The account's name record is written again this often while the game runs (relay records fade after hours).
@@ -67,7 +71,11 @@ impl Account {
     }
 
     fn of(code: String) -> Self {
-        let seed: [u8; 32] = Sha256::digest(format!("hst-account/1/{code}").as_bytes()).into();
+        // a hash chain, so a search through codes for any of the IDs on the boards costs STRETCH hashes a code
+        let mut seed: [u8; 32] = Sha256::digest(format!("hst-account/1/{code}").as_bytes()).into();
+        for _ in 0..STRETCH {
+            seed = Sha256::digest(seed).into();
+        }
         Account { code, key: SecretKey::from_bytes(&seed) }
     }
 
@@ -88,6 +96,11 @@ impl Account {
     }
 }
 
+/// Whether `text` reads as a code (`Account::from_code`, without making its key).
+pub fn is_code(text: &str) -> bool {
+    canonical(text).is_some()
+}
+
 /// A code's 16 symbols, read from `text` as a person types it (`Account::from_code`).
 fn canonical(text: &str) -> Option<String> {
     let t: String = text.chars().filter(|c| !matches!(c, '-' | ' ' | '_')).collect::<String>().to_ascii_uppercase();
@@ -106,9 +119,9 @@ fn canonical(text: &str) -> Option<String> {
     (t.len() == LEN && t.bytes().all(|b| SYMBOLS.contains(&b))).then_some(t)
 }
 
-/// An account ID's tag: `#` and its first four characters, upper case.
+/// An account ID's tag: `#` and its first [`TAG_LEN`] characters, upper case.
 pub fn tag(id: &str) -> String {
-    format!("#{}", id.chars().take(4).collect::<String>().to_ascii_uppercase())
+    format!("#{}", id.chars().take(TAG_LEN).collect::<String>().to_ascii_uppercase())
 }
 
 /// A board entry id's player part: the id without its signature (`<player>.<signature>` under an account).
@@ -123,9 +136,12 @@ pub fn account_of(id: &str) -> Option<&str> {
     (p.len() >= ID_LEN).then(|| p.get(..ID_LEN).unwrap_or(p))
 }
 
-/// What a signature covers: the board's day, the entry's player part and what the board shows of the run.
+/// What a signature covers: the board's day, the entry's player part, the name and the run (tiers, games, rating, the
+/// characters' numbers). Not the fields newer than a team's partner (shown names, mod ids): a game from before them
+/// writes a slot back without them, which would break the signatures in it.
 fn message(day: &str, player: &str, e: &Entry) -> Vec<u8> {
-    format!("hst-daily/1\n{day}\n{player}\n{}\n{}\n{}\n{}", e.name, e.tiers, e.games[0], e.games[1]).into_bytes()
+    let (r, p) = (e.rating.map_or(-1, i32::from), e.partner.map_or(-1, i32::from));
+    format!("hst-daily/2\n{day}\n{player}\n{}\n{}\n{}\n{}\n{r}\n{}\n{p}", e.name, e.tiers, e.games[0], e.games[1], e.character).into_bytes()
 }
 
 /// `e` signed by `a` for day `day`'s board when its player part is `a`'s (its id then ends in the signature);
@@ -162,10 +178,14 @@ pub fn check(day: &str, e: &Entry) -> Seal {
     if good { Seal::Signed } else { Seal::Forged }
 }
 
-/// The entry as the menus see it: its id without the signature (their own player id compares with it).
+/// The entry as the menus see it: its id without the signature (their own player id compares with it), and no `#` in
+/// its name (only a signed entry wears a tag, `Entry::account_tag`).
 pub fn unsealed(mut e: Entry) -> Entry {
     let n = player(&e.id).len();
     e.id.truncate(n);
+    if e.name.contains('#') {
+        e.name = e.name.replace('#', "");
+    }
     e
 }
 
@@ -257,6 +277,13 @@ pub fn sync(name: &str, default: bool) -> Option<String> {
         return Some(n);
     }
     let now = super::unix_micros();
+    // a code entered whose record had no name: the record stays as it is until the profile's name changes
+    if s.sync.adopt && s.sync.looked {
+        s.sync.adopt = false;
+        if s.sync.online.is_none() {
+            (s.sync.online, s.sync.written) = (Some(name.to_string()), now);
+        }
+    }
     if s.sync.busy || now < s.sync.wait {
         return None;
     }
@@ -275,9 +302,9 @@ pub fn sync(name: &str, default: bool) -> Option<String> {
                 Ok(r) => {
                     let n = r.and_then(|(t, _)| serde_json::from_str::<Record>(&t).ok()).map(|r| r.name).filter(|n| !n.trim().is_empty());
                     s.sync.looked = true;
-                    s.sync.online = n.clone();
-                    if s.sync.adopt {
-                        s.sync.found = n;
+                    match n {
+                        Some(n) if s.sync.adopt => s.sync.found = Some(n),
+                        n => s.sync.online = n,
                     }
                 }
                 Err(e) => {
@@ -298,6 +325,10 @@ pub fn sync(name: &str, default: bool) -> Option<String> {
     super::daily::spawn(async move {
         let r = super::relay_put_as(&key, "account name", &text).await;
         let mut s = STATE.lock().unwrap_or_else(|p| p.into_inner());
+        // another code entered meanwhile: its own sync started over
+        if s.acct.as_ref().is_none_or(|a| a.key.public() != key.public()) {
+            return;
+        }
         s.sync.busy = false;
         match r {
             Ok(()) => (s.sync.online, s.sync.written) = (Some(name), super::unix_micros()),

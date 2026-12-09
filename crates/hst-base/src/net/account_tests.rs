@@ -35,7 +35,7 @@ fn account_id_from_code() {
     assert_eq!(a.id(), again.id());
     assert_eq!(a.id().len(), ID_LEN);
     assert_ne!(Account::from_code("HST-7K3Q-9XMF-2PDA-V4CF").unwrap().id(), a.id());
-    assert_eq!(a.tag(), format!("#{}", a.id()[..4].to_uppercase()));
+    assert_eq!(a.tag(), format!("#{}", a.id()[..6].to_uppercase()));
     assert!(!format!("{a:?}").contains("7K3Q"), "the code never shows in logs");
 }
 
@@ -58,6 +58,9 @@ fn account_signed_entries() {
     assert_eq!(forged(|x| x.name = "SUNNY2".into()), Seal::Forged);
     assert_eq!(forged(|x| x.tiers = 5), Seal::Forged);
     assert_eq!(forged(|x| x.games = [10, 5]), Seal::Forged);
+    assert_eq!(forged(|x| x.rating = Some(99)), Seal::Forged);
+    assert_eq!(forged(|x| x.character = 7), Seal::Forged);
+    assert_eq!(forged(|x| x.partner = Some(1)), Seal::Forged);
     assert_eq!(forged(|x| x.id = player(&x.id).to_string()), Seal::Forged, "no signature");
     assert_eq!(forged(|x| x.id = format!("{}.{}", player(&x.id), "AAAA")), Seal::Forged, "a broken signature");
     // b can't sign under a's ID, nor a's signature hold under b's
@@ -78,6 +81,10 @@ fn account_signed_entries() {
     let mut want = vec![("SUNNY", id.as_str(), Some(a.tag())), ("SUNNY", "0123456789abcdef", None)];
     want.sort();
     assert_eq!(got, want);
+    // an unsigned name can't put on a tag of its own
+    let fake = Entry { name: format!("SUNNY {}", a.tag()), ..entry("fedcba9876543210", "") };
+    let list = readable("20261209", vec![fake]);
+    assert_eq!((list[0].name.clone(), list[0].account_tag()), (format!("SUNNY {}", &a.tag()[1..]), None));
 }
 
 /// A Doubles daily's (`p`) and a team's (`t`) entries sign under the account too and keep their boards; the slot and
@@ -101,4 +108,28 @@ fn account_entries_keep_slots_and_boards() {
     assert_ne!(one.id, two.id);
     let v = merged(vec![one], two.clone());
     assert_eq!(v, [two], "one entry a player, the better run");
+}
+
+/// The brief's check, over the real relays: install 1 makes an account and puts its name on the account's record;
+/// install 2 types the code, finds the same name and ID, and its signed run shows on the (test) board under that
+/// name, ID and tag. Run by hand: `cargo test -p hst-base account_live -- --ignored` (it writes the pkarr relays).
+#[test]
+#[ignore = "writes the pkarr relays"]
+fn account_live_second_install() {
+    let rt = crate::runtime();
+    let one = Account::fresh();
+    let text = serde_json::to_string(&Record { name: "F113 TEST".into() }).unwrap();
+    rt.block_on(super::super::relay_put_as(&one.key, "account name", &text)).unwrap();
+    // the second install knows only the code
+    let two = Account::from_code(&one.code().to_lowercase()).unwrap();
+    assert_eq!(two.id(), one.id());
+    let got = rt.block_on(super::super::relay_get_at(&two.key.public())).unwrap().expect("the name record");
+    let name = serde_json::from_str::<Record>(&got.0).unwrap().name;
+    assert_eq!(name, "F113 TEST");
+    let day = super::super::daily::today();
+    let mut e = entry(&two.id(), &name);
+    assert!(seal(&day, &mut e, &two));
+    let board = rt.block_on(super::super::daily::post(&day, e)).unwrap();
+    let mine = board.iter().find(|x| x.id == one.id()).expect("on the board under the ID");
+    assert_eq!((mine.name.as_str(), mine.account_tag()), ("F113 TEST", Some(one.tag())));
 }

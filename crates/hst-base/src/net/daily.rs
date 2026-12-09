@@ -333,8 +333,10 @@ pub fn readable(day: &str, v: Vec<Entry>) -> Vec<Entry> {
 pub async fn post(day: &str, mut e: Entry) -> Result<Vec<Entry>, String> {
     let (i, doubles) = (slot_of(&e.id), on_doubles(&e));
     // F113: an entry under the player's account goes signed
-    if let Some(a) = super::account::current() {
-        super::account::seal(day, &mut e, &a);
+    let sealed = super::account::current().is_some_and(|a| super::account::seal(day, &mut e, &a));
+    // (an account's run the account in use can't sign: the code changed since the run; the board would drop it)
+    if !sealed && super::account::account_of(&e.id).is_some() && super::account::check(day, &e) != super::account::Seal::Signed {
+        return Err("this run belongs to another account code".into());
     }
     let slot = read(day, i, doubles).await?.map(|(v, _)| v).unwrap_or_default();
     let slot = slot.into_iter().filter(|e| super::account::check(day, e) != super::account::Seal::Forged).collect();
