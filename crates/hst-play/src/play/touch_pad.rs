@@ -55,9 +55,10 @@ pub static BUZZ: AtomicBool = AtomicBool::new(true);
 pub static CLASSIC: AtomicBool = AtomicBool::new(false);
 /// B1004: Fixed Stick: in a match too the stick stays on its circle at the bottom left instead of coming to the thumb.
 pub static FIXED_STICK: AtomicBool = AtomicBool::new(false);
-/// B1004: a match is running (with or without its pause up): Edit Touch Layout opens only then, over the court.
+/// B1004: a match is running (with or without its pause up): Edit Touch Layout opens over the court then, over the
+/// menu's backdrop otherwise (F110).
 static IN_MATCH: AtomicBool = AtomicBool::new(false);
-/// B1004: the drag-to-edit overlay is open (Settings → Gameplay → Edit Touch Layout, from the pause).
+/// B1004: the drag-to-edit overlay is open (Settings → Touch Controls → Edit Touch Layout, from the pause or the menus).
 pub static EDITING: AtomicBool = AtomicBool::new(false);
 /// B1004: the overlay's Done was tapped: the menus save the edited layout (`custom_layout`) with the settings.
 pub static SAVE_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -122,7 +123,7 @@ pub fn set_custom_layout(c: CustomLayout) {
     *CUSTOM.lock().unwrap() = c;
 }
 
-/// Whether a match is running (Edit Touch Layout's row is open).
+/// Whether a match is running (Edit Touch Layout opens over the court, not the menu's backdrop).
 pub fn in_match() -> bool {
     IN_MATCH.load(Ordering::Relaxed)
 }
@@ -704,8 +705,9 @@ fn input(app: &mut App) {
 /// up (`web/touch.js` `hstTouchMenu`), so taps reach its pills.
 fn menu_form(w: &World) {
     let in_match = w.get_resource::<super::Game>().is_some_and(|g| g.match_stats.result.is_none());
-    IN_MATCH.store(in_match, Ordering::Relaxed);
-    if !in_match {
+    // F110: Edit Touch Layout opens from the menus too; a match ending under it (the result screen, back to the menus)
+    // shuts it, its moves undone (`drive`)
+    if IN_MATCH.swap(in_match, Ordering::Relaxed) && !in_match {
         EDITING.store(false, Ordering::Relaxed);
     }
     let on = !in_match
@@ -1600,5 +1602,21 @@ mod tests {
         MENU.store(true, Ordering::Relaxed);
         *LABELS.lock().unwrap() = (false, [const { String::new() }; 8]);
         assert!(rally && asked == [true; 2] && used, "the match never got there (rally {rally}, asked {asked:?}, used up {used})");
+    }
+
+    /// F110: Edit Touch Layout stays open in the menus (no match on), and a match ending under it shuts it.
+    #[test]
+    fn editing_stays_open_outside_a_match_and_shuts_as_one_ends() {
+        use bevy::ecs::system::RunSystemOnce;
+        let _held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let mut w = World::new();
+        IN_MATCH.store(false, Ordering::Relaxed);
+        EDITING.store(true, Ordering::Relaxed);
+        w.run_system_once(menu_form).unwrap();
+        assert!(editing() && !in_match(), "shut in the menus");
+        IN_MATCH.store(true, Ordering::Relaxed);
+        w.run_system_once(menu_form).unwrap();
+        assert!(!editing(), "still open after the match ended");
+        MENU.store(true, Ordering::Relaxed);
     }
 }

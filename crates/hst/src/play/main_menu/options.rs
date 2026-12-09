@@ -67,7 +67,8 @@ pub(super) enum Opt {
     TouchLayout,
     /// B1004: the on-screen stick keeps its circle in a match too.
     TouchFixedStick,
-    /// B1004: drag and size the on-screen pad over the court (from the pause: locked outside a match).
+    /// B1004: drag and size the on-screen pad, over the court from the pause or over the menu's backdrop (F110); locked
+    /// only while the pad isn't on show (a controller took its place).
     TouchEdit,
     /// M172: controllers rumble in a match (`play::rumble`).
     MatchRumble,
@@ -196,7 +197,13 @@ pub(super) fn page(s: Screen) -> &'static [Opt] {
 /// The options the browser build keeps off and locked (B227: Upscaled Downloads, `modstore::install`; P54:
 /// Anti-aliasing on WebGL2, `graphics::webgl2`; M5a: Texture Replacements is open there, for the texture packs).
 pub(super) fn locked(o: Opt) -> bool {
-    cfg!(target_arch = "wasm32") && matches!(o, Downloads) || o == Msaa && crate::graphics::webgl2() || o == TouchEdit && !(super::super::touch_pad::in_match() && super::super::touch_pad::shown())
+    cfg!(target_arch = "wasm32") && matches!(o, Downloads) || o == Msaa && crate::graphics::webgl2() || o == TouchEdit && touch_edit_locked(super::super::touch_pad::shown())
+}
+
+/// F110: Edit Touch Layout opens wherever the on-screen pad is on show (`shown`), in a match or not: locked only
+/// without it, as a controller took its place and there'd be nothing to move.
+fn touch_edit_locked(shown: bool) -> bool {
+    !shown
 }
 
 fn label(o: Opt) -> &'static str {
@@ -301,8 +308,7 @@ fn about(o: Opt) -> &'static str {
         Vibration => vibration_about(),
         TouchLayout => "The on-screen buttons. Standard: Topspin, Slice and Lob in a curve under the right thumb, Pause and Camera at the top left, the emotes at the top right. Classic: the four buttons in a diamond, the small ones along the top.",
         TouchFixedStick => "On: the stick stays in its circle at the bottom left during a match too. Off: it comes to wherever your left thumb lands.",
-        TouchEdit if locked(o) => "Drag the stick and the buttons where your thumbs want them, and size them, over the court. Open it from the pause menu during a match, with the on-screen buttons showing.",
-        TouchEdit => "Drag the stick and the buttons where your thumbs want them, and size them, over the court. Tap one, then − or + to size it; Reset puts them back; Done saves.",
+        TouchEdit => "Drag the stick and the buttons where your thumbs want them, and size them. Tap one, then - or + to size it; Reset puts them back; Done saves, Back leaves them as they were.",
         MatchRumble => "Controllers rumble in a match: hard on a mistimed or framed hit, a short crisp tick on a sweet-spot hit, a thump when a hard serve lands (the receiver's, and softer the server's) and when the ball hits you. Your own controller only; never in replays.",
         MatchSpeed => "How many times a second the match moves on. 60 Hz is the US and Japanese game. 50 Hz is the European original (Everybody's Tennis), retimed by its makers for 50 Hz television: the same game at its own timing, from the European disc's data, so it shows once that disc is here (the game's own, or beside it). Online, the lobby always plays its host's speed.",
         InstantReplays => "On: the game shows its own instant replays of great points, and you can ask for the last point's replay after it ends. Asked Only: only the replays you ask for. Off: no replays at all. Online, the lobby plays its host's choice.",
@@ -788,7 +794,7 @@ impl Settings {
     pub(super) fn value(&self, o: Opt) -> String {
         let g = &self.graphics;
         match o {
-            TouchEdit => if locked(o) { "In match".into() } else { "Edit".into() },
+            TouchEdit => if locked(o) { "Off" } else { "Edit" }.into(),
             _ if locked(o) => "Off".into(),
             Display => if g.windowed { "Window" } else { "Fullscreen" }.into(),
             Aspect => ASPECTS[self.aspect as usize].into(),
@@ -1412,6 +1418,10 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let opts = page(m.screen);
     let z = zoom(&m.grid).1;
     look::backdrop(d);
+    // F110: Edit Touch Layout opened from the menus: the backdrop alone under the pad being edited
+    if super::super::touch_pad::editing() && !super::super::touch_pad::in_match() {
+        return;
+    }
     let n0 = d.out.len();
     let (list, side) = chrome(d, m, opts.len(), page_name(m.screen), "Changes apply right away");
     let top = page_view(m);
@@ -2969,5 +2979,15 @@ mod tests {
         }
         assert_eq!(page(Screen::TouchControls), touch_rows(super::super::touch_page()));
         assert_eq!(page_name(Screen::TouchControls), "Touch Controls");
+    }
+
+    /// F110: Edit Touch Layout isn't locked on a touch screen (the pad on show) with no match on (none runs in a
+    /// test), only while the pad's hidden; its help says nothing of the pause menu.
+    #[test]
+    fn touch_edit_opens_outside_a_match() {
+        assert!(!super::super::super::touch_pad::in_match());
+        assert!(!touch_edit_locked(true));
+        assert!(touch_edit_locked(false));
+        assert!(!about(TouchEdit).contains("pause"));
     }
 }

@@ -154,6 +154,11 @@ pub(super) fn step(
             dirs[i] = repeat.entry((id, i)).or_default().step(h, dt);
         }
         [k.up, k.down, k.left, k.right] = dirs;
+        // F110: Back (Esc, a phone's back gesture) shuts Edit Touch Layout, its unsaved moves undone (`touch_pad::drive`)
+        if editing && (k.back || id.is_none() && keys.just_pressed(KeyCode::BrowserBack)) {
+            super::super::touch_pad::EDITING.store(false, std::sync::atomic::Ordering::Relaxed);
+            play(1);
+        }
         // B795: online, a controller drives only the window in front (`pad_heard`)
         if editing || !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
             k = Press::default();
