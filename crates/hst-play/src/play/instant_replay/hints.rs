@@ -36,7 +36,7 @@ const PULSE_GONE: u32 = 1;
 const PULSE_FADE_IN: u32 = 5;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Now>().add_systems(Startup, setup).add_systems(PostUpdate, (judge, draw, pulse).chain().before(bevy::ui::UiSystems::Layout))
+    app.init_resource::<Now>().init_resource::<AskSpot>().add_systems(Startup, setup).add_systems(PostUpdate, (judge, draw.in_set(Drawn), pulse).chain().before(bevy::ui::UiSystems::Layout))
         .add_systems(Update, tap.after(super::super::read_input));
 }
 
@@ -96,6 +96,22 @@ fn chip(last: Last, bind: &Bindings, action: Action, label: &str) -> Option<(Sty
     // the face button the action is on, as the legend names them (the ✕/○ swap is already in the bindings)
     let act = [(B::South, Act::Ok), (B::East, Act::Back), (B::West, Act::Page), (B::North, Act::Card)].into_iter().find(|(b, _)| bind.pad_action(*b) == Some(action))?.1;
     Some((style, item(act, vec![])))
+}
+
+/// B1030: the hints are laid out (□ Replay's `AskSpot` is this frame's).
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub(in crate::play) struct Drawn;
+
+/// B1030: where □ Replay's row is this frame (percent of the window: left, top, width, height), None while it's
+/// hidden, so another top-right hint (the change-camera hint, `camera_hint`) can sit beside it.
+#[derive(Resource, Clone, Copy, PartialEq, Default, Debug)]
+pub(in crate::play) struct AskSpot(pub Option<[f32; 4]>);
+
+/// B1030: the place of another top-right hint whose chip has `aspect`, in □ Replay's style: just left of □ Replay
+/// when that shows (`ask`), else at □ Replay's own spot (pinned to the right edge, clear of the touch pad's shoulder
+/// row by `drop`).
+pub(in crate::play) fn top_right(aspect: f32, view: Vec2, drop: f32, ask: Option<[f32; 4]>) -> [f32; 4] {
+    ask.map_or_else(|| hint_rect(ASK, aspect, view, Anchor::Sides, drop), |next| left_of(next, aspect, view))
 }
 
 /// The marker's picture, read once from the disc.
@@ -168,6 +184,8 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     mut made: Local<Vec<(String, Handle<Image>, f32)>>,
     mut laid: Local<[String; 4]>,
+    mut rects: Local<[[f32; 4]; 4]>,
+    mut spot: ResMut<AskSpot>,
 ) {
     let (Ok(win), Some(bind)) = (window.single(), bind) else { return };
     let now = now.0;
@@ -192,11 +210,17 @@ fn draw(
         let skip = (*piece == Piece::Camera).then(|| chip(*last, &bind, Action::Cut, "Skip")).flatten();
         let on = on && (*piece == Piece::Marker || content.is_some()) && (*piece != Piece::Camera || skip.is_some());
         vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+        if *piece == Piece::Ask && !on {
+            spot.set_if_neq(AskSpot(None));
+        }
         if !on {
             continue;
         }
         let key = format!("{content:?} {skip:?} {view} {drop}");
         if laid[i] == key {
+            if *piece == Piece::Ask {
+                spot.set_if_neq(AskSpot(Some(rects[i])));
+            }
             continue;
         }
         laid[i] = key;
@@ -225,6 +249,10 @@ fn draw(
             _ => continue,
         };
         (node.left, node.top, node.width, node.height) = (Val::Percent(rect[0]), Val::Percent(rect[1]), Val::Percent(rect[2]), Val::Percent(rect[3]));
+        rects[i] = rect;
+        if *piece == Piece::Ask {
+            spot.set_if_neq(AskSpot(Some(rect)));
+        }
         commands.entity(e).despawn_related::<Children>();
         let (img, w, h) = child;
         commands.entity(e).with_children(|p| {
