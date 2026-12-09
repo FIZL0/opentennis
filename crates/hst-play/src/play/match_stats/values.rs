@@ -13,7 +13,9 @@ const UNIT: f32 = 0.6;
 /// The digits' ink bottom in their 24-px cells (the units' baseline).
 const BASE: f32 = 23.0;
 /// A value column's unit column: its left this far in from the column's right end; the values end a px before it.
-pub(super) const UNIT_COL: f32 = 30.0;
+/// F115: as wide as the widest unit (mph, 23.4 px) and a little room, the same in every row, so 0, 0.0 and 100.0 end
+/// on one edge and the longest still fits its cell.
+pub(super) const UNIT_COL: f32 = 26.0;
 
 /// The units after a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +32,15 @@ impl Unit {
             Unit::Mph => ([0.0, 24.0, 48.0, 24.0], [4.0, 20.0]),
             Unit::Percent => ([72.0, 24.0, 24.0, 24.0], [4.0, 21.0]),
             Unit::Pts => ([96.0, 24.0, 24.0, 24.0], [1.0, 22.0]),
+        }
+    }
+
+    /// F115: its ink's width on the sheet (from its ink's left).
+    fn ink(self) -> f32 {
+        match self {
+            Unit::Mph => 39.0,
+            Unit::Percent => 18.0,
+            Unit::Pts => 19.0,
         }
     }
 }
@@ -76,12 +87,22 @@ pub(super) fn right(out: &mut Vec<Quad>, s: &str, right: f32, y: f32) {
 /// `value` in a column ending at `end` (640 px), its cells' top at `y`: the number ending a px before the unit column,
 /// its unit (if any) in it.
 pub(super) fn value(out: &mut Vec<Quad>, s: &str, unit: Option<Unit>, end: f32, y: f32) {
-    let ux = end - UNIT_COL;
+    with_unit(out, s, unit, end - UNIT_COL, y);
+}
+
+/// `s` ending a px before `ux`, its unit's ink from `ux`.
+fn with_unit(out: &mut Vec<Quad>, s: &str, unit: Option<Unit>, ux: f32, y: f32) {
     right(out, s, ux - 1.0, y);
     if let Some(u) = unit {
         let ([sx, sy, sw, sh], [ink, bottom]) = u.cell();
         out.push(quad([sx, sy, sw, sh], [ux - ink * UNIT, y + BASE - bottom * UNIT, sw * UNIT, sh * UNIT]));
     }
+}
+
+/// F115: `s` and its unit centred together in `from`..`to` (the Match Rating's team cell).
+pub(super) fn centred(out: &mut Vec<Quad>, s: &str, unit: Unit, (from, to): (f32, f32), y: f32) {
+    let w = width(s) + 1.0 + unit.ink() * UNIT;
+    with_unit(out, s, Some(unit), (from + to - w) / 2.0 + width(s) + 1.0, y);
 }
 
 /// A rate with one decimal ("80.0").
@@ -111,5 +132,26 @@ mod tests {
         assert_eq!(out[0].dst[0] + 15.0, 232.0 - UNIT_COL - 1.0);
         assert_eq!((rate(80.0), rate(0.0), rate(100.0)), ("80.0".to_string(), "0.0".to_string(), "100.0".to_string()));
         assert_eq!(width("00:00:49"), 5.0 * DIGIT + 2.0 * POINT + 15.0);
+    }
+
+    /// F115: 0, 0.0 % and 100.0 % on one edge, the longest inside a 94-px cell with room to spare; a centred value
+    /// and its unit about the cell's middle.
+    #[test]
+    fn longest_fits() {
+        let ends = |s: &str, u| {
+            let mut out = Vec::new();
+            value(&mut out, s, u, 232.0, 0.0);
+            let digits: Vec<_> = out.iter().filter(|q| q.dst[3] == 24.0).collect();
+            (digits[0].dst[0], digits.last().unwrap().dst[0] + 15.0)
+        };
+        let (a, b, c) = (ends("0", None), ends("0.0", Some(Unit::Percent)), ends("100.0", Some(Unit::Percent)));
+        assert!(a.1 == b.1 && b.1 == c.1);
+        assert!(c.0 >= 232.0 - 94.0 + 2.0, "{c:?}");
+        assert!(ends("999", Some(Unit::Mph)).0 >= 232.0 - 94.0);
+        let mut out = Vec::new();
+        centred(&mut out, "51", Unit::Pts, (40.0, 232.0), 0.0);
+        let (l, u) = (out[0].dst[0], out[2]);
+        let r = u.dst[0] + (1.0 + Unit::Pts.ink()) * UNIT;
+        assert!(((l + r) / 2.0 - 136.0).abs() < 1e-3, "{l} {r}");
     }
 }

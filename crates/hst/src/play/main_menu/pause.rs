@@ -437,8 +437,8 @@ fn notice_layout(text: &Text, n: &OnlineNotice) -> (Vec<super::Quad>, Vec<[f32; 
             d.outlined(|d| d.label(word, 320.0, r[1] + 6.0, 20.0, 230.0, WHITE));
             pills.push(r);
         }
-        // where the pause dialog's hand points (`menu.rs`: pill x − 60)
-        d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [116.0, y0 + 40.0 * n.sel as f32, 64.0, 32.0], WHITE, 128.0);
+        // where the pause dialog's hand points (`menu.rs`: pill x − 60; F115: 12 further left, clear of the box)
+        d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [104.0, y0 + 40.0 * n.sel as f32, 64.0, 32.0], WHITE, 128.0);
     }
     (d.out, pills)
 }
@@ -586,8 +586,8 @@ fn saved_layout(text: &Text, b: &SavedBox) -> (Vec<super::Quad>, Option<[f32; 4]
     let r = [176.0, top + 48.0 + 24.0 * lines.len() as f32 + 12.0, 288.0, 32.0];
     d.pill_at(r, [INK, WHITE, CHOSEN], 128.0);
     d.outlined(|d| d.label("OK", 320.0, r[1] + 6.0, 20.0, 230.0, WHITE));
-    // where the pause dialog's hand points (pill x − 60)
-    d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [116.0, r[1], 64.0, 32.0], WHITE, 128.0);
+    // where the pause dialog's hand points (pill x − 60; F115: 12 further left, clear of the box)
+    d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [104.0, r[1], 64.0, 32.0], WHITE, 128.0);
     (d.out, Some(r))
 }
 

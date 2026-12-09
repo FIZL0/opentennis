@@ -514,7 +514,9 @@ const BOTTOM: f32 = 20.0;
 /// The gap between the box and the board, and how far left of the box the hand reaches; the rules tab's gap under the
 /// box.
 const GAP: f32 = 24.0;
-const HAND_ROOM: f32 = 44.0;
+/// F115: the hand drawn `HAND_IN` further left than the original's place, its tip clear of the box's edge.
+const HAND_ROOM: f32 = 56.0;
+const HAND_IN: f32 = 12.0;
 const TAB_GAP: f32 = 8.0;
 /// The room kept under the top bar (64 high) and over the key legend's strip, and at the sides.
 const BAR_H: f32 = 64.0;
@@ -522,6 +524,9 @@ const MARGIN: [f32; 2] = [6.0, 16.0];
 const SIDE: f32 = 8.0;
 /// F2 (the concept's): the court under the board and the dialog dimmed this much more than the original's 64.
 const DIM_ALPHA: i32 = 104;
+/// F115: how much of the sheet's "sets" and "games" words is "set" and "game" (sheet px, up to the gap before the "s").
+const SET_W: i32 = 30;
+const GAME_W: i32 = 49;
 
 /// F2: what the screen is laid out around: the live board's pictures' places (`match_stats::pause_board`, from y 0,
 /// centred on x 320) and the visible part of the 640×448 screen.
@@ -607,7 +612,7 @@ fn dialog(v: &View) -> (Vec<Quad>, f32, Vec<[f32; 4]>) {
         out.push(quad(note_tex(row), [0.0, 0.0, NOTE_W as f32, 32.0], [BOX_W / 2.0 - w / 2.0, end + NOTE_GAP, w, NOTE_H], UNCHOSEN.map(|c| c + 24.0), 128.0));
     }
     if let Some(r) = pills.get(sel) {
-        out.push(quad(HAND, [0.0, 0.0, 64.0, 32.0], [v.hand_x + r[0] - 48.0, r[1] + 8.0, 64.0, 32.0], WHITE, 128.0));
+        out.push(quad(HAND, [0.0, 0.0, 64.0, 32.0], [v.hand_x + r[0] - 48.0 - HAND_IN, r[1] + 8.0, 64.0, 32.0], WHITE, 128.0));
     }
     (out, h, pills)
 }
@@ -640,9 +645,11 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
     q(BAR, [48, 0, 16, 64], r(384, 0, 256, 64), WHITE, 128);
     q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128);
     q(TEXT, [(v.sets_to_win * 2 - 2) * 16, 40, 16, 24], r(176, 24, 16, 24), [127.0, 59.0, 59.0], 128);
-    q(TEXT, [0, 64, 56, 24], r(192, 24, 56, 24), WHITE, 128);
+    // F115: "1 set", "1 game": the word without its "s"
+    let (set_w, game_w) = (if v.sets_to_win == 1 { SET_W } else { 56 }, if v.games == 1 { GAME_W } else { 104 });
+    q(TEXT, [0, 64, set_w, 24], r(192, 24, set_w, 24), WHITE, 128);
     q(TEXT, [(v.games - 1) * 16, 40, 16, 24], r(248, 24, 16, 24), [127.0, 97.0, 24.0], 128);
-    q(TEXT, [0, 88, 104, 24], r(264, 24, 104, 24), WHITE, 128);
+    q(TEXT, [0, 88, game_w, 24], r(264, 24, game_w, 24), WHITE, 128);
     // B293 (ours): the court in the rules' yellow over the umpire, right of the rules, the court on the bar above its rim, the umpire under it
     q(COURT, [0, 0, 256, 32], r(408, 3, 192, 24), [127.0, 110.0, 40.0], 128);
     q(UMPIRE, [0, 0, 256, 32], r(424, 34, 160, 20), WHITE, 128);

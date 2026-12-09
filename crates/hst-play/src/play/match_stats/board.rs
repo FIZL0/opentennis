@@ -163,7 +163,7 @@ mod tests {
                 let rings = q.iter().filter(|r| r.tex == Tex::Board(0) && r.src == [80.0, 0.0, 48.0, 48.0]);
                 let over = |r: &Quad| c.dst[0] < r.dst[0] + 47.0 && c.dst[0] + c.dst[2] > r.dst[0] + 1.0 && c.dst[1] + 1.0 < r.dst[1] + 47.0 && c.dst[1] + c.dst[3] > r.dst[1] + 1.0;
                 assert!(!rings.clone().any(&over), "{c:?}");
-                assert!(c.dst[0] >= 96.0 && c.dst[0] + c.dst[2] <= 544.0, "{c:?}");
+                assert!(c.dst[0] >= 40.0 && c.dst[0] + c.dst[2] <= 600.0, "{c:?}");
             }
             assert!(!q.iter().any(|q| q.tex == Tex::Slot));
             // nothing from the stats sheet: every digit is the board's
