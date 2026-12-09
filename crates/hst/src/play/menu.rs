@@ -21,6 +21,7 @@
 //! paused match (`main_menu/pause.rs`) to move devices between the human seats.
 //! `HST_PAUSE=<seconds>` opens it after that long (for `--shot`), with `HST_PAUSE_SETTINGS=settings|graphics|controls|assign`
 //! on that Settings screen (or the controller assignment), or with `HST_PAUSE_ASK=1` on the Quit the match? confirm.
+//! `HST_PAUSE_FOR=<seconds>` (P148) closes it again after that long, for pause → play frame logs.
 //! M194 (ours): "Save and Quit" (a local match, or the host's online one; the browser too, M198; F2: in the Quit
 //! confirm) saves the match as its point started (`save_game`) and shows "Match saved" in the dialog's style
 //! (`main_menu/pause.rs` `SavedBox`): the score where it picks up and how to go on; OK fades out to the menu.
@@ -1007,7 +1008,7 @@ fn step(
         }
     }
     menu.cancel |= cancel;
-    menu.start |= start;
+    menu.start |= start || timed_close(time.elapsed_secs());
     menu.confirm |= confirm;
     menu.acc += time.delta_secs() * 60.0;
     while menu.acc >= 1.0 && menu.open {
@@ -1036,6 +1037,14 @@ fn step(
         let over = fixed.overstep();
         fixed.discard_overstep(over);
     }
+}
+
+/// P148: `HST_PAUSE_FOR=<seconds>` (with `HST_PAUSE`) presses Start that long after the timed pause opened, once: a
+/// pause → play run for frame logs (`HST_FPS=1`).
+fn timed_close(now: f32) -> bool {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let secs = |k: &str| std::env::var(k).ok().and_then(|s| s.parse::<f32>().ok());
+    secs("HST_PAUSE").zip(secs("HST_PAUSE_FOR")).is_some_and(|(at, hold)| now >= at + hold) && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// M194: whether this machine's pause has "Save and Quit": a local match (`host` none) or the online host's (the
