@@ -66,6 +66,16 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// F128: what an upload of `blob` into `a`'s box at unix second `at` carries to show it comes from the account (the
+/// server refuses an upload without it): the public key, the time, and the account's signature over the box, the
+/// time and the blob's hash (`tools/cloud-save/worker.js`), as header names and values.
+pub fn upload_proof(a: &Account, blob: &[u8], at: i64) -> [(&'static str, String); 3] {
+    let (secret, public) = a.halves();
+    let what = format!("hst-cloud/put/1/{}/{at}/{}", box_id(a), hex(&Sha256::digest(blob)));
+    let sig = iroh::SecretKey::from_bytes(&secret).sign(what.as_bytes());
+    [("X-Key", hex(&public)), ("X-At", at.to_string()), ("X-Sig", hex(&sig.to_bytes()))]
+}
+
 /// `save` locked for the server: a fresh nonce, then the ciphertext.
 pub fn seal(a: &Account, save: &Save) -> Vec<u8> {
     let nonce: [u8; NONCE] = iroh::SecretKey::generate().to_bytes()[..NONCE].try_into().expect("12 bytes");
@@ -289,8 +299,9 @@ impl Cloud {
 
     fn send(&self, a: &Account, save: Save, hash: String) {
         let (me, id, blob) = (self.clone(), box_id(a), seal(a, &save));
+        let proof = upload_proof(a, &blob, super::unix_micros() / 1_000_000);
         super::daily::spawn(async move {
-            let r = put(&me.url, &id, blob).await;
+            let r = put(&me.url, &id, blob, proof).await;
             let mut s = me.inner();
             if s.box_id.as_deref() != Some(id.as_str()) {
                 return;
@@ -332,15 +343,19 @@ async fn get(url: &str, id: &str) -> Result<Option<Vec<u8>>, String> {
     .await
 }
 
-/// `blob` into box `id`.
-async fn put(url: &str, id: &str, blob: Vec<u8>) -> Result<(), String> {
+/// `blob` into box `id`, signed with `proof` (`upload_proof`).
+async fn put(url: &str, id: &str, blob: Vec<u8>, proof: [(&'static str, String); 3]) -> Result<(), String> {
     if blob.len() > MAX_BYTES {
         return Err(format!("the save is {} bytes, over the server's {MAX_BYTES}", blob.len()));
     }
     #[cfg(not(target_arch = "wasm32"))]
     let _ = rustls::crypto::ring::default_provider().install_default();
     timed(async {
-        let r = crate::modstore::client().put(format!("{url}/v1/{id}")).body(blob).send().await.map_err(|e| e.to_string())?;
+        let mut req = crate::modstore::client().put(format!("{url}/v1/{id}"));
+        for (name, value) in proof {
+            req = req.header(name, value);
+        }
+        let r = req.body(blob).send().await.map_err(|e| e.to_string())?;
         match r.status().as_u16() {
             s if (200..300).contains(&s) => Ok(()),
             s => Err(format!("HTTP {s}")),

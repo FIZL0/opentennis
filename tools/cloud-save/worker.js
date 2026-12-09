@@ -2,7 +2,10 @@
 // (64 hex characters: a hash the game makes from the account's public key). The game locks the blob with a key only
 // the account code makes, so this sees a random name and ciphertext, nothing else; it keeps no logs or other fields.
 //   GET  /v1/<box>  → 200 and the blob, or 404
-//   PUT  /v1/<box>  → 204 (body: the blob, at most MAX bytes)
+//   PUT  /v1/<box>  → 204 (body: the blob, at most MAX bytes). F128: signed like a wipe, with the blob's hash in
+//        what's signed: X-Sig is ed25519 over `hst-cloud/put/1/<box>/<at>/<sha-256 of the body, hex>`, so knowing a
+//        box's name (or the account's public ID) isn't enough to overwrite it, and an overheard upload's signature
+//        can't carry other contents.
 //   DELETE /v1/<box> → 204 (F127, the website's Wipe): signed by the account's key. Headers: X-Key (the public key,
 //        hex: its hash must be the box name), X-At (unix seconds, within WIPE_SKEW of now) and X-Sig (hex: ed25519
 //        over `hst-cloud/wipe/1/<box>/<at>`), so only the code's holder can wipe the box, and an overheard wipe
@@ -10,8 +13,9 @@
 // Deploy: `npx wrangler deploy` here (wrangler.toml names the KV namespace). Test: `node test.mjs`.
 
 export const MAX = 256 * 1024;
-// How far a wipe's time may be from the server's (seconds).
-export const WIPE_SKEW = 600;
+// How far a signed wipe's or upload's time may be from the server's (seconds).
+export const SKEW = 600;
+export const WIPE_SKEW = SKEW;
 const BOX = /^\/v1\/([0-9a-f]{64})$/;
 const HEX = /^(?:[0-9a-f]{2})+$/;
 const METHODS = "GET, PUT, DELETE, OPTIONS";
@@ -29,19 +33,30 @@ function answer(status, body = null, extra = {}) {
 const bytes = hex => Uint8Array.from(hex.match(/../g), b => parseInt(b, 16));
 const hexOf = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 
-// Whether `request` is a wipe of box `box` signed by the account whose box it is, sent just now.
-export async function wipeAllowed(request, box, now = Date.now() / 1000) {
+// Whether `request` carries the signature of the account whose box `box` is, sent just now, over
+// `hst-cloud/<what>/1/<box>/<at>` and then `tail` (`/<more>` or nothing).
+async function signed(request, box, what, tail, now) {
   const pub = request.headers.get("X-Key") ?? "", at = request.headers.get("X-At") ?? "", sig = request.headers.get("X-Sig") ?? "";
   if (pub.length !== 64 || !HEX.test(pub) || sig.length !== 128 || !HEX.test(sig) || !/^\d{1,12}$/.test(at)) return false;
-  if (Math.abs(Number(at) - now) > WIPE_SKEW) return false;
+  if (Math.abs(Number(at) - now) > SKEW) return false;
   const named = await crypto.subtle.digest("SHA-256", new Uint8Array([...new TextEncoder().encode("hst-cloud/box/1/"), ...bytes(pub)]));
   if (hexOf(named) !== box) return false;
   try {
     const key = await crypto.subtle.importKey("raw", bytes(pub), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, key, bytes(sig), new TextEncoder().encode(`hst-cloud/wipe/1/${box}/${at}`));
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, bytes(sig), new TextEncoder().encode(`hst-cloud/${what}/1/${box}/${at}${tail}`));
   } catch {
     return false;
   }
+}
+
+// Whether `request` is a wipe of box `box` signed by the account whose box it is, sent just now.
+export async function wipeAllowed(request, box, now = Date.now() / 1000) {
+  return signed(request, box, "wipe", "", now);
+}
+
+// F128: whether `request` is an upload of `blob` into box `box` signed by the account whose box it is, sent just now.
+export async function putAllowed(request, box, blob, now = Date.now() / 1000) {
+  return signed(request, box, "put", `/${hexOf(await crypto.subtle.digest("SHA-256", blob))}`, now);
 }
 
 export default {
@@ -60,6 +75,7 @@ export default {
       const blob = await request.arrayBuffer();
       if (blob.byteLength > MAX) return answer(413, "too big");
       if (blob.byteLength < 29) return answer(400, "not a save");
+      if (!(await putAllowed(request, key, blob))) return answer(403, "not signed by this box's account");
       await env.SAVES.put(key, blob);
       return answer(204);
     }
