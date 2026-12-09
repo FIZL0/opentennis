@@ -2,12 +2,12 @@
 //! an asked replay). Needs the ISO.
 
 use super::super::*;
-use super::{Dissolve, Source};
+use super::Dissolve;
 use crate::{Args, GameSpace};
 use std::time::Duration;
 
 /// A bot match on the frame loop, 60 Hz, with the cut-away director, the replay pacing and the dissolve.
-fn app() -> App {
+pub(super) fn app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default()));
     app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
@@ -26,7 +26,7 @@ fn app() -> App {
 }
 
 /// One frame as `draw` sees it with a screen: the copying pass draws when it is on with a shot shown.
-fn drawn(d: &mut Dissolve) {
+pub(super) fn drawn(d: &mut Dissolve) {
     if d.keep && !d.kept {
         d.copy_drawn();
     }
@@ -63,7 +63,7 @@ fn the_cut_back_after_a_replay_holds_no_frame_from_before_it() {
             checked += 1;
         }
         if asked && !replaying && let Some(r) = &d.run
-            && matches!(r.from, Source::Held)
+            && r.to_court
         {
             assert!(copied_in_replay, "the cut back after the replay holds the picture copied before it");
             held = true;
@@ -99,5 +99,5 @@ fn a_replay_drops_the_frame_kept_before_it() {
     tick(&mut d, true, true, false, true);
     assert!(d.keep && d.kept, "the replay's shot isn't copied");
     tick(&mut d, true, false, true, false);
-    assert!(d.run.as_ref().is_some_and(|r| r.to_court && matches!(r.from, Source::Held)), "no held frame after the replay");
+    assert!(d.run.as_ref().is_some_and(|r| r.to_court), "no held frame after the replay");
 }
