@@ -49,7 +49,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 - [ ] **B1107** (follow-up, normal) Japanese motion lengths recording for motion.rs, so the test checks the Japanese game instead of skipping it | files: crates/hst-sim/tests/motion.rs | after: T159 | test: motion_lengths_match_the_program
 - [ ] **B1108** (follow-up, normal) European and Japanese effect impact recordings for effect.rs, so the impact checks run on both other releases | files: crates/hst-sim/tests/effect.rs | after: T159 | test: effect
 - [ ] **B1109** (follow-up, normal) Japanese court and gallery sound banks, and European and Japanese voice shouts, in crates/hst-sim/tests/sound.rs (the tests skip those releases today) | files: crates/hst-sim/tests/sound.rs | after: T159 | test: sound
-- [ ] **B1110** (follow-up, normal) European oracle tests: put the European program's routines in the oracle so hst-oracle's common/mod.rs, aim.rs and timing.rs run on it | files: crates/hst-oracle/** | after: T159 | test: aim
 - [ ] **B1111** (follow-up, normal) Sound state fixtures: name the banks of the European start state and the Japanese match state so key_ons_pitch_and_voices_match_save_states can use them | files: crates/hst-data/tests/sound.rs, research/tools/fixture_spu.py | after: T159 | test: key_ons_pitch_and_voices_match_save_states
 ### Stretch
 
