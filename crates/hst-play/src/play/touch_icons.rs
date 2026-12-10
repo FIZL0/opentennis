@@ -8,8 +8,9 @@ use super::{EditUi, FACE, Glyph, KeyNode, Root, StickNode};
 use bevy::prelude::*;
 use std::sync::Mutex;
 
-/// The shot words with art, in the order of `shot_png` (`web/touch/<name>.png`, lower case).
-pub(super) const SHOTS: [&str; 4] = ["Topspin", "Slice", "Lob", "Replay"];
+/// The shot words with art, in the order of `shot_png` (`web/touch/<name>.png`, lower case), F133c: then a playing
+/// instant replay's Skip, Camera and Next (`skip.png`, `replay_camera.png`, `replay_next.png`).
+pub(super) const SHOTS: [&str; 7] = ["Topspin", "Slice", "Lob", "Replay", "Skip", "Camera", "Next"];
 
 /// The art PNG is wider than its button: its neon rim sits at 83 / 96 of its half width, so drawn at 115.6 % of the
 /// button, 7.8 % past each edge, the rim lands on the button's own circle and the glow feathers outside it.
@@ -36,7 +37,7 @@ pub(super) fn set_preview(play: &[String; 8]) {
     }
 }
 
-/// Which of the 8 pictures (`pictures`: the 4 shots, then Pause, Camera, Cheer, Taunt) button `k` shows, and the
+/// Which of the pictures (`pictures`: the `SHOTS`, then the `PILLS` Pause, Camera, Cheer, Taunt) button `k` shows, and the
 /// words the buttons say: in a match (`play`) a face button's shot word gets its art and a row button its icon; while
 /// editing the face buttons preview their match words and art; else none (the symbols and words).
 pub(super) fn pick(play: bool, editing: bool, words: &[String; 8]) -> ([Option<usize>; 8], [String; 8]) {
@@ -51,10 +52,10 @@ pub(super) fn pick(play: bool, editing: bool, words: &[String; 8]) -> ([Option<u
             (play || editing).then(|| SHOTS.iter().position(|s| *s == w)).flatten()
         } else if play && !editing {
             match (k, w) {
-                (_, "Pause") => Some(4),
-                (_, "Camera") => Some(5),
-                (4, "Emote") => Some(6),
-                (5, "Emote") => Some(7),
+                (_, "Pause") => Some(SHOTS.len()),
+                (_, "Camera") => Some(SHOTS.len() + 1),
+                (4, "Emote") => Some(SHOTS.len() + 2),
+                (5, "Emote") => Some(SHOTS.len() + 3),
                 _ => None,
             }
         } else {
@@ -89,7 +90,7 @@ impl Icons<'_, '_> {
     /// Show each button's art (`art`, from `pick`) or its symbol.
     pub(super) fn show(&mut self, images: &mut Assets<Image>, art: &[Option<usize>; 8]) {
         if self.pictures.is_empty() {
-            for png in (0..4).map(shot_png).chain((0..PILLS.len()).map(pill_png)) {
+            for png in (0..SHOTS.len()).map(shot_png).chain((0..PILLS.len()).map(pill_png)) {
                 let h = png.and_then(png_image).map_or_else(Handle::default, |im| images.add(im));
                 self.pictures.push(h);
             }
@@ -136,11 +137,14 @@ pub(super) fn spawn_art(b: &mut bevy::ecs::hierarchy::ChildSpawnerCommands, k: u
 /// Shot `i`'s art (`SHOTS` order), 192 px square: embedded in the native apps; the browser loads `web/touch/`.
 #[cfg(not(target_arch = "wasm32"))]
 fn shot_png(i: usize) -> Option<&'static [u8]> {
-    const PNG: [&[u8]; 4] = [
+    const PNG: [&[u8]; SHOTS.len()] = [
         include_bytes!("../../../hst/assets/touch/topspin.png"),
         include_bytes!("../../../hst/assets/touch/slice.png"),
         include_bytes!("../../../hst/assets/touch/lob.png"),
         include_bytes!("../../../hst/assets/touch/replay.png"),
+        include_bytes!("../../../hst/assets/touch/skip.png"),
+        include_bytes!("../../../hst/assets/touch/replay_camera.png"),
+        include_bytes!("../../../hst/assets/touch/replay_next.png"),
     ];
     PNG.get(i).copied()
 }
@@ -211,7 +215,7 @@ mod tests {
     fn shot_art_in_a_match_symbols_on_menus() {
         let play = words(["Topspin", "Slice", "Replay", "Lob", "Emote", "Emote", "Camera", "Pause"]);
         let (art, said) = pick(true, false, &play);
-        assert_eq!(art, [Some(0), Some(1), Some(3), Some(2), Some(6), Some(7), Some(5), Some(4)]);
+        assert_eq!(art, [Some(0), Some(1), Some(3), Some(2), Some(9), Some(10), Some(8), Some(7)]);
         assert_eq!(said, play);
         // a blank □ and Select (no camera to switch) get nothing
         let (art, _) = pick(true, false, &words(["Topspin", "Slice", "", "Lob", "Emote", "Emote", "", "Pause"]));
@@ -240,6 +244,18 @@ mod tests {
             // 115.6 % of the button with the rim at 83 / 96 of its half: the rim on the button's edge
             assert!((ART_SCALE / 100.0 * 83.0 / 96.0 - 1.0).abs() < 0.002);
             assert!((ART_INSET + (ART_SCALE - 100.0) / 2.0).abs() < 1e-4);
+        }
+    }
+
+    /// F133c: a playing replay's face words get their own art (face buttons only: the row's Camera stays its pill).
+    #[test]
+    fn replay_buttons_have_art() {
+        let w = words(["Next", "Skip", "Replay", "Camera", "Emote", "Emote", "Camera", "Pause"]);
+        let (art, _) = pick(true, false, &w);
+        assert_eq!(art[..FACE], [Some(6), Some(4), Some(3), Some(5)]);
+        assert_eq!(art[6], Some(SHOTS.len() + 1));
+        for (i, name) in SHOTS.iter().enumerate().skip(4) {
+            assert_eq!(image::load_from_memory(shot_png(i).unwrap()).unwrap().to_rgba8().dimensions(), (192, 192), "{name}");
         }
     }
 

@@ -123,7 +123,8 @@ const css = `
   aspect-ratio: 208 / 96; transform: translate(-50%, -50%); background: var(--pill) center / 100% 100% no-repeat; pointer-events: none; }
 `;
 // F130: the shot words with art (web/touch/<name>.png), loaded ahead so a match's first frame has them
-const SHOTS = { Topspin: 'topspin', Slice: 'slice', Lob: 'lob', Replay: 'replay' };
+// F133c: a playing instant replay's face buttons: Skip, Camera (start it over from another camera), Next
+const SHOTS = { Topspin: 'topspin', Slice: 'slice', Lob: 'lob', Replay: 'replay', Skip: 'skip', Camera: 'replay_camera', Next: 'replay_next' };
 for (const s of Object.values(SHOTS)) new Image().src = `touch/${s}.png`;
 // F133a: the row's pills (Start's Pause, Select's Camera, L1 / R1's emotes, chat) and the stick, loaded ahead too
 const PILLS = ['pause', 'camera', 'cheer', 'taunt', 'chat'];
