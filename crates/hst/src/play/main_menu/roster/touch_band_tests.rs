@@ -1,0 +1,129 @@
+//! F136: the roster on a touch screen: the slim strip while a card's grid is scrolled, the costume's < and > buttons.
+
+use super::super::pointer::{self, Act, tests::hits};
+use super::super::safe_reach::touch_grid;
+use super::super::{Dev, Grid, Screen, Settings};
+use super::touch_band::MIN_TAP;
+use super::*;
+use bevy::math::Vec2;
+
+/// An iPhone on its side (19.5:9, logical px) and a 4:3 tablet.
+const PHONE: Vec2 = Vec2::new(874.0, 402.0);
+const TABLET: Vec2 = Vec2::new(1024.0, 768.0);
+
+/// The local roster with 1P on the keyboard, played by touch on a `size` screen at its Auto Menu Size, with `mods`
+/// characters more so the grid has lines to scroll.
+fn touch_roster(size: Vec2, mods: usize) -> Menu {
+    let k = Settings::default().menu_scale_on(size.y, true);
+    let mut m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], grid: touch_grid(size, [0.0; 4], k), ..default() };
+    m.mods = (0..mods).map(a_mod).collect();
+    m
+}
+
+fn a_mod(i: usize) -> crate::mods::Mod {
+    crate::mods::Mod {
+        dir: format!("mods/m{i}").into(),
+        id: format!("m{i}"),
+        name: format!("M{i}"),
+        source: String::new(),
+        costumes: vec!["a.glb".into()],
+        donor: i % 14,
+        hand: 1.0,
+        base: i % 14,
+        overrides: vec![],
+        ai_row: i % 14,
+        texture_face: false,
+        no_face: false,
+        voice: "voice/".into(),
+        motions: None,
+        costume_of: None,
+        skeleton: None,
+        emotes: None,
+        voice_takes: None,
+        upscale: true,
+        build: Default::default(),
+    }
+}
+
+fn prev() -> Act {
+    pointer::press(|k| k.prev = true)
+}
+
+fn next() -> Act {
+    pointer::press(|k| k.next = true)
+}
+
+/// Scrolled down, 1P's card folds its top band into the slim strip and the grid grows up into the room (same foot,
+/// more lines on view); scrolled back to the top the band is whole again. At 19.5:9 and 4:3.
+#[test]
+fn a_scrolled_card_shows_the_slim_strip() {
+    for size in [PHONE, TABLET] {
+        let mut m = touch_roster(size, 40);
+        let whole = m.card_columns(0);
+        assert!(!whole.slim, "{size}: at the top the band is whole");
+        let (v0, g0) = (m.view(0), whole.parts(0).grid);
+        assert!(m.scroll_by(0, 1), "{size}: the grid scrolls");
+        let slim = m.card_columns(0);
+        assert!(slim.slim, "{size}: scrolled, the slim strip");
+        let (v1, g1) = (m.view(0), slim.parts(0).grid);
+        assert!(slim.parts(0).top[3] < whole.parts(0).top[3] / 3.0, "{size}: a slim strip {:?}", slim.parts(0).top);
+        assert!(g1[1] < g0[1] && (g1[1] + g1[3] - g0[1] - g0[3]).abs() < 1e-3, "{size}: the grid grows up: {g0:?} → {g1:?}");
+        assert!(v1.end - v1.top > v0.end - v0.top, "{size}: more lines on view ({v0:?} → {v1:?})");
+        // back to the top: whole again
+        while m.scroll_by(0, -1) {}
+        assert!(!m.card_columns(0).slim && m.scroll[0] == 0, "{size}: whole again at the top");
+    }
+}
+
+/// Off touch (a mouse or pad on a desktop) the band never folds, however far the grid scrolls.
+#[test]
+fn off_touch_the_band_stays_whole() {
+    let mut m = touch_roster(PHONE, 40);
+    m.grid = Grid::fit_at(16.0 / 9.0, 1.0);
+    assert!(m.scroll_by(0, 2));
+    assert!(!m.card_columns(0).slim);
+}
+
+/// On touch the costume's < and > are two buttons of their own over the thumbnail's bottom corners, each taking taps
+/// in at least 44 pt each way on a phone, apart, < on the left; the costume pill's halves no longer take them. A
+/// desktop keeps the pill's halves and draws no buttons.
+#[test]
+fn the_costume_arrows_are_two_finger_sized_buttons() {
+    for size in [PHONE, TABLET] {
+        let m = touch_roster(size, 0);
+        let hs = hits(&m).0;
+        let find = |a: Act| hs.iter().filter(|h| h.act == a).map(|h| h.rect).collect::<Vec<_>>();
+        let (l, r) = (find(prev()), find(next()));
+        assert!(l.len() == 1 && r.len() == 1, "{size}: one < and one > ({l:?}, {r:?})");
+        let (l, r) = (l[0], r[0]);
+        let k = Settings::default().menu_scale_on(size.y, true);
+        let pt = |u: f32| u * size.y * k / 448.0;
+        for b in [l, r] {
+            assert!(b[2] >= MIN_TAP - 1e-3 && b[3] >= MIN_TAP - 1e-3, "{size}: {b:?} under {MIN_TAP} units");
+            assert!(pt(b[2]) >= 43.9 && pt(b[3]) >= 43.9, "{size}: {b:?} is {} × {} pt", pt(b[2]), pt(b[3]));
+        }
+        assert!(l[0] + l[2] <= r[0] + 1e-3, "{size}: apart, < left of > ({l:?}, {r:?})");
+        let preview = m.columns().parts(0).preview;
+        for b in [l, r] {
+            assert!(b[0] >= preview[0] - 1e-3 && b[0] + b[2] <= preview[0] + preview[2] + 1e-3, "{size}: over the thumbnail {preview:?}: {b:?}");
+        }
+    }
+    let mut desk = touch_roster(PHONE, 0);
+    desk.grid = Grid::fit_at(16.0 / 9.0, 1.0);
+    let hs = hits(&desk).0;
+    let pills = desk.columns().parts(0).pills;
+    let l = hs.iter().find(|h| h.act == prev()).expect("the pill's left half").rect;
+    assert!((l[1] - pills[1]).abs() < 4.0, "the desktop's < is the pill's half: {l:?} in {pills:?}");
+}
+
+/// The slim strip keeps the hand pill's tap and draws no costume buttons (scroll up to change the costume).
+#[test]
+fn the_slim_strip_keeps_the_hand_pill() {
+    let mut m = touch_roster(PHONE, 40);
+    assert!(m.scroll_by(0, 1));
+    let hs = hits(&m).0;
+    let top = m.card_columns(0).parts(0).top;
+    let hand = hs.iter().find(|h| h.act == pointer::press(|k| k.hand = true)).expect("the hand pill").rect;
+    assert!(hand[1] >= top[1] - 1e-3 && hand[1] + hand[3] <= top[1] + top[3] + 1e-3, "in the strip {top:?}: {hand:?}");
+    assert!(!hs.iter().any(|h| h.act == prev() || h.act == next()), "no costume buttons in the strip");
+}

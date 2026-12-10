@@ -242,7 +242,8 @@ impl Menu {
 
     /// B368: player `p`'s column's grid scrolled `d` lines (the wheel, a drag), its tile free to leave the view.
     pub(super) fn scroll_by(&mut self, p: usize, d: i32) -> bool {
-        let c = self.columns();
+        // F136: as the card is laid out now (a touch screen's slim strip gives the grid more lines)
+        let c = self.card_columns(p);
         let last = c.last_top(&tabs::lines(&self.sections(), c.cols));
         let to = (self.scroll[p].min(last) as i32 + d).clamp(0, last as i32) as usize;
         std::mem::replace(&mut self.scroll[p], to) != to

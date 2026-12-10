@@ -81,12 +81,14 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
         key(d, dev, Select, &sel, [cx, y + (ph - gh) / 2.0], gh);
     }
     // F6 / B800: a computer player's pill on Random takes taps too (its difficulty, Random)
-    if mine && !pl.ready && pl.random && m.com_on_random(p) {
+    // F136: on a touch screen the costume's own < and > buttons take these taps (`touch_band`)
+    let halves = !m.costume_arrows(p, mine);
+    if halves && mine && !pl.ready && pl.random && m.com_on_random(p) {
         d.hit([cb[0], cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.prev = true));
         d.hit([cb[0] + cb[2] / 2.0, cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.next = true));
     }
     if mine && !pl.ready && !pl.random {
-        if !one {
+        if !one && halves {
             d.hit([cb[0], cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.prev = true));
             d.hit([cb[0] + cb[2] / 2.0, cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.next = true));
         }
