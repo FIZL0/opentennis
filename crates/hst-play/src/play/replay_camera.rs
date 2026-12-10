@@ -179,6 +179,11 @@ impl ReplayCamera {
         self.on && self.shot.as_ref().is_some_and(|s| (6..=10).contains(&s.number))
     }
 
+    /// B1085: a replay camera shot is on screen (`net_hide` gives it the cut-away rules).
+    pub(super) fn shot_on(&self) -> bool {
+        self.on && self.shot.is_some()
+    }
+
     /// B1016: the still shot is on screen (`speed_lines` draws over it).
     fn still_on(&self) -> bool {
         self.on && self.shot.as_ref().is_some_and(|s| s.number == cutaway::STILL)

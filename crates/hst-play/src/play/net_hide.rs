@@ -63,6 +63,17 @@ fn near_tested(cutaway_only: bool, cutaway: bool) -> bool {
     !cutaway_only || cutaway
 }
 
+/// B1085: the cut-away rules (B654's net, B887's figures and cut-away-only structures) hold for any scripted shot on
+/// screen, a cut-away's (`cutaway`) or an instant replay's (`replay`); the match camera keeps the original's rule.
+fn close_lens(cutaway: bool, replay: bool) -> bool {
+    cutaway || replay
+}
+
+/// An instant replay's camera shot is on screen.
+fn replay_shot(rc: Option<Res<super::replay_camera::ReplayCamera>>) -> bool {
+    rc.is_some_and(|rc| rc.shot_on())
+}
+
 pub fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, figure_boxes.in_set(EyePasses).before(hide_around_eye));
     app.add_systems(Update, hide.after(super::camera).in_set(EyePasses))
@@ -149,8 +160,8 @@ pub fn hidden(v: &View, cutaway: bool) -> bool {
     low < top
 }
 
-fn hide(g: Res<Game>, own: Option<Res<super::own_camera::OwnCam>>, d: Option<Res<super::cutaway::Director>>, off: Option<Res<crate::cull::Off>>, mut q: Query<&mut EyeHidden, With<HideNearCamera>>) {
-    let gone = off.is_none() && hidden(&super::own_camera::shown(&g, own.as_deref()).1, d.is_some_and(|d| d.showing()));
+fn hide(g: Res<Game>, own: Option<Res<super::own_camera::OwnCam>>, d: Option<Res<super::cutaway::Director>>, rc: Option<Res<super::replay_camera::ReplayCamera>>, off: Option<Res<crate::cull::Off>>, mut q: Query<&mut EyeHidden, With<HideNearCamera>>) {
+    let gone = off.is_none() && hidden(&super::own_camera::shown(&g, own.as_deref()).1, close_lens(d.is_some_and(|d| d.showing()), replay_shot(rc)));
     for mut v in &mut q {
         EyeHidden::set(&mut v, EyeHidden::NET, gone);
     }
@@ -162,10 +173,10 @@ fn hide(g: Res<Game>, own: Option<Res<super::own_camera::OwnCam>>, d: Option<Res
 #[allow(clippy::type_complexity)]
 /// M157: skipped while the drawn view, the split view and `cull::Off` stay as they were and no prop was added (the
 /// props don't move; a figure's box moves only in cut-aways): each prop's test sweeps its mesh three times per view.
-fn hide_around_eye(g: Option<Res<Game>>, off: Option<Res<crate::cull::Off>>, camera: Query<(&Transform, &Projection), With<crate::Orbit>>, window: Query<&Window>, second: Option<Res<crate::twin_view::SecondEye>>, d: Option<Res<super::cutaway::Director>>, mut last: Local<Option<(View, bool, bool, bool)>>, mut q: Query<(Option<&mut HideAroundEye>, Option<Ref<NearBox>>, Has<CutawayOnly>, &mut EyeHidden), Or<(With<HideAroundEye>, With<NearBox>)>>) {
+fn hide_around_eye(g: Option<Res<Game>>, off: Option<Res<crate::cull::Off>>, camera: Query<(&Transform, &Projection), With<crate::Orbit>>, window: Query<&Window>, second: Option<Res<crate::twin_view::SecondEye>>, d: Option<Res<super::cutaway::Director>>, rc: Option<Res<super::replay_camera::ReplayCamera>>, mut last: Local<Option<(View, bool, bool, bool)>>, mut q: Query<(Option<&mut HideAroundEye>, Option<Ref<NearBox>>, Has<CutawayOnly>, &mut EyeHidden), Or<(With<HideAroundEye>, With<NearBox>)>>) {
     let (Some(g), Ok((t, proj))) = (g, camera.single()) else { return };
     let Some(view) = drawn_view(t, proj, &window) else { return };
-    let cutaway = d.is_some_and(|d| d.on_screen());
+    let cutaway = close_lens(d.is_some_and(|d| d.on_screen()), replay_shot(rc));
     let key = (view, off.is_some(), second.is_some(), cutaway);
     let added = q.iter_mut().any(|(h, n, _, _)| h.is_some_and(|h| h.is_added()) || n.is_some_and(|n| n.is_changed()));
     if !added && !second.as_ref().is_some_and(|s| s.is_changed()) && last.as_ref() == Some(&key) {
@@ -222,8 +233,8 @@ fn hide_together(umpire: Entity, people: &[Entity], q: &mut Query<(Entity, &Near
 /// cut-away is on screen: the box of its rig's joints last frame in game space (the test's r/2 reach covers the body
 /// around them). Not stepped out of cut-aways, so the walkers don't rerun every prop's test each frame there (M157).
 #[allow(clippy::type_complexity)]
-fn figure_boxes(mut commands: Commands, npcs: Option<Res<super::npcs::Npcs>>, d: Option<Res<super::cutaway::Director>>, children: Query<&Children>, at: Query<&GlobalTransform>, mut boxes: Query<&mut NearBox>) {
-    let Some(npcs) = npcs.filter(|_| d.is_some_and(|d| d.on_screen())) else { return };
+fn figure_boxes(mut commands: Commands, npcs: Option<Res<super::npcs::Npcs>>, d: Option<Res<super::cutaway::Director>>, rc: Option<Res<super::replay_camera::ReplayCamera>>, children: Query<&Children>, at: Query<&GlobalTransform>, mut boxes: Query<&mut NearBox>) {
+    let Some(npcs) = npcs.filter(|_| close_lens(d.is_some_and(|d| d.on_screen()), replay_shot(rc))) else { return };
     for rig in npcs.people() {
         let (lo, hi) = children.iter_descendants(rig).filter_map(|e| at.get(e).ok()).map(|t| t.translation() * Vec3::new(1.0, -1.0, -1.0)).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
         if !lo.cmple(hi).all() {
@@ -305,6 +316,17 @@ mod tests {
         for (eye, fwd) in [([6.285, -1.187, 0.219], [-0.747, -0.013, -0.665]), ([-6.285, -1.187, 0.219], [0.958, -0.007, 0.285])] {
             assert!(hidden(&view(eye, fwd, 60.0), true) && !hidden(&view(eye, fwd, 60.0), false));
         }
+    }
+
+    /// B1085: a replay close-up (shot 0x26) the port's bots reached 1.6 m past the net (characters 6 and 1, court 0):
+    /// the match camera's rule (what the replay got before, the director showing nothing) draws the net in front of the
+    /// lens; a replay shot on screen gets the cut-away rule and hides it.
+    #[test]
+    fn a_replay_shot_by_the_net_hides_it() {
+        let v = view([0.052285135, -0.28332654, 1.5886757], [-0.31151912, -0.15871131, 0.9368919], 40.35472);
+        assert!(!hidden(&v, close_lens(false, false)));
+        assert!(hidden(&v, close_lens(false, true)));
+        assert!(near_tested(true, close_lens(false, true)) && !near_tested(true, close_lens(false, false)));
     }
 
     #[test]
