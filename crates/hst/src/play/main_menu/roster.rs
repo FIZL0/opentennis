@@ -675,7 +675,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // the pills: the costume (L1 / R1) on the left, the hand (Select) on the right
     // B799: off a computer player's card face, the costume and hand of the cursor picking for it (what ✕ sets)
     let view = m.cursor_view(p);
-    pills(d, view.as_ref().unwrap_or(m), text, bind, &s, p, at.pills, mine);
+    pills(d, view.as_ref().unwrap_or(m), text, bind, p, at.pills, mine);
     let gy = iy + GRADES_Y * PY;
     meters(d, if hidden { None } else { Some(super::played_grades::played(m, text, p, fm.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
 

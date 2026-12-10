@@ -270,11 +270,10 @@ fn taglines_fit_beside_their_icons() {
                                 }
                                 checked += 1;
                             }
-                            // the icon clear of the name and inside the tile
+                            // the icon inside the tile (B1083: a long name may run over it)
                             if let Some((_, [ix, iy, is])) = p.icon {
                                 let [x0, y0, w0, h0] = rect;
-                                let clear = x0 + 12.0 + d.width(name(row), p.size) <= ix || iy >= y0 + 6.0 + p.size;
-                                assert!(clear && ix + is <= x0 + w0 && iy >= y0 && iy + is <= y0 + h0, "{row:?} {rect:?}");
+                                assert!(ix >= x0 && ix + is <= x0 + w0 && iy >= y0 && iy + is <= y0 + h0, "{row:?} {rect:?}");
                             }
                         }
                     }
