@@ -263,6 +263,9 @@ fn relabel(
     let camera = g.zip(pads).is_some_and(|(g, p)| super::alt_camera::offered(&g, &p, np.as_deref(), original));
     let mut now = (play, labels(group.map_or(&[][..], |g| &g.items), play, camera, replay, &bind));
     menu_row_off(&mut now.1, play, in_match());
+    if EDITING.load(Ordering::Relaxed) {
+        icons::set_preview(&labels(&[], true, false, true, &bind));
+    }
     let mut was = LABELS.lock().unwrap();
     if *was != now {
         #[cfg(target_arch = "wasm32")]
@@ -960,6 +963,7 @@ fn draw(
     mut glyphs: Query<(&Glyph, &mut Node, &mut ImageNode), (Without<KeyNode>, Without<StickNode>, Without<EditUi>)>,
     mut stick: Query<(&StickNode, &mut Node, &mut Visibility), (Without<KeyNode>, Without<Glyph>, Without<Root>, Without<EditUi>)>,
     mut edit_ui: Query<(&EditUi, &mut Node, &mut Visibility, &mut BorderColor), (Without<KeyNode>, Without<Glyph>, Without<StickNode>, Without<Root>)>,
+    mut icons: icons::Icons,
     // ponytail: every word ever shown stays baked (a few dozen menu words)
     mut words: Local<HashMap<String, Option<(Handle<Image>, f32)>>>,
 ) {
@@ -995,6 +999,12 @@ fn draw(
             (n.left, n.top, n.width, n.height) = (x, y, w, h);
         }
     };
+    // F130: the shot art and row icons in a match (and the edit's preview), and the words they go with
+    let (art, labels) = {
+        let now = LABELS.lock().unwrap();
+        icons::pick(now.0, editing, &now.1)
+    };
+    icons.show(&mut images, &art);
     for (k, mut n, mut bg) in &mut keys {
         place(&mut n, l.keys[k.0]);
         let display = if hidden(k.0) { Display::None } else { Display::Flex };
@@ -1005,11 +1015,19 @@ fn draw(
         if n.border_radius != r {
             n.border_radius = r;
         }
-        let c = if !editing && (pad.fingers.down[k.0].is_some() || !pad.fingers.held[k.0].is_empty()) { ON } else { WASH };
+        let pressed = !editing && (pad.fingers.down[k.0].is_some() || !pad.fingers.held[k.0].is_empty());
+        let (border, justify, padding, c) = icons::key_look(k.0, art[k.0], l.keys[k.0].width(), pressed, WASH, ON);
+        if (n.border, n.justify_content, n.padding) != (border, justify, padding) {
+            (n.border, n.justify_content, n.padding) = (border, justify, padding);
+        }
         bg.set_if_neq(BackgroundColor(c));
     }
-    let labels = LABELS.lock().unwrap().1.clone();
     for (gl, mut n, mut img) in &mut glyphs {
+        // F130: a row icon stands alone; the word under a shot's art sits a little smaller on its shelf
+        let display = if gl.0 >= FACE && art[gl.0].is_some() { Display::None } else { Display::Flex };
+        if n.display != display {
+            n.display = display;
+        }
         let word = words.entry(labels[gl.0].clone()).or_insert_with_key(|s| bake(&mut images, s));
         let (handle, aspect) = word.clone().unwrap_or_default();
         if img.image != handle {
@@ -1017,7 +1035,8 @@ fn draw(
         }
         // the browser's font sizes (web/touch.js `fit`): .22 u under a face button's symbol, .3 u on the small ones,
         // shrunk to fit 85 % of the button's width
-        let h = if gl.0 < FACE { l.u * 0.22 } else { l.u * 0.3 }.min(l.keys[gl.0].width() * 0.85 / aspect.max(0.01));
+        let (size, room) = if art[gl.0].is_some() { (0.2, 0.7) } else if gl.0 < FACE { (0.22, 0.85) } else { (0.3, 0.85) };
+        let h = (l.u * size).min(l.keys[gl.0].width() * room / aspect.max(0.01));
         let (w, h) = (px(h * aspect), px(h));
         if (n.width, n.height) != (w, h) {
             (n.width, n.height) = (w, h);
@@ -1093,8 +1112,9 @@ fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option
             // the small buttons at the browser's 70 % opacity
             let a = if k < FACE { 1.0 } else { 0.7 };
             p.spawn((KeyNode(k), node, BackgroundColor(WASH), BorderColor::all(LINE.with_alpha(LINE.alpha() * a)))).with_children(|b| {
+                icons::spawn_art(b, k);
                 if let Some(sym) = syms.get(k) {
-                    b.spawn((Node { height: Val::Percent(34.0), aspect_ratio: Some(1.0), margin: UiRect::bottom(Val::Percent(4.0)), ..default() }, ImageNode::new(sym.clone())));
+                    b.spawn((icons::Deco::Sym(k), Node { height: Val::Percent(34.0), aspect_ratio: Some(1.0), margin: UiRect::bottom(Val::Percent(4.0)), ..default() }, ImageNode::new(sym.clone())));
                 }
                 b.spawn((Glyph(k), Node::default(), ImageNode::default().with_color(Color::WHITE.with_alpha(a))));
             });
@@ -1181,6 +1201,9 @@ fn disc_waiting() -> bool {
 fn disc_waiting() -> bool {
     false
 }
+
+#[path = "touch_icons.rs"]
+mod icons;
 
 #[cfg(test)]
 #[path = "touch_pad_blank_tests.rs"]
