@@ -28,6 +28,8 @@ use super::panel::{self, Colours};
 use super::{Game, Pads, Phase};
 use crate::Args;
 
+mod rehearse;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Tex {
     Pill,
@@ -545,6 +547,7 @@ pub fn plugin(app: &mut App) {
     app.add_systems(PostStartup, (setup.after(super::setup), setup_calls))
         .add_systems(PostStartup, (setup_banners, setup_speed).after(setup))
         .add_systems(Update, (draw, draw_calls, draw_banners, draw_speed))
+        .add_systems(Update, rehearse::rehearse)
         .add_systems(PostUpdate, (follow_camera, split_layers).before(bevy::transform::TransformSystems::Propagate))
         .add_systems(PostUpdate, call_camera_on.after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(FixedUpdate, (tick_calls, tick_banners, tick_result, tick_speed).after(super::simulate))

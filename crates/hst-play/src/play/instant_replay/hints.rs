@@ -186,8 +186,17 @@ fn draw(
     mut laid: Local<[String; 4]>,
     mut rects: Local<[[f32; 4]; 4]>,
     mut spot: ResMut<AskSpot>,
+    loading: Query<(), With<crate::mode::Loading>>,
 ) {
     let (Ok(win), Some(bind)) = (window.single(), bind) else { return };
+    // B1093: under the match's loading screen, the chips' pictures for the current pad or keys made now
+    if !loading.is_empty() {
+        for (action, label) in [(Action::Replay, "Replay"), (Action::Cut, "Skip"), (Action::Lob, "Change Camera")] {
+            if let Some((style, it)) = chip(*last, &bind, action, label) {
+                chip_art(&mut made, &mut images, style, &it);
+            }
+        }
+    }
     let now = now.0;
     let view = widescreen::view_size(win);
     let win_aspect = widescreen::aspect(win);

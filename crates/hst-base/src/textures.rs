@@ -321,6 +321,11 @@ pub fn add(
     h
 }
 
+/// B1093: the texture key image `id` was made from ([`add`]), while it lives.
+pub fn key(id: AssetId<Image>) -> Option<String> {
+    MADE.lock().unwrap().as_ref()?.get(&id).map(|m| m.key.clone())
+}
+
 /// B670: whether the "texture replacements" setting is on (in the browser too, unlike [`on`]).
 pub fn replacing() -> bool {
     STATE.lock().unwrap().is_some()
