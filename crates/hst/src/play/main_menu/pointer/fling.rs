@@ -139,10 +139,17 @@ pub(super) fn pitch(hits: &[Hit], target: Target, aspect: f32, k: f32) -> Vec2 {
     if at.len() < 2 {
         return Vec2::splat(DRAG);
     }
-    let least = |gaps: &mut dyn Iterator<Item = f32>| gaps.filter(|g| *g > 4.0).fold(f32::INFINITY, f32::min);
-    let down = least(&mut at.iter().flat_map(|a| at.iter().map(move |b| b.y - a.y)));
+    // the usual gap between neighbouring lines (a screen can mix rows of more than one height)
+    let usual = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+        let mut gaps: Vec<f32> = v.windows(2).map(|w| w[1] - w[0]).collect();
+        gaps.sort_by(f32::total_cmp);
+        gaps.get(gaps.len() / 2).copied().unwrap_or(f32::INFINITY)
+    };
+    let down = usual(at.iter().map(|a| a.y).collect());
     // across: between ones on the same line
-    let across = least(&mut at.iter().flat_map(|a| at.iter().filter(move |b| (b.y - a.y).abs() < 1.0).map(move |b| b.x - a.x)));
+    let across = at.iter().map(|a| usual(at.iter().filter(|b| (b.y - a.y).abs() < 1.0).map(|b| b.x).collect())).fold(f32::INFINITY, f32::min);
     let fin = |g: f32| if g.is_finite() { g } else { 0.0 };
     match target {
         Target::Column(_) => Vec2::new(0.0, if down.is_finite() { down } else { DRAG }),
