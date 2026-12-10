@@ -111,6 +111,8 @@ mod popups;
 mod reaction_voices;
 #[cfg(test)]
 mod singles_reactions_tests;
+#[cfg(test)]
+mod doubles_line_up_tests;
 pub mod emote;
 mod replay_camera;
 mod surprise;
