@@ -21,6 +21,10 @@ pub(in crate::play::main_menu) struct Rows {
 /// The room kept between the followed card or row and the area's top and bottom (mockup px).
 const EDGE: f32 = 12.0;
 
+/// B1100: the least height an empty seat's box keeps (mockup px): its seat number and two lines of words
+/// ("Waiting for a player" wrapped) at full size, with the gaps and padding round them (`roster::card`'s open seat).
+pub(in crate::play::main_menu) const EMPTY_MIN: f32 = 2.0 * 6.0 + 2.0 * 8.0 + 17.0 + 17.0 * 2.3;
+
 impl Menu {
     /// The online lobby's rows area as drawn: as tall as the cards need to keep a row of tiles, scrolled where the
     /// cursor took it (`lobby_top`, held inside the area). Off the lobby's pages, or where it fits, as laid out.
@@ -28,9 +32,11 @@ impl Menu {
         if !super::scale::uses(self) {
             return Rows::default();
         }
-        let short = self.columns_at(Rows::default()).short();
-        // B1080: nobody on any seat yet: the empty seats' boxes shrink to the room left, so the setup under them fits
-        if short <= 0.0 || self.lobby_seats_empty() {
+        let c = self.columns_at(Rows::default());
+        // B1080: nobody on any seat yet: the empty seats' boxes shrink to the room left, so the setup under them fits;
+        // B1100: scrolled only where they'd shrink under their least height
+        let short = if self.lobby_seats_empty() { empty_short(&c) } else { c.short() };
+        if short <= 0.0 {
             return Rows::default();
         }
         // (a hair over, so the cards are whole past rounding)
@@ -76,6 +82,14 @@ impl Menu {
         let [x, y, w, _] = parts.card;
         [x, y, w, parts.grid[1] + parts.grid[3] - y]
     }
+}
+
+/// B1100: how much taller the view would have to be for every empty seat's box to keep [`EMPTY_MIN`]: 0 where they
+/// do; twice a box's shortfall with the boxes in two rows of two.
+fn empty_short(c: &roster::Columns) -> f32 {
+    let card = c.parts(0).card;
+    let stacked = c.n >= 3 && c.parts(2).card[1] > card[1];
+    (EMPTY_MIN * PY - card[3]).max(0.0) * if stacked { 2.0 } else { 1.0 }
 }
 
 /// Moves the foot's rects (`Menu::lobby_foot_at`) `off` up.
