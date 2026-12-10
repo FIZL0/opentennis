@@ -131,6 +131,23 @@ pub(super) fn tab(page: Screen) -> usize {
 /// The browser build stays in its page (`graphics::KEEP_WINDOWED`), so it has no Display mode row; it has a
 /// Renderer instead (B273); phones are always fullscreen, so they have neither.
 const DISPLAY: &[Opt] = if cfg!(any(target_os = "ios", target_os = "android")) { &[Aspect, MenuSize, SafeArea, ShowFps, KeyHints, ButtonIcons, SplitScreen] } else if cfg!(target_arch = "wasm32") { &[Renderer, Aspect, MenuSize, SafeArea, ShowFps, KeyHints, ButtonIcons, SplitScreen] } else { &[Display, Aspect, MenuSize, SafeArea, ShowFps, KeyHints, ButtonIcons, SplitScreen] };
+/// B1084: the Display page's rows on this device: played by touch, no Key Hints (the keyboard's bar never shows there)
+/// and, until a controller is pressed, no Button Icons (no button art shows while the touch screen plays).
+fn display() -> &'static [Opt] {
+    display_rows(super::touch_page(), super::legend::touch_now())
+}
+/// [`display`] on a screen played by touch (`touch`) or not, the touch screen the device last used (`by_touch`) or not.
+fn display_rows(touch: bool, by_touch: bool) -> &'static [Opt] {
+    static ROWS: std::sync::LazyLock<[Vec<Opt>; 2]> = std::sync::LazyLock::new(|| {
+        let without = |gone: &[Opt]| DISPLAY.iter().copied().filter(|o| !gone.contains(o)).collect();
+        [without(&[KeyHints]), without(&[KeyHints, ButtonIcons])]
+    });
+    match (touch, by_touch) {
+        (false, _) => DISPLAY,
+        (true, false) => &ROWS[0],
+        (true, true) => &ROWS[1],
+    }
+}
 /// B707: the Rendering row's place on the Graphics page (every build).
 pub(super) fn rendering_row() -> usize {
     GRAPHICS.iter().position(|&o| o == Rendering).unwrap_or(0)
@@ -183,7 +200,7 @@ const ASK_VALUES: [(Ask, &str); 3] = [(Ask::Each, "Ask"), (Ask::Always, "Always"
 /// Page `s`'s options (none on a screen that isn't an options page).
 pub(super) fn page(s: Screen) -> &'static [Opt] {
     match s {
-        Screen::Display => DISPLAY,
+        Screen::Display => display(),
         Screen::Graphics => GRAPHICS,
         Screen::Advanced => ADVANCED,
         Screen::Sound => SOUND,
@@ -2991,6 +3008,13 @@ mod tests {
             assert!(rows.iter().all(|o| !want.contains(o)), "{rows:?}");
         }
         assert_eq!(page(Screen::TouchControls), touch_rows(super::super::touch_page()));
+        // B1084: played by touch, no Key Hints; no Button Icons either until a controller is pressed
+        assert_eq!(display_rows(false, false), DISPLAY);
+        assert_eq!(display_rows(false, true), DISPLAY);
+        let rows = |o| [display_rows(true, false).contains(&o), display_rows(true, true).contains(&o)];
+        assert_eq!(rows(KeyHints), [false, false]);
+        assert_eq!(rows(ButtonIcons), [true, false]);
+        assert_eq!(display_rows(true, true).len() + 2, DISPLAY.len());
         assert_eq!(page_name(Screen::TouchControls), "Touch Controls");
     }
 

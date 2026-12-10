@@ -120,6 +120,10 @@ pub(super) fn tab_w(d: &Draw, s: &str) -> f32 {
 
 /// The button art `i` (`legend::page_glyphs`) `h` high at `[x, y]` in the device last used's style; its width.
 pub(super) fn glyph(d: &mut Draw, i: u8, [x, y]: [f32; 2], h: f32) -> f32 {
+    // B1084: none while the touch screen plays (`legend::touch_now`): its own buttons carry their words
+    if legend::touch_now() {
+        return 0.0;
+    }
     let style = legend::last_style();
     let w = h * legend::glyph_aspect(style, i);
     d.q(Tex::Glyph(style, i), [0.0; 4], [x, y, w, h], WHITE, 128.0);
@@ -128,6 +132,9 @@ pub(super) fn glyph(d: &mut Draw, i: u8, [x, y]: [f32; 2], h: f32) -> f32 {
 
 /// The width [`glyph`] `i` takes `h` high.
 pub(super) fn glyph_w(i: u8, h: f32) -> f32 {
+    if legend::touch_now() {
+        return 0.0;
+    }
     h * legend::glyph_aspect(legend::last_style(), i)
 }
 
@@ -166,7 +173,7 @@ pub(super) fn tap_glyph(a: pointer::Act) -> Option<u8> {
 
 /// B1072: the room a key glyph `i` and its gap take before words at `size` ([`keyed_words`]); none: no room.
 pub(super) fn key_room(i: Option<u8>, size: f32) -> f32 {
-    i.map_or(0.0, |i| glyph_w(i, size * KEY_H) + size * KEY_GAP)
+    untouched(i).map_or(0.0, |i| glyph_w(i, size * KEY_H) + size * KEY_GAP)
 }
 
 /// A pill's key glyph's height and its gap to the words, in words' sizes.
@@ -176,7 +183,12 @@ const KEY_GAP: f32 = 0.35;
 /// B1072: `words` at `size` in pill `b` after the key glyph `i` (none: the words alone) in the device last used's style,
 /// the two centred together as one; the words squeezed across where they'd not fit.
 pub(super) fn keyed_words(d: &mut Draw, b: [f32; 4], i: Option<u8>, words: &str, size: f32, ink: [f32; 3]) {
-    keyed_words_in(d, legend::last_style(), b, i, words, size, ink);
+    keyed_words_in(d, legend::last_style(), b, untouched(i), words, size, ink);
+}
+
+/// B1084: the device last used's key glyph `i`, none while the touch screen plays (`legend::touch_now`).
+fn untouched(i: Option<u8>) -> Option<u8> {
+    i.filter(|_| !legend::touch_now())
 }
 
 /// B1072a: the size up to `size` at which key glyph `i` (in `style`), its gap and `words` fit across `w` in
@@ -214,7 +226,8 @@ pub(super) enum Tabs {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tabs(d: &mut Draw, [x, y, room]: [f32; 3], words: &[String], style: Tabs, on: Option<usize>, cursor: Option<usize>, caps: Option<(u8, u8)>, dim: [bool; 2], act: impl Fn(usize) -> pointer::Act) -> f32 {
     let (h, gh) = (PILL * PY, 20.0 * PY);
-    let caps = caps.filter(|_| words.len() > 1);
+    // B1084: no button art while the touch screen plays
+    let caps = caps.filter(|_| words.len() > 1 && !legend::touch_now());
     let gap = 6.0 * PX;
     let ws: Vec<f32> = words.iter().map(|s| tab_w(d, s)).collect();
     let cw = caps.map_or(0.0, |(a, b)| glyph_w(a, gh) + glyph_w(b, gh) + 2.0 * gap);

@@ -72,10 +72,10 @@ fn shown(replaying: bool, phase: &Phase, askable: bool, restartable: bool, pause
     Shown { marker: playing, ask: askable, skip: playing, camera: playing && restartable }
 }
 
-/// B1096: a touch build draws none of the button chips (its touch pad's Replay button and Camera pill are the cue);
-/// the gold marker still shows.
-fn on_build(s: Shown, touch_build: bool) -> Shown {
-    if touch_build { Shown { marker: s.marker, ..Shown::default() } } else { s }
+/// B1096: played by touch, none of the button chips show (the touch pad's Replay button and Camera pill are the cue);
+/// the gold marker still shows. B1084: `touch` is the device last used, so a controller on a phone gets its chips.
+fn on_build(s: Shown, touch: bool) -> Shown {
+    if touch { Shown { marker: s.marker, ..Shown::default() } } else { s }
 }
 
 /// Decides this frame's (the pause menu needs the whole world).
@@ -86,7 +86,8 @@ fn judge(w: &mut World) {
     let now = w.get_resource::<Game>().map_or_else(Shown::default, |g| {
         shown(g.instant.replaying, &g.phase, super::askable(g, rules.as_ref(), online), super::restartable(g, online), paused)
     });
-    w.resource_mut::<Now>().set_if_neq(Now(on_build(now, legend::touch_build())));
+    let touch = legend::by_touch(w.get_resource::<Last>());
+    w.resource_mut::<Now>().set_if_neq(Now(on_build(now, touch)));
 }
 
 /// A hint's chip for the device last used: `action`'s pad button in the pad's art (the touch pad draws PlayStation
@@ -203,7 +204,8 @@ fn draw(
     let (Ok(win), Some(bind)) = (window.single(), bind) else { return };
     // B1093: under the match's loading screen, the chips' pictures made now; B1093a: for every device a player can
     // switch to mid-match, not only the one in use, so the first replay after a switch makes no picture
-    if !loading.is_empty() && !legend::touch_build() {
+    // B1084: on a touch build only with a controller here (its chips show once it's pressed)
+    if !loading.is_empty() && (*last != Last::Touch || !pads.is_empty()) {
         for dev in devices(pads.iter()) {
             for (action, label) in [(Action::Replay, "Replay"), (Action::Cut, "Skip"), (Action::Lob, "Change Camera")] {
                 if let Some((style, it)) = chip(dev, &bind, action, label) {
