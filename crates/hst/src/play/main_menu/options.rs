@@ -63,8 +63,6 @@ pub(super) enum Opt {
     Rendering,
     /// B118: the on-screen pad buzzes on each press.
     Vibration,
-    /// B1004: the on-screen pad's layout, Standard or Classic.
-    TouchLayout,
     /// B1004: the on-screen stick keeps its circle in a match too.
     TouchFixedStick,
     /// B1004: drag and size the on-screen pad, over the court from the pause or over the menu's backdrop (F110); locked
@@ -170,7 +168,7 @@ fn gameplay() -> &'static [Opt] {
 }
 /// F109: the Touch Controls page, shown only on a touch screen (`tabs_shown`): the on-screen pad's layout, its stick,
 /// the way into editing it, then Vibration (B118); in the browser only Vibration (`web/touch.js` draws its own pad).
-const TOUCH: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchLayout, TouchFixedStick, TouchEdit, Vibration] };
+const TOUCH: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchFixedStick, TouchEdit, Vibration] };
 /// The Touch Controls page's rows on this device: none where the pad isn't on.
 fn touch() -> &'static [Opt] {
     touch_rows(super::touch_page())
@@ -244,7 +242,6 @@ fn label(o: Opt) -> &'static str {
         Renderer => "Renderer",
         Rendering => "Rendering",
         Vibration => "Vibration",
-        TouchLayout => "Touch Layout",
         TouchFixedStick => "Fixed Stick",
         TouchEdit => "Edit Touch Layout",
         LoadingHints => "Loading Hints",
@@ -309,7 +306,6 @@ fn about(o: Opt) -> &'static str {
         Renderer => "Auto: WebGPU when the browser has it, else WebGL2; the one in use shows in brackets, with Hardware (drawn by the graphics card) or Software (drawn by the CPU, much slower: turn on the browser's hardware acceleration). A change asks first: the page reloads into it.",
         Rendering => rendering_about(),
         Vibration => vibration_about(),
-        TouchLayout => "The on-screen buttons. Standard: Topspin, Slice and Lob in a curve under the right thumb, Pause and Camera at the top left, the emotes at the top right. Classic: the four buttons in a diamond, the small ones along the top.",
         TouchFixedStick => "On: the stick stays in its circle at the bottom left during a match too. Off: it comes to wherever your left thumb lands.",
         TouchEdit => "Drag the stick and the buttons where your thumbs want them, and size them. Tap one, then - or + to size it; Reset puts them back; Done saves, Back leaves them as they were.",
         LoadingHints => "Look through all of the loading screen's hints, one at a time, whether you've seen them before a match or not. Left and right turn the page (or swipe, or tap the arrows); Back returns here.",
@@ -564,7 +560,6 @@ fn choices(o: Opt) -> Vec<String> {
         _ if locked(o) => words(&["Off"]),
         Display => words(&["Fullscreen", "Window"]),
         SplitScreen => words(&["Vertical", "Horizontal"]),
-        TouchLayout => words(&["Standard", "Classic"]),
         Aspect => words(&ASPECTS[..aspect_choices()]),
         MenuSize => MENU_SIZES.iter().map(|&t| menu_size_name(t)).collect(),
         SafeArea => SAFE_AREAS.iter().map(|&m| safe_area_name(m)).collect(),
@@ -724,7 +719,6 @@ impl Settings {
             Renderer => self.renderer = (self.renderer as isize + d).rem_euclid(RENDERERS.len() as isize) as u8,
             Rendering => self.software = !self.software,
             Vibration => self.vibration = !self.vibration,
-            TouchLayout => self.touch_classic = !self.touch_classic,
             TouchFixedStick => self.touch_fixed_stick = !self.touch_fixed_stick,
             MatchRumble => {
                 self.match_rumble = !self.match_rumble;
@@ -835,7 +829,6 @@ impl Settings {
             Renderer => RENDERERS[self.renderer as usize].1.into(),
             Rendering => crate::render_mode::MODES[self.software as usize].1.into(),
             Vibration => on_off(self.vibration),
-            TouchLayout => if self.touch_classic { "Classic" } else { "Standard" }.into(),
             TouchFixedStick => on_off(self.touch_fixed_stick),
             MatchRumble => on_off(self.match_rumble),
             Rules => crate::rules_choice::name(crate::rules_choice::chosen()).into(),
@@ -2974,11 +2967,20 @@ mod tests {
         crate::replay_choice::choose(Default::default());
     }
 
+    /// F137: the Classic touch layout is gone: an old `touch_layout = classic` line loads as the default pad and is
+    /// never written back.
+    #[test]
+    fn touch_layout_classic_line_is_ignored() {
+        let old = Settings::parse("touch_layout = classic\n");
+        assert_eq!(old, Settings::parse(""));
+        assert!(!old.text().contains("touch_layout"));
+    }
+
     /// F109: on a touch screen Settings ends with a Touch Controls tab holding the pad's rows (Vibration last; only
     /// Vibration in the browser), and Gameplay keeps none of them; without touch there's no such tab or page.
     #[test]
     fn touch_controls_page() {
-        let want: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchLayout, TouchFixedStick, TouchEdit, Vibration] };
+        let want: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchFixedStick, TouchEdit, Vibration] };
         assert_eq!(touch_rows(true), want);
         assert!(touch_rows(false).is_empty());
         let on = tabs_on(true);
