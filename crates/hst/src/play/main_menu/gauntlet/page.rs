@@ -156,11 +156,12 @@ pub(super) fn card_layout([cx, cy, cw, ch]: [f32; 4], n: usize) -> CardLayout {
 }
 
 /// B1081: a settings row's ‹ and › tap squares (as tall as the row, at least `ROW_H` wide) round its value drawn
-/// `vw` wide at its right end: ‹ over the value's start, › at the row's end.
+/// `vw` wide at its right end: ‹ from the value's start, › at the row's end.
 pub(super) fn arrow_rects([x, y, w, h]: [f32; 4], vw: f32) -> [[f32; 4]; 2] {
     let s = h.max(ROW_H);
     let right = [x + w - s, y, s, h];
-    let left = [(x + w - 14.0 - vw - s / 2.0).min(right[0] - s), y, s, h];
+    // from just left of the value's ‹ (never over the label's words, which end 8 units before it)
+    let left = [(x + w - 14.0 - vw - 6.0).min(right[0] - s), y, s, h];
     [left, right]
 }
 

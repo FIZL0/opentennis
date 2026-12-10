@@ -10,10 +10,11 @@ use super::*;
 /// The other menus' rows are 36 units tall (the team-up Setup page's); none shorter than this.
 const ROW_H: f32 = 32.0;
 
-/// The grids to check: 4:3, 19.5:9, 21:9 and an upright 9:19.5 window at Menu Size 1, and a phone on its side (874×402, notch and home bar
+/// The grids to check: 4:3, 19.5:9, 21:9 and an upright 9:19.5 window at Menu Size 1 (and 1.5), and a phone on its side (874×402, notch and home bar
 /// insets) at its Auto Menu Size and the largest.
 fn grids() -> Vec<(String, super::super::Grid)> {
     let mut v: Vec<_> = [(4.0 / 3.0, "4:3"), (19.5 / 9.0, "19.5:9"), (21.0 / 9.0, "21:9"), (9.0 / 19.5, "9:19.5")].into_iter().map(|(a, n)| (n.to_string(), super::super::Grid::fit_at(a, 1.0))).collect();
+    v.push(("9:19.5 at 1.5".to_string(), super::super::Grid::fit_at(9.0 / 19.5, 1.5)));
     for k in [440.0 / 381.0, 1.3] {
         v.push((format!("phone {k:.2}"), super::super::safe_reach::touch_grid(bevy::math::Vec2::new(874.0, 402.0), [62.0, 0.0, 62.0, 21.0], k)));
     }
