@@ -58,6 +58,8 @@ mod tests_find_kept;
 mod tests_pad_home;
 #[cfg(test)]
 mod tests_reach;
+#[cfg(test)]
+mod tests_icon_size;
 mod tiles;
 
 use self::backdrop::*;
