@@ -358,7 +358,7 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     let t = t + pad_drop_local(m);
     // B819: the back pill before it (the Main Menu's look); the title fits the room left before the top bar's buttons
     // B1007: on a touch screen the Settings pill right of the title, clear of the touch pad's shoulder keys at the ends
-    let gear = if m.settings_pill_shows() { super::settings_pill::width(d, super::settings_pill::SELECT_H * PY) + 12.0 * PX } else { 0.0 };
+    let gear = if m.settings_pill_shows() { super::settings_pill::width(d, super::settings_pill::select_h(m) * PY) + 12.0 * PX } else { 0.0 };
     let right = r - MARGIN * PX - gear - if contest.is_some() { 0.0 } else { 200.0 * PX };
     let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
     if contest.is_some() {
@@ -377,7 +377,9 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         return;
     }
     let (mode, fill) = if m.doubles { ("Doubles", 0x2f7d4f) } else { ("Singles", 0x2f5f9d) };
-    let ms = 16.0 * PY;
+    // B1079: drawn bigger on a touch screen (as tall as Back), round the same middle line
+    let ps = super::settings_pill::select_h(m) / super::settings_pill::SELECT_H;
+    let ms = 16.0 * PY * ps;
     // F25: the pill says the format; F81: on a Match roster it is the Mode button (1P's L3 / M, or a tap)
     let swaps = m.lead().is_some_and(|d| m.mode_local_opens(d));
     // B427: the button that opens it in 1P's device's art, as the costume and hand pills show theirs
@@ -386,23 +388,23 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         Some(Dev::Keys) if swaps => Some(legend::dev_style(None)),
         _ => None,
     };
-    let gh = 20.0 * PY;
-    let gw = glyph.map_or(0.0, |s| gh * legend::glyph_aspect(s, legend::MODE_GLYPH) + 6.0 * PX);
-    let mw = d.width(mode, ms) + 28.0 * PX + gw;
+    let gh = 20.0 * PY * ps;
+    let gw = glyph.map_or(0.0, |s| gh * legend::glyph_aspect(s, legend::MODE_GLYPH) + 6.0 * PX * ps);
+    let mw = d.width(mode, ms) + 28.0 * PX * ps + gw;
     let mx = r - MARGIN * PX - mw;
-    let my = t + 16.0 * PY;
+    let my = t + 31.0 * PY - 15.0 * PY * ps;
     let cx = settings_pill(d, m, tx + d.width(title, size), t);
     // F56: who's playing, right of the title, if it fits before the mode pill
-    d.title_chip(cx, my + 15.0 * PY, mx, PY);
-    rounded(d, [mx, my, mw, 30.0 * PY], 15.0, WHITE, 128.0);
-    rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 26.0 * PY], 13.0, hex(fill), 128.0);
+    d.title_chip(cx, t + 31.0 * PY, mx, PY);
+    rounded(d, [mx, my, mw, 30.0 * PY * ps], 15.0 * ps, WHITE, 128.0);
+    rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 30.0 * PY * ps - 4.0 * PY], 15.0 * ps - 2.0, hex(fill), 128.0);
     if let Some(style) = glyph {
-        d.q(Tex::Glyph(style, legend::MODE_GLYPH), [0.0; 4], [mx + 8.0 * PX, my + 15.0 * PY - gh / 2.0, gw - 6.0 * PX, gh], WHITE, 128.0);
+        d.q(Tex::Glyph(style, legend::MODE_GLYPH), [0.0; 4], [mx + 8.0 * PX * ps, t + 31.0 * PY - gh / 2.0, gw - 6.0 * PX * ps, gh], WHITE, 128.0);
     }
-    d.centred(mode, mx + gw + (mw - gw) / 2.0, my + 7.0 * PY, ms, WHITE);
+    d.centred(mode, mx + gw + (mw - gw) / 2.0, my + 7.0 * PY * ps, ms, WHITE);
     if swaps {
         // F81: a tap opens the Mode menu, as 1P's L3 (step checks the device is 1P's; online: `lobby::over`)
-        d.hit([mx, my, mw, 30.0 * PY], pointer::Act::Press(super::mode_local::TAP));
+        d.hit([mx, my, mw, 30.0 * PY * ps], pointer::Act::Press(super::mode_local::TAP));
     }
     let c = player_columns(d, m, text, bind, pads);
     teams::draw(d, m, &c);
@@ -422,8 +424,9 @@ fn settings_pill(d: &mut Draw, m: &Menu, x: f32, t: f32) -> f32 {
     if !m.settings_pill_shows() {
         return x;
     }
-    let h = pill::SELECT_H * PY;
-    let rect = [x + 12.0 * PX, t + 16.0 * PY, pill::width(d, h), h];
+    // B1079: round the Back pill's middle line, as tall as it on a touch screen
+    let h = pill::select_h(m) * PY;
+    let rect = [x + 12.0 * PX, t + 31.0 * PY - h / 2.0, pill::width(d, h), h];
     pill::draw(d, rect);
     rect[0] + rect[2]
 }

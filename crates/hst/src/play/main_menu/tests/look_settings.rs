@@ -106,7 +106,7 @@ fn menu_size_fits_the_view() {
         assert_eq!(fit_scale(screen, wide, 1.5), 1.5, "{screen:?}");
     }
     let auto = Settings::default();
-    assert!((auto.menu_scale_on(393.0, true) - 440.0 / 393.0).abs() < 1e-6 && auto.menu_scale_on(320.0, true) == 1.3);
+    assert!((auto.menu_scale_on(402.0, true) - 560.0 / 402.0).abs() < 1e-6 && auto.menu_scale_on(320.0, true) == 1.4);
     assert_eq!((auto.menu_scale_on(1024.0, true), auto.menu_scale_on(393.0, false)), (1.0, 1.0));
 }
 

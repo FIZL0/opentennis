@@ -57,5 +57,20 @@ pub(super) fn draw(d: &mut Draw, rect: [f32; 4]) {
 /// The height of the select's top bar pills (the Mode pill's).
 pub(super) const SELECT_H: f32 = 30.0;
 
+/// B1079: their height on a touch screen: as tall as the Back pill beside them, so they read and take a finger.
+const SELECT_H_TOUCH: f32 = 40.0;
+
+/// B1079: the view's least shape (width over height, in menu units, whose units across are 14/15 of one down) for
+/// `SELECT_H_TOUCH`: wider than 16:10, as a phone on its side is; a tablet's pills are big enough on its glass
+/// already, and its narrower top bar has no room for taller ones.
+const PHONE_VIEW: f32 = 1.6 * 15.0 / 14.0;
+
+/// B1079: the select's top bar pills' height (mockup px) for `m`: `SELECT_H_TOUCH` played by touch on a phone-wide
+/// view, else `SELECT_H`.
+pub(super) fn select_h(m: &Menu) -> f32 {
+    let [l, t, r, b] = m.grid.view;
+    if m.settings_pill_room() && r - l > PHONE_VIEW * (b - t) { SELECT_H_TOUCH } else { SELECT_H }
+}
+
 #[cfg(test)]
 mod tests;
