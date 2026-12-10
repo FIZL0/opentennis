@@ -3873,7 +3873,7 @@ dependencies = [
 
 [[package]]
 name = "hst"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "bevy",
  "hst-base",
@@ -3902,7 +3902,7 @@ dependencies = [
 
 [[package]]
 name = "hst-base"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "aes-gcm",
  "bevy",
@@ -3981,7 +3981,7 @@ dependencies = [
 
 [[package]]
 name = "hst-play"
-version = "2.3.0"
+version = "2.5.0"
 dependencies = [
  "ab_glyph",
  "bevy",
