@@ -320,12 +320,12 @@ mod tests {
 
     #[test]
     fn shot_art_rim_lands_on_the_button() {
-        for i in 0..4 {
+        for (i, name) in SHOTS.iter().enumerate() {
             let im = image::load_from_memory(shot_png(i).unwrap()).unwrap().to_rgba8();
             assert_eq!(im.dimensions(), (192, 192));
             let a = |r: f32| im.get_pixel((96.0 + r) as u32, 96)[3];
-            assert_eq!(a(95.0), 0, "{}: clear corner", SHOTS[i]);
-            assert!(a(83.0) > 200, "{}: the rim at 83 / 96", SHOTS[i]);
+            assert_eq!(a(95.0), 0, "{name}: clear corner");
+            assert!(a(83.0) > 200, "{name}: the rim at 83 / 96");
             // 115.6 % of the button with the rim at 83 / 96 of its half: the rim on the button's edge
             assert!((ART_SCALE / 100.0 * 83.0 / 96.0 - 1.0).abs() < 0.002);
             assert!((ART_INSET + (ART_SCALE - 100.0) / 2.0).abs() < 1e-4);
