@@ -35,7 +35,8 @@ pub struct Known {
     bad: Vec<String>,
 }
 
-/// 64-bit FNV-1a: stable across Rust versions and platforms (std's hasher isn't).
+/// 64-bit FNV-1a: the same on every platform (std's hasher isn't). It hashes each result's Debug text, so a change
+/// to a result type's fields or its Debug output changes the hash too: refresh with `HST_UPDATE_HASHES=1`.
 struct Fnv<'a>(&'a mut u64);
 
 impl fmt::Write for Fnv<'_> {
