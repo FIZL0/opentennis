@@ -46,6 +46,10 @@ Task F125: build concept K29's approved option 1 ("Banner above the menu, chips 
 - The first-serve chip is included, because it is a non-default rule from the same Rules box.
 - A mod court shows its own name, with its layout court's surface and meters.
 
+## Reopened after B1069
+
+F125's code was already merged to main, but the merge gate then failed hst-play's `save_and_quit_writes_off_thread` test. That test expected no global task pool, yet menu_art's existing test had already made one earlier in the same run. F125 was blocked waiting on B1069, which changed that test. On 2026-12-09, after B1069 landed, `tools/check.sh -p hst-play` passed (458 tests, both tests in one run), as did `-p hst menu` (836) and `-p hst-play conditions_art` (3). No code changed on reopen.
+
 ## Not verified / not 1:1
 
 - Front-end and presentation design is ours (PLAN: menus don't have to match the original), so no comparison to the
