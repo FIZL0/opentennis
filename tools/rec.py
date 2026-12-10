@@ -102,10 +102,14 @@ def match_regions(p, d=None):
 # Where each release keeps the recorders' fixed addresses. The European program (SCES-54535, 50 Hz) is a relinked
 # build: its boot-program data sits 0x14d00 above the US (frame clock, pad manager, rally block) and its match
 # globals 0x14e80 above; every struct offset (match object, players, ball, motion objects) is the US one (M177:
-# found through the M169 function matches, checked live). The Japanese one has its own recorder (record_jp.py).
+# found through the M169 function matches, checked live). The Japanese one (SCPS-15113) keeps its frame clock and pad
+# manager 0x2400 above the US, its rally block 0x2140 above and its match globals 0x1900 above (T159: matched against
+# its bot match's RAM); the match object and ball are the US layout, but its player record is not (record_jp.py has
+# its layout), so a Japanese sample's player regions are the US offsets, good for the ball and match only.
 DISCS = {
     "SCUS-97610": dict(vsync=0x1d5780, globals=0x422f80, pad=0x2efb00, rally=0x3165f0, hz=60),
     "SCES-54535": dict(vsync=0x1ea480, globals=0x437e00, pad=0x304800, rally=0x32b2f0, hz=50),
+    "SCPS-15113": dict(vsync=0x1d7b80, globals=0x424880, pad=0x2f1f00, rally=0x318730, hz=60),
 }
 
 
