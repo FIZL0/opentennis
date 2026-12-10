@@ -536,7 +536,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     if m.compact(p) {
         return match m.card_facts(text, p) {
             Some(f) => compact_card(d, m, text, &s, at.card, p, f, false),
-            None => open_seat_saying(d, &s, at.card, p, m.lobby_join_seat() == Some(p), open_line(m)),
+            None => open_seat_saying(d, m, &s, at.card, p, m.lobby_join_seat() == Some(p), open_line(m)),
         };
     }
     // a pick locked in (and no pad waiting to take a computer's seat): the same compact card, the roster put away
@@ -567,7 +567,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // concept: 1P left the local roster with nobody else seated: every card open
     // F10: a cup's select keeps its computer player's card up while nobody's joined yet
     if m.seats[p] == Some(Dev::Open) || !active && (online || m.local_roster()) || m.local_roster() && m.humans() == 0 && !(m.tour.pick.is_some() && m.bot(p)) {
-        open_seat(d, &s, at.card, p, !online || m.seats[p] == Some(Dev::Open));
+        open_seat(d, m, &s, at.card, p, !online || m.seats[p] == Some(Dev::Open));
         // F10: on a cup's select, the entrant the seat waits for
         if let Some(Some(name)) = m.tour_card_name(p) {
             let [x, y, w, h] = at.card;

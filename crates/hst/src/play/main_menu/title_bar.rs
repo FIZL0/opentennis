@@ -45,6 +45,40 @@ thread_local! {
     static CHIP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
     /// B952: how far down this frame's title bar is drawn (`dropped`).
     static DROP: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    /// F135: whether this thread's menus work by taps alone, for the tests (`with_taps`); None: as the
+    /// page is played (`step_sys::touch_page`).
+    static BACK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// F135: the touch Back button pinned top-left, before the title tab: its box (window units, pinned to the window's
+/// left as the tab is), the arrow's and the words' sizes, and how far the tab moves right to make room for it (its
+/// left slant clear of the button's right end by a few units).
+const BACK_BOX: [f32; 4] = [8.0, 16.0, 70.0, 24.0];
+const BACK_ARROW: f32 = 19.0;
+const BACK_WORDS: f32 = 15.0;
+const BACK_ROOM: f32 = 74.0;
+/// F135: a pop-up panel's Back pill: width, height (its header's).
+const PANEL_BACK: [f32; 2] = [56.0, 19.0];
+
+/// F135: whether the menus work by taps alone: a page played by touch, the on-screen pad's face buttons put away
+/// (`touch_pad::tucked`). The title bar shows its Back button then, and an open seat says "Tap to join".
+pub(super) fn taps_only() -> bool {
+    BACK.get().unwrap_or_else(super::step_sys::touch_page)
+}
+
+/// F135: runs `f` with the menus worked by taps alone or not (`taps_only`), whatever plays the page: the tests.
+#[cfg(test)]
+pub(super) fn with_taps<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let was = BACK.replace(Some(on));
+    let out = f();
+    BACK.set(was);
+    out
+}
+
+/// F135: how far right the title tab (its words, its Back arrow) sits to make room for the touch Back button; 0 without
+/// it.
+pub(super) fn lead() -> f32 {
+    if taps_only() { BACK_ROOM } else { 0.0 }
 }
 
 /// B952: runs `f` (a frame's drawing) with the title bar's foot `dy` window units further down, its band that much
@@ -96,7 +130,8 @@ pub(super) struct Trap {
 impl Trap {
     /// The title tab round words `w` wide.
     pub(super) fn tab(w: f32) -> Self {
-        Trap { top: HUNG + EDGE, foot: FOOT - EDGE, left: FOOT_LEFT, right: WORDS[0] + w + PAD_RIGHT, slant: SLANT }
+        let x = lead();
+        Trap { top: HUNG + EDGE, foot: FOOT - EDGE, left: FOOT_LEFT + x, right: WORDS[0] + x + w + PAD_RIGHT, slant: SLANT }
     }
 
     /// The trap whose outline's bounding box at the foot is `[x, y, w, h]` (the fill inset by [`EDGE`]).
@@ -171,12 +206,17 @@ impl Draw<'_> {
             y += PITCH;
         }
         let start = self.out.len();
-        self.text(words, WORDS[0] + 2.0, WORDS[1] + 2.0, SIZE, [0.0; 3]);
+        let x = WORDS[0] + lead();
+        self.text(words, x + 2.0, WORDS[1] + 2.0, SIZE, [0.0; 3]);
         self.out[start..].iter_mut().for_each(|q| q.alpha = 40.0);
-        self.outlined(|d| d.text(words, WORDS[0], WORDS[1], SIZE, WHITE));
+        self.outlined(|d| d.text(words, x, WORDS[1], SIZE, WHITE));
         // B221: the tab is Back for the pointer
         let (_, right) = tab.sides(BAND_FILL);
         self.hit([-30.0, -30.0, right + 30.0, FOOT + 30.0], pointer::press(|k| k.back = true));
+        // F135: on touch, a clear Back button before it
+        if taps_only() {
+            self.back_button();
+        }
         // F53: who's playing, right of the tab under the band; what sits right of the tab (`look::top`'s pills) moves
         // along past it
         if let Some(chip) = CHIP.get() {
@@ -213,14 +253,58 @@ impl Draw<'_> {
         true
     }
 
-    /// The Back arrow some screens show on their title tab, before the words.
+    /// The Back arrow some screens show on their title tab, before the words. F135: not with the touch Back button,
+    /// which says it.
     pub(super) fn title_arrow(&mut self) {
+        if taps_only() {
+            return;
+        }
         let anchor = self.anchor;
         self.anchor = Anchor::Span;
         self.outlined(|d| d.text("<", ARROW, WORDS[1], SIZE, WHITE));
         self.anchor = anchor;
     }
+
+    /// F135: the touch Back button: "< Back" in a yellow pill with a dark rim (the lobby screens' back pill's look,
+    /// `frame::back_pill`), pinned top-left under the band before the title tab; a tap on it (or near it, out to the
+    /// window's corner) is Back, as ○ was. Pinned to the window's side, not part of the tab: the Clubhouse's zoom
+    /// leaves it with the page.
+    fn back_button(&mut self) {
+        let anchor = self.anchor;
+        self.anchor = Anchor::Sides;
+        let r @ [x, y, w, h] = BACK_BOX;
+        self.back_pill_in(r);
+        // (a hit's box is left, top, width, height: from 30 past the window's corner to a little past the pill)
+        self.hit([-30.0, -30.0, x + w + 34.0, y + h + 38.0], pointer::press(|k| k.back = true));
+        self.anchor = anchor;
+    }
+
+    /// The Back pill's look in box `r` (its arrow and word scaled to its height).
+    fn back_pill_in(&mut self, r: [f32; 4]) {
+        let [x, y, w, h] = r;
+        let s = h / BACK_BOX[3];
+        self.pill_at(r, [DARK, WHITE, [128.0, 110.0, 20.0]], 128.0);
+        self.text("<", x + 7.0 * s, y + (h - BACK_ARROW * s) / 2.0, BACK_ARROW * s, DARK);
+        self.label(super::frame::BACK_WORDS, x + w / 2.0 + 6.0 * s, y + (h - BACK_WORDS * s) / 2.0, BACK_WORDS * s, w - 26.0 * s, DARK);
+    }
+
+    /// F135: on touch, a pop-up panel's own Back at its header's left (`x`, `y` its top-left, as the court and umpire
+    /// pickers, which cover the screen's Back): a tap is ○. Returns how far right the panel's title starts past `x`
+    /// (0 off touch, no pill).
+    pub(super) fn panel_back(&mut self, x: f32, y: f32) -> f32 {
+        if !taps_only() {
+            return 0.0;
+        }
+        let r @ [_, _, w, h] = [x, y, PANEL_BACK[0], PANEL_BACK[1]];
+        self.back_pill_in(r);
+        self.hit([x - 8.0, y - 8.0, w + 14.0, h + 12.0], pointer::press(|k| k.back = true));
+        w + 8.0
+    }
 }
+
+#[cfg(test)]
+#[path = "touch_back_tests.rs"]
+mod touch_back_tests;
 
 #[cfg(test)]
 mod tests {

@@ -2,6 +2,7 @@
 //! window's edges, past the view by the device's safe area and the Safe Area setting's margin (a backdrop fills it, so
 //! only the UI moves in), and on a touch screen where the on-screen pad's shoulder row ends and its face buttons start
 //! (the Clubhouse's toggle, pills and header keep clear of them, so nothing shows twice or overlaps).
+//! F135: the menus with no match on put the pad away (`touch_pad::tucked`), so there it keeps no room for it.
 
 use bevy::prelude::*;
 

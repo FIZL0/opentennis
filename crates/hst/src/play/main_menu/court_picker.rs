@@ -176,7 +176,8 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, text: &Text) {
     let anchor = d.anchor;
     d.out.retain(|q| q.anchor != anchor || q.dst[0] < px || q.dst[1] < py || q.dst[0] + q.dst[2] > px + pw || q.dst[1] + q.dst[3] > py + ph);
     d.box3(g.panel, 14.0, [Some(INK), Some(WHITE), Some(GROUND)], 128.0);
-    d.outlined(|d| super::left(d, "Choose the court", px + 12.0, py + 5.0, 14.0, pw * 0.6, WHITE));
+    let back = d.panel_back(px + 10.0, py + 4.0);
+    d.outlined(|d| super::left(d, "Choose the court", px + 12.0 + back, py + 5.0, 14.0, pw * 0.6 - back, WHITE));
     let note = if m.online() && !m.court_mods.is_empty() { "Mods every player has" } else { "" };
     if !note.is_empty() {
         let nw = d.width(note, 8.0).min(pw * 0.35);
