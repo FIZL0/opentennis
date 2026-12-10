@@ -7,7 +7,7 @@ use super::*;
 /// their words the long ones ("Costume 2", "Right-handed") where they fit, else the short ones ("2", "Right"), else the
 /// whole pair shrunk to fit.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Seat, p: usize, [x, y, w, h]: [f32; 4], mine: bool) {
+pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usize, [x, y, w, h]: [f32; 4], mine: bool) {
     let pl = m.players[p];
     // a computer player's keys are those of the human picking for it (else 1P's)
     let driver = m.seats.iter().flatten().copied().find(|&d| m.driven(d) == Some(p));
@@ -34,13 +34,13 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
     let sel = names(legend::Act::Hand).first().cloned().unwrap_or_default();
     use GamepadButton::{LeftTrigger, RightTrigger, Select};
     // the pair's natural widths at scale `k`, with words `i`
-    let (ts, gh, icon, pad, gap) = (13.0 * PY, 16.0 * PY, 16.0 * PX, 7.0 * PX, 5.0 * PX);
+    let (ts, gh, pad, gap) = (13.0 * PY, 16.0 * PY, 7.0 * PX, 5.0 * PX);
     let chips = |d: &Draw, b: GamepadButton, a: &str, k: f32| match key_w(d, dev, b, a, gh * k) {
         cw if keys && !(one && b != Select) && cw > 0.0 => cw + gap * k,
         _ => 0.0,
     };
     let widths = |d: &Draw, i: usize, k: f32| {
-        let cw = (pad + icon + gap) * k + chips(d, LeftTrigger, &l1, k) + d.width(&costume[i], ts * k) + gap * k + chips(d, RightTrigger, &r1, k) + (pad - gap) * k;
+        let cw = pad * k + chips(d, LeftTrigger, &l1, k) + d.width(&costume[i], ts * k) + gap * k + chips(d, RightTrigger, &r1, k) + (pad - gap) * k;
         let hw = pad * k + d.width(hand[i], ts * k) + gap * k + chips(d, Select, &sel, k) + (pad - gap) * k;
         (cw, hw)
     };
@@ -50,7 +50,7 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
     let (cw0, hw0) = widths(d, i, 1.0);
     let k = ((w - between) / (cw0 + hw0)).min(1.0);
     let (cw, hw) = widths(d, i, k);
-    let (ts, gh, icon, pad, gap) = (ts * k, gh * k, icon * k, pad * k, gap * k);
+    let (ts, gh, pad, gap) = (ts * k, gh * k, pad * k, gap * k);
     let ph = h * k.max(0.75);
     let y = y + (h - ph) / 2.0;
     // the costume pill; B471: the main menu's grey buttons, white key caps
@@ -58,9 +58,6 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
     let grey = hex(look::GREY);
     look::outlined_pill(d, cb, grey, 2.0);
     let mut cx = x + pad;
-    // F132: the costume's shirt icon in the seat's colour
-    d.ui_icon(super::super::ui_icons::UiIcon::Costume, [cx, y + (ph - icon) / 2.0, icon], s.ring, 128.0);
-    cx += icon + gap;
     if chips(d, LeftTrigger, &l1, k) > 0.0 {
         cx += key(d, dev, LeftTrigger, &l1, [cx, y + (ph - gh) / 2.0], gh) + gap;
     }
