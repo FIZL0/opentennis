@@ -419,6 +419,8 @@ struct View {
     length: Option<[f32; 2]>,
     /// F108: the seat that paused, in a match of more than one person: its tag over the dialog.
     by: Option<usize>,
+    /// F134a: the touch pad's Start pill ("Resume") sits over the bar's left end, so the bar's "Paused" stays off.
+    touch_pill: bool,
 }
 
 /// B750: the old pause screen's score board (frame, plates, each set's games, the points), which the Continue screen's
@@ -544,8 +546,8 @@ struct Around {
 }
 
 /// F2: where the left column (the dialog, the rules tab under it) and the board go: the column left of the board, their
-/// middles level, all of it at one scale `k` (no larger than its own size) centred in the room between the top bar and
-/// the legend's strip, so it keeps its shape at any aspect ratio.
+/// tops level (F134a; their middles when the column is the taller), all of it at one scale `k` (no larger than its own
+/// size) centred in the room between the top bar and the legend's strip, so it keeps its shape at any aspect ratio.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
     col: [f32; 2],
@@ -562,7 +564,8 @@ impl Place {
         for &[x, y, w, h] in board {
             b = (b.0.min(x), b.1.min(y), b.2.max(x + w), b.3.max(y + h));
         }
-        let col = if board.is_empty() { [320.0 - cw / 2.0, 224.0 - ch / 2.0] } else { [b.0 - GAP - cw, (b.1 + b.3) / 2.0 - ch / 2.0] };
+        // F134a: the column's top level with the board's (centred on it only when taller)
+        let col = if board.is_empty() { [320.0 - cw / 2.0, 224.0 - ch / 2.0] } else { [b.0 - GAP - cw, b.1.min((b.1 + b.3) / 2.0 - ch / 2.0)] };
         let (l, t) = ((col[0] - HAND_ROOM).min(b.0), col[1].min(b.1));
         let (r, bottom) = ((col[0] + cw).max(b.2), (col[1] + ch).max(b.3));
         let top = 224.0 - vh / 2.0 + BAR_H + MARGIN[0];
@@ -641,6 +644,7 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
     q(BAR, [16, 0, 32, 64], r(352, 0, 32, 64), WHITE, 128);
     q(BAR, [48, 0, 16, 64], r(384, 0, 256, 64), WHITE, 128);
     match v.by {
+        _ if v.touch_pill => {}
         // B1068: "P2 paused" in the pauser's colour, 24 px high as the rules, its middle where "Paused" is wide
         Some(s) => q(Tex::Own(PAUSED_BY + s), [0, 0, 256, 32], TOP_WORDS, super::main_menu::COLOURS[s], 128),
         None => q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128),
@@ -1215,6 +1219,7 @@ fn draw(
             banner: rules.banner_size(),
             length: rules.length_size(),
             by: menu.by.map(|p| p.seat),
+            touch_pill: super::touch_pad::row_drawn(),
         };
         let (quads, pills) = scene(&view, &Around { board: board.quads.iter().map(|q| q.dst).collect(), vis });
         hits.0 = pills;
@@ -1322,6 +1327,7 @@ mod tests {
             banner: None,
             length: None,
             by: None,
+            touch_pill: false,
         }
     }
 
@@ -1402,6 +1408,11 @@ mod tests {
         assert_eq!(words(&by2), [(Tex::Own(PAUSED_BY + 1), TOP_WORDS, orange)], "only the top bar's words");
         let paused = |qs: &[Quad]| qs.iter().any(|q| q.tex == TEXT && q.src == [0.0, 0.0, 64.0, 32.0]);
         assert!(paused(&plain) && !paused(&by2), "\"P2 paused\" in place of \"Paused\"");
+        // F134a: under the touch pad's Start pill ("Resume") the bar shows neither
+        for v in [View { touch_pill: true, ..view() }, View { touch_pill: true, by: Some(1), ..view() }] {
+            let (qs, _) = scene(&v, &around(SCREENS[0]));
+            assert!(!paused(&qs) && words(&qs).is_empty(), "one word at the top left, the pill's");
+        }
         let hands = |qs: &[Quad]| qs.iter().filter(|q| q.tex == HAND).map(|q| (q.dst, q.rgb)).collect::<Vec<_>>();
         let (h_plain, h2) = (hands(&plain), hands(&by2));
         assert_eq!((h_plain.len(), h2.len()), (1, 1), "one hand");
@@ -1486,7 +1497,7 @@ mod tests {
         assert_eq!((plate::who(4, Some("Ryan")), plate::who(0, Some("Ryan")), plate::who(1, None)), ("COM".into(), "Ryan".into(), "2P".into()));
     }
 
-    /// F2: the dialog left of the board, their middles level, the hand's room inside the screen; all of it at one
+    /// F2: the dialog left of the board, their tops level (F134a), the hand's room inside the screen; all of it at one
     /// scale, no larger than its own size, between the top bar and the legend's strip, at 16:9, 4:3 and 21:9, with
     /// or without the rules tab (under the dialog, clear of it), F125's court banner (over it, clear of it) or the
     /// confirm; the pills' rects are the pills drawn.
@@ -1524,6 +1535,10 @@ mod tests {
                         let top = pill.iter().map(|d| d[1]).fold(f32::MAX, f32::min);
                         assert!(b[1] + b[3] + BANNER_GAP * k <= top + 0.01, "{vis:?} the banner over the box");
                     }
+                    // F134a: the column's top (banner, else the box) level with the board's
+                    let col_top = b.map_or_else(|| pill.iter().map(|d| d[1]).fold(f32::MAX, f32::min) - FIRST.min(ASK_FIRST) * k, |b| b[1]);
+                    let board_top = live.iter().map(|d| d[1]).fold(f32::MAX, f32::min);
+                    assert!(col_top <= board_top + 0.01, "{vis:?} {col_top} {board_top}");
                 }
             }
         }
