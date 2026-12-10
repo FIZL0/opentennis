@@ -1,6 +1,6 @@
 //! The timing tables' setup (`hst_sim::swing::timing`, `hst_sim::serve::timing`) against the program's own routine,
 //! through the oracle, on every disc whose program has it named (`research/oracle.txt`): the Japanese one (task
-//! M163a1a1), from a RAM image of a bot match on that disc (`common::match_ram`).
+//! M163a1a1) and the European one (B1110), from a RAM image of a bot match on that disc (`common::match_ram`).
 
 mod common;
 
@@ -33,9 +33,9 @@ fn tparam(disc: &Disc) -> Option<Vec<String>> {
 
 /// The timing tables' setup against the program's own, per release. The Japanese one (its one setup, which every serve grades with) against the app's serve tables for
 /// both tosses (`serve::timing` over the rally counts the Japanese rows are widened with) and the rally table
-/// (`swing::timing`): grades, length and depth bias, for the disc's 14 characters and 10k random counts. The US and
-/// European setups have no routine in the oracle (the US tables are proven against recordings: hst-sim's
-/// tests/timing.rs and tests/serve.rs).
+/// (`swing::timing`): grades, length and depth bias, for the disc's 14 characters and 10k random counts. The European ones
+/// (a rally setup and one per toss): `timing_tables_by_toss_on`. The US setups have no routine in the oracle (the US
+/// tables are proven against recordings: hst-sim's tests/timing.rs and tests/serve.rs).
 #[test]
 fn timing_tables_like_the_program() {
     on_every_disc(timing_tables_like_the_program_on);
@@ -47,6 +47,7 @@ fn timing_tables_like_the_program_on(disc: &Disc) {
     // the setup routine and the memset it calls
     let (setup, memset) = match disc.release {
         Release::Japan => ("jp_timing_tables", "jp_memset"),
+        Release::Europe => return timing_tables_by_toss_on(disc),
         _ => return eprintln!("skipped on {}: its timing-table setup isn't in the oracle", disc.name()),
     };
     let Some(mut ee) = match_ram(disc, "s03.bin") else { return };
@@ -100,4 +101,88 @@ fn timing_tables_like_the_program_on(disc: &Disc) {
         known.check((stroke, toss), game, || format!("{}: {after:?}/{before:?} (rally, serve)", disc.name()));
     }
     known.finish();
+}
+
+/// One timing table the program's setup leaves in the player record: grades (bytes), length, depth bias (words).
+struct Table {
+    grades: u32,
+    len: u32,
+    bias: u32,
+}
+
+impl Table {
+    fn read(&self, ee: &hst_oracle::Ee, pl: u32) -> (Vec<u8>, Vec<i32>) {
+        let len = ee.i32_at(pl + self.len) as u32;
+        ((0..len).map(|k| ee.u8_at(pl + self.grades + k)).collect(), (0..len).map(|k| ee.i32_at(pl + self.bias + 4 * k)).collect())
+    }
+}
+
+/// The European program's setups (the US ones): the rally table (`swing::timing`) from the rally counts, then each
+/// toss's serve table (`serve::timing`, which takes the rally table's first frames when their leading no-hit runs
+/// differ) from its own counts, for the disc's 14 characters and 10k random counts.
+fn timing_tables_by_toss_on(disc: &Disc) {
+    use hst_sim::player::ReachStats;
+    use hst_sim::{serve, swing};
+    let Some(mut ee) = match_ram(disc, "s03.bin") else { return };
+    let Some(rows) = tparam(disc) else { return };
+    let setups = [addr("eu_timing_tables"), addr("eu_toss1_timing_tables"), addr("eu_toss2_timing_tables")];
+    // as in the Japanese test: the memsets clear the tables only (zeroed below)
+    let memset = addr("eu_memset");
+    ee.set_u32(memset, 0x03e0_0008); // jr ra
+    ee.set_u32(memset + 4, 0);
+    let pl = 0x01d0_0000u32;
+    // counts (after, then before 12 bytes on) and the table each setup builds: rally, toss 1, toss 2
+    let counts = [0x131cu32, 0x1334, 0x134c];
+    let tables = [
+        Table { grades: 0x1510, len: 0x154c, bias: 0x1420 },
+        Table { grades: 0x1644, len: 0x1680, bias: 0x1554 },
+        Table { grades: 0x1774, len: 0x17b0, bias: 0x1684 },
+    ];
+    // (after, before) for the rally and each toss: a row's cells 30/31 and 32/33 are its two tosses' counts (each
+    // setup gets its own, so which toss is which doesn't matter here)
+    type Counts = [([i32; 3], [i32; 3]); 3];
+    let cell = |r: &str, i: usize| -> [i32; 3] {
+        let v: Vec<i32> = r.split(',').nth(i).unwrap().split('/').map(|v| v.trim().parse().unwrap()).collect();
+        [v[0], v[1], v[2]]
+    };
+    let mut cases: Vec<Counts> = rows
+        .iter()
+        .map(|r| {
+            let s = ReachStats::from_tparam(r);
+            [(s.after, s.before), (cell(r, 30), cell(r, 31)), (cell(r, 32), cell(r, 33))]
+        })
+        .collect();
+    let mut seed = 0x0123_4567_89ab_cdefu64;
+    for _ in 0..10_000 {
+        let s = &mut seed;
+        let mut three = || ([int(s, 0, 7), int(s, 0, 7), int(s, 0, 7)], [int(s, 0, 7), int(s, 0, 7), int(s, 0, 7)]);
+        cases.push([three(), three(), three()]);
+    }
+    let mut known = known(&format!("timing_tables-{}", disc.name()));
+    let mut borrowed = 0; // toss tables that took the rally table's first frames
+    for case in &cases {
+        let stroke = swing::timing(case[0].0, case[0].1);
+        let (toss1, toss2) = (serve::timing(case[1].0, case[1].1, &stroke), serve::timing(case[2].0, case[2].1, &stroke));
+        borrowed += (toss1 != swing::timing(case[1].0, case[1].1)) as usize + (toss2 != swing::timing(case[2].0, case[2].1)) as usize;
+        let port = [stroke, toss1, toss2];
+        let game = || {
+            for o in (0..0x4c0).step_by(16) {
+                ee.write(pl + 0x1300 + o, 16, 0);
+            }
+            for ((after, before), at) in case.iter().zip(counts) {
+                for i in 0..3 {
+                    ee.set_u32(pl + at + 4 * i as u32, after[i] as u32);
+                    ee.set_u32(pl + at + 12 + 4 * i as u32, before[i] as u32);
+                }
+            }
+            for f in setups {
+                ee.call(f, &[pl as u64], &[], 200_000);
+            }
+            [tables[0].read(&ee, pl), tables[1].read(&ee, pl), tables[2].read(&ee, pl)]
+        };
+        known.check(port, game, || format!("{}: {case:?} (rally, toss 1, toss 2)", disc.name()));
+    }
+    eprintln!("{} cases: {borrowed} toss tables took the rally table's first frames", cases.len());
+    known.finish();
+    assert!(borrowed > 1000, "too few toss tables took the rally's frames ({borrowed})");
 }

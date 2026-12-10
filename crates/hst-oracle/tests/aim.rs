@@ -1,6 +1,6 @@
 //! The aim from its base point (`hst_sim::shot::aim_from` / `aim`) against the program's own routine, through the
 //! oracle, on every disc whose program has the routine named (`research/oracle.txt`): the Japanese one (task
-//! M163a1a1), from a RAM image of a bot match on that disc (`common::match_ram`).
+//! M163a1a1) and the European one (B1110), from a RAM image of a bot match on that disc (`common::match_ram`).
 
 mod common;
 
@@ -24,29 +24,74 @@ fn int(seed: &mut u64, lo: i32, hi: i32) -> i32 {
     lo + (rng(seed) % (hi - lo) as u32) as i32
 }
 
-/// The Japanese player record's fields the aim reads and writes (M163a1a1).
-mod jp_player {
-    pub const END: u32 = 0x12b0;
-    pub const CON: u32 = 0x1300; // stroke, volley, serve (i32 degrees)
-    pub const BODY: u32 = 0x130c; // stroke, volley (%)
-    pub const RISING: u32 = 0x1314;
-    pub const UNDER: u32 = 0x1380;
-    pub const LAST_SHOT: u32 = 0x13cc; // → hitter +0x1b0, branch +0x1b4, kind +0x1b8, sweet +0x1bc
-    pub const BRANCH: u32 = 0x3c31;
-    pub const NUDGE: u32 = 0x3c44;
-    pub const HELD: u32 = 0x3c4c;
-    pub const KIND: u32 = 0x3c54; // 1 topspin, 2 slice, 8 flat, 4 lob, 0x10 drop
-    pub const FROM: u32 = 0x3c60; // x, y, z
-    pub const HEIGHT: u32 = 0x3ca4;
-    pub const FLAGS: u32 = 0x3cb0; // 4: a body shot
-    pub const OFFSET: u32 = 0x3d00;
+/// Where a release's aim routine reads and writes: the player record's fields and the match globals.
+#[allow(non_snake_case)]
+struct Fields {
+    END: u32,
+    CON: u32,       // stroke, volley, serve (i32 degrees)
+    BODY: u32,      // stroke, volley (%)
+    RISING: u32,
+    UNDER: u32,
+    LAST_SHOT: u32, // → hitter +0x1b0, branch +0x1b4, kind +0x1b8, sweet +0x1bc
+    BRANCH: u32,
+    NUDGE: u32,
+    HELD: u32,
+    KIND: u32,      // 1 topspin, 2 slice, 8 flat, 4 lob, 0x10 drop
+    FROM: u32,      // x, y, z
+    HEIGHT: u32,
+    FLAGS: u32,     // 4: a body shot
+    OFFSET: u32,
+    COUNT: u32,     // player count (global)
+    SHOTS: u32,     // shots this rally (global)
 }
 
-/// The aim from its base point against the program's own routine, per release. The Japanese one (its own routine from the base point on, with the deep button, the drop's halving and the
-/// centred stick's nudge and the plain smash's held depth) against `shot::aim_from` and `shot::aim` with
-/// `Build::Japan`, over 20k hitters, sticks and incoming shots: smashes over the whole court depth (the 6.4..11.885
-/// narrowing by 0.3), ground slices and lobs (no 90° widest angle), body shots, rising balls, incoming slices. The US
-/// and European aims have no routine in the oracle (the US aim is proven against recordings: hst-sim's tests/aim.rs).
+/// The Japanese program's (M163a1a1).
+const JP_FIELDS: Fields = Fields {
+    END: 0x12b0,
+    CON: 0x1300,
+    BODY: 0x130c,
+    RISING: 0x1314,
+    UNDER: 0x1380,
+    LAST_SHOT: 0x13cc,
+    BRANCH: 0x3c31,
+    NUDGE: 0x3c44,
+    HELD: 0x3c4c,
+    KIND: 0x3c54,
+    FROM: 0x3c60,
+    HEIGHT: 0x3ca4,
+    FLAGS: 0x3cb0,
+    OFFSET: 0x3d00,
+    COUNT: 0x4248a4,
+    SHOTS: 0x424960,
+};
+
+/// The European program's: the US player record, its own globals (B1110).
+const EU_FIELDS: Fields = Fields {
+    END: 0x12b0,
+    CON: 0x1304,
+    BODY: 0x1310,
+    RISING: 0x1318,
+    UNDER: 0x13b4,
+    LAST_SHOT: 0x1400,
+    BRANCH: 0x3ec1,
+    NUDGE: 0x3ed4,
+    HELD: 0x3edc,
+    KIND: 0x3ee4,
+    FROM: 0x3ef0,
+    HEIGHT: 0x3f44,
+    FLAGS: 0x3f50,
+    OFFSET: 0x3fa0,
+    COUNT: 0x437e24,
+    SHOTS: 0x437ee0,
+};
+
+/// The aim from its base point against the program's own routine, per release. The Japanese one (its own routine
+/// from the base point on, with the deep button, the drop's halving and the centred stick's nudge and the plain
+/// smash's held depth) against `shot::aim_from` and `shot::aim` with `Build::Japan`, over 20k hitters, sticks and
+/// incoming shots: smashes over the whole court depth (the 6.4..11.885 narrowing by 0.3), ground slices and lobs (no
+/// 90° widest angle), body shots, rising balls, incoming slices; the US rules must miss it often. The European one
+/// (the US rules) against `Build::Europe` over the same inputs; the Japanese rules must miss it often. The US aim has
+/// no routine in the oracle (it is proven against recordings: hst-sim's tests/aim.rs).
 #[test]
 fn aim_from_like_the_program() {
     on_every_disc(aim_from_like_the_program_on);
@@ -55,20 +100,20 @@ fn aim_from_like_the_program() {
 fn aim_from_like_the_program_on(disc: &Disc) {
     use hst_sim::lines::sideline;
     use hst_sim::shot::{AimStats, Hitter, aim, aim_from, branch, kind};
-    use jp_player::*;
-    // the routine, and the rules it follows
-    let (routine, rules) = match disc.release {
-        Release::Japan => ("jp_aim_from", Build::Japan),
-        _ => return eprintln!("skipped on {}: its aim routine isn't in the oracle", disc.name()),
+    // the routine, where it reads, the rules it follows and the other rules it must tell apart from
+    let (routine, fields, rules, other) = match disc.release {
+        Release::Japan => ("jp_aim_from", JP_FIELDS, Build::Japan, Build::Us),
+        Release::Europe => ("eu_aim_from", EU_FIELDS, Build::Europe, Build::Japan),
+        Release::Us => return eprintln!("skipped on {}: its aim routine isn't in the oracle", disc.name()),
     };
+    let Fields { END, CON, BODY, RISING, UNDER, LAST_SHOT, BRANCH, NUDGE, HELD, KIND, FROM, HEIGHT, FLAGS, OFFSET, COUNT: count, SHOTS: shots } = fields;
     let Some(mut ee) = match_ram(disc, "s03.bin") else { return };
     let f = addr(routine);
     let (pl, last, out, base_at, stick_at) = (0x01d0_0000u32, 0x01d0_8000u32, 0x01d0_9000u32, 0x01d0_9010u32, 0x01d0_9020u32);
-    let (count, shots) = (0x4248a4u32, 0x424960u32); // player count, shots this rally
     let code = [1u32, 2, 8, 4, 0x10]; // our kinds 0..4 as the game's
     let (mut seed, n) = (0x9e37_79b9_7f4a_7c15u64, 20_000);
     let mut known = known(&format!("aim_from-{}", disc.name()));
-    let (mut us_differs, mut narrowed, mut wide, mut incoming_n, mut nudges, mut helds) = (0, 0, 0, 0, 0, 0);
+    let (mut other_differs, mut narrowed, mut wide, mut incoming_n, mut nudges, mut helds) = (0, 0, 0, 0, 0, 0);
     for o in (0..0x4000).step_by(16) {
         ee.write(pl + o, 16, 0);
     }
@@ -152,8 +197,8 @@ fn aim_from_like_the_program_on(disc: &Disc) {
         let got = aim_from(&h, &stats, stick, four, button, incoming, base, width, half);
         let what = || format!("{h:?} {stats:?} stick {stick:?} four {four} button {button} incoming {incoming:?}");
         let want = known.check(bits([got[0], got[2]]), game, what);
-        let us = aim_from(&h, &AimStats { build: Build::Us, ..stats }, stick, four, button, incoming, base, width, half);
-        us_differs += (bits([us[0], us[2]]) != want) as usize;
+        let o = aim_from(&h, &AimStats { build: other, ..stats }, stick, four, button, incoming, base, width, half);
+        other_differs += (bits([o[0], o[2]]) != want) as usize;
         narrowed += (b == branch::SMASH && k != kind::LOB && offset.abs() > 1 && from[1].abs() > 6.4) as usize;
         wide += (incoming.is_none() && (b == branch::GROUND && (k == kind::SLICE || k == kind::LOB) || branch::rally(b) && k == kind::LOB)) as usize;
         // the rally aim's extras: the centred stick's nudge and the plain smash's held depth. The nudge's two coins
@@ -177,8 +222,8 @@ fn aim_from_like_the_program_on(disc: &Disc) {
             helds += (held != 0.0) as usize;
         }
     }
-    eprintln!("{n} aims: {narrowed} narrowed smashes, {wide} slices/lobs without the 90°, {incoming_n} off incoming slices, {nudges} nudged, {helds} held; the US rules miss {us_differs}");
+    eprintln!("{n} aims: {narrowed} smashes in the 6.4..11.885 band, {wide} slices/lobs the US rules widen to 90°, {incoming_n} off incoming slices, {nudges} nudged, {helds} held; the {other:?} rules miss {other_differs}");
     known.finish();
-    assert!(us_differs > n / 20, "the US rules matched the Japanese aim almost everywhere ({us_differs})");
+    assert!(other_differs > n / 20, "the {other:?} rules matched the {rules:?} aim almost everywhere ({other_differs})");
     assert!(narrowed > 1000 && wide > 1000 && incoming_n > 1000 && nudges > 100 && helds > 100);
 }
