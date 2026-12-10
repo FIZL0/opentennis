@@ -40,10 +40,35 @@ pub(in crate::play) fn messages(iso: &mut Iso) -> Vec<String> {
         let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().replace('\\', "/").ends_with("/message0.dat"))?;
         arc.read(e).ok()
     });
-    match table {
-        Some(d) => super::messages(&d),
-        None => fallback(),
+    match (table, release.and_then(table_shift)) {
+        (Some(d), Some(shift)) => at_us_places(super::messages(&d), shift).unwrap_or_else(fallback),
+        _ => fallback(),
     }
+}
+
+/// B1094: how many places later than on the US disc the menus' entries sit in a release's text table, for the
+/// releases we've checked (`each_disc_reads_the_menus_entries`). The European table has 20 more memory card lines
+/// ahead of them. Any other disc gets [`fallback`]: our own words, never another entry's.
+fn table_shift(release: hst_data::exe::Release) -> Option<usize> {
+    use hst_data::exe::Release;
+    match release {
+        Release::Us => Some(0),
+        Release::Europe => Some(20),
+        Release::Japan => None,
+    }
+}
+
+/// The disc's table moved to the US places from [`LOCAL`] on (the first entry the menus read), the entries before
+/// it left empty; `None` when the table is too short to hold every umpire.
+fn at_us_places(mut table: Vec<String>, shift: usize) -> Option<Vec<String>> {
+    if table.len() < UMPIRE + 2 * super::UMPIRES + shift {
+        return None;
+    }
+    if shift > 0 {
+        table.drain(LOCAL..LOCAL + shift);
+        table[..LOCAL].iter_mut().for_each(String::clear);
+    }
+    Some(table)
 }
 
 /// Where the menus read from the table: the Local and Settings rows' words, the mode screen's line, each court's
@@ -92,5 +117,33 @@ mod tests {
         }
         let mut iso = Iso::open(&path).unwrap();
         assert_eq!(messages(&mut iso), fallback());
+    }
+
+    /// Every disc with a text table (the US one and the European one, `fixtures/discs/SCES-54535.iso`, skipped
+    /// without it) reads the menus' entries at the US places: the Local, Settings and mode lines, the first court's
+    /// two-line name, the first umpire's and the first Challenge match's help line.
+    #[test]
+    fn each_disc_reads_the_menus_entries() {
+        let mut discs = Vec::new();
+        match hst_data::fixture::iso() {
+            Ok(iso) => discs.push(("US", iso)),
+            Err(_) => hst_data::fixture::skip("no ISO, skipped the US disc"),
+        }
+        let pal = hst_data::fixture::path("fixtures/discs/SCES-54535.iso");
+        match pal.exists() {
+            true => discs.push(("Europe", Iso::open(&pal).unwrap())),
+            false => eprintln!("skipped: no fixtures/discs/SCES-54535.iso"),
+        }
+        for (disc, mut iso) in discs {
+            let t = messages(&mut iso);
+            assert!(t[LOCAL].starts_with("Enjoy a round of group tennis"), "{disc} Local: {}", t[LOCAL]);
+            assert_eq!(t[SETTINGS], "Change various settings for this game.", "{disc} Settings");
+            assert!(t[MODE].starts_with("Choose between singles and doubles."), "{disc} mode: {}", t[MODE]);
+            assert_eq!((t[COURT].as_str(), t[COURT + 1].as_str()), ("North Academy", "Grounds"), "{disc} court");
+            assert_eq!(t[COURT + 2 * (super::super::COURTS - 1)], "Miyabi", "{disc} last court");
+            assert_eq!(t[UMPIRE], "Umpire Chika", "{disc} umpire");
+            assert_eq!(t[UMPIRE + 2 * (super::super::UMPIRES - 1)], "Umpire Anna", "{disc} last umpire");
+            assert!(t[198].starts_with("Meet "), "{disc} help: {}", t[198]);
+        }
     }
 }
