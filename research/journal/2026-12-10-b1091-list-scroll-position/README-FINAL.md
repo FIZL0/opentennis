@@ -20,7 +20,7 @@ After the fix all 4 pull tests pass, the whole main_menu test set (880) passes, 
 ## Decisions
 
 - A row only partly in the list's room is hidden, because the menu drawing has no clipping. So rows appear and disappear whole at the edges, while the rows themselves move pixel for pixel.
-- After a drag, the list keeps its place until the screen changes.
+- After a drag, the list keeps its place until it goes undrawn for half a second (its screen left); coming back, it follows the highlight again (spec review: an old drag came back after visiting another screen; test `a_left_list_forgets_the_drag`).
 
 ## Not verified / not 1:1
 
