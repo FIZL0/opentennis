@@ -182,10 +182,10 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
             if matches!(side, "Remove" | "Kick") {
                 d.hit([sx, sy, sw, sh], super::super::pointer::Act::Drop(p));
             }
-            // F135a: Leave takes a tap too: the keyboard's (the touch screen's) seat as its Esc, a controller's seat
-            // off its card as its ○
-            if side == "Leave" {
-                d.hit([sx, sy, sw, sh], if glyph.is_none() { super::super::pointer::press(|k| k.back = true) } else { super::super::pointer::Act::Drop(p) });
+            // F135a: the keyboard's (the touch screen's) seat's Leave takes a tap, as its Esc (a controller's seat
+            // leaves by its own ○)
+            if side == "Leave" && glyph.is_none() {
+                d.hit([sx, sy, sw, sh], super::super::pointer::press(|k| k.back = true));
             }
         } else {
             rounded(d, [sx, sy, sw, sh], 10.0, hex(BG), 128.0);
