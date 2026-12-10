@@ -164,6 +164,9 @@ mod tests {
         m.challenge.playing = false;
         m.screen = Screen::Challenge;
         m.challenge_record(Some((1, vec![[0, 4]])), &mut out);
+        // F142: match 3 has rules: Next time is asked first, on Keep it as set
+        assert_eq!(m.sel, 1);
+        m.challenge_step(Press { ok: true, ..Default::default() }, &mut out);
         assert_eq!(m.sel, 0);
         out.clear();
         m.challenge_step(Press { ok: true, ..Default::default() }, &mut out);
