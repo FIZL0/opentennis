@@ -37,6 +37,7 @@ build = "cargo test -q --workspace --no-run --message-format=short -j $(( $(npro
 not_attempt = '^{id} spec:' # a clean-room spec phase; the port phase starts once it merges
 suspect = 'BLOCKED:.*(pcsx2|pine|capture|record|screenshot|save state|unattended)'
 issues_watch = true
+mode = "rapid"
 
 [models]
 code = "opus"
