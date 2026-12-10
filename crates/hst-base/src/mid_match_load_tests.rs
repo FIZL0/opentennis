@@ -18,5 +18,9 @@ fn counts_each_load_once_while_armed() {
     arm(true);
     note("mesh", || "a".into());
     assert_eq!(loads(), 1);
+    // disc reads warn once a match, whatever their sizes
+    warn_once("disc read".into(), "disc read 4 kB");
+    warn_once("disc read".into(), "disc read 8 kB");
+    assert_eq!(loads(), 2);
     arm(false);
 }

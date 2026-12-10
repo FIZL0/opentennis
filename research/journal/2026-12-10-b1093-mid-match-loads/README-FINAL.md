@@ -58,3 +58,10 @@
 - Update stalls of 200–1200 ms with no disc reads, new entities or images showed up both before and after the
   change, with and without replays. They happened while the machine's load average was 22–25 from other runner
   slots. They aren't loads (the guard is silent). Re-check frame times on an idle machine.
+
+## Spec review
+- Fixed: disc reads now warn once a match, not again at every new read size.
+- Kept: the guard arms when the loading screen comes down, earlier than "after the first serve", so it is stricter. It also covers the pause and result screens, so first-time pictures there get logged too.
+- Not done, with reasons: the review asked for preloading of effects, smash fx, the lob marker, cameras, crowd and umpire animations, sound banks and pipelines. The existing preload and warm-up already load all of those under the loading screen: the guard logged no image, mesh, sound bank or pipeline for any of them across 7.5 minutes of play, cut-aways and 7 replays included. Only the pictures listed above loaded late, and those are fixed. The HD pack's textures load at match setup too (the image count was flat after the cover lifted).
+- Not done: a headless full-match test asserting zero mid-match loads, because a whole match is far past the ~10 s test budget. The desktop runs above are the check, and B1093a covers the phone run.
+- Board rehearsal: ranks only add rank quads, not plates. The match-over and final boards belong to the result screen, behind the end screens.

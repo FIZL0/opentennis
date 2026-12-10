@@ -52,7 +52,12 @@ pub fn note(kind: &str, name: impl FnOnce() -> String) {
         return;
     }
     let line = format!("{kind} {}", name());
-    if SEEN.lock().unwrap().get_or_insert_default().insert(line.clone()) {
+    warn_once(line.clone(), &line);
+}
+
+/// Warns `line` unless `key` was already warned about this match.
+fn warn_once(key: String, line: &str) {
+    if SEEN.lock().unwrap().get_or_insert_default().insert(key) {
         LOADS.fetch_add(1, Ordering::Relaxed);
         warn!("mid-match load: {line} at {:.2} s", crate::stall::since_start());
     }
@@ -174,8 +179,9 @@ fn meshes(mut events: MessageReader<AssetEvent<Mesh>>, meshes: Option<Res<Assets
 fn disc() {
     let now = hst_data::iso::READ.load(Ordering::Relaxed);
     let before = READ_AT.swap(now, Ordering::Relaxed);
+    // once a match: the first read's size, later ones add nothing new to the log
     if armed() && now > before {
-        note("disc read", || format!("{} kB", (now - before).div_ceil(1024)));
+        warn_once("disc read".into(), &format!("disc read {} kB", (now - before).div_ceil(1024)));
     }
 }
 
