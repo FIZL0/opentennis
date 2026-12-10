@@ -71,7 +71,7 @@ there. It never names `hst`: hooks the top fills in go through statics/generics 
 - `lib.rs` `Args`, `Orbit`, `store` (settings file I/O), `Wire` (snapshot encoding) · `handshake.rs` online match seed
   (`MatchSeed`) and peer handshake check (M2e) · `mods_online.rs` mods in online lobbies: gameplay wire, looks packs,
   stand-ins (M2i) · `mods_umpire.rs` umpire mods: manifest, calls over the donor's bank (M8f3) · `mods_textures.rs` texture packs: manifest,
-  order/off (M5a) · `mods.rs`/`mods/`
+  order/off (M5a) · `mods.rs`/`mods/` `mods/motion_rest.rs` a mod's own motion tracks keyed from the motions file's rest, played from each costume's own rest (B1087) ·
   `modfs.rs` `modstore.rs` `mods_court.rs` `court_mod.rs` character/court mods, zips, store · `character.rs` disc
   characters, rig, animate · `net.rs`/`net/` iroh transport, lobbies, codes, `net/player.rs` own player id (M197) · `audio.rs` · `graphics.rs` settings,
   auto-tune · `gs.rs` `shade.rs` `shadow.rs` `textures.rs` `lod.rs` `cull.rs` `dissolve.rs` rendering · `widescreen.rs` HUD
