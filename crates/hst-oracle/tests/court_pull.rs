@@ -2,7 +2,7 @@
 //! a special shot's unscaled ones, through the oracle. Needs `fixtures/iso/` and `fixtures/ram/s05.bin` (skips
 //! without them).
 
-use hst_oracle::{Ee, HstEe, addr};
+use hst_oracle::{Ee, HstEe, addr, known::bits, known};
 use hst_sim::shot::Margins;
 
 fn rng(seed: &mut u64) -> u32 {
@@ -34,7 +34,7 @@ const FORCE_SPECIALS: u32 = 0x41_0870;
 /// launching character's effect row for (class, kind) bends or curves.
 #[test]
 fn court_pull() {
-    pulls(false, 0x6a09_e667_f3bc_c908);
+    pulls("court_pull", false, 0x6a09_e667_f3bc_c908);
 }
 
 /// The same with the debug switch forcing the special gate: a pull is special exactly when the launching
@@ -42,10 +42,10 @@ fn court_pull() {
 /// stroke lob), and then keeps its margins unscaled.
 #[test]
 fn court_pull_forced() {
-    pulls(true, 0xbb67_ae85_84ca_a73b);
+    pulls("court_pull_forced", true, 0xbb67_ae85_84ca_a73b);
 }
 
-fn pulls(forced: bool, seed: u64) {
+fn pulls(name: &str, forced: bool, seed: u64) {
     let (Some(mut ee), Some((cnf, bin))) = (Ee::from_ram("s05.bin"), disc()) else { return };
     let g = hst_data::exe::Game::new(&cnf, &bin).unwrap();
     let (lines, angle) = g.court_margins();
@@ -57,7 +57,7 @@ fn pulls(forced: bool, seed: u64) {
     let latch = ee.read(gm + 0xb8, 4) as u32 + 0x1_0f24;
     ee.write(FORCE_SPECIALS, 1, forced as u128);
     let f = |v: f32| v.to_bits() as u128;
-    let (mut seed, mut bad, n) = (seed, vec![], 20_000);
+    let (mut seed, mut known, n) = (seed, known(name), 20_000);
     let (mut low_moved, mut special_moved) = (0, 0);
     for _ in 0..n {
         let s = &mut seed;
@@ -89,10 +89,6 @@ fn pulls(forced: bool, seed: u64) {
                 ee.write(a + 4 * k as u32, 4, f(*x));
             }
         }
-        ee.write(out, 16, 0);
-        ee.call(at, &[players[0] as u64, out as u64, class as u64, kind as u64, ch as u64 + 3, hit_at as u64, aim_at as u64], &[blend], 1_000_000);
-        let d = [0, 8].map(|o| f32::from_bits(ee.read(out + o, 4) as u32));
-        let want = [hst_sim::ps2::add(aim[0], d[0]), hst_sim::ps2::add(aim[2], d[1])];
         let e = &effects[ch];
         let row = match (class, kind) {
             (1, 1) => e.bend[2],
@@ -105,13 +101,16 @@ fn pulls(forced: bool, seed: u64) {
         let pulled = m.inside(class, kind, low, doubles, ch, special, hit, aim);
         low_moved += (low && pulled != m.inside(class, kind, false, doubles, ch, special, hit, aim)) as usize;
         special_moved += (special && pulled != m.inside(class, kind, low, doubles, ch, false, hit, aim)) as usize;
-        if [pulled[0], pulled[2]].map(f32::to_bits) != want.map(f32::to_bits) {
-            bad.push(format!("class {class} kind {kind} blend {blend} players {count} ch {ch} hit {hit:?} aim {aim:?}: {pulled:?} want {want:?}"));
-        }
+        let game = || {
+            ee.write(out, 16, 0);
+            ee.call(at, &[players[0] as u64, out as u64, class as u64, kind as u64, ch as u64 + 3, hit_at as u64, aim_at as u64], &[blend], 1_000_000);
+            let d = [0, 8].map(|o| f32::from_bits(ee.read(out + o, 4) as u32));
+            bits([hst_sim::ps2::add(aim[0], d[0]), hst_sim::ps2::add(aim[2], d[1])])
+        };
+        let case = || format!("class {class} kind {kind} blend {blend} players {count} ch {ch} hit {hit:?} aim {aim:?}");
+        known.check(bits([pulled[0], pulled[2]]), game, case);
     }
-    for b in bad.iter().take(10) {
-        eprintln!("{b}");
-    }
-    eprintln!("{n} pulls, {low_moved} moved by the low margins, {special_moved} by a special's unscaled ones, {} wrong", bad.len());
-    assert!(bad.is_empty() && low_moved > 100 && special_moved > 10, "{} of {n} wrong", bad.len());
+    eprintln!("{n} pulls, {low_moved} moved by the low margins, {special_moved} by a special's unscaled ones");
+    assert!(low_moved > 100 && special_moved > 10, "too few pulls moved by the low ({low_moved}) or a special's margins ({special_moved})");
+    known.finish();
 }

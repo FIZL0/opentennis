@@ -10,7 +10,8 @@ use hst_data::fixture::{self, Disc};
 use hst_data::{ani, iso::Iso, mdl, xb::Archive};
 use std::f32::consts::PI;
 
-use hst_oracle::{Ee, HstEe, addr, root};
+use hst_oracle::known::bits as fbits;
+use hst_oracle::{Ee, F, HstEe, addr, known, root};
 use hst_sim::pose::{Clip, Path, Skeleton};
 use hst_sim::serve::{ServeArm, overhead_solve, serve_arm, underhand_solve};
 
@@ -98,7 +99,8 @@ fn serve_ik_on(disc: &Disc) {
     // one thread per RAM image, each with its own seed: one after another they took ~90 s
     let state = |(si, s): (usize, &str)| {
         let mut iso = disc.iso();
-        let (mut seed, mut n, mut bad, mut moved, mut jumps) = (0x9e37_79b9_7f4a_7c15u64 ^ si as u64, 0, vec![], 0, 0);
+        let (mut seed, mut n, mut moved, mut jumps) = (0x9e37_79b9_7f4a_7c15u64 ^ si as u64, 0, 0, 0);
+        let mut known = known(&format!("serve_ik-{}-{s}", disc.name()));
         let Some(mut ee) = Ee::from_ram(&format!("{s}.bin")) else {
             fixture::skip(format_args!("skip: no fixtures/iso or {s}.bin"));
             return None;
@@ -108,7 +110,10 @@ fn serve_ik_on(disc: &Disc) {
         let tabs: Vec<_> = pls.iter().map(|&pl| tables(&mut iso, &ee, pl)).collect();
         for (p, (&pl, t)) in pls.iter().zip(&tabs).enumerate() {
             for (i, a) in t.iter().enumerate() {
-                check_table(&ee, pl, a, i, &format!("{s} p{p}"));
+                known.record(a);
+                if known.full() {
+                    check_table(&ee, pl, a, i, &format!("{s} p{p}"));
+                }
             }
         }
         let f = |ee: &Ee, a: u32| f32::from_bits(ee.read(a, 4) as u32);
@@ -129,48 +134,44 @@ fn serve_ik_on(disc: &Disc) {
             }
             ee.write(pl + 0x12b0, 4, side.to_bits() as u128);
             let scale = [side, f(&ee, pl + 0x12b4)];
-            let (want_scale, got) = match kind {
+            let (got, jump) = match kind {
                 0 | 1 => {
-                    ee.call(over, &[pl as u64, kind as u64], &[], 5_000_000);
                     let (s, j) = overhead_solve(&tabs[p][kind as usize], contact, pos, scale);
                     jumps += (j != 0.0) as usize;
-                    (Some(j), s)
+                    (s, Some(F(j)))
                 }
-                _ => {
-                    ee.call(under, &[pl as u64], &[], 5_000_000);
-                    (None, underhand_solve(&tabs[p][2], contact, pos, scale))
-                }
+                _ => (underhand_solve(&tabs[p][2], contact, pos, scale), None),
             };
-            let step: [f32; 4] = std::array::from_fn(|k| f(&ee, pl + 0x3fd0 + 4 * k as u32));
-            let quats: [[f32; 4]; 4] = std::array::from_fn(|j| std::array::from_fn(|k| f(&ee, pl + 0x4010 + 0x10 * j as u32 + 4 * k as u32)));
-            moved += (step[0] != 0.0 || step[2] != 0.0) as usize;
-            let b = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-            let jump_ok = want_scale.is_none_or(|j| j.to_bits() == (ee.read(pl + 0x3fcc, 4) as u32));
-            if b(&step) != b(&got.step) || b(quats.as_flattened()) != b(got.quats.as_flattened()) || !jump_ok {
-                bad.push(format!(
-                    "{s} p{p} kind {kind} pos {pos:?} contact {contact:?} side {side}: game step {step:?} jump {} quats {quats:?}\n  port step {:?} jump {want_scale:?} quats {:?}",
-                    f(&ee, pl + 0x3fcc),
-                    got.step,
-                    got.quats
-                ));
-            }
+            // the step, the jump scale (overhead) and the four joint turns
+            let game = || {
+                if kind < 2 {
+                    ee.call(over, &[pl as u64, kind as u64], &[], 5_000_000);
+                } else {
+                    ee.call(under, &[pl as u64], &[], 5_000_000);
+                }
+                let step: [f32; 4] = std::array::from_fn(|k| f(&ee, pl + 0x3fd0 + 4 * k as u32));
+                let quats: [f32; 16] = std::array::from_fn(|k| f(&ee, pl + 0x4010 + 4 * k as u32));
+                (fbits(step), (kind < 2).then(|| F(f(&ee, pl + 0x3fcc))), fbits(quats))
+            };
+            let port = (fbits(got.step), jump, fbits(*got.quats.as_flattened().first_chunk::<16>().unwrap()));
+            let (step, ..) = known.check(port, game, || format!("{s} p{p} kind {kind} pos {pos:?} contact {contact:?} side {side}"));
+            moved += (step[0].0 != 0.0 || step[2].0 != 0.0) as usize;
             n += 1;
         }
-        Some((n, bad, moved, jumps))
+        known.finish();
+        Some((n, moved, jumps))
     };
     let runs: Vec<_> = std::thread::scope(|sc| {
         let hs: Vec<_> = ["s03", "s04", "s05", "s08", "s09"].into_iter().enumerate().map(|a| sc.spawn(move || state(a))).collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let Some(runs) = runs.into_iter().collect::<Option<Vec<_>>>() else { return };
-    let (mut n, mut bad, mut moved, mut jumps) = (0, vec![], 0, 0);
-    for (n1, b1, m1, j1) in runs {
+    let (mut n, mut moved, mut jumps) = (0, 0, 0);
+    for (n1, m1, j1) in runs {
         (n, moved, jumps) = (n + n1, moved + m1, jumps + j1);
-        bad.extend(b1);
     }
-    eprintln!("{n} solves, {moved} with a step, {jumps} with a jump, {} differ", bad.len());
+    eprintln!("{n} solves, {moved} with a step, {jumps} with a jump");
     assert!(n >= 10_000 && moved > n / 10 && jumps > n / 10);
-    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad[..bad.len().min(4)].join("\n"));
 }
 
 /// The serve IK over the swing countdown against `tools/record_serve.py` captures (`fixtures/b29/run3/`, from the
@@ -187,6 +188,7 @@ fn serve_ik_captures_on(disc: &Disc) {
     let mut iso = disc.iso();
     const S: usize = 4 + 0x18 + 0x40 + 0x50 + 0x2c0 + 0x20 + 0xe0 + 8 + 0x10;
     let (mut serves, mut ticks) = (0, 0);
+    let mut known = known(&format!("serve_ik_captures-{}", disc.name()));
     for (file, slot) in [("A_strong", "s03"), ("C_under", "s03"), ("D_early", "s03"), ("E1_late", "s03"), ("E2_late", "s03"), ("E3_late", "s03"), ("S5_bots", "s05")] {
         let Ok(d) = fixture::read(root().join(format!("fixtures/b29/run3/{file}.bin"))) else { return };
         let Some(ee) = Ee::from_ram(&format!("{slot}.bin")) else { return };
@@ -217,11 +219,11 @@ fn serve_ik_captures_on(disc: &Disc) {
                 underhand_solve(&t[2], contact, pos, scale)
             } else {
                 let (s, j) = overhead_solve(&t[1], contact, pos, scale);
-                assert_eq!(j.to_bits(), w(r, 0xac + (0x3fcc - 0x3d40)), "{file} @{}: jump scale", w(r, 0));
+                known.check(F(j), || F(f32::from_bits(w(r, 0xac + (0x3fcc - 0x3d40)))), || format!("{file} @{}: jump scale", w(r, 0)));
                 s
             };
-            let step: Vec<u32> = (0..4).map(|j| w(r, 0xac + (0x3fd0 - 0x3d40) + 4 * j)).collect();
-            assert_eq!(solve.step.map(f32::to_bits).to_vec(), step, "{file} @{}: step", w(r, 0));
+            let step = || fbits(std::array::from_fn(|j| f32::from_bits(w(r, 0xac + (0x3fd0 - 0x3d40) + 4 * j))));
+            known.check(fbits(solve.step), step, || format!("{file} @{}: step", w(r, 0)));
             let mut ik = ArmIk { solve, frames: cd, n: 0, on: true, free: !under, pos0: pos, seen: pos };
             let mut at = pos;
             for (j, r) in rows[k..].iter().enumerate() {
@@ -230,10 +232,8 @@ fn serve_ik_captures_on(disc: &Disc) {
                     let free = to[0] == hst_sim::ps2::add(a[0], d[0]) && to[2] == hst_sim::ps2::add(a[2], d[2]);
                     ([to[0], to[1], to[2], a[3]], free)
                 });
-                let got = [pf(r, 0x3d70), pf(r, 0x3d78)];
-                let ctx = format!("{file} @{} (press +{j})", w(r, 0));
-                assert_eq!([at[0].to_bits(), at[2].to_bits()], got.map(f32::to_bits), "{ctx}: x/z {at:?} vs {got:?}");
-                assert_eq!((ik.n, ik.frames), (pi(r, 0x3fc4), pi(r, 0x3fc0)), "{ctx}: n, frames");
+                let game = || (fbits([pf(r, 0x3d70), pf(r, 0x3d78)]), (pi(r, 0x3fc4), pi(r, 0x3fc0)));
+                known.check((fbits([at[0], at[2]]), (ik.n, ik.frames)), game, || format!("{file} @{} (press +{j}): x/z, n and frames", w(r, 0)));
                 ticks += 1;
                 if !ik.on {
                     break;
@@ -245,6 +245,7 @@ fn serve_ik_captures_on(disc: &Disc) {
     }
     eprintln!("{serves} serves, {ticks} ticks");
     assert!(serves >= 4);
+    known.finish();
 }
 
 
@@ -261,7 +262,7 @@ fn dive_slide_on(disc: &Disc) {
     use hst_sim::pose::{M4, dive_arm};
     use hst_sim::swing::arm_slide;
     let slide = addr("dive_arm_slide");
-    let (mut n, mut moved, mut bad) = (0, 0, vec![]);
+    let (mut n, mut moved, mut known) = (0, 0, known(&format!("dive_slide-{}", disc.name())));
     for (si, s) in ["s03", "s04", "s05", "s08", "s09"].into_iter().enumerate() {
         let mut iso = disc.iso();
         let Some(mut ee) = Ee::from_ram(&format!("{s}.bin")) else { return };
@@ -274,9 +275,9 @@ fn dive_slide_on(disc: &Disc) {
             let (sk, c) = skeleton(&mut iso, &ee, pl);
             let [receive] = motions(&mut iso, c, [0x1e]);
             let arm = dive_arm(&sk, &Clip::new(&sk, &receive));
-            let game = [mat(&ee, pl + 0x3060), mat(&ee, pl + 0x30a0)];
-            let bits = |m: &[M4; 2]| m.as_flattened().as_flattened().iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-            assert_eq!(bits(&arm), bits(&game), "{s} p{p} char {c}: dive arm");
+            let game = || [mat(&ee, pl + 0x3060), mat(&ee, pl + 0x30a0)];
+            let bits = |m: [M4; 2]| m.as_flattened().as_flattened().iter().map(|v| F(*v)).collect::<Vec<_>>();
+            known.check(bits(arm), || bits(game()), || format!("{s} p{p} char {c}: dive arm"));
             arms.push(arm);
         }
         let mut seed = 0x2545_f491_4f6c_dd1du64 ^ si as u64;
@@ -306,17 +307,17 @@ fn dive_slide_on(disc: &Disc) {
             for (j, v) in [dir[0], 0.0, dir[1], 0.0].into_iter().enumerate() {
                 ee.set_f32(dir_at + 4 * j as u32, v);
             }
-            ee.call(slide, &[pls[p] as u64, ball_at as u64, dir_at as u64, ee.scratch(2) as u64, ee.scratch(3) as u64], &[], 1_000_000);
-            let (want, got) = (ee.f0(), arm_slide(&arms[p], &m, ball, dir));
-            moved += (want != 0.0) as usize;
-            if want.to_bits() != got.to_bits() {
-                bad.push(format!("{s} p{p} m {m:?} ball {ball:?} dir {dir:?}: game {want} port {got}"));
-            }
+            let game = || {
+                ee.call(slide, &[pls[p] as u64, ball_at as u64, dir_at as u64, ee.scratch(2) as u64, ee.scratch(3) as u64], &[], 1_000_000);
+                F(ee.f0())
+            };
+            let want = known.check(F(arm_slide(&arms[p], &m, ball, dir)), game, || format!("{s} p{p} m {m:?} ball {ball:?} dir {dir:?}"));
+            moved += (want.0 != 0.0) as usize;
             n += 1;
         }
     }
-    eprintln!("{n} slides, {moved} nonzero, {} differ", bad.len());
+    eprintln!("{n} slides, {moved} nonzero");
     assert!(n >= 10_000 && moved > n / 4);
-    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad[..bad.len().min(4)].join("\n"));
+    known.finish();
 }
 

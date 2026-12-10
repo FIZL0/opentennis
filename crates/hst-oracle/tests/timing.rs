@@ -7,7 +7,7 @@ mod common;
 use common::{match_ram, on_every_disc};
 use hst_data::exe::Release;
 use hst_data::fixture::Disc;
-use hst_oracle::addr;
+use hst_oracle::{addr, known};
 
 fn rng(seed: &mut u64) -> u32 {
     *seed ^= *seed << 13;
@@ -80,23 +80,24 @@ fn timing_tables_like_the_program_on(disc: &Disc) {
         let before = [int(s, 0, 7), int(s, 0, 7), int(s, 0, 7)];
         cases.push((after, before, after, before));
     }
-    let mut bad = vec![];
+    let mut known = known(&format!("timing_tables-{}", disc.name()));
     for (after, before, toss_after, toss_before) in &cases {
-        for o in (0..0x240).step_by(16) {
-            ee.write(pl + 0x1300 + o, 16, 0);
-        }
-        for i in 0..3 {
-            ee.set_u32(pl + after_at + 4 * i as u32, after[i] as u32);
-            ee.set_u32(pl + before_at + 4 * i as u32, before[i] as u32);
-        }
-        ee.call(f, &[pl as u64], &[], 200_000);
-        let len = ee.i32_at(pl + len_at) as usize;
-        let want: (Vec<u8>, Vec<i32>) = ((0..len).map(|k| ee.u8_at(pl + grades_at + k as u32)).collect(), (0..len).map(|k| ee.i32_at(pl + bias_at + 4 * k as u32)).collect());
         let stroke = swing::timing(*after, *before);
         let toss = serve::timing(*toss_after, *toss_before, &stroke);
-        if stroke != want || toss != want {
-            bad.push(format!("{after:?}/{before:?}: game {want:?}, rally {stroke:?}, serve {toss:?}"));
-        }
+        let game = || {
+            for o in (0..0x240).step_by(16) {
+                ee.write(pl + 0x1300 + o, 16, 0);
+            }
+            for i in 0..3 {
+                ee.set_u32(pl + after_at + 4 * i as u32, after[i] as u32);
+                ee.set_u32(pl + before_at + 4 * i as u32, before[i] as u32);
+            }
+            ee.call(f, &[pl as u64], &[], 200_000);
+            let len = ee.i32_at(pl + len_at) as usize;
+            let want: (Vec<u8>, Vec<i32>) = ((0..len).map(|k| ee.u8_at(pl + grades_at + k as u32)).collect(), (0..len).map(|k| ee.i32_at(pl + bias_at + 4 * k as u32)).collect());
+            (want.clone(), want)
+        };
+        known.check((stroke, toss), game, || format!("{}: {after:?}/{before:?} (rally, serve)", disc.name()));
     }
-    assert!(bad.is_empty(), "{}: {} of {} differ:\n{}", disc.name(), bad.len(), cases.len(), bad[..bad.len().min(5)].join("\n"));
+    known.finish();
 }
