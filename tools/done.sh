@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Wrap a task up in one call (no subagent): tools/done.sh <ID> "<commit message>" [--blocked "<why + what unblocks>" | --spec] [-- <paths>]
-# Runs tools/audit.sh (no retail addresses), tools/patches.py (third_party/ documented) and the tests: in a worktree only
-# the crates its diff against main touches (tools/check.sh -p <crate>; none touched: no tests; the runner's merge gate
-# runs everything), in the main checkout, where no merge gate follows, all of tools/gate.sh (tests, clippy, web build).
+# Runs tools/audit.sh (no retail addresses), tools/patches.py (third_party/ documented) and the tests: in a worktree none
+# (the runner's merge gate runs everything), in the main checkout, where no merge gate follows, all of tools/gate.sh (tests, clippy, web build).
 # Passing: ticks <ID> (moves it to plan/DONE.md, its research/<id>_* probes into its journal) or, with --blocked, marks it [~]; then commits
 # everything (in a worktree) or only plan/ + <paths> (main checkout, where other sessions' edits sit). Failing: nothing is ticked or committed.
 # --spec (clean-room ports, PLAN.md): the session wrote or questioned the task's SPEC.md; audit, commit as "<ID> spec: …"
@@ -33,15 +32,11 @@ if [ "$3" = --spec ]; then
   exit
 fi
 # T31a: the main checkout, where no merge gate follows, runs the whole gate (tests, CI's clippy, browser build).
-# T31b: a worktree tests only the crates its diff against main touches (committed, uncommitted and new files under
-# crates/<crate>/); none: no tests. The runner's merge gate (tools/gate.sh) catches the rest.
+# C53: a worktree runs no tests at all (rapid mode); the runner's merge gate (tools/gate.sh) tests everything before main.
 if [ "$main" ]; then tools/audit.sh && tools/patches.py && tools/gate.sh || exit 1
 else
   tools/audit.sh && tools/patches.py || exit 1
-  crates=$( { git diff --name-only "$(git merge-base main HEAD)"; git ls-files --others --exclude-standard; } |
-    sed -n 's#^crates/\([^/]*\)/.*#\1#p' | sort -u | while read -r c; do [ -f "crates/$c/Cargo.toml" ] && echo "$c"; done)
-  if [ -z "$crates" ]; then echo "tests: no crate touched (the merge gate runs them all)"
-  else echo "tests:" $crates; tools/check.sh $(printf -- '-p %s ' $crates) || exit 1; fi
+  echo "tests: left to the merge gate (tools/gate.sh runs everything before main)"
 fi
 export AGENT_RUNNER_NOCOMMIT=1  # the tick goes into the commit below
 if [ $# = 4 ]; then agent-runner plan block "$1" "$4"; else agent-runner plan tick "$1"; fi || exit 1
