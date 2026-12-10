@@ -256,16 +256,18 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, pads: &[Entity], controllers: usize
     super::update_ask::layout(d, m, 0.0);
 }
 
-/// B695: the logo's rect and the prompt's line on the view `g`. While the screen fits, as it is (the logo from 34,
-/// the prompt at 334); a short view (Menu Size past what fills it) lifts the prompt to stay clear of the bottom and
-/// brings the logo's top down no further than 8 under the view's, then shrinks the logo (to 120 high at least) into
-/// what's left over the prompt, so the words keep growing with Menu Size.
+/// B695/F140: the logo's rect and the prompt's line on the view `g`. While the screen fits, the logo sits centred
+/// between the screen's top and the prompt at 334 (its top about 65); a short view (Menu Size past what fills it)
+/// lifts the prompt to stay clear of the bottom and keeps the logo's top at least 34 down and 8 under the view's,
+/// then shrinks the logo (to 120 high at least) into what's left over the prompt, never closer than 24 above it, so
+/// the words keep growing with Menu Size.
 fn fit(g: &super::Grid) -> ([f32; 4], f32) {
     let h = 280.0 * LOGO[1] / LOGO[0];
-    let top = 34.0f32.max(g.view[1] + 8.0);
+    let ceil = 34.0f32.max(g.view[1] + 8.0);
     let y = 334.0f32.min(g.view[3] + 16.0 - 14.0 - 57.0);
-    let h = h.min(y - 24.0 - top).max(120.0);
+    let h = h.min(y - 24.0 - ceil).max(120.0);
     let w = h * LOGO[0] / LOGO[1];
+    let top = ((y - h) / 2.0).max(ceil);
     ([320.0 - w / 2.0, top.min(y - 24.0 - h), w, h], y)
 }
 
@@ -367,6 +369,22 @@ mod tests {
             let [x, y, w, h] = fill([568.0, 256.0], aspect);
             assert!(x >= 0.0 && y >= 0.0 && x + w <= 568.01 && y + h <= 256.01, "{aspect}");
             assert!((w / h - aspect).abs() < 1e-3);
+        }
+    }
+
+    /// F140: the logo sits centred between the screen's top and the prompt while the screen fits; on any view and
+    /// Menu Size it stays inside the view and at least 24 above the prompt.
+    #[test]
+    fn logo_centred_over_the_prompt() {
+        let ([_, top, _, h], y) = fit(&super::super::Grid::fit(4.0 / 3.0));
+        assert!((top - (y - h) / 2.0).abs() < 0.01 && (55.0..75.0).contains(&top), "{top}");
+        for aspect in [0.5, 4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 4.0] {
+            for k in [0.5, 1.0, 1.5, 2.0, 3.0] {
+                let g = super::super::Grid::fit_at(aspect, k);
+                let ([_, top, _, h], y) = fit(&g);
+                assert!(top + h <= y - 24.0 + 0.01, "{aspect} {k}: {top}+{h} vs {y}");
+                assert!(h < 120.01 || top >= g.view[1] + 7.99, "{aspect} {k}: {top} vs {}", g.view[1]);
+            }
         }
     }
 
