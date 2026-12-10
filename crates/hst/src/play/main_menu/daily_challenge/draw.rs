@@ -127,7 +127,8 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     if col_h > h && pw < SIDE_MIN {
         let lx = x + (w - lw) / 2.0 + 20.0;
         let below = col_h - followed(BOARD_ROW, col_h)[0];
-        let ph = PANEL_H.min(h - below - 16.0).max(120.0);
+        // (B1100: no floor past the room under the run line, so on a very short window it never runs past the page)
+        let ph = PANEL_H.min(h - below - 16.0).max(0.0);
         let total = col_h + 16.0 + ph;
         let off = scroll::offset(total, h, followed(m.sel, total));
         let at = scroll::mark(d);

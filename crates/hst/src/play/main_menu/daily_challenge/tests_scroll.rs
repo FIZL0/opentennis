@@ -42,3 +42,28 @@ fn b1080_every_row_shows_whole_at_a_big_menu_size() {
         }
     }
 }
+
+/// B1100: the stacked Daily page (a narrow window at a big Menu Size) on a window too short for the panel's 120-unit
+/// floor under Leaderboard and the run line: with Leaderboard chosen, the panel under it (the board, the name line at
+/// its foot) shows whole over the legend, and Leaderboard's row with it.
+#[test]
+fn b1100_the_stacked_panel_shows_whole_on_a_short_window() {
+    let text = pointer::tests::text_with_mods(0);
+    let mut short = 0;
+    for aspect in [4.0 / 3.0, 5.0 / 4.0, 3.0 / 2.0, 16.0 / 9.0] {
+        for k in [1.5, 1.75, 2.0, 2.5] {
+            let mut m = page(aspect, k);
+            m.sel = BOARD_ROW;
+            let (top, foot) = home::span(&m.grid);
+            let d = super::super::drawn(&m, &text, &Bindings::default(), &[], 0, 0.0);
+            let row = d.hits.iter().find_map(|h| matches!(h.act, pointer::Act::Row(BOARD_ROW, _)).then_some(h.rect));
+            let name = d.hits.iter().find_map(|h| matches!(&h.act, pointer::Act::Press(p) if p.name).then_some(h.rect));
+            let Some([_, y, _, h]) = row else { panic!("{aspect} {k}: Leaderboard has no tap") };
+            assert!(y >= top - 0.5 && y + h <= foot + 0.5, "{aspect} {k}: Leaderboard at {y}..{} cut off ({top}..{foot})", y + h);
+            let Some([_, ny, _, nh]) = name else { panic!("{aspect} {k}: the panel's name line is scrolled out of view") };
+            assert!((nh - super::name::NAME_H).abs() < 0.01 && ny + nh <= foot + 0.5, "{aspect} {k}: the panel's name line at {ny}..{} is cut off ({top}..{foot})", ny + nh);
+            short += (foot - top < 204.0) as usize;
+        }
+    }
+    assert!(short > 0, "no window in the sweep is short enough for the floor");
+}
