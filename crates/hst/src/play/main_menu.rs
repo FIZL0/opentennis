@@ -92,6 +92,7 @@ mod osk;
 mod over;
 mod pill_words;
 mod settings_pill;
+mod tap_area;
 mod pad_pills;
 mod mods_kind;
 mod mods_screen;
@@ -227,7 +228,10 @@ impl Grid {
 }
 
 /// B608: logical px a touch screen's Auto Menu Size gives the 448-unit screen at least (`Settings::menu_scale`).
-const PHONE_SCREEN: f32 = 440.0;
+/// B1079: 560 (was 440), so a phone's words and pills read comfortably on a 6 inch screen.
+const PHONE_SCREEN: f32 = 560.0;
+/// B1079: the largest Auto Menu Size on a touch screen (was 130%).
+const PHONE_MOST: f32 = 1.4;
 
 /// B608: the largest Menu Size up to `k` that `screen` lays out whole at on a view `aspect` wide. A Settings page
 /// grows until its rows would squeeze (`options::rows_fit`); the rest re-lay out on the view (`Grid`; B695: the title,
@@ -614,15 +618,15 @@ impl Settings {
     /// B978/B979: on a desktop `screen_h` is the screen's physical px (`auto_size::measured_h`), so a 4K screen gets 80%
     /// at any OS display scaling; on a touch screen it is logical px (B570, the OS's DPI scale taken out).
     /// B608: on a touch screen Auto is the size that gives the 448 units at least `PHONE_SCREEN` logical px (a
-    /// phone's logical px are about 1/160 in on Android and 1/163 in on iOS, so ~2.75 in of glass), up to 130%:
-    /// a phone held sideways (~390 px) gets ~113%, a small one (360 px) ~122%, a tablet 100%.
+    /// phone's logical px are about 1/160 in on Android and 1/163 in on iOS, so ~3.5 in of glass), up to `PHONE_MOST`:
+    /// B1079: a phone held sideways (~390-410 px) gets ~137-140%, a small one (360 px) 140%, a tablet 100%.
     fn menu_scale(&self, screen_h: f32) -> f32 {
         self.menu_scale_on(screen_h, touch_page())
     }
 
     fn menu_scale_on(&self, screen_h: f32, touch: bool) -> f32 {
         match self.menu_size {
-            0 if touch => (PHONE_SCREEN / screen_h.max(1.0)).clamp(1.0, 1.3),
+            0 if touch => (PHONE_SCREEN / screen_h.max(1.0)).clamp(1.0, PHONE_MOST),
             0 => auto_size::desktop(screen_h),
             t => t as f32 / 10.0,
         }

@@ -88,6 +88,8 @@ pub(in crate::play) fn pointer(
     let size = if pinned.is_some() { size } else { widescreen::in_view(size, off).0 };
     let aspect = size.x / size.y;
     let at = |p: Vec2, slop: f32| hit_at(&hits.0, (p - off) / size, aspect, k, slop);
+    // B1079: a finger's taps reach every button's 44 px tap area (`tap_area`)
+    let tap = |p: Vec2| super::super::tap_area::tap_at(&hits.0, (p - off) / size, aspect, k, size.y, SLOP_TOUCH);
     let mut out = |a: Option<Act>, tap: bool| pending.0.extend(a.map(|a| (a, tap)));
     let mut at_now = AT.lock().unwrap_or_else(|e| e.into_inner());
     let now = time.elapsed_secs();
@@ -106,7 +108,7 @@ pub(in crate::play) fn pointer(
             st.finger = Some((t.id(), t.position(), t.position(), stops));
             st.drag = None;
             *at_now = Some(((t.position() - off) / size, aspect));
-            let a = at(t.position(), SLOP_TOUCH);
+            let a = tap(t.position());
             // F31a: a finger on a player card the Ready to play? screen can move: a drag carries it
             st.finger_card = match a {
                 Some(act) if menu.as_ref().is_some_and(|m| matches!(m.screen, Screen::Confirm | Screen::Chars)) => menu.as_ref().and_then(|m| m.lifts_at(act)).map(|p| (p, None)),
@@ -161,7 +163,7 @@ pub(in crate::play) fn pointer(
                 st.fling = d.release(now, screen_now);
             }
             if !*dragged && lifted {
-                let a = at(*start, SLOP_TOUCH);
+                let a = tap(*start);
                 out(a.or(hits.1.filter(|_| !splash || splash_middle(*start, screen))), true);
             }
             st.finger = None;
