@@ -52,6 +52,12 @@ fn flashing(t: f32) -> bool {
     (0.0..FLASHES * (ON + OFF)).contains(&t) && t % (ON + OFF) < ON
 }
 
+/// B1096: the hint may show at all: the Key Hints setting on, and not a touch build (the touch pad's Camera pill is
+/// its cue).
+fn allowed(setting: bool, touch_build: bool) -> bool {
+    setting && !touch_build
+}
+
 /// Decides this frame's: the switch works and the players can move, within the flashes.
 fn judge(w: &mut World) {
     let switch = match (w.get_resource::<Game>(), w.get_resource::<Pads>()) {
@@ -67,7 +73,7 @@ fn judge(w: &mut World) {
     if switch && live {
         hint.since.get_or_insert(now);
     }
-    let on = super::key_hints::ON.load(std::sync::atomic::Ordering::Relaxed);
+    let on = allowed(super::key_hints::ON.load(std::sync::atomic::Ordering::Relaxed), legend::touch_build());
     hint.want = on && switch && live && hint.since.is_some_and(|s| flashing(now - s));
 }
 
@@ -102,7 +108,7 @@ fn draw(
         *dodge = None;
     }
     // B1093: under the match's loading screen, the chip for the current pad or keys made now
-    let chip = bind.filter(|_| hint.want || !loading.is_empty()).map(|b| item(*last, &b));
+    let chip = bind.filter(|_| hint.want || (!loading.is_empty() && !legend::touch_build())).map(|b| item(*last, &b));
     vis.set_if_neq(if chip.is_some() && hint.want { Visibility::Inherited } else { Visibility::Hidden });
     let Some((style, it)) = chip else { return };
     let k = format!("{style:?} {it:?}");
@@ -177,6 +183,14 @@ mod tests {
         assert!(flashing(0.0) && !flashing(ON + 0.01) && flashing(ON + OFF + 0.01));
         assert_eq!((0..400).filter(|&i| flashing(i as f32 * 0.01) && !flashing(i as f32 * 0.01 - 0.01)).count(), FLASHES as usize);
         assert!(!flashing(FLASHES * (ON + OFF) + 0.1));
+    }
+
+    /// B1096: no camera hint on a touch build; on the desktop the setting decides.
+    #[test]
+    fn none_on_a_touch_build() {
+        assert!(!allowed(true, true));
+        assert!(allowed(true, false));
+        assert!(!allowed(false, false));
     }
 
     #[test]

@@ -35,9 +35,9 @@ fn items(bind: &Bindings, camera: bool) -> Vec<Item> {
 }
 
 /// Whether the hints show: the setting on, the keyboard playing a seat (no autoplay), whatever pad was pressed
-/// since; not after a touch.
-fn shown(on: bool, last: Last, keys_seat: bool, autoplay: bool) -> bool {
-    on && last != Last::Touch && keys_seat && !autoplay
+/// since; not after a touch, and never on a touch build (B1096).
+fn shown(on: bool, touch_build: bool, last: Last, keys_seat: bool, autoplay: bool) -> bool {
+    on && !touch_build && last != Last::Touch && keys_seat && !autoplay
 }
 
 pub(super) fn fill(
@@ -51,7 +51,7 @@ pub(super) fn fill(
     mut out: ResMut<Legend>,
 ) {
     let seat = slots.keys().is_some_and(|k| pads.as_ref().is_none_or(|p| p.seats.is_none_or(|h| h[k])));
-    if !out.0.is_empty() || !shown(ON.load(Ordering::Relaxed), *last, seat, pads.as_ref().is_some_and(|p| p.autoplay)) {
+    if !out.0.is_empty() || !shown(ON.load(Ordering::Relaxed), legend::touch_build(), *last, seat, pads.as_ref().is_some_and(|p| p.autoplay)) {
         return;
     }
     // B658: whatever the local humans' mix
@@ -76,10 +76,14 @@ fn hints_follow_the_bindings_and_the_keyboard() {
     // with one human offline, the camera switch too
     let got: Vec<_> = items(&b, true).into_iter().map(|i| format!("{} {}", i.label, i.keys.join(" "))).collect();
     assert_eq!(got[4..], ["Camera C", "Pause Esc"]);
-    assert!(shown(true, Last::Keys, true, false));
-    assert!(!shown(false, Last::Keys, true, false), "setting off");
-    assert!(shown(true, Last::Pad(Entity::PLACEHOLDER), true, false), "a pad pressed alongside the keyboard player");
-    assert!(!shown(true, Last::Touch, true, false), "touch");
-    assert!(!shown(true, Last::Keys, false, false), "keyboard has no seat");
-    assert!(!shown(true, Last::Keys, true, true), "autoplay");
+    assert!(shown(true, false, Last::Keys, true, false));
+    assert!(!shown(false, false, Last::Keys, true, false), "setting off");
+    assert!(shown(true, false, Last::Pad(Entity::PLACEHOLDER), true, false), "a pad pressed alongside the keyboard player");
+    assert!(!shown(true, false, Last::Touch, true, false), "touch");
+    assert!(!shown(true, false, Last::Keys, false, false), "keyboard has no seat");
+    assert!(!shown(true, false, Last::Keys, true, true), "autoplay");
+    // B1096: a touch build draws no key hints, even once the keyboard plays
+    assert!(!shown(true, true, Last::Keys, true, false), "touch build");
+    assert_eq!(Last::start(true), Last::Touch);
+    assert_eq!(Last::start(false), Last::Keys);
 }

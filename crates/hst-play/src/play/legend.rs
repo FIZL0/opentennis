@@ -141,6 +141,17 @@ impl Last {
     pub fn dev(self) -> Option<Entity> {
         if let Last::Pad(e) = self { Some(e) } else { None }
     }
+
+    /// B1096: the device before anything is pressed: a touch build's finger, else the keyboard.
+    pub fn start(touch: bool) -> Last {
+        if touch { Last::Touch } else { Last::Keys }
+    }
+}
+
+/// B1096: a touch build (the phone apps, a browser played by touch, or touch controls forced on with HST_TOUCH): its
+/// touch pad's own buttons are the cue, so it starts as Touch and a match draws no button hints.
+pub fn touch_build() -> bool {
+    super::touch_pad::on() || mobile()
 }
 
 impl Legend {
@@ -953,7 +964,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Drawn>()
         .init_resource::<Chips>()
         .init_resource::<Buttons>()
-        .insert_resource(Last::Keys)
+        .insert_resource(Last::start(touch_build()))
         .add_systems(Startup, (setup, bake_buttons))
         .add_systems(PreUpdate, (track, note_pads).after(bevy::input::InputSystems))
         .add_systems(PostUpdate, draw.before(bevy::ui::UiSystems::Layout))

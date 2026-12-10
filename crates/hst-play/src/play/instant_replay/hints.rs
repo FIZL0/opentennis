@@ -72,6 +72,12 @@ fn shown(replaying: bool, phase: &Phase, askable: bool, restartable: bool, pause
     Shown { marker: playing, ask: askable, skip: playing, camera: playing && restartable }
 }
 
+/// B1096: a touch build draws none of the button chips (its touch pad's Replay button and Camera pill are the cue);
+/// the gold marker still shows.
+fn on_build(s: Shown, touch_build: bool) -> Shown {
+    if touch_build { Shown { marker: s.marker, ..Shown::default() } } else { s }
+}
+
 /// Decides this frame's (the pause menu needs the whole world).
 fn judge(w: &mut World) {
     let paused = super::super::front_end::paused(w);
@@ -80,7 +86,7 @@ fn judge(w: &mut World) {
     let now = w.get_resource::<Game>().map_or_else(Shown::default, |g| {
         shown(g.instant.replaying, &g.phase, super::askable(g, rules.as_ref(), online), super::restartable(g, online), paused)
     });
-    w.resource_mut::<Now>().set_if_neq(Now(now));
+    w.resource_mut::<Now>().set_if_neq(Now(on_build(now, legend::touch_build())));
 }
 
 /// A hint's chip for the device last used: `action`'s pad button in the pad's art (the touch pad draws PlayStation
@@ -190,7 +196,7 @@ fn draw(
 ) {
     let (Ok(win), Some(bind)) = (window.single(), bind) else { return };
     // B1093: under the match's loading screen, the chips' pictures for the current pad or keys made now
-    if !loading.is_empty() {
+    if !loading.is_empty() && !legend::touch_build() {
         for (action, label) in [(Action::Replay, "Replay"), (Action::Cut, "Skip"), (Action::Lob, "Change Camera")] {
             if let Some((style, it)) = chip(*last, &bind, action, label) {
                 chip_art(&mut made, &mut images, style, &it);
@@ -421,6 +427,15 @@ mod tests {
         // B992: △ Change Camera beside ○ Skip while △ would start the replay over
         assert_eq!(shown(true, &Phase::Rally, false, true, false), Shown { camera: true, ..on(true, false, true) });
         assert_eq!(shown(false, &Phase::Rally, false, true, false), on(false, false, false), "not in live play");
+    }
+
+    /// B1096: a touch build draws no Replay, Skip or Change Camera chip, wherever they'd show; the marker stays.
+    #[test]
+    fn a_touch_build_draws_no_chips() {
+        let all = Shown { marker: true, ask: true, skip: true, camera: true };
+        assert_eq!(on_build(all, true), Shown { marker: true, ..Shown::default() });
+        assert_eq!(on_build(shown(false, &Phase::Post, true, false, false), true), Shown::default(), "□ Replay after the point");
+        assert_eq!(on_build(all, false), all, "desktop unchanged");
     }
 
     /// B983a1: the marker pulses as the original's: in from nothing over the replay's first ticks, full until tick
