@@ -66,9 +66,24 @@ impl HintMode {
     }
 }
 
-/// Picks a hint for `mode` and marks it seen; `rand` is the original's random number (bits 16..30 taken, mod the list).
+/// B1084: the hints that name a PS2 button or show the controller (the stick and its pad, ✕ / ○ / △ / □ shots and
+/// serves, □ replays, START at the umpire select): none of them shows while the touch screen plays.
+const BUTTON_HINTS: [usize; 8] = [1, 2, 7, 11, 12, 20, 26, ANNOUNCERS];
+
+/// [`pick_on`] with a controller or the keyboard playing.
+#[cfg(test)]
 fn pick(mode: HintMode, seen: &mut [u8; HINTS], rand: u32) -> usize {
+    pick_on(mode, seen, rand, false)
+}
+
+/// Picks a hint for `mode` and marks it seen; `rand` is the original's random number (bits 16..30 taken, mod the list).
+/// B1084: `touch`: the touch screen plays, so the hints that name a PS2 button ([`BUTTON_HINTS`]) are left out, as if
+/// the mode's lists hadn't them.
+fn pick_on(mode: HintMode, seen: &mut [u8; HINTS], rand: u32, touch: bool) -> usize {
     let (first, second, bit) = mode.lists();
+    let keep = |l: &[usize]| l.iter().copied().filter(|h| !touch || !BUTTON_HINTS.contains(h)).collect::<Vec<_>>();
+    let (first, second) = (keep(first), keep(second));
+    let (first, second) = (&first[..], &second[..]);
     let unseen_in = |h: usize| seen[h] & bit == 0;
     let unseen = |l: &[usize]| l.iter().copied().filter(|&h| unseen_in(h)).collect::<Vec<_>>();
     let all: Vec<usize> = first.iter().chain(second).copied().collect();
@@ -91,7 +106,7 @@ fn pick(mode: HintMode, seen: &mut [u8; HINTS], rand: u32) -> usize {
         if third_loss {
             h = DONT_GIVE_UP;
         }
-        if rank > ANNOUNCER_RANK && unseen_in(ANNOUNCERS) {
+        if rank > ANNOUNCER_RANK && unseen_in(ANNOUNCERS) && !touch {
             h = ANNOUNCERS;
         }
     }
@@ -119,7 +134,7 @@ fn next_hint(iso: &str, mode: HintMode) -> usize {
     }
     // the bug recording's dice (front end, not the sim's RNG)
     let rand = crate::bug_record::dice() as u32;
-    let h = pick(mode, &mut seen, rand);
+    let h = pick_on(mode, &mut seen, rand, crate::play::legend::touch_now());
     let text: String = seen.iter().map(|b| format!("{b:02x}")).collect();
     if let Err(e) = crate::store::write(path(iso), text) {
         warn!("hints.txt: {e}");
@@ -504,5 +519,25 @@ mod tests {
         let want: Vec<usize> =
             (1..HINTS).filter(|h| !first.contains(h) && ![ANNOUNCERS, DONT_GIVE_UP, 34].contains(h)).collect();
         assert_eq!(second, want);
+    }
+
+    /// B1084: played by touch, no hint that names a PS2 button shows, in any mode, seen or not (Challenge's announcer
+    /// hint neither, past its rank); with a controller they all still can.
+    #[test]
+    fn no_button_hints_on_touch() {
+        let top = HintMode::Challenge { doubles: true, third_loss: false, rank: 9 };
+        for mode in [FT, CH, HintMode::Training, top] {
+            let mut seen = [0u8; HINTS];
+            for k in 0..400u32 {
+                let h = pick_on(mode, &mut seen, k.wrapping_mul(2_654_435_761), true);
+                assert!(!BUTTON_HINTS.contains(&h), "hint {h} on touch in {mode:?}");
+            }
+        }
+        let mut seen = welcomed();
+        assert_eq!(pick_on(FT, &mut seen, 0, false), 1, "the stick's hint first with a controller");
+        let mut seen = welcomed();
+        assert_eq!(pick_on(FT, &mut seen, 0, true), 3, "on touch Fun Time's first list starts at the timing icons");
+        let mut seen = welcomed();
+        assert_eq!(pick_on(top, &mut seen, 0, true), COURT_SIZES, "no announcer hint on touch");
     }
 }

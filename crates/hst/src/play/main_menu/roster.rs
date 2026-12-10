@@ -390,7 +390,8 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     // B427: the button that opens it in 1P's device's art, as the costume and hand pills show theirs
     let glyph = match m.lead() {
         Some(Dev::Pad(e)) if swaps => Some(legend::dev_style(Some(e))),
-        Some(Dev::Keys) if swaps => Some(legend::dev_style(None)),
+        // B1084: none for the touch screen's seat (the keyboard's, on a touch screen): the pill is its tap
+        Some(Dev::Keys) if swaps && !super::title_bar::taps_only() => Some(legend::dev_style(None)),
         _ => None,
     };
     let gh = 20.0 * PY * ps;

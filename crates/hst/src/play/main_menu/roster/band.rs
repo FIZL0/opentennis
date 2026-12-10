@@ -158,12 +158,14 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
     };
     // concept: a button hint (Swap teams / Leave / Remove / Kick) in an outlined pill like the Name's: [○] Leave;
     // the keyboard's Leave is the Esc chip
-    let chip_name = if glyph.is_none() && side == "Leave" { "Esc" } else { "" };
-    let hint = glyph.is_some() || !chip_name.is_empty();
+    // B1084: on a touch screen the keyboard's seat is the touch screen's: its Leave pill without the Esc chip
+    let keys_leave = glyph.is_none() && side == "Leave";
+    let chip_name = if keys_leave && !super::super::title_bar::taps_only() { "Esc" } else { "" };
+    let hint = glyph.is_some() || keys_leave;
     let (ts, gh, sh) = if hint { (13.0 * PY, 18.0 * PY, 26.0 * PY) } else { (12.0 * PY, 14.0 * PY, 20.0 * PY) };
     let gw = match glyph {
         Some((g, i)) => gh * legend::glyph_aspect(g, i) + 6.0 * PX,
-        None if hint => chip_w(d, chip_name, gh) + 6.0 * PX,
+        None if hint && !chip_name.is_empty() => chip_w(d, chip_name, gh) + 6.0 * PX,
         None => 0.0,
     };
     let sw = d.width(side, ts) + if hint { 18.0 * PX } else { 16.0 * PX } + gw;
@@ -175,7 +177,8 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
             look::outlined_pill(d, [sx, sy, sw, sh], hex(look::GREY), 2.0);
             match glyph {
                 Some((g, i)) => d.q(Tex::Glyph(g, i), [0.0; 4], [sx + 8.0 * PX, gy, gw - 6.0 * PX, gh], WHITE, 128.0),
-                None => _ = chip(d, chip_name, [sx + 8.0 * PX, gy], gh, WHITE),
+                None if !chip_name.is_empty() => _ = chip(d, chip_name, [sx + 8.0 * PX, gy], gh, WHITE),
+                None => {}
             }
             d.text(side, sx + 8.0 * PX + gw, y + (h - ts) / 2.0, ts, WHITE);
             // F33: the host's / 1P's Remove (Kick) pill takes a tap, as its button
@@ -275,3 +278,7 @@ pub(super) fn tag_scale(widths: &[f32], gap: f32, room: f32) -> f32 {
     let total = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
     if total <= room { 1.0 } else { room.max(0.0) / total }
 }
+
+#[cfg(test)]
+#[path = "touch_caps_tests.rs"]
+mod touch_caps_tests;

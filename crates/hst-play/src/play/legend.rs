@@ -154,6 +154,26 @@ pub fn touch_build() -> bool {
     super::touch_pad::on() || mobile()
 }
 
+/// B1084: the device last used was the touch screen (a touch build starts so, `Last::start`), as [`note_touch`] last
+/// saw it: then the screens draw no button art, since the touch buttons carry their own labels; a controller pressed
+/// since (or the keyboard, where it counts) brings the art back. `HST_LEGEND` (shots) keeps the art.
+pub fn touch_now() -> bool {
+    TOUCH_NOW.load(Ordering::Relaxed) && forced().is_none()
+}
+
+/// B1084: whether a match's button hints (the camera hint, the replay chips) stand down for the touch pad's own
+/// buttons: the device last used is the touch screen; with no device known yet, a touch build.
+pub fn by_touch(last: Option<&Last>) -> bool {
+    last.map_or_else(touch_build, |l| *l == Last::Touch)
+}
+
+static TOUCH_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// B1084: keeps [`touch_now`] up with the device last used.
+fn note_touch(last: Res<Last>) {
+    TOUCH_NOW.store(*last == Last::Touch, Ordering::Relaxed);
+}
+
 impl Legend {
     /// One group for the device last used.
     pub fn one(&mut self, last: Last, items: Vec<Item>) {
@@ -967,6 +987,7 @@ pub fn plugin(app: &mut App) {
         .insert_resource(Last::start(touch_build()))
         .add_systems(Startup, (setup, bake_buttons))
         .add_systems(PreUpdate, (track, note_pads).after(bevy::input::InputSystems))
+        .add_systems(PreUpdate, note_touch.after(track))
         .add_systems(PostUpdate, draw.before(bevy::ui::UiSystems::Layout))
         .add_systems(Update, bake_buttons.run_if(swap_changed));
 }
@@ -974,6 +995,16 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B1084: a match's button hints follow the device last used: off after a touch, back for a controller or the
+    /// keyboard pressed since, even on a touch build.
+    #[test]
+    fn match_hints_follow_the_last_device() {
+        assert!(by_touch(Some(&Last::Touch)));
+        assert!(!by_touch(Some(&Last::Pad(Entity::PLACEHOLDER))), "a controller on a phone gets its hints");
+        assert!(!by_touch(Some(&Last::Keys)));
+        assert_eq!(by_touch(None), touch_build());
+    }
 
     /// B291: every bindable pad button and each stick direction has its own baked icon, past the page glyphs, in every
     /// style; PlayStation's face buttons say their shapes.

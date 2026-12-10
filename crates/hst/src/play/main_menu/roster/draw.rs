@@ -101,6 +101,8 @@ pub(in crate::play::main_menu) fn key(d: &mut Draw, dev: Option<Entity>, b: Game
             d.q(Tex::Glyph(style, i), [0.0; 4], [x, y, w, h], WHITE, 128.0);
             w
         }
+        // B1084: the keyboard's seat on a touch screen is the touch screen's: no key caps there
+        _ if super::super::title_bar::taps_only() => 0.0,
         _ => chip(d, name, [x, y], h, WHITE),
     }
 }
@@ -109,7 +111,7 @@ pub(in crate::play::main_menu) fn key(d: &mut Draw, dev: Option<Entity>, b: Game
 pub(in crate::play::main_menu) fn key_w(d: &Draw, dev: Option<Entity>, b: GamepadButton, name: &str, h: f32) -> f32 {
     match (dev, legend::button_glyph(b)) {
         (Some(e), Some(i)) => h * legend::glyph_aspect(legend::dev_style(Some(e)), i),
-        (_, _) if name.is_empty() => 0.0,
+        (_, _) if name.is_empty() || super::super::title_bar::taps_only() => 0.0,
         _ => chip_w(d, name, h),
     }
 }
