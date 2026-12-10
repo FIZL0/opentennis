@@ -304,14 +304,13 @@ impl Layout {
         // face buttons by their right and bottom edges' distance from the safe area's, `d` across
         let face = |x: f32, y: f32, d: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - u * d, size.y - b - u * y - u * d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
         let small = |left: f32, w: f32, h: f32| Rect::from_corners(Vec2::new(left, t + u * 0.3), Vec2::new(left + u * w, t + u * (0.3 + h)));
-        let mut keys = {
         let small = |left: f32| small(left, 1.3, 0.6);
-        [
+        let mut keys = [
             // ✕ the biggest, in the curve's middle; ○ below left, △ above right, where the thumb swings
             face(1.45, 1.8, 1.45),
             face(2.25, 0.45, 1.2),
             // □: the menus' Page and the match's Replay between points (B983), small, above the curve's inner end
-            // (the group no wider than the diamond: the menus' lane between the stick and the buttons keeps its room)
+            // (the group kept narrow: the menus' lane between the stick and the buttons keeps its room)
             face(2.6, 3.0, 1.0),
             face(0.35, 2.85, 1.2),
             // L1 / R1 (the emotes) at the top right, Select (Camera) and Start (Pause) at the top left
@@ -319,8 +318,7 @@ impl Layout {
             small(size.x - r - u * 1.6),
             small(l + u * 1.9),
             small(l + u * 0.4),
-        ]
-        };
+        ];
         let below_row = t + u * 1.1;
         // the face buttons moved and sized as a group round their middle, then pushed back on the screen
         let s = custom.buttons_scale as f32 / 100.0;
@@ -1305,7 +1303,7 @@ mod tests {
     /// buttons, the face buttons in the right half and the stick in the left, all inside the safe area, no two buttons
     /// on one spot; `pad_zones`' boxes are the layout's.
     #[test]
-    fn both_layouts_keep_their_parts_apart() {
+    fn the_layout_keeps_its_parts_apart() {
         for (size, safe) in [(SIZE, PHONE), (Vec2::new(1024.0, 768.0), [0.0; 4])] {
             let inside = Rect::from_corners(Vec2::new(safe[0], safe[1]), size - Vec2::new(safe[2], safe[3]));
             let l = Layout::of(size, safe, CustomLayout::DEFAULT);
@@ -1321,7 +1319,7 @@ mod tests {
             }
             assert_eq!(l.custom, CustomLayout::DEFAULT, "{what}: nothing to push back");
         }
-        // Standard: ✕ the biggest, Select and Start at the top left, L1 and R1 at the top right
+        // ✕ the biggest, Select and Start at the top left, L1 and R1 at the top right
         let l = layout();
         assert!(l.keys[1..FACE].iter().all(|k| k.width() < l.keys[0].width()));
         assert!(l.keys[6].max.x < SIZE.x / 2.0 && l.keys[7].max.x < SIZE.x / 2.0 && l.keys[4].min.x > SIZE.x / 2.0);
