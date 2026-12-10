@@ -972,7 +972,8 @@ fn draw(
         if pad.shown {
             let syms = std::array::from_fn(|k| images.add(symbol(k)));
             let bar_imgs = ["-", "+", "Reset", "Done"].map(|s| bake(&mut images, s));
-            spawn(&mut commands, syms, bar_imgs);
+            let stick = [false, true].map(|knob| icons::stick_image(knob).map(|im| images.add(im)));
+            spawn(&mut commands, syms, bar_imgs, stick);
         }
         return;
     };
@@ -1077,7 +1078,7 @@ fn draw(
 
 /// The pad's nodes: the stick's base and knob, then the buttons: a face button's symbol (`syms`), and each one's word
 /// (`draw` sets them), plus the edit overlay's selection boxes and top toolbar.
-fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option<(Handle<Image>, f32)>; 4]) {
+fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option<(Handle<Image>, f32)>; 4], stick: [Option<Handle<Image>>; 2]) {
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     let abs = || Node { position_type: PositionType::Absolute, border_radius: BorderRadius::MAX, ..default() };
     // over the composited picture, black bars included: its own (HDR) main texture cleared clear, blended on top (a
@@ -1105,8 +1106,7 @@ fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option
                 Visibility::Hidden,
             ));
         }
-        p.spawn((StickNode::Base, Node { border: UiRect::all(Val::Px(2.0)), ..abs() }, BackgroundColor(BASE), BorderColor::all(LINE), Visibility::Hidden));
-        p.spawn((StickNode::Knob, abs(), BackgroundColor(ON), Visibility::Hidden));
+        spawn_stick(p, stick);
         for k in 0..KEYS.len() {
             let node = Node { border: UiRect::all(Val::Px(2.0)), flex_direction: FlexDirection::Column, justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..abs() };
             // the small buttons at the browser's 70 % opacity
@@ -1141,6 +1141,21 @@ fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option
             });
         }
     });
+}
+
+/// F133a: the stick's base and knob under `p`: its frosted notched ring and glossy knob (`pictures`, base then knob),
+/// plain circles where a picture is missing.
+fn spawn_stick(p: &mut bevy::ecs::hierarchy::ChildSpawnerCommands, pictures: [Option<Handle<Image>>; 2]) {
+    let abs = || Node { position_type: PositionType::Absolute, border_radius: BorderRadius::MAX, ..default() };
+    let [base, knob] = pictures;
+    match base {
+        Some(h) => p.spawn((StickNode::Base, abs(), ImageNode::new(h), Visibility::Hidden)),
+        None => p.spawn((StickNode::Base, Node { border: UiRect::all(Val::Px(2.0)), ..abs() }, BackgroundColor(BASE), BorderColor::all(LINE), Visibility::Hidden)),
+    };
+    match knob {
+        Some(h) => p.spawn((StickNode::Knob, abs(), ImageNode::new(h), Visibility::Hidden)),
+        None => p.spawn((StickNode::Knob, abs(), BackgroundColor(ON), Visibility::Hidden)),
+    };
 }
 
 /// A face button's symbol, ✕ ○ □ △ by `KEYS` index, white on clear.
