@@ -34,22 +34,27 @@ const NAME_EDGE: f32 = 1.0;
 const RULE_GAP: f32 = 3.0;
 const RULE_H: f32 = 1.2;
 const STRIP_GAP: f32 = 2.0;
-const STRIP_H: f32 = 22.0;
+const STRIP_H: f32 = 24.0;
 const STRIP_PAD: f32 = 5.0;
 const SURF_H: f32 = 14.0;
 const SURF_EDGE: f32 = 0.8;
-const METER_LABEL_H: f32 = 6.5;
-const BALL_D: f32 = 9.0;
-const BALL_GAP: f32 = 1.5;
+const METER_LABEL_H: f32 = 9.0;
+const BALL_D: f32 = 13.0;
+const BALL_GAP: f32 = 2.0;
+/// F134a: the strip's ground (black at this alpha) and its corners' radius.
+const STRIP_ALPHA: u8 = 150;
+const STRIP_R: f32 = 4.0;
 const GROUP_GAP: f32 = 8.0;
 /// The meters' most balls.
 pub const METER_MAX: u8 = 4;
 
 /// The chips in disc px: the heading's cell, a chip's height, the gaps between chips and rows, under the heading.
-const HEAD_H: f32 = 9.0;
-pub const CHIP_H: f32 = 14.0;
-const CHIP_GAP: [f32; 2] = [4.0, 3.0];
-const HEAD_GAP: f32 = 3.0;
+const HEAD_H: f32 = 13.0;
+pub const CHIP_H: f32 = 19.0;
+const CHIP_GAP: [f32; 2] = [4.0, 4.0];
+const HEAD_GAP: f32 = 4.0;
+/// The heading's outline.
+const HEAD_EDGE: f32 = 0.8;
 const HEADING: &str = "Match conditions";
 /// The one chip when nothing is changed.
 pub const STANDARD: &str = "Standard rules";
@@ -137,8 +142,9 @@ fn meter(out: &mut Pixmap, font: &ab_glyph::FontRef, k: f32, x: f32, cy: f32, la
 }
 
 /// The court banner, no wider than `max_w` (a long name is squeezed): the court's `name` in gold, a white rule under
-/// it, and on a dark strip its `surface` in cyan with the speed and bounce meters (`meters`: speed, bounce, of
-/// [`METER_MAX`]); a court with no surface known (none) shows the name and rule alone. The image and its size.
+/// it, and on a dark strip as wide as the banner its `surface` in cyan at the left and the speed and bounce meters
+/// (`meters`: speed, bounce, of [`METER_MAX`]) ending at the right edge (F134a); a court with no surface known (none)
+/// shows the name and rule alone. The image and its size.
 pub fn court_banner(name: &str, surface: Option<(&str, [u8; 2])>, max_w: f32) -> (Image, [f32; 2]) {
     let font = font();
     let name_w = width(&font, name, NAME_H, NAME_EDGE).min(max_w);
@@ -160,17 +166,16 @@ pub fn court_banner(name: &str, surface: Option<(&str, [u8; 2])>, max_w: f32) ->
     if let Some(rect) = tiny_skia::Rect::from_xywh(0.0, rule_y * k, w * k, RULE_H * k) {
         out.fill_rect(rect, &paint, Transform::identity(), None);
     }
-    if let (Some((surf, [speed, bounce])), Some(sw)) = (surface, strip_w) {
-        let mut ground = Paint::default();
-        ground.set_color_rgba8(0, 0, 0, 107);
-        if let Some(rect) = tiny_skia::Rect::from_xywh(0.0, strip_y * k, sw * k, STRIP_H * k) {
-            out.fill_rect(rect, &ground, Transform::identity(), None);
-        }
+    if let Some((surf, [speed, bounce])) = surface {
+        // F134a: one clean rounded strip the banner's width, the meters ending at its right edge
+        let mut ground = Paint { anti_alias: true, ..Paint::default() };
+        ground.set_color_rgba8(0, 0, 0, STRIP_ALPHA);
+        out.fill_path(&menu_art::rounded(0.0, strip_y * k, w * k, (strip_y + STRIP_H) * k, STRIP_R * k), &ground, FillRule::Winding, Transform::identity(), None);
         let cy = strip_y + STRIP_H / 2.0;
-        let surf_w = width(&font, surf, SURF_H, SURF_EDGE);
-        let room = sw - STRIP_PAD * 2.0 - GROUP_GAP * 2.0 - meter_w(&font, labels[0]) - meter_w(&font, labels[1]);
+        let meters = meter_w(&font, labels[0]) + GROUP_GAP + meter_w(&font, labels[1]);
+        let room = w - STRIP_PAD * 2.0 - GROUP_GAP - meters;
         words(&mut out, &font, [STRIP_PAD, cy - SURF_H / 2.0, room.max(8.0), SURF_H], surf, &cyan(SURF_EDGE), 0.0);
-        let mut x = STRIP_PAD + surf_w.min(room.max(8.0)) + GROUP_GAP;
+        let mut x = w - STRIP_PAD - meters;
         for (label, n) in labels.into_iter().zip([speed, bounce]) {
             meter(&mut out, &font, k, x, cy, label, n.min(METER_MAX));
             x += meter_w(&font, label) + GROUP_GAP;
@@ -203,12 +208,12 @@ pub fn condition_chips(chips: &[(String, bool)], max_w: f32) -> (Image, [f32; 2]
     let side = CHIP_H * 0.5;
     let th = CHIP_H * 0.5 - 1.0;
     let cell = |c: &str| th * (1.0 + if c.contains(['g', 'j', 'p', 'q', 'y']) { 0.3 } else { 0.0 });
-    let head_w = width(&font, HEADING, HEAD_H, 0.6);
+    let head_w = width(&font, HEADING, HEAD_H, HEAD_EDGE);
     let widths: Vec<f32> = chips.iter().map(|(c, _)| width(&font, c, cell(c), 0.0) + 2.0 * side).collect();
     let (at, [w, h]) = chip_flow(head_w, &widths, max_w);
     let (mut out, k) = pixmap(w, h);
     let id = Transform::identity();
-    menu_art::stamp(&mut out, &font, [0.0, 0.0, head_w, HEAD_H], HEADING, &Look { top: GOLD_TOP, bottom: GOLD_FOOT, edge: GOLD_EDGE, ring: GOLD_EDGE, ew: 0.6, rw: 0.0, slant: 0.0 });
+    menu_art::stamp(&mut out, &font, [0.0, 0.0, head_w, HEAD_H], HEADING, &Look { top: GOLD_TOP, bottom: GOLD_FOOT, edge: GOLD_EDGE, ring: GOLD_EDGE, ew: HEAD_EDGE, rw: 0.0, slant: 0.0 });
     for ((c, offbeat), &[x, y, cw]) in chips.iter().zip(&at[1..]) {
         let (fill, ink) = if *offbeat { (ORANGE, [255; 3]) } else { (CREAM, BROWN) };
         let pill = |inset: f32| menu_art::rounded((x + inset) * k, (y + inset) * k, (x + cw - inset) * k, (y + CHIP_H - inset) * k, (CHIP_H / 2.0 - inset) * k);
@@ -247,6 +252,9 @@ pub fn length_words(sets: i32, games: i32) -> (String, String) {
 mod tests {
     use super::*;
 
+    /// The pause dialog's width, the banner's widest there.
+    const BOX: f32 = 320.0;
+
     /// The heading sits on its own line; chips flow under it in rows no wider than allowed, each whole and in order.
     #[test]
     fn chips_wrap_under_the_heading() {
@@ -274,5 +282,19 @@ mod tests {
         assert!(w <= 200.0 + 0.01, "{w}");
         let (_, [_, bare]) = court_banner("Court", None, 200.0);
         assert!(h > bare, "{h} {bare}");
+    }
+
+    /// F134a: under a name wider than the strip needs, the strip still runs the banner's width and the last meter ball
+    /// (lit, yellow-green) sits by its right edge.
+    #[test]
+    fn meters_reach_the_right_edge() {
+        let (img, [w, _]) = court_banner("Aloha Beach Tennis Court Long", Some(("Clay Court", [2, 4])), BOX);
+        let (iw, ih) = (img.width() as usize, img.height() as usize);
+        let px = |x: usize, y: usize| &img.data.as_ref().unwrap()[(y * iw + x) * 4..][..4];
+        let k = iw as f32 / w;
+        let cy = ih - (STRIP_H / 2.0 * k) as usize;
+        assert!(px(iw - 1 - (STRIP_R * k) as usize, ih - 2)[3] > 100, "the strip to the right edge");
+        let ball = px(iw - 1 - ((STRIP_PAD + BALL_D / 2.0) * k) as usize, cy);
+        assert!(ball[0] > 150 && ball[1] > 150 && ball[2] < 120, "the last ball at the right edge: {ball:?}");
     }
 }
