@@ -7,7 +7,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use hst_oracle::{Ee, HstEe, addr};
+use hst_oracle::known::{bits, full as known_full};
+use hst_oracle::{Ee, F, HstEe, addr, known};
 use hst_sim::player::{Stats, pad_dir, turned};
 use hst_sim::shot::{Bounds, Table, lookup};
 
@@ -58,18 +59,18 @@ fn speed_is_spe_over_ten() {
         2 => ((rng(&mut seed) % (1 << 26)) as i32) - (1 << 25),
         _ => (rng(&mut seed) % 200) as i32,
     }));
-    let mut bad = vec![];
+    let mut known = known("speed_is_spe_over_ten");
     for &spe in &spes {
-        reads.set(0);
-        value.set(spe);
-        ee.call(at, &[0], &[], 200_000);
-        assert!(reads.get() > SPE_READ, "the parser read only {} numbers", reads.get());
-        let (want, got) = (ee.f32_at(0x2f_091c), Stats::new(spe, 1, 1, [1, 1, 1], 0).speed);
-        if want.to_bits() != got.to_bits() {
-            bad.push(format!("SPE {spe}: game {want:e} ({:08x}), port {got:e} ({:08x})", want.to_bits(), got.to_bits()));
-        }
+        let game = || {
+            reads.set(0);
+            value.set(spe);
+            ee.call(at, &[0], &[], 200_000);
+            assert!(reads.get() > SPE_READ, "the parser read only {} numbers", reads.get());
+            F(ee.f32_at(0x2f_091c))
+        };
+        known.check(F(Stats::new(spe, 1, 1, [1, 1, 1], 0).speed), game, || format!("SPE {spe}"));
     }
-    assert!(bad.is_empty(), "{} of {} differ:\n{}", bad.len(), spes.len(), bad[..bad.len().min(8)].join("\n"));
+    known.finish();
 }
 
 /// The table lookup over random tables, axis bounds and hit/target pairs (both court halves). The table pointer and
@@ -117,28 +118,28 @@ fn lookup_frames() {
         Bounds::smash(0),
         Bounds::smash(1),
     ];
-    let (mut seed, mut bad, mut moved, mut n) = (0x5851_f42d_4c95_7f2du64, vec![], 0, 0);
+    let (mut seed, mut known, mut moved, mut n) = (0x5851_f42d_4c95_7f2du64, known("lookup_frames"), 0, 0);
     let mut cells = vec![0u32; 16 * 16 * 16];
     let mut t = Table::parse(&[0; 16 * 16 * 16 * 4]).unwrap();
     // one input through both; true when IEEE arithmetic would truncate the frames differently
     let mut probe = |ee: &mut Ee, t: &Table, b: Bounds, hit: [f32; 4], tgt: [f32; 4]| -> i32 {
-        bounds.set(b);
-        for (i, (h, t)) in hit.iter().zip(tgt).enumerate() {
-            ee.write(hit_at + 4 * i as u32, 4, h.to_bits() as u128);
-            ee.write(tgt_at + 4 * i as u32, 4, t.to_bits() as u128);
-        }
-        ee.write(0x01ff_c000, 4, hit_at as u128);
-        ee.write(0x01ff_c008, 4, tgt_at as u128);
-        ee.call(at, &[0x01e2_0000u64, sx(out), sx(out + 4), sx(out + 8), 1, 0, 0, 0], &[], 200_000);
-        let want = (ee.f32_at(out), ee.f32_at(out + 4), ee.read(out + 8, 4) as i32);
         let l = lookup(t, &b, [hit[0], hit[1], hit[2]], [tgt[0], tgt[1], tgt[2]]);
-        let (a, fz, d) = last.get();
+        let game = || {
+            bounds.set(b);
+            for (i, (h, t)) in hit.iter().zip(tgt).enumerate() {
+                ee.write(hit_at + 4 * i as u32, 4, h.to_bits() as u128);
+                ee.write(tgt_at + 4 * i as u32, 4, t.to_bits() as u128);
+            }
+            ee.write(0x01ff_c000, 4, hit_at as u128);
+            ee.write(0x01ff_c008, 4, tgt_at as u128);
+            ee.call(at, &[0x01e2_0000u64, sx(out), sx(out + 4), sx(out + 8), 1, 0, 0, 0], &[], 200_000);
+            let want = (F(ee.f32_at(out)), F(ee.f32_at(out + 4)), ee.read(out + 8, 4) as i32);
+            let (a, fz, d) = last.get();
+            moved += ((fz * d + a + 0.0) as i32 != want.2) as usize;
+            want
+        };
         n += 1;
-        moved += ((fz * d + a + 0.0) as i32 != want.2) as usize;
-        if (l.elevation.to_bits(), l.speed.to_bits(), l.frames) != (want.0.to_bits(), want.1.to_bits(), want.2) {
-            bad.push(format!("{b:?} hit {hit:?} target {tgt:?}: game {want:?}, port {:?}", (l.elevation, l.speed, l.frames)));
-        }
-        want.2
+        known.check((F(l.elevation), F(l.speed), l.frames), game, || format!("{b:?} hit {hit:?} target {tgt:?}")).2
     };
     for k in 0..12_150 {
         let s = &mut seed;
@@ -178,10 +179,14 @@ fn lookup_frames() {
             probe(&mut ee, &t, b, hit, at_x(f32::from_bits(hi - (1 << e))));
         }
     }
-    eprintln!("{moved} of {n} would truncate differently in IEEE arithmetic");
+    drop(probe);
     assert!(n >= 10_000);
-    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad[..bad.len().min(5)].join("\n"));
-    assert!(moved > 0, "no input where the rounding moves the frame count");
+    known.finish();
+    // the original's own operands, so a full run only
+    if known_full() {
+        eprintln!("{moved} of {n} would truncate differently in IEEE arithmetic");
+        assert!(moved > 0, "no input where the rounding moves the frame count");
+    }
 }
 
 /// The human run direction over stick byte pairs (plus d-pad buttons and play phases): the pad read turns the
@@ -202,7 +207,7 @@ fn run_direction() {
     let f = flip.clone();
     ee.hooks.insert(addr("pad_dir_flip"), Box::new(move |e: &mut Ee| e.set(2, f.get() as u64)));
     let (read, dir, out) = (addr("pad_read"), addr("pad_dir"), 0x01e0_0000u32);
-    let (mut seed, mut bad, mut n) = (0x1405_7b7e_f767_814fu64, vec![], 0);
+    let (mut seed, mut known) = (0x1405_7b7e_f767_814fu64, known("run_direction"));
     // every x byte against the bytes around the centre, the |48| edges and the ends, and random ones
     const EDGES: [u8; 16] = [0x00, 0x01, 0x30, 0x4e, 0x4f, 0x50, 0x51, 0x7f, 0x80, 0x81, 0xae, 0xaf, 0xb0, 0xb1, 0xfe, 0xff];
     for k in 0..0x4000u32 {
@@ -211,21 +216,21 @@ fn run_direction() {
         // the four d-pad bits (active high) plus noise in the other buttons
         let buttons = (rng(s) & 0xf0 | rng(s) & 0xff0f & if k % 3 == 0 { !0 } else { 0 }) as u16;
         let phase = [2u8, 3, 4, 0, 1, 5][if k % 7 == 0 { rng(s) as usize % 6 } else { rng(s) as usize % 3 }];
-        ee.write(raw, 2, buttons as u128);
-        ee.write(raw + 2, 2, 0x8080);
-        ee.write(raw + 4, 1, lx as u128);
-        ee.write(raw + 5, 1, ly as u128);
-        ee.write(pad + 0x38, 8, 0);
-        flip.set(k & 1 != 0);
-        ee.write(gm + 0x55, 1, phase as u128);
-        ee.call(read, &[sx(pad)], &[], 100_000);
-        ee.call(dir, &[sx(player), sx(out), sx(out + 0x10), sx(out + 0x14)], &[], 100_000);
-        let want = [ee.f32_at(out), ee.f32_at(out + 8)];
-        let got = if flip.get() { turned(pad_dir(buttons, lx, ly, phase)) } else { pad_dir(buttons, lx, ly, phase) };
-        n += 1;
-        if want.map(f32::to_bits) != got.map(f32::to_bits) {
-            bad.push(format!("flip {} buttons {buttons:04x} stick {lx:02x},{ly:02x} phase {phase}: game {want:?}, port {got:?}", flip.get()));
-        }
+        let flipped = k & 1 != 0;
+        let game = || {
+            ee.write(raw, 2, buttons as u128);
+            ee.write(raw + 2, 2, 0x8080);
+            ee.write(raw + 4, 1, lx as u128);
+            ee.write(raw + 5, 1, ly as u128);
+            ee.write(pad + 0x38, 8, 0);
+            flip.set(flipped);
+            ee.write(gm + 0x55, 1, phase as u128);
+            ee.call(read, &[sx(pad)], &[], 100_000);
+            ee.call(dir, &[sx(player), sx(out), sx(out + 0x10), sx(out + 0x14)], &[], 100_000);
+            bits([ee.f32_at(out), ee.f32_at(out + 8)])
+        };
+        let got = if flipped { turned(pad_dir(buttons, lx, ly, phase)) } else { pad_dir(buttons, lx, ly, phase) };
+        known.check(bits(got), game, || format!("flip {flipped} buttons {buttons:04x} stick {lx:02x},{ly:02x} phase {phase}"));
     }
-    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad[..bad.len().min(8)].join("\n"));
+    known.finish();
 }

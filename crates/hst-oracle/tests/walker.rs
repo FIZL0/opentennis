@@ -5,7 +5,7 @@ mod common;
 
 use common::on_every_disc;
 use hst_data::fixture::Disc;
-use hst_oracle::{Ee, HstEe, addr};
+use hst_oracle::{Ee, HstEe, addr, known};
 use hst_sim::npc::{Around, Walker, Wander};
 use hst_sim::vu0::V4;
 
@@ -90,6 +90,7 @@ fn walkers_wander_like_the_game_on(disc: &Disc) {
     let ctrl = ee.read(w + 0x60, 4) as u32;
     let slot = ee.read(w + 0xbc, 4) as u32;
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut known = known(&format!("walkers_wander-{}", disc.name()));
     let (mut moved, mut dodged, mut hit, mut turned, mut frozen) = (0, 0, 0, 0, 0);
     for case in 0..12_000 {
         // the walker: somewhere around the court (inside, on its edges, out by the stands), facing anywhere
@@ -183,44 +184,49 @@ fn walkers_wander_like_the_game_on(disc: &Disc) {
         let mut port = Walker { slot, counter: -1, anim, looping, advancing, lens: [100.0; 7], wander: wa.clone(), ..Default::default() };
         let mut at = Around { players: &ps, ball: bp, ball_vel: bv, walkers: &mut ws, world: &world, side: 6.4 };
         port.wander(np as u32, &mut at);
-        sets.set(0);
-        ee.call(addr("walker_tick"), &[w as u64], &[], 2_000_000);
-
         let got = &port.wander;
-        let game = Wander {
-            home,
-            world: std::array::from_fn(|r| v4(&ee, w + 0xe0 + 0x10 * r as u32)),
-            dodging: ee.read(w + 0x260, 1) != 0,
-            ticks: ee.read(w + 0x264, 4) as i32,
-            dir: v4(&ee, w + 0x270),
-            hits: ee.read(w + 0x280, 4) as i32,
-            window: ee.read(w + 0x284, 4) as i32,
-            frozen: ee.read(w + 0x288, 1) != 0,
-            turning: ee.read(w + 0x1f4, 1) != 0,
-            angle: ee.f32_at(w + 0x1f0),
-            turn_step: ee.f32_at(w + 0x28c),
-            turn_count: ee.read(w + 0x290, 4) as i32,
-            push: v4(&ee, w + 0x200),
-            players: std::array::from_fn(|i| if i < np { v4(&ee, w + 0x220 + 0x10 * i as u32) } else { [0.0; 4] }),
-            walkers: std::array::from_fn(|k| if k < nw { v4(&ee, w + 0x2a0 + 0x10 * k as u32) } else { [0.0; 4] }),
-        };
         let bits = |x: &Wander| format!("{:?}", (x.world.map(|r| r.map(f32::to_bits)), x.dir.map(f32::to_bits), x.push.map(f32::to_bits), x.angle.to_bits(), x.turn_step.to_bits(), x.players.map(|r| r.map(f32::to_bits)), x.walkers.map(|r| r.map(f32::to_bits))));
         let flags = |x: &Wander| (x.dodging, x.ticks, x.hits, x.window, x.frozen, x.turning, x.turn_count);
-        assert_eq!(flags(got), flags(&game), "case {case}: flags");
-        assert_eq!(bits(got), bits(&game), "case {case}: from {wa:?} pos {pos:?}\n{got:?}\n vs {game:?}");
-        assert_eq!(port.anim, ee.read(w + 0xc8, 4) as u32, "case {case}: animation");
-        assert_eq!(at.walkers[slot as usize].map(f32::to_bits), v4(&ee, mgr + 0x6b0 + 0x40 * slot).map(f32::to_bits), "case {case}: drawn position");
-        if sets.get() == 0 {
-            assert_eq!(port.looping, ee.read(ctrl + 0x78, 1) != 0, "case {case}: looping");
-            assert_eq!(port.advancing, ee.read(w + 0xcc, 1) != 0, "case {case}: advancing");
-        }
+        // the flags, the floats (bits), the animation, the drawn position, looping and advancing (when no
+        // animation was set)
+        let drawn = at.walkers[slot as usize].map(f32::to_bits);
+        let mine = (flags(got), bits(got), port.anim, drawn, port.looping, port.advancing);
+        let game = || {
+            sets.set(0);
+            ee.call(addr("walker_tick"), &[w as u64], &[], 2_000_000);
+            let game = Wander {
+                home,
+                world: std::array::from_fn(|r| v4(&ee, w + 0xe0 + 0x10 * r as u32)),
+                dodging: ee.read(w + 0x260, 1) != 0,
+                ticks: ee.read(w + 0x264, 4) as i32,
+                dir: v4(&ee, w + 0x270),
+                hits: ee.read(w + 0x280, 4) as i32,
+                window: ee.read(w + 0x284, 4) as i32,
+                frozen: ee.read(w + 0x288, 1) != 0,
+                turning: ee.read(w + 0x1f4, 1) != 0,
+                angle: ee.f32_at(w + 0x1f0),
+                turn_step: ee.f32_at(w + 0x28c),
+                turn_count: ee.read(w + 0x290, 4) as i32,
+                push: v4(&ee, w + 0x200),
+                players: std::array::from_fn(|i| if i < np { v4(&ee, w + 0x220 + 0x10 * i as u32) } else { [0.0; 4] }),
+                walkers: std::array::from_fn(|k| if k < nw { v4(&ee, w + 0x2a0 + 0x10 * k as u32) } else { [0.0; 4] }),
+            };
+            let set = sets.get() != 0;
+            let looping = if set { port.looping } else { ee.read(ctrl + 0x78, 1) != 0 };
+            let advancing = if set { port.advancing } else { ee.read(w + 0xcc, 1) != 0 };
+            (flags(&game), bits(&game), ee.read(w + 0xc8, 4) as u32, v4(&ee, mgr + 0x6b0 + 0x40 * slot).map(f32::to_bits), looping, advancing)
+        };
+        known.check(mine, game, || format!("case {case}: from {wa:?} pos {pos:?}\nport {got:?}"));
         moved += (got.world[3] != pos) as u32;
         dodged += got.dodging as u32;
         hit += (got.push != wa.push && got.dir == got.push) as u32;
         turned += got.turning as u32;
         frozen += got.frozen as u32;
     }
+    // the world hits are counted in the game's sweep, so in a full run only
     let world_hits = world_hits.get();
     println!("moved {moved} dodging {dodged} blocked {hit} (world hits {world_hits}) turning {turned} frozen {frozen}");
-    assert!(moved > 1000 && hit > 50 && world_hits > 20 && frozen > 100, "moved {moved} blocked {hit} world {world_hits}");
+    assert!(moved > 1000 && hit > 50 && frozen > 100, "moved {moved} blocked {hit}");
+    assert!(!known.full() || world_hits > 20, "world hits {world_hits}");
+    known.finish();
 }

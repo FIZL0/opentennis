@@ -37,7 +37,9 @@ iteration; don't merge or skip ahead. Too big → split it into sub-tasks (new `
   "like the original" / "1:1", treat that as a starting point, not a requirement.
 - **In-match presentation only has to feel right** (user 2026-10-12): instant replays (when they trigger and how
   they play), cameras, cutaways, crowd/umpire animation, commentary and SFX cues match the original by eye. No oracle
-  or PINE proof; just check it doesn't touch the sim RNG or match timing. Oracle runs stay at ≥10k inputs; no
+  or PINE proof; just check it doesn't touch the sim RNG or match timing. Oracle runs keep ≥10k seeded inputs,
+  normally checked against a stored known-good hash of our results; the original is compared only under
+  `HST_FULL_TESTS=1` (release.sh); new ports prove themselves with the full comparison in their own task. No
   mutation testing unless a test looks too weak.
 - **Additions are layered on top** (character/texture mods, other games'
   characters, widescreen, upscaled textures): with them off or unused, a match must still play

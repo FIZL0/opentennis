@@ -104,6 +104,11 @@ printf %s "$pw" | minisign -S -s "$key" -m "$t" >/dev/null 2>&1 || { echo "wrong
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "commit first: the release is tagged at HEAD" >&2; exit 1; }
 # `gh release view` can't see drafts (they have no tag yet); the list can
 ! gh release list -L 100 --json tagName -q '.[].tagName' | grep -qx "$tag" || { echo "$tag already has a release (a draft?): delete or publish it on GitHub first" >&2; exit 1; }
+# T157: a normal merge's oracle and recording tests only compare a hash of our ports' results with the stored
+# known-good one (crates/*/tests/known/); a release first runs their full comparison against the original (the disc
+# and fixtures/ needed), before any commit or build
+export HST_FULL_TESTS=1
+tools/check.sh -p hst-oracle -p hst-sim || { echo "the full comparison against the original failed: no release" >&2; exit 1; }
 
 # the game reports its crates' version (lobby handshake, updater), so it must be the tag's: the workspace's
 # `[workspace.package]` version, the one the game's crates share (P60)

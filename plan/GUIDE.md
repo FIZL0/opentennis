@@ -31,6 +31,15 @@ recording it (names → addresses in `research/oracle.txt`; examples in its `tes
 two). An unknown op panics with its address: add it to the interpreter (ps2-oracle, *PS2 libraries*). Timing, frame
 flow, VU0 and rendering still need PCSX2 recordings.
 
+Normal runs (merge gate, done.sh, check.sh) don't call the original: each test runs only our port and compares a 64-bit
+FNV hash of its results with the known-good hash in `crates/hst-oracle/tests/known/<test>.hash` (our own output, no game
+data, in git). Tests use `hst_oracle::known(name)` → `Known`; per input `k.check(port_result, || game_result,
+|| case_text)`, then `k.finish()`; `F(f32)` and `known::bits` compare floats by bits. `HST_FULL_TESTS=1` runs the full
+comparison against the original (release.sh sets it). A hash mismatch means the port's results changed: run with
+`HST_FULL_TESTS=1` to compare with the original, then refresh with `HST_UPDATE_HASHES=1 tools/check.sh -p hst-oracle <test>`
+(it stores new hashes only when the full comparison passes). New ports prove themselves with `HST_FULL_TESTS=1` in
+their own task, then store the hash.
+
 ## Tests in detail
 
 `tools/check.sh [-p crate --test name]`, not bare `cargo test`; full log in `context/notes/check.log` in the main checkout and `context/notes/check.<worktree dir>.log` in a worktree (e.g. `check.s2.log`), since `context/` is shared by all checkouts. Three check

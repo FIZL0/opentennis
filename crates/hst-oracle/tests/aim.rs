@@ -7,7 +7,7 @@ mod common;
 use common::{match_ram, on_every_disc};
 use hst_data::exe::Release;
 use hst_data::fixture::Disc;
-use hst_oracle::addr;
+use hst_oracle::{F, addr, known, known::bits};
 use hst_sim::build::Build;
 
 fn rng(seed: &mut u64) -> u32 {
@@ -67,7 +67,8 @@ fn aim_from_like_the_program_on(disc: &Disc) {
     let (count, shots) = (0x4248a4u32, 0x424960u32); // player count, shots this rally
     let code = [1u32, 2, 8, 4, 0x10]; // our kinds 0..4 as the game's
     let (mut seed, n) = (0x9e37_79b9_7f4a_7c15u64, 20_000);
-    let (mut bad, mut us_differs, mut narrowed, mut wide, mut incoming_n, mut nudges, mut helds) = (vec![], 0, 0, 0, 0, 0, 0);
+    let mut known = known(&format!("aim_from-{}", disc.name()));
+    let (mut us_differs, mut narrowed, mut wide, mut incoming_n, mut nudges, mut helds) = (0, 0, 0, 0, 0, 0);
     for o in (0..0x4000).step_by(16) {
         ee.write(pl + o, 16, 0);
     }
@@ -144,33 +145,40 @@ fn aim_from_like_the_program_on(disc: &Disc) {
         for (i, v) in [stick[0], 0.0, stick[1], 0.0].iter().enumerate() {
             ee.set_f32(stick_at + 4 * i as u32, *v);
         }
-        ee.call(f, &[out as u64, pl as u64, base_at as u64, stick_at as u64, button as u64, drop as u64], &[width, half], 400_000);
-        let want = [ee.f32_at(out), ee.f32_at(out + 8)];
+        let game = || {
+            ee.call(f, &[out as u64, pl as u64, base_at as u64, stick_at as u64, button as u64, drop as u64], &[width, half], 400_000);
+            bits([ee.f32_at(out), ee.f32_at(out + 8)])
+        };
         let got = aim_from(&h, &stats, stick, four, button, incoming, base, width, half);
+        let what = || format!("{h:?} {stats:?} stick {stick:?} four {four} button {button} incoming {incoming:?}");
+        let want = known.check(bits([got[0], got[2]]), game, what);
         let us = aim_from(&h, &AimStats { build: Build::Us, ..stats }, stick, four, button, incoming, base, width, half);
-        let bits = |v: [f32; 2]| v.map(f32::to_bits);
-        if bits([got[0], got[2]]) != bits(want) {
-            bad.push(format!("{h:?} {stats:?} stick {stick:?} four {four} button {button} incoming {incoming:?}: port {got:?}, game {want:?}"));
-        }
-        us_differs += (bits([us[0], us[2]]) != bits(want)) as usize;
+        us_differs += (bits([us[0], us[2]]) != want) as usize;
         narrowed += (b == branch::SMASH && k != kind::LOB && offset.abs() > 1 && from[1].abs() > 6.4) as usize;
         wide += (incoming.is_none() && (b == branch::GROUND && (k == kind::SLICE || k == kind::LOB) || branch::rally(b) && k == kind::LOB)) as usize;
-        // the rally aim's extras: the centred stick's nudge (its two coins read back from what it gave) and the
-        // plain smash's held depth
+        // the rally aim's extras: the centred stick's nudge and the plain smash's held depth. The nudge's two coins
+        // are the game's RNG: hashed with coins of our own (from the case number), and in a full run compared
+        // against the game with its coins (read back from the nudge it gave)
         if b != branch::SERVE {
-            let nudge = ee.i32_at(pl + NUDGE);
-            let mut coins = [(nudge.abs() == 5) as u32, (nudge > 0) as u32].into_iter().map(|c| c << 16);
+            let mut coins = [case >> 2 & 1, case >> 3 & 1].into_iter().map(|c| (c as u32) << 16);
             let a = aim(&h, &stats, stick, four, button, incoming, &mut || coins.next().unwrap_or(0));
-            let held = ee.f32_at(pl + HELD);
-            if (a.nudge, a.held.to_bits(), bits([a.target[0], a.target[2]])) != (nudge, held.to_bits(), bits(want)) {
-                bad.push(format!("{h:?} stick {stick:?}: nudge/held/target {:?} vs game {:?}", (a.nudge, a.held, a.target), (nudge, held, want)));
+            known.record(&(a.nudge, F(a.held), bits([a.target[0], a.target[2]])));
+            let (mut nudge, mut held) = (a.nudge, a.held);
+            if known.full() {
+                (nudge, held) = (ee.i32_at(pl + NUDGE), ee.f32_at(pl + HELD));
+                let mut coins = [(nudge.abs() == 5) as u32, (nudge > 0) as u32].into_iter().map(|c| c << 16);
+                let a = aim(&h, &stats, stick, four, button, incoming, &mut || coins.next().unwrap_or(0));
+                let port = (a.nudge, F(a.held), bits([a.target[0], a.target[2]]));
+                if port != (nudge, F(held), want) {
+                    known.differ(format!("{h:?} stick {stick:?}: nudge/held/target {port:?} vs game {:?}", (nudge, F(held), want)));
+                }
             }
             nudges += (nudge != 0) as usize;
             helds += (held != 0.0) as usize;
         }
     }
     eprintln!("{n} aims: {narrowed} narrowed smashes, {wide} slices/lobs without the 90°, {incoming_n} off incoming slices, {nudges} nudged, {helds} held; the US rules miss {us_differs}");
-    assert!(bad.is_empty(), "{}: {} of {n} differ:\n{}", disc.name(), bad.len(), bad[..bad.len().min(5)].join("\n"));
+    known.finish();
     assert!(us_differs > n / 20, "the US rules matched the Japanese aim almost everywhere ({us_differs})");
     assert!(narrowed > 1000 && wide > 1000 && incoming_n > 1000 && nudges > 100 && helds > 100);
 }
