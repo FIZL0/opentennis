@@ -42,7 +42,8 @@ fn a_phone_defaults_to_a_bigger_menu_size() {
 }
 
 /// A small pill takes a tap 20 px above its middle (past `pointer`'s slop), a tap right on its neighbour stays
-/// there, and on a big card under it a tap in the pill's ring goes to the pill, one farther out to the card.
+/// there, and on a big card under it a tap in the pill's ring goes to the pill, one farther out to the card; a
+/// finger right on a big button beside it stays there.
 #[test]
 fn a_small_pill_takes_taps_in_44_px_round_it() {
     let (a, b, card) = (Act::Wheel(false), Act::Wheel(true), Act::Tab(3));
@@ -61,6 +62,9 @@ fn a_small_pill_takes_taps_in_44_px_round_it() {
     assert_eq!(tap(&both, mid(&pill_b, Vec2::new(-12.0, 0.0)), k), Some(b), "right on b, in a's ring");
     assert_eq!(tap(&both, mid(&pill_a, Vec2::new(0.0, 18.0)), k), Some(a), "a's ring over the card");
     assert_eq!(tap(&both, mid(&pill_a, Vec2::new(0.0, 60.0)), k), Some(card), "the card past the ring");
+    // a big button beside the pill (not under it) keeps a finger that's right on it
+    let row = Hit { rect: [200.0, 116.0, 240.0, 30.0], anchor: Anchor::Centre, act: card };
+    assert_eq!(tap(&[pill_a, row], mid(&pill_a, Vec2::new(0.0, 18.0)), k), Some(card), "right on the row beside it");
 }
 
 /// The character select's top bar on a phone at its Auto Menu Size: Settings and Mode (Singles/Doubles) each take a

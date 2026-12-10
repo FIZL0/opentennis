@@ -1,8 +1,8 @@
 //! B1079: a finger's tap area. On a touch screen a button takes a tap anywhere within `MIN_PT` (44 logical px, the
 //! least comfortable touch target Apple and Android give) round its middle each way, however small it is drawn: the
 //! top bars' pills, the Singles/Doubles toggle, the little < > arrows. A tap in the ring of a button drawn over a
-//! bigger one (a card, a panel) goes to the button; one right on a small button stays on it even where a neighbour's
-//! ring reaches; between two rings the nearer button takes it. Beyond the rings, the pointer's usual reach
+//! bigger one (a card, a row) or over a column's background goes to the button; one right on a small button, or on a
+//! big button beside it, stays there; between two rings the nearer button takes it. Beyond the rings, the pointer's usual reach
 //! (`pointer::hit_at`, its slop) still holds. The mouse keeps the drawn rects.
 
 use super::pointer::{Act, Hit, hit_at};
@@ -42,10 +42,13 @@ pub(super) fn tap_at(hits: &[Hit], p: Vec2, aspect: f32, k: f32, view_h: f32, sl
     {
         return Some(hits[i].act);
     }
-    // else the nearest button whose ring it's in, unless the big one it's on is drawn over that button
+    // else the nearest button whose ring it's in, if the big one it's on (if any) is under that button (a card or
+    // row the button sits on) or only a background (a column's grid, which scrolls); a finger right on a big button
+    // beside a small one stays on the big one
+    let yields = |i: usize, j: usize| (j > i && meets(&bounds[i], &bounds[j])) || matches!(hits[i].act, Act::Grid(_));
     let ring = (0..hits.len())
         .filter(|&j| Some(j) != on && small(&bounds[j]))
-        .filter(|&j| on.is_none_or(|i| j > i || !meets(&bounds[i], &bounds[j])))
+        .filter(|&j| on.is_none_or(|i| yields(i, j)))
         .filter_map(|j| {
             let ((dx, dy), (gx, gy)) = (off(&bounds[j]), grow(&bounds[j]));
             (dx <= gx && dy <= gy).then(|| (dx.hypot(dy), j))
