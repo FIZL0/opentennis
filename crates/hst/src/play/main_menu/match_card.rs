@@ -230,6 +230,8 @@ pub(super) fn tap([x, y, w, h]: [f32; 4], on: bool, s: f32) -> [f32; 4] {
 }
 
 /// Card `i`'s corner in a grid from `grid`.
+/// (B1082: the Continue screen lays its cards out itself; only this module's tests still use it.)
+#[cfg(test)]
 pub(super) fn at((cols, s, [x0, y0]): (usize, f32, [f32; 2]), i: usize) -> [f32; 2] {
     const GAP: f32 = 8.0;
     [x0 + (i % cols) as f32 * (W * s + GAP), y0 + (i / cols) as f32 * (H * s + GAP)]

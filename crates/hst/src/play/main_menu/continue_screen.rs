@@ -502,8 +502,15 @@ pub(super) fn cancelled(m: &mut Menu) {
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
-/// The most a card is scaled up (B805: the cards are sized as if the most saves kept were all there).
-const MAX_SCALE: f32 = 1.25;
+/// The most a card is scaled up (B805: the cards are sized as if the most saves kept were all there; B1082: up to
+/// twice the card's own size, so a phone's cards are read at arm's length).
+const MAX_SCALE: f32 = 2.0;
+/// B1082: the fewest cards a sideways-scrolled row shows whole, so the list still reads as a list.
+const MIN_SHOWN: usize = 2;
+/// B1082: room left of the cards for the hand when the row is scrolled to its start.
+const HAND_ROOM: f32 = 44.0;
+/// The gap between two cards (as `match_card`'s grid).
+const CARD_GAP: f32 = 8.0;
 /// The foot: the navy bar's and Resume's height, Resume's width.
 const FOOT_H: f32 = 40.0;
 const START_W: f32 = 190.0;
@@ -544,13 +551,12 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
         let sw = START_W.min((r - l) * 0.38);
         ([l, fy, r - l - sw - 10.0, FOOT_H], [r - sw, fy, sw, FOOT_H], fy)
     };
-    let room = [l, top + 16.0, r - l, room_foot - 10.0 - (top + 16.0)];
+    // B1082: the cards take the room from just under the tab down to the bar, and scroll sideways when they don't fit
+    let room = [l + HAND_ROOM, top + 6.0, r - l - HAND_ROOM, room_foot - 10.0 - (top + 6.0)];
     // F77: the shared match card, laid out for room for the most saves kept so the size doesn't change with the count
-    let g = match_card::grid(n, save_game::KEEP, MAX_SCALE, room);
-    let s = g.1;
-    let mut hand = [g.2[0] - 60.0, g.2[1]];
-    for i in 0..n {
-        let at = match_card::at(g, i);
+    let (s, spots) = card_spots(n, save_game::KEEP, sel, room);
+    let mut hand = spots.first().map_or([room[0] - 60.0, room[1]], |a| [a[0] - 60.0, a[1]]);
+    for (i, &at) in spots.iter().enumerate() {
         let card = match (m.save_at(i), m.saved.cup.as_ref()) {
             _ if m.rematch_at(i) => match_card::of_rematch(m, text),
             (Some(c), _) => match_card::of_save(m, text, c),
@@ -586,6 +592,30 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     if m.saved.ask.is_some() {
         ask_layout(d, m, hand_x);
     }
+}
+
+/// B1082: the scale and each card's corner for `n` cards in `room`, sized for `slots` (the most kept, B805) so the size
+/// doesn't change with the count: as few rows as make them biggest, and at least [`MIN_SHOWN`] across; at the same size
+/// the layout where every card shows wins. A row wider than the room scrolls sideways a whole card at a time, keeping
+/// card `sel` in view (centred where it can, as the menu lists, B840).
+fn card_spots(n: usize, slots: usize, sel: usize, [x, y, w, h]: [f32; 4]) -> (f32, Vec<[f32; 2]>) {
+    use match_card::{H, W};
+    let slots = n.max(slots).max(1);
+    let size = |rows: usize| {
+        let cols = slots.div_ceil(rows);
+        let shown = cols.min(MIN_SHOWN) as f32;
+        let s = ((h - CARD_GAP * (rows - 1) as f32) / rows as f32 / H).min((w - CARD_GAP * (shown - 1.0)) / shown / W).min(MAX_SCALE);
+        let fits = cols as f32 * (W * s + CARD_GAP) - CARD_GAP <= w + 0.01;
+        (rows, s, fits)
+    };
+    let (rows, s, _) = (2..=slots).map(size).fold(size(1), |best, c| if c.1 > best.1 + 0.001 || (c.1 >= best.1 - 0.001 && c.2 && !best.2) { c } else { best });
+    let cols = slots.div_ceil(rows).min(n.max(1));
+    let used_h = n.max(1).div_ceil(cols) as f32 * (H * s + CARD_GAP) - CARD_GAP;
+    let step = W * s + CARD_GAP;
+    let used_w = cols as f32 * step - CARD_GAP;
+    let x0 = if used_w <= w + 0.01 { x + (w - used_w) / 2.0 } else { x - super::home::list_shift(&vec![step; cols], sel.min(n.saturating_sub(1)) % cols, w + CARD_GAP, None) };
+    let y0 = y + (h - used_h) / 2.0;
+    (s, (0..n).map(|i| [x0 + (i % cols) as f32 * step, y0 + (i / cols) as f32 * (H * s + CARD_GAP)]).collect())
 }
 
 /// The gold Continue tab and band, as `Draw::frame` draws a screen's.
@@ -933,25 +963,53 @@ pub(super) mod tests {
         assert_eq!(picked("k,-,0,-", &[None, None, Some(p0), None], &[e0, e1]), "-,-,0,-");
     }
 
-    /// The cards fit their room at every aspect ratio: inside it, never wider than it, scaled as one.
+    /// The cards fit their room at every aspect ratio: as tall as it at most, scaled as one, the chosen card always
+    /// whole inside it (B1082: a row too wide for the room scrolls sideways to it).
     #[test]
     fn cards_fit_each_aspect() {
-        use super::match_card::{H, W, at, grid};
+        use super::match_card::{H, W};
         let extra = |a: f32| (640.0 / super::super::super::widescreen::share(a) - 640.0) / 2.0;
         for a in [9.0 / 19.5, 3.0 / 4.0, 4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0] {
             let e = extra(a);
-            for (n, room_h) in (1..=save_game::KEEP).flat_map(|n| [300.0, 900.0].map(|rh| (n, rh))) {
+            for (n, room_h) in (1..=save_game::KEEP + 1).flat_map(|n| [300.0, 900.0].map(|rh| (n, rh))) {
                 let room = [-e + 16.0, 66.0, 640.0 + 2.0 * e - 32.0, room_h];
-                let g = grid(n, save_game::KEEP, MAX_SCALE, room);
-                let s = g.1;
-                assert!(s <= MAX_SCALE);
-                for i in 0..n {
-                    let [x, y] = at(g, i);
-                    assert!(x >= room[0] - 0.01 && x + W * s <= room[0] + room[2] + 0.01 && y >= room[1] - 0.01 && y + H * s <= room[1] + room[3] + 0.01, "{a} {n}");
+                for sel in 0..n {
+                    let (s, spots) = card_spots(n, save_game::KEEP, sel, room);
+                    assert!(s <= MAX_SCALE && s > 0.4, "{a} {n}: {s}");
+                    for &[_, y] in &spots {
+                        assert!(y >= room[1] - 0.01 && y + H * s <= room[1] + room[3] + 0.01, "{a} {n}");
+                    }
+                    let [x, _] = spots[sel];
+                    assert!(x >= room[0] - 0.01 && x + W * s <= room[0] + room[2] + 0.01, "{a} {n} {sel}: {x}");
+                    // B805: one save's card is as big as one of five's
+                    assert_eq!(s, card_spots(save_game::KEEP, save_game::KEEP, 0, room).0, "{a} {n}");
                 }
-                assert!(s > 0.4, "{a} {n}: {s}");
-                // B805: one save's card is as big as one of five's
-                assert_eq!(s, grid(save_game::KEEP, save_game::KEEP, MAX_SCALE, room).1, "{a} {n}");
+            }
+        }
+    }
+
+    /// B1082: on a phone held sideways (19.5:9) the cards fill the room under the tab in one row, much bigger than the
+    /// two rows of small cards they were, and the row scrolls so the chosen card is always whole on screen; at 4:3 too.
+    #[test]
+    fn phone_cards_are_big_and_scroll() {
+        let t = crate::play::main_menu::pointer::tests::text_with_mods(0);
+        // B1079: a phone's Auto Menu Size is ~140%
+        for (a, k, least) in [(19.5 / 9.0, 1.4, 0.9), (19.5 / 9.0, 1.0, 1.25), (4.0 / 3.0, 1.0, 1.1)] {
+            let grid = || crate::play::main_menu::Grid::fit_at(a, k);
+            let (l, r) = (-grid().extra, 640.0 + grid().extra);
+            for sel in 0..5 {
+                let mut m = with_saves(5);
+                m.saved.open = true;
+                m.grid = grid();
+                m.sel = sel;
+                let d = crate::play::main_menu::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+                let cards: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, pointer::Act::Row(..)) && (h.rect[3] / h.rect[2] - match_card::H / match_card::W).abs() < 1e-3).collect();
+                assert_eq!(cards.len(), 5, "{a}");
+                let s = cards[0].rect[2] / match_card::W;
+                assert!(s >= least, "{a} {k}: cards at {s}");
+                assert!(cards.iter().all(|h| (h.rect[1] - cards[0].rect[1]).abs() < 4.0 * s), "{a}: one row");
+                let c = cards.iter().find(|h| matches!(h.act, pointer::Act::Row(i, _) if i == sel)).unwrap().rect;
+                assert!(c[0] >= l && c[0] + c[2] <= r, "{a} {sel}: chosen card {c:?} off screen {l}..{r}");
             }
         }
     }
