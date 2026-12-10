@@ -71,6 +71,9 @@ pub(super) enum Act {
     /// B1078: a finger's drag or flick moving the list a row (↑↓, or ←→ for rows side by side): as the arrow, but held
     /// at the list's ends (never round to its other end) and never more than a move (sent, never hit-tested).
     Drag(Press),
+    /// B1091: a finger's drag or flick up and down a list (sent, never hit-tested): a list with a scroll position of
+    /// its own follows it pixel for pixel (`pull`); on another, as `Drag` for each whole row.
+    Pull(pull::Pull),
     /// M141: the Reload Mods button in the transfers pill's place: a tap restarts the game with the new mods.
     Reload,
 }
@@ -192,11 +195,14 @@ pub(super) fn device(m: &Menu, pads: &[Entity]) -> Dev {
 }
 
 mod fling;
+pub(super) mod pull;
 mod point;
 mod system;
 #[cfg(test)]
 pub(super) mod tests;
 #[cfg(test)]
 mod drag_tests;
+#[cfg(test)]
+mod pull_tests;
 
 pub(in crate::play) use system::pointer;

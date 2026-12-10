@@ -37,13 +37,15 @@ fn rows() -> Vec<Hit> {
     (0..8).map(|i| Hit { rect: [120.0, 40.0 + 30.0 * i as f32, 400.0, 30.0], anchor: Anchor::Centre, act: Act::Row(i, OK) }).collect()
 }
 
-/// A list step: `1` the cursor down a row, `-1` up, `2` / `-2` right / left; none for anything else.
-fn step_of(a: &Act) -> Option<i32> {
+/// A list's steps: `1` the cursor down a row, `-1` up, `2` / `-2` right / left (B1091: a pull's whole rows, for a list
+/// with no scroll position of its own); none for anything else.
+fn steps_of(a: &Act) -> Vec<i32> {
     let k = match a {
         Act::Drag(k) => k,
-        _ => return None,
+        Act::Pull(p) => return vec![p.rows.signum(); p.rows.unsigned_abs() as usize],
+        _ => return Vec::new(),
     };
-    [(k.down, 1), (k.up, -1), (k.right, 2), (k.left, -2)].into_iter().find(|s| s.0).map(|s| s.1)
+    [(k.down, 1), (k.up, -1), (k.right, 2), (k.left, -2)].into_iter().find(|s| s.0).map(|s| s.1).into_iter().collect()
 }
 
 /// The finger down at (400, y0), moved `dy` px a frame for `n` frames: everything sent on the way.
@@ -75,7 +77,7 @@ fn a_drag_follows_the_finger_and_never_selects() {
     }
     acts.extend(frame(&mut app, win, Some((TouchPhase::Ended, 400.0, 115.0))));
     assert!(!acts.iter().any(|(a, _)| matches!(a, Act::Row(..))), "{acts:?}");
-    let steps: Vec<i32> = acts.iter().filter_map(|(a, _)| step_of(a)).collect();
+    let steps: Vec<i32> = acts.iter().flat_map(|(a, _)| steps_of(a)).collect();
     assert_eq!(steps, [1, 1, 1], "{acts:?}");
     for _ in 0..20 {
         assert_eq!(frame(&mut app, win, None), [], "no fling after a held drag");
@@ -91,11 +93,14 @@ fn a_flick_keeps_going_and_eases_out() {
     let mut at = Vec::new();
     for f in 0..120 {
         for (a, _) in frame(&mut app, win, None) {
-            assert_eq!(step_of(&a), Some(1), "{a:?}");
-            at.push(f);
+            assert!(matches!(a, Act::Pull(_)), "{a:?}");
+            for s in steps_of(&a) {
+                assert_eq!(s, 1, "{a:?}");
+                at.push(f);
+            }
         }
     }
-    assert!(during.iter().filter(|(a, _)| step_of(a).is_some()).count() >= 3, "{during:?}");
+    assert!(during.iter().flat_map(|(a, _)| steps_of(a)).count() >= 3, "{during:?}");
     assert!(at.len() >= 3, "the list keeps going: {at:?}");
     let gaps: Vec<i32> = at.windows(2).map(|w| w[1] - w[0]).collect();
     // (whole frames: a gap may come a frame shorter than the one before)
@@ -151,7 +156,7 @@ fn a_drag_scrolls_the_roster_column() {
 }
 
 /// The real Settings page: a drag down at its first row holds the list at its top (no wrap round to its last row); a
-/// drag up moves the cursor down the rows without changing any setting, and lets go with no tap.
+/// drag up neither moves the cursor (B1091: the list scrolls under it) nor changes any setting, and lets go with no tap.
 #[test]
 fn settings_drag_holds_at_the_ends() {
     let mut m = Menu { screen: Screen::Display, grid: super::super::Grid::fit(800.0 / 448.0), ..default() };
@@ -192,7 +197,7 @@ fn settings_drag_holds_at_the_ends() {
     }
     let up = play(&mut app, &mut m, Some((TouchPhase::Ended, x, y + 20.0)));
     assert_eq!(up, []);
-    assert!(m.sel > 0 && m.screen == Screen::Display && m.editing.is_none(), "{}", m.sel);
+    assert!(m.sel == 0 && m.screen == Screen::Display && m.editing.is_none(), "{}", m.sel);
     assert!(m.settings == settings, "no setting changed");
 }
 

@@ -69,6 +69,23 @@ impl Menu {
         out
     }
 
+    /// B1091: a finger's pull on a list: kept for a list with a scroll position of its own to follow, else the cursor
+    /// a step for each whole row it went.
+    fn pull_step(&mut self, dev: Dev, p: super::pull::Pull) -> Vec<Effect> {
+        // (the Main screen's list: not the Clubhouse's tiles or the Continue screen over it)
+        let home_list = self.screen != Screen::Main || !self.saved.open && !super::super::clubhouse::on();
+        if super::pull::own_scroll(self.screen) && home_list {
+            super::pull::pulled(self.screen, p);
+            return Vec::new();
+        }
+        let k = Press { up: p.rows < 0, down: p.rows > 0, ..Press::default() };
+        let mut out = Vec::new();
+        for _ in 0..p.rows.unsigned_abs() {
+            out.extend(self.drag_step(dev, k));
+        }
+        out
+    }
+
     /// A pointer act from `dev`: hovered (`tap` false) or tapped / clicked.
     pub(in crate::play::main_menu) fn point(&mut self, dev: Dev, act: Act, tap: bool) -> Vec<Effect> {
         // M127: the pad takeover prompt's pills
@@ -256,6 +273,7 @@ impl Menu {
             Act::Carry(p, grab, at) => self.carry(p, grab, at, &mut out),
             Act::Land(p, at) => self.land(p, at, &mut out),
             Act::Drag(k) => out = self.drag_step(dev, k),
+            Act::Pull(p) => out = self.pull_step(dev, p),
             Act::Reload if tap && super::super::mods_screen::reload_shown(self) => self.reload_mods(&mut out),
             Act::Reload => {}
         }

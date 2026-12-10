@@ -190,7 +190,8 @@ fn touches_and_clicks_reach_pending() {
     assert_eq!(touch(&mut app, TouchPhase::Ended, 400.0, 300.0), [(press(|k| k.back = true), true)]);
     // a drag up 50 px: one step down (B1078: a row's height, `DRAG` with one row drawn), no tap
     touch(&mut app, TouchPhase::Started, 400.0, 300.0);
-    assert_eq!(touch(&mut app, TouchPhase::Moved, 400.0, 250.0), [(Act::Drag(Press { down: true, ..Press::default() }), true)]);
+    // (B1091: a pull up the list, a row's worth)
+    assert!(matches!(touch(&mut app, TouchPhase::Moved, 400.0, 250.0)[..], [(Act::Pull(pull::Pull { rows: 1, .. }), true)]));
     // (held still before it lifts: no flick left going)
     for _ in 0..10 {
         assert_eq!(touch(&mut app, TouchPhase::Moved, 400.0, 250.0), []);

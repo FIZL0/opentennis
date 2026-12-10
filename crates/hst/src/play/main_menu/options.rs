@@ -1242,10 +1242,40 @@ fn scrolled(s: Screen, list: [f32; 4], n: usize, top: usize) -> f32 {
 }
 
 /// Row `i` of page `s`'s `n` in the list `list`, the rows scrolled to `top` ([`page_top`]); `None` off view.
+/// (B1091: the page draws [`row_at`], scrolled where a finger may have left it.)
+#[cfg(test)]
 pub(super) fn page_row(s: Screen, list: [f32; 4], n: usize, i: usize, top: usize) -> Option<[f32; 4]> {
+    row_at(s, list, n, i, scrolled(s, list, n, top))
+}
+
+/// B1091: how far (rows) page `m.screen`'s `n` rows in the list `list` stand scrolled up: where a finger's drag left
+/// them (`pointer::pull`), moved only to keep the chosen row in view; else as the cursor puts them ([`page_view`]).
+fn rows_up(d: &Draw, m: &Menu, list: [f32; 4], n: usize) -> f32 {
+    let s = m.screen;
+    let normal = scrolled(s, list, n, page_view(m));
     let more = if pinned(s) { 1.0 } else { 0.0 };
-    let at = place(s, i) - scrolled(s, list, n, top);
-    (at >= 0.0 && at + 1.0 <= rows_shown(list, n, more).0 + 1e-3).then(|| slot(list, n, more, at).0)
+    let (shown, pitch) = rows_shown(list, n, more);
+    if n == 0 || shown >= n as f32 + more {
+        return normal;
+    }
+    let (y, h) = room(list, n);
+    let sel = m.sel.min(n - 1);
+    let l = pointer::pull::List {
+        band: [list[0], y, list[2], h],
+        anchor: d.anchor,
+        per: 1.0 / pitch,
+        end: n as f32 + more - shown,
+        room: shown,
+        sel: (sel, place(s, sel), place(s, sel) + 1.0),
+    };
+    pointer::pull::shift(Some(s), &l, normal)
+}
+
+/// B1091: row `i` of page `s`'s `n` in the list `list`, the rows scrolled up `up` rows; `None` unless all of it shows.
+fn row_at(s: Screen, list: [f32; 4], n: usize, i: usize, up: f32) -> Option<[f32; 4]> {
+    let more = if pinned(s) { 1.0 } else { 0.0 };
+    let at = place(s, i) - up;
+    (at >= -1e-3 && at + 1.0 <= rows_shown(list, n, more).0 + 1e-3).then(|| slot(list, n, more, at).0)
 }
 
 /// B840: the Settings page's first row on view after the cursor moves: the chosen row centred, held at the first and
@@ -1292,8 +1322,9 @@ fn view_from(m: &Menu, from: usize) -> usize {
 }
 
 /// B498: a pinned first row's "START HERE" label over it and the dashed divider under it.
-fn pin_marks(d: &mut Draw, list: [f32; 4], n: usize) {
-    let ([x, y, w, h], pitch) = slot(list, n, 1.0, 0.5);
+/// (B1091: the rows scrolled up `up` rows, half a row at most.)
+fn pin_marks(d: &mut Draw, list: [f32; 4], n: usize, up: f32) {
+    let ([x, y, w, h], pitch) = slot(list, n, 1.0, 0.5 - up);
     let soft = look::c(look::MUTED);
     let hs = (11.0 * PY).min(pitch * 0.4);
     d.text("START HERE", x + 16.0 * PX, y - pitch * 0.25 - hs / 2.0 - 1.0 * PY, hs, soft);
@@ -1445,22 +1476,24 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     }
     let n0 = d.out.len();
     let (list, side) = chrome(d, m, opts.len(), page_name(m.screen), "Changes apply right away");
-    let top = page_view(m);
-    if pinned(m.screen) && top == 0 {
-        pin_marks(d, list, opts.len());
+    // B1091: the rows where a finger left them (in rows from the top), else as the cursor puts them
+    let up = rows_up(d, m, list, opts.len());
+    if pinned(m.screen) && up <= 0.5 {
+        pin_marks(d, list, opts.len(), up);
     }
     let more = if pinned(m.screen) { 1.0 } else { 0.0 };
     if rows_shown(list, opts.len(), more).0 < opts.len() as f32 + more {
         // the scroll bar beside the rows, as Controls'
         let (y, h) = room(list, opts.len());
         let x = list[0] + list[2] - (look::RIM + look::PAD + look::BAR) * PX;
-        let on_view = (0..opts.len()).filter(|&i| page_row(m.screen, list, opts.len(), i, top).is_some()).count();
-        look::scroll_bar(d, [x, y, look::BAR * PX, h], look::c(look::BLUE), on_view, opts.len(), top, opts.len() - on_view);
+        let on_view = (0..opts.len()).filter(|&i| row_at(m.screen, list, opts.len(), i, up).is_some()).count();
+        let first = (0..opts.len()).find(|&i| row_at(m.screen, list, opts.len(), i, up).is_some()).unwrap_or(0);
+        look::scroll_bar(d, [x, y, look::BAR * PX, h], look::c(look::BLUE), on_view, opts.len(), first, opts.len() - on_view);
     }
     let mut edit = None;
     let mut open = None;
     for (i, &o) in opts.iter().enumerate() {
-        let Some(r @ [x, y, w, h]) = page_row(m.screen, list, opts.len(), i, top) else { continue };
+        let Some(r @ [x, y, w, h]) = row_at(m.screen, list, opts.len(), i, up) else { continue };
         let on = i == m.sel;
         let vh = (h - 10.0 * PY).min(26.0 * PY);
         // (the Renderer's value carries the renderer running and Hardware/Software: room for "Auto (WebGPU, Hardware)")
