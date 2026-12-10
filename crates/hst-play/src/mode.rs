@@ -25,6 +25,9 @@ mod memory;
 #[cfg(test)]
 #[path = "mode/loading_tests.rs"]
 mod loading_tests;
+#[cfg(test)]
+#[path = "mode/await_tests.rs"]
+mod await_tests;
 
 type Build = Box<dyn FnOnce(&mut App) + Send + Sync>;
 type Cover = Box<dyn FnOnce(&mut World, Entity) + Send + Sync>;
@@ -481,7 +484,7 @@ impl bevy::ecs::schedule::SystemExecutor for Sliced {
         let until = self.slice.until.lock().unwrap().unwrap_or_else(bevy::platform::time::Instant::now);
         while self.next < n {
             // P50: loads started early still under way: the next system may need them
-            if crate::preload::busy() {
+            if crate::preload::busy() || awaiting(world) {
                 break;
             }
             // the others skipped (Bevy's stepping): conditions, deferred buffers and errors as the executor has them
@@ -514,6 +517,26 @@ impl bevy::ecs::schedule::SystemExecutor for Sliced {
     fn set_apply_final_deferred(&mut self, value: bool) {
         self.inner.set_apply_final_deferred(value);
     }
+}
+
+/// B1074: work start systems handed to the async pool ([`await_job`]): the start's next systems wait for it, as for
+/// [`crate::preload::busy`], and the frames go on drawing meanwhile.
+#[derive(Resource, Default)]
+struct Awaited(std::sync::Mutex<Vec<crate::jobs::Job<()>>>);
+
+/// B1074: the start under way runs its next system only once `job` is through (a start system's long work moved off
+/// the main thread, so no frame waits on it).
+pub fn await_job(commands: &mut Commands, job: crate::jobs::Job<()>) {
+    commands.queue(move |world: &mut World| world.get_resource_or_init::<Awaited>().0.lock().unwrap().push(job));
+}
+
+/// Whether a job handed to [`await_job`] is still running (the finished ones are let go).
+fn awaiting(world: &World) -> bool {
+    world.get_resource::<Awaited>().is_some_and(|a| {
+        let mut jobs = a.0.lock().unwrap();
+        jobs.retain(|j| !j.is_finished());
+        !jobs.is_empty()
+    })
 }
 
 /// B645: a start system that held 4 MB more at its peak than before it, in the browser's log: what it peaked at and
