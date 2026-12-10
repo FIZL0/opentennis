@@ -16,6 +16,8 @@ const LOST_FILL: [f32; 3] = [110.0, 48.0, 44.0];
 const WIDE: f32 = 560.0;
 /// The panel's height under the cards on a narrow view.
 const PANEL_H: f32 = 300.0;
+/// B1080: the narrowest the panel beside the cards reads at; narrower, a page that doesn't fit stacks them instead.
+const SIDE_MIN: f32 = 200.0;
 const CARD: f32 = 34.0;
 
 /// F78: the player's zone at the next day's start (F97: the next US Eastern midnight; a clock change before then
@@ -115,12 +117,45 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         return;
     }
     // side by side (a narrow short view: closer together, the panel narrower)
-    let lw = (w * 0.46).min(330.0);
-    let lx = x + (w * 0.06).min(50.0);
-    column(d, m, [lx, y, lw, h], hand_x);
-    let px = lx + lw + (w * 0.04).min(30.0);
+    let (sw, sx) = ((w * 0.46).min(330.0), x + (w * 0.06).min(50.0));
+    let gap = (w * 0.04).min(30.0);
+    let px = sx + sw + gap;
     let pw = (x + w - px).min(360.0);
+    // B1080: a column too tall for the view beside a panel too narrow to read (a big Menu Size on a narrow window):
+    // one over the other, the panel short enough to show whole under Leaderboard and the run line, and the whole page
+    // scrolled to the cursor
+    if col_h > h && pw < SIDE_MIN {
+        let lx = x + (w - lw) / 2.0 + 20.0;
+        let below = col_h - followed(BOARD_ROW, col_h)[0];
+        let ph = PANEL_H.min(h - below - 16.0).max(120.0);
+        let total = col_h + 16.0 + ph;
+        let off = scroll::offset(total, h, followed(m.sel, total));
+        let at = scroll::mark(d);
+        column(d, m, [lx, y - off, lw, col_h], hand_x);
+        panel(d, m, [lx, y - off + col_h + 16.0, lw, ph]);
+        scroll::clip(d, at, [y, y + h]);
+        scroll::bar(d, lx + lw + 8.0, [y, y + h], total, off);
+        return;
+    }
+    // B1080: a column taller than the view scrolls in it to the cursor
+    let off = scroll::offset(col_h, h, followed(m.sel, col_h));
+    let at = scroll::mark(d);
+    column(d, m, [sx, y - off, sw, h], hand_x);
+    scroll::clip(d, at, [y, y + h]);
+    scroll::bar(d, sx + sw + gap / 2.0 - 2.0, [y, y + h], col_h, off);
     panel(d, m, [px, y, pw, h - 10.0]);
+}
+
+/// B1080: what a scrolled page keeps on view with row `sel` chosen, down from the column's top (its rows as `column`
+/// places them): a tier's card or Play; Leaderboard down to the page's `end` (the run line under it, and stacked, the
+/// panel, which shows the board on that row).
+fn followed(sel: usize, end: f32) -> [f32; 2] {
+    let py = 96.0 + CARD * TIERS as f32 + 6.0;
+    match sel {
+        PLAY_ROW => [py, py + 32.0],
+        BOARD_ROW => [py + 38.0, end],
+        t => [96.0 + CARD * t as f32, 96.0 + CARD * (t + 1) as f32 - 4.0],
+    }
 }
 
 /// The cards' column: heading and day, what the run is, Singles / Doubles, the tiers, Play, Leaderboard, the run so far.

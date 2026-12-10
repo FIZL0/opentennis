@@ -2301,6 +2301,15 @@ pub(super) fn sample(m: &mut Menu) {
     if menu == "lobby-daily" {
         team_cards::sample(m);
     }
+    // B1080: a singles Tournament lobby with nobody on its seats, this machine's held open ("Press ✕ to join")
+    if menu == "lobby-cup-empty" {
+        let r = m.net.room.as_mut().unwrap();
+        (r.doubles, r.tour, r.seats) = (false, true, vec![None, None]);
+        (r.ready, r.picking) = (Default::default(), Default::default());
+        r.live.clear();
+        m.doubles = false;
+        m.seats = [Some(super::Dev::Open), None, None, None];
+    }
     m.net.short = "K7QX".into();
     // B519: friends can join (but the relay samples, its code still going up)
     m.net.joinable = !matches!(menu.as_str(), "chars-relay" | "lobby-relay");

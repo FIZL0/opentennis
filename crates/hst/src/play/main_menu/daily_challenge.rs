@@ -30,6 +30,7 @@ mod draw;
 mod duo;
 mod page;
 mod results;
+mod scroll;
 mod sample;
 mod team;
 mod kinds;
@@ -56,6 +57,8 @@ mod tests_celebrate;
 mod tests_name;
 #[cfg(test)]
 mod tests_bleed;
+#[cfg(test)]
+mod tests_scroll;
 
 use std::sync::{Arc, Mutex};
 
