@@ -36,7 +36,23 @@ pub fn unwatched_to(dir: &std::path::Path) {
 pub fn layer(_: &mut App) -> Option<BoxedFmtLayer> {
     // SAFETY: isatty only reads fd 2's state
     let tty = unsafe { libc::isatty(2) } == 1;
-    Some(Box::new(tracing_subscriber::fmt::Layer::default().with_ansi(tty).with_writer(std::io::stderr)))
+    Some(Box::new(tracing_subscriber::fmt::Layer::default().with_ansi(tty).with_writer(|| HomeAsTilde(std::io::stderr()))))
+}
+
+/// B1089: a writer that shows the home folder as `~` in what goes through it (the engine's log writes each line in one
+/// go, so a path is never split between two writes).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+struct HomeAsTilde<W>(W);
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+impl<W: std::io::Write> std::io::Write for HomeAsTilde<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.write_all(&crate::bug_record::report::home_as_tilde(b))?;
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
 }
 
 /// How many launches' logs `logs/` keeps of each kind (players', `--shot` runs', online matches').
