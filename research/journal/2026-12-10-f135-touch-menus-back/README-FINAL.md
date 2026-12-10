@@ -39,3 +39,12 @@ top-left, and only one Back.
   connects, `touch_held` may not keep the touch seat the way it did. I didn't check this on a device.
 - Some prompts on the pages still show button glyphs on touch: Settings' L1/R1 tab hints, the roster's "✕ Add CPU" and
   "Connect a controller to join". These are out of scope here.
+
+## Review
+
+A fresh spec review found a bug: the browser pad was told only when a match started or ended, so Edit Touch Layout
+in a browser would have hidden it. Fixed: `menu_form` now tells the page whenever `tucked()` changes. Filed as F135b:
+the other ✕ join lines (Clubhouse, Assign, the roster once 1P sits as the keyboard) and the leftover button glyphs.
+`taps_only` follows the page's touch flag, not the pad. With Edit Touch Layout open, the Back button still shows,
+which is harmless. The `FRONT` static is shared across the process. Only tests holding `HELD` set it, and the editing
+test resets it.

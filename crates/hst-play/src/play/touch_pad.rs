@@ -769,10 +769,15 @@ fn menu_form(w: &World) {
         EDITING.store(false, Ordering::Relaxed);
     }
     // F135: no match at all: the pad put away (`tucked`), the browser's too
-    let front = w.get_resource::<super::Game>().is_none();
-    if FRONT.swap(front, Ordering::Relaxed) != front {
-        #[cfg(target_arch = "wasm32")]
-        crate::web::touch_tucked(front);
+    // (Edit Touch Layout shows it: the browser's told whenever `tucked` turns, not just the match)
+    FRONT.store(w.get_resource::<super::Game>().is_none(), Ordering::Relaxed);
+    #[cfg(target_arch = "wasm32")]
+    {
+        static SENT: AtomicBool = AtomicBool::new(false);
+        let t = tucked();
+        if SENT.swap(t, Ordering::Relaxed) != t {
+            crate::web::touch_tucked(t);
+        }
     }
     let on = !in_match
         || super::front_end::paused(w)
