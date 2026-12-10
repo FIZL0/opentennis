@@ -11,7 +11,7 @@ use bevy::prelude::*;
 
 use super::super::controls::Bindings;
 use super::tabs::{self, Line, Section};
-use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, RANDOM_TILE, STYLE_NAMES, Tex, Text, WHITE, Who, dev_name, home, legend, look, pointer, shirt, tile_face};
+use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, RANDOM_TILE, STYLE_NAMES, Tex, Text, WHITE, Who, dev_name, home, legend, look, pointer, tile_face};
 
 mod draw;
 mod stats;
@@ -736,7 +736,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         d.q(tex, src, [cx + inset * PX, cy + inset * PY, cw - 2.0 * inset * PX, ch - 2.0 * inset * PY], if full { [45.0; 3] } else { WHITE }, if active { 128.0 } else { 70.0 });
         d.out.last_mut().unwrap().round = [(10.0 - inset) * PX; 4];
         if let Some(w) = cell && m.favorite(w) {
-            tabs::star(d, rect);
+            fav_star(d, rect);
         }
         // B422: a 1P–4P tag for each player whose cursor is on this tile (this column's own and the others')
         let on_it: Vec<usize> = (0..n).filter(|&q| active_at[q] == Some(k)).collect();
@@ -807,8 +807,19 @@ fn favorite_tap(d: &mut Draw, m: &Menu, rect @ [x, y, w, _]: [f32; 4], hit: [f32
     }
     if !cell.is_some_and(|c| m.favorite(c)) && !pointer::MOUSE_IDLE.load(std::sync::atomic::Ordering::Relaxed) {
         let start = d.out.len();
-        tabs::star(d, rect);
+        fav_star(d, rect);
         d.out[start..].iter_mut().for_each(|q| q.alpha = 50.0);
     }
     d.hit([x + w - s, top, s, s], pointer::press(|k| k.card = true));
+}
+
+/// F132: a favorite's badge in a tile's top-right corner: the gold star icon over a dark rim.
+fn fav_star(d: &mut Draw, [x, y, w, _]: [f32; 4]) {
+    use super::ui_icons::UiIcon;
+    let s = (w * 0.34).clamp(12.0, 22.0);
+    let (sx, sy) = (x + w - s - 1.0, y + 1.0);
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        d.ui_icon(UiIcon::Favorite, [sx + dx * 1.5, sy + dy * 1.5, s], hex(look::INK), 128.0);
+    }
+    d.ui_icon(UiIcon::Favorite, [sx, sy, s], GOLD, 128.0);
 }

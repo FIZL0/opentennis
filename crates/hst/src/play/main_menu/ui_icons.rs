@@ -30,10 +30,12 @@ pub(super) enum UiIcon {
     Favorite,
     Voice,
     Costume,
+    Lock,
+    Globe,
 }
 
 impl UiIcon {
-    pub(super) const ALL: [UiIcon; 18] = [
+    pub(super) const ALL: [UiIcon; 20] = [
         UiIcon::Match,
         UiIcon::Tournament,
         UiIcon::Challenge,
@@ -52,6 +54,8 @@ impl UiIcon {
         UiIcon::Favorite,
         UiIcon::Voice,
         UiIcon::Costume,
+        UiIcon::Lock,
+        UiIcon::Globe,
     ];
 
     /// Its cell in the atlas (px): `[x, y, w, h]`.
@@ -104,6 +108,27 @@ impl Draw<'_> {
     pub(super) fn ui_icon(&mut self, icon: UiIcon, [x, y, s]: [f32; 3], rgb: [f32; 3], alpha: f32) {
         self.q(Tex::UiIcons, icon.src(), [x, y, s, s], rgb, alpha);
     }
+
+    /// F132: `icon` and `words` (`size` high) side by side, centred as one on the pill `[x, y, w, h]` with `pad` clear
+    /// at each end, both in `rgb`; the words squeeze across when it's short of room, the icon keeps its size.
+    pub(super) fn icon_label(&mut self, icon: UiIcon, words: &str, [x, y, w, h]: [f32; 4], size: f32, pad: f32, rgb: [f32; 3]) {
+        let side = icon_side(size, h);
+        let gap = side * 0.35;
+        let ww = self.width(words, size).min((w - 2.0 * pad - side - gap).max(1.0));
+        let x0 = x + (w - side - gap - ww) / 2.0;
+        self.ui_icon(icon, [x0, y + (h - side) / 2.0, side], rgb, 128.0);
+        super::left(self, words, x0 + side + gap, y + (h - size) / 2.0, size, ww, rgb);
+    }
+}
+
+/// F132: the side of a pill's icon beside words `size` high on a pill `h` tall, and the room it and its gap take.
+pub(super) fn icon_side(size: f32, h: f32) -> f32 {
+    (size * 1.2).min(h - 6.0).max(1.0)
+}
+
+/// F132: how wide `icon_label`'s icon and gap are beside words `size` high on a pill `h` tall.
+pub(super) fn icon_room(size: f32, h: f32) -> f32 {
+    icon_side(size, h) * 1.35
 }
 
 /// Pixmap's premultiplied pixels as straight alpha.
@@ -455,6 +480,27 @@ fn paint(pen: &mut Pen, icon: UiIcon) {
             pen.stroke(s, 6.0);
             pen.stroke(poly(&[(29.0, 76.0), (71.0, 76.0)], false), 4.0);
         }
+        // F132: a padlock: the shackle over a solid body with a keyhole
+        UiIcon::Lock => {
+            let mut sh = PathBuilder::new();
+            sh.move_to(33.0, 46.0);
+            sh.line_to(33.0, 32.0);
+            sh.cubic_to(33.0, 8.0, 67.0, 8.0, 67.0, 32.0);
+            sh.line_to(67.0, 46.0);
+            pen.stroke(sh, 9.0);
+            pen.fill(rrect(20.0, 44.0, 60.0, 44.0, 8.0));
+            pen.cut(circle(50.0, 62.0, 6.0));
+            pen.cut(rrect(47.0, 62.0, 6.0, 14.0, 2.0));
+        }
+        // F132: a globe: its rim, a meridian and two parallels
+        UiIcon::Globe => {
+            let (cx, cy, r) = (50.0, 50.0, 36.0);
+            pen.stroke(circle(cx, cy, r), 6.0);
+            pen.stroke(oval(cx, cy, 15.0, r), 5.0);
+            pen.stroke(poly(&[(cx - r, cy), (cx + r, cy)], false), 5.0);
+            pen.stroke(poly(&[(cx - 30.0, cy - 19.0), (cx + 30.0, cy - 19.0)], false), 4.5);
+            pen.stroke(poly(&[(cx - 30.0, cy + 19.0), (cx + 30.0, cy + 19.0)], false), 4.5);
+        }
     }
 }
 
@@ -486,6 +532,22 @@ mod tests {
             }
             let share = covered as f32 / (cw * ch) as f32;
             assert!((0.08..0.7).contains(&share), "{icon:?} covers {share}");
+        }
+    }
+
+    /// F132: a pill's icon sits inside it, square, centred top to bottom, with the pad clear at its left, on wide and
+    /// narrow pills alike.
+    #[test]
+    fn a_pills_icon_stays_inside_it() {
+        let text = Text { msg: Vec::new(), glyphs: Default::default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+        for (icon, pill) in [(UiIcon::Settings, [10.0, 20.0, 100.0, 28.0]), (UiIcon::Lock, [0.0, 0.0, 40.0, 14.0]), (UiIcon::CopyLink, [5.0, 5.0, 104.0, 30.0])] {
+            let mut d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+            d.icon_label(icon, "Copy link", pill, 14.0, 6.0, WHITE);
+            let q = d.out.iter().find(|q| q.tex == Tex::UiIcons).expect("the icon");
+            let [x, y, w, h] = q.dst;
+            assert_eq!((q.src, w), (icon.src(), h), "{icon:?}: its own square cell");
+            assert!(x >= pill[0] + 6.0 - 0.01 && x + w <= pill[0] + pill[2] + 0.01, "{icon:?} {:?} across {pill:?}", q.dst);
+            assert!((y + h / 2.0 - (pill[1] + pill[3] / 2.0)).abs() < 0.01 && h <= pill[3] - 6.0 + 0.01, "{icon:?} {:?} in {pill:?}", q.dst);
         }
     }
 

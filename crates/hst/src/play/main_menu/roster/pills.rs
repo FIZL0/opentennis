@@ -58,7 +58,8 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
     let grey = hex(look::GREY);
     look::outlined_pill(d, cb, grey, 2.0);
     let mut cx = x + pad;
-    shirt(d, [cx, y + (ph - icon * 0.9 * PY / PX) / 2.0, icon, icon * 0.9 * PY / PX], s.ring, grey);
+    // F132: the costume's shirt icon in the seat's colour
+    d.ui_icon(super::super::ui_icons::UiIcon::Costume, [cx, y + (ph - icon) / 2.0, icon], s.ring, 128.0);
     cx += icon + gap;
     if chips(d, LeftTrigger, &l1, k) > 0.0 {
         cx += key(d, dev, LeftTrigger, &l1, [cx, y + (ph - gh) / 2.0], gh) + gap;
