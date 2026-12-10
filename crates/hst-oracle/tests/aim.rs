@@ -85,12 +85,13 @@ const EU_FIELDS: Fields = Fields {
     SHOTS: 0x437ee0,
 };
 
-/// The aim from its base point against the program's own routine, per release. The European one (the US rules)
-/// against `Build::Europe` over the same inputs; the Japanese rules must miss it often. The Japanese one (its own routine from the base point on, with the deep button, the drop's halving and the
-/// centred stick's nudge and the plain smash's held depth) against `shot::aim_from` and `shot::aim` with
-/// `Build::Japan`, over 20k hitters, sticks and incoming shots: smashes over the whole court depth (the 6.4..11.885
-/// narrowing by 0.3), ground slices and lobs (no 90° widest angle), body shots, rising balls, incoming slices. The US
-/// aim has no routine in the oracle (it is proven against recordings: hst-sim's tests/aim.rs).
+/// The aim from its base point against the program's own routine, per release. The Japanese one (its own routine
+/// from the base point on, with the deep button, the drop's halving and the centred stick's nudge and the plain
+/// smash's held depth) against `shot::aim_from` and `shot::aim` with `Build::Japan`, over 20k hitters, sticks and
+/// incoming shots: smashes over the whole court depth (the 6.4..11.885 narrowing by 0.3), ground slices and lobs (no
+/// 90° widest angle), body shots, rising balls, incoming slices; the US rules must miss it often. The European one
+/// (the US rules) against `Build::Europe` over the same inputs; the Japanese rules must miss it often. The US aim has
+/// no routine in the oracle (it is proven against recordings: hst-sim's tests/aim.rs).
 #[test]
 fn aim_from_like_the_program() {
     on_every_disc(aim_from_like_the_program_on);

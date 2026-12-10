@@ -90,6 +90,9 @@ fn ball_speed_on(disc: &Disc) {
         Release::Japan => (&[("jp_ball_kmh", 0x150), ("jp_vec_kmh", 0x130)], Build::Japan),
         Release::Europe => (&[], Build::Europe),
     };
+    if routines.is_empty() {
+        return eprintln!("skipped on {}: its km/h routines aren't in the oracle", disc.name());
+    }
     let Some(mut ee) = match_ram(disc, "s03.bin") else { return };
     let ball = 0x01e0_0000u32;
     for &(name, at) in routines {

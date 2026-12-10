@@ -138,7 +138,8 @@ fn timing_tables_by_toss_on(disc: &Disc) {
         Table { grades: 0x1644, len: 0x1680, bias: 0x1554 },
         Table { grades: 0x1774, len: 0x17b0, bias: 0x1684 },
     ];
-    // (after, before) for the rally and each toss
+    // (after, before) for the rally and each toss: a row's cells 30/31 and 32/33 are its two tosses' counts (each
+    // setup gets its own, so which toss is which doesn't matter here)
     type Counts = [([i32; 3], [i32; 3]); 3];
     let cell = |r: &str, i: usize| -> [i32; 3] {
         let v: Vec<i32> = r.split(',').nth(i).unwrap().split('/').map(|v| v.trim().parse().unwrap()).collect();
