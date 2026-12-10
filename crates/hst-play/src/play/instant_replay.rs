@@ -178,7 +178,8 @@ pub(super) fn run(w: &mut World) {
     if skip > 0
         && let Some(mut t) = w.get_resource_mut::<Time<Fixed>>()
     {
-        // the skipped ticks run before the next frame, without drawing
+        // the skipped ticks run ahead of the picture, as many a frame as the catch-up budget allows (B1101,
+        // `replay_pace::CatchUp`)
         let step = t.timestep();
         t.accumulate_overstep(step * skip as u32);
     }
