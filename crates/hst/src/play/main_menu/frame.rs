@@ -837,9 +837,12 @@ pub(super) fn strip(d: &mut Draw, m: &Menu, g: &Geo, cells: &[Cell]) {
         super::left(d, c.label, tx, top, ls, right - tx, CAPTION);
         let vy = top + ls + g.y(2.0);
         if c.arrows {
-            let aw = d.width("<", vs);
-            d.text("<", tx, vy, vs, ARROW);
-            d.text(">", right - aw, vy, vs, ARROW);
+            // B1098: a phone's arrows bigger (`settings_pill::phone_scale`), round the value's middle line
+            let s = vs * super::settings_pill::phone_scale(m);
+            let aw = d.width("<", s);
+            let ay = vy + (vs - s) / 2.0;
+            d.text("<", tx, ay, s, ARROW);
+            d.text(">", right - aw, ay, s, ARROW);
             let vx = tx + aw + g.x(8.0);
             let value = ellipsis(d, &c.value, vs, right - aw - g.x(8.0) - vx);
             let vw = d.width(&value, vs);
