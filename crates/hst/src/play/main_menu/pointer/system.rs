@@ -21,6 +21,9 @@ pub(in crate::play::main_menu) struct State {
     /// F31a: the finger went down on a player card the Ready to play? screen can drag: its slot, where the finger was
     /// last carried to (none until it moves far enough to be a drag; else a tap).
     finger_card: Option<(usize, Option<Vec2>)>,
+    /// B1078: the finger's drag (none until it goes past `fling::SLOP_DRAG`), and a flicked list still going.
+    drag: Option<fling::Drag>,
+    fling: Option<fling::Fling>,
 }
 
 /// B597: how far (448-high px) the mouse moves with the button held before a card's press is a drag, not a click.
@@ -88,7 +91,6 @@ pub(in crate::play) fn pointer(
     let mut out = |a: Option<Act>, tap: bool| pending.0.extend(a.map(|a| (a, tap)));
     let mut at_now = AT.lock().unwrap_or_else(|e| e.into_inner());
     let now = time.elapsed_secs();
-    let hover = |a: Option<Act>| a.filter(|a| matches!(a, Act::Row(..) | Act::Cell(..) | Act::Wipe(_)));
     // the mouse also hovers Browse's tiles (a finger doesn't: it scrolls them)
     let mouse_hover = |a: Option<Act>| a.filter(|a| matches!(a, Act::Row(..) | Act::Cell(..) | Act::Tile(_) | Act::Wipe(_)));
     // B368: the select column under a point (its tiles or the grid round them): the wheel and drags scroll it
@@ -99,7 +101,10 @@ pub(in crate::play) fn pointer(
     // touch
     for t in touches.iter_just_pressed() {
         if st.finger.is_none() {
-            st.finger = Some((t.id(), t.position(), t.position(), false));
+            // B1078: a finger down on a flicked list stops it, and that touch is no tap (it counts as dragged)
+            let stops = st.fling.take().is_some();
+            st.finger = Some((t.id(), t.position(), t.position(), stops));
+            st.drag = None;
             *at_now = Some(((t.position() - off) / size, aspect));
             let a = at(t.position(), SLOP_TOUCH);
             // F31a: a finger on a player card the Ready to play? screen can move: a drag carries it
@@ -107,7 +112,18 @@ pub(in crate::play) fn pointer(
                 Some(act) if menu.as_ref().is_some_and(|m| matches!(m.screen, Screen::Confirm | Screen::Chars)) => menu.as_ref().and_then(|m| m.lifts_at(act)).map(|p| (p, None)),
                 _ => None,
             };
-            out(hover(a), false);
+            // B1078: nothing is selected as the finger goes down (it may be a drag): a tap selects as it lifts
+        }
+    }
+    // B1078: a flicked list goes on, slowing
+    let screen_now = menu.as_ref().map(|m| m.screen);
+    if let Some(f) = st.fling.as_mut() {
+        let (acts, going) = f.advance(time.delta_secs(), screen_now);
+        for a in acts {
+            out(Some(a), true);
+        }
+        if !going {
+            st.fling = None;
         }
     }
     if let Some((id, start, last, dragged)) = st.finger.as_mut() {
@@ -119,29 +135,32 @@ pub(in crate::play) fn pointer(
                 out(Some(Act::Carry(*p, menu_at(*start), menu_at(t.position()))), true);
             }
         } else if let Some(t) = touches.get_pressed(*id) {
-            let d = (t.position() - *last) / size * 448.0;
-            let step = |v: f32| if v.abs() >= DRAG { v.signum() as i32 } else { 0 };
-            let (sx, sy) = (step(d.x * size.x / size.y), step(d.y));
-            if let Some(p) = column(at(*start, SLOP_TOUCH)) {
-                // B368: a drag on a select column's grid scrolls that column, up and down only
-                if sy != 0 {
-                    *dragged = true;
-                    *last = t.position();
-                    out(Some(Act::Scroll(p, -sy)), true);
-                }
-            } else if sx != 0 || sy != 0 {
+            // B1078: past the slop the press is a drag of the list under it (B368: a select column's grid scrolls,
+            // up and down only), which follows the finger
+            let moved = (t.position() - *start) / size.y * 448.0;
+            if st.drag.is_none() && moved.length() >= fling::SLOP_DRAG {
+                let target = column(at(*start, SLOP_TOUCH)).map_or(fling::Target::List, fling::Target::Column);
+                st.drag = Some(fling::Drag::new(target, fling::pitch(&hits.0, target, aspect, k), moved, now));
                 *dragged = true;
-                *last = t.position();
-                // the finger pulls the list: up moves the cursor down
-                out(Some(press(|k| (k.down, k.up, k.right, k.left) = (sy < 0, sy > 0, sx < 0, sx > 0))), true);
             }
+            if let Some(d) = st.drag.as_mut() {
+                for a in d.to(moved, now) {
+                    out(Some(a), true);
+                }
+            }
+            *last = t.position();
         } else if touches.iter_just_released().chain(touches.iter_just_canceled()).any(|t| t.id() == *id) {
             // F31a: a carried card lands where the finger left it (lifted off, it goes back to its slot)
             if let Some((p, Some(_))) = st.finger_card.take() {
                 let gone = touches.iter_just_canceled().any(|t| t.id() == *id);
                 out(Some(Act::Land(p, menu_at(if gone { *start } else { *last }))), true);
             }
-            if !*dragged && touches.iter_just_released().any(|t| t.id() == *id) {
+            // B1078: a drag let go while moving leaves the list going
+            let lifted = touches.iter_just_released().any(|t| t.id() == *id);
+            if let Some(d) = st.drag.take().filter(|_| lifted) {
+                st.fling = d.release(now, screen_now);
+            }
+            if !*dragged && lifted {
                 let a = at(*start, SLOP_TOUCH);
                 out(a.or(hits.1.filter(|_| !splash || splash_middle(*start, screen))), true);
             }
@@ -152,6 +171,7 @@ pub(in crate::play) fn pointer(
     }
     if st.finger.is_none() {
         st.finger_card = None;
+        st.drag = None;
     }
     if touches.iter().next().is_some() || touches.iter_just_released().next().is_some() {
         st.touched = now;
