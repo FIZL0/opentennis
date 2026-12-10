@@ -845,7 +845,7 @@ fn champion(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let bw = w.min(420.0);
     let bx = x + (w - bw) / 2.0;
     let road = c.road(e);
-    let bh = (150.0 + 18.0 * road.len() as f32 + 90.0).min(h);
+    let (bh, top, cols, size_line) = champion_fit(h, road.len());
     let by = y + (h - bh) / 2.0;
     d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     d.label("Champion!", x + w / 2.0, by + 12.0, 34.0, bw - 30.0, GOLD);
@@ -855,12 +855,16 @@ fn champion(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let faces: Vec<_> = picks.into_iter().map(|p| face_or_random(Some(p))).collect();
     pair_frames(d, &faces, [x + w / 2.0 - half, by + 78.0], 44.0, 1.0, WHITE);
     d.label(&c.name(e), x + w / 2.0, by + 104.0, 22.0, bw - 30.0, INK);
-    d.label(&format!("{}-player cup", c.entry.size), x + w / 2.0, by + 130.0, 12.0, bw - 30.0, MUTED);
-    let mut ry = by + 152.0;
-    for (r, o, won) in road {
+    if size_line {
+        d.label(&format!("{}-player cup", c.entry.size), x + w / 2.0, by + 130.0, 12.0, bw - 30.0, MUTED);
+    }
+    // B1080: in two columns, the road's first half on the left
+    let rows = road.len().div_ceil(cols);
+    let cw = (bw - 30.0) / cols as f32;
+    for (i, (r, o, won)) in road.into_iter().enumerate() {
         let s = format!("{} · {} {}-{}", c.round_name(r).trim_end_matches('s'), c.name(o), won[0], won[1]);
-        d.label(&s, x + w / 2.0, ry, 12.0, bw - 30.0, INK);
-        ry += 18.0;
+        let cx = bx + 15.0 + cw * ((i / rows) as f32 + 0.5);
+        d.label(&s, cx, by + top + ROAD_STEP * (i % rows) as f32, 12.0, cw - 8.0, INK);
     }
     let pw = (bw - 48.0) / 2.0;
     for (i, &words) in m.cup_champion_rows().unwrap_or(&["Same names, new draw", "Main menu"]).iter().enumerate() {
@@ -874,6 +878,23 @@ fn champion(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         }
     }
 }
+
+/// The space between the champion's road lines.
+const ROAD_STEP: f32 = 18.0;
+
+/// B1080: the champion box in a page `h` tall with `n` matches on the champion's road: the box's height, the road's
+/// top in it, the road's columns and whether the cup's size line shows. Too short for it all: the size line goes, then
+/// the road splits into two columns, so the road never runs under the buttons at a big Menu Size.
+fn champion_fit(h: f32, n: usize) -> (f32, f32, usize, bool) {
+    let need = |top: f32, cols: usize| top + ROAD_STEP * n.div_ceil(cols) as f32 + 88.0;
+    let (top, cols, size_line) =
+        [(152.0, 1, true), (130.0, 1, false), (130.0, 2, false)].into_iter().find(|&(t, c, _)| need(t, c) <= h).unwrap_or((130.0, 2, false));
+    (need(top, cols).min(h), top, cols, size_line)
+}
+
+#[cfg(test)]
+#[path = "tour_champion_tests.rs"]
+mod champion_tests;
 
 /// The computer-match pop-up: the person plays it after all, watch the computer play it, or skip to its result.
 fn ask(d: &mut Draw, m: &Menu, hand_x: f32) {

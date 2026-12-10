@@ -29,7 +29,8 @@ impl Menu {
             return Rows::default();
         }
         let short = self.columns_at(Rows::default()).short();
-        if short <= 0.0 {
+        // B1080: nobody on any seat yet: the empty seats' boxes shrink to the room left, so the setup under them fits
+        if short <= 0.0 || self.lobby_seats_empty() {
             return Rows::default();
         }
         // (a hair over, so the cards are whole past rounding)
@@ -58,6 +59,15 @@ impl Menu {
             }
             _ => (0..self.columns().n).find(|&p| !self.compact(p)).map(|p| self.lobby_card_view(p)),
         }
+    }
+
+    /// B1080: every seat's card is an empty one (this machine's held open, "Press ✕ to join", or one waiting for a
+    /// player): no card has tiles to keep on view.
+    fn lobby_seats_empty(&self) -> bool {
+        let Some(room) = self.net.room.as_ref() else { return false };
+        let n = self.columns_at(Rows::default()).n;
+        let taken = |p: usize| room.seats.get(p).is_some_and(Option::is_some);
+        (0..n).all(|p| self.seats[p] == Some(super::super::super::Dev::Open) || self.seats[p].is_none() && !taken(p) && self.net.edit != Some(p))
     }
 
     /// Seat `p`'s card down to its row of tiles (what the rows area keeps on view of it), as drawn.
@@ -171,3 +181,6 @@ pub(in crate::play::main_menu) fn bar(d: &mut Draw, m: &Menu) {
 #[cfg(test)]
 #[path = "lobby_scroll_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "lobby_empty_tests.rs"]
+mod empty_tests;

@@ -221,6 +221,8 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         "lobby-challenge" => Screen::Lobby,
         // F69: a Daily challenge team-up lobby
         "lobby-daily" => Screen::Lobby,
+        // B1080: a Tournament lobby with nobody on its seats yet
+        "lobby-cup-empty" => Screen::Lobby,
         // M197: a lobby resuming an unfinished match (and its New match)
         "lobby-resume" | "lobby-resume-new" => Screen::Lobby,
         "code" | "code-found" | "code-none" | "name" | "relay-url" => Screen::Code,
