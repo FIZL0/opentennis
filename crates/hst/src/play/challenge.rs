@@ -86,6 +86,11 @@ pub struct Progress {
     /// `main_menu::challenge_cards`).
     #[serde(default)]
     pub ratings: Vec<u8>,
+    /// F142: per match, Keep it as set was chosen after its last loss: it plays at full strength (its rules, the
+    /// opponents' own rows) however often it was lost (an older save's empty list is padded on use, see
+    /// [`Progress::choose_kept`]).
+    #[serde(default)]
+    pub kept: Vec<bool>,
 }
 
 /// One character's career stats in Challenge mode.
@@ -139,7 +144,7 @@ impl Default for Progress {
         for i in START_ITEMS {
             owned[i.number()] = true;
         }
-        Progress { rank: 0, states: vec![State::Locked; MATCHES], losses: vec![0; MATCHES], owned, bags: Default::default(), give_up_hint: false, hints_seen: no_hints(), tier: 0, careers: no_careers(), ratings: Vec::new() }
+        Progress { rank: 0, states: vec![State::Locked; MATCHES], losses: vec![0; MATCHES], owned, bags: Default::default(), give_up_hint: false, hints_seen: no_hints(), tier: 0, careers: no_careers(), ratings: Vec::new(), kept: Vec::new() }
     }
 }
 
@@ -235,10 +240,40 @@ impl Progress {
         table.iter().filter(|m| m.rank == rank && self.states[m.id as usize] == State::Cleared).count()
     }
 
-    /// How much easier match `id` is played: its losses up to 2, none once it is cleared. From 1 the grade limit,
-    /// handicap, fixed camera and markers-off rules are dropped; at 2 each computer player plays its weak row.
+    /// How much easier match `id` is played: its losses up to 2, none once it is cleared or kept as set
+    /// ([`Progress::kept`]). From 1 the grade limit, handicap, fixed camera and markers-off rules are dropped; at 2
+    /// each computer player plays its weak row.
     pub fn help_level(&self, id: usize) -> u8 {
+        if self.kept(id) { 0 } else { self.eased_level(id) }
+    }
+
+    /// The help level match `id` gets with Make it easier: its losses up to 2, none once it is cleared.
+    fn eased_level(&self, id: usize) -> u8 {
         if self.states[id] == State::Cleared { 0 } else { self.losses[id].min(2) }
+    }
+
+    /// F142: match `id` is kept as set: Keep it as set was chosen after its last loss.
+    pub fn kept(&self, id: usize) -> bool {
+        self.kept.get(id).copied().unwrap_or(false)
+    }
+
+    /// F142: the loss screen's Next time choice for match `id`: `keep` Keep it as set, else Make it easier.
+    pub fn choose_kept(&mut self, id: usize, keep: bool) {
+        if self.kept.len() <= id {
+            self.kept.resize(id + 1, false);
+        }
+        self.kept[id] = keep;
+    }
+
+    /// F142: Make it easier would change match `m` (number `id`) next time: it has been lost, isn't cleared, and the
+    /// help level its losses give drops a rule (grade limit, a handicap, fixed camera, markers off) or gives a computer
+    /// player a weaker row. The loss screen asks Next time only then.
+    pub fn could_ease(&self, m: &Match, id: usize) -> bool {
+        let level = self.eased_level(id);
+        let rules = m.grade.is_some() || m.handicap.is_some() || m.fixed_camera || m.markers_off
+            || m.opponents.iter().any(|o| o.handicap.is_some());
+        let weaker = m.opponents.iter().any(|o| o.weak_row.is_some_and(|r| r != o.ai_row));
+        level >= 1 && rules || level >= 2 && weaker
     }
 
     /// What starting match `id` records.
@@ -748,6 +783,41 @@ mod tests {
         // ranks 0..5 have weak rows (one doubles partner at rank 2 hasn't), rank 6 none
         assert!(weak > 40, "{weak}");
         assert!(t.iter().filter(|m| m.rank == LAST_RANK).all(|m| m.opponents.iter().all(|o| o.weak_row.is_none_or(|w| w == o.ai_row))));
+    }
+
+    /// F142: a match kept as set after a loss plays as the table however often lost (its rules, the opponents' own
+    /// rows), Make it easier gives the losses' help level back; the choice is saved per match, an older save has none
+    /// and Next time is asked only where easing would change the match.
+    #[test]
+    fn challenge_keep_it_as_set() {
+        let Some(t) = table() else { return };
+        let mut asked = 0;
+        for m in &t {
+            let id = m.id as usize;
+            let full = at(&t, id, 0).setup(&t, id, |_| 0);
+            for losses in [1, 2, 5] {
+                let mut p = at(&t, id, losses);
+                let eased = p.clone().setup(&t, id, |_| 0);
+                assert_eq!(p.could_ease(m, id), eased != full, "match {id} lost {losses}");
+                asked += p.could_ease(m, id) as usize;
+                p.choose_kept(id, true);
+                assert_eq!((p.kept(id), p.help_level(id)), (true, 0), "match {id}");
+                let kept = p.clone().setup(&t, id, |_| 0);
+                assert_eq!(kept, full, "match {id} lost {losses} kept");
+                assert_eq!(Progress::from_text(&p.to_text()), Some(p.clone()), "match {id}");
+                p.choose_kept(id, false);
+                assert_eq!(p.setup(&t, id, |_| 0), eased, "match {id} lost {losses} made easier");
+            }
+            let mut cleared = at(&t, id, 2);
+            cleared.states[id] = State::Cleared;
+            assert!(!cleared.could_ease(m, id) && !at(&t, id, 0).could_ease(m, id), "match {id}");
+        }
+        assert!(asked > 40, "{asked}");
+        let p = Progress::default();
+        let mut old: serde_json::Value = serde_json::from_str(&p.to_text()).unwrap();
+        old.as_object_mut().unwrap().remove("kept");
+        let back = Progress::from_text(&old.to_string()).unwrap();
+        assert!((0..MATCHES).all(|id| !back.kept(id)));
     }
 
     /// The court and umpire draws of a run of random-court matches: each owned court once before any repeats, the
