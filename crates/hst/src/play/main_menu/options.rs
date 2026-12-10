@@ -1331,7 +1331,7 @@ fn settings_bar(d: &mut Draw, m: &Menu, right: f32, reserve: f32) {
     let on = tabs.iter().position(|t| t.1 == TABS[tab(m.screen)].1);
     let x = if portrait { view[0] + look::MARGIN * PX } else { tab_end };
     let ty = if portrait { view[1] + look::TOP_BAR * PY } else { look::bar_y(view[1]) };
-    look::tabs(d, [x, ty, right - reserve * PX - x], &words, look::Tabs::Bar, on, None, Some((5, 6)), [false; 2], pointer::Act::Tab);
+    look::tabs(d, [x, ty, right - reserve * PX - x], &words, look::Tabs::Bar, on, None, (!super::title_bar::taps_only()).then_some((5, 6)), [false; 2], pointer::Act::Tab);
 }
 
 /// A panel `list`'s footnote under its rows, over a light rule (B558: over the select or the lobby, the host's
