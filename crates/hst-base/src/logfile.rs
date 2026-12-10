@@ -94,13 +94,42 @@ impl Kind {
 /// A player's launch also shows it as `dir/hst-log.txt` (the same file, hard-linked; the launch before's renamed to
 /// `hst-log-previous.txt`); an unattended `--shot` run's is `…-shot.txt` and leaves those two alone, so a screenshot
 /// run never pushes a player's log out. Where the folder takes no hard links, `hst-log.txt` is the only copy.
+/// B1075: capped at [`LOG_CAP`] (an iPad's online-match log had filled the device).
 pub fn launch_log(dir: &std::path::Path) -> Option<std::fs::File> {
+    let f = open_launch_log(dir)?;
+    if let Ok(watch) = f.try_clone() {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            cap(&watch, LOG_CAP);
+        });
+    }
+    Some(f)
+}
+
+/// The most a launch log grows to (give or take 5 s of writing) before it's emptied.
+const LOG_CAP: u64 = 64 << 20;
+
+/// Past `max`, the file's emptied and says so in one line; its writers append (O_APPEND), so they go on after it and
+/// the log keeps its end.
+fn cap(f: &std::fs::File, max: u64) {
+    if f.metadata().is_ok_and(|m| m.len() > max) && f.set_len(0).is_ok() {
+        let _ = std::io::Write::write_all(&mut &*f, format!("(log cut: it passed {} MB)\n", max >> 20).as_bytes());
+    }
+}
+
+/// Opened to append, so [`cap`] emptying it moves every writer (dup2'd fds share it) back to the start.
+fn append(p: &std::path::Path) -> Option<std::fs::File> {
+    let _ = std::fs::remove_file(p);
+    std::fs::OpenOptions::new().append(true).create(true).open(p).ok()
+}
+
+fn open_launch_log(dir: &std::path::Path) -> Option<std::fs::File> {
     let shot = std::env::args().any(|a| a == "--shot");
     let logs = dir.join("logs");
     let _ = std::fs::create_dir_all(&logs);
     let name = format!("{}-{}{}.txt", crate::utc_stamp::now(), std::process::id(), if shot { "-shot" } else { "" });
     let own = logs.join(name);
-    let file = std::fs::File::create(&own).ok();
+    let file = append(&own);
     prune(&logs, KEEP_LOGS, if shot { Kind::Shot } else { Kind::Player });
     *OWN.lock().unwrap() = file.is_some().then(|| own.clone());
     if shot {
@@ -113,7 +142,7 @@ pub fn launch_log(dir: &std::path::Path) -> Option<std::fs::File> {
         _ => {
             let _ = std::fs::remove_file(&own);
             *OWN.lock().unwrap() = None;
-            std::fs::File::create(&path).ok()
+            append(&path)
         }
     }
 }
@@ -148,6 +177,17 @@ mod tests {
         left.sort();
         assert_eq!(left, ["2026-12-00_00-00-02-3-online.txt", "2026-12-03_00-00-00-1.txt", "2026-12-03_00-00-01-2-shot.txt", "2026-12-04_00-00-00-1.txt", "2026-12-04_00-00-01-2-shot.txt"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_log_past_the_cap_is_cut() {
+        let p = std::env::temp_dir().join(format!("hst-log-cap-{}.txt", std::process::id()));
+        let mut f = super::append(&p).unwrap();
+        std::io::Write::write_all(&mut f, &[b'x'; 3 << 20]).unwrap();
+        super::cap(&f, 2 << 20);
+        std::io::Write::write_all(&mut f, b"end").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "(log cut: it passed 2 MB)\nend");
+        let _ = std::fs::remove_file(&p);
     }
 
     #[test]
