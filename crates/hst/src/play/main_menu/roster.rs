@@ -644,7 +644,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     }
 
     // M128: the compact top: the thumbnail, the seat's number big and faint behind the figure
-    // F136: drawn and dropped under the slim strip (the strip keeps what the rest of the card reads from it)
+    // F136: drawn and dropped under the slim strip, which draws its own row (so the rest of the card reads the same
+    // values from here): everything drawn from here to the grades is the band's, and goes with it
     let band_from = (d.out.len(), d.hits.len());
     let [px, py, pw, ph] = at.preview;
     rounded(d, at.preview, 10.0, s.tile, 128.0);

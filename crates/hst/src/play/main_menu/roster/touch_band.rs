@@ -48,17 +48,19 @@ impl Menu {
     }
 
     /// Whether player `p`'s card has the costume's < and > buttons: played by touch, this machine's taps pick for it
-    /// (`mine`), not ready, and a costume to step to (a computer player on Random: its difficulty).
+    /// (`mine`), not ready, a costume to step to (a computer player on Random: its difficulty), and the band whole (the
+    /// slim strip's costume pill takes the taps in its two halves, as off touch).
     pub(super) fn costume_arrows(&self, p: usize, mine: bool) -> bool {
         let pl = self.players[p];
         let steps = if pl.random { self.com_on_random(p) } else { self.costumes(self.who(p)) > 1 };
-        mine && self.settings_pill_room() && !pl.ready && steps
+        mine && self.settings_pill_room() && !pl.ready && steps && !self.slim_card(p, &self.columns())
     }
 }
 
 /// The costume's < and > over the bottom corners of player `p`'s thumbnail `[x, y, w, h]`, when the card has them: a
-/// round button each, a tap what L1 / R1 do. Each takes taps in a square `MIN_TAP` each way round its middle, the
-/// two kept apart where the thumbnail is narrower than both.
+/// round button each, a tap what L1 / R1 do. Each takes taps in `MIN_TAP` each way round its middle, the two kept
+/// apart at the thumbnail's middle: on a thumbnail narrower than both, out past its side (over the card's edge or
+/// the grades, which take no taps).
 pub(super) fn costume_arrows(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4], mine: bool) {
     if !m.costume_arrows(p, mine) {
         return;
@@ -71,9 +73,10 @@ pub(super) fn costume_arrows(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f3
         look::outlined_pill(d, [bx, by, s, s], hex(look::GREY), 2.0);
         let mark = if next { ">" } else { "<" };
         d.centred(mark, bx + s / 2.0, by + (s - size) / 2.0, size, WHITE);
-        // the tap: `MIN_TAP` round the button's middle, kept to its half of the thumbnail and the thumbnail's foot
-        let (tw, th) = (MIN_TAP.min(w / 2.0), MIN_TAP.min(h / 2.0));
-        let tx = (bx + s / 2.0 - tw / 2.0).max(if next { x + w / 2.0 } else { x }).min(if next { x + w - tw } else { x + w / 2.0 - tw });
+        // the tap: `MIN_TAP` round the button's middle, inside the thumbnail where it fits, never past its middle
+        let (tw, th) = (MIN_TAP, MIN_TAP.min(h / 2.0));
+        let mid = bx + s / 2.0 - tw / 2.0;
+        let tx = if next { mid.min(x + w - tw).max(x + w / 2.0) } else { mid.max(x).min(x + w / 2.0 - tw) };
         let ty = (by + s / 2.0 - th / 2.0).min(y + h - th);
         d.hit([tx, ty, tw, th], pointer::press(move |k| if next { k.next = true } else { k.prev = true }));
     }

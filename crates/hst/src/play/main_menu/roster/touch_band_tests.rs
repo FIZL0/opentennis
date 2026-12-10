@@ -108,6 +108,18 @@ fn the_costume_arrows_are_two_finger_sized_buttons() {
             assert!(b[0] >= preview[0] - 1e-3 && b[0] + b[2] <= preview[0] + preview[2] + 1e-3, "{size}: over the thumbnail {preview:?}: {b:?}");
         }
     }
+    // four cards on a phone: a narrow thumbnail, the taps still 44 pt each, apart, inside 1P's card
+    let mut four = touch_roster(PHONE, 0);
+    four.doubles = true;
+    let hs = hits(&four).0;
+    let (l, r) = (hs.iter().find(|h| h.act == prev()).expect("<").rect, hs.iter().find(|h| h.act == next()).expect(">").rect);
+    let card = four.columns().parts(0).card;
+    assert!(four.columns().parts(0).preview[2] < 2.0 * MIN_TAP, "a narrow thumbnail: {:?}", four.columns().parts(0).preview);
+    for b in [l, r] {
+        assert!(b[2] >= MIN_TAP - 1e-3 && b[3] >= MIN_TAP - 1e-3, "four cards: {b:?}");
+        assert!(b[0] >= card[0] - 1e-3 && b[0] + b[2] <= card[0] + card[2] + 1e-3, "inside the card {card:?}: {b:?}");
+    }
+    assert!(l[0] + l[2] <= r[0] + 1e-3, "four cards: apart ({l:?}, {r:?})");
     let mut desk = touch_roster(PHONE, 0);
     desk.grid = Grid::fit_at(16.0 / 9.0, 1.0);
     let hs = hits(&desk).0;
@@ -116,14 +128,17 @@ fn the_costume_arrows_are_two_finger_sized_buttons() {
     assert!((l[1] - pills[1]).abs() < 4.0, "the desktop's < is the pill's half: {l:?} in {pills:?}");
 }
 
-/// The slim strip keeps the hand pill's tap and draws no costume buttons (scroll up to change the costume).
+/// The slim strip draws no costume buttons; its costume pill's halves and its hand pill take the taps.
 #[test]
-fn the_slim_strip_keeps_the_hand_pill() {
+fn the_slim_strip_keeps_the_pills_taps() {
     let mut m = touch_roster(PHONE, 40);
     assert!(m.scroll_by(0, 1));
     let hs = hits(&m).0;
     let top = m.card_columns(0).parts(0).top;
     let hand = hs.iter().find(|h| h.act == pointer::press(|k| k.hand = true)).expect("the hand pill").rect;
     assert!(hand[1] >= top[1] - 1e-3 && hand[1] + hand[3] <= top[1] + top[3] + 1e-3, "in the strip {top:?}: {hand:?}");
-    assert!(!hs.iter().any(|h| h.act == prev() || h.act == next()), "no costume buttons in the strip");
+    for a in [prev(), next()] {
+        let b = hs.iter().find(|h| h.act == a).unwrap_or_else(|| panic!("the costume pill's half {a:?}")).rect;
+        assert!(b[1] >= top[1] - 1e-3 && b[1] + b[3] <= top[1] + top[3] + 1e-3 && b[3] < MIN_TAP, "a half of the strip's pill {top:?}: {b:?}");
+    }
 }
