@@ -641,6 +641,8 @@ mod tests_teams;
 mod tests_bleed;
 #[cfg(test)]
 mod tests_tabs;
+#[cfg(test)]
+mod tests_card_rows;
 
 pub(super) use draw::{layout, picture};
 pub(super) use run_rules::RunRules;
