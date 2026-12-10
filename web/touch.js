@@ -108,7 +108,37 @@ const css = `
 /* B312: chat, an icon on Select/Start's small button: right of Start */
 .touch button.chat { left: calc(50% + var(--u) * 2.4); top: calc(var(--st) + var(--u) * .3); }
 .touch button.chat svg { width: calc(var(--u) * .42); height: calc(var(--u) * .42); vertical-align: middle; fill: currentColor; }
+/* F130: in a match a shot's art over its face button (web/touch/, its hit effect's colour), the rim on the button's
+   circle (115.6 % of it, 7.8 % past each edge) and the word on a shelf at the bottom */
+.touch button.art { border: 0; background: transparent; }
+.touch button.art.on { background: #fff6; }
+.touch button.art::before { content: ''; position: absolute; inset: -7.8%; background: var(--art) center / 100% 100% no-repeat; pointer-events: none; }
+.touch button.art b { display: none; }
+.touch button.art i { position: absolute; left: 0; right: 0; bottom: 9%; text-align: center; font-weight: 800; opacity: 1; margin-top: 0; text-shadow: 0 1px 2px #000a; }
+/* F130: the top row in a match, icon-only frosted pills */
+.touch button.small.icon { opacity: 1; background: #dbeaff42; border-color: #fff8; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.touch button.small.icon.on { background: #ebf5ff80; }
+.touch button.icon svg { display: block; width: calc(var(--u) * .6); height: calc(var(--u) * .6); }
 `;
+// F130: the shot words with art (web/touch/<name>.png), loaded ahead so a match's first frame has them
+const SHOTS = { Topspin: 'topspin', Slice: 'slice', Lob: 'lob', Replay: 'replay' };
+for (const s of Object.values(SHOTS)) new Image().src = `touch/${s}.png`;
+// F130: the row icons on a 96-unit square, the native pad's shapes (touch_icons.rs `row_parts`): Pause bars, Camera
+// camcorder, L1 Cheer (golden smiling face, sparkles), R1 Taunt (coral grumpy face, sweat drop)
+const draw = (d, fill = 'none', stroke = '', w = 0) => `<path d="${d}" fill="${fill}"${stroke ? ` stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"` : ''}/>`;
+const ring = (cx, cy, r, fill, stroke = '', w = 0) => draw(`M${cx - r} ${cy} A${r} ${r} 0 1 0 ${cx + r} ${cy} A${r} ${r} 0 1 0 ${cx - r} ${cy} Z`, fill, stroke, w);
+const spark = (x, y, r) => draw(`M${x} ${y - r} Q${x} ${y} ${x + r} ${y} Q${x} ${y} ${x} ${y + r} Q${x} ${y} ${x - r} ${y} Q${x} ${y} ${x} ${y - r} Z`, '#fff6b0');
+const ROW_SVG = Object.fromEntries(Object.entries({
+  pause: draw('M34 22 Q28 22 28 28 V68 Q28 74 34 74 H36 Q42 74 42 68 V28 Q42 22 36 22 Z M60 22 Q54 22 54 28 V68 Q54 74 60 74 H62 Q68 74 68 68 V28 Q68 22 62 22 Z', '#fff'),
+  camera: draw('M20 28 Q10 28 10 38 V58 Q10 68 20 68 H52 Q62 68 62 58 V38 Q62 28 52 28 Z', '#fff') + draw('M67 42 L85 31 V65 L67 54 Z', '#fff', '#fff', 6),
+  cheer: ring(48, 52, 30, '#ffc93c', '#e8a21e', 3) + draw('M34 49 Q39 40 44 49 M52 49 Q57 40 62 49', 'none', '#6b3410', 4)
+    + draw('M35 58 Q48 77 61 58 Z', '#6b3410', '#6b3410', 2) + spark(14, 24, 9) + spark(84, 20, 7) + spark(86, 62, 5),
+  taunt: ring(44, 54, 30, '#ff6f5e', '#e04b3c', 3) + draw('M28 42 L41 47 M60 42 L47 47', 'none', '#5a1a12', 4)
+    + ring(35, 53, 3.5, '#5a1a12') + ring(53, 53, 3.5, '#5a1a12') + draw('M33 69 Q44 60 55 69', 'none', '#5a1a12', 4)
+    + draw('M80 14 C74 25 71 31 74 36 C77 41 85 41 87 35 C89 30 86 24 80 14 Z', '#7fd0ff', '#fff', 2),
+}).map(([k, v]) => [k, `<svg viewBox="0 0 96 96" aria-hidden="true">${v}</svg>`]));
+// a row button's icon in a match: Start's Pause, Select's Camera, L1 / R1's emotes; none for any other word
+const rowIcon = (k, word) => word === 'Pause' ? 'pause' : word === 'Camera' ? 'camera' : word === 'Emote' ? { l1: 'cheer', r1: 'taunt' }[k] : undefined;
 // face buttons in a diamond for the right thumb, shoulders and Select/Start along the top
 const right = (x, y) => `right: calc(var(--sr) + var(--u) * ${x}); bottom: calc(var(--safe-b) + var(--u) * ${y})`;
 // B662: a face button shows its symbol with what it does under it, a small one only the word (`hstTouchLabels`)
@@ -320,11 +350,27 @@ const side = index => {
     label: (words, play) => layout.forEach(([k, , cls], i) => {
       // □ does nothing in a match but ask for the point's replay (B983: it says "Replay" then): hidden otherwise
       if (k === 'square') root.querySelector('[data-b="square"]').hidden = play && !words[i];
-      const el = root.querySelector(`[data-b="${k}"] i`);
+      const button = root.querySelector(`[data-b="${k}"]`);
+      const el = button.querySelector('i');
       const word = words[i] ?? '';
+      // F130: a match's shot art or row icon; menus and the pause keep the symbols and words
+      const shot = play && cls !== 'small' ? SHOTS[word] : undefined;
+      const icon = play && cls === 'small' ? rowIcon(k, word) : undefined;
+      const look = shot ?? icon ?? '';
+      if (button.dataset.look !== look) {
+        button.dataset.look = look;
+        button.classList.toggle('art', !!shot);
+        button.classList.toggle('icon', !!icon);
+        button.style.setProperty('--art', shot ? `url(touch/${shot}.png)` : '');
+        el.textContent = '';
+      }
+      if (icon) {
+        if (!el.firstElementChild) el.innerHTML = ROW_SVG[icon];
+        return;
+      }
       if (el.textContent === word) return;
       el.textContent = word;
-      el.style.fontSize = `calc(var(--u) * ${fit(word, cls === 'small')})`;
+      el.style.fontSize = `calc(var(--u) * ${shot ? Math.min(.2, fit(word, false)) : fit(word, cls === 'small')})`;
     }),
     // hidden: every finger and button let go
     reset: () => {
