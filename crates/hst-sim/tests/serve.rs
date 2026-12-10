@@ -104,12 +104,15 @@ fn ram_data(ram: &[u8], p: usize, fr: Frame) -> ServeData {
     }
 }
 
+/// A recorded match whose serves are checked: its release, name, recording, RAM image (if read) and least tosses.
+type ServeMatch = (Release, &'static str, Vec<u8>, Option<Vec<u8>>, i32);
+
 /// Each release's recorded matches present: (release, name, recording, its save state's RAM where the serve data is
 /// read from it, least tosses). US: `MATCHES`. European: M177's CPU-only doubles match on its disc
 /// (`fixtures/m169/eu-bot-match.bin`, Alpine Heights), whose tosses leave the hand at the European toss gravity's
 /// speed (0.9 × 9.8 / 2500 per frame², bits 3b673604); its RAM image (another program's addresses) isn't read, so
 /// only the launch velocity from the recorded hand and apex is checked there. Japanese: no recording of its serves.
-fn serve_matches() -> Vec<(Release, &'static str, Vec<u8>, Option<Vec<u8>>, i32)> {
+fn serve_matches() -> Vec<ServeMatch> {
     let mut all: Vec<_> = matches().into_iter().map(|(m, d, r)| (Release::Us, m, d, Some(r), if m == "match_s05.bin" { 30 } else { 5 })).collect();
     if let Ok(d) = fixture::read("fixtures/m169/eu-bot-match.bin") {
         all.push((Release::Europe, "eu-bot-match.bin", d, None, 40));
