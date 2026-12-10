@@ -40,6 +40,52 @@ fn log_tail(path: &Path) -> Option<Vec<u8>> {
     Some(b)
 }
 
+/// The player's home folder (`HOME`, or `USERPROFILE` on Windows), if it's one worth hiding (not `/` or empty).
+fn home() -> Option<&'static [u8]> {
+    static HOME: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let h = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()?;
+        let h = h.trim_end_matches(['/', '\\']);
+        (!h.is_empty()).then(|| h.as_bytes().to_vec())
+    })
+    .as_deref()
+}
+
+/// B1089: `text` with the player's home folder written as `~` (it names their user name), for the log and the log a
+/// bug report carries (`logfile.rs` writes the desktop log through it).
+pub fn home_as_tilde(text: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    match home() {
+        Some(h) => tilde(text, h),
+        None => std::borrow::Cow::Borrowed(text),
+    }
+}
+
+/// `text` with each `home` that's a whole folder name (not the start of a longer one, as `/home/al` is of
+/// `/home/alice`) written as `~`.
+pub(super) fn tilde<'a>(text: &'a [u8], home: &[u8]) -> std::borrow::Cow<'a, [u8]> {
+    let whole = |at: usize| text.get(at).is_none_or(|&c| !(c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')));
+    let mut out: Option<Vec<u8>> = None;
+    let (mut i, mut from) = (0, 0);
+    while i + home.len() <= text.len() {
+        if text[i..].starts_with(home) && whole(i + home.len()) {
+            let o = out.get_or_insert_with(Vec::new);
+            o.extend_from_slice(&text[from..i]);
+            o.push(b'~');
+            i += home.len();
+            from = i;
+        } else {
+            i += 1;
+        }
+    }
+    match out {
+        Some(mut o) => {
+            o.extend_from_slice(&text[from..]);
+            std::borrow::Cow::Owned(o)
+        }
+        None => std::borrow::Cow::Borrowed(text),
+    }
+}
+
 /// Writes a report from data folder `data`'s recordings (this session's written out first). Returns its path.
 pub fn save(data: &Path, build: &str) -> Result<PathBuf, String> {
     super::flush();
@@ -59,7 +105,8 @@ pub fn save(data: &Path, build: &str) -> Result<PathBuf, String> {
     let logs = LOG_DIR.get().map_or(data, PathBuf::as_path);
     for name in LOGS {
         if let Some(b) = log_tail(&logs.join(name)) {
-            entries.push((name.to_string(), b));
+            // B1089: the player's home folder (their user name) as `~`
+            entries.push((name.to_string(), home_as_tilde(&b).into_owned()));
         }
     }
     for p in super::file::listed(&data.join(super::DIR)) {

@@ -578,3 +578,25 @@ fn reports_in_a_row_are_each_kept() {
     assert!(a.exists() && b.exists());
     assert_eq!(std::fs::read_dir(d.join(super::report::DIR)).unwrap().count(), 2);
 }
+
+/// B1089: a report's log tail shows the player's home folder as `~`, not their user name.
+#[test]
+fn report_log_hides_the_home_folder() {
+    let Some(home) = std::env::var("HOME").ok().filter(|h| h.len() > 1) else { return };
+    let d = scratch("report-home");
+    std::fs::write(d.join("hst-log.txt"), format!("INFO 81 custom characters in {home}/.local/share/hst/mods\nWARN {home}: odd\n")).unwrap();
+    let path = super::report::save(&d, "0.1 test").unwrap();
+    let files = super::report::unzip(&std::fs::read(&path).unwrap()).unwrap();
+    let log = files.iter().find(|(n, _)| n == "hst-log.txt").map(|(_, b)| String::from_utf8_lossy(b).into_owned()).expect("no log in the report");
+    assert_eq!(log, "INFO 81 custom characters in ~/.local/share/hst/mods\nWARN ~: odd\n");
+}
+
+/// B1089: the home folder shows as `~` only where it is a whole folder name.
+#[test]
+fn home_folder_shows_as_tilde() {
+    let t = |s: &str| String::from_utf8(super::report::tilde(s.as_bytes(), b"/home/al").into_owned()).unwrap();
+    assert_eq!(t("mods in /home/al/.local/share/hst/mods, /home/al: x"), "mods in ~/.local/share/hst/mods, ~: x");
+    // another user's folder that starts the same is left as it is
+    assert_eq!(t("/home/alice/x /home/al.d"), "/home/alice/x /home/al.d");
+    assert_eq!(t("/home/al"), "~");
+}
