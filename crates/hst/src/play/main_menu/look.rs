@@ -121,7 +121,7 @@ pub(super) fn tab_w(d: &Draw, s: &str) -> f32 {
 /// The button art `i` (`legend::page_glyphs`) `h` high at `[x, y]` in the device last used's style; its width.
 pub(super) fn glyph(d: &mut Draw, i: u8, [x, y]: [f32; 2], h: f32) -> f32 {
     // B1084: none while the touch screen plays (`legend::touch_now`): its own buttons carry their words
-    if legend::touch_now() {
+    if touch() {
         return 0.0;
     }
     let style = legend::last_style();
@@ -132,7 +132,7 @@ pub(super) fn glyph(d: &mut Draw, i: u8, [x, y]: [f32; 2], h: f32) -> f32 {
 
 /// The width [`glyph`] `i` takes `h` high.
 pub(super) fn glyph_w(i: u8, h: f32) -> f32 {
-    if legend::touch_now() {
+    if touch() {
         return 0.0;
     }
     h * legend::glyph_aspect(legend::last_style(), i)
@@ -188,7 +188,7 @@ pub(super) fn keyed_words(d: &mut Draw, b: [f32; 4], i: Option<u8>, words: &str,
 
 /// B1084: the device last used's key glyph `i`, none while the touch screen plays (`legend::touch_now`).
 fn untouched(i: Option<u8>) -> Option<u8> {
-    i.filter(|_| !legend::touch_now())
+    i.filter(|_| !touch())
 }
 
 /// B1072a: the size up to `size` at which key glyph `i` (in `style`), its gap and `words` fit across `w` in
@@ -227,7 +227,7 @@ pub(super) enum Tabs {
 pub(super) fn tabs(d: &mut Draw, [x, y, room]: [f32; 3], words: &[String], style: Tabs, on: Option<usize>, cursor: Option<usize>, caps: Option<(u8, u8)>, dim: [bool; 2], act: impl Fn(usize) -> pointer::Act) -> f32 {
     let (h, gh) = (PILL * PY, 20.0 * PY);
     // B1084: no button art while the touch screen plays
-    let caps = caps.filter(|_| words.len() > 1 && !legend::touch_now());
+    let caps = caps.filter(|_| words.len() > 1 && !touch());
     let gap = 6.0 * PX;
     let ws: Vec<f32> = words.iter().map(|s| tab_w(d, s)).collect();
     let cw = caps.map_or(0.0, |(a, b)| glyph_w(a, gh) + glyph_w(b, gh) + 2.0 * gap);
@@ -424,6 +424,33 @@ pub(super) fn wrap(d: &Draw, s: &str, w: f32, size: f32, max: usize) -> Vec<Stri
     }
     lines
 }
+
+/// B1084: [`legend::touch_now`], the touch screen played last (the tests set it per thread with [`with_touch`]).
+fn touch() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TOUCH.get() {
+        return on;
+    }
+    legend::touch_now()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TOUCH: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// B1102: runs `f` with the touch screen played last or not ([`touch`]), whatever the device was: the tests.
+#[cfg(test)]
+pub(super) fn with_touch<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let was = TOUCH.replace(Some(on));
+    let out = f();
+    TOUCH.set(was);
+    out
+}
+
+#[cfg(test)]
+#[path = "touch_art_tests.rs"]
+mod touch_art_tests;
 
 #[cfg(test)]
 #[path = "pill_keys_tests.rs"]
