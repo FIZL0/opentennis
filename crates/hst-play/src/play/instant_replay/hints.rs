@@ -167,6 +167,11 @@ fn left_of(next: [f32; 4], aspect: f32, view: Vec2) -> [f32; 4] {
     [next[0] - gap - bar_w, next[1], bar_w, next[3]]
 }
 
+/// B1093a: the devices a player can switch to mid-match: the keyboard, the touch pad and each pad connected.
+fn devices(pads: impl Iterator<Item = Entity>) -> Vec<Last> {
+    [Last::Keys, Last::Touch].into_iter().chain(pads.map(Last::Pad)).collect()
+}
+
 /// A chip's picture and aspect, drawn once per look.
 fn chip_art(made: &mut Vec<(String, Handle<Image>, f32)>, images: &mut Assets<Image>, style: Style, it: &Item) -> Option<(Handle<Image>, f32)> {
     let k = format!("{style:?} {it:?}");
@@ -193,13 +198,17 @@ fn draw(
     mut rects: Local<[[f32; 4]; 4]>,
     mut spot: ResMut<AskSpot>,
     loading: Query<(), With<crate::mode::Loading>>,
+    pads: Query<Entity, With<Gamepad>>,
 ) {
     let (Ok(win), Some(bind)) = (window.single(), bind) else { return };
-    // B1093: under the match's loading screen, the chips' pictures for the current pad or keys made now
+    // B1093: under the match's loading screen, the chips' pictures made now; B1093a: for every device a player can
+    // switch to mid-match, not only the one in use, so the first replay after a switch makes no picture
     if !loading.is_empty() && !legend::touch_build() {
-        for (action, label) in [(Action::Replay, "Replay"), (Action::Cut, "Skip"), (Action::Lob, "Change Camera")] {
-            if let Some((style, it)) = chip(*last, &bind, action, label) {
-                chip_art(&mut made, &mut images, style, &it);
+        for dev in devices(pads.iter()) {
+            for (action, label) in [(Action::Replay, "Replay"), (Action::Cut, "Skip"), (Action::Lob, "Change Camera")] {
+                if let Some((style, it)) = chip(dev, &bind, action, label) {
+                    chip_art(&mut made, &mut images, style, &it);
+                }
             }
         }
     }
@@ -503,3 +512,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hints_devices_tests.rs"]
+mod devices_tests;

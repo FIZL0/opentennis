@@ -368,8 +368,6 @@ pub struct Settings {
     key_hints: bool,
     /// B118: the on-screen pad's buzz on each press (`web/touch.js`).
     vibration: bool,
-    /// B1004: Touch Layout's Classic (`touch_layout = classic`): the on-screen pad's diamond, else Standard's curve.
-    touch_classic: bool,
     /// B1004: Fixed Stick: the on-screen stick keeps its circle in a match too (`touch_pad::FIXED_STICK`).
     touch_fixed_stick: bool,
     /// B1004: where Edit Touch Layout moved the on-screen pad's face buttons and stick, and their sizes.
@@ -460,7 +458,6 @@ impl Default for Settings {
             upscaled_downloads: true,
             key_hints: true,
             vibration: true,
-            touch_classic: false,
             touch_fixed_stick: false,
             touch_custom: super::touch_pad::CustomLayout::DEFAULT,
             update_check: true,
@@ -547,7 +544,7 @@ impl Settings {
                 *on = v.trim() != "off";
                 downloads = downloads.or((name == "upscaled_downloads").then_some(*on));
             } else if k.trim() == "touch_layout" {
-                s.touch_classic = v.trim() == "classic";
+                // F137: the Classic layout is gone; an old line is read and ignored, never written
             } else if s.touch_custom.parse(k.trim(), v) {
             } else if k.trim() == "uncapped_fps" {
                 // before the graphics settings: off waited for the display
@@ -590,14 +587,13 @@ impl Settings {
     fn text(&self) -> String {
         let mut s = *self;
         let on: String = s.switches().iter().map(|(n, on)| format!("{n} = {}\n", if **on { "on" } else { "off" })).collect();
-        let touch = format!("touch_layout = {}\n", if self.touch_classic { "classic" } else { "standard" }) + &self.touch_custom.text();
+        let touch = self.touch_custom.text();
         format!("aspect = {}\n", super::widescreen::ASPECTS[self.aspect as usize]) + &on + &touch + &format!("online_mods = {}\n", self.online_mods.word()) + &format!("keep_downloads = {}\n", self.keep_downloads.word()) + &self.graphics.text() + &self.volumes.text() + &self.renderer_line() + &crate::render_mode::line(self.software) + &format!("umpire = {}\n", self.umpire) + &format!("menu_size = {}\n", if self.menu_size == 0 { "auto".into() } else { format!("{}", self.menu_size as u32 * 10) }) + &format!("safe_area = {}\n", safe_area_name(self.safe_area).to_lowercase()) + &format!("downloads_at_once = {}\n", if self.downloads == 0 { "auto".into() } else { self.downloads.to_string() }) + &format!("button_icons = {}\n", legend::LAYOUTS[self.button_icons as usize].1) + &crate::mods_textures::settings_text() + &crate::update::settings_line(self.update_check, self.updates_always) + &crate::voices::setting_line(self.voice_language) + &crate::rules_choice::setting_line(self.rules) + &crate::match_speed::setting_line(self.match_speed) + &crate::replay_choice::setting_lines(self.replays) + &net_delay_line(self.net_delay) + &rumble_default::line()
     }
 
-    /// B1004: the on-screen pad's settings put to it: its style, Fixed Stick and the player's layout.
+    /// B1004: the on-screen pad's settings put to it: Fixed Stick and the player's layout.
     pub(super) fn touch_live(&self) {
         use std::sync::atomic::Ordering;
-        super::touch_pad::CLASSIC.store(self.touch_classic, Ordering::Relaxed);
         super::touch_pad::FIXED_STICK.store(self.touch_fixed_stick, Ordering::Relaxed);
         super::touch_pad::set_custom_layout(self.touch_custom);
     }
