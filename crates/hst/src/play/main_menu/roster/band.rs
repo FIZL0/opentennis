@@ -30,7 +30,7 @@ pub(super) fn fit_names(d: &Draw, lead: &str, names: &[&str], size: f32, max: f3
     };
     let k = (1..=names.len()).rev().find(|&k| d.width(&join(k), size) <= max).unwrap_or(0);
     let s = if k == 0 && !lead.is_empty() { lead.trim_end_matches(": ").to_string() } else { join(k) };
-    if d.width(&s, size) <= max { s } else { ellipsis(d, &join(1), size, max) }
+    if d.width(&s, size) <= max { s } else { ellipsis(d, &join(names.len().min(1)), size, max) }
 }
 
 /// The grid's fade at a cut edge, and the more pill's height (px).
@@ -182,6 +182,11 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
             if matches!(side, "Remove" | "Kick") {
                 d.hit([sx, sy, sw, sh], super::super::pointer::Act::Drop(p));
             }
+            // F135a: the keyboard's (the touch screen's) seat's Leave takes a tap, as its Esc (a controller's seat
+            // leaves by its own ○)
+            if side == "Leave" && glyph.is_none() {
+                d.hit([sx, sy, sw, sh], super::super::pointer::press(|k| k.back = true));
+            }
         } else {
             rounded(d, [sx, sy, sw, sh], 10.0, hex(BG), 128.0);
             d.centred(side, sx + sw / 2.0, y + (h - ts) / 2.0, ts, WHITE);
@@ -203,6 +208,10 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
                 look::outlined_pill(d, [px, py, pw, ph], grey, 2.0);
                 let cw = key(d, dev, GamepadButton::Start, b, [px + 8.0 * PX, py + (ph - gh) / 2.0], gh);
                 d.text(NAME_PILL, px + 8.0 * PX + cw + 6.0 * PX, py + (ph - ts) / 2.0, ts, WHITE);
+                // F135a: the keyboard's (the touch screen's) seat's Rename takes a tap, as its N
+                if dev.is_none() {
+                    d.hit([px, py, pw, ph], super::super::pointer::press(|k| k.name = true));
+                }
                 px - 8.0 * PX
             }
         }

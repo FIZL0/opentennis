@@ -152,7 +152,14 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
     };
     // concept: the host's △ on the focused card: a computer's Remove, a guest's Kick; F33: locally 1P's □ Remove
     let (side, glyph) = super::super::card_remove::hint(m, p, com).unwrap_or(("", None));
-    let dev_end = band(d, s, [x, y, w, BAND * PY], !com, p, m.player_name(p).as_deref(), &f.owner, &sub, side, glyph, false, None);
+    // F135a: this machine's seat names itself here too, as on the full card (a tap on Rename, or its Start / N)
+    let naming = match m.seats[p] {
+        _ if !mine || !m.name_hint() => None,
+        Some(Dev::Keys) => Some((None, "N")),
+        Some(Dev::Pad(e)) => Some((Some(e), "Start")),
+        _ => None,
+    };
+    let dev_end = band(d, s, [x, y, w, BAND * PY], !com, p, m.player_name(p).as_deref(), &f.owner, &sub, side, glyph, false, naming);
     let (ix, iw) = (x + PAD * PX, w - 2.0 * PAD * PX);
     let mut cy = y + (BAND + PAD) * PY;
     let foot_h = 30.0 * PY;

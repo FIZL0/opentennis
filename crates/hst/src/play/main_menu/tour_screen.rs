@@ -258,6 +258,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     for &(i, rect @ [rx, ry, rw, rh]) in &rects {
         let l = lines[i];
         let on = i == m.sel && typing.is_none_or(|t| !t.2) && !guest;
+        let mut remove = None;
         match l {
             Line::Name(k) => {
                 let editing = typing.filter(|t| !t.2 && t.0 == k);
@@ -269,7 +270,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
                     // one tap takes the person off the list
                     let xr = [rx + rw - 30.0, ry + 3.0, 24.0, rh - 6.0];
                     d.label("x", xr[0] + 12.0, ry + 4.0, 16.0, 20.0, if on { INK } else { MUTED });
-                    d.hit(xr, pointer::Act::Row(i, super::Press { page: true, ..Default::default() }));
+                    // F135a: over the row's own tap area (drawn below), so a tap on the x finds it
+                    remove = Some(xr);
                 }
             }
             Line::Add => {
@@ -315,6 +317,9 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
         }
         if !rule(l) {
             d.hit(rect, pointer::Act::Row(i, pointer::OK));
+        }
+        if let Some(xr) = remove {
+            d.hit(xr, pointer::Act::Row(i, super::Press { page: true, ..Default::default() }));
         }
         if on {
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rx - 60.0 + hand_x, ry + rh / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);

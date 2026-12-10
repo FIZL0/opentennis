@@ -111,6 +111,10 @@ pub(super) fn local_foot(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings) {
         for (p, &rect) in g.plates.iter().enumerate() {
             d.hit(rect, pointer::Act::Row(CONFIRM_ROWS + p, pointer::OK));
         }
+        // F135a: a card's Rename pill keeps its tap over the card's own
+        let inside = |r: [f32; 4]| g.plates.iter().any(|c| r[0] >= c[0] && r[1] >= c[1] && r[0] + r[2] <= c[0] + c[2] && r[1] + r[3] <= c[1] + c[3]);
+        let rename: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, pointer::Act::Press(k) if k.name && !k.ok) && inside(h.rect)).cloned().collect();
+        d.hits.extend(rename);
     }
     let mut all_cells = Vec::from(cells(m, text, &on));
     if g.merged {

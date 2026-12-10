@@ -20,6 +20,9 @@ use super::{Act, Item, OK, SETTINGS, long_code, shared};
 use crate::net::Room;
 use bevy::prelude::default;
 
+#[path = "pill_lift.rs"]
+mod pill_lift;
+
 #[path = "lobby_scale.rs"]
 pub(in super::super) mod scale;
 #[path = "lobby_scroll.rs"]
@@ -257,6 +260,7 @@ pub(in super::super) fn over(d: &mut Draw, m: &Menu) {
     }
     // B611: a host's tap on a card's handicap pill steps it, not the card under it
     super::super::handicap::lift(d, m);
+    pill_lift::lift(d, m);
     strip(d, m, rm, &g, &on, &hit);
     start_button(d, m, rm, &g, &items, &on);
     if let Some(r) = rm {
