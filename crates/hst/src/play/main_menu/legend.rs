@@ -870,3 +870,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "touch_reach_tests.rs"]
+mod touch_reach_tests;

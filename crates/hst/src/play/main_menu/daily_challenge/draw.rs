@@ -260,8 +260,11 @@ fn conditions(d: &mut Draw, m: &Menu, t: usize, [x, y, w, h]: [f32; 4]) {
         fit_text(d, &v, vx, ly - 1.0, 13.0, x + w - 14.0 - vx, INK);
         ly += 19.0;
     }
+    // F135a: the name the runs go under, along the foot here too, so a touch screen reaches it from every tier
+    let foot = if dl.team { 0.0 } else { super::name::NAME_H + 6.0 };
+    super::name::name_line(d, m, [x + 16.0, y + h - 8.0 - super::name::NAME_H, w - 32.0]);
     let n = s.cpus.len().max(1) as f32;
-    let card_h = y + h - 12.0 - ly;
+    let card_h = y + h - 12.0 - foot - ly;
     let cw = (w - 24.0 - 10.0 * (n - 1.0)) / n;
     if card_h < 90.0 {
         return;

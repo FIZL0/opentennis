@@ -18,6 +18,8 @@ mod stats;
 mod band;
 mod pills;
 mod card;
+// F135a: the touch screen's Favorite button on the card
+mod fav_button;
 // B854: a doubles cup's team names over their pairs
 pub(super) mod teams;
 // B855: a doubles cup's teams keep their two people
@@ -648,6 +650,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
             // M148: the model framed to fill the thumbnail
             d.q(Tex::Preview(p), super::previews::FIT, at.preview, WHITE, 128.0);
         }
+        fav_button::fav_button(d, m, p, at.preview, mine);
     }
     if online && active && m.seats[p].is_some() {
         // M95 (M120): online, this machine's platform and input after the header's device line, as the other players'
