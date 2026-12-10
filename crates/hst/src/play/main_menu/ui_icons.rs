@@ -60,10 +60,10 @@ impl UiIcon {
         [((k % COLS) * CELL) as f32, ((k / COLS) * CELL) as f32, CELL as f32, CELL as f32]
     }
 
-    /// The icon a home row wears, if any (Join by code and the rows only other screens show have none).
-    pub(super) fn of(r: home::Row) -> Option<UiIcon> {
+    /// The icon a home row wears.
+    pub(super) fn of(r: home::Row) -> UiIcon {
         use home::Row;
-        Some(match r {
+        match r {
             Row::Local => UiIcon::Match,
             Row::Tournament => UiIcon::Tournament,
             Row::Challenge => UiIcon::Challenge,
@@ -78,8 +78,8 @@ impl UiIcon {
             Row::Online | Row::Switch => UiIcon::Online,
             Row::Extras => UiIcon::Donate,
             Row::Quit => UiIcon::Quit,
-            Row::JoinCode => return None,
-        })
+            Row::JoinCode => UiIcon::CopyLink,
+        }
     }
 }
 
@@ -489,12 +489,12 @@ mod tests {
         }
     }
 
-    /// Every tile and pill the Clubhouse shows wears an icon, each its own (Join by code aside).
+    /// Every tile and pill the Clubhouse shows wears an icon of its own.
     #[test]
     fn home_rows_wear_their_own_icons() {
         use home::Row;
-        let rows = [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily, Row::Continue, Row::FindLobby, Row::Mods, Row::Update, Row::Settings, Row::Profile, Row::Switch, Row::Extras, Row::Quit];
-        let icons: Vec<_> = rows.iter().map(|&r| UiIcon::of(r).expect("an icon")).collect();
+        let rows = [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily, Row::Continue, Row::FindLobby, Row::Mods, Row::Update, Row::Settings, Row::Profile, Row::Switch, Row::Extras, Row::Quit, Row::JoinCode];
+        let icons: Vec<_> = rows.iter().map(|&r| UiIcon::of(r)).collect();
         for (i, a) in icons.iter().enumerate() {
             assert!(!icons[i + 1..].contains(a), "{a:?} twice");
         }

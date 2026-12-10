@@ -43,7 +43,7 @@ pub(super) fn tagline(m: &Menu, r: Row) -> String {
         Row::Local => match party {
             Solo => "Play the computer",
             Friends => "2 to 4 players",
-            Online => return format!("Join code {}", crate::net::session_code()),
+            Online => return format!("Friends join: {}", crate::net::session_code()),
         }
         .into(),
         Row::Tournament => match party {
@@ -265,7 +265,8 @@ const TAG_PITCH: f32 = 12.8;
 pub(super) struct Parts {
     /// Its name's size.
     pub(super) size: f32,
-    /// F131: its icon and the square it fills (`[x, y, side]`), where there's room for one clear of the name.
+    /// F131: its icon and the square it fills (`[x, y, side]`), where there's room for one (16 px at least) clear of
+    /// the name.
     pub(super) icon: Option<(super::super::ui_icons::UiIcon, [f32; 3])>,
     /// The tagline's width and how many lines of it show (none on a short tile).
     pub(super) tag_w: f32,
@@ -283,7 +284,7 @@ pub(super) fn parts(d: &Draw, row: Row, [x0, y0, w0, h0]: [f32; 4]) -> Parts {
     let beside = (h0 - 14.0).min(44.0).min(w0 - 12.0 - d.width(name(row), size) - 8.0 - 10.0);
     let under = (h0 - 5.0 - (6.0 + size + 3.0)).min(44.0);
     let at = if beside >= under { [x0 + w0 - 10.0 - beside, y0 + (h0 - beside) / 2.0, beside] } else { [x0 + w0 - 10.0 - under, y0 + h0 - 5.0 - under, under] };
-    let icon = super::super::ui_icons::UiIcon::of(row).filter(|_| at[2] >= 16.0).map(|i| (i, at));
+    let icon = (at[2] >= 16.0).then(|| (super::super::ui_icons::UiIcon::of(row), at));
     let tag_w = icon.map_or(w0 - 24.0, |(_, [x, ..])| x - 6.0 - (x0 + 12.0));
     Parts { size, icon, tag_w, lines }
 }
@@ -294,8 +295,6 @@ pub(super) const PILL_ICON: f32 = 16.0;
 /// F131: row `r`'s icon in `ink` at the left of its pill `[x, y, w, h]`; where its words start.
 pub(super) fn pill_icon(d: &mut Draw, r: Row, [x, y, _, h]: [f32; 4], ink: [f32; 3]) -> f32 {
     let side = PILL_ICON.min(h - 8.0);
-    if let Some(icon) = super::super::ui_icons::UiIcon::of(r) {
-        d.ui_icon(icon, [x + 9.0, y + (h - side) / 2.0, side], ink, 128.0);
-    }
+    d.ui_icon(super::super::ui_icons::UiIcon::of(r), [x + 9.0, y + (h - side) / 2.0, side], ink, 128.0);
     x + 9.0 + side + 5.0
 }
