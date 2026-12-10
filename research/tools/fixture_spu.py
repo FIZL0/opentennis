@@ -12,17 +12,22 @@
 #                                                             the EE driver's voice table (0x30e1c0, 0xec per voice) for
 #                                                             every voice it has keyed on: volume inputs and the volume
 #                                                             it sent last
-# Needs fixtures/xb (xbdump) to name the banks.
+# Needs fixtures/xb (xbdump) to name the banks. Another release's state: `--shift HEX --xb DIR` moves the EE
+# addresses (European 0x14d00, Japanese 0x2140: where its boot-program data sits from the US) and names its banks from DIR (xbdump of
+# that disc).
 import glob, struct, subprocess, sys
-st, out = sys.argv[1:3]
+args = sys.argv[1:]
+opt = lambda k, d: args[args.index(k) + 1] if k in args else d
+SHIFT, XB = int(opt('--shift', '0'), 16), opt('--xb', 'fixtures/xb')
+st, out = [a for k, a in enumerate(args) if not a.startswith('--') and (k == 0 or not args[k - 1].startswith('--'))][:2]
 z = lambda n: subprocess.run(['7z', 'e', '-so', st, n], capture_output=True, check=True).stdout
 ee, spu = z('eeMemory.bin'), z('SPU2.bin')
-RING, HEAD = 0x305000, 0x304fc0              # EE command ring and its write index
+RING, HEAD = 0x305000 + SHIFT, 0x304fc0 + SHIFT             # EE command ring and its write index
 SPURAM = 0x10004                             # SPU2.bin offset of SPU RAM address 0
 VOICE = lambda v: (0x210240 + 0x108 * v) if v < 24 else (0x212200 + 0x108 * (v - 24))  # pitch u16 per voice
 disc = {}
-for f in sorted(glob.glob('fixtures/xb/SND/**/*.hd', recursive=True)):
-    xb, entry = f[len('fixtures/xb/'):].split('.XB', 1)
+for f in sorted(glob.glob(XB + '/SND/**/*.hd', recursive=True)):
+    xb, entry = f[len(XB.rstrip('/')) + 1:].split('.XB', 1)
     xb, entry = xb + '.XB' + entry.split('/', 1)[0], entry.split('/', 1)[1]
     disc.setdefault(len(open(f, 'rb').read()), []).append((f, xb, entry))
 rows = []
@@ -66,7 +71,7 @@ for v in range(48):
     if phase:
         rows.append('spu,' + ','.join(map(str, (v, a1, a2, ssa, lsa, nxa, pitch, phase, level, counter, p1, p2, sp,
                                                 write, read, flags & 0xff, out_x, vol_l, vol_r, *fifo))))
-    w = struct.unpack_from('<59i', ee, 0x30e1c0 + 0xec * v)
+    w = struct.unpack_from('<59i', ee, 0x30e1c0 + SHIFT + 0xec * v)
     if w[0] & 1:
         rows.append('level,' + ','.join(map(str, (v, w[0xe], w[0xf], *w[0x10:0x19], w[0x1d], w[0x1e]))))
 open(out, 'w').write('\n'.join(rows) + '\n')
