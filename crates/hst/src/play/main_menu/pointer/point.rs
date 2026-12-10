@@ -5,6 +5,12 @@ use super::*;
 impl Menu {
     /// Row `i` chosen by the pointer on this screen; whether the cursor moved.
     fn choose(&mut self, i: usize) -> bool {
+        self.cursor_swap(i) != Some(i)
+    }
+
+    /// The pointer's cursor on this screen put on row `i`: where it was.
+    #[allow(clippy::let_and_return)]
+    fn cursor_swap(&mut self, i: usize) -> Option<usize> {
         let was = match self.screen {
             _ if self.add.ask.is_some() => self.add.ask.replace(i),
             Screen::Main if self.stale.0.is_some() => self.stale.0.replace(i),
@@ -39,7 +45,28 @@ impl Menu {
             }
             _ => Some(std::mem::replace(&mut self.sel, i)),
         };
-        was != Some(i)
+        was
+    }
+
+    /// B1078: the pointer's cursor on this screen (`cursor_swap` on a copy).
+    fn cursor_now(&self) -> Option<usize> {
+        self.clone().cursor_swap(0)
+    }
+
+    /// B1078: a drag's or flick's row step `k` from `dev`: the arrow's move, undone where it would go round the list's
+    /// end to its other one, leave the screen or do more than move (a phone's list holds at its ends).
+    fn drag_step(&mut self, dev: Dev, k: Press) -> Vec<Effect> {
+        let before = self.clone();
+        let was = self.cursor_now();
+        let out = self.step(dev, k);
+        let now = self.cursor_now();
+        let back = k.up || k.left;
+        let wrapped = matches!((was, now), (Some(a), Some(b)) if if back { b > a } else { b < a });
+        if wrapped || self.screen != before.screen || out.iter().any(|e| !matches!(e, Effect::Sound(_))) {
+            *self = before;
+            return Vec::new();
+        }
+        out
     }
 
     /// A pointer act from `dev`: hovered (`tap` false) or tapped / clicked.
@@ -228,6 +255,7 @@ impl Menu {
             Act::Wipe(i) => self.add.wipe_to(i),
             Act::Carry(p, grab, at) => self.carry(p, grab, at, &mut out),
             Act::Land(p, at) => self.land(p, at, &mut out),
+            Act::Drag(k) => out = self.drag_step(dev, k),
             Act::Reload if tap && super::super::mods_screen::reload_shown(self) => self.reload_mods(&mut out),
             Act::Reload => {}
         }

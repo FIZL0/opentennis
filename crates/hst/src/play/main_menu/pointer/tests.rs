@@ -172,6 +172,7 @@ fn touches_and_clicks_reach_pending() {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, bevy::input::InputPlugin));
     app.init_resource::<Pending>().add_systems(Update, pointer);
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(16)));
     let win = app.world_mut().spawn((Window { resolution: (800, 448).into(), ..default() }, PrimaryWindow)).id();
     // one row in the middle of the 4:3 screen; a press outside is Back
     app.insert_resource(Hits(vec![Hit { rect: [220.0, 100.0, 200.0, 40.0], anchor: Anchor::Centre, act: Act::Row(3, OK) }], Some(press(|k| k.back = true))));
@@ -182,13 +183,18 @@ fn touches_and_clicks_reach_pending() {
         std::mem::take(&mut app.world_mut().resource_mut::<Pending>().0)
     };
     // 4:3 screen 597 px wide, 101 px in: the row's middle at x 400, y 120
-    assert_eq!(touch(&mut app, TouchPhase::Started, 400.0, 120.0), [(Act::Row(3, OK), false)]);
+    // B1078: nothing selected as the finger goes down (it may be a drag)
+    assert_eq!(touch(&mut app, TouchPhase::Started, 400.0, 120.0), []);
     assert_eq!(touch(&mut app, TouchPhase::Ended, 400.0, 120.0), [(Act::Row(3, OK), true)]);
     assert_eq!(touch(&mut app, TouchPhase::Started, 400.0, 300.0), []);
     assert_eq!(touch(&mut app, TouchPhase::Ended, 400.0, 300.0), [(press(|k| k.back = true), true)]);
-    // a drag up 50 px: one step down, no tap
+    // a drag up 50 px: one step down (B1078: a row's height, `DRAG` with one row drawn), no tap
     touch(&mut app, TouchPhase::Started, 400.0, 300.0);
-    assert_eq!(touch(&mut app, TouchPhase::Moved, 400.0, 250.0), [(press(|k| k.down = true), true)]);
+    assert_eq!(touch(&mut app, TouchPhase::Moved, 400.0, 250.0), [(Act::Drag(Press { down: true, ..Press::default() }), true)]);
+    // (held still before it lifts: no flick left going)
+    for _ in 0..10 {
+        assert_eq!(touch(&mut app, TouchPhase::Moved, 400.0, 250.0), []);
+    }
     assert_eq!(touch(&mut app, TouchPhase::Ended, 400.0, 250.0), []);
     // a finger down and up within one frame still taps
     app.world_mut().write_message(TouchInput { phase: TouchPhase::Started, position: Vec2::new(400.0, 120.0), window: win, force: None, id: 8 });
@@ -387,8 +393,9 @@ fn dragging_a_player_card_swaps_two_slots() {
         assert_eq!((m.carry, m.sel, m.seats), (None, CONFIRM_ROWS + 1, [Some(Dev::Keys), Some(pad), None, None]), "{a}");
         // F124: a press that never moves is the tap, ✕: that card picked again at once, nothing picked up
         let four = px(&m, 3);
-        let acts = touch(&mut app, &mut m, TouchPhase::Started, four);
-        assert_eq!(touch(&mut app, &mut m, TouchPhase::Ended, four), [(acts[0].0, true)], "{a}");
+        assert_eq!(touch(&mut app, &mut m, TouchPhase::Started, four), [], "{a}");
+        let acts = touch(&mut app, &mut m, TouchPhase::Ended, four);
+        assert!(matches!(acts[..], [(_, true)]), "{a}: {acts:?}");
         assert_eq!((m.carry, m.drag, m.screen, m.players[3].ready), (None, None, Screen::Chars, false), "{a}");
         // the mouse's drag: the same carry and landing; 1P's slot never left without a controller
         let mut m = fresh(a);

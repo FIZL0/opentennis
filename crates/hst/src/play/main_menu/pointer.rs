@@ -3,8 +3,9 @@
 //! which `super::step` plays through `Menu::point` as the pointer's device (player 1's, else the keyboard's).
 //!
 //! Mouse: hovering a row or face moves the cursor there, a click chooses it (as ✕), the right button is Back, the
-//! wheel steps up and down. Touch: a tap selects and chooses at once; a drag steps the cursor every `DRAG` px (lists
-//! scroll with it). A tap or click outside a popup is its Back (`Draw::popup`). Hit rects are placed as their quads are
+//! wheel steps up and down. Touch: a tap selects and chooses at once; a drag scrolls the list under it with the finger
+//! and a flick keeps it going (B1078, `fling`), choosing nothing. A tap or click outside a popup is its Back
+//! (`Draw::popup`). Hit rects are placed as their quads are
 //! (`widescreen::place`), so they follow the art at any aspect; a press within `SLOP` of one still lands on it.
 
 use std::sync::Mutex;
@@ -67,6 +68,9 @@ pub(super) enum Act {
     Carry(usize, [f32; 2], [f32; 2]),
     /// B597: the dragged card let go at this point: dropped on another seat it swaps with it.
     Land(usize, [f32; 2]),
+    /// B1078: a finger's drag or flick moving the list a row (↑↓, or ←→ for rows side by side): as the arrow, but held
+    /// at the list's ends (never round to its other end) and never more than a move (sent, never hit-tested).
+    Drag(Press),
     /// M141: the Reload Mods button in the transfers pill's place: a tap restarts the game with the new mods.
     Reload,
 }
@@ -105,7 +109,7 @@ pub(in crate::play) struct Pending(pub Vec<(Act, bool)>);
 /// How far (640×448 px) a press may miss a rect and still hit it: farther for a finger.
 const SLOP: f32 = 4.0;
 const SLOP_TOUCH: f32 = 12.0;
-/// A drag's step (448-high px).
+/// A drag's step (448-high px) on a screen with no rows to measure (`fling::pitch`).
 const DRAG: f32 = 40.0;
 
 /// The act under `p` (fractions of the window, 0..1) on a window of aspect `aspect` at Menu Size `k`: the rect it's in (the last drawn
@@ -187,9 +191,12 @@ pub(super) fn device(m: &Menu, pads: &[Entity]) -> Dev {
     }
 }
 
+mod fling;
 mod point;
 mod system;
 #[cfg(test)]
 pub(super) mod tests;
+#[cfg(test)]
+mod drag_tests;
 
 pub(in crate::play) use system::pointer;
