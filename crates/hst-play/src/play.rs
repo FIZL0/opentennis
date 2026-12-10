@@ -48,6 +48,7 @@ use snapshot::Const;
 #[cfg(any(target_os = "android", test))]
 pub mod background;
 mod ball_shadow;
+mod mid_match_load;
 mod smooth;
 mod build_rules;
 mod dive_ik;
@@ -691,6 +692,7 @@ struct BalloonArt([Handle<Image>; 4]);
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(bodyhit::plugin);
+    app.add_plugins(mid_match_load::plugin);
     app.add_plugins(look::plugin);
     app.add_plugins(controls::plugin);
     app.add_plugins(drop_in::plugin);

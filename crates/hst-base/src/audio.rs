@@ -100,6 +100,7 @@ impl Track {
 impl SoundBank {
     /// `hd` names the header inside the disc archive `xb`; the samples sit beside it as `.bd`.
     pub fn load(iso: &mut Iso, xb: &str, hd: &str) -> Option<Self> {
+        crate::mid_match_load::note("sound bank", || xb.to_string());
         let data = iso.read(xb).ok()?;
         let arc = Archive::parse(&data).ok()?;
         let read = |name: &str| arc.read(arc.entries.iter().find(|e| e.name.replace('\\', "/").ends_with(name))?).ok();
@@ -114,6 +115,7 @@ impl SoundBank {
 
     /// A mod's voice (standard §5): `dir/<program>_<key>.wav`, keys in order; `None` if there is none.
     pub fn wavs(dir: &std::path::Path) -> Option<Self> {
+        crate::mid_match_load::note("sound bank", || dir.display().to_string());
         let mut wav: std::collections::HashMap<usize, Vec<(usize, (Arc<[i16]>, u32))>> = Default::default();
         for e in crate::modfs::read_dir(dir) {
             let name = e.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();

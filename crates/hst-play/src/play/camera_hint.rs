@@ -95,18 +95,23 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     mut shown: Local<String>,
     mut art: Local<Option<(String, Handle<Image>, f32)>>,
+    loading: Query<(), With<crate::mode::Loading>>,
 ) {
     let (Ok(win), Ok((e, mut node, mut vis))) = (window.single(), root.single_mut()) else { return };
     if hint.since.is_none() {
         *dodge = None;
     }
-    let chip = bind.filter(|_| hint.want).map(|b| item(*last, &b));
-    vis.set_if_neq(if chip.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+    // B1093: under the match's loading screen, the chip for the current pad or keys made now
+    let chip = bind.filter(|_| hint.want || !loading.is_empty()).map(|b| item(*last, &b));
+    vis.set_if_neq(if chip.is_some() && hint.want { Visibility::Inherited } else { Visibility::Hidden });
     let Some((style, it)) = chip else { return };
     let k = format!("{style:?} {it:?}");
     if art.as_ref().is_none_or(|(a, ..)| *a != k) {
         let Some((img, aspect)) = legend::chip_image(style, &it) else { return };
         *art = Some((k.clone(), images.add(img), aspect));
+    }
+    if !hint.want {
+        return;
     }
     let Some((_, img, aspect)) = art.clone() else { return };
     let view = crate::play::widescreen::view_size(win);

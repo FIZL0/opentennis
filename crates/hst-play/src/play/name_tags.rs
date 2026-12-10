@@ -163,10 +163,16 @@ pub(super) struct Tag {
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Plates>()
+        .init_resource::<Rehearsal>()
         .add_systems(Update, (setup, draw).chain().after(markers::draw))
         // after every Update draw that fills `Plates`
         .add_systems(PostUpdate, labels.before(bevy::ui::UiSystems::Prepare));
 }
+
+/// B1093: plate sets the score boards can show this match (`popups::rehearse`), filled under the loading screen: their
+/// pictures are made there.
+#[derive(Resource, Default)]
+pub(super) struct Rehearsal(pub Vec<Vec<Plate>>);
 
 /// A named player's slot label on a HUD this frame (640×448 rect, its cell on its sheet, tint and alpha out of 128):
 /// `labels` sets the name there instead.
@@ -185,6 +191,14 @@ pub(super) struct Plate {
     /// F101: the match player it is for, and how it is set.
     player: usize,
     kind: Kind,
+}
+
+impl Plate {
+    /// B1093: its words and how they're set (the boards' rehearsal tests read them).
+    #[cfg(test)]
+    pub(super) fn look(&self) -> (&str, Kind) {
+        (&self.text, self.kind)
+    }
 }
 
 /// F101 (concept K22, option B): how a plate's words are set.
@@ -346,17 +360,23 @@ fn labels(
     mut images: ResMut<Assets<Image>>,
     mut sizes: Local<std::collections::HashMap<String, ([f32; 2], f32)>>,
     mut made: Local<std::collections::HashMap<(String, u8), Handle<Image>>>,
-    mut lines: Local<std::collections::HashMap<(Vec<String>, u32, u8, u8), (Handle<Image>, [f32; 2], f32)>>,
+    mut lines: Local<std::collections::HashMap<LineKey, (Handle<Image>, [f32; 2], f32)>>,
     mut q: Query<(&Label, &mut Node, &mut ImageNode, &mut Visibility)>,
     window: Query<&Window>,
     (args, mods): (Option<Res<crate::Args>>, Option<Res<crate::mods::MatchMod>>),
     device: Option<Res<hst_base::device::Device>>,
+    (loading, rehearsal): (Query<(), With<crate::mode::Loading>>, Option<Res<Rehearsal>>),
 ) {
     let room = super::panel::Room::of(&window);
     // B1088: the portraits' names bigger on a phone (the score panel's and the boards'); the result screen as it was
     let k = phone::of(&window, device.as_deref());
     let phone = |h: usize| if h == RESULT { 1.0 } else { k };
     let character = |i: usize| args.as_deref().map_or_else(String::new, |a| super::match_stats::plate::character(a, mods.as_deref(), i));
+    if !loading.is_empty() {
+        let boards = rehearsal.as_deref().map_or(&[][..], |r| &r.0[..]);
+        let sets = plates.0.iter().enumerate().map(|(h, p)| (h, &p[..])).chain(boards.iter().map(|p| (BOARDS, &p[..])));
+        premake(sets, &character, &phone, &mut made, &mut lines, &mut images);
+    }
     let fitted: [Vec<_>; 3] = std::array::from_fn(|h| fits(&plates.0[h], character, phone(h)));
     for (Label(h, k), mut node, mut img, mut vis) in &mut q {
         let Some((p, name)) = plates.0[*h].get(*k).map(|p| (p, p.text.as_str())) else {
@@ -364,19 +384,20 @@ fn labels(
             continue;
         };
         let ([x, y, w, hh], handle, rgb) = if let Some((_, f, rect, align)) = fitted[*h][*k].as_ref() {
-            let key = (f.lines.clone(), (f.h * 64.0).round() as u32, (f.squeeze * 20.0).round() as u8, (align * 2.0) as u8);
             let (handle, size, top) = lines
-                .entry(key)
-                .or_insert_with(|| {
-                    let (img, size, top) = fit::image(f, *align);
-                    (images.add(img), size, top)
-                })
+                .entry(line_key(f, *align))
+                .or_insert_with(|| line_image(&mut images, f, *align))
                 .clone();
             (fit::place(f, size, top, *rect, *align), handle, [128.0; 3])
         } else {
             let (size, above) = *sizes.entry(name.to_string()).or_insert_with(|| tag_size(name, Style::Plate));
             let (at, squeeze) = place(p, size, above, phone(*h));
-            (at, made.entry((name.to_string(), (squeeze * 20.0).round() as u8)).or_insert_with(|| images.add(tag_image(name, Style::Plate, squeeze))).clone(), p.rgb)
+            let made = made.entry((name.to_string(), (squeeze * 20.0).round() as u8)).or_insert_with(|| {
+                let h = images.add(tag_image(name, Style::Plate, squeeze));
+                crate::mid_match_load::label(h.id(), || format!("name tag {name:?} at {squeeze:.2}"));
+                h
+            });
+            (at, made.clone(), p.rgb)
         };
         if *h == PANEL {
             let [left, top, width, height] = room.place([x, y, w, hh]);
@@ -394,6 +415,44 @@ fn labels(
             img.color = colour;
         }
         vis.set_if_neq(Visibility::Inherited);
+    }
+}
+
+/// A name-lines picture's cache key: its lines, line height, squeeze and alignment.
+type LineKey = (Vec<String>, u32, u8, u8);
+
+fn line_key(f: &fit::Fit, align: f32) -> LineKey {
+    (f.lines.clone(), (f.h * 64.0).round() as u32, (f.squeeze * 20.0).round() as u8, (align * 2.0) as u8)
+}
+
+/// A name-lines picture, its size and top, made now.
+fn line_image(images: &mut Assets<Image>, f: &fit::Fit, align: f32) -> (Handle<Image>, [f32; 2], f32) {
+    let (img, size, top) = fit::image(f, align);
+    let h = images.add(img);
+    crate::mid_match_load::label(h.id(), || format!("name lines {:?} at {:.2}", f.lines, f.squeeze));
+    (h, size, top)
+}
+
+/// B1093: under the loading screen, the pictures each HUD's plate set (`sets`: HUD, plates) can need made now: every
+/// tag at each squeeze [`place`] can pick, and ribbons' and pill names' lines as [`labels`] fits them.
+fn premake<'a>(
+    sets: impl Iterator<Item = (usize, &'a [Plate])>,
+    character: &impl Fn(usize) -> String,
+    phone: &impl Fn(usize) -> f32,
+    made: &mut std::collections::HashMap<(String, u8), Handle<Image>>,
+    lines: &mut std::collections::HashMap<LineKey, (Handle<Image>, [f32; 2], f32)>,
+    images: &mut Assets<Image>,
+) {
+    for (h, plates) in sets {
+        for (p, fitted) in plates.iter().zip(fits(plates, character, phone(h))) {
+            if let Some((_, f, _, align)) = fitted {
+                lines.entry(line_key(&f, align)).or_insert_with(|| line_image(images, &f, align));
+            } else if !p.text.is_empty() {
+                for step in (CONDENSE * 20.0).round() as u8..=20 {
+                    made.entry((p.text.clone(), step)).or_insert_with(|| images.add(tag_image(&p.text, Style::Plate, step as f32 / 20.0)));
+                }
+            }
+        }
     }
 }
 
