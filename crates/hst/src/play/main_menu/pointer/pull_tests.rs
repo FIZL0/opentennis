@@ -158,14 +158,31 @@ fn the_home_list_follows_the_finger() {
     assert_eq!(tops(&mut d, 1)[19], Some(100.0 + room - 30.0));
 }
 
-/// On a screen whose lists keep no scroll position (the Gauntlet ladder's, say) a pull still steps the cursor a row
-/// for each whole row the finger goes.
+/// On a screen whose lists keep no scroll position (Settings' Controls table, say) a pull still steps the cursor a
+/// row for each whole row the finger goes; on a Settings page it moves the list, not the cursor.
 #[test]
 fn other_lists_still_step() {
+    let pull = |rows: i32| Act::Pull(pull::Pull { drag: 7_000_003, p: Vec2::splat(0.5), aspect: 4.0 / 3.0, k: 1.0, moved: -40.0, rows });
     let mut m = Menu { screen: Screen::Graphics, ..default() };
-    assert!(pull::own_scroll(m.screen));
-    m.point(Dev::Keys, Act::Pull(pull::Pull { drag: 7_000_003, p: Vec2::splat(0.5), aspect: 4.0 / 3.0, k: 1.0, moved: -40.0, rows: 2 }), true);
+    m.point(Dev::Keys, pull(2), true);
     assert_eq!(m.sel, 0, "Settings: the list moves, not the cursor");
-    m.screen = Screen::Gauntlet;
+    let mut m = Menu { screen: Screen::Controls, ..default() };
     assert!(!pull::own_scroll(m.screen));
+    m.point(Dev::Keys, pull(2), true);
+    assert_eq!(m.sel, 2, "Controls: two rows down");
+}
+
+/// Left alone a moment (its screen left and come back to), a list a finger moved is the cursor's again: the old drag
+/// doesn't come back.
+#[test]
+fn a_left_list_forgets_the_drag() {
+    let t = super::tests::text_with_mods(0);
+    let mut d = super::super::Draw { out: Vec::new(), text: &t, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+    let hs = [30.0; 20];
+    let tops = |d: &mut super::super::Draw| super::super::home::scrolled_on(d, Some(Screen::Main), &hs, 0, 100.0, 150.0, 400.0);
+    tops(&mut d);
+    pull::pulled(Screen::Main, pull::Pull { drag: 7_000_004, p: Vec2::new(300.0 / 640.0, 170.0 / 448.0), aspect: 4.0 / 3.0, k: 1.0, moved: -60.0, rows: 0 });
+    assert_eq!(tops(&mut d)[2], Some(100.0), "pulled up two rows");
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(tops(&mut d)[0], Some(100.0), "back at the cursor's place");
 }

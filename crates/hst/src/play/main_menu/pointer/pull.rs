@@ -31,20 +31,27 @@ struct Held {
     base: f32,
     shift: f32,
     sel: usize,
+    /// When it was last drawn: a list not drawn for a moment (its screen left and come back to) is the cursor's again.
+    seen: bevy::platform::time::Instant,
 }
+
+/// How long (s) a moved list may go undrawn before it's the cursor's again.
+const GONE: f32 = 0.5;
 
 /// The latest pull (on its screen) and the lists moved.
 struct Store {
     pull: Option<(Screen, Pull)>,
     lists: Vec<Held>,
+    /// The last drag a list took (each takes one list, once).
+    taken: u64,
 }
 
 // (the menu plays the acts and draws on two systems; a test plays and draws on its own thread, beside other tests)
 #[cfg(not(test))]
-static STORE: std::sync::Mutex<Store> = std::sync::Mutex::new(Store { pull: None, lists: Vec::new() });
+static STORE: std::sync::Mutex<Store> = std::sync::Mutex::new(Store { pull: None, lists: Vec::new(), taken: 0 });
 #[cfg(test)]
 thread_local! {
-    static STORE: std::cell::RefCell<Store> = const { std::cell::RefCell::new(Store { pull: None, lists: Vec::new() }) };
+    static STORE: std::cell::RefCell<Store> = const { std::cell::RefCell::new(Store { pull: None, lists: Vec::new(), taken: 0 }) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
@@ -88,7 +95,8 @@ pub(in crate::play::main_menu) struct List {
 pub(in crate::play::main_menu) fn shift(s: Option<Screen>, l: &List, normal: f32) -> f32 {
     let Some(s) = s else { return normal };
     with(|st| {
-        st.lists.retain(|h| h.screen == s);
+        let now = bevy::platform::time::Instant::now();
+        st.lists.retain(|h| h.screen == s && now.duration_since(h.seen).as_secs_f32() < GONE);
         if st.pull.is_some_and(|(ps, _)| ps != s) {
             st.pull = None;
         }
@@ -96,12 +104,13 @@ pub(in crate::play::main_menu) fn shift(s: Option<Screen>, l: &List, normal: f32
         let pull = st.pull.map(|p| p.1);
         // a new drag starting on this list takes it from where it stands
         if let Some(p) = pull
-            && !st.lists.iter().any(|h| h.drag == p.drag)
+            && p.drag != st.taken
             && hit_at(&[Hit { rect: l.band, anchor: l.anchor, act: Act::Wheel(false) }], p.p, p.aspect, p.k, 0.0).is_some()
         {
             let base = st.lists.iter().find(|h| h.key == key).map_or(normal, |h| h.shift);
             st.lists.retain(|h| h.key != key);
-            st.lists.push(Held { key, screen: s, drag: p.drag, base, shift: base, sel: l.sel.0 });
+            st.lists.push(Held { key, screen: s, drag: p.drag, base, shift: base, sel: l.sel.0, seen: now });
+            st.taken = p.drag;
         }
         let Some(h) = st.lists.iter_mut().find(|h| h.key == key) else { return normal };
         let moved = pull.filter(|p| p.drag == h.drag).map(|p| p.moved * l.per);
@@ -125,7 +134,7 @@ pub(in crate::play::main_menu) fn shift(s: Option<Screen>, l: &List, normal: f32
                 h.base = at + m;
             }
         }
-        h.shift = at;
+        (h.shift, h.seen) = (at, now);
         at
     })
 }
