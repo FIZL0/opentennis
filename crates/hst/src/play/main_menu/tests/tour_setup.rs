@@ -489,3 +489,43 @@ fn right_crosses_to_the_panel_and_left_back() {
     m.step(Dev::Keys, press(|p| &mut p.right));
     assert_eq!(m.sel, 0);
 }
+
+/// B1090b: an empty Who's playing? at every Menu Size and shape, the cursor on each line (so the list scrolls): the
+/// "Add a name" hint (outlined words) never lands on a rule row, and narrow, the open dropdown ends above the count's
+/// line at the foot.
+#[test]
+fn empty_setup_hint_and_footer_stay_clear() {
+    let t = pointer::tests::text_with_mods(0);
+    let ring = crate::play::glyph_sheet::glyphs().outlined;
+    for aspect in [16.0 / 9.0, 4.0 / 3.0, 21.0 / 9.0, 9.0 / 19.5] {
+        for k in [1.0, 1.2, 1.5] {
+            let mut m = Menu::default();
+            super::tour::sample(&mut m, "tour-empty");
+            (m.screen, m.tour.page, m.tour.cup) = (Screen::Tournament, super::tour::Page::Setup, None);
+            m.grid = Grid::fit_at(aspect, k);
+            let lines = m.tour_lines();
+            let narrow = super::tour_screen::sides(&m).is_none();
+            for sel in 0..lines.len() {
+                m.sel = sel;
+                m.listing = None;
+                let d = drawn(&m, &t, &Bindings::default(), &[], 0, 0.0);
+                let rules: Vec<[f32; 4]> = d.hits.iter().filter_map(|h| match h.act {
+                    pointer::Act::Row(i, p) if p == pointer::OK && !matches!(lines.get(i), Some(Line::Name(_) | Line::Add | Line::Saved(_) | Line::Draw) | None) => Some(h.rect),
+                    _ => None,
+                }).collect();
+                let words: Vec<[f32; 4]> = d.out.iter().filter(|q| q.tex == Tex::Font && q.src[1] > ring / 2.0 && q.alpha > 0.0).map(|q| q.dst).collect();
+                for w in &words {
+                    let (cx, cy) = (w[0] + w[2] / 2.0, w[1] + w[3] / 2.0);
+                    assert!(!rules.iter().any(|r| (r[0]..r[0] + r[2]).contains(&cx) && (r[1]..r[1] + r[3]).contains(&cy)), "{aspect} {k} on {:?}: outlined words {w:?} on a rule row", lines[sel]);
+                }
+                // narrow, the foot's count is the lowest outlined line; a rule's open list ends above it
+                let Some((now, _)) = m.tour_rule_at(lines[sel]).filter(|_| narrow) else { continue };
+                let foot = words.iter().map(|w| w[1] + w[3] / 2.0).fold(f32::MIN, f32::max);
+                m.listing = Some(now);
+                let picks: Vec<[f32; 4]> = pointer::tests::hits(&m).0.into_iter().filter(|h| matches!(h.act, pointer::Act::Row(_, p) if p == pointer::OK)).map(|h| h.rect).collect();
+                let bottom = picks.iter().map(|r| r[1] + r[3]).fold(f32::MIN, f32::max);
+                assert!(!picks.is_empty() && bottom <= foot - 6.0, "{aspect} {k} {:?}: the list ({bottom}) covers the foot's count ({foot})", lines[sel]);
+            }
+        }
+    }
+}
