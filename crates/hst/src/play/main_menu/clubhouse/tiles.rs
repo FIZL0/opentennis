@@ -263,6 +263,8 @@ const TAG_PITCH: f32 = 12.8;
 /// B1083: the tagline's room beside a tile's icon, at least: Find a lobby's longest count line ("Looking for
 /// lobbies...") on one line. A tile too narrow for that and a 16 px icon shows none.
 const TAG_ROOM: f32 = 96.0;
+/// B1083: a tile's icon's side, as a share of the tile's height (44 px on a full-size 60 px tile).
+pub(super) const ICON_SHARE: f32 = 44.0 / 60.0;
 
 /// Where a tile's parts go on its resting box.
 pub(super) struct Parts {
@@ -282,9 +284,9 @@ pub(super) fn parts(d: &Draw, row: Row, [x0, y0, w0, h0]: [f32; 4]) -> Parts {
     // F53: a narrow tile (three across on a short view) fits its name
     let size = size * ((w0 - 24.0) / d.width(name(row), size).max(1.0)).min(1.0);
     let lines = ((h0 - 12.0 - size) / TAG_PITCH).floor().clamp(0.0, 2.0) as usize;
-    // B1083: one size for every tile its size, whatever its name: as tall as the tile allows with `TAG_ROOM` left
-    // beside it, centred at its right (a long name runs over it: it's faint)
-    let side = (h0 - 14.0).min(44.0).min(w0 - 12.0 - TAG_ROOM - 6.0 - 10.0);
+    // B1083: one share of the tile's height on every tile, whatever its name, with `TAG_ROOM` left beside it, centred
+    // at its right (a long name runs over it: it's faint)
+    let side = (h0 * ICON_SHARE).min(w0 - 12.0 - TAG_ROOM - 6.0 - 10.0);
     let at = [x0 + w0 - 10.0 - side, y0 + (h0 - side) / 2.0, side];
     let icon = (at[2] >= 16.0).then(|| (super::super::ui_icons::UiIcon::of(row), at));
     let tag_w = icon.map_or(w0 - 24.0, |(_, [x, ..])| x - 6.0 - (x0 + 12.0));

@@ -3,7 +3,7 @@ use super::*;
 
 /// Wherever the home lays its tiles (19.5:9, 16:9, 4:3 and phone windows, the smallest to the biggest Menu Size,
 /// with and without the touch pad), tiles of one size wear icons of one size, a long name (Tournament, Find a lobby)
-/// or a short one (Match, Mods).
+/// or a short one (Match, Mods), the same share of the tile's height on two-across tiles.
 #[test]
 fn every_tile_icon_scales_with_its_tile() {
     use super::super::Text;
@@ -42,9 +42,10 @@ fn every_tile_icon_scales_with_its_tile() {
                         };
                         assert!(orect[2..] != rect[2..] || same, "{other:?}'s icon {oside:?} beside {row:?}'s {side:?} at {at}");
                     }
-                    // a full-size tile (16:9 at Menu Size 100 %) has room for its icon
-                    if (w, h, k, touch) == (1280.0, 720.0, 1.0, false) {
-                        assert!(side.is_some_and(|s| s >= 0.7 * rect[3]), "{row:?}'s icon {side:?} on {rect:?}");
+                    // the same share of its tile's height on every tile wide enough (two across), at any size
+                    if rect[2] >= 160.0 {
+                        let want = rect[3] * tiles::ICON_SHARE;
+                        assert!(side.is_some_and(|s| (s - want).abs() < 0.01), "{row:?}'s icon {side:?} on {rect:?} at {at}");
                     }
                 }
             }
