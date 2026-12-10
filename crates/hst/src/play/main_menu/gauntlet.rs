@@ -643,6 +643,8 @@ mod tests_bleed;
 mod tests_tabs;
 #[cfg(test)]
 mod tests_card_rows;
+#[cfg(test)]
+mod tests_ladder_fit;
 
 pub(super) use draw::{layout, picture};
 pub(super) use run_rules::RunRules;
