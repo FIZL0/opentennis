@@ -234,24 +234,16 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     let typing = m.tour.typing.as_ref();
     // the people list scrolls on the left; wide, the rest is the panel's (fixed rows)
     let listed: Vec<usize> = (0..lines.len()).filter(|&i| !wide || people_line(lines[i]) || guest).collect();
-    let row_h = list_h;
-    let hs: Vec<f32> = listed.iter().map(|&i| row_h(lines[i])).collect();
-    let at_sel = listed.iter().position(|&i| i == list_row(m)).unwrap_or(0);
-    let room = h - 34.0 - if wide { 0.0 } else { 22.0 };
-    let tops = home::scrolled(d, &hs, at_sel, y + 34.0, room, lx + lw + 6.0);
-    let mut rects: Vec<(usize, [f32; 4])> = listed.iter().zip(&tops).filter_map(|(&i, t)| t.map(|ty| (i, [lx, ty, lw, row_h(lines[i]) - 4.0]))).collect();
+    let rects = setup_rects(d, m, &lines, area);
     if wide && !guest {
         // the panel: the count over the rules and Draw, its rows shrunk to fit any height
         let top = y + 34.0;
-        d.box3([px, top, pw, 58.0], 12.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
+        d.box3([px, top, pw, COUNT_H], 12.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
         // the players big, the rest of the count under them
         let count = count_line(e);
         let (head, rest) = count.split_once(" · ").unwrap_or((&count, ""));
         d.text(head, px + 14.0, top + 6.0, 20.0, INK);
         super::frame::dotted(d, rest, px + 14.0, top + 34.0, 13.0, pw - 28.0, MUTED, false);
-        for (i, ry, tall) in panel_rows(&lines, top, h) {
-            rects.push((i, [px, ry, pw, tall - 4.0]));
-        }
     }
     // F67: the rule whose dropdown is open, and its row
     let mut open = None;
@@ -320,15 +312,13 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
             d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [rx - 60.0 + hand_x, ry + rh / 2.0 - 16.0, 64.0, 32.0], WHITE, 128.0);
         }
     }
-    if names.is_empty() && !m.tour.online {
+    if names.is_empty() && !m.tour.online
+        && let Some(hy) = empty_hint_top(&lines, &listed, &rects, wide, [y, h])
+    {
         // the empty list says what to do
-        let under = rects.iter().filter(|(i, _)| people_line(lines[*i])).map(|(_, r)| r[1] + r[3]).fold(y + 34.0, f32::max);
-        // B877: one short line, only where it fits above the bottom
-        if under + 10.0 + 13.0 <= y + h {
-            d.outlined(|d| {
-                para(d, "Add a name for everyone playing.", lx, under + 10.0, lw, 13.0, 1, WHITE);
-            });
-        }
+        d.outlined(|d| {
+            para(d, EMPTY_HINT, lx, hy, lw, 13.0, 1, WHITE);
+        });
     }
     if !wide {
         // B825: narrow, the lobby's line takes the count's place
@@ -339,7 +329,7 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     if let (Some((l, r)), Some(j)) = (open, m.listing) {
         let all = rule_choices(m, text, l);
         let now: Vec<usize> = m.tour_rule_at(l).map(|(c, _)| c).into_iter().collect();
-        options::drop_box(d, &all, r, j, &now, [y, y + h], 250.0 * super::roster::PX, &[], |_| "");
+        options::drop_box(d, &all, r, j, &now, drop_span(wide, y, h), 250.0 * super::roster::PX, &[], |_| "");
     }
     if wide && guest {
         d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
@@ -347,6 +337,69 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
         para(d, &m.cup_page_line(), px + 16.0, y + 84.0, pw - 32.0, 13.0, 3, INK);
         para(d, "This is the host's list and rules, as they set them. Each match, its players pick their characters on their own machines while the others watch.", px + 16.0, y + 136.0, pw - 32.0, 13.0, 6, MUTED);
     }
+}
+
+/// Who's playing?'s lines on view, each by its index in `lines` with its rect: the people list's (all of them narrow,
+/// scrolled to the cursor's, its scroll bar drawn) and wide, the panel's rules and Draw (a guest's: all one list).
+fn setup_rects(d: &mut Draw, m: &Menu, lines: &[Line], [x, y, w, h]: [f32; 4]) -> Vec<(usize, [f32; 4])> {
+    let (wide, lx, lw, px, pw) = columns(x, w);
+    let guest = m.tour.online && !m.net.hosting;
+    let listed: Vec<usize> = (0..lines.len()).filter(|&i| !wide || people_line(lines[i]) || guest).collect();
+    let hs: Vec<f32> = listed.iter().map(|&i| list_h(lines[i])).collect();
+    let at_sel = listed.iter().position(|&i| i == list_row(m)).unwrap_or(0);
+    let room = h - 34.0 - if wide { 0.0 } else { FOOT };
+    let tops = home::scrolled(d, &hs, at_sel, y + 34.0, room, lx + lw + 6.0);
+    let mut rects: Vec<(usize, [f32; 4])> = listed.iter().zip(&tops).filter_map(|(&i, t)| t.map(|ty| (i, [lx, ty, lw, list_h(lines[i]) - 4.0]))).collect();
+    if wide && !guest {
+        for (i, ry, tall) in panel_rows(lines, y + 34.0, h) {
+            rects.push((i, [px, ry, pw, tall - 4.0]));
+        }
+    }
+    rects
+}
+
+/// The empty people list's line.
+const EMPTY_HINT: &str = "Add a name for everyone playing.";
+
+/// Narrow, the count's line at the page's foot: the list and the empty list's line stay above it.
+const FOOT: f32 = 22.0;
+
+/// The empty list's line's top, under the last line of the list it belongs to (wide, the people list; narrow, the one
+/// list, its rules and Draw too, B1090b), or `None` when that line is scrolled off or the hint wouldn't fit above
+/// the page's bottom (narrow, the count's line) (B877). `rects` are the lines drawn, by their index in `lines`;
+/// `listed` the lines of the scrolling list.
+fn empty_hint_top(lines: &[Line], listed: &[usize], rects: &[(usize, [f32; 4])], wide: bool, [y, h]: [f32; 2]) -> Option<f32> {
+    let last = *listed.iter().rfind(|&&i| !wide || people_line(lines[i]))?;
+    let r = rects.iter().find(|(i, _)| *i == last)?.1;
+    let top = r[1] + r[3] + 10.0;
+    let bottom = y + h - if wide { 0.0 } else { FOOT };
+    (top >= y + 34.0 && top + 13.0 <= bottom).then_some(top)
+}
+
+/// B1090b: where an open rule's dropdown may reach, top and bottom, leaving the count in view: narrow, above its line
+/// at the foot; wide, under its box at the panel's top.
+fn drop_span(wide: bool, y: f32, h: f32) -> [f32; 2] {
+    if wide { [y + 34.0 + COUNT_H, y + h] } else { [y, y + h - FOOT] }
+}
+
+/// Wide, the count's box's height at the panel's top.
+const COUNT_H: f32 = 58.0;
+
+/// B1090b: Who's playing?'s rows as drawn (each line by its index in [`Menu::tour_lines`] and its rect) and the empty
+/// list's line's rect, if it's drawn, and where a dropdown may reach ([`drop_span`]).
+#[cfg(test)]
+pub(super) fn setup_spots(m: &Menu, text: &Text) -> (Vec<(Line, [f32; 4])>, Option<[f32; 4]>, [f32; 2]) {
+    let mut d = super::Draw { out: Vec::new(), text, said: String::new(), anchor: Default::default(), hits: Vec::new(), outside: None, clock: m.add.clock() };
+    let [x, y, w, h] = page_area(m);
+    let (wide, lx, lw, ..) = columns(x, w);
+    let lines = m.tour_lines();
+    let rows = setup_rects(&mut d, m, &lines, [x, y, w, h]);
+    let listed: Vec<usize> = (0..lines.len()).filter(|&i| !wide || people_line(lines[i])).collect();
+    let hint = (m.tour.entry.people_names().is_empty() && !m.tour.online)
+        .then(|| empty_hint_top(&lines, &listed, &rows, wide, [y, h]))
+        .flatten()
+        .map(|hy| [lx, hy, lw, 13.0]);
+    (rows.into_iter().map(|(i, r)| (lines[i], r)).collect(), hint, drop_span(wide, y, h))
 }
 
 /// B859a: the drawn cup before it starts, and Start / Re-draw / Change players. F65: shown as the cup's own bracket

@@ -489,3 +489,35 @@ fn right_crosses_to_the_panel_and_left_back() {
     m.step(Dev::Keys, press(|p| &mut p.right));
     assert_eq!(m.sel, 0);
 }
+
+/// B1090b: an empty people list at Menu Size 150% (and 100%), 16:9 and 4:3, its cursor on each line in turn: the empty
+/// list's line never overlaps a row or the page's foot, and an open dropdown stays clear of the count.
+#[test]
+fn the_empty_lists_line_and_dropdowns_leave_the_rows_and_count() {
+    let t = pointer::tests::text_with_mods(0);
+    let overlap = |a: [f32; 4], b: [f32; 4]| a[1] < b[1] + b[3] && b[1] < a[1] + a[3] && a[0] < b[0] + b[2] && b[0] < a[0] + a[2];
+    for aspect in [16.0 / 9.0, 4.0 / 3.0] {
+        for k in [1.0, 1.5] {
+            let mut m = Menu::default();
+            super::tour::sample(&mut m, "tour-empty");
+            (m.screen, m.tour.page, m.tour.cup) = (Screen::Tournament, super::tour::Page::Setup, None);
+            m.grid = Grid::fit_at(aspect, k);
+            for sel in 0..m.tour_lines().len() {
+                m.sel = sel;
+                let (rows, hint, [_, bottom]) = super::tour_screen::setup_spots(&m, &t);
+                if let Some(h) = hint {
+                    assert!(rows.iter().all(|(_, r)| !overlap(h, *r)), "{aspect} at {k}, cursor {sel}: the hint {h:?} over a row {rows:?}");
+                    assert!(h[1] + h[3] <= bottom + 0.5, "{aspect} at {k}: the hint runs into the foot");
+                }
+            }
+            // the Courts dropdown open: its choices within the span that leaves the count in view
+            let courts = m.tour_lines().iter().position(|l| *l == Line::Courts).unwrap();
+            m.sel = courts;
+            m.listing = m.tour_rule_at(Line::Courts).map(|(now, _)| now);
+            let [top, bottom] = super::tour_screen::setup_spots(&m, &t).2;
+            let picks: Vec<_> = pointer::tests::hits(&m).0.into_iter().filter(|h| matches!(h.act, pointer::Act::Row(_, p) if p == pointer::OK)).map(|h| h.rect).collect();
+            assert!(!picks.is_empty());
+            assert!(picks.iter().all(|r| r[1] >= top - 0.5 && r[1] + r[3] <= bottom + 0.5), "{aspect} at {k}: {picks:?} outside {top}..{bottom}");
+        }
+    }
+}
