@@ -97,3 +97,16 @@ jp_aim_from 34d880
 # the Japanese timing-table setup (a0 player: counts +0x1318.., grades +0x14e0, length +0x151c, bias +0x13f0)
 jp_timing_tables 352800
 jp_memset 11e4e0
+# B1110: the European release (SCES-54535), run on fixtures/m169/eu-bot-late_ee.bin (common::match_ram). Its program
+# is the US one relinked; these routines are the US ones instruction for instruction, only their globals moved.
+# The aim from its base point (a0 out vec4, a1 player, a2 base vec4, a3 stick vec4, t0 deep button, t1 drop; f12
+# width, f13 half; player count at 0x437e24, shots this rally at 0x437ee0): shot::aim_from / aim with Build::Europe.
+# Player fields (the US layout) as tests/aim.rs writes them.
+eu_aim_from 360fd0
+# the timing-table setups (a0 player): the rally's (counts +0x131c.., grades +0x1510, length +0x154c, bias +0x1420)
+# and the two tosses' (counts +0x1334.. / +0x134c..; grades +0x1644 / +0x1774, length +0x1680 / +0x17b0, bias +0x1554
+# / +0x1684), which read the rally's: swing::timing, serve::timing
+eu_timing_tables 366020
+eu_toss1_timing_tables 366310
+eu_toss2_timing_tables 366670
+eu_memset 11e4e0
