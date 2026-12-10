@@ -502,22 +502,27 @@ fn the_empty_lists_line_and_dropdowns_leave_the_rows_and_count() {
             super::tour::sample(&mut m, "tour-empty");
             (m.screen, m.tour.page, m.tour.cup) = (Screen::Tournament, super::tour::Page::Setup, None);
             m.grid = Grid::fit_at(aspect, k);
+            let mut shown = false;
             for sel in 0..m.tour_lines().len() {
                 m.sel = sel;
                 let (rows, hint, [_, bottom]) = super::tour_screen::setup_spots(&m, &t);
                 if let Some(h) = hint {
+                    shown = true;
                     assert!(rows.iter().all(|(_, r)| !overlap(h, *r)), "{aspect} at {k}, cursor {sel}: the hint {h:?} over a row {rows:?}");
                     assert!(h[1] + h[3] <= bottom + 0.5, "{aspect} at {k}: the hint runs into the foot");
                 }
             }
-            // the Courts dropdown open: its choices within the span that leaves the count in view
-            let courts = m.tour_lines().iter().position(|l| *l == Line::Courts).unwrap();
-            m.sel = courts;
-            m.listing = m.tour_rule_at(Line::Courts).map(|(now, _)| now);
-            let [top, bottom] = super::tour_screen::setup_spots(&m, &t).2;
-            let picks: Vec<_> = pointer::tests::hits(&m).0.into_iter().filter(|h| matches!(h.act, pointer::Act::Row(_, p) if p == pointer::OK)).map(|h| h.rect).collect();
-            assert!(!picks.is_empty());
-            assert!(picks.iter().all(|r| r[1] >= top - 0.5 && r[1] + r[3] <= bottom + 0.5), "{aspect} at {k}: {picks:?} outside {top}..{bottom}");
+            assert!(shown, "{aspect} at {k}: the hint shows with the cursor somewhere");
+            // each rule's dropdown open: its choices within the span that leaves the count in view
+            for l in [Line::Format, Line::Courts, Line::Final, Line::Sets, Line::Games, Line::Cpu] {
+                m.sel = m.tour_lines().iter().position(|x| *x == l).unwrap();
+                m.listing = m.tour_rule_at(l).map(|(now, _)| now);
+                let [top, bottom] = super::tour_screen::setup_spots(&m, &t).2;
+                let picks: Vec<_> = pointer::tests::hits(&m).0.into_iter().filter(|h| matches!(h.act, pointer::Act::Row(_, p) if p == pointer::OK)).map(|h| h.rect).collect();
+                assert!(!picks.is_empty(), "{l:?}");
+                assert!(picks.iter().all(|r| r[1] >= top - 0.5 && r[1] + r[3] <= bottom + 0.5), "{aspect} at {k}, {l:?}: {picks:?} outside {top}..{bottom}");
+            }
+            m.listing = None;
         }
     }
 }
