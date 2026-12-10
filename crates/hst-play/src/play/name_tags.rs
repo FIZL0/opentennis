@@ -106,14 +106,14 @@ pub fn tag_size(name: &str, style: Style) -> ([f32; 2], f32) {
     }
 }
 
-/// `name` set as `style`'s tag at `menu_art::K`× ([`tag_size`]; its words `squeeze` as wide, ≤ 1), white and grey for
+/// `name` set as `style`'s tag at `menu_art::art_k()`× ([`tag_size`]; its words `squeeze` as wide, ≤ 1), white and grey for
 /// a tint to colour as the original's art.
 pub fn tag_image(name: &str, style: Style, squeeze: f32) -> Image {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let font = ab_glyph::FontRef::try_from_slice(menu_art::HEAVY).expect("menu font");
     let ([w, h], above) = tag_size(name, style);
     let w = w * squeeze.min(1.0);
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).expect("tag pixmap");
     let (wh, top) = style.words();
     if style == Style::Head {
@@ -136,7 +136,7 @@ pub fn tag_image(name: &str, style: Style, squeeze: f32) -> Image {
 /// The head tag's pointer under the words, its middle at `cx` (disc px), `above` rows down: as `i_playerinfo`'s, a
 /// white triangle 14 px across at row 22 narrowing to its tip at row 29, in the words' 2-px grey outline.
 fn pointer(out: &mut Pixmap, cx: f32, above: f32) {
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut pb = PathBuilder::new();
     pb.move_to((cx - 7.0) * k, (22.0 + above) * k);
     pb.line_to((cx + 7.0) * k, (22.0 + above) * k);
@@ -471,20 +471,20 @@ fn draw(
 }
 
 /// B671: the pause screen's score panel words (ours, in the menus' font): `words` white in an `ew`-px `edge`
-/// outline, `h` disc px tall with it (a descender's tail inside), as wide as they need. The image (at `menu_art::K`×)
+/// outline, `h` disc px tall with it (a descender's tail inside), as wide as they need. The image (at `menu_art::art_k()`×)
 /// and its width in disc px.
 pub fn panel_words(words: &str, edge: [u8; 3], h: f32, ew: f32) -> (Image, f32) {
     let font = ab_glyph::FontRef::try_from_slice(menu_art::HEAVY).expect("menu font");
     let l = Look { top: [255; 3], bottom: [255; 3], edge, ring: edge, ew, rw: 0.0, slant: 0.0 };
     let w = ink_width(&font, words, h - 2.0 * ew) + 2.0 * (ew + PAD);
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).expect("panel words pixmap");
     menu_art::stamp(&mut out, &font, [PAD, 0.0, w - 2.0 * PAD, h], words, &l);
     (pixmap_image(out), w)
 }
 
 /// B671: `words` white on a `fill` pill `h` disc px tall (the words half its height, as much again either side of
-/// them); the image (at `menu_art::K`×) and its width in disc px.
+/// them); the image (at `menu_art::art_k()`×) and its width in disc px.
 pub fn panel_pill(words: &str, fill: [u8; 3], h: f32) -> (Image, f32) {
     let font = ab_glyph::FontRef::try_from_slice(menu_art::HEAVY).expect("menu font");
     let l = Look { top: [255; 3], bottom: [255; 3], edge: [255; 3], ring: [255; 3], ew: 0.0, rw: 0.0, slant: 0.0 };
@@ -493,7 +493,7 @@ pub fn panel_pill(words: &str, fill: [u8; 3], h: f32) -> (Image, f32) {
     let cell = th * (1.0 + tail(&font, words));
     let tw = ink_width(&font, words, cell);
     let w = tw + 2.0 * side;
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).expect("panel pill pixmap");
     let (pw, ph) = (out.width() as f32, out.height() as f32);
     menu_art::fill_rgb(&mut out, &menu_art::rounded(0.0, 0.0, pw, ph, ph / 2.0), fill, SkTransform::identity());
@@ -547,7 +547,7 @@ pub fn tab_flow(widths: &[f32], max_w: f32) -> (Vec<[f32; 3]>, [f32; 2]) {
 
 /// B671a: the tab's words: "OFFBEAT RULES" in yellow, then an orange, white-ringed chip per rule, wrapping into more
 /// rows as `tab_flow` sets them, on clear ground (the pause screen draws the frame's own rim and fill under them). The
-/// image (at `menu_art::K`×) and its size in disc px.
+/// image (at `menu_art::art_k()`×) and its size in disc px.
 pub fn rules_tab(chips: &[&str], max_w: f32) -> (Image, [f32; 2]) {
     let font = ab_glyph::FontRef::try_from_slice(menu_art::HEAVY).expect("menu font");
     let side = TAB_CHIP_H * 0.5;
@@ -555,7 +555,7 @@ pub fn rules_tab(chips: &[&str], max_w: f32) -> (Image, [f32; 2]) {
     let mut widths = vec![ink_width(&font, TAB_LABEL, TAB_LABEL_H)];
     widths.extend(chips.iter().map(|c| ink_width(&font, c, th * (1.0 + tail(&font, c))) + 2.0 * side));
     let (at, [w, h]) = tab_flow(&widths, max_w);
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).expect("rules tab pixmap");
     let id = SkTransform::identity();
     let look = |c: [u8; 3]| Look { top: c, bottom: c, edge: c, ring: c, ew: 0.0, rw: 0.0, slant: 0.0 };
@@ -701,7 +701,7 @@ mod tests {
         assert!(above > 0.0 && h > 19.0 + above, "{h} {above}");
         for (name, style) in [("1P", Style::Head), ("ANNA", Style::Head), ("WWWWWW", Style::Head), ("Jégy", Style::Head), ("1P", Style::Plate), ("KIM-LI", Style::Plate), ("Jégy", Style::Plate), ("Grass", Style::Plate)] {
             let img = tag_image(name, style, 1.0);
-            let k = menu_art::K as f32;
+            let k = menu_art::art_k() as f32;
             let ([w, h], _) = tag_size(name, style);
             assert_eq!((img.width(), img.height()), ((w * k).ceil() as u32, (h * k).ceil() as u32));
             let px = img.data.as_ref().unwrap();

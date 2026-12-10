@@ -12,7 +12,8 @@ use crate::Args;
 
 /// F101: the stats header's ribbon: its top below the header's, its height, and the tallest a name line gets in it.
 pub(super) const HEAD_RIBBON: [f32; 2] = [40.0, 26.0];
-const HEAD_LINE: f32 = 16.0;
+/// F134b: as tall as the ribbon's room (was 16), so a name reads.
+const HEAD_LINE: f32 = 20.0;
 
 /// The disc's characters by the select's order, as the character select names them.
 const CHARACTERS: [&str; 14] =
@@ -136,9 +137,10 @@ fn ribbon(slot: usize, name: Option<&str>, chara: String) -> String {
     }
 }
 
-/// F101: a header ribbon's room for the name in a 96-px column (3 px in either end, under the 2-px rule).
-pub(super) fn head_room() -> [f32; 2] {
-    [90.0, HEAD_RIBBON[1] - 6.0]
+/// F101: a header ribbon's room for the name in a 96-px column (3 px in either end, under the 2-px rule); F134b:
+/// singles' 192-px one.
+pub(super) fn head_room(singles: bool) -> [f32; 2] {
+    [if singles { 186.0 } else { 90.0 }, HEAD_RIBBON[1] - 6.0]
 }
 
 /// Sets the words again when they change, once the match has a result (F2: or while the pause board is up).
@@ -178,7 +180,7 @@ pub(super) fn refresh(
         return;
     }
     let lines = |room: [f32; 2], cap: f32| name_tags::fit::fit_all(&want.iter().map(|w| (w[1].as_str(), room)).collect::<Vec<_>>(), cap);
-    let (head, board) = (lines(head_room(), HEAD_LINE), lines(super::popups::board_ribbon_room(n, g.rules.sets), name_tags::RIBBON_LINE));
+    let (head, board) = (lines(head_room(n < 3), HEAD_LINE), lines(super::popups::board_ribbon_room(n, g.rules.sets), name_tags::RIBBON_LINE));
     let set = |images: &mut Assets<Image>, f: &name_tags::fit::Fit| {
         let (img, size, top) = name_tags::fit::image(f, 0.5);
         (images.add(img), Set { size, top, words: f.h * f.lines.len() as f32 })

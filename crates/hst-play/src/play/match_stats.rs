@@ -272,18 +272,18 @@ fn layout(v: &View) -> Vec<Quad> {
     words.push(Quad { tex: Tex::Rating, src: [0.0; 4], dst: rating, rgb: WHITE, alpha: 128.0 });
     let [ix, iy, iw, ih] = SWEET_ICON;
     q(Tex::Sweet, [0, 0, 64, 64], [240 + ix, 120 + HEAD + 24 * SWEET_ROW + iy, iw, ih], WHITE, 128);
-    // the values (F101: tight, right-aligned down each column, the units in a narrow column past them)
-    // F115: each on its cell's one right edge, the units in a fixed slot past it; Match Rating centred on its team
+    // the values (F101: tight, the units small after them); F134b: each centred in its cell, Match Rating on its team
     let mut values = Vec::new();
     for r in 0..9 {
         let y = (120 + HEAD + 24 * r as i32) as f32;
         for p in 0..n {
             let v = t.rows[p][r];
-            let end = cells::cell(singles, p).1;
+            // F134b: each value (and its unit) centred in its cell
+            let cell = cells::cell(singles, p);
             match r {
-                0 => values::value(&mut values, &(v as u32).min(999).to_string(), Some(values::Unit::Mph), end, y),
-                1..=4 => values::value(&mut values, &(v as u32).min(9999).to_string(), None, end, y),
-                5..=7 => values::value(&mut values, &values::rate(v), Some(values::Unit::Percent), end, y),
+                0 => values::centre(&mut values, &(v as u32).min(999).to_string(), Some(values::Unit::Mph), cell, y),
+                1..=4 => values::centre(&mut values, &(v as u32).min(9999).to_string(), None, cell, y),
+                5..=7 => values::centre(&mut values, &values::rate(v), Some(values::Unit::Percent), cell, y),
                 _ if p < 2 => values::centred(&mut values, &(v as u32).min(999).to_string(), values::Unit::Pts, cells::team(singles, p), y),
                 _ => {}
             }
@@ -304,7 +304,8 @@ fn layout(v: &View) -> Vec<Quad> {
 /// The header's plates (F101, concept K22 option B): each player's face in the board's white ring at the column's
 /// outer end, the seat's tag ("1P".."4P", a CPU's "COM", its rank under it in the rank colour) beside it on the
 /// stripes, and under them the name ribbon: a darker band of the player's stripes with the player's name (else the
-/// character's, [`plate`]). F115: each column [`cells::head`]'s; the rank as tall as an "Lv" one ([`cells::rank`]).
+/// character's, [`plate`]). F115: each column [`cells::head`]'s. F134b: tag and rank centred beside the face, readable
+/// ([`cells::tag_room`], [`cells::rank_label`]).
 fn plates(v: &View, singles: bool) -> Vec<Quad> {
     let mut out = Vec::new();
     let q = |tex, src: [f32; 4], dst: [f32; 4], rgb: [f32; 3]| Quad { tex, src, dst, rgb, alpha: 128.0 };
@@ -319,36 +320,44 @@ fn plates(v: &View, singles: bool) -> Vec<Quad> {
         let k = RING / 48.0;
         out.push(q(Tex::Board(0), [80.0, 0.0, 48.0, 48.0], [ring[0], ring[1], RING, RING], WHITE));
         out.push(q(Tex::Face(p), [0.0, 0.0, 64.0, 64.0], [ring[0] + 2.0 * k, ring[1] + 2.0 * k, 64.0 * k, 64.0 * k], WHITE));
-        let room = if left { [cx + 52.0, cx + 94.0] } else { [cx + pw - 94.0, cx + pw - 52.0] };
+        // F134b: the tag (and the rank or the handicap mark under it) centred in the room beside the face, at a
+        // readable size
+        let room = cells::tag_room(singles, p);
         // F105b: a handicapped player's plate says so under the tag, where a computer's rank goes
         let handicap = v.words[p].is_some_and(|w| w.handicap);
         let rank = v.ranks[p].filter(|_| !handicap);
         // the tag (and the rank or the handicap mark under it) about the circle's middle
         let mid = RING_TOP + RING_CIRCLE / 2.0;
-        let tag_y = if rank.is_some() || handicap { mid - 8.0 } else { mid };
+        let tag_y = if rank.is_some() || handicap { mid - TAG_LIFT } else { mid };
         if handicap {
             let size = plate::label_set(plate::HANDICAP).size;
-            let [x, y, w, h] = plate::place(left, mid + 8.0, room, size);
+            let [x, y, w, h] = cells::centred(room, mid + 10.0, size, size[1]);
             out.push(q(Tex::Handicap, [0.0; 4], [x, y, w, h], [255.0, 160.0, 90.0]));
         }
-        let tag = v.words[p].map(|w| plate::place(left, tag_y, room, w.tag));
+        let tag = v.words[p].map(|w| cells::centred(room, tag_y, w.tag, TAG_H));
         if let Some(r) = rank {
-            // F115: under the tag from its left, its baseline where an "Lv" label's sat (its cell across the room)
-            let baseline = mid + 1.0 + 13.0 * (room[1] - room[0]) / 64.0;
-            let (src, dst) = cells::rank(r, room, tag.map_or(room[0], |t| t[0]), baseline);
+            let (src, dst) = cells::rank_label(r, room, RANK_CAP, RANK_BASELINE);
             out.push(q(Tex::Rank, src, dst, v.rank_rgb[p].map(f32::from)));
         }
         let (Some(words), Some(tag)) = (v.words[p], tag) else { continue };
-        out.push(q(Tex::Name(p), [0.0; 4], tag, v.pill[p].map(f32::from)));
+        // F134b: white, as the name under it: the stripes' own colour on the stripes didn't read
+        out.push(q(Tex::Name(p), [0.0; 4], tag, WHITE));
         // the ribbon across the column, under a light rule
         let band = [cx, 80.0 + ribbon_y, pw, ribbon_h];
         out.push(q(Tex::Board(0), [1.0 + 16.0 * p as f32 + 7.0, 41.0, 1.0, 1.0], band, RIBBON_SHADE));
         out.push(Quad { alpha: 96.0, ..q(Tex::Board(0), [97.0, 17.0, 2.0, 2.0], [band[0], band[1], band[2], 2.0], WHITE) });
-        let [w, h] = plate::head_room();
+        let [w, h] = plate::head_room(singles);
         out.push(q(Tex::Ribbon(p), [0.0; 4], words.head.centred([cx + (pw - w) / 2.0, band[1] + 2.0 + (ribbon_h - 2.0 - h) / 2.0, w, h]), WHITE));
     }
     out
 }
+
+/// F134b: the header tag's height (its words' box, outline included; shrunk only to fit its room), how far above the
+/// circle's middle it sits over a rank or handicap mark, and the rank label's capitals' height and baseline.
+const TAG_H: f32 = 20.0;
+const TAG_LIFT: f32 = 8.0;
+const RANK_CAP: f32 = 10.0;
+const RANK_BASELINE: f32 = 115.0;
 
 /// F101: the header ribbon's darker shade of the stripes (the board cards' ribbons' too).
 const RIBBON_SHADE: [f32; 3] = [72.0; 3];
@@ -925,7 +934,7 @@ mod tests {
         assert!(name < i && quads[name].dst[1] + 2.0 == q.dst[1]);
     }
 
-    /// Singles: the values' digits tight and right-aligned down each column (F101), the bests highlighted, ties not.
+    /// Singles: the values' digits tight (F101) and centred in their cells (F134b), the bests highlighted, ties not.
     #[test]
     fn singles() {
         // T145: the match time is in the match's own ticks a second (`match_speed::current`, process-wide); the
@@ -940,15 +949,19 @@ mod tests {
         let at = |x: i32, y: i32| quads.iter().filter(|q| q.dst[0] == x as f32 && q.dst[1] == y as f32).map(|q| q.src).collect::<Vec<_>>();
         // the cell at (x, y) holds digit d
         let digit = |x: i32, y: i32, d: u32| at(x, y + HEAD) == vec![[d as f32 * 16.0, 0.0, 16.0, 24.0]];
-        // F101: every value's last digit ends a px before its column's unit column (F115: the left cell ends at 232,
-        // the right at 600, the frame's edge), digits 14 apart, the point 7. Fastest serve: 161 km/h is 100 mph
-        assert!(digit(162, 120, 1) && digit(176, 120, 0) && digit(190, 120, 0));
-        // points won 24
-        assert!(digit(176, 144, 2) && digit(190, 144, 4));
-        assert!(at(162, 144 + HEAD).is_empty());
-        // 12.25 %: "1" "2" "." "2"; the point is the stats sheet's
-        assert!(digit(523, 240, 1) && digit(537, 240, 2) && digit(558, 240, 2));
-        assert_eq!(at(551, 240 + HEAD), vec![[160.0, 0.0, 8.0, 24.0]]);
+        // F134b: each value and its unit centred in its cell (F115: the left cell 40..232, the right 408..600), the
+        // digits tight (F101). Fastest serve: 161 km/h is 100 mph; points won 24; 12.25 %
+        let has = |want: &dyn Fn(&mut Vec<Quad>)| {
+            let mut w = Vec::new();
+            want(&mut w);
+            w.iter().all(|w| quads.iter().any(|q| q.tex == w.tex && q.src == w.src && q.dst == w.dst))
+        };
+        let y = |r: i32| (120 + HEAD + 24 * r) as f32;
+        assert!(has(&|w| values::centre(w, "100", Some(values::Unit::Mph), (40.0, 232.0), y(0))));
+        assert!(has(&|w| values::centre(w, "24", None, (40.0, 232.0), y(1))));
+        assert!(has(&|w| values::centre(w, "12.2", Some(values::Unit::Percent), (408.0, 600.0), y(5))));
+        let digits: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Text && q.dst[1] == y(1) && q.dst[0] < 232.0 && q.dst[3] == 24.0).map(|q| q.dst[0]).collect();
+        assert!(digits.len() == 2 && ((digits[0] + digits[1] + 15.0) / 2.0 - 136.0).abs() < 1e-3, "{digits:?}");
         // highlights: player 0 for points (row 1), missed (2); double faults tie (3); never net play (6)
         let lit = |r: i32| quads.iter().filter(|q| q.src == [49.0, 273.0, 6.0, 8.0] && q.dst[1] == (120 + HEAD + 24 * r) as f32).map(|q| q.dst[0]).collect::<Vec<_>>();
         assert_eq!(lit(1), vec![40.0]);
@@ -963,9 +976,13 @@ mod tests {
         // the dark background; the COM's rank under its "COM", in the room beside the face
         assert_eq!((quads[0].tex, quads[0].alpha), (Tex::Back, board::BACK_ALPHA));
         let ranks: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Rank).map(|q| (q.src, q.dst, q.rgb)).collect();
-        let tag = quads.iter().find(|q| q.tex == Tex::Name(1)).unwrap().dst[0];
-        let (src, dst) = cells::rank(5, [506.0, 548.0], tag, RING_TOP + RING_CIRCLE / 2.0 + 1.0 + 13.0 * 42.0 / 64.0);
+        let (src, dst) = cells::rank_label(5, cells::tag_room(true, 1), RANK_CAP, RANK_BASELINE);
         assert_eq!(ranks, vec![(src, dst, [82.0, 107.0, 121.0])]);
+        // F134b: the tag white, centred over its rank, clear of the face's ring
+        let tag = quads.iter().find(|q| q.tex == Tex::Name(1)).unwrap();
+        assert!(tag.rgb == WHITE && (tag.dst[0] + tag.dst[2] / 2.0 - (dst[0] + dst[2] / 2.0)).abs() < 1e-3, "{tag:?}");
+        assert!(tag.dst[0] + tag.dst[2] <= 600.0 - RING_IN - RING && tag.dst[3] == TAG_H && tag.dst[1] >= 80.0, "{tag:?}");
+        assert!(tag.dst[1] + tag.dst[3] <= dst[1] + dst[3] - RANK_CAP, "the rank's capitals under the tag: {tag:?} {dst:?}");
         // each plate: the ring, the face in it, the tag and the name ribbon (the board's own name words only on the
         // score board)
         for p in 0..2 {
@@ -1004,7 +1021,8 @@ mod tests {
         let marks: Vec<_> = quads.iter().filter(|q| q.tex == Tex::Handicap).collect();
         assert_eq!(marks.len(), 1, "{marks:?}");
         let [x, y, w, h] = marks[0].dst;
-        assert!(x >= 506.0 && x + w <= 548.0 + 1e-3, "beside 2P's face: {:?}", marks[0].dst);
+        let room = cells::tag_room(true, 1);
+        assert!(x >= room[0] && x + w <= room[1] + 1e-3, "beside 2P's face: {:?}", marks[0].dst);
         assert!(y > RING_TOP + RING_CIRCLE / 2.0 && h > 4.0, "under the tag: {:?}", marks[0].dst);
         assert!(!quads.iter().any(|q| q.tex == Tex::Rank), "the rank gives way");
         let v = View { words: [Some(plain); 4], ..v };
@@ -1017,8 +1035,8 @@ mod tests {
         let t = table();
         let v = View { table: &t, players: 2, slots: [4, 0, 4, 4], pill: [[0; 3]; 4], ranks: [Some(2), None, None, None], rank_rgb: [[1; 3]; 4], pulse: 0, sets_to_win: 1, words: [None; 4] };
         let q = layout(&v).into_iter().find(|q| q.tex == Tex::Rank).unwrap();
-        let room = [40.0 + 52.0, 40.0 + 94.0];
-        assert_eq!((q.src, q.dst), cells::rank(2, room, room[0], RING_TOP + RING_CIRCLE / 2.0 + 1.0 + 13.0 * 42.0 / 64.0));
+        assert_eq!((q.src, q.dst), cells::rank_label(2, cells::tag_room(true, 0), RANK_CAP, RANK_BASELINE));
+        assert!(q.dst[0] >= 40.0 + RING_IN + RING);
     }
 
     /// One screen: the pills take ✕ from tick 120; choosing stops at the row's ends.
