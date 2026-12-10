@@ -84,14 +84,15 @@ impl Menu {
     }
 
     /// The tile's line: the count once there is one, "looking" till the first search answers; `None` while Online
-    /// is off (the tile's own line).
+    /// is off (the tile's own line). B1076: a few words, so each fits on one line beside the tile's icon
+    /// (`tests_find_kept::lobby_count_lines_fit_beside_the_icon`).
     pub(super) fn lobby_count_line(&self) -> Option<String> {
         let c = &self.club.count;
         match c.open {
             _ if self.club.party != Party::Online => None,
-            Some(0) => Some("No open lobbies right now".into()),
+            Some(0) => Some("None open right now".into()),
             Some(n) => Some(format!("{n} open now")),
-            None if c.left > 0 => Some("Looking for open lobbies...".into()),
+            None if c.left > 0 => Some("Looking for lobbies...".into()),
             None => None,
         }
     }
@@ -124,7 +125,7 @@ mod tests {
         m.club.party = Party::Online;
         m.lobby_count_due(1.0, &mut out);
         assert_eq!(finds(&out), 1);
-        assert_eq!(m.lobby_count_line().as_deref(), Some("Looking for open lobbies..."));
+        assert_eq!(m.lobby_count_line().as_deref(), Some("Looking for lobbies..."));
         m.lobby_count_due(2.0, &mut out);
         assert_eq!(finds(&out), 1, "one at a time");
         for k in 0..crate::net::FINDS {
