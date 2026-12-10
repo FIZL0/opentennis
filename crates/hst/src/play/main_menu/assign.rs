@@ -447,7 +447,10 @@ fn foot(d: &mut Draw, m: &Menu, pads: &[Entity], s: &Seat, [x, y, w, h]: [f32; 4
     let ty = y + (h - ds - rs - 1.0 * PY) / 2.0;
     d.text(&ellipsis(d, &device, ds, tw), tx, ty, ds, ink);
     let mut rx = tx;
-    if matches!(kind, Kind::Free) && can_join(m, p) {
+    if matches!(kind, Kind::Free) && can_join(m, p) && let Some(words) = touch_join_role(m, p) {
+        // F135b: on touch no button art: the words alone
+        role = words.into();
+    } else if matches!(kind, Kind::Free) && can_join(m, p) {
         // the button that joins, in its device's own art: an unseated pad's ✕, else the keyboard's Enter
         let seated: Vec<Entity> = m.seats.iter().filter_map(|s| if let Some(Dev::Pad(e)) = s { Some(*e) } else { None }).collect();
         let style = legend::unseated_styles(&seated).first().copied().or((!m.seats.contains(&Some(Dev::Keys))).then_some(legend::Style::Keys));
@@ -463,6 +466,21 @@ fn foot(d: &mut Draw, m: &Menu, pads: &[Entity], s: &Seat, [x, y, w, h]: [f32; 4
     let start = d.out.len();
     d.text(&ellipsis(d, &role, rs, tx + tw - rx), rx, ty + ds + 1.0 * PY, rs, ink);
     d.out[start..].iter_mut().for_each(|q| q.alpha = 100.0);
+}
+
+/// F135b: a free seat's role on touch (the menus worked by taps alone), in place of "<✕> to join": "Tap to join" where a
+/// tap on the card seats the screen (1P's device, the keyboard, has no seat: `seat_card`'s tap is its ✕ there), else
+/// "Controller joins" (the screen sits already: one screen is one seat). None off touch.
+pub(super) fn touch_join_role(m: &Menu, p: usize) -> Option<&'static str> {
+    if !super::title_bar::taps_only() {
+        return None;
+    }
+    Some(if tap_takes_seat(m, p) { "Tap to join" } else { "Controller joins" })
+}
+
+/// Whether a tap on free seat `p`'s card seats 1P's device: it has no seat (`seat_card`'s tap is its ✕ on the card).
+fn tap_takes_seat(m: &Menu, p: usize) -> bool {
+    !m.held && m.open(p) && m.lead().is_some_and(|l| !m.seats.contains(&Some(l)))
 }
 
 /// Whether a device not seated could take seat `p` with ✕ (it takes the first free one).

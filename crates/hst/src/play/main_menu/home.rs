@@ -808,7 +808,12 @@ fn device_tiles(d: &mut Draw, seats: &[(&str, String)], [x, y, w, _]: [f32; 4]) 
                 d.centred(&p, cx, r[1] + 22.0, 16.0, WHITE);
                 // B362: "Press ✕" in the pads' button art; B434: Enter still joins but isn't shown (the keyboard is 1P's
                 // if anyone's)
-                press_hint(d, "", cx, r[1] + 49.0, 8.5, tw - 8.0, WHITE);
+                if super::title_bar::taps_only() {
+                    // F135b: on touch no button art: the screen is 1P's tile, the next seat a controller's
+                    d.label("Connect a controller", cx, r[1] + 49.0, 8.5, tw - 8.0, WHITE);
+                } else {
+                    press_hint(d, "", cx, r[1] + 49.0, 8.5, tw - 8.0, WHITE);
+                }
                 d.centred("to join", cx, r[1] + 62.0, 8.5, WHITE);
             }
         }
