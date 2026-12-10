@@ -49,8 +49,10 @@ pub(super) fn width(d: &Draw, h: f32) -> f32 {
 pub(super) fn draw(d: &mut Draw, rect: [f32; 4]) {
     let [x, y, w, h] = rect;
     frame::ringed(d, rect, h / 2.0, 2.0 * PX, WHITE, Some(frame::BUTTON));
+    // B1098: words no bigger than fit across (the lobby's phone pill: Back's height, less widening where room is short)
+    let s = size(h).min(size(h) * (w - 28.0 * PX) / (width(d, h) - 28.0 * PX));
     // F132: the gear before the words
-    d.icon_label(UiIcon::Settings, WORDS, [x, y, w, h], size(h), 6.0 * PX, WHITE);
+    d.icon_label(UiIcon::Settings, WORDS, [x, y, w, h], s, 6.0 * PX, WHITE);
     d.hit(rect, pointer::Act::Press(TAP));
 }
 
@@ -70,6 +72,13 @@ const PHONE_VIEW: f32 = 1.6 * 15.0 / 14.0;
 pub(super) fn select_h(m: &Menu) -> f32 {
     let [l, t, r, b] = m.grid.view;
     if m.settings_pill_room() && r - l > PHONE_VIEW * (b - t) { SELECT_H_TOUCH } else { SELECT_H }
+}
+
+/// B1098: how much bigger than the mockup the online lobby's top bar pills (Settings, Copy link, Public, the code,
+/// Singles / Doubles) and the select strip's < > arrows are drawn for `m`: the select's pills' growth
+/// ([`select_h`] over [`SELECT_H`]), so a phone's are as tall as Back too; 1 elsewhere.
+pub(super) fn phone_scale(m: &Menu) -> f32 {
+    select_h(m) / SELECT_H
 }
 
 #[cfg(test)]
