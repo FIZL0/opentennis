@@ -322,9 +322,11 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     }
     if names.is_empty() && !m.tour.online {
         // the empty list says what to do
-        let under = rects.iter().filter(|(i, _)| people_line(lines[*i])).map(|(_, r)| r[1] + r[3]).fold(y + 34.0, f32::max);
+        // B1090b: under every row of the list column (narrow, the rules and Draw are in it too), and only where it
+        // fits above the list's bottom (narrow, the count's line is under that)
+        let under = rects.iter().filter(|(i, _)| listed.contains(i)).map(|(_, r)| r[1] + r[3]).fold(y + 34.0, f32::max);
         // B877: one short line, only where it fits above the bottom
-        if under + 10.0 + 13.0 <= y + h {
+        if under + 10.0 + 13.0 <= y + 34.0 + room {
             d.outlined(|d| {
                 para(d, "Add a name for everyone playing.", lx, under + 10.0, lw, 13.0, 1, WHITE);
             });
@@ -339,7 +341,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     if let (Some((l, r)), Some(j)) = (open, m.listing) {
         let all = rule_choices(m, text, l);
         let now: Vec<usize> = m.tour_rule_at(l).map(|(c, _)| c).into_iter().collect();
-        options::drop_box(d, &all, r, j, &now, [y, y + h], 250.0 * super::roster::PX, &[], |_| "");
+        // B1090b: narrow, it stops above the count's line at the foot
+        options::drop_box(d, &all, r, j, &now, [y, y + 34.0 + room], 250.0 * super::roster::PX, &[], |_| "");
     }
     if wide && guest {
         d.box3([px, y + 34.0, pw, (h - 34.0).min(250.0)], 14.0, [Some(INK), Some(WHITE), Some(PAPER)], 118.0);
