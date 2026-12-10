@@ -20,6 +20,8 @@ mod pills;
 mod card;
 // F135a: the touch screen's Favorite button on the card
 mod fav_button;
+// F136: on a touch screen, the card's slim strip while its grid is scrolled, the costume's < and > buttons
+mod touch_band;
 // B854: a doubles cup's team names over their pairs
 pub(super) mod teams;
 // B855: a doubles cup's teams keep their two people
@@ -122,6 +124,8 @@ pub(super) struct Columns {
     foot: f32,
     /// B616: whether a card keeps its least height: its top, footer and a whole row of tiles under a heading.
     pub whole: bool,
+    /// F136: the top band folded into the slim strip (`touch_band`), the grid grown into its room.
+    slim: bool,
 }
 
 /// The parts of a player's column.
@@ -203,7 +207,7 @@ pub(super) fn columns_stepped(view: [f32; 4], n: usize, compact: [bool; 4], step
     let rows = (((room + gy) / (th + gy)) as usize).max(1);
     let grid = room.max(rows as f32 * (th + gy) - gy) + HEADING * PY + gy;
     let whole = room >= th - 1e-3;
-    Columns { n, cols, rows, tile: [tw, th], gap: [gx, gy], first: [l + MARGIN * PX, top, w, h], xs, ys, grid, foot: foot * PY, whole }
+    Columns { n, cols, rows, tile: [tw, th], gap: [gx, gy], first: [l + MARGIN * PX, top, w, h], xs, ys, grid, foot: foot * PY, whole, slim: false }
 }
 
 impl Columns {
@@ -219,7 +223,7 @@ impl Columns {
             y += hh + ROW_GAP * PY;
             r
         };
-        let top_ = next(TOP_H * PY);
+        let top_ = next(self.top_h());
         // M128: the thumbnail its 124×172 (M148: grown to the row's height; narrower in a column too narrow for the
         // words beside it), the rest beside it
         let tw = (THUMB_W * TOP_H / THUMB_H * PX).min(iw * 0.4);
@@ -316,7 +320,7 @@ pub(super) struct View {
 impl Menu {
     /// B382: player `p`'s column's grid as scrolled (`scroll`'s line, kept on the grid).
     pub(super) fn view(&self, p: usize) -> View {
-        let c = self.columns();
+        let c = self.card_columns(p);
         let secs = self.sections();
         let lines = tabs::lines(&secs, c.cols);
         let top = self.scroll[p].min(c.last_top(&lines));
@@ -326,8 +330,7 @@ impl Menu {
 
     /// B368: the tiles on view in every column and the players' picks (the face icons to read).
     pub(super) fn on_view(&self) -> Vec<Who> {
-        let c = self.columns();
-        let mut v: Vec<Who> = (0..self.players()).flat_map(|p| c.laid(p, &self.view(p)).1).filter_map(|t| t.1).collect();
+        let mut v: Vec<Who> = (0..self.players()).flat_map(|p| self.card_columns(p).laid(p, &self.view(p)).1).filter_map(|t| t.1).collect();
         v.extend((0..self.players()).map(|p| self.who(p)));
         v
     }
@@ -335,7 +338,7 @@ impl Menu {
     /// The box of the tile at place `k` in player `p`'s column, if it's on view.
     #[cfg(test)]
     pub(super) fn tile_rect(&self, p: usize, k: usize) -> Option<[f32; 4]> {
-        self.columns().laid(p, &self.view(p)).1.into_iter().find(|t| t.0 == k).map(|t| t.2)
+        self.card_columns(p).laid(p, &self.view(p)).1.into_iter().find(|t| t.0 == k).map(|t| t.2)
     }
 }
 
@@ -528,6 +531,9 @@ pub(super) fn card_face(m: &Menu, p: usize) -> std::borrow::Cow<'_, Menu> {
 #[allow(clippy::too_many_arguments)]
 fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity], c: &Columns, p: usize, mine: bool) {
     let n = c.n;
+    // F136: a touch screen's card scrolled down: the slim strip over a taller grid
+    let slim = if m.slim_card(p, c) { Some(c.slimmed()) } else { None };
+    let c = slim.as_ref().unwrap_or(c);
     let online = m.select_online();
     let s = seat(p);
     let pl = m.players[p];
@@ -638,6 +644,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     }
 
     // M128: the compact top: the thumbnail, the seat's number big and faint behind the figure
+    // F136: drawn and dropped under the slim strip, which draws its own row (so the rest of the card reads the same
+    // values from here): everything drawn from here to the grades is the band's, and goes with it
+    let band_from = (d.out.len(), d.hits.len());
     let [px, py, pw, ph] = at.preview;
     rounded(d, at.preview, 10.0, s.tile, 128.0);
     let num = format!("{}P", p + 1);
@@ -654,6 +663,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
             d.q(Tex::Preview(p), super::previews::FIT, at.preview, WHITE, 128.0);
         }
         fav_button::fav_button(d, m, p, at.preview, mine);
+        touch_band::costume_arrows(d, m, p, at.preview, mine);
     }
     if online && active && m.seats[p].is_some() {
         // M95 (M120): online, this machine's platform and input after the header's device line, as the other players'
@@ -684,6 +694,14 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     pills(d, view.as_ref().unwrap_or(m), text, bind, p, at.pills, mine);
     let gy = iy + GRADES_Y * PY;
     meters(d, if hidden { None } else { Some(super::played_grades::played(m, text, p, fm.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
+    if c.slim {
+        d.out.truncate(band_from.0);
+        d.hits.truncate(band_from.1);
+        touch_band::strip(d, m, text, bind, p, at.top, &name, style, s.soft, mine);
+        if online && active && m.seats[p].is_some() {
+            device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), dev_end, &s, solid);
+        }
+    }
 
     // B481: a computer player a device here can take over: the join bar across its thumbnail and stats
     if let Some(style) = join_glyph(m, p) {
@@ -800,6 +818,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod touch_band_tests;
 #[cfg(test)]
 mod pad_tests;
 

@@ -1,0 +1,104 @@
+//! F136: the roster on a touch screen. A player's card whose grid is scrolled down from its top folds its top band
+//! (the thumbnail, the stats, the pills) into a slim strip (the character's name and style, the costume and hand
+//! pills), and the grid takes the room; scrolled back to the top, the band is whole again. The costume's < and > are
+//! two buttons of their own over the thumbnail's bottom corners, each taking a finger's tap (`MIN_TAP`), in place of
+//! the costume pill's two halves.
+
+use super::super::tap_area::MIN_PT;
+use super::*;
+
+/// The slim strip's height (mockup px at 720 lines): one pill's row and a little.
+const STRIP: f32 = PILL + 4.0;
+
+/// The least tap area each way in menu units: `MIN_PT` logical px on a phone at its Auto Menu Size (which gives the
+/// 448 units `PHONE_SCREEN` px, so this is the same on every phone), more than that on a tablet's bigger glass.
+pub(super) const MIN_TAP: f32 = MIN_PT * 448.0 / super::super::PHONE_SCREEN;
+
+impl Columns {
+    /// The columns with a card's top band folded into the slim strip, the grid grown up into the room it leaves.
+    pub(super) fn slimmed(mut self) -> Self {
+        if !self.slim {
+            self.slim = true;
+            self.grid += (TOP_H - STRIP) * PY;
+        }
+        self
+    }
+
+    /// The top band's height: the whole band, or the slim strip.
+    pub(super) fn top_h(&self) -> f32 {
+        if self.slim { STRIP * PY } else { TOP_H * PY }
+    }
+}
+
+impl Menu {
+    /// Whether player `p`'s card (laid out in `c`) shows the slim strip: played by touch, a picking player's card
+    /// (not a compact one), its grid scrolled down from the top.
+    pub(super) fn slim_card(&self, p: usize, c: &Columns) -> bool {
+        if p >= c.n || !self.settings_pill_room() || self.compact(p) {
+            return false;
+        }
+        let lines = tabs::lines(&self.sections(), c.cols);
+        self.scroll[p].min(c.last_top(&lines)) > 0
+    }
+
+    /// Player `p`'s card's columns: [`Self::columns`], slimmed where its card shows the slim strip.
+    pub(in crate::play::main_menu) fn card_columns(&self, p: usize) -> Columns {
+        let c = self.columns();
+        if self.slim_card(p, &c) { c.slimmed() } else { c }
+    }
+
+    /// Whether player `p`'s card has the costume's < and > buttons: played by touch, this machine's taps pick for it
+    /// (`mine`), not ready, a costume to step to (a computer player on Random: its difficulty), and the band whole (the
+    /// slim strip's costume pill takes the taps in its two halves, as off touch).
+    pub(super) fn costume_arrows(&self, p: usize, mine: bool) -> bool {
+        let pl = self.players[p];
+        let steps = if pl.random { self.com_on_random(p) } else { self.costumes(self.who(p)) > 1 };
+        mine && self.settings_pill_room() && !pl.ready && steps && !self.slim_card(p, &self.columns())
+    }
+}
+
+/// The costume's < and > over the bottom corners of player `p`'s thumbnail `[x, y, w, h]`, when the card has them: a
+/// round button each, a tap what L1 / R1 do. Each takes taps in `MIN_TAP` each way round its middle, the two kept
+/// apart at the thumbnail's middle: on a thumbnail narrower than both, out past its side (over the card's edge or
+/// the grades, which take no taps).
+pub(super) fn costume_arrows(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4], mine: bool) {
+    if !m.costume_arrows(p, mine) {
+        return;
+    }
+    // as big as the Favorite button over the same thumbnail, within the thumbnail's halves
+    let s = (30.0 * PY).max(28.0).min(w / 2.0 - 6.0 * PX).min(h * 0.4);
+    let (inset, by) = (4.0 * PX, y + h - s - 4.0 * PY);
+    let size = s * 0.62;
+    for (next, bx) in [(false, x + inset), (true, x + w - inset - s)] {
+        look::outlined_pill(d, [bx, by, s, s], hex(look::GREY), 2.0);
+        let mark = if next { ">" } else { "<" };
+        d.centred(mark, bx + s / 2.0, by + (s - size) / 2.0, size, WHITE);
+        // the tap: `MIN_TAP` round the button's middle, inside the thumbnail where it fits, never past its middle
+        let (tw, th) = (MIN_TAP, MIN_TAP.min(h / 2.0));
+        let mid = bx + s / 2.0 - tw / 2.0;
+        let tx = if next { mid.min(x + w - tw).max(x + w / 2.0) } else { mid.max(x).min(x + w / 2.0 - tw) };
+        let ty = (by + s / 2.0 - th / 2.0).min(y + h - th);
+        d.hit([tx, ty, tw, th], pointer::press(move |k| if next { k.next = true } else { k.prev = true }));
+    }
+}
+
+/// The slim strip in `top` (a card's top band, folded): the character's `name` and play `style` on the left, the
+/// costume and hand pills on the right.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn strip(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usize, [x, y, w, h]: [f32; 4], name: &str, style: Option<&str>, soft: [f32; 3], mine: bool) {
+    let pw = (w * 0.6).min(w - 40.0 * PX).max(0.0);
+    let room = w - pw - 8.0 * PX;
+    let ns = (NAME_S * PY).min(h * 0.8);
+    let ss = (STYLE_S * PY).min(ns);
+    let sgap = 6.0 * PX;
+    let sw = style.map_or(0.0, |st| d.width(st, ss) + sgap);
+    let shown = ellipsis(d, name, ns, (room - sw).max(room / 2.0));
+    d.text(&shown, x, y + (h - ns) / 2.0, ns, hex(look::INK));
+    if let Some(st) = style {
+        let sx = x + d.width(&shown, ns) + sgap;
+        d.text(&ellipsis(d, st, ss, (x + room - sx).max(0.0)), sx, y + (h - ns) / 2.0 + (ns - ss) * 0.7, ss, soft);
+    }
+    let ph = (PILL * PY).min(h);
+    let view = m.cursor_view(p);
+    pills(d, view.as_ref().unwrap_or(m), text, bind, p, [x + w - pw, y + (h - ph) / 2.0, pw, ph], mine);
+}
