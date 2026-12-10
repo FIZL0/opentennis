@@ -449,7 +449,8 @@ impl<'a> Morph<'a> {
     /// Back arrow before them fade in on the way.
     fn words(&self, page: &[Quad]) -> Vec<Quad> {
         let (s, tile) = (self.s, self.tile);
-        let to = [self.origin[0] + TAB_WORDS[0], self.origin[1] + TAB_WORDS[1]];
+        // F135: the tab further right on touch, room for its Back button
+        let to = [self.origin[0] + TAB_WORDS[0] + title_bar::lead(), self.origin[1] + TAB_WORDS[1]];
         let at = [tile.name[0] + (to[0] - tile.name[0]) * s, tile.name[1] + (to[1] - tile.name[1]) * s];
         let k = tile.size / TAB_SIZE + (1.0 - tile.size / TAB_SIZE) * s;
         let a = ease(self.p);
@@ -458,7 +459,7 @@ impl<'a> Morph<'a> {
             .map(|q| {
                 let [x, y] = [q.dst[0] + self.origin[0], q.dst[1] + self.origin[1]];
                 // a letter's cell starts its pad (a sixth of its height) before the letter
-                let arrow = q.dst[0] + q.dst[3] / 6.0 < (title_bar::ARROW + TAB_WORDS[0]) / 2.0;
+                let arrow = q.dst[0] + q.dst[3] / 6.0 < (title_bar::ARROW + TAB_WORDS[0]) / 2.0 + title_bar::lead();
                 let shadow = q.rgb == [0.0; 3];
                 let alpha = if arrow || shadow { q.alpha * a } else { q.alpha };
                 Quad { anchor: Anchor::Centre, dst: [at[0] + (x - to[0]) * k, at[1] + (y - to[1]) * k, q.dst[2] * k, q.dst[3] * k], alpha, ..*q }
