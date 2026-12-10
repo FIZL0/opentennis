@@ -710,7 +710,9 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
         return super::challenge_cards::sample(m, screen);
     }
     let mut p = Progress::new(&t);
-    for id in [0, 1, 2, 3, 4, 5] {
+    // concept: `challenge-lost` reaches class 3, where No. 12 (shot markers off) is lost once
+    let won: &[usize] = if screen == "challenge-lost" { &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] } else { &[0, 1, 2, 3, 4, 5] };
+    for &id in won {
         if let Some(i) = t.get(id) {
             let e = p.entry(&t, i.id as usize);
             p.win(&e);
@@ -724,11 +726,16 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
     m.challenge_open(&mut out);
     let c = &mut m.challenge;
     let open: Vec<usize> = c.matches(c.class).into_iter().filter(|&i| c.playable(i) && c.prog().is_some_and(|p| p.states[i] != State::Cleared)).collect();
-    if let (Some(&lost), Some(p)) = (open.get(1), c.progress.as_mut()) {
+    if screen == "challenge-lost" {
+        if let Some(p) = c.progress.as_mut() {
+            p.losses[11] = 1;
+        }
+        c.at = 11;
+    } else if let (Some(&lost), Some(p)) = (open.get(1), c.progress.as_mut()) {
         p.losses[lost] = 2;
     }
     m.sel = m.challenge_row();
-    if screen == "challenge-list" {
+    if screen == "challenge-list" || screen == "challenge-lost" {
         return;
     }
     let c = &mut m.challenge;
@@ -1032,7 +1039,11 @@ pub(super) fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 
         d.label(note, mid, ly + 54.0, 12.0, w - 30.0, MUTED);
         return;
     }
-    let help = p.help_level(id);
+    // concept (option A): a lost match's Difficulty row; HST_DIFF=keep shows "As set" chosen (rough: draw only)
+    let lost = p.help_level(id) > 0;
+    let keep = lost && std::env::var("HST_DIFF").as_deref() == Ok("keep");
+    let row_a = lost && std::env::var("HST_DIFF").is_ok_and(|v| v == "easier" || v == "keep");
+    let help = if keep { 0 } else { p.help_level(id) };
     let court = t.court.map_or("Random Court".to_string(), |k| m.court_short(d.text, k as usize));
     let umpire = match t.reward {
         Some(Item::Umpire(u)) if !p.owns(Item::Umpire(u)) => m.umpire_name(d.text, u as usize),
@@ -1051,6 +1062,15 @@ pub(super) fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 
         d.text(k, kx, ly, 12.0, MUTED);
         fit_text(d, &v, vx, ly - 1.0, 13.0, x + w - 14.0 - vx, INK);
         ly += 19.0;
+    }
+    if row_a {
+        let rect = [kx - 4.0, ly - 3.0, w - 24.0, 24.0];
+        d.pill_at(rect, [INK, WHITE, ON], 128.0);
+        d.text("Difficulty", kx + 4.0, ly + 2.0, 12.0, INK);
+        let v = if keep { "<  As set  >" } else { "<  Easier  >" };
+        let vw = d.width(v, 13.0);
+        d.text(v, x + w - 20.0 - vw, ly + 1.0, 13.0, INK);
+        ly += 28.0;
     }
     // F25: the computer players big in 3D with their grades, the room under them kept for the reward
     let n = t.opponents.len().max(1) as f32;
@@ -1198,7 +1218,12 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
             _ => "Try it again.",
         };
         lines.push((format!("Lost {} time{}.", r.losses, if r.losses == 1 { "" } else { "s" }), 15.0, INK));
-        lines.push((eased.into(), 13.0, MUTED));
+        // concept (option B): HST_DIFF=ask puts the choice to the player instead of the eased line
+        if std::env::var("HST_DIFF").as_deref() == Ok("ask") && r.losses < 3 {
+            lines.push(("Next time:".into(), 13.0, MUTED));
+        } else {
+            lines.push((eased.into(), 13.0, MUTED));
+        }
     }
     let mut ly = by + 86.0;
     for (s, size, rgb) in &lines {
@@ -1210,6 +1235,13 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         ly += size + 8.0;
     }
     let pw = (bw - 48.0) / 2.0;
+    if !r.won && std::env::var("HST_DIFF").as_deref() == Ok("ask") && r.losses < 3 {
+        for (i, words) in ["Make it easier", "Keep it as set"].into_iter().enumerate() {
+            let rect = [bx + 16.0 + (pw + 16.0) * i as f32, ly + 2.0, pw, 32.0];
+            d.pill_at(rect, [INK, if i == 0 { GOLD } else { [80.0; 3] }, if i == 0 { ON } else { OFF }], 128.0);
+            d.label(words, rect[0] + pw / 2.0, rect[1] + 8.5, 15.0, pw - 14.0, if i == 0 { INK } else { WHITE });
+        }
+    }
     // F34: a team-up guest goes back to the lobby; B837: everyone else plays on (Next Match / Try Again) or picks
     // another match
     let rows: &[&str] = if c.team && c.guest { &["Lobby"] } else { result_rows(r.won) };
