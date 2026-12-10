@@ -69,8 +69,7 @@ pub(super) fn step(
     crate::web::touch_buzz(menu.settings.vibration);
     #[cfg(not(target_arch = "wasm32"))]
     super::super::touch_pad::BUZZ.store(menu.settings.vibration, std::sync::atomic::Ordering::Relaxed);
-    // B1004: Touch Layout and Fixed Stick, live as they're changed
-    super::super::touch_pad::CLASSIC.store(menu.settings.touch_classic, std::sync::atomic::Ordering::Relaxed);
+    // B1004: Fixed Stick, live as it's changed
     super::super::touch_pad::FIXED_STICK.store(menu.settings.touch_fixed_stick, std::sync::atomic::Ordering::Relaxed);
     let dt = time.delta_secs();
     // B221: the pointer's acts (`pointer.rs`), as its device's

@@ -1,7 +1,7 @@
 //! M91a1: the on-screen pad of the native iPhone app, as the browser's (`web/touch.js`, B247): a virtual gamepad the
 //! game reads like any controller, so menus and matches take it through the same bindings as a real pad (✕ = shot / OK,
 //! ○ = slice / back, △ = lob, □, L1/R1, Select = swap hand, Start = pause; in a match L1/R1 also emote, `emote::touch`
-//! knowing it by its name). Face buttons for the right thumb (B1004: in a curve, or the Classic diamond), the shoulders
+//! knowing it by its name). Face buttons for the right thumb (B1004: in a curve), the shoulders
 //! and Select/Start along the top, clear of the notch and the home indicator (the window's safe area). It shows while no real controller is connected:
 //! one connecting takes it away in the same frame, before any seat or slot sees both (B247). B656: unless it holds a
 //! seat (it pressed Start on the splash, `seats::hold_touch`): then it stays and keeps playing as 1P, and the
@@ -49,10 +49,6 @@ const NAME: &str = if cfg!(target_os = "android") { "Touch controls (Android)" }
 
 /// The Vibration setting (Settings → Gameplay), as the menus last had it.
 pub static BUZZ: AtomicBool = AtomicBool::new(true);
-/// B1004: Settings → Gameplay → Touch Layout's Classic: the face buttons in the diamond and the shoulder row along the
-/// top, as before; off (Standard) they sit in a curve for the thumb, Pause and Camera at the top left, the emotes at
-/// the top right.
-pub static CLASSIC: AtomicBool = AtomicBool::new(false);
 /// B1004: Fixed Stick: in a match too the stick stays on its circle at the bottom left instead of coming to the thumb.
 pub static FIXED_STICK: AtomicBool = AtomicBool::new(false);
 /// B1004: a match is running (with or without its pause up): Edit Touch Layout opens over the court then, over the
@@ -292,50 +288,38 @@ struct Layout {
 }
 
 impl Layout {
-    /// The live pad's: the chosen style (`CLASSIC`) and the player's moves.
+    /// The live pad's: with the player's moves.
     fn new(size: Vec2, safe: [f32; 4]) -> Layout {
-        Layout::of(size, safe, CLASSIC.load(Ordering::Relaxed), custom_layout())
+        Layout::of(size, safe, custom_layout())
     }
 
-    /// `safe`: the safe-area insets, left, top, right, bottom; `classic`: the diamond, else Standard's curve; `custom`:
-    /// the player's moves. The face buttons stay in the right half under the shoulder row, the stick in the left half
+    /// `safe`: the safe-area insets, left, top, right, bottom; `custom`: the player's moves (F137: the face buttons
+    /// always in Standard's curve, the diamond layout gone). The face buttons stay in the right half under the shoulder row, the stick in the left half
     /// (B1004), each on the screen however far they were moved: the safe area sets where they start, and a move may
     /// take them into its margin up to the screen's edge (B1012).
-    fn of(size: Vec2, safe: [f32; 4], classic: bool, custom: CustomLayout) -> Layout {
+    fn of(size: Vec2, safe: [f32; 4], custom: CustomLayout) -> Layout {
         let [l, t, r, b] = safe;
         // B924: smaller by the Safe Area setting's margin, as the menus it sits over
         let u = (size.x * 0.07).min(size.y * 0.125) * super::widescreen::pad_scale();
         // face buttons by their right and bottom edges' distance from the safe area's, `d` across
         let face = |x: f32, y: f32, d: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - u * d, size.y - b - u * y - u * d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
         let small = |left: f32, w: f32, h: f32| Rect::from_corners(Vec2::new(left, t + u * 0.3), Vec2::new(left + u * w, t + u * (0.3 + h)));
-        let mut keys = if classic {
-            let small = |left: f32| small(left, 1.5, 0.7);
-            [
-                face(1.4, 0.3, 1.25),
-                face(0.2, 1.5, 1.25),
-                face(2.6, 1.5, 1.25),
-                face(1.4, 2.7, 1.25),
-                small(l + u * 0.4),
-                small(size.x - r - u * 1.9),
-                small(size.x / 2.0 - u * 1.8),
-                small(size.x / 2.0 + u * 0.3),
-            ]
-        } else {
-            let small = |left: f32| small(left, 1.3, 0.6);
-            [
-                // ✕ the biggest, in the curve's middle; ○ below left, △ above right, where the thumb swings
-                face(1.45, 1.8, 1.45),
-                face(2.25, 0.45, 1.2),
-                // □: the menus' Page and the match's Replay between points (B983), small, above the curve's inner end
-                // (the group no wider than the diamond: the menus' lane between the stick and the buttons keeps its room)
-                face(2.6, 3.0, 1.0),
-                face(0.35, 2.85, 1.2),
-                // L1 / R1 (the emotes) at the top right, Select (Camera) and Start (Pause) at the top left
-                small(size.x - r - u * 3.1),
-                small(size.x - r - u * 1.6),
-                small(l + u * 1.9),
-                small(l + u * 0.4),
-            ]
+        let mut keys = {
+        let small = |left: f32| small(left, 1.3, 0.6);
+        [
+            // ✕ the biggest, in the curve's middle; ○ below left, △ above right, where the thumb swings
+            face(1.45, 1.8, 1.45),
+            face(2.25, 0.45, 1.2),
+            // □: the menus' Page and the match's Replay between points (B983), small, above the curve's inner end
+            // (the group no wider than the diamond: the menus' lane between the stick and the buttons keeps its room)
+            face(2.6, 3.0, 1.0),
+            face(0.35, 2.85, 1.2),
+            // L1 / R1 (the emotes) at the top right, Select (Camera) and Start (Pause) at the top left
+            small(size.x - r - u * 3.1),
+            small(size.x - r - u * 1.6),
+            small(l + u * 1.9),
+            small(l + u * 0.4),
+        ]
         };
         let below_row = t + u * 1.1;
         // the face buttons moved and sized as a group round their middle, then pushed back on the screen
@@ -936,7 +920,7 @@ fn edit(e: &mut EditState, touches: &mut Touches, size: Vec2, safe: [f32; 4], l:
             (id, t.position())
         });
     }
-    set_custom_layout(Layout::of(size, safe, CLASSIC.load(Ordering::Relaxed), c).custom);
+    set_custom_layout(Layout::of(size, safe, c).custom);
     pressed
 }
 
@@ -1267,26 +1251,19 @@ mod tests {
     const PHONE: [f32; 4] = [59.0, 0.0, 59.0, 21.0];
 
     fn layout() -> Layout {
-        Layout::of(SIZE, PHONE, false, CustomLayout::DEFAULT)
+        Layout::of(SIZE, PHONE, CustomLayout::DEFAULT)
     }
 
     /// B610: with the pad on, the score panel's top Sets/Games strips (either corner, background and text) clear the
-    /// shoulder row, in either layout, with and without safe-area insets.
+    /// shoulder row, with and without safe-area insets.
     #[test]
     fn score_strip_clears_the_shoulders() {
         use super::super::{panel, widescreen};
-        for ((size, safe), classic) in [
-            (Vec2::new(1280.0, 720.0), [0.0; 4]),
-            (SIZE, [59.0, 0.0, 59.0, 21.0]),
-            (Vec2::new(1024.0, 768.0), [0.0; 4]),
-        ]
-        .into_iter()
-        .flat_map(|s| [(s, false), (s, true)])
-        {
+        for (size, safe) in [(Vec2::new(1280.0, 720.0), [0.0; 4]), (SIZE, [59.0, 0.0, 59.0, 21.0]), (Vec2::new(1024.0, 768.0), [0.0; 4])] {
             let [l, t, r, b] = safe;
             let view = Rect::from_corners(Vec2::new(l, t), size - Vec2::new(r, b));
             let aspect = view.width() / view.height();
-            let lay = Layout::of(size, safe, classic, CustomLayout::DEFAULT);
+            let lay = Layout::of(size, safe, CustomLayout::DEFAULT);
             let drop = panel::drop_below(row_bottom(&lay, view), aspect);
             let px = |[x, y, w, h]: [f32; 4]| {
                 let (left, width) = widescreen::pin(x, w, widescreen::share(aspect));
@@ -1304,16 +1281,11 @@ mod tests {
         }
     }
 
+    /// The pad's unit as the browser's; every button inside the window and on a spot of its own.
     #[test]
     fn layout_follows_the_browser() {
-        let l = Layout::of(SIZE, PHONE, true, CustomLayout::DEFAULT);
+        let l = layout();
         assert_eq!(l.u, (852.0f32 * 0.07).min(393.0 * 0.125));
-        // ✕ at the bottom of the diamond, its right edge 1.4 u in from the safe area's
-        assert!((l.keys[0].max.x - (SIZE.x - 59.0 - 1.4 * l.u)).abs() < 1e-3);
-        assert!((l.keys[0].max.y - (SIZE.y - 21.0 - 0.3 * l.u)).abs() < 1e-3);
-        // △ straight above it, ○ right, □ left
-        assert!((l.keys[3].center().x - l.keys[0].center().x).abs() < 1e-3 && l.keys[3].center().y < l.keys[0].center().y);
-        assert!(l.keys[1].center().x > l.keys[0].center().x && l.keys[2].center().x < l.keys[0].center().x);
         // no two buttons' touch areas overlap, all inside the window
         for i in 0..8 {
             assert!(l.keys[i].min.cmpge(Vec2::ZERO).all() && l.keys[i].max.cmple(SIZE).all(), "{i}");
@@ -1329,27 +1301,25 @@ mod tests {
         assert!(l.corner.x - l.reach() >= 59.0 && l.corner.y + l.reach() <= SIZE.y - 21.0);
     }
 
-    /// B1004: in both layouts, on a phone and a tablet on their sides: the shoulder row along the top over the face
+    /// B1004: on a phone and a tablet on their sides: the shoulder row along the top over the face
     /// buttons, the face buttons in the right half and the stick in the left, all inside the safe area, no two buttons
     /// on one spot; `pad_zones`' boxes are the layout's.
     #[test]
     fn both_layouts_keep_their_parts_apart() {
         for (size, safe) in [(SIZE, PHONE), (Vec2::new(1024.0, 768.0), [0.0; 4])] {
             let inside = Rect::from_corners(Vec2::new(safe[0], safe[1]), size - Vec2::new(safe[2], safe[3]));
-            for classic in [false, true] {
-                let l = Layout::of(size, safe, classic, CustomLayout::DEFAULT);
-                let [row, face, stick] = l.zones();
-                let what = format!("{size} classic {classic}");
-                assert!(row.max.y < face.min.y && row.max.y < stick.min.y, "{what}");
-                assert!(face.min.x >= size.x / 2.0 && stick.max.x <= size.x / 2.0, "{what}");
-                for z in [row, face, stick] {
-                    assert_eq!(z.union(inside), inside, "{what} {z:?}");
-                }
-                for i in 0..8 {
-                    assert_eq!(l.key_at(l.keys[i].center()), Some(i), "{what} {i}");
-                }
-                assert_eq!(l.custom, CustomLayout::DEFAULT, "{what}: nothing to push back");
+            let l = Layout::of(size, safe, CustomLayout::DEFAULT);
+            let [row, face, stick] = l.zones();
+            let what = format!("{size}");
+            assert!(row.max.y < face.min.y && row.max.y < stick.min.y, "{what}");
+            assert!(face.min.x >= size.x / 2.0 && stick.max.x <= size.x / 2.0, "{what}");
+            for z in [row, face, stick] {
+                assert_eq!(z.union(inside), inside, "{what} {z:?}");
             }
+            for i in 0..8 {
+                assert_eq!(l.key_at(l.keys[i].center()), Some(i), "{what} {i}");
+            }
+            assert_eq!(l.custom, CustomLayout::DEFAULT, "{what}: nothing to push back");
         }
         // Standard: ✕ the biggest, Select and Start at the top left, L1 and R1 at the top right
         let l = layout();
@@ -1363,22 +1333,20 @@ mod tests {
     #[test]
     fn moved_too_far_the_pad_stays_on_the_screen() {
         for (size, safe) in [(SIZE, PHONE), (Vec2::new(1024.0, 768.0), [0.0; 4]), (Vec2::new(2400.0, 1080.0), [80.0, 0.0, 80.0, 30.0]), (Vec2::new(800.0, 640.0), [0.0; 4])] {
-            for classic in [false, true] {
-                for d in [Vec2::new(40.0, 40.0), Vec2::new(-40.0, -40.0), Vec2::new(40.0, -40.0), Vec2::new(-40.0, 40.0)] {
-                    let c = CustomLayout { buttons: d.into(), buttons_scale: *SCALES.end(), stick: d.into(), stick_scale: *SCALES.end() };
-                    let l = Layout::of(size, safe, classic, c);
-                    let [row, face, stick] = l.zones();
-                    let what = format!("{size} classic {classic} {d}");
-                    // B1012: moved, they may use the inset's margin, but never leave the screen
-                    let room = Rect::from_corners(Vec2::ZERO, size).inflate(1e-3);
-                    assert!(room.contains(face.min) && room.contains(face.max), "{what} {face:?}");
-                    assert!(room.contains(stick.min) && room.contains(stick.max), "{what} {stick:?}");
-                    assert!(face.min.x >= size.x / 2.0 - 1e-3 && stick.max.x <= size.x / 2.0 + 1e-3, "{what} {face:?} {stick:?}");
-                    assert!(face.min.y > row.max.y && stick.min.y > row.max.y, "{what}");
-                    assert_ne!(l.custom, c, "{what}");
-                    let again = Layout::of(size, safe, classic, l.custom).zones();
-                    assert!(again.iter().zip(l.zones()).all(|(a, b)| a.min.distance(b.min) < 1e-2 && a.max.distance(b.max) < 1e-2), "{what}");
-                }
+            for d in [Vec2::new(40.0, 40.0), Vec2::new(-40.0, -40.0), Vec2::new(40.0, -40.0), Vec2::new(-40.0, 40.0)] {
+                let c = CustomLayout { buttons: d.into(), buttons_scale: *SCALES.end(), stick: d.into(), stick_scale: *SCALES.end() };
+                let l = Layout::of(size, safe, c);
+                let [row, face, stick] = l.zones();
+                let what = format!("{size} {d}");
+                // B1012: moved, they may use the inset's margin, but never leave the screen
+                let room = Rect::from_corners(Vec2::ZERO, size).inflate(1e-3);
+                assert!(room.contains(face.min) && room.contains(face.max), "{what} {face:?}");
+                assert!(room.contains(stick.min) && room.contains(stick.max), "{what} {stick:?}");
+                assert!(face.min.x >= size.x / 2.0 - 1e-3 && stick.max.x <= size.x / 2.0 + 1e-3, "{what} {face:?} {stick:?}");
+                assert!(face.min.y > row.max.y && stick.min.y > row.max.y, "{what}");
+                assert_ne!(l.custom, c, "{what}");
+                let again = Layout::of(size, safe, l.custom).zones();
+                assert!(again.iter().zip(l.zones()).all(|(a, b)| a.min.distance(b.min) < 1e-2 && a.max.distance(b.max) < 1e-2), "{what}");
             }
         }
     }
@@ -1387,18 +1355,16 @@ mod tests {
     /// margin up to the screen's own edge (the inset only sets where they start), never past it.
     #[test]
     fn a_cluster_moves_into_the_inset_up_to_the_edge() {
-        for classic in [false, true] {
-            for (d, right) in [(Vec2::new(40.0, 40.0), true), (Vec2::new(-40.0, 40.0), false)] {
-                let c = CustomLayout { buttons: d.into(), stick: d.into(), ..CustomLayout::DEFAULT };
-                let l = Layout::of(SIZE, PHONE, classic, c);
-                let [_, face, stick] = l.zones();
-                let what = format!("classic {classic} {d}");
-                assert!((face.max.y - SIZE.y).abs() < 1e-3 && (stick.max.y - SIZE.y).abs() < 1e-3, "{what}: bottom {face:?} {stick:?}");
-                if right {
-                    assert!((face.max.x - SIZE.x).abs() < 1e-3, "{what}: right {face:?}");
-                } else {
-                    assert!(stick.min.x.abs() < 1e-3, "{what}: left {stick:?}");
-                }
+        for (d, right) in [(Vec2::new(40.0, 40.0), true), (Vec2::new(-40.0, 40.0), false)] {
+            let c = CustomLayout { buttons: d.into(), stick: d.into(), ..CustomLayout::DEFAULT };
+            let l = Layout::of(SIZE, PHONE, c);
+            let [_, face, stick] = l.zones();
+            let what = format!("{d}");
+            assert!((face.max.y - SIZE.y).abs() < 1e-3 && (stick.max.y - SIZE.y).abs() < 1e-3, "{what}: bottom {face:?} {stick:?}");
+            if right {
+                assert!((face.max.x - SIZE.x).abs() < 1e-3, "{what}: right {face:?}");
+            } else {
+                assert!(stick.min.x.abs() < 1e-3, "{what}: left {stick:?}");
             }
         }
     }
