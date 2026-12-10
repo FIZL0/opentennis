@@ -52,7 +52,12 @@ pub(super) struct ListingAhead(std::sync::Mutex<Option<hst_play::jobs::Job<()>>>
 /// which [`read_text`] then finds remembered. One mod a step (the browser's frame budget). [`await_listing`] has the
 /// start wait for it. A menu start with many mods held single frames 0.1 s and more on these. Without an async pool
 /// (headless tests) nothing: `read_text` and `prime_mods` do the work themselves.
-pub(super) fn start_listing(mut commands: Commands, args: Res<Args>) {
+pub(super) fn start_listing(mut commands: Commands, args: Res<Args>, kept: Option<Res<Kept>>) {
+    // (a menu back from a match has its grades remembered and its store pages primed; a start that opens on a
+    // screen, or with HST_TRANSFERS, primes in `setup` itself)
+    if kept.is_some() || !prime_later() {
+        return;
+    }
     let (path, dir) = (args.iso.clone(), Settings::path(&args.iso).with_file_name("mods"));
     let out: Arc<std::sync::Mutex<Option<mods_screen::Listing>>> = Arc::default();
     let done = Arc::clone(&out);
@@ -268,7 +273,7 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
     }
     // B1074: a plain start lists the mods for the store's pages in a slice of its own (`prime_mods`), a sample
     // screen's here, before what it samples
-    let prime_later = screen.is_empty() && std::env::var_os("HST_TRANSFERS").is_none();
+    let prime_later = prime_later();
     if fresh {
         menu.newest = newest(&menu.mods);
         if prime_later {
@@ -522,4 +527,11 @@ pub(super) fn prime_mods(mut commands: Commands, asked: Option<Res<PrimeMods>>, 
             None => mods_screen::prime(&mut menu),
         }
     }
+}
+
+/// B1074: whether a fresh menu start primes its store pages after `setup` ([`prime_mods`], from [`start_listing`]'s
+/// read-ahead) rather than in it: not when it opens on a screen (`HST_MENU`, which may show those pages at once) or
+/// with `HST_TRANSFERS` (test transfers, which the pages show as they prime).
+fn prime_later() -> bool {
+    std::env::var("HST_MENU").unwrap_or_default().is_empty() && std::env::var_os("HST_TRANSFERS").is_none()
 }
