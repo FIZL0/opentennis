@@ -7,36 +7,36 @@ use hst_sim::effect::Effect;
 
 #[test]
 fn call_models() {
-    let Ok(mut iso) = fixture::iso() else {
-        return fixture::skip(format_args!("ISO absent, skipped"));
-    };
-    let data = iso.read("AZUMA/INPANE/INPANE.XB0").unwrap();
-    let arc = Archive::parse(&data).unwrap();
-    let get = |name: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&name.to_ascii_lowercase())).map(|e| arc.read(e).unwrap());
-    let mut lengths = vec![];
-    for s in ["i_let_00", "i_out_00", "i_net_00", "i_fault_00", "i_doublefault_00", "i_coatchange_00"] {
-        let m = mdl::parse(&get(&format!("{s}.MDL")).unwrap()).unwrap();
-        let a = get(&format!("{s}.ANI")).map_or(ani::Anim { ticks_per_frame: 1, tracks: vec![] }, |d| ani::parse(&d).unwrap());
-        let mo = get(&format!("{s}.MOR")).map_or(mor::Tracks { ticks_per_frame: 1, tracks: vec![] }, |d| mor::parse(&d, 1).unwrap());
-        let mt = mor::parse(&get(&format!("{s}.MTA")).unwrap(), 1).unwrap();
-        let mats = mtl::parse(&get(&format!("{s}.MTL")).unwrap(), get(&format!("{s}.MTI")).as_deref()).unwrap().materials;
-        assert!(mo.tracks.iter().all(|t| m.morph_names.contains(&t.name)), "{s} MOR binding");
-        assert!(mt.tracks.iter().all(|t| mats.iter().any(|m| m.name == t.name)), "{s} MTA binding");
-        let mut e = Effect::new(&m, &a, &mo, &mt, &mats);
-        lengths.push(e.clip.length);
-        if s == "i_coatchange_00" {
-            // MTA keys 0, 480 (frame 6) … 5600: faded in over 6 frames, out at the end
-            e.hold = true;
-            e.start();
-            assert_eq!(e.alphas[0], 0.0);
-            (0..6).for_each(|_| e.tick());
-            assert_eq!(e.alphas[0], 1.0);
-            (0..80).for_each(|_| e.tick());
-            assert!(e.live);
-            assert_eq!(e.alphas[0], 0.0);
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let data = iso.read("AZUMA/INPANE/INPANE.XB0").unwrap();
+        let arc = Archive::parse(&data).unwrap();
+        let get = |name: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&name.to_ascii_lowercase())).map(|e| arc.read(e).unwrap());
+        let mut lengths = vec![];
+        for s in ["i_let_00", "i_out_00", "i_net_00", "i_fault_00", "i_doublefault_00", "i_coatchange_00"] {
+            let m = mdl::parse(&get(&format!("{s}.MDL")).unwrap()).unwrap();
+            let a = get(&format!("{s}.ANI")).map_or(ani::Anim { ticks_per_frame: 1, tracks: vec![] }, |d| ani::parse(&d).unwrap());
+            let mo = get(&format!("{s}.MOR")).map_or(mor::Tracks { ticks_per_frame: 1, tracks: vec![] }, |d| mor::parse(&d, 1).unwrap());
+            let mt = mor::parse(&get(&format!("{s}.MTA")).unwrap(), 1).unwrap();
+            let mats = mtl::parse(&get(&format!("{s}.MTL")).unwrap(), get(&format!("{s}.MTI")).as_deref()).unwrap().materials;
+            assert!(mo.tracks.iter().all(|t| m.morph_names.contains(&t.name)), "{d}: {s} MOR binding");
+            assert!(mt.tracks.iter().all(|t| mats.iter().any(|m| m.name == t.name)), "{d}: {s} MTA binding");
+            let mut e = Effect::new(&m, &a, &mo, &mt, &mats);
+            lengths.push(e.clip.length);
+            if s == "i_coatchange_00" {
+                // MTA keys 0, 480 (frame 6) … 5600: faded in over 6 frames, out at the end
+                e.hold = true;
+                e.start();
+                assert_eq!(e.alphas[0], 0.0, "{d}");
+                (0..6).for_each(|_| e.tick());
+                assert_eq!(e.alphas[0], 1.0, "{d}");
+                (0..80).for_each(|_| e.tick());
+                assert!(e.live, "{d}");
+                assert_eq!(e.alphas[0], 0.0, "{d}");
+            }
         }
+        assert_eq!(lengths, [0.0, 0.0, 0.0, 15.0, 15.0, 70.0], "{d}");
     }
-    assert_eq!(lengths, [0.0, 0.0, 0.0, 15.0, 15.0, 70.0]);
 }
 
 /// A fault whose voice line has already ended settles when its 15-frame animation does, holds 30, then fades

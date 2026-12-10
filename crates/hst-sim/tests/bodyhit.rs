@@ -64,26 +64,25 @@ fn same(fl: &Flight, b: &[u8], what: &str) {
 #[test]
 fn ball_off_a_player_s05() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(data), Ok(mut iso), Ok(cnf), Ok(bin)) = (
-        fixture::read(format!("{root}/fixtures/bodyhit_s05.bin")),
-        fixture::iso(),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return fixture::skip(format_args!("bodyhit_s05.bin or disc absent, skipped"));
+    let Ok(data) = fixture::read(format!("{root}/fixtures/bodyhit_s05.bin")) else {
+        return fixture::skip(format_args!("bodyhit_s05.bin absent, skipped"));
     };
-    let (world, materials) = (hst_sim::court::world(&mut iso, 10).unwrap(), hst_sim::court::materials(&exe::Game::new(&cnf, &bin).unwrap()));
-    let frames: Vec<&[u8]> = data.as_chunks::<SAMPLE>().0.iter().map(|s| s.as_slice()).collect();
-    // the hit: a player's hit tick (+0x3b60) turns from -1
-    let hit = |s: &[u8]| (0..4).any(|p| i(s, 4 + 0x60 + 0x290 + p * 0x140 + 0x20) != -1);
-    let n = frames.iter().position(|s| hit(s)).expect("no body hit recorded");
-    let (mut fl, shot) = load(ball(frames[n - 1]));
-    fl.step_world(&shot, &COURTS[10], &world, &materials);
-    fl.step_plane(&shot, &COURTS[10], materials[0]);
-    same(&fl, ball(frames[n]), "hit frame");
-    let (mut fl, shot) = load(ball(frames[n]));
-    fl.step_world(&shot, &COURTS[10], &world, &materials);
-    same(&fl, ball(frames[n + 1]), "frame after");
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let (world, materials) = (hst_sim::court::world(&mut iso, 10).unwrap(), hst_sim::court::materials(&exe::Game::new(&cnf, &bin).unwrap()));
+        let frames: Vec<&[u8]> = data.as_chunks::<SAMPLE>().0.iter().map(|s| s.as_slice()).collect();
+        // the hit: a player's hit tick (+0x3b60) turns from -1
+        let hit = |s: &[u8]| (0..4).any(|p| i(s, 4 + 0x60 + 0x290 + p * 0x140 + 0x20) != -1);
+        let n = frames.iter().position(|s| hit(s)).expect("no body hit recorded");
+        let (mut fl, shot) = load(ball(frames[n - 1]));
+        fl.step_world(&shot, &COURTS[10], &world, &materials);
+        fl.step_plane(&shot, &COURTS[10], materials[0]);
+        same(&fl, ball(frames[n]), &format!("{d}: hit frame"));
+        let (mut fl, shot) = load(ball(frames[n]));
+        fl.step_world(&shot, &COURTS[10], &world, &materials);
+        same(&fl, ball(frames[n + 1]), &format!("{d}: frame after"));
+    }
 }
 
 /// A creature struck by the falling serve toss on court 7 (`fixtures/prox_c07_ball.bin`, tools/record_npc.py
@@ -94,26 +93,25 @@ fn ball_off_a_player_s05() {
 #[test]
 fn struck_toss_c07() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(data), Ok(mut iso), Ok(cnf), Ok(bin)) = (
-        fixture::read(format!("{root}/fixtures/prox_c07_ball.bin")),
-        fixture::iso(),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return fixture::skip(format_args!("prox_c07_ball.bin or disc absent, skipped"));
+    let Ok(data) = fixture::read(format!("{root}/fixtures/prox_c07_ball.bin")) else {
+        return fixture::skip(format_args!("prox_c07_ball.bin absent, skipped"));
     };
-    let (world, materials) = (hst_sim::court::world(&mut iso, 7).unwrap(), hst_sim::court::materials(&exe::Game::new(&cnf, &bin).unwrap()));
-    // header: creature count and addresses; a sample: vsync, globals, generator, gallery, judge, creatures, the
-    // ball's and players' positions, type flags, scrub states, then the ball's object
-    let n = i(&data, 0) as usize;
-    let at = 4 + 0x180 + 0x9d0 + 0x280 + 0x20 + 8 + n * 0x300 + 0x90 + 8 * n;
-    let frames: Vec<&[u8]> = data[4 + 4 * n..].chunks_exact(at + 0x290).collect();
-    let ball = |k: usize| &frames[k][at..];
-    let (mut fl, shot) = load(ball(124));
-    fl.step_plane(&shot, &COURTS[7], materials[0]);
-    fl.step_world(&shot, &COURTS[7], &world, &materials);
-    same(&fl, ball(125), "struck frame");
-    let (mut fl, shot) = load(ball(125));
-    fl.step_world(&shot, &COURTS[7], &world, &materials);
-    same(&fl, ball(126), "frame after");
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let (world, materials) = (hst_sim::court::world(&mut iso, 7).unwrap(), hst_sim::court::materials(&exe::Game::new(&cnf, &bin).unwrap()));
+        // header: creature count and addresses; a sample: vsync, globals, generator, gallery, judge, creatures, the
+        // ball's and players' positions, type flags, scrub states, then the ball's object
+        let n = i(&data, 0) as usize;
+        let at = 4 + 0x180 + 0x9d0 + 0x280 + 0x20 + 8 + n * 0x300 + 0x90 + 8 * n;
+        let frames: Vec<&[u8]> = data[4 + 4 * n..].chunks_exact(at + 0x290).collect();
+        let ball = |k: usize| &frames[k][at..];
+        let (mut fl, shot) = load(ball(124));
+        fl.step_plane(&shot, &COURTS[7], materials[0]);
+        fl.step_world(&shot, &COURTS[7], &world, &materials);
+        same(&fl, ball(125), &format!("{d}: struck frame"));
+        let (mut fl, shot) = load(ball(125));
+        fl.step_world(&shot, &COURTS[7], &world, &materials);
+        same(&fl, ball(126), &format!("{d}: frame after"));
+    }
 }

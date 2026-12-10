@@ -20,8 +20,8 @@ fn root() -> &'static str {
     concat!(env!("CARGO_MANIFEST_DIR"), "/../..")
 }
 
-fn table() -> Option<Vec<AiParams>> {
-    let mut iso = fixture::iso().ok()?;
+fn table(disc: &fixture::Disc) -> Option<Vec<AiParams>> {
+    let mut iso = disc.iso();
     let data = iso.read("PCDATA/PCDATA.XB").ok()?;
     let arc = Archive::parse(&data).ok()?;
     let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv"))?;
@@ -65,9 +65,9 @@ impl Mt {
 }
 
 /// Replays every call of a fixture; returns (reach searches, tiered searches, calls that found the ball).
-fn replay(name: &str) -> Option<[usize; 3]> {
+fn replay(disc: &fixture::Disc, name: &str) -> Option<[usize; 3]> {
     let d = fixture::read(format!("{}/fixtures/{name}", root())).ok()?;
-    let table = table()?;
+    let table = table(disc)?;
     assert_eq!(&d[..4], b"AISR");
     let mt0 = Mt::of(&d[8..8 + MT_SIZE]);
     let mut o = 8 + MT_SIZE;
@@ -78,7 +78,7 @@ fn replay(name: &str) -> Option<[usize; 3]> {
         o += e.len() + REC;
         let (tag, before) = (u32_at(e, 0), u32_at(e, 0xc));
         assert_eq!(u32_at(x, 0), tag | 0x100);
-        let at = format!("{name} v{} tag {tag}", u32_at(e, 8));
+        let at = format!("{}: {name} v{} tag {tag}", disc.name(), u32_at(e, 8));
         let arg = |k: usize| u32_at(e, 0x10 + 4 * k);
         let stack = |k: usize| e[0x30 + 4 * k] != 0;
         let row = &table[((u32_at(e, 0x40 + 0xc) - TABLE) / RECORD) as usize];
@@ -160,14 +160,18 @@ fn replay(name: &str) -> Option<[usize; 3]> {
 
 #[test]
 fn doubles_searches_match_the_game() {
-    let Some(n) = replay("ai_search_s05.bin") else { return };
-    eprintln!("reach searches, tiered searches, found: {n:?}");
-    assert!(n[1] > 0 && n[2] > 0, "{n:?}");
+    for disc in fixture::discs() {
+        let Some(n) = replay(&disc, "ai_search_s05.bin") else { return };
+        eprintln!("{}: reach searches, tiered searches, found: {n:?}", disc.name());
+        assert!(n[1] > 0 && n[2] > 0, "{}: {n:?}", disc.name());
+    }
 }
 
 #[test]
 fn singles_searches_match_the_game() {
-    let Some(n) = replay("ai_search_singles.bin") else { return };
-    eprintln!("reach searches, tiered searches, found: {n:?}");
-    assert!(n[2] > 0, "{n:?}");
+    for disc in fixture::discs() {
+        let Some(n) = replay(&disc, "ai_search_singles.bin") else { return };
+        eprintln!("{}: reach searches, tiered searches, found: {n:?}", disc.name());
+        assert!(n[2] > 0, "{}: {n:?}", disc.name());
+    }
 }

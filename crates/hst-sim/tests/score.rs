@@ -1,9 +1,13 @@
 //! Score, rotation and ends. Unit cases from the original's rules, plus a replay of every point of the user's
 //! round1 recording (fixture `fixtures/round1.bin` from `tools/record_p2m2.py`, not in git; skipped when
 //! absent): each point's winner is read from the recorded score and fed through `Score`, which must then match
-//! the recorded points, games, sets, rotation, ends, server, receiver and court side exactly.
+//! the recorded points, games, sets, rotation, ends, server, receiver and court side exactly. The point-over and
+//! change-ends flow runs on each disc present, with that release's recording where one exists (European: M177's
+//! CPU-only doubles match, `fixtures/m169/`).
 
-use hst_data::fixture;
+use hst_data::exe::Release;
+use hst_data::fixture::{self, Disc};
+use hst_sim::build::Build;
 use hst_sim::replay::{Frame, frames};
 use hst_sim::score::{Event, Rules, Score};
 
@@ -399,8 +403,9 @@ fn tick(f: Frame) -> u32 {
 /// The point-over phase entered at `frames[0]`, run through `PostPoint` fed the recorded score and rally block
 /// at the decision: faults, points and games must match every game tick (gm+0x58), and the next phase must be
 /// asked for on the game's tick. `settle`: the tick the umpire's call line ends (`None`: it never does, the
-/// countdown settles the call). A face-button press on port 0 is a human's press. Err: what differed.
-fn post_point(frames: &[Frame], t: &hst_data::exe::ScoreboardTiming, settle: Option<u32>) -> Result<u32, String> {
+/// countdown settles the call). A face-button press on port 0 is a human's press. `build`: the flow's timing
+/// (`PostPoint::in_build`). Err: what differed.
+fn post_point(frames: &[Frame], t: &hst_data::exe::ScoreboardTiming, build: Build, settle: Option<u32>) -> Result<u32, String> {
     use hst_sim::flow::{Next, PostPoint};
     let f = frames[0];
     let mut score = score_at(f);
@@ -413,7 +418,7 @@ fn post_point(frames: &[Frame], t: &hst_data::exe::ScoreboardTiming, settle: Opt
         2 => Some(Event::Set),
         _ => None,
     };
-    let mut pp = PostPoint::called(event, rally.judge(body).call, t);
+    let mut pp = PostPoint::called(event, rally.judge(body).call, t).in_build(build);
     let (mut asked, mut prev) = (None, f);
     for &s in frames {
         let press = s.pad(0).buttons & !prev.pad(0).buttons & 0xf000 != 0;
@@ -446,39 +451,42 @@ fn post_point(frames: &[Frame], t: &hst_data::exe::ScoreboardTiming, settle: Opt
 
 /// Every point-over phase of a recording (from the phase's entry; the match-over point and its instant replay
 /// left out, P0b4c/P0b4d): those without a call must match as recorded; a called one must match for one tick
-/// where her call line ends (not recorded: searched from 1 to the call's countdown), or on the countdown alone (0). Returns (phases, called
-/// phases' line ends by call).
-fn post_points(frames: &[Frame], t: &hst_data::exe::ScoreboardTiming) -> (usize, Vec<(u8, u32)>) {
-    let (mut checked, mut lines) = (0, Vec::new());
+/// where her call line ends (not recorded: searched from 1 to the call's countdown), or on the countdown alone (0).
+/// Returns (phases, those that differ, called phases' line ends by call).
+fn post_points(frames: &[Frame], t: &hst_data::exe::ScoreboardTiming, build: Build) -> (usize, Vec<String>, Vec<(u8, u32)>) {
+    let (mut checked, mut bad, mut lines) = (0, Vec::new(), Vec::new());
     for k in 1..frames.len() {
         let (a, f) = (frames[k - 1], frames[k]);
         if !(f.gm()[0x55] == 4 && a.gm()[0x55] != 4) || score_at(f).match_over {
             continue;
         }
         let call = rally_block(f).judge(Some(rd(f, 0x42305c)).filter(|&p| p >= 0)).call;
-        if call == 0 || call == 6 {
-            post_point(&frames[k..], t, None).unwrap_or_else(|e| panic!("vsync {}: {e}", f.vsync()));
-        } else {
-            // a line that outlasts the countdown: the call runs on its countdown (pushed as line end 0)
-            let line = (1..=t.call_wait[call as usize] as u32).find(|&v| post_point(&frames[k..], t, Some(v)).is_ok());
-            let line = line.or_else(|| post_point(&frames[k..], t, None).is_ok().then_some(0));
-            let line = line.unwrap_or_else(|| panic!("vsync {}: call {call}: {}", f.vsync(), post_point(&frames[k..], t, None).unwrap_err()));
-            lines.push((call, line));
-        }
         checked += 1;
+        if call == 0 || call == 6 {
+            if let Err(e) = post_point(&frames[k..], t, build, None) {
+                bad.push(format!("vsync {}: {e}", f.vsync()));
+            }
+            continue;
+        }
+        // a line that outlasts the countdown: the call runs on its countdown (pushed as line end 0)
+        let line = (1..=t.call_wait[call as usize] as u32).find(|&v| post_point(&frames[k..], t, build, Some(v)).is_ok());
+        match line.or_else(|| post_point(&frames[k..], t, build, None).is_ok().then_some(0)) {
+            Some(v) => lines.push((call, v)),
+            None => bad.push(format!("vsync {}: call {call}: {}", f.vsync(), post_point(&frames[k..], t, build, None).unwrap_err())),
+        }
     }
-    (checked, lines)
+    (checked, bad, lines)
 }
 
-/// The scoreboard timing for the region's language and the match's umpire; `ee`: a save state's EE RAM to read them
-/// from (the language at 0x2ef110, the menu's umpire at 0x2ef7de), else 0 and 4 (English, umpire 4: slots 3 and 5).
-fn disc_timing(ee: Option<&[u8]>) -> Option<hst_data::exe::ScoreboardTiming> {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let cnf = fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")).ok()?;
-    let bin = fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")).ok()?;
-    // slot 3 (no RAM fixture): umpire 2 voice a, read live
-    let (voice, umpire) = ee.map_or((0, 2), |ram| (ram[0x2ef7df], ram[0x2ef7de]));
-    Some(hst_data::exe::Game::new(&cnf, &bin).unwrap().scoreboard_timing(voice, umpire))
+/// The scoreboard timing in `disc`'s program for the match's voice and umpire; `ee`: a save state's EE RAM to read
+/// them from (the menu's umpire at 0x2ef7de, its voice after it; the European program's menu bytes sit 0x14d00
+/// higher), else voice a and umpire 2 (slot 3, no RAM fixture: read live).
+fn disc_timing(disc: &Disc, ee: Option<&[u8]>) -> hst_data::exe::ScoreboardTiming {
+    let mut iso = disc.iso();
+    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+    let menu = if disc.release == Release::Europe { 0x2ef7de + 0x14d00 } else { 0x2ef7de };
+    let (voice, umpire) = ee.map_or((0, 2), |ram| (ram[menu + 1], ram[menu]));
+    hst_data::exe::Game::new(&cnf, &bin).unwrap().scoreboard_timing(voice, umpire)
 }
 
 /// The point-over phase of every point of the slot-5 bot match (P0b4, P12a): scored points, the umpire's
@@ -486,41 +494,67 @@ fn disc_timing(ee: Option<&[u8]>) -> Option<hst_data::exe::ScoreboardTiming> {
 /// for a new game and the next phase (serve or change ends) asked on the game's own ticks (gm+0x58); every
 /// change-ends phase lasts `CHANGE_ENDS`. Same for `1p3goodcpus.bin` (umpire 2), where a human's press ends the
 /// phase once the score has settled. The umpire (her call countdowns) comes from each match's save-state RAM.
+///
+/// On the European disc, M177's bot match (`fixtures/m169/eu-bot-match.bin`) on the European flow
+/// (`PostPoint::in_build`, `flow::change_ends`): the scoreboard pauses 25 ticks (not 30), a score stays up its
+/// hold × 50 ticks, the call sprite's hold and fade stay the US ticks while her line (5/6 as many ticks) settles it
+/// sooner, the change-ends cut is 66 ticks; the scoreboard's waits and show steps are the US table's, read at the
+/// European GAME.BIN's offsets. Every point, game and change of ends asks for the next phase on the game's own tick
+/// (134 ticks a point, 255 a game, 67 a change of ends); the US flow misses most of them.
 #[test]
 fn match_s05_post_point() {
-    post_point_replay("match_s05", "slot5_ee", 30, 1);
-    post_point_replay("1p3goodcpus", "1p3goodcpus_ee", 4, 0);
+    for disc in fixture::discs() {
+        match disc.release {
+            Release::Us => {
+                post_point_replay(&disc, "match_s05", "slot5_ee", Build::Us, 30, 1);
+                post_point_replay(&disc, "1p3goodcpus", "1p3goodcpus_ee", Build::Us, 4, 0);
+            }
+            Release::Europe => post_point_replay(&disc, "m169/eu-bot-match", "m169/eu-bot-start_ee", Build::Europe, 30, 2),
+            Release::Japan => eprintln!("skipped on {}: no match recording of its game", disc.name()),
+        }
+    }
 }
 
-fn post_point_replay(name: &str, ee: &str, min: usize, min_changes: usize) {
-    use hst_sim::flow::CHANGE_ENDS;
+fn post_point_replay(disc: &Disc, name: &str, ee: &str, build: Build, min: usize, min_changes: usize) {
     use hst_sim::replay::frames_live;
+    let d = disc.name();
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
     let (Ok(data), Ok(ram)) = (fixture::read(format!("{dir}/{name}.bin")), fixture::read(format!("{dir}/{ee}.bin"))) else {
         return fixture::skip(format_args!("{name}.bin or {ee}.bin absent, skipped"));
     };
-    let Some(timing) = disc_timing(Some(&ram)) else { return };
+    let timing = disc_timing(disc, Some(&ram));
     let frames = frames_live(&data);
     let mut changes = 0;
     for k in 1..frames.len() {
         let (a, f) = (frames[k - 1], frames[k]);
         if f.gm()[0x55] == 1 && a.gm()[0x55] != 1 {
             let end = frames[k..].iter().find(|s| s.gm()[0x56] != 0xff).unwrap();
-            assert_eq!((end.gm()[0x56], tick(*end)), (2, CHANGE_ENDS + 1), "vsync {}: change ends", f.vsync());
+            assert_eq!((end.gm()[0x56], tick(*end)), (2, hst_sim::flow::change_ends(build) + 1), "{d}: {name} vsync {}: change ends", f.vsync());
             changes += 1;
         }
     }
-    let (checked, lines) = post_points(&frames, &timing);
-    eprintln!("{name}: {checked} point-over phases (call line ends {lines:?}), {changes} change-ends phases");
-    assert!(checked > min && !lines.is_empty() && changes >= min_changes);
-    if name == "match_s05" {
-        // umpire 4 a's line calls (out, fault, double fault, let, out after net; hst-base's `call_clips`): each
-        // heard stopping `VOICE_LAG` ticks after its clip, a tick sooner now and then (the driver isn't frame-locked)
-        let clip = [0, 34, 39, 54, 30, 32];
-        let after = |&(c, v): &(u8, u32)| v - clip[c as usize];
-        let lag = hst_sim::umpire::VOICE_LAG;
-        assert!(lines.iter().all(|l| after(l) == lag || after(l) == lag - 1), "{lines:?}");
-        assert!(lines.iter().filter(|l| after(l) == lag).count() * 2 > lines.len(), "{lines:?}");
+    let (checked, bad, lines) = post_points(&frames, &timing, build);
+    eprintln!("{d}: {name}: {checked} point-over phases (call line ends {lines:?}), {changes} change-ends phases");
+    assert!(bad.is_empty(), "{d}: {name}: {} off:\n{}", bad.len(), bad.join("\n"));
+    assert!(checked > min && !lines.is_empty() && changes >= min_changes, "{d}: {name}: {checked} {changes}");
+    // the umpire's line calls (out, fault, double fault, let, out after net; hst-base's `call_clips`) in frames of
+    // audio at 60 Hz, as many ticks at 60 Hz and 5/6 as many (integer) at 50: each heard stopping `VOICE_LAG` ticks
+    // after its clip, a tick sooner now and then (the driver isn't frame-locked)
+    let clip = match name {
+        "match_s05" => [0, 34, 39, 54, 30, 32],
+        "m169/eu-bot-match" => {
+            assert_eq!(ram[0x2ef7de + 0x14d00], 0, "{d}: the call clips below are umpire 0's");
+            [0, 28, 29, 47, 29, 29].map(|n: u32| n * 50 / 60)
+        }
+        _ => return,
+    };
+    let after = |&(c, v): &(u8, u32)| v - clip[c as usize];
+    let lag = hst_sim::umpire::VOICE_LAG;
+    assert!(lines.iter().all(|l| after(l) == lag || after(l) == lag - 1), "{d}: {lines:?}");
+    assert!(lines.iter().filter(|l| after(l) == lag).count() * 2 > lines.len(), "{d}: {lines:?}");
+    if build == Build::Europe {
+        let (_, us_bad, _) = post_points(&frames, &timing, Build::Us);
+        assert!(us_bad.len() * 2 > checked, "{d}: the US flow matched {} of {checked}", checked - us_bad.len());
     }
 }
 
@@ -530,12 +564,16 @@ fn post_point_replay(name: &str, ee: &str, min: usize, min_changes: usize) {
 fn human_post_point() {
     use hst_sim::replay::frames_live;
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let (Ok(data), Some(timing)) = (fixture::read(format!("{dir}/new_recording.bin")), disc_timing(None)) else {
-        return fixture::skip(format_args!("new_recording.bin or disc files absent, skipped"));
+    let Ok(data) = fixture::read(format!("{dir}/new_recording.bin")) else {
+        return fixture::skip(format_args!("new_recording.bin absent, skipped"));
     };
-    let (checked, lines) = post_points(&frames_live(&data), &timing);
-    eprintln!("new_recording: {checked} point-over phases (call line ends {lines:?})");
-    assert!(checked >= 8);
+    for disc in fixture::discs() {
+        let d = disc.name();
+        let (checked, bad, lines) = post_points(&frames_live(&data), &disc_timing(&disc, None), Build::Us);
+        eprintln!("{d}: new_recording: {checked} point-over phases (call line ends {lines:?})");
+        assert!(bad.is_empty(), "{d}: {}", bad.join("\n"));
+        assert!(checked >= 8, "{d}");
+    }
 }
 
 /// Every serve set-up of the slot-5 doubles match: all four players placed exactly where the game put them
@@ -688,20 +726,22 @@ fn match_s05_match_over() {
     let (Ok(data), Ok(ram)) = (fixture::read(format!("{dir}/match_s05.bin")), fixture::read(format!("{dir}/slot5_ee.bin"))) else {
         return fixture::skip(format_args!("match_s05.bin or slot5_ee.bin absent, skipped"));
     };
-    let Some(t) = disc_timing(Some(&ram)) else { return };
     let frames = frames_live(&data);
     let k = (1..frames.len()).rev().find(|&k| frames[k].gm()[0x55] == 4 && frames[k - 1].gm()[0x55] != 4).unwrap();
     assert!(score_at(frames[k]).match_over, "the last point-over phase ends the match");
-    // the tick the match call starts: the pause's end
-    let (mut score, mut rally) = (score_at(frames[k]), rally_block(frames[k]));
-    let mut pp = PostPoint::new(Event::Set);
-    while !pp.calling_match {
-        assert!(pp.step(&mut score, &mut rally, &t).is_none());
+    for disc in fixture::discs() {
+        let (t, d) = (disc_timing(&disc, Some(&ram)), disc.name());
+        // the tick the match call starts: the pause's end
+        let (mut score, mut rally) = (score_at(frames[k]), rally_block(frames[k]));
+        let mut pp = PostPoint::new(Event::Set);
+        while !pp.calling_match {
+            assert!(pp.step(&mut score, &mut rally, &t).is_none(), "{d}");
+        }
+        let call = pp.tick - 1;
+        assert_eq!(call, 31, "{d}");
+        let heard = call + 58 + hst_sim::umpire::VOICE_LAG - 1;
+        assert_eq!(post_point(&frames[k..], &t, Build::Us, Some(heard + 1)), Ok(heard + 1), "{d}");
+        // a voice heard stopping any earlier asks earlier
+        assert!(post_point(&frames[k..], &t, Build::Us, Some(heard)).is_err(), "{d}");
     }
-    let call = pp.tick - 1;
-    assert_eq!(call, 31);
-    let heard = call + 58 + hst_sim::umpire::VOICE_LAG - 1;
-    assert_eq!(post_point(&frames[k..], &t, Some(heard + 1)), Ok(heard + 1));
-    // a voice heard stopping any earlier asks earlier
-    assert!(post_point(&frames[k..], &t, Some(heard)).is_err());
 }

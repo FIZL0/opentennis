@@ -15,47 +15,47 @@ fn f(b: &[u8], o: usize) -> f32 {
 
 #[test]
 fn intro_cameras() {
-    let Ok(mut iso) = fixture::iso() else {
-        return fixture::skip(format_args!("ISO absent, skipped"));
-    };
-    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
-    let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
-    let mut recorded = 0;
-    for n in 1..=11 {
-        let cmn = iso.read(&format!("COURT/{n:02}/CMN.XB")).unwrap();
-        let arc = Archive::parse(&cmn).unwrap();
-        let e = arc.entries.iter().find(|e| e.name.ends_with(&format!("cam_c{n:02}_00.dat"))).unwrap();
-        let dat = arc.read(e).unwrap();
-        // every record's eye, roll and fov reached at the end of its move (a cut lands two frames after the last
-        // move ends)
-        let mut sh = Shot::intro(&shots, &dat);
-        let mut at = 0;
-        for (i, r) in dat.as_chunks::<40>().0.iter().enumerate() {
-            let time = (i16::from_le_bytes([r[0], r[1]]) as u32).max(2 * (i > 0) as u32);
-            for _ in 0..time {
-                sh.step(Shot::court);
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
+        let mut recorded = 0;
+        for n in 1..=11 {
+            let cmn = iso.read(&format!("COURT/{n:02}/CMN.XB")).unwrap();
+            let arc = Archive::parse(&cmn).unwrap();
+            let e = arc.entries.iter().find(|e| e.name.ends_with(&format!("cam_c{n:02}_00.dat"))).unwrap();
+            let dat = arc.read(e).unwrap();
+            // every record's eye, roll and fov reached at the end of its move (a cut lands two frames after the last
+            // move ends)
+            let mut sh = Shot::intro(&shots, &dat);
+            let mut at = 0;
+            for (i, r) in dat.as_chunks::<40>().0.iter().enumerate() {
+                let time = (i16::from_le_bytes([r[0], r[1]]) as u32).max(2 * (i > 0) as u32);
+                for _ in 0..time {
+                    sh.step(Shot::court);
+                }
+                at += time;
+                let v = sh.view();
+                let want = [f(r, 0xc), f(r, 0x10), f(r, 0x14)];
+                for i in 0..3 {
+                    assert!((v.eye[i] - want[i]).abs() < 2e-3 * (1.0 + want[i].abs()), "{d}: court {n} frame {at}: eye {:?} vs {want:?}", v.eye);
+                }
+                assert!((v.fov - f(r, 0x24) * 0.008726646).abs() < 1e-5, "{d}: court {n} frame {at}: fov");
+                assert!((sh.ch(7) - f(r, 0x20) * 0.017453292).abs() < 1e-5, "{d}: court {n} frame {at}: roll");
             }
-            at += time;
-            let v = sh.view();
-            let want = [f(r, 0xc), f(r, 0x10), f(r, 0x14)];
-            for i in 0..3 {
-                assert!((v.eye[i] - want[i]).abs() < 2e-3 * (1.0 + want[i].abs()), "court {n} frame {at}: eye {:?} vs {want:?}", v.eye);
+            let cuts = dat.as_chunks::<40>().0.iter().skip(1).filter(|r| r[0] == 0 && r[1] == 0).count() as u32;
+            assert_eq!(at, cutaway::intro_frames(&dat) + 2 * cuts, "{d}");
+            let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
+            let rec = [format!("{root}/b42/cam_c{n:02}.bin"), format!("{root}/b42d/cam_c{n:02}.bin")]
+                .iter()
+                .find_map(|p| std::fs::read(fixture::path(p)).ok());
+            if let Some(rec) = rec {
+                follows(n, &shots, &dat, &rec);
+                recorded += 1;
             }
-            assert!((v.fov - f(r, 0x24) * 0.008726646).abs() < 1e-5, "court {n} frame {at}: fov");
-            assert!((sh.ch(7) - f(r, 0x20) * 0.017453292).abs() < 1e-5, "court {n} frame {at}: roll");
         }
-        let cuts = dat.as_chunks::<40>().0.iter().skip(1).filter(|r| r[0] == 0 && r[1] == 0).count() as u32;
-        assert_eq!(at, cutaway::intro_frames(&dat) + 2 * cuts);
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-        let rec = [format!("{root}/b42/cam_c{n:02}.bin"), format!("{root}/b42d/cam_c{n:02}.bin")]
-            .iter()
-            .find_map(|p| std::fs::read(fixture::path(p)).ok());
-        if let Some(rec) = rec {
-            follows(n, &shots, &dat, &rec);
-            recorded += 1;
-        }
+        eprintln!("{recorded} courts recorded");
     }
-    eprintln!("{recorded} courts recorded");
 }
 
 /// Court `n`'s recorded shot camera (`rec`) against the port's, every sample up to the shot's end.

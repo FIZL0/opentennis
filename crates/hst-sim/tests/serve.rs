@@ -1,8 +1,11 @@
 //! The serve against every serve of the live doubles matches (`MATCHES`): toss release point, apex and launch
 //! velocity, and the contact frame the swing press locks onto. Per-player timing tables, the line-up, hands and
-//! court come from each match's save state's RAM.
+//! court come from each match's save state's RAM. The European program's tosses rise at its own 50 Hz gravity,
+//! checked on its own recording (`fixtures/m169/`); the disc tests run on each disc present.
 
+use hst_data::exe::Release;
 use hst_data::fixture;
+use hst_sim::build::Build;
 use hst_sim::ball::{Ball, COURTS, Flight, Params, Shot};
 use hst_sim::replay::{Frame, frames_live};
 use hst_sim::serve::{self, ServeData, Toss};
@@ -101,10 +104,42 @@ fn ram_data(ram: &[u8], p: usize, fr: Frame) -> ServeData {
     }
 }
 
+/// Each release's recorded matches present: (release, name, recording, its save state's RAM where the serve data is
+/// read from it, least tosses). US: `MATCHES`. European: M177's CPU-only doubles match on its disc
+/// (`fixtures/m169/eu-bot-match.bin`, Alpine Heights), whose tosses leave the hand at the European toss gravity's
+/// speed (0.9 × 9.8 / 2500 per frame², bits 3b673604); its RAM image (another program's addresses) isn't read, so
+/// only the launch velocity from the recorded hand and apex is checked there. Japanese: no recording of its serves.
+fn serve_matches() -> Vec<(Release, &'static str, Vec<u8>, Option<Vec<u8>>, i32)> {
+    let mut all: Vec<_> = matches().into_iter().map(|(m, d, r)| (Release::Us, m, d, Some(r), if m == "match_s05.bin" { 30 } else { 5 })).collect();
+    if let Ok(d) = fixture::read("fixtures/m169/eu-bot-match.bin") {
+        all.push((Release::Europe, "eu-bot-match.bin", d, None, 40));
+    }
+    all
+}
+
 #[test]
 fn match_s05_serves() {
-    for (name, data, ram) in matches() {
+    for (release, name, data, ram, least) in serve_matches() {
+        let build = if release == Release::Europe { Build::Europe } else { Build::Us };
         let frames = frames_live(&data);
+        let Some(ram) = ram else {
+            let mut tosses = 0;
+            for w in frames.windows(2) {
+                let (a, fr) = (w[0], w[1]);
+                for p in 0..4 {
+                    if pu8(fr, p, 0x3ec0) == 1 && pu8(a, p, 0x3ec0) == 0 {
+                        let (hand, apex) = ([0x3eb0, 0x3eb4, 0x3eb8].map(|o| fr.player_f32(p, o)), [0x3e90, 0x3e94, 0x3e98].map(|o| fr.player_f32(p, o)));
+                        let vel = serve::toss_velocity_in(hand, apex, build.toss_gravity());
+                        let want = v3(fr.live_ball(), 0x130);
+                        assert_eq!(vel.map(f32::to_bits), want.map(f32::to_bits), "{name} vsync {} p{p}: toss velocity {vel:?} vs {want:?}", fr.vsync());
+                        tosses += 1;
+                    }
+                }
+            }
+            eprintln!("{name}: {tosses} tosses bit-exact");
+            assert!(tosses > least, "{name}: {tosses}");
+            continue;
+        };
         let (mut tosses, mut swings, mut misses, mut lefty, mut under, mut carol) = (0, 0, 0, 0, 0, 0);
         for k in 1..frames.len() {
             let (a, fr) = (frames[k - 1], frames[k]);
@@ -123,7 +158,7 @@ fn match_s05_serves() {
                     let rec_apex = [0x3e90, 0x3e94, 0x3e98].map(|o| fr.player_f32(p, o));
                     assert_eq!([hand, apex].map(|v| v.map(f32::to_bits)), [rec_hand, rec_apex].map(|v| v.map(f32::to_bits)), "{name} vsync {} p{p} (character {}) {toss:?}: hand {hand:?} vs {rec_hand:?}, apex {apex:?} vs {rec_apex:?}", fr.vsync(), character(&ram, p));
                     carol += (character(&ram, p) == 6) as i32;
-                    let vel = serve::toss_velocity(rec_hand, rec_apex);
+                    let vel = serve::toss_velocity_in(rec_hand, rec_apex, build.toss_gravity());
                     let rec_vel = v3(fr.live_ball(), 0x130);
                     assert_eq!(vel.map(f32::to_bits), rec_vel.map(f32::to_bits), "{name} vsync {} p{p}: toss velocity {vel:?} vs {rec_vel:?}", fr.vsync());
                     tosses += 1;
@@ -151,7 +186,7 @@ fn match_s05_serves() {
         eprintln!("{name}: {tosses} tosses ({carol} Carol's, left-handed), {swings} swings ({lefty} left-handed, {under} underhand), {misses} misses");
         assert_eq!(misses, 0, "{name}");
         // 1p3goodcpus: Carol (left-handed) serves all five, the underhand one at vsync ~20479
-        let (n, l) = if name == "match_s05.bin" { (30, 0) } else { (5, 5) };
+        let (n, l) = (least, if name == "match_s05.bin" { 0 } else { 5 });
         assert!(tosses >= n && swings >= n && lefty >= l && carol >= l && under >= 1, "{name}: {tosses} tosses ({carol} Carol's), {swings} swings, {lefty} left-handed, {under} underhand");
     }
 }
@@ -164,38 +199,40 @@ fn stance_ball_ram() {
     use hst_data::{ani, xb::Archive};
     use hst_sim::pose::Path;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
-    let Ok(mut iso) = fixture::iso() else { return };
-    let mut seen = 0;
-    for s in ["s03", "s04", "s05", "s08", "s09"] {
-        let Ok(ram) = fixture::read(format!("{root}fixtures/ram/{s}.bin")) else { return };
-        let u = |a: usize| u32::from_le_bytes(ram[(a & 0x1ff_ffff)..][..4].try_into().unwrap()) as usize;
-        let fr = |a: usize| f32::from_bits(u(a) as u32);
-        let gm = u(0x422f80);
-        for p in 0..4 {
-            let pl = u(gm + 0xa8 + 4 * p);
-            let an = u(pl + 0x54);
-            if ram[(pl + 0x3fa4) & 0x1ff_ffff] != 1 || ram[(pl + 0x3fa6) & 0x1ff_ffff] != 0 || u(an + 0x20) != 0x20 {
-                continue;
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let mut seen = 0;
+        for s in ["s03", "s04", "s05", "s08", "s09"] {
+            let Ok(ram) = fixture::read(format!("{root}fixtures/ram/{s}.bin")) else { return };
+            let u = |a: usize| u32::from_le_bytes(ram[(a & 0x1ff_ffff)..][..4].try_into().unwrap()) as usize;
+            let fr = |a: usize| f32::from_bits(u(a) as u32);
+            let gm = u(0x422f80);
+            for p in 0..4 {
+                let pl = u(gm + 0xa8 + 4 * p);
+                let an = u(pl + 0x54);
+                if ram[(pl + 0x3fa4) & 0x1ff_ffff] != 1 || ram[(pl + 0x3fa6) & 0x1ff_ffff] != 0 || u(an + 0x20) != 0x20 {
+                    continue;
+                }
+                let rows: [[f32; 4]; 3] = std::array::from_fn(|r| std::array::from_fn(|k| fr(pl + 0x3d40 + 16 * r + 4 * k)));
+                let pos = [0, 4, 8].map(|o| fr(pl + 0x3d70 + o));
+                let want = [0, 4, 8].map(|o| u(u(pl + 0x13fc) + 0xb0 + 0x30 + o) as u32);
+                let t = fr(an + 0x38);
+                // the track's character: whichever one's ball track lands on the ball
+                let hit = (0..16).find(|&c| {
+                    let Ok(data) = iso.read(&format!("PCANI/PC{c:02}ANI.XB")) else { return false };
+                    let arc = Archive::parse(&data).unwrap();
+                    let stem = ani::motion_name(52, c).unwrap();
+                    let Some(e) = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))) else { return false };
+                    let path = Path::new(&ani::parse(&arc.read(e).unwrap()).unwrap()).unwrap();
+                    serve::stance_ball(path.at(t), rows, pos).map(f32::to_bits) == want
+                });
+                assert!(hit.is_some(), "{d}: {s} p{p} t {t}: no character's ball track gives {:?}", want.map(f32::from_bits));
+                eprintln!("{s} p{p}: character {} at t {t}", hit.unwrap());
+                seen += 1;
             }
-            let rows: [[f32; 4]; 3] = std::array::from_fn(|r| std::array::from_fn(|k| fr(pl + 0x3d40 + 16 * r + 4 * k)));
-            let pos = [0, 4, 8].map(|o| fr(pl + 0x3d70 + o));
-            let want = [0, 4, 8].map(|o| u(u(pl + 0x13fc) + 0xb0 + 0x30 + o) as u32);
-            let t = fr(an + 0x38);
-            // the track's character: whichever one's ball track lands on the ball
-            let hit = (0..16).find(|&c| {
-                let Ok(data) = iso.read(&format!("PCANI/PC{c:02}ANI.XB")) else { return false };
-                let arc = Archive::parse(&data).unwrap();
-                let stem = ani::motion_name(52, c).unwrap();
-                let Some(e) = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))) else { return false };
-                let path = Path::new(&ani::parse(&arc.read(e).unwrap()).unwrap()).unwrap();
-                serve::stance_ball(path.at(t), rows, pos).map(f32::to_bits) == want
-            });
-            assert!(hit.is_some(), "{s} p{p} t {t}: no character's ball track gives {:?}", want.map(f32::from_bits));
-            eprintln!("{s} p{p}: character {} at t {t}", hit.unwrap());
-            seen += 1;
         }
+        assert!(seen >= 2, "{d}");
     }
-    assert!(seen >= 2);
 }
 
 /// Each match player's toss hand and racket (`ServeData`, kept in RAM at +0x1840..+0x18e0) sampled from their
@@ -205,34 +242,36 @@ fn stance_ball_ram() {
 fn toss_setup_ram() {
     use hst_data::{ani, mdl, xb::Archive};
     use hst_sim::pose::{Clip, Skeleton};
-    let Ok(mut iso) = fixture::iso() else { return };
-    let (mut seen, mut exact) = (0, 0);
-    for (name, _, ram) in matches() {
-        for p in 0..4 {
-            let c = character(&ram, p);
-            let arc_data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-            let arc = Archive::parse(&arc_data).unwrap();
-            let md = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
-            let marc = Archive::parse(&md).unwrap();
-            let m = mdl::parse(&marc.read(marc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(".mdl")).unwrap()).unwrap()).unwrap();
-            let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
-            let clip = |k: usize| {
-                let stem = ani::motion_name(k, c).unwrap();
-                Clip::new(&sk, &ani::parse(&arc.read(arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).unwrap()).unwrap()).unwrap())
-            };
-            let obj = ru(&ram, ru(&ram, 0x422f80) + 0xa8 + 4 * p);
-            let bits = |o: usize, n: usize| (0..n).map(|k| ru(&ram, obj + o + 4 * k) as u32).collect::<Vec<_>>();
-            for (k, hand_at, racket_at) in [(0x23, 0x1840, 0x1860), (0x24, 0x1850, 0x18a0)] {
-                let (hand, racket) = serve::toss_setup(&sk, &clip(k), &clip(k + 2));
-                let off = |got: &[f32], want: Vec<u32>| got.iter().zip(want).map(|(g, w)| (g - f32::from_bits(w)).abs()).fold(0.0, f32::max);
-                let e = off(&hand, bits(hand_at, 4)).max(off(racket.as_flattened(), bits(racket_at, 16)));
-                assert!(e < 1e-5, "{name} p{p} character {c} motions {k:#x}/{:#x}: off by {e:e}", k + 2);
-                exact += (e == 0.0) as i32;
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (mut seen, mut exact) = (0, 0);
+        for (name, _, ram) in matches() {
+            for p in 0..4 {
+                let c = character(&ram, p);
+                let arc_data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
+                let arc = Archive::parse(&arc_data).unwrap();
+                let md = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
+                let marc = Archive::parse(&md).unwrap();
+                let m = mdl::parse(&marc.read(marc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(".mdl")).unwrap()).unwrap()).unwrap();
+                let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
+                let clip = |k: usize| {
+                    let stem = ani::motion_name(k, c).unwrap();
+                    Clip::new(&sk, &ani::parse(&arc.read(arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).unwrap()).unwrap()).unwrap())
+                };
+                let obj = ru(&ram, ru(&ram, 0x422f80) + 0xa8 + 4 * p);
+                let bits = |o: usize, n: usize| (0..n).map(|k| ru(&ram, obj + o + 4 * k) as u32).collect::<Vec<_>>();
+                for (k, hand_at, racket_at) in [(0x23, 0x1840, 0x1860), (0x24, 0x1850, 0x18a0)] {
+                    let (hand, racket) = serve::toss_setup(&sk, &clip(k), &clip(k + 2));
+                    let off = |got: &[f32], want: Vec<u32>| got.iter().zip(want).map(|(g, w)| (g - f32::from_bits(w)).abs()).fold(0.0, f32::max);
+                    let e = off(&hand, bits(hand_at, 4)).max(off(racket.as_flattened(), bits(racket_at, 16)));
+                    assert!(e < 1e-5, "{d}: {name} p{p} character {c} motions {k:#x}/{:#x}: off by {e:e}", k + 2);
+                    exact += (e == 0.0) as i32;
+                }
+                seen += 1;
             }
-            seen += 1;
         }
+        eprintln!("{seen} players' toss setups, {exact} of {} overhand/underhand pairs bit-exact", 2 * seen);
     }
-    eprintln!("{seen} players' toss setups, {exact} of {} overhand/underhand pairs bit-exact", 2 * seen);
 }
 
 /// The held ball through the slot-5 match's serves: `anim_s05.bin` (each player's motion and sampled time) beside
@@ -249,54 +288,56 @@ fn anim_s05_held_ball() {
     let (Ok(anim), Ok(mdata)) = (fixture::read(format!("{dir}fixtures/anim_s05.bin")), fixture::read(format!("{dir}fixtures/match_s05.bin"))) else {
         return fixture::skip(format_args!("fixtures absent, skipped"));
     };
-    let Ok(mut iso) = fixture::iso() else { return };
-    struct Char { sk: Skeleton, clips: std::collections::HashMap<usize, Clip>, ball: Path, finger: usize }
-    let chars: Vec<Char> = CHARS.iter().map(|&c| {
-        let arc_data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-        let arc = Archive::parse(&arc_data).unwrap();
-        let get = |m: usize| { let stem = ani::motion_name(m, c).unwrap(); ani::parse(&arc.read(arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).unwrap()).unwrap()).unwrap() };
-        let md = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
-        let marc = Archive::parse(&md).unwrap();
-        let m = mdl::parse(&marc.read(marc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(".mdl")).unwrap()).unwrap()).unwrap();
-        let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
-        let clips = (0x20..=0x24).map(|k| (k, Clip::new(&sk, &get(k)))).collect();
-        let finger = sk.names.iter().position(|n| n.contains("LFinger21")).unwrap();
-        Char { ball: Path::new(&get(52)).unwrap(), clips, finger, sk }
-    }).collect();
-    const S: usize = 4 + 0x100 + 4 * 0x484;
-    let frames = frames_live(&mdata);
-    let (mut stance, mut hand, mut bounces) = (0, 0, 0);
-    for k in 0..(anim.len() / S).min(frames.len() - 1) {
-        let fr = frames[k + 1];
-        for p in 0..4 {
-            let blk = &anim[k * S + 0x104 + p * 0x484..][..0x484];
-            let pos = fr.player_pos(p);
-            // a serve's first frame still has the ball where the point ended
-            let first = k == 0 || anim[(k - 1) * S + 0x104 + p * 0x484 + 0x3a4] != 1;
-            if first || blk[0x3a4] != 1 || v3(blk, 0x170).map(f32::to_bits) != pos.map(f32::to_bits) {
-                continue;
-            }
-            let (mode, motion, t, old) = (blk[0x3a6], i(blk, 0x420) as usize, f(blk, 0x438), i(blk, 0x444));
-            let fading = i(blk, 0x448) != 0;
-            let rows: [[f32; 4]; 4] = std::array::from_fn(|r| std::array::from_fn(|c| fr.player_f32(p, 0x3d40 + 16 * r + 4 * c)));
-            let want = v3(fr.live_ball(), 0xe0);
-            let ch = &chars[p];
-            if mode == 0 && motion == 0x20 && !(fading && (old == 0x23 || old == 0x24)) {
-                let got = serve::stance_ball(ch.ball.at(t), [rows[0], rows[1], rows[2]], pos);
-                assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "k={k} p={p} t={t}");
-                stance += 1;
-                // the stance loop is the bounce: the track takes the ball down to the court (y up is negative, radius ~0.06) twice a loop
-                bounces += (got[1] > -0.07) as i32;
-            } else if (mode == 1 || (mode == 2 && blk[0x2c0] == 0 && blk[0x248] == 0)) && !fading && ch.clips.contains_key(&motion) {
-                let local = ch.clips[&motion].locals(&ch.sk, t);
-                let got = transform(&node_world(&ch.sk, &local, ch.finger, &rows), serve::HAND_BALL);
-                assert_eq!(got[..3].iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want.map(f32::to_bits), "k={k} p={p} motion {motion:#x} t={t}");
-                hand += 1;
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        struct Char { sk: Skeleton, clips: std::collections::HashMap<usize, Clip>, ball: Path, finger: usize }
+        let chars: Vec<Char> = CHARS.iter().map(|&c| {
+            let arc_data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
+            let arc = Archive::parse(&arc_data).unwrap();
+            let get = |m: usize| { let stem = ani::motion_name(m, c).unwrap(); ani::parse(&arc.read(arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).unwrap()).unwrap()).unwrap() };
+            let md = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
+            let marc = Archive::parse(&md).unwrap();
+            let m = mdl::parse(&marc.read(marc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(".mdl")).unwrap()).unwrap()).unwrap();
+            let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
+            let clips = (0x20..=0x24).map(|k| (k, Clip::new(&sk, &get(k)))).collect();
+            let finger = sk.names.iter().position(|n| n.contains("LFinger21")).unwrap();
+            Char { ball: Path::new(&get(52)).unwrap(), clips, finger, sk }
+        }).collect();
+        const S: usize = 4 + 0x100 + 4 * 0x484;
+        let frames = frames_live(&mdata);
+        let (mut stance, mut hand, mut bounces) = (0, 0, 0);
+        for k in 0..(anim.len() / S).min(frames.len() - 1) {
+            let fr = frames[k + 1];
+            for p in 0..4 {
+                let blk = &anim[k * S + 0x104 + p * 0x484..][..0x484];
+                let pos = fr.player_pos(p);
+                // a serve's first frame still has the ball where the point ended
+                let first = k == 0 || anim[(k - 1) * S + 0x104 + p * 0x484 + 0x3a4] != 1;
+                if first || blk[0x3a4] != 1 || v3(blk, 0x170).map(f32::to_bits) != pos.map(f32::to_bits) {
+                    continue;
+                }
+                let (mode, motion, t, old) = (blk[0x3a6], i(blk, 0x420) as usize, f(blk, 0x438), i(blk, 0x444));
+                let fading = i(blk, 0x448) != 0;
+                let rows: [[f32; 4]; 4] = std::array::from_fn(|r| std::array::from_fn(|c| fr.player_f32(p, 0x3d40 + 16 * r + 4 * c)));
+                let want = v3(fr.live_ball(), 0xe0);
+                let ch = &chars[p];
+                if mode == 0 && motion == 0x20 && !(fading && (old == 0x23 || old == 0x24)) {
+                    let got = serve::stance_ball(ch.ball.at(t), [rows[0], rows[1], rows[2]], pos);
+                    assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "{d}: k={k} p={p} t={t}");
+                    stance += 1;
+                    // the stance loop is the bounce: the track takes the ball down to the court (y up is negative, radius ~0.06) twice a loop
+                    bounces += (got[1] > -0.07) as i32;
+                } else if (mode == 1 || (mode == 2 && blk[0x2c0] == 0 && blk[0x248] == 0)) && !fading && ch.clips.contains_key(&motion) {
+                    let local = ch.clips[&motion].locals(&ch.sk, t);
+                    let got = transform(&node_world(&ch.sk, &local, ch.finger, &rows), serve::HAND_BALL);
+                    assert_eq!(got[..3].iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want.map(f32::to_bits), "{d}: k={k} p={p} motion {motion:#x} t={t}");
+                    hand += 1;
+                }
             }
         }
+        eprintln!("{stance} stance frames bit-exact ({bounces} on the court); {hand} hand frames bit-exact");
+        assert!(stance > 500 && hand > 50 && bounces > 20, "{d}");
     }
-    eprintln!("{stance} stance frames bit-exact ({bounces} on the court); {hand} hand frames bit-exact");
-    assert!(stance > 500 && hand > 50 && bounces > 20);
 }
 
 

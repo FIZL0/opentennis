@@ -148,53 +148,55 @@ fn latched_target(b: &Frame, k: usize) -> Target {
 /// latch is off in a motion that isn't a stroke doesn't call it (state and head as the clip left them).
 #[test]
 fn turns_the_head_like_the_game() {
-    let Ok(mut iso) = fixture::iso() else { return };
-    let Ok(data) = fixture::read("fixtures/b675/run1.bin") else { return fixture::skip("b675/run1.bin") };
-    let mut lengths = Lengths::new(&mut iso);
-    let rests: Vec<M4> = lengths.1.iter().map(rest).collect();
-    let all: Vec<Frame> = data.as_chunks::<LEN>().0.iter().map(|c| Frame(c)).collect();
-    let stroke = |m: i32| (0x10..=0x1f).contains(&m) || (0x25..=0x2a).contains(&m);
-    let (mut since, mut tracked, mut released, mut idle) = ([0usize; 4], 0, 0, 0);
-    for w in all.windows(3) {
-        let (a, b, c) = (&w[0], &w[1], &w[2]);
-        for k in 0..4 {
-            let (pa, pb) = (a.p(k), b.p(k));
-            since[k] = if pa.motion() != pb.motion() { 0 } else { since[k] + 1 };
-            if b.v() != a.v() + 1 || since[k] < 30 || b.hold() > 0 || a.hold() > 0 || c.p(k).motion() != pb.motion() {
-                continue;
-            }
-            // the head's position track has one key: its local row 3 is what the look wrote last tick
-            let mut clip = pb.clip();
-            clip[3] = m4(pa.head(), 0x80)[3];
-            let game = m4(pb.head(), 0x80);
-            let at = format!("v{} p{k} m{:#x}", b.v(), pb.motion());
-            let target = match (pa.latch() || pb.latch(), stroke(pb.motion())) {
-                (true, _) => latched_target(b, k),
-                (false, false) => {
-                    assert_eq!(pa.look(), pb.look(), "{at}: no call");
-                    assert_eq!(bits(&clip), bits(&game), "{at}: the clip's head");
-                    idle += 1;
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let Ok(data) = fixture::read("fixtures/b675/run1.bin") else { return fixture::skip("b675/run1.bin") };
+        let mut lengths = Lengths::new(&mut iso);
+        let rests: Vec<M4> = lengths.1.iter().map(rest).collect();
+        let all: Vec<Frame> = data.as_chunks::<LEN>().0.iter().map(|c| Frame(c)).collect();
+        let stroke = |m: i32| (0x10..=0x1f).contains(&m) || (0x25..=0x2a).contains(&m);
+        let (mut since, mut tracked, mut released, mut idle) = ([0usize; 4], 0, 0, 0);
+        for w in all.windows(3) {
+            let (a, b, c) = (&w[0], &w[1], &w[2]);
+            for k in 0..4 {
+                let (pa, pb) = (a.p(k), b.p(k));
+                since[k] = if pa.motion() != pb.motion() { 0 } else { since[k] + 1 };
+                if b.v() != a.v() + 1 || since[k] < 30 || b.hold() > 0 || a.hold() > 0 || c.p(k).motion() != pb.motion() {
                     continue;
                 }
-                // ponytail: a stroke with the latch off (just hit, dive, whiff, smash): the gate's own test covers it
-                (false, true) => continue,
-            };
-            let clip_done = lengths.of(&mut iso, k, pb.motion()) <= pb.time();
-            if !clip_done && pa.time() == pb.time() {
-                // the players' tick didn't run this frame (the game paused between points)
-                continue;
-            }
-            let pose = Pose { clip, rest: rests[k], parent: m4(pb.neck(), 0), mirrored: false, clip_done, factor: 1.0 };
-            let mut look = pa.look();
-            let head = look.turn(&pose, target);
-            assert_eq!(look, pb.look(), "{at}: state ({target:?})");
-            assert_eq!(head.map(|h| bits(&h)), Some(bits(&game)), "{at}: head");
-            match target {
-                Target::Ball(_) => tracked += 1,
-                Target::Release => released += 1,
+                // the head's position track has one key: its local row 3 is what the look wrote last tick
+                let mut clip = pb.clip();
+                clip[3] = m4(pa.head(), 0x80)[3];
+                let game = m4(pb.head(), 0x80);
+                let at = format!("v{} p{k} m{:#x}", b.v(), pb.motion());
+                let target = match (pa.latch() || pb.latch(), stroke(pb.motion())) {
+                    (true, _) => latched_target(b, k),
+                    (false, false) => {
+                        assert_eq!(pa.look(), pb.look(), "{d}: {at}: no call");
+                        assert_eq!(bits(&clip), bits(&game), "{d}: {at}: the clip's head");
+                        idle += 1;
+                        continue;
+                    }
+                    // ponytail: a stroke with the latch off (just hit, dive, whiff, smash): the gate's own test covers it
+                    (false, true) => continue,
+                };
+                let clip_done = lengths.of(&mut iso, k, pb.motion()) <= pb.time();
+                if !clip_done && pa.time() == pb.time() {
+                    // the players' tick didn't run this frame (the game paused between points)
+                    continue;
+                }
+                let pose = Pose { clip, rest: rests[k], parent: m4(pb.neck(), 0), mirrored: false, clip_done, factor: 1.0 };
+                let mut look = pa.look();
+                let head = look.turn(&pose, target);
+                assert_eq!(look, pb.look(), "{d}: {at}: state ({target:?})");
+                assert_eq!(head.map(|h| bits(&h)), Some(bits(&game)), "{d}: {at}: head");
+                match target {
+                    Target::Ball(_) => tracked += 1,
+                    Target::Release => released += 1,
+                }
             }
         }
+        eprintln!("{tracked} tracking, {released} releasing, {idle} idle");
+        assert!(tracked > 1500 && released > 200 && idle > 1000, "{d}");
     }
-    eprintln!("{tracked} tracking, {released} releasing, {idle} idle");
-    assert!(tracked > 1500 && released > 200 && idle > 1000);
 }

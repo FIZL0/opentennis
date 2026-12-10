@@ -3,7 +3,7 @@
 //! path predictor, which steps 15 frames per game frame and makes the same line calls as the live ball. Every
 //! recorded frame before its landing is called is replayed from the previous frame's object through `Flight`
 //! with line calls on: the call (+0xa5) and line distance (+0x230) must match bit for bit, and so must the
-//! position and velocity. Needs the extracted disc under `fixtures/iso` for the line margin.
+//! position and velocity. Runs on each disc present (`fixture::discs`).
 
 use hst_data::fixture;
 use hst_data::exe::Game;
@@ -142,65 +142,66 @@ fn live(b: &[u8]) -> (Flight, Shot) {
 fn live_ball_comes_to_rest_as_the_game() {
     use hst_sim::{court, judge, replay::frames_live};
     let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let (Ok(mut iso), Ok(cnf), Ok(bin)) = (fixture::iso(), fixture::read(format!("{ctx}/iso/SYSTEM.CNF")), fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN"))) else {
-        return fixture::skip("disc absent");
-    };
-    let materials = court::materials(&Game::new(&cnf, &bin).unwrap());
-    let mut worlds = std::collections::BTreeMap::new();
-    let files = ["p7b_c03", "p7e_c03", "p7e_c07", "match_s05", "human_smash_s04", "new_recording", "p7b_c12", "p7b_c13", "1p3goodcpus2"];
-    let (mut rests, mut slopes, mut frozen, mut exact, mut inexact, mut carried) = (0, 0, 0, 0, 0, 0);
-    let mut turned = Vec::new();
-    let mut bad = Vec::new();
-    for name in files {
-        let Ok(data) = fixture::read(format!("{ctx}/{name}.bin")) else {
-            fixture::skip(format_args!("{name}.bin absent"));
-            continue;
-        };
-        let frames = frames_live(&data);
-        let c = frames[0].global(0x422f90) as u32;
-        let world = worlds.entry(c).or_insert_with(|| court::world(&mut iso, c).unwrap());
-        for w in frames.windows(2) {
-            let (a, b) = (w[0].live_ball(), w[1].live_ball());
-            if w[1].vsync() != w[0].vsync() + 1 || i(b, 0xac) < i(a, 0xac) || i(b, 0xac) > i(a, 0xac) + 1 {
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let materials = court::materials(&Game::new(&cnf, &bin).unwrap());
+        let mut worlds = std::collections::BTreeMap::new();
+        let files = ["p7b_c03", "p7e_c03", "p7e_c07", "match_s05", "human_smash_s04", "new_recording", "p7b_c12", "p7b_c13", "1p3goodcpus2"];
+        let (mut rests, mut slopes, mut frozen, mut exact, mut inexact, mut carried) = (0, 0, 0, 0, 0, 0);
+        let mut turned = Vec::new();
+        let mut bad = Vec::new();
+        for name in files {
+            let Ok(data) = fixture::read(format!("{ctx}/{name}.bin")) else {
+                fixture::skip(format_args!("{name}.bin absent"));
                 continue;
-            }
-            if v3(a, 0x130) == [0.0; 3] {
-                carried += (a[0xa4] != 3 && b[0xa4] == 3) as usize;
-                continue;
-            }
-            let (mut fl, shot) = live(a);
-            fl.rally = w[1].gm()[0x55] == 3;
-            fl.step_world(&shot, &COURTS[c as usize], world, &materials);
-            let want = (v3(b, 0xe0).map(f32::to_bits), v3(b, 0x130).map(f32::to_bits));
-            if (fl.ball.pos.map(f32::to_bits), fl.ball.vel.map(f32::to_bits)) != want {
-                inexact += 1;
-                continue;
-            }
-            exact += 1;
-            let v = w[1].vsync();
-            if fl.at_rest != (b[0xa4] == 3) || i(b, 0xac) != fl.frame || v3(b, 0x140).map(f32::to_bits) != fl.last.map(f32::to_bits) {
-                bad.push(format!("{name} vsync {v}: at rest {} frame {} last {:?}, game state {} frame {} last {:?}", fl.at_rest, fl.frame, fl.last, b[0xa4], i(b, 0xac), v3(b, 0x140)));
-            }
-            if (a[0xa5] == b[0xa5] || b[0xa4] == 3) && fl.call != call(b[0xa5]) {
-                bad.push(format!("{name} vsync {v}: call {:?}, game {:?} (was {:?})", fl.call, call(b[0xa5]), call(a[0xa5])));
-            }
-            if a[0xa4] == 3 {
-                frozen += 1;
-            } else if b[0xa4] == 3 {
-                rests += 1;
-                slopes += (f(b, 0x214) != -1.0) as usize;
-                let t = (call(a[0xa5]), judge::rested(call(a[0xa5])));
-                if !turned.contains(&t) {
-                    turned.push(t);
+            };
+            let frames = frames_live(&data);
+            let c = frames[0].global(0x422f90) as u32;
+            let world = worlds.entry(c).or_insert_with(|| court::world(&mut iso, c).unwrap());
+            for w in frames.windows(2) {
+                let (a, b) = (w[0].live_ball(), w[1].live_ball());
+                if w[1].vsync() != w[0].vsync() + 1 || i(b, 0xac) < i(a, 0xac) || i(b, 0xac) > i(a, 0xac) + 1 {
+                    continue;
+                }
+                if v3(a, 0x130) == [0.0; 3] {
+                    carried += (a[0xa4] != 3 && b[0xa4] == 3) as usize;
+                    continue;
+                }
+                let (mut fl, shot) = live(a);
+                fl.rally = w[1].gm()[0x55] == 3;
+                fl.step_world(&shot, &COURTS[c as usize], world, &materials);
+                let want = (v3(b, 0xe0).map(f32::to_bits), v3(b, 0x130).map(f32::to_bits));
+                if (fl.ball.pos.map(f32::to_bits), fl.ball.vel.map(f32::to_bits)) != want {
+                    inexact += 1;
+                    continue;
+                }
+                exact += 1;
+                let v = w[1].vsync();
+                if fl.at_rest != (b[0xa4] == 3) || i(b, 0xac) != fl.frame || v3(b, 0x140).map(f32::to_bits) != fl.last.map(f32::to_bits) {
+                    bad.push(format!("{name} vsync {v}: at rest {} frame {} last {:?}, game state {} frame {} last {:?}", fl.at_rest, fl.frame, fl.last, b[0xa4], i(b, 0xac), v3(b, 0x140)));
+                }
+                if (a[0xa5] == b[0xa5] || b[0xa4] == 3) && fl.call != call(b[0xa5]) {
+                    bad.push(format!("{name} vsync {v}: call {:?}, game {:?} (was {:?})", fl.call, call(b[0xa5]), call(a[0xa5])));
+                }
+                if a[0xa4] == 3 {
+                    frozen += 1;
+                } else if b[0xa4] == 3 {
+                    rests += 1;
+                    slopes += (f(b, 0x214) != -1.0) as usize;
+                    let t = (call(a[0xa5]), judge::rested(call(a[0xa5])));
+                    if !turned.contains(&t) {
+                        turned.push(t);
+                    }
                 }
             }
         }
-    }
-    eprintln!("{exact} live steps bit-exact ({inexact} not, skipped), {rests} rests ({slopes} off flat ground), {frozen} frozen steps, {carried} carried rests not stepped; calls {turned:?}");
-    assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
-    if fixture::exists(format!("{ctx}/p7b_c03.bin")) {
-        assert!(slopes >= 1 && rests >= 50 && frozen > 1000, "{rests} rests, {slopes} on a slope, {frozen} frozen");
-        assert!([(Call::In, Call::Out), (Call::NetOut, Call::Out), (Call::Net, Call::NetOut)].iter().all(|t| turned.contains(t)), "{turned:?}");
+        eprintln!("{exact} live steps bit-exact ({inexact} not, skipped), {rests} rests ({slopes} off flat ground), {frozen} frozen steps, {carried} carried rests not stepped; calls {turned:?}");
+        assert!(bad.is_empty(), "{d}: {} mismatches:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
+        if fixture::exists(format!("{ctx}/p7b_c03.bin")) {
+            assert!(slopes >= 1 && rests >= 50 && frozen > 1000, "{d}: {rests} rests, {slopes} on a slope, {frozen} frozen");
+            assert!([(Call::In, Call::Out), (Call::NetOut, Call::Out), (Call::Net, Call::NetOut)].iter().all(|t| turned.contains(t)), "{d}: {turned:?}");
+        }
     }
 }
 
@@ -214,52 +215,53 @@ fn live_ball_comes_to_rest_as_the_game() {
 fn live_ball_contact_normal_as_the_game() {
     use hst_sim::{court, replay::frames_live};
     let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let (Ok(mut iso), Ok(cnf), Ok(bin)) = (fixture::iso(), fixture::read(format!("{ctx}/iso/SYSTEM.CNF")), fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN"))) else {
-        return fixture::skip("disc absent");
-    };
-    let materials = court::materials(&Game::new(&cnf, &bin).unwrap());
-    let mut worlds = std::collections::BTreeMap::new();
-    let (mut exact, mut inexact, mut ghosts, mut ghosts_exact) = (0, 0, 0, 0);
-    let mut bad = Vec::new();
-    for name in ["p7e_c07", "p7b_c01", "p7b_c08", "p7b_c03", "p7b_c13"] {
-        let Ok(data) = fixture::read(format!("{ctx}/{name}.bin")) else {
-            fixture::skip(format_args!("{name}.bin absent"));
-            continue;
-        };
-        let frames = frames_live(&data);
-        for (k, fr) in frames.iter().enumerate() {
-            let g = i(fr.live_ball(), 0x264);
-            assert!((0..=1).contains(&g), "{name} frame {k}: {g} ghost touches in one step");
-            ghosts += g as usize;
-        }
-        let c = frames[0].global(0x422f90) as u32;
-        let world = worlds.entry(c).or_insert_with(|| court::world(&mut iso, c).unwrap());
-        for (k, w) in frames.windows(2).enumerate() {
-            let (a, b) = (w[0].live_ball(), w[1].live_ball());
-            if w[1].vsync() != w[0].vsync() + 1 || i(b, 0xac) < i(a, 0xac) || i(b, 0xac) > i(a, 0xac) + 1 || v3(a, 0x130) == [0.0; 3] {
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let materials = court::materials(&Game::new(&cnf, &bin).unwrap());
+        let mut worlds = std::collections::BTreeMap::new();
+        let (mut exact, mut inexact, mut ghosts, mut ghosts_exact) = (0, 0, 0, 0);
+        let mut bad = Vec::new();
+        for name in ["p7e_c07", "p7b_c01", "p7b_c08", "p7b_c03", "p7b_c13"] {
+            let Ok(data) = fixture::read(format!("{ctx}/{name}.bin")) else {
+                fixture::skip(format_args!("{name}.bin absent"));
                 continue;
+            };
+            let frames = frames_live(&data);
+            for (k, fr) in frames.iter().enumerate() {
+                let g = i(fr.live_ball(), 0x264);
+                assert!((0..=1).contains(&g), "{d}: {name} frame {k}: {g} ghost touches in one step");
+                ghosts += g as usize;
             }
-            let (mut fl, shot) = live(a);
-            fl.rally = w[1].gm()[0x55] == 3;
-            fl.step_world(&shot, &COURTS[c as usize], world, &materials);
-            let want = (v3(b, 0xe0).map(f32::to_bits), v3(b, 0x130).map(f32::to_bits));
-            if (fl.ball.pos.map(f32::to_bits), fl.ball.vel.map(f32::to_bits)) != want {
-                inexact += 1;
-                continue;
-            }
-            exact += 1;
-            ghosts_exact += (i(b, 0x264) == 1) as usize;
-            let normal: [f32; 4] = std::array::from_fn(|n| f(b, 0x210 + 4 * n));
-            if fl.normal.map(f32::to_bits) != normal.map(f32::to_bits) {
-                bad.push(format!("{name} frame {}: normal {:?}, game {normal:?} (ghosts {})", k + 1, fl.normal, i(b, 0x264)));
+            let c = frames[0].global(0x422f90) as u32;
+            let world = worlds.entry(c).or_insert_with(|| court::world(&mut iso, c).unwrap());
+            for (k, w) in frames.windows(2).enumerate() {
+                let (a, b) = (w[0].live_ball(), w[1].live_ball());
+                if w[1].vsync() != w[0].vsync() + 1 || i(b, 0xac) < i(a, 0xac) || i(b, 0xac) > i(a, 0xac) + 1 || v3(a, 0x130) == [0.0; 3] {
+                    continue;
+                }
+                let (mut fl, shot) = live(a);
+                fl.rally = w[1].gm()[0x55] == 3;
+                fl.step_world(&shot, &COURTS[c as usize], world, &materials);
+                let want = (v3(b, 0xe0).map(f32::to_bits), v3(b, 0x130).map(f32::to_bits));
+                if (fl.ball.pos.map(f32::to_bits), fl.ball.vel.map(f32::to_bits)) != want {
+                    inexact += 1;
+                    continue;
+                }
+                exact += 1;
+                ghosts_exact += (i(b, 0x264) == 1) as usize;
+                let normal: [f32; 4] = std::array::from_fn(|n| f(b, 0x210 + 4 * n));
+                if fl.normal.map(f32::to_bits) != normal.map(f32::to_bits) {
+                    bad.push(format!("{name} frame {}: normal {:?}, game {normal:?} (ghosts {})", k + 1, fl.normal, i(b, 0x264)));
+                }
             }
         }
-    }
-    eprintln!("{exact} live steps bit-exact ({inexact} not, skipped); {ghosts} ghost-touch steps, {ghosts_exact} of them stepped");
-    assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
-    if fixture::exists(format!("{ctx}/p7e_c07.bin")) && fixture::exists(format!("{ctx}/p7b_c01.bin")) {
-        assert_eq!(ghosts_exact, ghosts, "ghost-touch steps not bit-exact");
-        assert!(ghosts >= 15, "{ghosts} ghost touches");
+        eprintln!("{exact} live steps bit-exact ({inexact} not, skipped); {ghosts} ghost-touch steps, {ghosts_exact} of them stepped");
+        assert!(bad.is_empty(), "{d}: {} mismatches:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
+        if fixture::exists(format!("{ctx}/p7e_c07.bin")) && fixture::exists(format!("{ctx}/p7b_c01.bin")) {
+            assert_eq!(ghosts_exact, ghosts, "{d}: ghost-touch steps not bit-exact");
+            assert!(ghosts >= 15, "{d}: {ghosts} ghost touches");
+        }
     }
 }
 
@@ -273,64 +275,66 @@ fn rally_timeout_rests_the_ball_and_ends_the_point() {
     use hst_sim::judge::{BallState, Rally, verdict};
     use hst_sim::{court, replay::frames_live};
     let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let (Ok(mut iso), Ok(cnf), Ok(bin), Ok(data)) =
-        (fixture::iso(), fixture::read(format!("{ctx}/iso/SYSTEM.CNF")), fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN")), fixture::read(format!("{ctx}/p7e_c03.bin")))
-    else {
-        return fixture::skip("disc or p7e_c03.bin absent");
+    let Ok(data) = fixture::read(format!("{ctx}/p7e_c03.bin")) else {
+        return fixture::skip("p7e_c03.bin absent");
     };
-    let materials = court::materials(&Game::new(&cnf, &bin).unwrap());
-    let frames = frames_live(&data);
-    let c = frames[0].global(0x422f90) as u32;
-    let world = court::world(&mut iso, c).unwrap();
-    let step = |fl: &mut Flight, shot: &Shot| fl.step_world(shot, &COURTS[c as usize], &world, &materials);
-    // the first rally-phase frame in flight (not slow) with each call
-    let mut seen = Vec::new();
-    for fr in &frames {
-        let b = fr.live_ball();
-        let (fl, shot) = live(b);
-        if fr.gm()[0x55] != 3 || b[0xa4] == 3 || v3(b, 0x130)[2].abs() < 0.01 || seen.iter().any(|(_, f, _): &(u32, Flight, Shot)| f.call == fl.call) {
-            continue;
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let materials = court::materials(&Game::new(&cnf, &bin).unwrap());
+        let frames = frames_live(&data);
+        let c = frames[0].global(0x422f90) as u32;
+        let world = court::world(&mut iso, c).unwrap();
+        let step = |fl: &mut Flight, shot: &Shot| fl.step_world(shot, &COURTS[c as usize], &world, &materials);
+        // the first rally-phase frame in flight (not slow) with each call
+        let mut seen = Vec::new();
+        for fr in &frames {
+            let b = fr.live_ball();
+            let (fl, shot) = live(b);
+            if fr.gm()[0x55] != 3 || b[0xa4] == 3 || v3(b, 0x130)[2].abs() < 0.01 || seen.iter().any(|(_, f, _): &(u32, Flight, Shot)| f.call == fl.call) {
+                continue;
+            }
+            seen.push((fr.vsync(), fl, shot));
         }
-        seen.push((fr.vsync(), fl, shot));
-    }
-    let calls: Vec<Call> = seen.iter().map(|s| s.1.call).collect();
-    assert!([Call::None, Call::In].iter().all(|c| calls.contains(c)), "{calls:?}");
-    for (v, start, shot) in seen {
-        let mut fl = start;
-        fl.rally = true;
-        fl.frame = 1800;
-        step(&mut fl, &shot);
-        assert!(!fl.at_rest, "vsync {v}: at rest after 1800 steps");
-        let mut fl = Flight { rally: false, frame: 1801, ..start };
-        step(&mut fl, &shot);
-        assert!(!fl.at_rest, "vsync {v}: at rest out of the rally phase");
-        let mut fl = Flight { rally: true, frame: 1801, ..start };
-        step(&mut fl, &shot);
-        let want = if start.call == Call::Net { Call::NetOut } else { Call::Out };
-        assert!(fl.at_rest && fl.call == want && fl.frame == 1802, "vsync {v}: {:?} → {:?} at {}", start.call, fl.call, fl.frame);
-        let rested = fl;
-        step(&mut fl, &shot);
-        assert_eq!(format!("{fl:?}"), format!("{rested:?}"), "vsync {v}: moved at rest");
-        // the point-over check: hitter 0 (serving) loses a rally ball, faults a serve
-        let view = BallState { call: fl.call, contacts: fl.contacts, stopped: fl.at_rest, pos: fl.ball.pos };
-        for shots in [1, 3] {
-            let mut r = Rally::default();
-            assert!(r.check(&view, shots, 0, 0, None, true), "vsync {v}: point not over");
-            let got = r.judge(None);
-            let want = match (fl.call, shots) {
-                (_, 1) => (verdict::FAULT, None),
-                (Call::NetOut, _) => (verdict::NET_OUT, Some(1)),
-                _ => (verdict::OUT, Some(1)),
-            };
-            assert_eq!((got.call, got.winner), want, "vsync {v}: {:?} on shot {shots}", start.call);
+        let calls: Vec<Call> = seen.iter().map(|s| s.1.call).collect();
+        assert!([Call::None, Call::In].iter().all(|c| calls.contains(c)), "{d}: {calls:?}");
+        for (v, start, shot) in seen {
+            let mut fl = start;
+            fl.rally = true;
+            fl.frame = 1800;
+            step(&mut fl, &shot);
+            assert!(!fl.at_rest, "{d}: vsync {v}: at rest after 1800 steps");
+            let mut fl = Flight { rally: false, frame: 1801, ..start };
+            step(&mut fl, &shot);
+            assert!(!fl.at_rest, "{d}: vsync {v}: at rest out of the rally phase");
+            let mut fl = Flight { rally: true, frame: 1801, ..start };
+            step(&mut fl, &shot);
+            let want = if start.call == Call::Net { Call::NetOut } else { Call::Out };
+            assert!(fl.at_rest && fl.call == want && fl.frame == 1802, "{d}: vsync {v}: {:?} → {:?} at {}", start.call, fl.call, fl.frame);
+            let rested = fl;
+            step(&mut fl, &shot);
+            assert_eq!(format!("{fl:?}"), format!("{rested:?}"), "vsync {v}: moved at rest");
+            // the point-over check: hitter 0 (serving) loses a rally ball, faults a serve
+            let view = BallState { call: fl.call, contacts: fl.contacts, stopped: fl.at_rest, pos: fl.ball.pos };
+            for shots in [1, 3] {
+                let mut r = Rally::default();
+                assert!(r.check(&view, shots, 0, 0, None, true), "{d}: vsync {v}: point not over");
+                let got = r.judge(None);
+                let want = match (fl.call, shots) {
+                    (_, 1) => (verdict::FAULT, None),
+                    (Call::NetOut, _) => (verdict::NET_OUT, Some(1)),
+                    _ => (verdict::OUT, Some(1)),
+                };
+                assert_eq!((got.call, got.winner), want, "{d}: vsync {v}: {:?} on shot {shots}", start.call);
+            }
+            eprintln!("vsync {v}: {:?} → {:?}", start.call, fl.call);
         }
-        eprintln!("vsync {v}: {:?} → {:?}", start.call, fl.call);
+        // touched the net first: resting turns it out after the net, and so does leaving the arena
+        assert_eq!(hst_sim::judge::rested(Call::Net), Call::NetOut, "{d}");
+        assert_eq!(hst_sim::judge::left_arena(Call::Net, [0.0, 0.0, 19.9]), Call::NetOut, "{d}");
+        assert_eq!(hst_sim::judge::left_arena(Call::Net, [10.6, 0.0, 19.8]), Call::Net, "{d}");
+        assert_eq!(hst_sim::judge::left_arena(Call::In, [11.0, 0.0, 0.0]), Call::In, "{d}");
     }
-    // touched the net first: resting turns it out after the net, and so does leaving the arena
-    assert_eq!(hst_sim::judge::rested(Call::Net), Call::NetOut);
-    assert_eq!(hst_sim::judge::left_arena(Call::Net, [0.0, 0.0, 19.9]), Call::NetOut);
-    assert_eq!(hst_sim::judge::left_arena(Call::Net, [10.6, 0.0, 19.8]), Call::Net);
-    assert_eq!(hst_sim::judge::left_arena(Call::In, [11.0, 0.0, 0.0]), Call::In);
 }
 
 /// P123: a serve that hits a receiver is a let only if it touched the net first; otherwise the receiver simply

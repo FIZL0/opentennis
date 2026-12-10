@@ -9,7 +9,8 @@
 //! costume 0: rows 84, 86 / 85, 89, level 3 (P11a). Doubles has no kind lock and its serve aim has no net dash.
 //! The `_dash` and `_second` fixtures (P116) reach second serves and the singles serve-and-dash; see their tests.
 
-use hst_data::fixture;
+use hst_data::exe::Release;
+use hst_data::fixture::{self, Disc};
 use hst_data::{exe, xb::Archive};
 use hst_sim::ai::AiParams;
 use hst_sim::aim::button;
@@ -38,8 +39,8 @@ fn root() -> &'static str {
 }
 
 /// The AIParam table and the characters' second-serve strong-toss chances, from the disc.
-fn disc() -> Option<(Vec<AiParams>, [i32; 14])> {
-    let mut iso = fixture::iso().ok()?;
+fn disc(disc: &Disc) -> Option<(Vec<AiParams>, [i32; 14])> {
+    let mut iso = disc.iso();
     let data = iso.read("PCDATA/PCDATA.XB").ok()?;
     let arc = Archive::parse(&data).ok()?;
     let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv"))?;
@@ -124,9 +125,9 @@ fn calls(d: &[u8]) -> (Mt, Vec<Call<'_>>) {
 
 /// Replays every call of a fixture through the port; returns how many of each kind were checked: button locks,
 /// stick locks, tosses, swings, aims, then second-serve tosses and serve aims that dash.
-fn replay(name: &str) -> Option<[usize; 7]> {
+fn replay(on: &Disc, name: &str) -> Option<[usize; 7]> {
     let d = fixture::read(format!("{}/fixtures/{name}", root())).ok()?;
-    let (table, second) = disc()?;
+    let (table, second) = disc(on)?;
     let (mt0, calls) = calls(&d);
     let mut n = [0; 7];
     for c in &calls {
@@ -138,7 +139,7 @@ fn replay(name: &str) -> Option<[usize; 7]> {
             mt.next()
         };
         let row = c.row(&table);
-        let at = format!("{name} v{} tag {}", c.vsync, c.tag);
+        let at = format!("{}: {name} v{} tag {}", on.name(), c.vsync, c.tag);
         let going = u32_at(c.e, GOING) == 1;
         let side = f32_at(c.e, SIDE);
         let mut checked = true;
@@ -221,9 +222,15 @@ fn replay(name: &str) -> Option<[usize; 7]> {
 
 #[test]
 fn singles_serves_and_kind_lock() {
-    let Some(n) = replay("ai_serve_singles.bin") else { return };
-    eprintln!("button locks, stick locks, tosses, swings, aims: {n:?}");
-    assert!(n[..5].iter().all(|&k| k > 0), "{n:?}");
+    for disc in fixture::discs() {
+        if disc.release == Release::Japan {
+            eprintln!("skipped on {}: no singles serve recording of its game; its AI/shot tuning differs", disc.name());
+            continue;
+        }
+        let Some(n) = replay(&disc, "ai_serve_singles.bin") else { return };
+        eprintln!("{}: button locks, stick locks, tosses, swings, aims: {n:?}", disc.name());
+        assert!(n[..5].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
+    }
 }
 
 /// P116: `ai_serve_singles_dash.bin`, the same singles match with P0 on row 49 (an ALL row with a 70 % net dash)
@@ -232,23 +239,33 @@ fn singles_serves_and_kind_lock() {
 /// that dash in, checked against the disc's rows.
 #[test]
 fn singles_second_serves_and_net_dash() {
-    let Some(n) = replay("ai_serve_singles_dash.bin") else { return };
-    eprintln!("button locks, stick locks, tosses, swings, aims, second tosses, dashes: {n:?}");
-    assert!(n.iter().all(|&k| k > 0), "{n:?}");
+    for disc in fixture::discs() {
+        if disc.release == Release::Japan {
+            eprintln!("skipped on {}: no singles serve recording of its game; its AI/shot tuning differs", disc.name());
+            continue;
+        }
+        let Some(n) = replay(&disc, "ai_serve_singles_dash.bin") else { return };
+        eprintln!("{}: button locks, stick locks, tosses, swings, aims, second tosses, dashes: {n:?}", disc.name());
+        assert!(n.iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
+    }
 }
 
 #[test]
 fn doubles_serves() {
-    let Some(n) = replay("ai_serve_s05.bin") else { return };
-    eprintln!("tosses, swings, aims: {:?}", &n[2..5]);
-    assert!(n[2..5].iter().all(|&k| k > 0), "{n:?}");
+    for disc in fixture::discs() {
+        let Some(n) = replay(&disc, "ai_serve_s05.bin") else { return };
+        eprintln!("{}: tosses, swings, aims: {:?}", disc.name(), &n[2..5]);
+        assert!(n[2..5].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
+    }
 }
 
 /// P116: `ai_serve_s05_second.bin`, slot 5 with every CPU row's serve timing error poked to 25 frames
 /// (`HST_SERVE_ERROR=25 tools/record_ai_serve.py 5 9000`): a doubles bot's second serve.
 #[test]
 fn doubles_second_serves() {
-    let Some(n) = replay("ai_serve_s05_second.bin") else { return };
-    eprintln!("tosses, swings, aims, second tosses: {:?}", &n[2..6]);
-    assert!(n[2..6].iter().all(|&k| k > 0), "{n:?}");
+    for disc in fixture::discs() {
+        let Some(n) = replay(&disc, "ai_serve_s05_second.bin") else { return };
+        eprintln!("{}: tosses, swings, aims, second tosses: {:?}", disc.name(), &n[2..6]);
+        assert!(n[2..6].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
+    }
 }

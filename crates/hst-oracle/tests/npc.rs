@@ -1,7 +1,14 @@
-//! The ball-hit obstacles' box test and the ball speed against `hst_sim::npc`, through the oracle. Needs
+//! The ball-hit obstacles' box test and the ball speed against `hst_sim::npc` (`hst_sim::build` for the other
+//! releases), through the oracle. Needs
 //! `fixtures/iso/` and `fixtures/ram/s03.bin` (the box extents are set at run time; skips without them).
 
+mod common;
+
+use common::{match_ram, on_every_disc};
+use hst_data::exe::Release;
+use hst_data::fixture::Disc;
 use hst_oracle::{Ee, HstEe, addr};
+use hst_sim::build::Build;
 use hst_sim::npc::{ball_kmh, boxes_overlap, obstacle_extents};
 
 fn rng(seed: &mut u64) -> u32 {
@@ -68,22 +75,42 @@ fn obstacle_boxes() {
     assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad[..bad.len().min(5)].join("\n"));
 }
 
+/// The ball speed in km/h against the program's own routines, per release: the US one (the ball's last move at
+/// +0x140, `fixtures/ram/s03.bin`) against `Build::Us`; the Japanese one's two (the ball's last move at +0x150, and
+/// the vector the other callers pass at +0x130, from its bot match's RAM) against `Build::Japan`, which the US formula
+/// misses on some speeds. Over the speeds a ball reaches and well past them.
 #[test]
 fn ball_speed() {
-    let Some(mut ee) = Ee::from_ram("s03.bin") else { return };
-    let (at, ball) = (addr("ball_kmh"), 0x01e0_0000u32);
-    let (mut seed, mut bad, n) = (0x2545_f491_4f6c_dd1du64, vec![], 20_000);
-    for _ in 0..n {
-        let s = &mut seed;
-        let v: [f32; 3] = std::array::from_fn(|_| uni(s, -1.2, 1.2) * [1.0, 0.01, 0.3][rng(s) as usize % 3]);
-        for (i, c) in v.iter().enumerate() {
-            ee.write(ball + 0x140 + 4 * i as u32, 4, c.to_bits() as u128);
+    on_every_disc(ball_speed_on);
+}
+
+fn ball_speed_on(disc: &Disc) {
+    // the routines (name, where it reads the vector) and the rules they follow
+    let (routines, build): (&[(&str, u32)], Build) = match disc.release {
+        Release::Us => (&[("ball_kmh", 0x140)], Build::Us),
+        Release::Japan => (&[("jp_ball_kmh", 0x150), ("jp_vec_kmh", 0x130)], Build::Japan),
+        Release::Europe => (&[], Build::Europe),
+    };
+    let Some(mut ee) = match_ram(disc, "s03.bin") else { return };
+    let ball = 0x01e0_0000u32;
+    for &(name, at) in routines {
+        let f = addr(name);
+        let (mut seed, mut bad, mut us_differs, n) = (0x2545_f491_4f6c_dd1du64, vec![], 0, 20_000);
+        for _ in 0..n {
+            let s = &mut seed;
+            let v: [f32; 3] = std::array::from_fn(|_| uni(s, -1.2, 1.2) * [1.0, 0.01, 0.3][rng(s) as usize % 3]);
+            for (i, c) in v.iter().enumerate() {
+                ee.write(ball + at + 4 * i as u32, 4, c.to_bits() as u128);
+            }
+            ee.call(f, &[ball as u64], &[], 100_000);
+            let (want, got) = (ee.f0(), build.ball_kmh(v));
+            if want.to_bits() != got.to_bits() {
+                bad.push(format!("{v:?}: game {want}, port {got}"));
+            }
+            us_differs += (ball_kmh(v).to_bits() != want.to_bits()) as u32;
         }
-        ee.call(at, &[ball as u64], &[], 100_000);
-        let (want, got) = (ee.f0(), ball_kmh(v));
-        if want.to_bits() != got.to_bits() {
-            bad.push(format!("{v:?}: game {want}, port {got}"));
-        }
+        assert!(bad.is_empty(), "{}: {name}: {} of {n} differ:\n{}", disc.name(), bad.len(), bad[..bad.len().min(5)].join("\n"));
+        // the check can tell the builds apart: the US formula misses the last bit on some speeds
+        assert!(build == Build::Us || us_differs > 0, "{}: {name}: the US formula matched every speed", disc.name());
     }
-    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad[..bad.len().min(5)].join("\n"));
 }

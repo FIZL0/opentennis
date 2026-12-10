@@ -1,17 +1,38 @@
 //! The AI tuning table read from the disc's AIParam.csv must equal the game's own copy in RAM (`fixtures/ram/s05.bin`,
 //! slot 5: a doubles bot match), and each bot's row and level must be the ones the game gave it.
 
-use hst_data::fixture;
+use hst_data::exe::Release;
+use hst_data::fixture::{self, Disc};
 use hst_data::xb::Archive;
 use hst_sim::ai::{AiParams, Choice, ROWS, Reacting, menu_row};
 
 const TABLE: usize = 0x3174c0;
 const RECORD: usize = 0x118;
 
-fn load() -> Option<(Vec<u8>, Vec<u8>)> {
+/// Runs `test` on every disc present (`fixture::discs`), naming each on stderr so a failure says which.
+fn on_every_disc(test: impl Fn(&Disc)) {
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        test(&disc);
+    }
+}
+
+/// Whether the slot-5 recordings hold on `disc`: they were made on the US disc, whose AIParam rows the European disc
+/// shares. The Japanese disc's rows are its own tuning (and its records lack the lob and special-serve reaction
+/// words), and none of these was recorded on it: skipped there, saying so.
+fn recorded(disc: &Disc) -> bool {
+    let on = disc.release != Release::Japan;
+    if !on {
+        eprintln!("skipped on {}: no recording on the Japanese disc (its AIParam tuning differs)", disc.name());
+    }
+    on
+}
+
+/// Slot 5's RAM and `disc`'s AIParam.csv.
+fn load(disc: &Disc) -> Option<(Vec<u8>, Vec<u8>)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let ram = fixture::read(format!("{root}/fixtures/ram/s05.bin")).ok()?;
-    let mut iso = fixture::iso().ok()?;
+    let mut iso = disc.iso();
     let data = iso.read("PCDATA/PCDATA.XB").ok()?;
     let arc = Archive::parse(&data).ok()?;
     let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv"))?;
@@ -24,7 +45,14 @@ fn word(ram: &[u8], a: usize) -> usize {
 
 #[test]
 fn table_equals_ram() {
-    let Some((ram, csv)) = load() else { return };
+    on_every_disc(table_equals_ram_on);
+}
+
+fn table_equals_ram_on(disc: &Disc) {
+    if !recorded(disc) {
+        return;
+    }
+    let Some((ram, csv)) = load(disc) else { return };
     let table = AiParams::table(&csv);
     for (r, a) in table.iter().enumerate() {
         let want = &ram[TABLE + r * RECORD..TABLE + (r + 1) * RECORD];
@@ -37,7 +65,11 @@ fn table_equals_ram() {
 /// `fixtures/1p3goodcpus_ee.bin`): Carol, Will, 2 and 10 in outfits 9, 9, 4, 9, the hardest block.
 #[test]
 fn bots_get_their_rows() {
-    let Some((s05, csv)) = load() else { return };
+    on_every_disc(bots_get_their_rows_on);
+}
+
+fn bots_get_their_rows_on(disc: &Disc) {
+    let Some((s05, csv)) = load(disc) else { return };
     let table = AiParams::table(&csv);
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let good = fixture::read(format!("{root}/fixtures/1p3goodcpus_ee.bin"));
@@ -106,9 +138,16 @@ impl Mt {
 /// it receives and whether its team has hit yet. The change of pace must show up in some of them.
 #[test]
 fn timing_errors_match_the_game() {
+    on_every_disc(timing_errors_match_the_game_on);
+}
+
+fn timing_errors_match_the_game_on(disc: &Disc) {
+    if !recorded(disc) {
+        return;
+    }
     use hst_sim::ai::{Picks, Seen, Shots};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(), fixture::read(format!("{root}/fixtures/ai_s05.bin"))) else {
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_s05.bin"))) else {
         return fixture::skip(format_args!("disc or ai_s05.bin missing, skipped"));
     };
     let table = AiParams::table(&csv);
@@ -190,9 +229,16 @@ fn timing_errors_match_the_game() {
 /// frames in place of the reaction). All four bots, so the partner is always a computer player.
 #[test]
 fn guesses_match_the_game() {
+    on_every_disc(guesses_match_the_game_on);
+}
+
+fn guesses_match_the_game_on(disc: &Disc) {
+    if !recorded(disc) {
+        return;
+    }
     use hst_sim::ai::{Guess, Seen, Shots};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(), fixture::read(format!("{root}/fixtures/ai_s05.bin"))) else {
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_s05.bin"))) else {
         return fixture::skip(format_args!("disc or ai_s05.bin missing, skipped"));
     };
     let table = AiParams::table(&csv);
@@ -267,9 +313,13 @@ fn guesses_match_the_game() {
 /// for the stuck frames, neither goes on to the hit.
 #[test]
 fn guess_verdicts_match_the_game() {
+    on_every_disc(guess_verdicts_match_the_game_on);
+}
+
+fn guess_verdicts_match_the_game_on(disc: &Disc) {
     use hst_sim::ai::{Guess, Verdict};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(), fixture::read(format!("{root}/fixtures/ai_guess_s05.bin"))) else {
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_guess_s05.bin"))) else {
         return fixture::skip(format_args!("disc or ai_guess_s05.bin missing, skipped"));
     };
     let table = AiParams::table(&csv);
@@ -313,9 +363,13 @@ fn guess_verdicts_match_the_game() {
 /// the game's own draws; each serve walks to the spot and waits as drawn.
 #[test]
 fn minds_match_the_game() {
+    on_every_disc(minds_match_the_game_on);
+}
+
+fn minds_match_the_game_on(disc: &Disc) {
     use hst_sim::ai::{Mind, NET_RATE, Phase, serve_spot, serve_wait};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((ram, csv)), Ok(d)) = (load(), fixture::read(format!("{root}/fixtures/ai_mind_s05.bin"))) else {
+    let (Some((ram, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_mind_s05.bin"))) else {
         return fixture::skip(format_args!("disc or ai_mind_s05.bin missing, skipped"));
     };
     // the clamp the point reaction keeps the rate in: doubles, then singles
@@ -424,11 +478,21 @@ fn minds_match_the_game() {
 /// must be the game's, from its row, the shot it saw (after a smash, a lob), the fast-ball part and how near the net
 /// it stands. A guess replaces it (checked in guesses_match_the_game). The rally state may already have counted one
 /// frame off by the sample.
+///
+/// Per release: the US and European discs (the same AIParam rows) against that recording; the Japanese disc against
+/// its own bot match ([`japanese_reactions`]), whose rules differ (no lob or special-serve half).
 #[test]
 fn reactions_match_the_game() {
+    on_every_disc(reactions_match_the_game_on);
+}
+
+fn reactions_match_the_game_on(disc: &Disc) {
+    if disc.release == Release::Japan {
+        return japanese_reactions(disc);
+    }
     use hst_sim::ai::{Seen, Shots};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(), fixture::read(format!("{root}/fixtures/ai_pos_s05.bin"))) else {
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_pos_s05.bin"))) else {
         return fixture::skip(format_args!("disc or ai_pos_s05.bin missing, skipped"));
     };
     let table = AiParams::table(&csv);
@@ -493,9 +557,13 @@ fn reactions_match_the_game() {
 /// court's half width plus the row's extend (which must also be the game's width).
 #[test]
 fn stand_sides_match_the_game() {
+    on_every_disc(stand_sides_match_the_game_on);
+}
+
+fn stand_sides_match_the_game_on(disc: &Disc) {
     use hst_sim::ai::Stander;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(), fixture::read(format!("{root}/fixtures/ai_side_s05.bin"))) else {
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_side_s05.bin"))) else {
         return fixture::skip(format_args!("disc or ai_side_s05.bin missing, skipped"));
     };
     let table = AiParams::table(&csv);
@@ -538,9 +606,16 @@ fn stand_sides_match_the_game() {
 /// the plan byte and the generator's index at its exit must come out as the game's.
 #[test]
 fn aims_match_the_game() {
+    on_every_disc(aims_match_the_game_on);
+}
+
+fn aims_match_the_game_on(disc: &Disc) {
+    if !recorded(disc) {
+        return;
+    }
     use hst_sim::aim::Pair;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(), fixture::read(format!("{root}/fixtures/ai_aim_s05.bin"))) else {
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_aim_s05.bin"))) else {
         return fixture::skip(format_args!("disc or ai_aim_s05.bin missing, skipped"));
     };
     let table = AiParams::table(&csv);
@@ -580,9 +655,16 @@ fn aims_match_the_game() {
 /// The singles aim choosers (return of serve and rally) against `tools/record_ai_aim.py <slot> <frames> <out> singles`.
 #[test]
 fn singles_aims_match_the_game() {
+    on_every_disc(singles_aims_match_the_game_on);
+}
+
+fn singles_aims_match_the_game_on(disc: &Disc) {
+    if !recorded(disc) {
+        return;
+    }
     use hst_sim::aim::Look;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(), fixture::read(format!("{root}/fixtures/ai_aim_singles.bin"))) else {
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_aim_singles.bin"))) else {
         return fixture::skip(format_args!("disc or ai_aim_singles.bin missing, skipped"));
     };
     let table = AiParams::table(&csv);
@@ -692,4 +774,161 @@ fn ai_dives_match_the_game() {
     }
     eprintln!("{} frames, {dives} AI dives, {calls} call-out checks", frames.len());
     assert!(dives > 0 && calls > 0);
+}
+
+/// [`reactions_match_the_game`] on the Japanese disc: the CPU reaction draws in a recorded Japanese bot match (`tools/record_jp.py … ai`, fixtures/m163a1a1/jp-bot-ai.bin;
+/// the two CPUs' AI records beside it in jp-bot-ai.rows, from the same state's RAM), the AI generator in step: every
+/// time a CPU's reaction wait is drawn, `AiParams::reaction` over the AIParam row the app parses from the Japanese disc,
+/// fed the recorded generator, gives the recorded wait in one draw, with the Japanese rules (no lob or special-serve
+/// half). The draw sits at the same place for an incoming lob as for any other shot: the lob draws nothing more.
+/// A serve's return is replayed whole from the AI record (seen shots, recorded timing errors): timing errors,
+/// shot-choice picks, reaction and guess (ヤマ張り) must use exactly the frame's draws and give the recorded wait,
+/// which a guess replaces with its move frames, and the recorded guess.
+fn japanese_reactions(disc: &Disc) {
+    use hst_sim::ai::{AiParams, Guess, RECORD_BYTES, Reacting, Seen, Timing};
+    use hst_sim::build::Build;
+    use hst_sim::rng::Mt;
+    use hst_sim::shot::branch;
+    let mut iso = disc.iso();
+    let (Ok(rec), Ok(rows)) =
+        (hst_data::fixture::read("fixtures/m163a1a1/jp-bot-ai.bin"), hst_data::fixture::read("fixtures/m163a1a1/jp-bot-ai.rows"))
+    else {
+        return;
+    };
+    let xb = iso.read("PCDATA/PCDATA.XB").unwrap();
+    let arc = hst_data::xb::Archive::parse(&xb).unwrap();
+    let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).unwrap();
+    let table = AiParams::table(&hst_data::columns::us_layout(&e.name, arc.read(e).unwrap()));
+    let head = u32::from_le_bytes(rec[..4].try_into().unwrap());
+    assert_eq!(head & 0x100, 0x100, "not an `ai` recording");
+    let count = (head & 0xff) as usize;
+    let mt_at = 4 + 0x180 + 0x100 + count * (0x290 + 0x180);
+    let ai_at = |p: usize| mt_at + 0x9d0 + p * 0x260;
+    let size = ai_at(count);
+    let frames: Vec<&[u8]> = rec[4..].chunks_exact(size).collect();
+    let word = |f: &[u8], at: usize| i32::from_le_bytes(f[at..at + 4].try_into().unwrap());
+    let mt = |f: &[u8]| {
+        let mut g = Mt::new(0);
+        g.0.0 = std::array::from_fn(|i| word(f, mt_at + 4 + 4 * i) as u32);
+        g.0.1 = word(f, mt_at + 0x9c4) as usize;
+        g
+    };
+    // each CPU's row: the table row whose in-memory record is the recorded one
+    let params: Vec<AiParams> = (0..count)
+        .map(|p| {
+            // the Japanese record is the US one without the lob and special-serve reaction words (8 bytes at +0x68)
+            let want = &rows[p * RECORD_BYTES..(p + 1) * RECORD_BYTES];
+            let jp = |a: &AiParams| [&a.bytes()[..0x68], &a.bytes()[0x70..]].concat();
+            *table.iter().find(|a| jp(a)[..] == want[..RECORD_BYTES - 8] && a.react_lob == 0 && a.react_special_serve == 0).expect("no AIParam row")
+        })
+        .collect();
+    let (mut seen, mut lobs, mut us_differs, mut fast, mut odd) = ([0usize; 4], 0, 0, 0, vec![]);
+    let mut guesses = 0;
+    for w in frames.windows(2) {
+        let (prev, f) = (w[0], w[1]);
+        let mut ai_rng = mt(prev);
+        let n = (word(f, mt_at + 0x9c4) - word(prev, mt_at + 0x9c4)).rem_euclid(624) as usize;
+        if n == 0 {
+            continue;
+        }
+        let draws: Vec<u32> = (0..n).map(|_| ai_rng.next()).collect();
+        for (p, a) in params.iter().enumerate() {
+            let (wait, before) = (word(f, ai_at(p) + 0x238), word(prev, ai_at(p) + 0x238));
+            if wait == (before - 1).max(0) || wait == 0 {
+                continue;
+            }
+            let at = format!("vsync {} player {p}", word(f, 0));
+            // the AI's far/near bases are the row's singles ones
+            assert_eq!((word(f, ai_at(p) + 0x20), word(f, ai_at(p) + 0x24)), (a.react_singles_base, a.react_singles_net), "{at}");
+            let (kind, shot) = (word(f, ai_at(p) + 0x124), word(f, ai_at(p) + 0x128));
+            let tick = (p == 1) as i32;
+            if kind == branch::SERVE as i32 {
+                // the receiver's draws end the frame's, or player 1's 15 follow them when player 0 receives
+                let end = if p == 0 { n - 15 } else { n };
+                match serve_return(a, f, ai_at(p), mt(prev), end) {
+                    Some((want, guess)) if want == wait + tick && f[ai_at(p) + 0x23f] == guess.map_or(0, |g| 1 + (g == Guess::Other) as u8) => {
+                        guesses += guess.is_some() as usize;
+                        seen[0] += 1;
+                    }
+                    _ => odd.push(format!("{at}: serve return, wait {wait}, guess byte {}", f[ai_at(p) + 0x23f])),
+                }
+                continue;
+            }
+            let lob = (branch::GROUND as i32..=branch::DIVE as i32).contains(&kind) && shot == hst_sim::shot::kind::LOB;
+            // where the draw falls in the frame: last in the receiver's own draws, which player 1's 15 follow when
+            // player 0 receives (it updates first). Player 1's wait has already counted down once by the end of the
+            // frame
+            let backs: &[usize] = if p == 0 { &[16] } else { &[1] };
+            // the wait and the draws it took
+            let answer = |back: usize, fast_ball: i32, near_net: bool, build: Build| {
+                let mut it = draws[n - back..].iter().copied().chain(std::iter::repeat(0));
+                let mut took = 0;
+                let t = Timing { fast_ball, ..Timing::default() };
+                let on = Reacting { lob: lob && build.lob_reaction(), special_serve: false, beside_human: false, near_net };
+                let wait = a.reaction(&t, &Seen { kind, ..Seen::default() }, on, &mut || {
+                    took += 1;
+                    it.next().unwrap()
+                });
+                (wait, took)
+            };
+            // the fast-ball frames, or none
+            let tries = backs.iter().flat_map(|&b| [0, a.react_speed[1]].map(move |s| (b, s))).flat_map(|(b, s)| [(b, s, false), (b, s, true)]);
+            let hit = tries.clone().find(|&(b, s, near)| answer(b, s, near, Build::Japan) == (wait + tick, 1));
+            let Some((b, s, near)) = hit else {
+                odd.push(format!("{at}: wait {wait}, kind {kind}/{shot}"));
+                continue;
+            };
+            fast += (s != 0) as usize;
+            seen[(kind.clamp(0, 4) as usize).min(3)] += 1;
+            if lob {
+                lobs += 1;
+                // the US rule draws the lob's half too (nothing to add on these rows, but one draw more: every later
+                // draw would fall out of step)
+                us_differs += (answer(b, s, near, Build::Us) != (wait + tick, 1)) as usize;
+            }
+        }
+    }
+    eprintln!(
+        "{} frames: reactions to serves/ground/volley-dive/smash {seen:?} ({fast} fast balls, {guesses} serve guesses), {lobs} lobs, the US rule misses {us_differs}",
+        frames.len()
+    );
+    assert!(odd.is_empty(), "{} reactions no draw gives:\n{}", odd.len(), odd.join("\n"));
+    assert!(lobs >= 20 && seen.iter().sum::<usize>() >= 200 && guesses >= 1, "too few reactions");
+    assert_eq!(us_differs, lobs, "the US lob half should take a draw more on every lob");
+}
+
+/// A recorded serve's return replayed through the port from the receiver's AI record (at `ai` in frame `f`; the
+/// Japanese record is the US one 0x10 lower from the seen shots on): the timing draw whose errors are the recorded
+/// ones, starting anywhere in the frame's draws on generator `g`, then the picks, the reaction and the guess, which
+/// must use the draws up to `end` exactly. The frames it waits (a guess's move frames in place of the reaction) and
+/// the guess.
+fn serve_return(a: &hst_sim::ai::AiParams, f: &[u8], ai: usize, mut g: hst_sim::rng::Mt, end: usize) -> Option<(i32, Option<hst_sim::ai::Guess>)> {
+    use hst_sim::ai::{Reacting, Seen, Shots};
+    let word = |o: usize| i32::from_le_bytes(f[ai + o..ai + o + 4].try_into().unwrap());
+    let fl = |o: usize| f32::from_bits(word(o) as u32);
+    let seen = |r: usize| Seen { kind: word(r + 4), vel: [fl(r + 0x30), fl(r + 0x34), fl(r + 0x38)] };
+    let shots = Shots {
+        last: seen(0x120),
+        before: (word(0x160) >= 0).then(|| seen(0x160)),
+        serve_before: (word(0x1e0) >= 0).then(|| seen(0x1e0).vel),
+    };
+    let errs = [0x224, 0x228, 0x22c, 0x230].map(word);
+    let draws: Vec<u32> = (0..end + 64).map(|_| g.next()).collect();
+    (0..end).find_map(|j| {
+        let mut it = draws[j..].iter().copied();
+        let mut used = j;
+        let mut roll = || {
+            used += 1;
+            it.next().unwrap()
+        };
+        let t = a.timing(Some(&shots), true, f[ai + 0x220] != 0, false, &mut roll);
+        if [t.stroke, t.volley, t.smash, t.serve] != errs {
+            return None;
+        }
+        a.picks(false, &mut roll);
+        // a receiver stands at its baseline
+        let reaction = a.reaction(&t, &shots.last, Reacting::default(), &mut roll);
+        let guess = a.guess(&t, true, true, &mut roll);
+        (used == end).then(|| (guess.map_or(reaction, |_| a.guess[1]), guess))
+    })
 }

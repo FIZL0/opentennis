@@ -3,7 +3,10 @@
 //! jump scale, joint turns) over random contact points, positions and sides. Needs the ISO, `fixtures/iso/` and
 //! `fixtures/ram/` (skips without them).
 
-use hst_data::fixture;
+mod common;
+
+use common::on_every_disc;
+use hst_data::fixture::{self, Disc};
 use hst_data::{ani, iso::Iso, mdl, xb::Archive};
 use std::f32::consts::PI;
 
@@ -87,13 +90,14 @@ fn check_table(ee: &Ee, pl: u32, a: &ServeArm, i: usize, ctx: &str) {
 
 #[test]
 fn serve_ik() {
-    if !fixture::exists(fixture::ISO) {
-        return;
-    }
+    on_every_disc(serve_ik_on);
+}
+
+fn serve_ik_on(disc: &Disc) {
     let (over, under) = (addr("overhead_arm_solve"), addr("underhand_arm_solve"));
     // one thread per RAM image, each with its own seed: one after another they took ~90 s
     let state = |(si, s): (usize, &str)| {
-        let mut iso = fixture::iso().unwrap();
+        let mut iso = disc.iso();
         let (mut seed, mut n, mut bad, mut moved, mut jumps) = (0x9e37_79b9_7f4a_7c15u64 ^ si as u64, 0, vec![], 0, 0);
         let Some(mut ee) = Ee::from_ram(&format!("{s}.bin")) else {
             fixture::skip(format_args!("skip: no fixtures/iso or {s}.bin"));
@@ -175,8 +179,12 @@ fn serve_ik() {
 /// then the ramp-down) move the server's x/z through the mover exactly as recorded.
 #[test]
 fn serve_ik_captures() {
+    on_every_disc(serve_ik_captures_on);
+}
+
+fn serve_ik_captures_on(disc: &Disc) {
     use hst_sim::{player::mover, pose::ArmIk};
-    let Ok(mut iso) = fixture::iso() else { return };
+    let mut iso = disc.iso();
     const S: usize = 4 + 0x18 + 0x40 + 0x50 + 0x2c0 + 0x20 + 0xe0 + 8 + 0x10;
     let (mut serves, mut ticks) = (0, 0);
     for (file, slot) in [("A_strong", "s03"), ("C_under", "s03"), ("D_early", "s03"), ("E1_late", "s03"), ("E2_late", "s03"), ("E3_late", "s03"), ("S5_bots", "s05")] {
@@ -246,15 +254,16 @@ fn serve_ik_captures() {
 /// matrices (the dive's own, side = up × direction by the hand, and arbitrary ones), with the game's arm.
 #[test]
 fn dive_slide() {
+    on_every_disc(dive_slide_on);
+}
+
+fn dive_slide_on(disc: &Disc) {
     use hst_sim::pose::{M4, dive_arm};
     use hst_sim::swing::arm_slide;
-    if !fixture::exists(fixture::ISO) {
-        return;
-    }
     let slide = addr("dive_arm_slide");
     let (mut n, mut moved, mut bad) = (0, 0, vec![]);
     for (si, s) in ["s03", "s04", "s05", "s08", "s09"].into_iter().enumerate() {
-        let mut iso = fixture::iso().unwrap();
+        let mut iso = disc.iso();
         let Some(mut ee) = Ee::from_ram(&format!("{s}.bin")) else { return };
         let gm = ee.read(0x422f80, 4) as u32;
         let pls: Vec<u32> = (0..4).map(|p| ee.read(gm + 0xa8 + 4 * p, 4) as u32).collect();

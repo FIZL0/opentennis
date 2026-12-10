@@ -12,6 +12,7 @@
 //! one without the link, or a file only another checkout has, is taken from the main checkout's or another
 //! worktree's. `tools/context_sync.py` copies a worktree's own into the main checkout's (run by `tools/done.sh`).
 
+use crate::exe::Release;
 use crate::iso::Iso;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -127,7 +128,7 @@ pub fn iso() -> io::Result<Iso> {
 fn europe_lent(us: &Path) -> &'static Path {
     static LINK: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     LINK.get_or_init(|| {
-        let eu = path("fixtures/discs/SCES-54535.iso");
+        let eu = path(EUROPE_ISO);
         assert!(eu.exists(), "HST_DISC_EU: no {}", eu.display());
         let link = std::env::temp_dir().join(format!("hst-disc-eu-{}.iso", std::process::id()));
         let _ = std::fs::remove_file(&link);
@@ -138,6 +139,58 @@ fn europe_lent(us: &Path) -> &'static Path {
         crate::crossplay::lend(&link, us).unwrap();
         link
     })
+}
+
+/// The European disc (Everybody's Tennis), for [`discs`]; never the user's disc, so optional.
+pub const EUROPE_ISO: &str = "fixtures/discs/SCES-54535.iso";
+/// The Japanese disc (Minna no Tennis), for [`discs`]; never the user's disc, so optional.
+pub const JAPAN_ISO: &str = "fixtures/discs/SCPS-15113.iso";
+
+/// One release's disc that a disc test runs on ([`discs`]).
+#[derive(Clone, Debug)]
+pub struct Disc {
+    /// Which release it is: where the releases differ, the test's expected value is looked up by it.
+    pub release: Release,
+    /// The image's path, for a test that hands it on as a file name.
+    pub path: PathBuf,
+}
+
+impl Disc {
+    /// The disc, opened. The US one comes through [`iso`], so `HST_DISC_EU=1` swaps in the European disc with the
+    /// US disc lent to it there too.
+    #[track_caller]
+    pub fn iso(&self) -> Iso {
+        let iso = if self.release == Release::Us { iso() } else { Iso::open(&self.path) };
+        iso.unwrap_or_else(|e| panic!("{}: {e}", self.path.display()))
+    }
+
+    /// Its serial, region and version, for a failure message (`"SCUS-97610 US 1.00"`).
+    pub fn name(&self) -> &'static str {
+        self.release.name()
+    }
+}
+
+/// Every disc present, for a test that reads the disc to run on each in turn: the US disc (the user's: missing, it
+/// skips or fails as [`iso`] does, and the list is empty), then the European and Japanese discs in `fixtures/discs/`
+/// (a missing one is left out, saying so, even under `HST_REQUIRE_DISC`: neither is the user's disc). Where the
+/// releases really differ, a test takes its expected value from a table keyed by [`Disc::release`].
+#[track_caller]
+pub fn discs() -> Vec<Disc> {
+    let us = path(ISO);
+    if !us.exists() {
+        skip(format_args!("no {}", us.display()));
+        return Vec::new();
+    }
+    let mut all = vec![Disc { release: Release::Us, path: us }];
+    for (release, rel) in [(Release::Europe, EUROPE_ISO), (Release::Japan, JAPAN_ISO)] {
+        let p = path(rel);
+        if p.exists() {
+            all.push(Disc { release, path: p });
+        } else {
+            eprintln!("skipped on {}: no {}", release.name(), p.display());
+        }
+    }
+    all
 }
 
 /// Whether the user's disc is there (skip/fail as above when it isn't), for a test that only needs [`ISO_PATH`].
