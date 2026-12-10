@@ -25,6 +25,8 @@ mod next;
 mod team_next_tests;
 #[cfg(test)]
 mod next_time_tests;
+#[cfg(test)]
+mod team_next_time_tests;
 
 /// The class the ladder ends on (its matches only unlock costumes).
 const LAST_CLASS: u8 = 6;
@@ -604,8 +606,9 @@ impl Menu {
             Outcome::default()
         };
         p.refresh(&c.table, false);
-        // F142: a counted loss (not a team-up's) that Make it easier would change asks Next time, on Keep it as set
-        let ask = !uncounted && !won && !c.team && c.table.get(e.id).is_some_and(|t| p.could_ease(t, e.id));
+        // F142: a counted loss that Make it easier would change asks Next time, on Keep it as set; F143: a team-up's
+        // host too (its own save sets the team's next try), never a guest
+        let ask = !uncounted && !won && !(c.team && c.guest) && c.table.get(e.id).is_some_and(|t| p.could_ease(t, e.id));
         c.done = Some(Done { id: e.id, won, sets, outcome, losses: p.losses[e.id], counts_losses: e.rank < LAST_CLASS, uncounted, ask });
         if let Some(Done { outcome: Outcome { rank_up: Some(r), .. }, .. }) = c.done {
             c.class = r.min(LAST_CLASS);

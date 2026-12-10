@@ -296,7 +296,8 @@ impl Menu {
         }
         match self.challenge.page {
             C::List if k.back => self.team_to_lobby(out),
-            C::Result if k.ok && self.sel == 0 => {
+            // F143: the host's Next time question (the loss screen's own step) comes before Play again
+            C::Result if k.ok && self.sel == 0 && !self.challenge.done.as_ref().is_some_and(|d| d.ask) => {
                 self.challenge.done = None;
                 self.team_challenge_pick(out);
             }
