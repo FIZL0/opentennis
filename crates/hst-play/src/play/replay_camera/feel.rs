@@ -470,10 +470,6 @@ fn an_asked_replay_opens_on_the_serve_camera() {
         let at_serve = frames.iter().find(|f| f.0 == serve).expect("serve not shown").1;
         let cams: Vec<Option<u8>> = frames.iter().take_while(|f| f.0 <= serve).map(|f| f.1).collect();
         eprintln!("shots {shots:?}: cameras to the serve {:?}", cams.iter().collect::<std::collections::BTreeSet<_>>());
-        // a fixed tracking shot takes no serve camera (`tracking_fixed`): nothing to open on
-        if at_serve.is_some_and(|n| (0xe..=0x10).contains(&n)) {
-            continue;
-        }
         assert!(cams.iter().all(|&c| c == at_serve), "the serve's camera {at_serve:x?} not on from the first drawn tick: {cams:x?}");
         let close: Vec<&(i32, Option<u8>)> = frames.iter().filter(|f| f.1.is_some_and(|n| (0x26..0x53).contains(&n))).collect();
         if let (Some(a), Some(b)) = (close.first(), close.last()) {
@@ -482,4 +478,45 @@ fn an_asked_replay_opens_on_the_serve_camera() {
         checked += 1;
     }
     assert!(checked >= 1, "no asked replay checked");
+}
+
+/// B1086: after two or four △ changes the replays' tracking pair is a fixed camera's (0x10, 0xf), which stood still for
+/// the whole replay and missed the play (bug reports 20261210-153355 and -153449). Started on those pairs, every replay
+/// asked for (□, which tracks from the serve) tracks on the moving camera instead, never a fixed one, and a replay whose
+/// last shot won the point still cuts to a close-up of it.
+#[test]
+fn replays_after_camera_changes_track_the_ball() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    for changes in [2, 4] {
+        let mut app = app();
+        app.world_mut().resource_mut::<ReplayCamera>().changes = changes;
+        let (mut asked_at, mut shown, mut was, mut close_ups, mut won) = (0, vec![], false, 0, 0);
+        for f in 0..60 * 60 * 2 {
+            app.update();
+            let w = app.world_mut();
+            let g = w.resource::<Game>();
+            if !g.instant.replaying && f > asked_at + 600 && super::super::instant_replay::askable(g, Some(&hst_base::replay_choice::Choice::default()), false) {
+                asked_at = f;
+                w.resource_mut::<Pads>().slots[0].serve = true;
+            }
+            let replaying = w.resource::<Game>().instant.replaying;
+            let rc = w.resource::<ReplayCamera>();
+            if replaying && !was && rc.live.last().is_some_and(|r| rc.live.len() >= 2 && matches!(r.kind, 3 | 6)) {
+                won += 1;
+            }
+            if let Some(n) = rc.shot.as_ref().filter(|_| rc.on && replaying).map(|s| s.number)
+                && shown.last() != Some(&n)
+            {
+                shown.push(n);
+                close_ups += usize::from((0x26..0x53).contains(&n));
+            }
+            was = replaying;
+        }
+        eprintln!("{changes} changes: shots {shown:x?}");
+        assert!(!shown.iter().any(|n| hst_sim::cutaway::FIXED_TRACKING.contains(n)), "a fixed tracking camera after {changes} changes: {shown:x?}");
+        assert!(shown.contains(&hst_sim::cutaway::MOVING_TRACKING), "no moving tracking shot after {changes} changes: {shown:x?}");
+        assert!(won == 0 || close_ups > 0, "{won} won replays with no close-up after {changes} changes: {shown:x?}");
+    }
 }

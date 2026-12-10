@@ -12,11 +12,9 @@ use hst_sim::cutaway;
 const MIN_HOLD: u32 = 30;
 
 impl ReplayCamera {
-    /// Whether the pick for record `r` starts a shot: the serve's or a marked shot's; a fixed tracking shot (0xe..0x10)
-    /// on screen holds off all but a winning shot's.
+    /// Whether the pick for record `r` starts a shot: the serve's or a marked shot's.
     pub(super) fn pick_starts(&self, r: &Rec) -> bool {
-        let tracking_fixed = self.shot.as_ref().is_some_and(|s| (0xe..=0x10).contains(&s.number));
-        (r.ty == 0 || r.kind != 0) && (!tracking_fixed || matches!(r.kind, 3 | 6))
+        r.ty == 0 || r.kind != 0
     }
 }
 

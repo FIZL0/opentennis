@@ -205,6 +205,7 @@ impl ReplayCamera {
 
     /// B1057: the tracking shot: the pair and the shot in it both follow the match's △ changes (the original: 0x6 on
     /// every replay with no △; 0x15 from the first △ on, every later replay too, never 0x14; then 0x10, 0x9 as B992 saw).
+    /// B1086: the fixed ones (0x10, 0xf) give way to the moving one (`ReplayPicks::tracking`).
     fn tracking(&mut self, players: usize) -> u8 {
         self.picks.tracking = self.changes as usize;
         self.picks.tracking(self.changes, players)
@@ -513,7 +514,7 @@ pub(super) fn step(
                 }
             }
         }
-        // B1029b: a fixed tracking shot (unlisted) never holds off the closing shot
+        // B1029b: a tracking shot (unlisted) never holds off the closing shot
         let last = rc.next >= rc.recs.len();
         if (rc.listed || last) && !rc.closed {
             let near_end = rc.end - 4;
