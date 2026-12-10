@@ -30,7 +30,7 @@ mod draw;
 mod duo;
 mod page;
 mod results;
-mod scroll;
+pub(in crate::play::main_menu) mod scroll;
 mod sample;
 mod team;
 mod kinds;

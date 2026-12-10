@@ -9,7 +9,7 @@ use super::super::look;
 /// How far up a page `total` tall scrolls in an area `room` tall to show `[a, b]` (down from the page's top): not at
 /// all where it fits; else the stretch centred, or its top at the area's top where it's taller than the area, held
 /// inside the page.
-pub(super) fn offset(total: f32, room: f32, [a, b]: [f32; 2]) -> f32 {
+pub(in crate::play::main_menu) fn offset(total: f32, room: f32, [a, b]: [f32; 2]) -> f32 {
     if total <= room + 0.01 {
         return 0.0;
     }
@@ -18,13 +18,13 @@ pub(super) fn offset(total: f32, room: f32, [a, b]: [f32; 2]) -> f32 {
 }
 
 /// Where the quads and taps drawn from here on start, for [`clip`].
-pub(super) fn mark(d: &Draw) -> (usize, usize) {
+pub(in crate::play::main_menu) fn mark(d: &Draw) -> (usize, usize) {
     (d.out.len(), d.hits.len())
 }
 
 /// Cuts what was drawn since `from` ([`mark`]) to the band `top..bottom`: quads cut (the picture with them), those
 /// wholly outside dropped; taps alike, so nothing scrolled out shows or takes a tap.
-pub(super) fn clip(d: &mut Draw, (q, h): (usize, usize), [top, bottom]: [f32; 2]) {
+pub(in crate::play::main_menu) fn clip(d: &mut Draw, (q, h): (usize, usize), [top, bottom]: [f32; 2]) {
     let mut k = q;
     while k < d.out.len() {
         let quad = &mut d.out[k];
@@ -65,7 +65,7 @@ pub(super) fn clip(d: &mut Draw, (q, h): (usize, usize), [top, bottom]: [f32; 2]
 
 /// The scroll bar at `x` down the band `top..bottom`: its thumb the share of the page on view, where it's scrolled to.
 /// Nothing where the page fits.
-pub(super) fn bar(d: &mut Draw, x: f32, [top, bottom]: [f32; 2], total: f32, off: f32) {
+pub(in crate::play::main_menu) fn bar(d: &mut Draw, x: f32, [top, bottom]: [f32; 2], total: f32, off: f32) {
     let room = bottom - top;
     if total <= room + 0.01 {
         return;

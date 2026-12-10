@@ -369,6 +369,8 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], area: [f32; 4], hand_x: f32) 
     let card_h = (ch - 32.0 - lines * 19.0 - if team_line { 26.0 } else { 0.0 } - 10.0).max(120.0);
     let change = local && m.sel == 2 && m.gauntlet.quit.is_none();
     let bw = (cw - 60.0) / 2.0;
+    // B1099: what's drawn in the card from here (the players, the team line, the lines under them) scrolls in it
+    let from = super::super::daily_challenge::scroll::mark(d);
     // F34: a team-up run's next match is its two computer players, your team named over them
     // F91: past the top rung, the computer players' raised skill level and grades
     let raised = m.gauntlet_raised();
@@ -424,6 +426,7 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], area: [f32; 4], hand_x: f32) 
         line(d, &s, MUTED);
     }
     line(d, &best_line(m.gauntlet.best.as_ref()), MUTED);
+    card_scroll(d, from, [cx, y, cw, ch], change);
     // F111: a local run's buttons say what they do
     let play = format!("Play match {}", r.wins() + 1);
     let words = if local { [play.as_str(), "Give up run"] } else { ["Play", "Give up"] };
@@ -432,6 +435,30 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], area: [f32; 4], hand_x: f32) 
     for (i, words) in words.into_iter().enumerate() {
         pill(d, [bx + (pw + 20.0) * i as f32, by, pw, bh], words, i == m.sel, i, hand_x);
     }
+}
+
+/// B1099: the Ladder page's card where its players and lines (drawn since `from`) run past its bottom (a big Menu
+/// Size, a short window): they scroll in it, its bottom (the lines down to Best run) in view while the cursor is on
+/// the buttons, your card or team line (their taps, row 2) while it's on them (`mine`), cut to the card under its
+/// heading and a thin bar down its right edge. Nothing moves where they fit.
+fn card_scroll(d: &mut Draw, from: (usize, usize), [cx, y, cw, ch]: [f32; 4], mine: bool) {
+    use super::super::daily_challenge::scroll;
+    let band = [y + 28.0, y + ch - 2.0];
+    let room = band[1] - band[0];
+    let bottom = d.out[from.0..].iter().map(|q| q.dst[1] + q.dst[3]).fold(band[0], f32::max);
+    let total = bottom - band[0];
+    if total <= room + 0.01 {
+        return;
+    }
+    let taps = d.hits[from.1..].iter().filter(|h| matches!(h.act, pointer::Act::Row(2, _))).map(|h| [h.rect[1] - band[0], h.rect[1] + h.rect[3] - band[0]]);
+    let off = match taps.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]) {
+        Some(span) if mine => scroll::offset(total, room, span),
+        _ => total - room,
+    };
+    d.out[from.0..].iter_mut().for_each(|q| q.dst[1] -= off);
+    d.hits[from.1..].iter_mut().for_each(|h| h.rect[1] -= off);
+    scroll::clip(d, from, band);
+    scroll::bar(d, cx + cw - 9.0, band, total, off);
 }
 
 /// F91: a computer player's match card on the climb past the top rung: as [`big_card_named`] draws it, with the
