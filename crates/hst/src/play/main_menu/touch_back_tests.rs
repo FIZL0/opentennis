@@ -65,9 +65,7 @@ fn every_page_has_a_back_button_top_left_that_goes_back() {
             let mut tapped = m.clone();
             tapped.point(Dev::Keys, back(), true);
             let mut circle = m.clone();
-            let mut k = super::super::Press::default();
-            k.back = true;
-            circle.step(Dev::Keys, k);
+            circle.step(Dev::Keys, super::super::Press { back: true, ..Default::default() });
             assert_ne!(place(&tapped), place(&m), "{name} {aspect}: Back went nowhere");
             assert_eq!(place(&tapped), place(&circle), "{name} {aspect}: Back isn't ○");
         }
