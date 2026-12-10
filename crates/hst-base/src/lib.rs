@@ -63,6 +63,8 @@ pub mod inspect;
 pub mod lod;
 /// M176: Settings → Gameplay → Match Speed, a match's ticks a second (60, or 50 for the European original).
 pub mod match_speed;
+/// B1093: warnings for anything that loads while a match is on screen.
+pub mod mid_match_load;
 pub mod replay_choice;
 pub mod mips;
 pub mod noise;

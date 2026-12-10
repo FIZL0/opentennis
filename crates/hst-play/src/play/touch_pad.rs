@@ -211,6 +211,9 @@ fn labels(items: &[Item], play: bool, camera: bool, replay: bool, bind: &Binding
     })
 }
 
+/// B1093: every word [`labels`] can set in a match.
+const MATCH_WORDS: [&str; 7] = ["Emote", "Topspin", "Slice", "Lob", "Camera", "Pause", "Replay"];
+
 /// B1031: the main menus (no match on, its pause aside) take a tap on every option, so the shoulder row (L1, R1,
 /// Select, Start) is off the pad there: its `words` blank, as a button that does nothing (`hidden_with`). The pause
 /// keeps it (Start resumes).
@@ -989,6 +992,14 @@ fn draw(
         }
     }
     if !shown {
+        // B1093: under the loading screen, the pad's pictures and every word a match can put on it made now, not on
+        // the pad's first show or a word's first use mid-match
+        if pad.shown && !loading.is_empty() {
+            icons.show(&mut images, &[None; 8]);
+            for w in MATCH_WORDS {
+                words.entry(w.to_string()).or_insert_with_key(|s| bake(&mut images, s));
+            }
+        }
         return;
     }
     let size = Vec2::new(win.width(), win.height());
@@ -1223,6 +1234,10 @@ mod icons;
 #[cfg(test)]
 #[path = "touch_pad_blank_tests.rs"]
 mod blank_tests;
+
+#[cfg(test)]
+#[path = "touch_pad_words_tests.rs"]
+mod words_tests;
 
 #[cfg(test)]
 mod tests {

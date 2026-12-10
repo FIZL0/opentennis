@@ -81,7 +81,7 @@ there. It never names `hst`: hooks the top fills in go through statics/generics 
   (`android_pad.rs` pads) · `disc.rs` ISO import → disc pack · `jobs.rs` work off the frame (B409) · `device.rs` platform + last input · `vertex_patch.rs` per-frame vertex writes without touching the mesh asset
   (B357) · `effects.rs` hit effects · `court_anim.rs` `weather.rs` `noise.rs` sim parts on court · `spring.rs` mod spring
   bones · `hair_chain.rs` disc characters' back hair kept outside the body (B870) · `occlusion.rs` Character Shading (baked vertex AO) · `inspect.rs` 3D character preview · `hud_gamma.rs` GS-style HUD blend · `mips.rs` menu art mips ·
-  `asset_use.rs` drawn-texture log (Z2) · `scene_census.rs` `stall.rs` `HST_SCENE_CENSUS`/`HST_FPS` diagnostics
+  `asset_use.rs` drawn-texture log (Z2) · `mid_match_load.rs` mid-match load guard (B1093) · `scene_census.rs` `stall.rs` `HST_SCENE_CENSUS`/`HST_FPS` diagnostics
 - `kms.rs` — B1040: ARM Linux handhelds with no display server and no `/dev/fb0` (ArkOS, AmberELEC): KMS/DRM probe (connected screen, DRM master), GBM surface and page flips; `fbdev.rs` asks it
 - `net/daily.rs` F41 Daily challenge leaderboard on pkarr records: slots per day, post, read, refresh; F58 a Singles and a Doubles board per day (Doubles daily runs on the Doubles one, team runs still on the Singles one), mod names on entries
 - `net/account.rs` F113 optional account code: code → ed25519 key (the account ID), signed Daily entries (forged ones dropped on read), the name on the account's own relay record; the Profile pop-up's Account code row is `hst` `main_menu/clubhouse/account.rs`
