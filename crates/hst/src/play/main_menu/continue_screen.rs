@@ -976,7 +976,7 @@ pub(super) mod tests {
                 for sel in 0..n {
                     let (s, spots) = card_spots(n, save_game::KEEP, sel, room);
                     assert!(s <= MAX_SCALE && s > 0.4, "{a} {n}: {s}");
-                    for &[x, y] in &spots {
+                    for &[_, y] in &spots {
                         assert!(y >= room[1] - 0.01 && y + H * s <= room[1] + room[3] + 0.01, "{a} {n}");
                     }
                     let [x, _] = spots[sel];
