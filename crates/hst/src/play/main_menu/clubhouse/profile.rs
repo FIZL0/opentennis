@@ -103,17 +103,15 @@ pub(super) fn chip(d: &mut Draw, m: &Menu, rows: &[Row], sel: usize, lay: &Lay) 
     let Some(&(i, rect @ [x, y, w, h])) = lay.pills.iter().find(|p| rows.get(p.0) == Some(&Row::Profile)) else { return };
     let on = i == sel;
     d.pill_at(rect, [INK, if on { GOLD } else { [80.0, 70.0, 90.0] }, if on { GOLD } else { [96.0, 84.0, 108.0] }], if on { 128.0 } else { 110.0 });
-    let r = h - 14.0;
     let lit = m.club.party == Party::Online;
-    d.disc([x + 8.0, y + 7.0, r, r], INK);
-    d.disc([x + 10.0, y + 9.0, r - 4.0, r - 4.0], if lit { [40.0, 118.0, 60.0] } else { [52.0, 50.0, 58.0] });
     let (words, ask) = chip_words(m);
     let ink = match (on, ask) {
         (true, _) => INK,
         (false, true) => GOLD,
         (false, false) => WHITE,
     };
-    let left = x + 8.0 + r + 6.0;
+    // F131: the Profile icon left of the name, green while online (the light it replaced)
+    let left = pill_icon(d, Row::Profile, rect, if lit && !on { [60.0, 128.0, 76.0] } else { ink });
     let room = x + w - 10.0 - left;
     d.label(&words, left + room / 2.0, y + (h - 16.0) / 2.0, 16.0, room, ink);
     d.hit(rect, pointer::Act::Row(i, pointer::OK));

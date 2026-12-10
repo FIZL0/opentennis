@@ -52,6 +52,8 @@ mod safe_reach;
 mod pad_lane;
 mod auto_size;
 mod confirm;
+/// F131: the menu's monochrome UI icons.
+mod ui_icons;
 /// M195: the main menu's Continue card's saves and the Continue screen.
 mod continue_cup;
 mod continue_rematch;
@@ -1163,6 +1165,8 @@ enum Tex {
     Backdrop(backdrop::Backdrop),
     /// B999: disc court `k`'s photo softened over the hour's sky (`soft_backdrop::SoftCourts`), in its pixels.
     Soft(usize),
+    /// F131: the monochrome UI icons' atlas (`ui_icons::UiIconArt`), white, tinted per quad.
+    UiIcons,
 }
 
 /// B133: the select's face icons (B160: the disc grid's too), as `previews.rs` reads them.
@@ -2082,6 +2086,8 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, ((fit_grid, step.run_if(|| std::env::var_os("HST_STRESS").is_none()), flame::tick, splash::tick, draw, ticker_text).chain(), bgm, cursor::tick))
         .add_systems(Startup, (splash::load, roster::load_grades, backdrop::load))
         .add_systems(Last, cursor::show);
+    // F131: the monochrome UI icons
+    app.add_systems(Startup, ui_icons::load);
     // M14: the button legend
     legend::plugin(app);
     app.add_systems(Update, legend::fill.after(step));

@@ -34,56 +34,62 @@ pub(in crate::play::main_menu) fn continue_tagline(n: usize) -> String {
 }
 
 /// A tile's line under its name: the saved matches, the update counts where the row has them; F53: a mode
-/// tile's, what it does with who's playing (`Party`).
+/// tile's, what it does with who's playing (`Party`). F131: a few short words, so the whole line fits beside the
+/// tile's icon on any screen (`tests::taglines_fit_beside_their_icons`).
 pub(super) fn tagline(m: &Menu, r: Row) -> String {
     use Party::*;
     let party = m.club.party;
     match r {
         Row::Local => match party {
-            Solo => "Singles or doubles against the computer",
-            Friends => "Singles or doubles with 2 to 4 pads",
-            Online => return format!("Open a lobby: friends join with {}", crate::net::session_code()),
+            Solo => "Play the computer",
+            Friends => "2 to 4 players",
+            Online => return format!("Friends join: {}", crate::net::session_code()),
         }
         .into(),
         Row::Tournament => match party {
-            Solo => "A cup with computer entrants",
-            Friends => "A cup with friends, pass the pad",
-            Online => "A cup with friends online",
+            Solo => "Win a cup",
+            Friends => "A cup with friends",
+            Online => "A cup online",
         }
         .into(),
-        Row::Challenge if party == Online => "Team up in a lobby against the computer's classes".into(),
-        Row::Gauntlet if party == Online => "Team up in a lobby on the doubles ladder".into(),
         // F54: player 2 is your partner against the computer
-        Row::Challenge if party == Friends => "Team up with player 2 against the computer's classes".into(),
-        Row::Gauntlet if party == Friends => "Team up with player 2 on the doubles ladder".into(),
+        Row::Challenge => match party {
+            Solo => "Unlock players",
+            Friends => "Team up with P2",
+            Online => "Team up online",
+        }
+        .into(),
+        Row::Gauntlet => match party {
+            Solo => "One loss ends it",
+            Friends => "Ladder with P2",
+            Online => "Ladder online",
+        }
+        .into(),
         Row::Daily => match party {
-            Online => "Today's tiers as a team in a lobby",
-            Friends => "Today's tiers as a team with player 2",
-            _ => "Today's tiers, your run on the day's board",
+            Solo => "A new run each day",
+            Friends => "Today's run with P2",
+            Online => "Today's run online",
         }
         .into(),
         // B805: generic, it never names the saved match
-        Row::Continue => continue_tagline(m.continue_len()),
-        Row::Gauntlet => "One loss ends the run. How high can you climb?".into(),
-        Row::Challenge => "Beat the classes, unlock players and courts".into(),
-        Row::Online => "Find a match over the internet".into(),
-        Row::Mods if super::super::mods_screen::reload_due(m) => {
-            "New mods are in: reload to play them".into()
-        }
-        Row::Mods => "New players, courts and looks".into(),
-        Row::Settings => "Display, sound, controls".into(),
-        Row::Extras => "Support my work on Ko-fi".into(),
-        Row::ModUpdates => match super::super::mods_screen::updating(m) {
-            (n, going) if going == n => {
-                format!("Updating {n} mod{}...", if n == 1 { "" } else { "s" })
-            }
-            (1, _) => "1 mod has an update".into(),
-            (n, _) => format!("{n} mods have updates"),
+        Row::Continue => match m.continue_len() {
+            0 | 1 => "Resume your match".into(),
+            n => format!("{n} saved games"),
         },
-        Row::Update => "A new version is out".into(),
+        Row::Online => "Play over the net".into(),
+        Row::Mods if super::super::mods_screen::reload_due(m) => "New mods: reload".into(),
+        Row::Mods => "Players and courts".into(),
+        Row::Settings => "Display, sound, pads".into(),
+        Row::Extras => "Support my work".into(),
+        Row::ModUpdates => match super::super::mods_screen::updating(m) {
+            (n, going) if going == n => format!("Updating {n} mod{}", if n == 1 { "" } else { "s" }),
+            (1, _) => "1 mod to update".into(),
+            (n, _) => format!("{n} mods to update"),
+        },
+        Row::Update => "New version out".into(),
         // M203: with Online on, how many are open now (`lobby_count`)
-        Row::FindLobby => m.lobby_count_line().unwrap_or_else(|| "See who's hosting, here and online".into()),
-        Row::JoinCode => "A friend's 4 letters".into(),
+        Row::FindLobby => m.lobby_count_line().unwrap_or_else(|| "See who's hosting".into()),
+        Row::JoinCode => "A friend's code".into(),
         Row::Quit | Row::Switch | Row::Profile => String::new(),
     }
 }
@@ -158,7 +164,11 @@ pub(super) fn pills(d: &mut Draw, rows: &[Row], sel: usize, lay: &Lay) {
             ],
             if on { 128.0 } else { 110.0 },
         );
-        d.label(name(rows[i]), x + w / 2.0, y + (h - 18.0) / 2.0, 18.0, w - 20.0, if on { INK } else { WHITE });
+        let ink = if on { INK } else { WHITE };
+        // F131: the row's icon left of its words
+        let left = pill_icon(d, rows[i], rect, ink);
+        let right = x + w - 10.0;
+        d.label(name(rows[i]), (left + right) / 2.0, y + (h - 18.0) / 2.0, 18.0, right - left, ink);
         d.hit(rect, pointer::Act::Row(i, pointer::OK));
     }
 }
@@ -223,23 +233,68 @@ pub(super) fn tiles(
             super::super::home::breathing(drawn.0..d.out.len());
         }
         // the words on the resting box: same size and place hovered, pressed or not
-        let size = 22.0f32.min(h0 - 12.0);
-        // F53: a narrow tile (three across on a short view) fits its name
-        let size = size * ((w0 - 24.0) / d.width(name(row), size).max(1.0)).min(1.0);
-        d.outlined(|d| d.text(name(row), x0 + 12.0, y0 + 6.0, size, WHITE));
-        let lines = ((h0 - 12.0 - size) / 12.8).floor().clamp(0.0, 2.0) as usize;
-        if lines > 0 {
+        let parts = parts(d, row, [x0, y0, w0, h0]);
+        // F131: the tile's icon, faint white at its right, clear of its words
+        if let Some((icon, at)) = parts.icon {
+            d.ui_icon(icon, at, WHITE, ICON_ALPHA);
+        }
+        d.outlined(|d| d.text(name(row), x0 + 12.0, y0 + 6.0, parts.size, WHITE));
+        if parts.lines > 0 {
             para(
                 d,
                 &tagline(m, row),
                 x0 + 12.0,
-                y0 + h0 - 4.0 - 12.8 * lines as f32,
-                w0 - 24.0,
-                9.5,
-                lines,
+                y0 + h0 - 4.0 - TAG_PITCH * parts.lines as f32,
+                parts.tag_w,
+                TAG_SIZE,
+                parts.lines,
                 [122.0; 3],
             );
         }
         d.hit([x, y, w, h], pointer::Act::Row(i, pointer::OK));
     }
+}
+
+/// F131: a tile's icon's opacity (128 opaque): translucent white, ~40 %.
+const ICON_ALPHA: f32 = 51.0;
+/// The taglines' size and line pitch.
+pub(super) const TAG_SIZE: f32 = 9.5;
+const TAG_PITCH: f32 = 12.8;
+
+/// Where a tile's parts go on its resting box.
+pub(super) struct Parts {
+    /// Its name's size.
+    pub(super) size: f32,
+    /// F131: its icon and the square it fills (`[x, y, side]`), where there's room for one (16 px at least) clear of
+    /// the name.
+    pub(super) icon: Option<(super::super::ui_icons::UiIcon, [f32; 3])>,
+    /// The tagline's width and how many lines of it show (none on a short tile).
+    pub(super) tag_w: f32,
+    pub(super) lines: usize,
+}
+
+/// A tile's name, icon and tagline room on `[x0, y0, w0, h0]`: the name top left, the icon at the right, as tall as
+/// the tile allows and clear of the name (under it where that's bigger), the tagline along the foot up to the icon.
+pub(super) fn parts(d: &Draw, row: Row, [x0, y0, w0, h0]: [f32; 4]) -> Parts {
+    let size = 22.0f32.min(h0 - 12.0);
+    // F53: a narrow tile (three across on a short view) fits its name
+    let size = size * ((w0 - 24.0) / d.width(name(row), size).max(1.0)).min(1.0);
+    let lines = ((h0 - 12.0 - size) / TAG_PITCH).floor().clamp(0.0, 2.0) as usize;
+    // as tall as the tile allows, beside the name; a long name: under it, at the foot's right, beside the tagline
+    let beside = (h0 - 14.0).min(44.0).min(w0 - 12.0 - d.width(name(row), size) - 8.0 - 10.0);
+    let under = (h0 - 5.0 - (6.0 + size + 3.0)).min(44.0);
+    let at = if beside >= under { [x0 + w0 - 10.0 - beside, y0 + (h0 - beside) / 2.0, beside] } else { [x0 + w0 - 10.0 - under, y0 + h0 - 5.0 - under, under] };
+    let icon = (at[2] >= 16.0).then(|| (super::super::ui_icons::UiIcon::of(row), at));
+    let tag_w = icon.map_or(w0 - 24.0, |(_, [x, ..])| x - 6.0 - (x0 + 12.0));
+    Parts { size, icon, tag_w, lines }
+}
+
+/// F131: a top-bar pill's icon side (menu px).
+pub(super) const PILL_ICON: f32 = 16.0;
+
+/// F131: row `r`'s icon in `ink` at the left of its pill `[x, y, w, h]`; where its words start.
+pub(super) fn pill_icon(d: &mut Draw, r: Row, [x, y, _, h]: [f32; 4], ink: [f32; 3]) -> f32 {
+    let side = PILL_ICON.min(h - 8.0);
+    d.ui_icon(super::super::ui_icons::UiIcon::of(r), [x + 9.0, y + (h - side) / 2.0, side], ink, 128.0);
+    x + 9.0 + side + 5.0
 }

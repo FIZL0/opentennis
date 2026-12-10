@@ -38,6 +38,8 @@ log = "0.4"
 tracing = { version = "0.1", default-features = false }
 # the self-updater's download check (`update.rs`; already built for iroh)
 sha2 = "0.11"
+# F131: the menu's monochrome UI icons (`play/main_menu/ui_icons.rs`; already built for hst-play's legend)
+tiny-skia = { version = "0.11", default-features = false, features = ["std"] }
 
 # copy/paste of join codes through the OS clipboard (arboard: none on iOS/Android, where it stays in-app)
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]

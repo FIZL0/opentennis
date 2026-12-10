@@ -187,10 +187,8 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, _t: f32) {
         _ => MUTED,
     };
     d.pill_at([x, y, w, h], [INK, WHITE, fill], 128.0);
-    // the light
-    let r = h - 14.0;
-    d.disc([x + 8.0, y + 7.0, r, r], INK);
-    d.disc([x + 10.0, y + 9.0, r - 4.0, r - 4.0], if on { [40.0, 118.0, 60.0] } else { [52.0, 50.0, 58.0] });
+    // F131: the Online icon at its left, ink on the lit pill
+    let left = pill_icon(d, Row::Switch, [x, y, w, h], if on { INK } else { WHITE });
     // the button, where there's one
     let key = match m.lead() {
         _ if super::super::osk::mobile() => None,
@@ -205,7 +203,6 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, _t: f32) {
         d.label(k, right + kw / 2.0, y + (h - 18.0) / 2.0 + 2.5, 12.0, kw - 4.0, INK);
         right -= 6.0;
     }
-    let left = x + 8.0 + r + 6.0;
     let words = words(m);
     d.label(&words, (left + right) / 2.0, y + (h - 15.0) / 2.0, 15.0, right - left, if on { INK } else { WHITE });
     d.hit([x, y, w, h], pointer::Act::Tab(0));

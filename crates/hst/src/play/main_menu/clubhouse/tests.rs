@@ -210,3 +210,78 @@ fn chosen_tile_breathes() {
             && s.iter().all(|&v| (0.97..=1.03).contains(&v))
     );
 }
+
+/// F131: every tile's tagline fits the room beside its icon in full, never cut short with "...", wherever a tile of
+/// that size goes: desktop windows and phones, on their side and held up, at each Menu Size, with and without the
+/// touch pad, Local, with friends and online.
+#[test]
+fn taglines_fit_beside_their_icons() {
+    use super::super::Text;
+    use crate::play::glyph_sheet;
+    let text = Text { msg: Vec::new(), glyphs: glyph_sheet::glyphs().map.clone(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+    let d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+    // (window, safe area)
+    let screens: [([f32; 2], [f32; 4]); 7] = [
+        ([1920.0, 1080.0], [0.0; 4]),
+        ([1280.0, 720.0], [0.0; 4]),
+        ([2560.0, 1080.0], [0.0; 4]),
+        ([1024.0, 768.0], [0.0; 4]),
+        ([844.0, 390.0], [47.0, 0.0, 47.0, 21.0]),
+        ([800.0, 360.0], [0.0; 4]),
+        ([390.0, 844.0], [0.0, 47.0, 0.0, 34.0]),
+    ];
+    let rows = [Row::Local, Row::Tournament, Row::Challenge, Row::Gauntlet, Row::Daily, Row::Continue, Row::FindLobby, Row::JoinCode, Row::Online, Row::Mods, Row::Settings, Row::Extras, Row::Update, Row::ModUpdates];
+    let fits = |s: &str, w: f32, lines: usize| {
+        let mut out: Vec<String> = Vec::new();
+        for word in s.split_whitespace() {
+            assert!(d.width(word, TAG_SIZE) <= w, "{word:?} wider than {w}");
+            match out.last_mut() {
+                Some(l) if d.width(&format!("{l} {word}"), TAG_SIZE) <= w => *l = format!("{l} {word}"),
+                _ => out.push(word.into()),
+            }
+        }
+        out.len() <= lines
+    };
+    let (mut checked, mut clipped) = (0, std::collections::BTreeSet::new());
+    for ([w, h], safe) in screens {
+        for k in [1.0, 1.13, 1.3] {
+            let mut m = main_menu();
+            m.grid = super::super::safe_reach::touch_grid(bevy::math::Vec2::new(w, h), safe, k);
+            for touch in [false, true] {
+                let home_rows = m.main_rows();
+                let lay = lay(room(&m, touch), &home_rows);
+                for &rect in &lay.tiles {
+                    for party in [Party::Solo, Party::Friends, Party::Online] {
+                        m.club.party = party;
+                        for row in rows {
+                            let p = parts(&d, row, rect);
+                            if p.lines == 0 {
+                                continue;
+                            }
+                            let mut lines = vec![tagline(&m, row)];
+                            if row == Row::Continue {
+                                m.saved.list = super::super::continue_screen::tests::with_saves(12).saved.list;
+                                lines.push(tagline(&m, row));
+                                m.saved.list.clear();
+                            }
+                            for s in lines {
+                                if !fits(&s, p.tag_w, p.lines) {
+                                    clipped.insert(format!("{s:?} in {:.0} x {}", p.tag_w, p.lines));
+                                }
+                                checked += 1;
+                            }
+                            // the icon clear of the name and inside the tile
+                            if let Some((_, [ix, iy, is])) = p.icon {
+                                let [x0, y0, w0, h0] = rect;
+                                let clear = x0 + 12.0 + d.width(name(row), p.size) <= ix || iy >= y0 + 6.0 + p.size;
+                                assert!(clear && ix + is <= x0 + w0 && iy >= y0 && iy + is <= y0 + h0, "{row:?} {rect:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 100, "{checked}");
+    assert!(clipped.is_empty(), "cut short: {clipped:#?}");
+}

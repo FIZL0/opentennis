@@ -49,12 +49,13 @@ impl Lay {
 /// A pill's width for its words (fixed per row, so the layout needs no font).
 pub(super) fn pill_w(r: Row) -> f32 {
     match r {
-        Row::Quit if cfg!(target_arch = "wasm32") => 160.0,
-        Row::Quit => 64.0,
-        Row::Extras => 72.0,
-        Row::Settings => 86.0,
-        // F88: the name chip, room for a dot and Set your name
-        Row::Profile => 132.0,
+        // F131: room for each one's icon left of its words too
+        Row::Quit if cfg!(target_arch = "wasm32") => 154.0 + PILL_ICON,
+        Row::Quit => 58.0 + PILL_ICON,
+        Row::Extras => 66.0 + PILL_ICON,
+        Row::Settings => 80.0 + PILL_ICON,
+        // F88: the name chip, room for its icon and Set your name
+        Row::Profile => 136.0,
         _ => 130.0,
     }
 }
