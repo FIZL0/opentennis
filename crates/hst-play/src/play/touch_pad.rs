@@ -211,8 +211,29 @@ fn labels(items: &[Item], play: bool, camera: bool, replay: bool, bind: &Binding
     })
 }
 
-/// B1093: every word [`labels`] can set in a match.
-const MATCH_WORDS: [&str; 7] = ["Emote", "Topspin", "Slice", "Lob", "Camera", "Pause", "Replay"];
+/// B1093: every word [`labels`] (and F133c's [`replay_words`]) can set in a match.
+const MATCH_WORDS: [&str; 9] = ["Emote", "Topspin", "Slice", "Lob", "Camera", "Pause", "Replay", "Skip", "Next"];
+
+/// F133c: while an instant replay plays (`replaying`), the face buttons say what they do to it: the one bound to
+/// Slice skips it ("Skip"), Topspin's goes on to the next ("Next"), Lob's starts it over from another camera
+/// ("Camera") while it can (`restartable`), else nothing; □ keeps Replay while it asks for one.
+fn replay_words(words: &mut [String; 8], replaying: bool, restartable: bool, bind: &Bindings) {
+    if !replaying {
+        return;
+    }
+    for (k, w) in words[..FACE].iter_mut().enumerate() {
+        let now = match bind.pad_action(KEYS[k]) {
+            Some(Action::Cut) => "Skip",
+            Some(Action::Normal) => "Next",
+            Some(Action::Lob) if restartable => "Camera",
+            Some(Action::Replay) => continue,
+            _ => "",
+        };
+        if w != now {
+            *w = now.into();
+        }
+    }
+}
 
 /// B1031: the main menus (no match on, its pause aside) take a tap on every option, so the shoulder row (L1, R1,
 /// Select, Start) is off the pad there: its `words` blank, as a button that does nothing (`hidden_with`). The pause
@@ -263,8 +284,11 @@ fn relabel(
     let play = g.is_some() && !MENU.load(Ordering::Relaxed);
     let original = gr.is_some_and(|gr| gr.original);
     let replay = g.as_ref().is_some_and(|g| super::instant_replay::askable(g, rules.as_deref(), np.is_some()));
+    let replaying = play && g.as_ref().is_some_and(|g| g.instant.replaying && matches!(g.phase, super::Phase::Serve | super::Phase::Rally));
+    let restartable = g.as_ref().is_some_and(|g| super::instant_replay::restartable(g, np.is_some()));
     let camera = g.zip(pads).is_some_and(|(g, p)| super::alt_camera::offered(&g, &p, np.as_deref(), original));
     let mut now = (play, labels(group.map_or(&[][..], |g| &g.items), play, camera, replay, &bind));
+    replay_words(&mut now.1, replaying, restartable, &bind);
     menu_row_off(&mut now.1, play, in_match());
     if EDITING.load(Ordering::Relaxed) {
         icons::set_preview(&labels(&[], true, false, true, &bind));
@@ -1278,6 +1302,31 @@ mod tests {
         assert_eq!(labels(&[], false, false, false, &bind), [""; 8]);
     }
 
+    /// F133c: through a playing instant replay ✕ says Next, ○ Skip, △ Camera only while the replay can start over,
+    /// □ keeps Replay while it asks; rebound buttons follow their actions; out of a replay nothing changes.
+    #[test]
+    fn replay_buttons_say_skip_camera_next() {
+        let bind = Bindings::default();
+        let mut w = labels(&[], true, false, true, &bind);
+        replay_words(&mut w, true, true, &bind);
+        assert_eq!(w[..FACE], ["Next", "Skip", "Replay", "Camera"]);
+        let mut w = labels(&[], true, false, false, &bind);
+        replay_words(&mut w, true, false, &bind);
+        assert_eq!(w[..FACE], ["Next", "Skip", "", ""]);
+        assert!(hidden_with(true, &w, SQUARE));
+        let mut w = labels(&[], true, false, false, &bind);
+        replay_words(&mut w, false, true, &bind);
+        assert_eq!(w, labels(&[], true, false, false, &bind));
+        let (b, _) = Bindings::parse("topspin = PadEast
+slice = PadSouth
+");
+        let mut w = labels(&[], true, false, false, &b);
+        replay_words(&mut w, true, false, &b);
+        assert_eq!(w[..2], ["Skip", "Next"]);
+        // every word is baked under the loading screen (B1093)
+        assert!(["Skip", "Camera", "Next"].iter().all(|w| MATCH_WORDS.contains(w)));
+    }
+
     // an iPhone 15 Pro on its side: the Dynamic Island's side and the home indicator kept clear
     const PHONE: [f32; 4] = [59.0, 0.0, 59.0, 21.0];
 
@@ -1648,6 +1697,8 @@ mod tests {
         app.init_resource::<Drawn>();
         // whether □ was seen off in a rally, and on (then pressed) / off with 0, 1, 2 of the point's replays asked
         let (mut rally, mut asked, mut used) = (false, [false; 2], false);
+        // F133c: a playing replay's ✕ / ○ / △ words seen
+        let mut replay_seen = false;
         for _ in 0..60 * 60 * 6 {
             app.world_mut().run_schedule(FixedUpdate);
             app.world_mut().run_system_once(menu_form).unwrap();
@@ -1656,6 +1707,12 @@ mod tests {
             let i = &g.instant;
             let (on, word) = (!hidden(SQUARE), LABELS.lock().unwrap().1[SQUARE].clone());
             let post = g.phase == Phase::Post && i.shown != 0 && !i.pending;
+            if i.replaying && matches!(g.phase, Phase::Serve | Phase::Rally) {
+                let w = LABELS.lock().unwrap().1.clone();
+                assert_eq!((w[0].as_str(), w[1].as_str()), ("Next", "Skip"), "a playing replay's ✕ / ○");
+                assert_eq!(w[3] == "Camera", super::super::instant_replay::restartable(g, false), "△ says Camera while it starts the replay over");
+                replay_seen = true;
+            }
             if g.phase == Phase::Rally && !i.replaying {
                 assert!(!on, "□ on the pad in a rally");
                 rally = true;
@@ -1672,6 +1729,7 @@ mod tests {
         }
         MENU.store(true, Ordering::Relaxed);
         *LABELS.lock().unwrap() = (false, [const { String::new() }; 8]);
+        assert!(replay_seen, "no replay played");
         assert!(rally && asked == [true; 2] && used, "the match never got there (rally {rally}, asked {asked:?}, used up {used})");
     }
 
