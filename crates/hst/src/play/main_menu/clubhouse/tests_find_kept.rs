@@ -103,3 +103,68 @@ fn find_a_lobby_with_others_in_asks_then_opens_the_list() {
     assert_eq!(m.party(), Party::Online, "Online stays on");
     finds_listed(&mut m);
 }
+
+/// B1076: the Find a lobby tile's online lines (looking, none open, how many open) fit on one line beside the tile's
+/// icon in full, wherever a tile goes (as F131's taglines, `tests::taglines_fit_beside_their_icons`): F131's desktop
+/// windows and phones, every window from 300 x 300 to 4000 x 2400 in steps, at each Menu Size from 50 % to 150 %, with
+/// and without the touch pad. (A near-4:3 window at 150 % with the pad left 104 px: the old lines were 115 and 118.)
+#[test]
+fn lobby_count_lines_fit_beside_the_icon() {
+    use super::super::Text;
+    use crate::play::glyph_sheet;
+    let text = Text { msg: Vec::new(), glyphs: glyph_sheet::glyphs().map.clone(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+    let d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+    // the tile's online lines: looking, then none open, then a three-figure count
+    let mut m = Menu { screen: Screen::Main, ..Default::default() };
+    m.club.party = Party::Online;
+    m.lobby_count_due(0.0, &mut Vec::new());
+    let mut said = vec![tagline(&m, Row::FindLobby)];
+    for list in [vec![], vec![listing("L"); 100]] {
+        for _ in 0..crate::net::FINDS {
+            m.lobby_count_heard(&Event::Found(list.clone()));
+        }
+        said.push(tagline(&m, Row::FindLobby));
+        m.club.count = Default::default();
+        m.lobby_count_due(0.0, &mut Vec::new());
+    }
+    assert!(said[0] != said[1] && said[1] != said[2] && said[2].starts_with("100"), "{said:?}");
+    // (window, safe area): F131's, then the sweep
+    let mut screens: Vec<([f32; 2], [f32; 4])> = vec![
+        ([1920.0, 1080.0], [0.0; 4]),
+        ([1280.0, 720.0], [0.0; 4]),
+        ([2560.0, 1080.0], [0.0; 4]),
+        ([1024.0, 768.0], [0.0; 4]),
+        ([844.0, 390.0], [47.0, 0.0, 47.0, 21.0]),
+        ([800.0, 360.0], [0.0; 4]),
+        ([390.0, 844.0], [0.0, 47.0, 0.0, 34.0]),
+    ];
+    for w in (300..4000).step_by(37) {
+        for h in (300..2400).step_by(41) {
+            screens.push(([w as f32, h as f32], [0.0; 4]));
+        }
+    }
+    let (mut checked, mut wide) = (0, std::collections::BTreeSet::new());
+    for ([w, h], safe) in screens {
+        for k in [0.5, 0.7, 0.9, 1.0, 1.13, 1.3, 1.5] {
+            m.grid = super::super::safe_reach::touch_grid(bevy::math::Vec2::new(w, h), safe, k);
+            for touch in [false, true] {
+                let rows = m.main_rows();
+                let lay = layout::lay(layout::room(&m, touch), &rows);
+                for &rect in &lay.tiles {
+                    let p = parts(&d, Row::FindLobby, rect);
+                    if p.lines == 0 {
+                        continue;
+                    }
+                    for s in &said {
+                        if d.width(s, TAG_SIZE) > p.tag_w {
+                            wide.insert(format!("{s:?} ({:.0} px) in {:.0}", d.width(s, TAG_SIZE), p.tag_w));
+                        }
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 1000, "{checked}");
+    assert!(wide.is_empty(), "wider than one line: {wide:#?}");
+}
