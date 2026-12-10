@@ -89,7 +89,7 @@ fn above(line: &str) -> f32 {
     tag_size(line, Style::Plate).1
 }
 
-/// `fit`'s lines as one picture (at `menu_art::K`× its size at [`PLATE_H`] a line), each line `align`ed in the
+/// `fit`'s lines as one picture (at `menu_art::art_k()`× its size at [`PLATE_H`] a line), each line `align`ed in the
 /// widest's width (0 left, 0.5 centred, 1 right); and its size in disc px as set ([`Fit::h`] a line), with the words'
 /// top in it (an accent's rows above).
 pub fn image(fit: &Fit, align: f32) -> (Image, [f32; 2], f32) {
@@ -100,7 +100,7 @@ pub fn image(fit: &Fit, align: f32) -> (Image, [f32; 2], f32) {
     let top = fit.lines.first().map_or(0.0, |l| above(l));
     let foot = fit.lines.last().map_or(0.0, |l| (tail(l) * CAPS).ceil());
     let h = top + PLATE_H * fit.lines.len() as f32 + foot;
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil().max(1.0) as u32, (h * k).ceil().max(1.0) as u32).expect("name pixmap");
     for (i, (line, lw)) in fit.lines.iter().zip(&widths).enumerate() {
         let x = (w - lw) * align;
@@ -163,7 +163,7 @@ mod tests {
     fn picture() {
         let f = fit("Anastasia Romanova", [70.0, 40.0], 18.0);
         let (img, size, top) = image(&f, 0.5);
-        let k = menu_art::K as f32;
+        let k = menu_art::art_k() as f32;
         assert!(img.width() as f32 >= size[0] / f.h * PLATE_H * k - 1.0 && size[1] >= 2.0 * f.h, "{size:?}");
         let r = place(&f, size, top, [100.0, 200.0, 70.0, 40.0], 0.5);
         assert!((r[1] + top + f.h - 220.0).abs() < 1e-3 && (r[0] + r[2] / 2.0 - 135.0).abs() < 1e-3, "{r:?}");
