@@ -525,19 +525,45 @@ fn lefty_s04() {
 }
 
 /// Every character's reach and contact heights from the disc's TParam.csv against the game's parsed records in RAM
-/// (`p7c_tparam_s0N.bin`: the 14 records of 0x118 bytes as the parser left them, then per player its character and
-/// its copy at +0x12d8), from save slots 5 and 3; and each player's copy equals its character's record.
+/// (the 14 records as the parser left them, then per player its character and its copy of its record), and each
+/// player's copy equals its character's record. US and European: `p7c_tparam_s0N.bin` from save slots 5 and 3
+/// (records of 0x118 bytes, the copy at player +0x12d8). Japanese: `p7c_tparam_jp.bin`, cut from its bot match's RAM
+/// (`fixtures/ram/jp-match.bin`: records of 0xe8 bytes at 0x2f2c80, the copy at player +0x12d4); its records drop
+/// 0x30 bytes before the low-power pair, so the later fields sit 0x30 lower.
 #[test]
 fn reach_stats_from_tparam() {
     use hst_data::xb::Archive;
     use hst_sim::player::ReachStats;
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
+    // per release: (recordings, record size, where in a record each int lands: body/vbody/rising adjust, smash-low
+    // and stroke-high power; the power, after, before, misses, downs and low-power values; the first of the
+    // 18 floats from the serve scatter on)
+    struct Layout {
+        files: &'static [&'static str],
+        size: usize,
+        adjust: [usize; 5],
+        ints: [usize; 20],
+        floats: usize,
+    }
+    const US: Layout = Layout {
+        files: &["p7c_tparam_s05.bin", "p7c_tparam_s03.bin"],
+        size: 0x118,
+        adjust: [0x38, 0x3c, 0x40, 0xc8, 0xcc],
+        ints: [0xc, 0x10, 0x14, 0x18, 0x1c, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x8c, 0x90, 0x94, 0x98, 0xb4, 0xb8, 0xbc, 0xc0, 0xc4],
+        floats: 0xd0,
+    };
+    const JAPAN: Layout = Layout {
+        files: &["p7c_tparam_jp.bin"],
+        size: 0xe8,
+        adjust: [0x38, 0x3c, 0x40, 0x98, 0x9c],
+        ints: [0xc, 0x10, 0x14, 0x18, 0x1c, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x68, 0x84, 0x88, 0x8c, 0x90, 0x94],
+        floats: 0xa0,
+    };
     for disc in fixture::discs() {
-        // the parsed records are the US program's (save slots 5 and 3)
-        if disc.release == Release::Japan {
-            eprintln!("skipped on {}: no TParam records of its game; its reach tuning differs", disc.name());
-            continue;
-        }
+        let l = match disc.release {
+            Release::Us | Release::Europe => &US,
+            Release::Japan => &JAPAN,
+        };
         let (mut iso, d) = (disc.iso(), disc.name());
         let data = iso.read("PCDATA/PCDATA.XB").unwrap();
         let arc = Archive::parse(&data).unwrap();
@@ -546,30 +572,30 @@ fn reach_stats_from_tparam() {
         let stats: Vec<ReachStats> = (0..14)
             .map(|n| ReachStats::from_tparam(csv.lines().find(|l| l.starts_with(&format!("{n},"))).unwrap()))
             .collect();
-        for slot in [5, 3] {
-            let Ok(ram) = fixture::read(format!("{dir}/p7c_tparam_s0{slot}.bin")) else {
-                return fixture::skip(format_args!("p7c_tparam_s0{slot}.bin absent, skipped"));
+        for file in l.files {
+            let Ok(ram) = fixture::read(format!("{dir}/{file}")) else {
+                fixture::skip(format_args!("{file} absent, skipped"));
+                continue;
             };
             for (n, s) in stats.iter().enumerate() {
-                let rec = &ram[n * 0x118..(n + 1) * 0x118];
-                let i = |o: usize| i32::from_le_bytes(rec[o - 0x12d8..o - 0x12d4].try_into().unwrap());
-                let fl = |o: usize| f(rec, o - 0x12d8).to_bits();
-                assert_eq!([s.body_adj, s.vbody_adj, s.rising_adj, s.smash_low_pow, s.stroke_high_pow], [0x1310, 0x1314, 0x1318, 0x13a0, 0x13a4].map(i), "{d}: character {n}");
+                let rec = &ram[n * l.size..(n + 1) * l.size];
+                let i = |o: usize| i32::from_le_bytes(rec[o..o + 4].try_into().unwrap());
+                assert_eq!([s.body_adj, s.vbody_adj, s.rising_adj, s.smash_low_pow, s.stroke_high_pow], l.adjust.map(i), "{d}: character {n}");
                 let ints = [s.power.as_slice(), &s.after, &s.before, &s.stroke_miss, &s.volley_miss, &[s.body_down, s.back_down, s.volley_down], &s.low_power].concat();
-                let offs = [0x12e4, 0x12e8, 0x12ec, 0x12f0, 0x12f4, 0x131c, 0x1320, 0x1324, 0x1328, 0x132c, 0x1330, 0x1364, 0x1368, 0x136c, 0x1370, 0x138c, 0x1390, 0x1394, 0x1398, 0x139c];
-                assert_eq!(ints, offs.map(i), "{d}: character {n}");
+                assert_eq!(ints, l.ints.map(i), "{d}: character {n}");
                 let mine = [
                     [s.serve_scatter, s.base, s.reach, s.under_min, s.stroke_height, s.volley_height].as_slice(),
                     &s.smash, &s.serve, &s.under_serve, &[s.dive_start, s.dive_limit, s.collision],
                 ]
                 .concat();
-                assert_eq!(mine.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), (0x13a8..0x13f0).step_by(4).map(fl).collect::<Vec<_>>(), "{d}: character {n}");
+                let theirs: Vec<u32> = (0..18).map(|k| f(rec, l.floats + 4 * k).to_bits()).collect();
+                assert_eq!(mine.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), theirs, "{d}: character {n}");
             }
-            for p in ram[14 * 0x118..].chunks(0x11c) {
+            for p in ram[14 * l.size..].chunks(4 + l.size) {
                 let c = u32::from_le_bytes(p[..4].try_into().unwrap()) as usize;
-                let (copy, rec) = (&p[4..], &ram[c * 0x118..(c + 1) * 0x118]);
-                // +0x12e0 is a byte: the three after it belong to something else
-                assert!(copy[..9] == rec[..9] && copy[12..] == rec[12..], "{d}: slot {slot} player with character {c}");
+                let (copy, rec) = (&p[4..], &ram[c * l.size..(c + 1) * l.size]);
+                // the copy's byte 8 is a byte: the three after it belong to something else
+                assert!(copy[..9] == rec[..9] && copy[12..] == rec[12..], "{d}: {file} player with character {c}");
             }
         }
     }
