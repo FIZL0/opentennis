@@ -42,6 +42,48 @@ pub(super) fn read_sheets(mut commands: Commands, args: Res<Args>, mut images: R
     commands.insert_resource(Sheets { art });
 }
 
+/// B1074: the mods folder [`start_listing`] reads on the async pool: its job (till [`await_listing`] hands it to the
+/// start) and what it read (till [`prime_mods`]).
+#[derive(Resource)]
+pub(super) struct ListingAhead(std::sync::Mutex<Option<hst_play::jobs::Job<()>>>, Arc<std::sync::Mutex<Option<mods_screen::Listing>>>);
+
+/// B1074: starts reading the mods folder off the main thread, while [`read_sheets`] runs: the store pages' listing
+/// ([`prime_mods`]) and each mod character's power gain ([`crate::grades::power_gain`], tens of ms for each new one),
+/// which [`read_text`] then finds remembered. One mod a step (the browser's frame budget). [`await_listing`] has the
+/// start wait for it. A menu start with many mods held single frames 0.1 s and more on these. Without an async pool
+/// (headless tests) nothing: `read_text` and `prime_mods` do the work themselves.
+pub(super) fn start_listing(mut commands: Commands, args: Res<Args>) {
+    let (path, dir) = (args.iso.clone(), Settings::path(&args.iso).with_file_name("mods"));
+    let out: Arc<std::sync::Mutex<Option<mods_screen::Listing>>> = Arc::default();
+    let done = Arc::clone(&out);
+    let (mut read, mut next) = (None, 0);
+    let job = hst_play::jobs::spawn_steps(move || {
+        let Some(l) = &read else {
+            read = Some(mods_screen::Listing::read(&dir));
+            return None;
+        };
+        // (the disc is opened in each step: an open disc stays on the thread that opened it)
+        if let (Some(m), Ok(mut iso)) = (l.characters().get(next), Iso::open(&path)) {
+            crate::grades::power_gain(&mut iso, m);
+            next += 1;
+            return None;
+        }
+        *done.lock().unwrap() = read.take();
+        Some(())
+    });
+    if job.is_some() {
+        commands.insert_resource(ListingAhead(std::sync::Mutex::new(job), out));
+    }
+}
+
+/// B1074: the start goes on to [`read_text`] once [`start_listing`]'s job is through; the frames keep drawing
+/// meanwhile.
+pub(super) fn await_listing(mut commands: Commands, ahead: Option<Res<ListingAhead>>) {
+    if let Some(job) = ahead.and_then(|a| a.0.lock().unwrap().take()) {
+        hst_play::mode::await_job(&mut commands, job);
+    }
+}
+
 /// The menu's text tables, its sounds and the custom roster.
 pub(super) fn read_text(mut commands: Commands, args: Res<Args>, mut sheets: ResMut<Sheets>, mut images: ResMut<Assets<Image>>) {
     commands.remove_resource::<Sheets>();
@@ -224,9 +266,16 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
         menu.seats[0] = Some(Dev::Keys);
         menu.players[1].cursor = 9;
     }
+    // B1074: a plain start lists the mods for the store's pages in a slice of its own (`prime_mods`), a sample
+    // screen's here, before what it samples
+    let prime_later = screen.is_empty() && std::env::var_os("HST_TRANSFERS").is_none();
     if fresh {
         menu.newest = newest(&menu.mods);
-        mods_screen::prime(&mut menu);
+        if prime_later {
+            commands.insert_resource(PrimeMods);
+        } else {
+            mods_screen::prime(&mut menu);
+        }
     }
     // M195: `continue*`: saved matches (`continue_screen::sample`)
     if fresh && screen.starts_with("continue") {
@@ -420,7 +469,10 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
             menu.put_at(0, &secs, 1);
             menu.jump(1, &secs, secs.len() - 1);
         }
-        mods_screen::sample(&mut menu, &screen);
+        // B1074: a plain start (no `HST_MENU`) has nothing to sample, and its mods were just listed (`prime`)
+        if !screen.is_empty() {
+            mods_screen::sample(&mut menu, &screen);
+        }
         // B368: `roster2-deep`: 2P on a mod far down, its column scrolled there, 1P's at the top
         if screen == "roster2-deep" && menu.mods.len() > 40 {
             menu.put(1, Some(Who::Mod(40)));
@@ -453,3 +505,21 @@ pub(super) fn setup(mut commands: Commands, args: Res<Args>, kept: Option<Res<Ke
 }
 
 // ---------------------------------------------------------------- layout
+
+/// B1074: [`setup`] left the store pages' mod listing to [`prime_mods`].
+#[derive(Resource)]
+pub(super) struct PrimeMods;
+
+/// B1074: a plain start's mod listing for the store's pages (`mods_screen::prime`): the one [`start_listing`] read,
+/// or read here (~50 ms with many mods), in a slice of its own after [`setup`]'s.
+pub(super) fn prime_mods(mut commands: Commands, asked: Option<Res<PrimeMods>>, ahead: Option<Res<ListingAhead>>, menu: Option<ResMut<Menu>>) {
+    commands.remove_resource::<ListingAhead>();
+    let read = ahead.and_then(|a| a.1.lock().unwrap().take());
+    if let (Some(_), Some(mut menu)) = (asked, menu) {
+        commands.remove_resource::<PrimeMods>();
+        match read {
+            Some(listing) => mods_screen::prime_with(&mut menu, listing),
+            None => mods_screen::prime(&mut menu),
+        }
+    }
+}

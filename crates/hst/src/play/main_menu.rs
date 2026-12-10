@@ -2072,7 +2072,7 @@ pub fn plugin(app: &mut App) {
     // B999: the Clubhouse backdrop's soft photos
     app.add_systems(Update, soft_backdrop::mix_asked);
     app.add_plugins((controls::plugin, super::widescreen::plugin))
-        .add_systems(Startup, ((read_sheets, read_text, setup).chain(), load_bgm, cursor::setup))
+        .add_systems(Startup, ((start_listing, read_sheets, await_listing, read_text, setup, prime_mods).chain(), load_bgm, cursor::setup))
         .add_systems(PreUpdate, pointer::mouse_idle.after(bevy::input::InputSystems))
         // `HST_STRESS` (previews.rs) drives the select itself: no real key or pad reaches the menus or settings
         .init_resource::<Ticker>()

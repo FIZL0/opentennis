@@ -223,6 +223,15 @@ impl View {
         self.relist();
     }
 
+    /// B1074: [`Self::refresh`] with the mods folder already read ([`Listing`]).
+    fn refresh_with(&mut self, Listing(list, courts, umpires, textures, packs): Listing) {
+        (self.list, self.courts, self.umpires, self.textures, self.packs) = (list, courts, umpires, textures, packs);
+        self.have = self.list.iter().chain(&self.courts).chain(&self.umpires).chain(&self.textures).filter_map(|m| modstore::stamp(&m.dir).map(|s| (format!("{}/{}", s.author, m.id), (s.sha256, m.dir.clone())))).collect();
+        self.vers = self.have.values().map(|(_, dir)| (dir.clone(), modstore::version(dir))).collect();
+        self.child = None;
+        self.relist();
+    }
+
     /// B383: the installed mods as tiles (Show → Installed): a store mod's own listing (its picture, its Update), else
     /// an entry made from its `mod.json` and the select's card (`rev` "local:<folder>": no store picture, the
     /// select's drawing instead).
@@ -1315,6 +1324,31 @@ pub(super) fn reload_due(m: &Menu) -> bool {
 pub(super) fn prime(m: &mut Menu) {
     if m.add.have.is_empty() {
         m.add.refresh();
+    }
+}
+
+/// B1074: what a refresh reads from the mods folder (character, court, umpire and texture mods, the packs' rows), read
+/// off the main thread at a menu start and handed to [`prime_with`].
+pub(super) struct Listing(Vec<Mod>, Vec<Mod>, Vec<Mod>, Vec<Mod>, Vec<packs::Row>);
+
+impl Listing {
+    /// The mods folder `root` read as a refresh reads it.
+    pub(super) fn read(root: &Path) -> Self {
+        use crate::mods::Kind as K;
+        let kind = |k: K| crate::mods::list_kind(root, &k);
+        Listing(crate::mods::list(root), kind(K::Court), kind(K::Umpire), kind(K::Textures), packs::read(root))
+    }
+
+    /// The character mods in it.
+    pub(super) fn characters(&self) -> &[Mod] {
+        &self.0
+    }
+}
+
+/// B1074: [`prime`] with the mods folder already read.
+pub(super) fn prime_with(m: &mut Menu, listing: Listing) {
+    if m.add.have.is_empty() {
+        m.add.refresh_with(listing);
     }
 }
 
@@ -3603,6 +3637,9 @@ mod tests {
         assert_eq!(updating(&m), (1, 1));
     }
 }
+
+#[cfg(test)]
+mod listing_tests;
 
 #[cfg(test)]
 mod kind_tabs_nav {
