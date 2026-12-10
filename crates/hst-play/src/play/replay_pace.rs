@@ -16,6 +16,9 @@ use std::time::Duration;
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Pace>()
         .add_systems(FixedUpdate, (log.after(super::simulate), hush.before(super::play_sounds), pace.after(super::instant_replay::run)));
+    app.init_resource::<CatchUp>()
+        .add_systems(RunFixedMainLoop, catch_up_resume.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop))
+        .add_systems(FixedUpdate, catch_up_bank.after(pace));
 }
 
 #[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -293,7 +296,7 @@ fn hush(mut g: ResMut<Game>, p: Res<Pace>) {
 
 /// End of each tick: the next tick's clock. Skipping, the fixed loop runs on within the frame; slowed, the next tick
 /// comes after its in-between frames.
-pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virtual>>, mut fixed: ResMut<Time<Fixed>>) {
+pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virtual>>, mut fixed: ResMut<Time<Fixed>>, mut catch: Option<ResMut<CatchUp>>) {
     let p = &mut *p;
     if !g.instant.replaying {
         // B198: also when a rollback or resync restored a state from before the replay (no `replay` to take) with
@@ -306,6 +309,10 @@ pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virt
     }
     let planned = p.replay.is_none();
     if planned {
+        // B1101: a replay starting (or starting over) drops what an earlier skip had still to catch up
+        if let Some(c) = catch.as_deref_mut() {
+            c.cancel(&mut fixed);
+        }
         p.from = plan(g.instant.start, &p.last, p.last_toss, p.last_lead, p.last_mark, p.last_end);
         p.replay_lead = p.last_lead;
     }
@@ -327,9 +334,13 @@ pub(super) fn pace(g: Res<Game>, mut p: ResMut<Pace>, mut virt: ResMut<Time<Virt
         // the skip's last tick: the rest of the frame's time is thrown away, the picture shows from here
         let over = fixed.overstep();
         fixed.discard_overstep(over);
+        if let Some(c) = catch.as_deref_mut() {
+            c.owed = 0;
+        }
     }
     let between = between(shots, p.from, p.replay_lead, tick);
-    if between > 0 {
+    // B1101: ticks a skip still has to catch up aren't a long frame's to drop
+    if between > 0 && catch.as_deref().is_none_or(|c| !c.resumed) {
         hold_banked(&mut fixed);
     }
     virt.set_relative_speed(1.0 / (between + 1) as f32);
@@ -375,6 +386,79 @@ fn hold_banked(fixed: &mut Time<Fixed>) {
         let part = Duration::from_nanos((over.as_nanos() % step.as_nanos()) as u64);
         fixed.discard_overstep(over - part);
     }
+}
+
+/// B1101: a replay's catch-up (its unseen run-up, a ✕/○ skip): ticks the clock is ahead of the picture by more than a
+/// frame can bank. They run over as many frames as it takes, each frame spending at most `budget` of real time on
+/// them (but at least `CATCH_UP_MIN` ticks, so a slow device still gets through), instead of all in one frame, which
+/// froze the picture for up to seconds on a slow device. The frames in between show the fast-forward, as the
+/// original's replays do. Only the clock changes: the same ticks run, in the same order. A manual clock (tests,
+/// recorded clips) has no real frame time to protect: there it all runs in one frame unless a budget is set.
+#[derive(Resource)]
+pub(super) struct CatchUp {
+    /// The most real time one frame spends catching up; `None`: `CATCH_UP_BUDGET` on the real clock, else no limit.
+    pub(super) budget: Option<Duration>,
+    /// Whole ticks still to catch up in later frames.
+    owed: u32,
+    /// This frame: its budget, when its fixed loop began, the ticks it ran, whether it took up owed ticks or ran a
+    /// replay tick.
+    limit: Duration,
+    began: Option<web_time::Instant>,
+    ran: u32,
+    resumed: bool,
+    replay: bool,
+}
+
+impl Default for CatchUp {
+    fn default() -> Self {
+        Self { budget: None, owed: 0, limit: Duration::MAX, began: None, ran: 0, resumed: false, replay: false }
+    }
+}
+
+/// B1101: the real time a frame may spend catching up: most of a 60 Hz frame, the rest left for the draw.
+const CATCH_UP_BUDGET: Duration = Duration::from_millis(12);
+/// B1101: the fewest catch-up ticks a frame runs, budget spent or not: a 300-tick run-up takes at most ~40 frames.
+const CATCH_UP_MIN: u32 = 8;
+
+impl CatchUp {
+    /// Nothing more to catch up: the owed ticks and the frame's banked time beyond a frame's worth are dropped.
+    fn cancel(&mut self, fixed: &mut Time<Fixed>) {
+        self.owed = 0;
+        let (step, over) = (fixed.timestep(), fixed.overstep());
+        if over > step * (REPLAY_FRAME_TICKS + 1) {
+            let part = Duration::from_nanos((over.as_nanos() % step.as_nanos()) as u64);
+            fixed.discard_overstep(over - part);
+        }
+    }
+}
+
+/// B1101: before each frame's fixed loop: the ticks owed from the frames before go back on the clock.
+fn catch_up_resume(mut c: ResMut<CatchUp>, mut fixed: ResMut<Time<Fixed>>, clock: Option<Res<bevy::time::TimeUpdateStrategy>>) {
+    let real = clock.is_none_or(|s| matches!(*s, bevy::time::TimeUpdateStrategy::Automatic));
+    c.limit = c.budget.unwrap_or(if real { CATCH_UP_BUDGET } else { Duration::MAX });
+    c.began = Some(web_time::Instant::now());
+    (c.ran, c.replay) = (0, false);
+    c.resumed = c.owed > 0;
+    if c.resumed {
+        let step = fixed.timestep();
+        fixed.accumulate_overstep(step * std::mem::take(&mut c.owed));
+    }
+}
+
+/// B1101: end of each tick: in a frame with a replay or a catch-up, once the frame has spent its budget, the whole ticks
+/// still banked beyond a frame's worth wait for the next frame.
+fn catch_up_bank(g: Res<Game>, mut c: ResMut<CatchUp>, mut fixed: ResMut<Time<Fixed>>) {
+    c.ran += 1;
+    c.replay |= g.instant.replaying;
+    let (step, over) = (fixed.timestep(), fixed.overstep());
+    let catching = c.resumed || over > step * (REPLAY_FRAME_TICKS + 1);
+    let spent = c.began.is_none_or(|t| t.elapsed() >= c.limit);
+    if !(c.replay || c.resumed) || !catching || c.ran < CATCH_UP_MIN || !spent || over < step {
+        return;
+    }
+    let n = (over.as_nanos() / step.as_nanos()) as u32;
+    fixed.discard_overstep(step * n);
+    c.owed += n;
 }
 
 /// A frame runs at most `real` of real time, at whatever speed the clock runs. Bevy 0.20 caps the sped-up or slowed
@@ -583,3 +667,6 @@ fn an_asked_replay_starts_at_the_serve() {
     let slow = frames[at..].windows(2).filter(|w| w[1].0 < slowed).find(|w| w[1].0 != w[0].0 + 1);
     assert!(slow.is_none(), "not one tick a frame: {slow:?}");
 }
+
+#[cfg(test)]
+mod catch_up_tests;
