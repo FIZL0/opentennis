@@ -56,37 +56,39 @@ fn morph_weights_ram() {
 #[test]
 fn every_morph_binds() {
     use hst_data::{mdl, mor, xb::Archive};
-    let Ok(mut iso) = fixture::iso() else { return };
-    let (mut files, mut tracks, mut unbound) = (0, 0, 0);
-    for c in 0..10 {
-        let data = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
-        let arc = Archive::parse(&data).unwrap();
-        let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().contains(&format!("pc{c:02}_t")) && e.name.to_ascii_lowercase().ends_with("_c00.mdl")).unwrap();
-        let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
-        // every packet's morph blocks: one per target, entries inside the packet
-        for pk in m.materials.iter().flatten().filter(|p| !p.morphs.is_empty()) {
-            assert_eq!(pk.morphs.len(), m.morph_names.len());
-            assert!(pk.morphs.iter().flatten().all(|&(i, _)| i < pk.vertices.len()));
-        }
-        let data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-        let arc = Archive::parse(&data).unwrap();
-        for e in arc.entries.iter().filter(|e| e.name.to_ascii_uppercase().ends_with(".MOR")) {
-            let t = mor::parse(&arc.read(e).unwrap(), 1).unwrap_or_else(|err| panic!("{}: {err}", e.name));
-            assert_eq!(t.ticks_per_frame, 80, "{}", e.name);
-            for tr in &t.tracks {
-                // the game binds by exact name: a few tracks name targets the model lacks or carry trailing spaces
-                if !m.morph_names.iter().any(|n| n == &tr.name) {
-                    unbound += 1;
-                    continue;
-                }
-                assert!(tr.ticks.windows(2).all(|w| w[0] < w[1]) && tr.ticks.len() == tr.values.len(), "{}", e.name);
-                tracks += 1;
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (mut files, mut tracks, mut unbound) = (0, 0, 0);
+        for c in 0..10 {
+            let data = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
+            let arc = Archive::parse(&data).unwrap();
+            let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().contains(&format!("pc{c:02}_t")) && e.name.to_ascii_lowercase().ends_with("_c00.mdl")).unwrap();
+            let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
+            // every packet's morph blocks: one per target, entries inside the packet
+            for pk in m.materials.iter().flatten().filter(|p| !p.morphs.is_empty()) {
+                assert_eq!(pk.morphs.len(), m.morph_names.len(), "{d}");
+                assert!(pk.morphs.iter().flatten().all(|&(i, _)| i < pk.vertices.len()), "{d}");
             }
-            files += 1;
+            let data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
+            let arc = Archive::parse(&data).unwrap();
+            for e in arc.entries.iter().filter(|e| e.name.to_ascii_uppercase().ends_with(".MOR")) {
+                let t = mor::parse(&arc.read(e).unwrap(), 1).unwrap_or_else(|err| panic!("{}: {err}", e.name));
+                assert_eq!(t.ticks_per_frame, 80, "{d}: {}", e.name);
+                for tr in &t.tracks {
+                    // the game binds by exact name: a few tracks name targets the model lacks or carry trailing spaces
+                    if !m.morph_names.iter().any(|n| n == &tr.name) {
+                        unbound += 1;
+                        continue;
+                    }
+                    assert!(tr.ticks.windows(2).all(|w| w[0] < w[1]) && tr.ticks.len() == tr.values.len(), "{d}: {}", e.name);
+                    tracks += 1;
+                }
+                files += 1;
+            }
         }
+        eprintln!("{files} MOR files, {tracks} tracks bound, {unbound} not");
+        assert!(files > 300 && unbound * 20 < tracks, "{d}");
     }
-    eprintln!("{files} MOR files, {tracks} tracks bound, {unbound} not");
-    assert!(files > 300 && unbound * 20 < tracks);
 }
 
 /// B673: each player's face through 9000 frames of the slot-5 doubles match, post-point reactions included

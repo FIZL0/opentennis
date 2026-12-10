@@ -1,0 +1,176 @@
+//! The aim from its base point (`hst_sim::shot::aim_from` / `aim`) against the program's own routine, through the
+//! oracle, on every disc whose program has the routine named (`research/oracle.txt`): the Japanese one (task
+//! M163a1a1), from a RAM image of a bot match on that disc (`common::match_ram`).
+
+mod common;
+
+use common::{match_ram, on_every_disc};
+use hst_data::exe::Release;
+use hst_data::fixture::Disc;
+use hst_oracle::addr;
+use hst_sim::build::Build;
+
+fn rng(seed: &mut u64) -> u32 {
+    *seed ^= *seed << 13;
+    *seed ^= *seed >> 7;
+    *seed ^= *seed << 17;
+    (*seed >> 32) as u32
+}
+fn uni(seed: &mut u64, lo: f32, hi: f32) -> f32 {
+    lo + (hi - lo) * (rng(seed) as f32 / u32::MAX as f32)
+}
+/// An integer in lo..hi.
+fn int(seed: &mut u64, lo: i32, hi: i32) -> i32 {
+    lo + (rng(seed) % (hi - lo) as u32) as i32
+}
+
+/// The Japanese player record's fields the aim reads and writes (M163a1a1).
+mod jp_player {
+    pub const END: u32 = 0x12b0;
+    pub const CON: u32 = 0x1300; // stroke, volley, serve (i32 degrees)
+    pub const BODY: u32 = 0x130c; // stroke, volley (%)
+    pub const RISING: u32 = 0x1314;
+    pub const UNDER: u32 = 0x1380;
+    pub const LAST_SHOT: u32 = 0x13cc; // → hitter +0x1b0, branch +0x1b4, kind +0x1b8, sweet +0x1bc
+    pub const BRANCH: u32 = 0x3c31;
+    pub const NUDGE: u32 = 0x3c44;
+    pub const HELD: u32 = 0x3c4c;
+    pub const KIND: u32 = 0x3c54; // 1 topspin, 2 slice, 8 flat, 4 lob, 0x10 drop
+    pub const FROM: u32 = 0x3c60; // x, y, z
+    pub const HEIGHT: u32 = 0x3ca4;
+    pub const FLAGS: u32 = 0x3cb0; // 4: a body shot
+    pub const OFFSET: u32 = 0x3d00;
+}
+
+/// The aim from its base point against the program's own routine, per release. The Japanese one (its own routine from the base point on, with the deep button, the drop's halving and the
+/// centred stick's nudge and the plain smash's held depth) against `shot::aim_from` and `shot::aim` with
+/// `Build::Japan`, over 20k hitters, sticks and incoming shots: smashes over the whole court depth (the 6.4..11.885
+/// narrowing by 0.3), ground slices and lobs (no 90° widest angle), body shots, rising balls, incoming slices. The US
+/// and European aims have no routine in the oracle (the US aim is proven against recordings: hst-sim's tests/aim.rs).
+#[test]
+fn aim_from_like_the_program() {
+    on_every_disc(aim_from_like_the_program_on);
+}
+
+fn aim_from_like_the_program_on(disc: &Disc) {
+    use hst_sim::lines::sideline;
+    use hst_sim::shot::{AimStats, Hitter, aim, aim_from, branch, kind};
+    use jp_player::*;
+    // the routine, and the rules it follows
+    let (routine, rules) = match disc.release {
+        Release::Japan => ("jp_aim_from", Build::Japan),
+        _ => return eprintln!("skipped on {}: its aim routine isn't in the oracle", disc.name()),
+    };
+    let Some(mut ee) = match_ram(disc, "s03.bin") else { return };
+    let f = addr(routine);
+    let (pl, last, out, base_at, stick_at) = (0x01d0_0000u32, 0x01d0_8000u32, 0x01d0_9000u32, 0x01d0_9010u32, 0x01d0_9020u32);
+    let (count, shots) = (0x4248a4u32, 0x424960u32); // player count, shots this rally
+    let code = [1u32, 2, 8, 4, 0x10]; // our kinds 0..4 as the game's
+    let (mut seed, n) = (0x9e37_79b9_7f4a_7c15u64, 20_000);
+    let (mut bad, mut us_differs, mut narrowed, mut wide, mut incoming_n, mut nudges, mut helds) = (vec![], 0, 0, 0, 0, 0, 0);
+    for o in (0..0x4000).step_by(16) {
+        ee.write(pl + o, 16, 0);
+    }
+    for case in 0..n {
+        let s = &mut seed;
+        let end = if rng(s) & 1 == 0 { 1.0f32 } else { -1.0 };
+        let b = (rng(s) % 5) as u8;
+        // smashes and ground slices/lobs (the two Japanese differences) take half the cases
+        let k = match rng(s) % 4 {
+            0 => kind::SLICE,
+            1 => kind::LOB,
+            _ => (rng(s) % 5) as i32,
+        };
+        let b = if case % 3 == 0 { branch::SMASH } else if case % 3 == 1 { branch::GROUND } else { b };
+        let offset = int(s, 0, 25) - 12;
+        let body = rng(s).is_multiple_of(4);
+        let from = [uni(s, -5.0, 5.0), -end * uni(s, 0.3, 14.0)];
+        let height = uni(s, 0.0, 2.2);
+        let four = rng(s) & 1 == 0;
+        let button = rng(s).is_multiple_of(10);
+        let stats = AimStats {
+            con: [int(s, 10, 60), int(s, 10, 60), int(s, 10, 60)],
+            body: [int(s, 0, 100), int(s, 0, 100)],
+            rising: int(s, 0, 100),
+            under: uni(s, 0.3, 1.2),
+            build: rules,
+        };
+        let stick = match rng(s) % 4 {
+            0 => [[1.0, -1.0], [-1.0, -1.0], [1.0, 1.0], [-1.0, 1.0], [0.0, -1.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, 0.0]][rng(s) as usize % 9],
+            1 => [0.0, uni(s, -1.0, 1.0)],
+            _ => [uni(s, -1.0, 1.0), uni(s, -1.0, 1.0)],
+        };
+        // the last shot: a rally slice off another player sometimes, struck sweet or not
+        let (shot_branch, shot_kind, sweet) = (int(s, 0, 5), int(s, 0, 5), rng(s) & 1 != 0);
+        let rally_on = !rng(s).is_multiple_of(3);
+        let incoming = (rally_on && shot_branch < 4 && shot_kind == kind::SLICE).then_some(sweet);
+        incoming_n += incoming.is_some() as usize;
+        let h = Hitter { end, branch: b, kind: k, offset, body, from, height };
+        // base, width and half as the rally aim makes them; serves (branch 0) take the same core
+        let drop = branch::rally(b) && k == kind::DROP;
+        let sweet_hit = b != branch::DIVE && !body && offset.abs() < 2;
+        let (long, near) = if drop { (9.885f32, 2.0f32) } else { (8.885, 3.0) };
+        let long = if sweet_hit { long } else { long - if branch::rally(b) && k == kind::LOB { 0.5 } else { 1.0 } };
+        let half = long / 2.0;
+        let base = [0.0f32, (near + half) * end];
+        let width = if sweet_hit { sideline(four) } else { sideline(four) - 0.5 };
+
+        // the Japanese routine's inputs
+        ee.set_f32(pl + END, end);
+        for (i, c) in stats.con.iter().enumerate() {
+            ee.set_u32(pl + CON + 4 * i as u32, *c as u32);
+        }
+        ee.set_u32(pl + BODY, stats.body[0] as u32);
+        ee.set_u32(pl + BODY + 4, stats.body[1] as u32);
+        ee.set_u32(pl + RISING, stats.rising as u32);
+        ee.set_f32(pl + UNDER, stats.under);
+        ee.set_u32(pl + LAST_SHOT, last);
+        ee.write(pl + BRANCH, 1, b as u128);
+        ee.set_u32(pl + KIND, code[k as usize]);
+        ee.set_f32(pl + FROM, from[0]);
+        ee.set_f32(pl + FROM + 8, from[1]);
+        ee.set_f32(pl + HEIGHT, height);
+        ee.set_u32(pl + FLAGS, if body { 4 } else { 0 });
+        ee.set_u32(pl + OFFSET, offset as u32);
+        ee.set_u32(last + 0x1b0, 1);
+        ee.set_u32(last + 0x1b4, shot_branch as u32);
+        ee.set_u32(last + 0x1b8, shot_kind as u32);
+        ee.write(last + 0x1bc, 1, sweet as u128);
+        ee.set_u32(count, if four { 4 } else { 2 });
+        ee.set_u32(shots, if rally_on { 1 + rng(s) % 6 } else { 0 });
+        for (i, v) in [base[0], 0.0, base[1], 0.0].iter().enumerate() {
+            ee.set_f32(base_at + 4 * i as u32, *v);
+        }
+        for (i, v) in [stick[0], 0.0, stick[1], 0.0].iter().enumerate() {
+            ee.set_f32(stick_at + 4 * i as u32, *v);
+        }
+        ee.call(f, &[out as u64, pl as u64, base_at as u64, stick_at as u64, button as u64, drop as u64], &[width, half], 400_000);
+        let want = [ee.f32_at(out), ee.f32_at(out + 8)];
+        let got = aim_from(&h, &stats, stick, four, button, incoming, base, width, half);
+        let us = aim_from(&h, &AimStats { build: Build::Us, ..stats }, stick, four, button, incoming, base, width, half);
+        let bits = |v: [f32; 2]| v.map(f32::to_bits);
+        if bits([got[0], got[2]]) != bits(want) {
+            bad.push(format!("{h:?} {stats:?} stick {stick:?} four {four} button {button} incoming {incoming:?}: port {got:?}, game {want:?}"));
+        }
+        us_differs += (bits([us[0], us[2]]) != bits(want)) as usize;
+        narrowed += (b == branch::SMASH && k != kind::LOB && offset.abs() > 1 && from[1].abs() > 6.4) as usize;
+        wide += (incoming.is_none() && (b == branch::GROUND && (k == kind::SLICE || k == kind::LOB) || branch::rally(b) && k == kind::LOB)) as usize;
+        // the rally aim's extras: the centred stick's nudge (its two coins read back from what it gave) and the
+        // plain smash's held depth
+        if b != branch::SERVE {
+            let nudge = ee.i32_at(pl + NUDGE);
+            let mut coins = [(nudge.abs() == 5) as u32, (nudge > 0) as u32].into_iter().map(|c| c << 16);
+            let a = aim(&h, &stats, stick, four, button, incoming, &mut || coins.next().unwrap_or(0));
+            let held = ee.f32_at(pl + HELD);
+            if (a.nudge, a.held.to_bits(), bits([a.target[0], a.target[2]])) != (nudge, held.to_bits(), bits(want)) {
+                bad.push(format!("{h:?} stick {stick:?}: nudge/held/target {:?} vs game {:?}", (a.nudge, a.held, a.target), (nudge, held, want)));
+            }
+            nudges += (nudge != 0) as usize;
+            helds += (held != 0.0) as usize;
+        }
+    }
+    eprintln!("{n} aims: {narrowed} narrowed smashes, {wide} slices/lobs without the 90°, {incoming_n} off incoming slices, {nudges} nudged, {helds} held; the US rules miss {us_differs}");
+    assert!(bad.is_empty(), "{}: {} of {n} differ:\n{}", disc.name(), bad.len(), bad[..bad.len().min(5)].join("\n"));
+    assert!(us_differs > n / 20, "the US rules matched the Japanese aim almost everywhere ({us_differs})");
+    assert!(narrowed > 1000 && wide > 1000 && incoming_n > 1000 && nudges > 100 && helds > 100);
+}

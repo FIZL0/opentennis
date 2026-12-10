@@ -5,11 +5,16 @@
 //! (`Rngs::new_point`), and the sound manager's (`Rngs::change_ends`) the next (8656's sample is torn between them:
 //! `sound_draws_like_the_game` has the order).
 
+use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_sim::build::Build;
 use hst_sim::rng::{MenuFlame, Mt, Rand, Rngs};
 
 /// Draws from `a` that land on `b`, if any within `max`.
+/// The releases whose weather odds are the US ones the setup recordings were made with: the Japanese disc rains more
+/// often on six courts (court 10 among them).
+const US_WEATHER: &[Release] = &[Release::Us, Release::Europe];
+
 fn reach(a: &Mt, b: &Mt, max: usize) -> Option<usize> {
     let mut m = a.clone();
     (0..=max).find(|_| m == *b || {
@@ -70,127 +75,130 @@ fn generators_step_like_the_game() {
 /// decided where the walkers react.
 #[test]
 fn court_draws_like_the_game() {
-    use hst_data::exe::Game;
-    use hst_sim::{npc, sound};
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(rng), Ok(walk), Ok(trig), Ok(mut iso)) = (
-        fixture::read(format!("{root}/fixtures/p3b/rng_s05.bin")),
-        fixture::read(format!("{root}/fixtures/npc_s05.bin")),
-        fixture::read(format!("{root}/fixtures/trig_s05.bin")),
-        fixture::iso(),
-    ) else {
-        return fixture::skip(format_args!("rng_s05.bin, npc_s05.bin, trig_s05.bin or the disc missing, skipped"));
-    };
-    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
-    let game = Game::new(&cnf, &bin).unwrap();
-    let u = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-    let f = |b: &[u8], o: usize| f32::from_bits(u(b, o));
-    let at = |d: &[u8], size: usize, head: usize, v: u32| d[head..].chunks_exact(size).find(|s| u(s, 0) == v).map(|s| s.to_vec());
-    // the court generator at the start of each frame
-    let court = |v: u32| at(&rng, 12 + 4 * 0x9d0, 0, v).map(|s| Mt::from_ram(&s[12 + 2 * 0x9d0..]));
-    // walkers
-    let n = u(&walk, 0) as usize;
-    let (mgr2, head) = (4 + 0x180 + 0x9d0 + 0x280, 4 + 4 * n);
-    let wo = |k: usize| mgr2 + 0x20 + 8 + k * 0x380;
-    let mut lens = vec![[0f32; 7]; n];
-    for s in walk[head..].chunks_exact(wo(n)) {
-        for (k, l) in lens.iter_mut().enumerate() {
-            l[u(s, wo(k) + 200) as usize] = f(s, wo(k) + 0x350 + 0x2c);
-        }
-    }
-    let walker = |s: &[u8], k: usize| {
-        let (o, c) = (wo(k), wo(k) + 0x310);
-        npc::Walker {
-            slot: u(s, o + 0xbc),
-            mode: u(s, o + 0x210) as u8,
-            counter: u(s, o + 0xd0) as i32,
-            anim: u(s, o + 200),
-            looping: matches!(u(s, o + 200), 3 | 5),
-            frame: f(s, c + 0x38),
-            next: f(s, c + 0x3c),
-            speed: f(s, c + 0x34),
-            advancing: s[o + 0xcc] != 0,
-            lens: lens[k],
-            wander: Default::default(),
-            reaction: 0,
-        }
-    };
-    let walkers_at = |v: u32| at(&walk, wo(n), head, v).unwrap();
-    // figures: the emitters and their countdowns
-    let m = u(&trig, 0) as usize;
-    let to = |k: usize| 4 + 0x180 + 0x9d0 + 0x280 + 0x20 + 8 + k * 0x300;
-    let figures_at = |v: u32| at(&trig, to(m), 4 + 4 * m, v).unwrap();
-    let ours: Vec<usize> = (0..m).filter(|&k| npc::EMITTERS.contains(&figures_at(7566)[to(k) + 0x50])).collect();
-    let timer = |s: &[u8], k: usize| u(s, to(k) + 200) as i32;
-    // the ticks in a frame: how far the countdowns that didn't re-arm went
-    let ticks = |v: u32| {
-        let (a, b) = (figures_at(v), figures_at(v + 1));
-        ours.iter().map(|&k| timer(&a, k) - timer(&b, k)).filter(|&d| d >= 0).max().unwrap()
-    };
-    let (start, end) = (7566, 8654);
-    let s = walkers_at(start);
-    let players = u(&s, 4 + 0x24);
-    let mut walkers: Vec<npc::Walker> = (0..n).map(|k| walker(&s, k)).collect();
-    let decided = (start..end).find(|&v| walker(&walkers_at(v), 0).mode == 0 && walker(&walkers_at(v + 1), 0).mode == 2).unwrap();
-    let s = figures_at(start);
-    let mut emitters: Vec<npc::Emitter> = ours
-        .iter()
-        .map(|&k| {
-            let ty = s[to(k) + 0x50];
-            npc::Emitter { ty, row: game.emitter(ty), pos: [0.0; 3], timer: timer(&s, k), saved: 0, sweep: 0, pan: 0.0, down: false }
-        })
-        .collect();
-    let (mut gallery, mut cheers, mut cheer) = (sound::Gallery::default(), npc::Cheers::default(), [false; 6]);
-    let mut tick = u(&walkers_at(start + 1), mgr2 + 0x14) as i32 - ticks(start);
-    let mut rng = court(start).unwrap();
-    // the reseed's own tick (the frame before `start`): rng_s05 reads the generator fresh from the reseed (index
-    // 624), but the walkers step after it in that tick, and walker 0 restarts its idle loop (one draw); npc_s05
-    // shows them after it. Replay it from the frame before.
-    let s = walkers_at(start - 1);
-    let mut restarted: Vec<npc::Walker> = (0..n).map(|k| walker(&s, k)).collect();
-    let mut draws = 0;
-    for w in &mut restarted {
-        w.new_point(players >= 3);
-        w.step(players, false, tick - 1, &mut || {
-            draws += 1;
-            rng.next()
-        });
-    }
-    assert_eq!((restarted, draws), (walkers.clone(), 1), "the reseed's tick");
-    let mut frames = 0;
-    for v in start..end {
-        let mut draws = 0;
-        let mut roll = || {
-            draws += 1;
-            rng.next()
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        use hst_data::exe::Game;
+        use hst_sim::{npc, sound};
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let (Ok(rng), Ok(walk), Ok(trig)) = (
+            fixture::read(format!("{root}/fixtures/p3b/rng_s05.bin")),
+            fixture::read(format!("{root}/fixtures/npc_s05.bin")),
+            fixture::read(format!("{root}/fixtures/trig_s05.bin")),
+        ) else {
+            return fixture::skip(format_args!("rng_s05.bin, npc_s05.bin or trig_s05.bin missing, skipped"));
         };
-        for _ in 0..ticks(v) {
-            if v == decided {
-                cheer = npc::cheerers(n, &mut roll);
-                gallery.point(sound::Reaction { cheer: true, event: Some(0), chain: false }, &mut roll);
-                walkers.iter_mut().for_each(npc::Walker::react);
+        let mut iso = disc.iso();
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let game = Game::new(&cnf, &bin).unwrap();
+        let u = |b: &[u8], o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+        let f = |b: &[u8], o: usize| f32::from_bits(u(b, o));
+        let at = |d: &[u8], size: usize, head: usize, v: u32| d[head..].chunks_exact(size).find(|s| u(s, 0) == v).map(|s| s.to_vec());
+        // the court generator at the start of each frame
+        let court = |v: u32| at(&rng, 12 + 4 * 0x9d0, 0, v).map(|s| Mt::from_ram(&s[12 + 2 * 0x9d0..]));
+        // walkers
+        let n = u(&walk, 0) as usize;
+        let (mgr2, head) = (4 + 0x180 + 0x9d0 + 0x280, 4 + 4 * n);
+        let wo = |k: usize| mgr2 + 0x20 + 8 + k * 0x380;
+        let mut lens = vec![[0f32; 7]; n];
+        for s in walk[head..].chunks_exact(wo(n)) {
+            for (k, l) in lens.iter_mut().enumerate() {
+                l[u(s, wo(k) + 200) as usize] = f(s, wo(k) + 0x350 + 0x2c);
             }
-            for w in &mut walkers {
-                let react = w.mode == 1;
-                w.step(players, cheer[w.slot as usize], tick, &mut roll);
-                if react && w.anim == 5 {
-                    cheers.add([0.0; 3], w.slot);
+        }
+        let walker = |s: &[u8], k: usize| {
+            let (o, c) = (wo(k), wo(k) + 0x310);
+            npc::Walker {
+                slot: u(s, o + 0xbc),
+                mode: u(s, o + 0x210) as u8,
+                counter: u(s, o + 0xd0) as i32,
+                anim: u(s, o + 200),
+                looping: matches!(u(s, o + 200), 3 | 5),
+                frame: f(s, c + 0x38),
+                next: f(s, c + 0x3c),
+                speed: f(s, c + 0x34),
+                advancing: s[o + 0xcc] != 0,
+                lens: lens[k],
+                wander: Default::default(),
+                reaction: 0,
+            }
+        };
+        let walkers_at = |v: u32| at(&walk, wo(n), head, v).unwrap();
+        // figures: the emitters and their countdowns
+        let m = u(&trig, 0) as usize;
+        let to = |k: usize| 4 + 0x180 + 0x9d0 + 0x280 + 0x20 + 8 + k * 0x300;
+        let figures_at = |v: u32| at(&trig, to(m), 4 + 4 * m, v).unwrap();
+        let ours: Vec<usize> = (0..m).filter(|&k| npc::EMITTERS.contains(&figures_at(7566)[to(k) + 0x50])).collect();
+        let timer = |s: &[u8], k: usize| u(s, to(k) + 200) as i32;
+        // the ticks in a frame: how far the countdowns that didn't re-arm went
+        let ticks = |v: u32| {
+            let (a, b) = (figures_at(v), figures_at(v + 1));
+            ours.iter().map(|&k| timer(&a, k) - timer(&b, k)).filter(|&d| d >= 0).max().unwrap()
+        };
+        let (start, end) = (7566, 8654);
+        let s = walkers_at(start);
+        let players = u(&s, 4 + 0x24);
+        let mut walkers: Vec<npc::Walker> = (0..n).map(|k| walker(&s, k)).collect();
+        let decided = (start..end).find(|&v| walker(&walkers_at(v), 0).mode == 0 && walker(&walkers_at(v + 1), 0).mode == 2).unwrap();
+        let s = figures_at(start);
+        let mut emitters: Vec<npc::Emitter> = ours
+            .iter()
+            .map(|&k| {
+                let ty = s[to(k) + 0x50];
+                npc::Emitter { ty, row: game.emitter(ty), pos: [0.0; 3], timer: timer(&s, k), saved: 0, sweep: 0, pan: 0.0, down: false }
+            })
+            .collect();
+        let (mut gallery, mut cheers, mut cheer) = (sound::Gallery::default(), npc::Cheers::default(), [false; 6]);
+        let mut tick = u(&walkers_at(start + 1), mgr2 + 0x14) as i32 - ticks(start);
+        let mut rng = court(start).unwrap();
+        // the reseed's own tick (the frame before `start`): rng_s05 reads the generator fresh from the reseed (index
+        // 624), but the walkers step after it in that tick, and walker 0 restarts its idle loop (one draw); npc_s05
+        // shows them after it. Replay it from the frame before.
+        let s = walkers_at(start - 1);
+        let mut restarted: Vec<npc::Walker> = (0..n).map(|k| walker(&s, k)).collect();
+        let mut draws = 0;
+        for w in &mut restarted {
+            w.new_point(players >= 3);
+            w.step(players, false, tick - 1, &mut || {
+                draws += 1;
+                rng.next()
+            });
+        }
+        assert_eq!((restarted, draws), (walkers.clone(), 1), "the reseed's tick");
+        let mut frames = 0;
+        for v in start..end {
+            let mut draws = 0;
+            let mut roll = || {
+                draws += 1;
+                rng.next()
+            };
+            for _ in 0..ticks(v) {
+                if v == decided {
+                    cheer = npc::cheerers(n, &mut roll);
+                    gallery.point(sound::Reaction { cheer: true, event: Some(0), chain: false }, &mut roll);
+                    walkers.iter_mut().for_each(npc::Walker::react);
+                }
+                for w in &mut walkers {
+                    let react = w.mode == 1;
+                    w.step(players, cheer[w.slot as usize], tick, &mut roll);
+                    if react && w.anim == 5 {
+                        cheers.add([0.0; 3], w.slot);
+                    }
+                }
+                // the gallery's manager after the walkers: its cheer, its cheer marks, its tick
+                gallery.step(10, players, false, &sound::Watch::default(), &mut roll);
+                cheers.step(&mut roll);
+                tick += 1;
+                for e in &mut emitters {
+                    e.step(&mut roll);
                 }
             }
-            // the gallery's manager after the walkers: its cheer, its cheer marks, its tick
-            gallery.step(10, players, false, &sound::Watch::default(), &mut roll);
-            cheers.step(&mut roll);
-            tick += 1;
-            for e in &mut emitters {
-                e.step(&mut roll);
-            }
+            let want = court(v + 1).unwrap();
+            let recorded = reach(&court(v).unwrap(), &want, 100);
+            assert!(rng == want, "vsync {v}: {draws} court draws, the game {recorded:?}");
+            frames += 1;
         }
-        let want = court(v + 1).unwrap();
-        let recorded = reach(&court(v).unwrap(), &want, 100);
-        assert!(rng == want, "vsync {v}: {draws} court draws, the game {recorded:?}");
-        frames += 1;
+        eprintln!("{frames} frames from {start}, the point decided at {decided}");
     }
-    eprintln!("{frames} frames from {start}, the point decided at {decided}");
 }
 
 /// The sound manager's generator over a rally against `fixtures/p3e2/sound_s05.bin` (research/journal/2026-10-08-p3e2-sound-draws/scripts/p3e2_sound_rec.py 5
@@ -552,78 +560,83 @@ fn reaction_views_like_the_game() {
 /// 100 and the gallery pick (`Rngs::setup_gallery`): every state's voice flags, AI generator and pick follow.
 #[test]
 fn setup_draws_like_the_game() {
-    use hst_sim::rng::{Rand, Rngs};
-    use hst_sim::weather::{Odds, Wind, schedule};
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(d), Ok(mut iso)) = (
-        fixture::read(format!("{root}/fixtures/p3d3/setup_ram.bin")),
-        fixture::iso(),
-    ) else {
-        return fixture::skip(format_args!("setup_ram.bin or the ISO missing, skipped"));
-    };
-    // P3f's states (research/journal/2026-10-08-p3d3-setup-draws/scripts/p3d3_setup_ram.py --chars: the characters after each record) have players of one
-    // character; p3d3's have none (all-different characters stand in)
-    // P3f4's (research/journal/2026-10-12-p3f4-four-of-one/scripts/p3f4_four_of_one.py) have all four players on character 1
-    let same: Vec<u8> = ["p3f", "p3f4"]
-        .iter()
-        .flat_map(|t| {
-            fixture::read(format!("{root}/fixtures/{t}/setup_ram.bin")).unwrap_or_else(|_| {
-                fixture::skip(format_args!("{t}/setup_ram.bin missing: no same-character states from {t}"));
-                Vec::new()
-            })
-        })
-        .collect();
-    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
-    let exe = hst_data::exe::Game::new(&cnf, &bin).unwrap();
-    // rand()'s step backwards: its multiplier's inverse mod 2⁶⁴ is a^(2⁶³ − 1)
-    const A: u64 = 0x5851_f42d_4c95_7f2d;
-    let inv = (0..63).fold((1u64, A), |(x, b), _| (x.wrapping_mul(b), b.wrapping_mul(b))).0;
-    const SIZE: usize = 20 + 8 + 32 + 8 + 0x9d0 + 68 + 65 * 8;
-    assert!(d.len() >= SIZE * 5);
-    for (s, chars) in d.as_chunks::<SIZE>().0.iter().map(|s| (s.as_slice(), [0, 1, 2, 3])).chain(same.as_chunks::<{ SIZE + 16 }>().0.iter().map(|s| {
-        (s.as_slice(), std::array::from_fn(|k| u32::from_le_bytes(s[SIZE + 4 * k..][..4].try_into().unwrap())))
-    })) {
-        let u = |o: usize| u32::from_le_bytes(s[o..o + 4].try_into().unwrap());
-        let (court, players, games, sets, match_seed) = (u(0), u(4) as usize, u(8), u(12), u(16));
-        let (pick, used) = (u(60) as usize, &s[64..68]);
-        let ai = Mt::from_ram(&s[68..]);
-        let (weathers, wind) = (&s[68 + 0x9d0..][..65], &s[68 + 0x9d0 + 68..]);
-        let o = exe.weather_odds(court);
-        let odds = Odds { cloudy: o[0], cloudy_len: [o[1], o[2]], rain: o[3], rain_len: [o[4], o[5]], no_border: o[7] != 0, heavy: o[8] != 0 };
-        let ((directions, speed), (chance, kind)) = (exe.wind(court), exe.gusts(court));
-        let wnd = Wind { chance, kind, directions, speed };
-        let mut st = u64::from_le_bytes(s[20..28].try_into().unwrap());
-        let mut past_point = match_seed == 0;
-        let shared = (0..400_000)
-            .find_map(|_| {
-                let out = (st >> 32) as u32 & 0x7fff_ffff;
-                st = st.wrapping_sub(1).wrapping_mul(inv);
-                past_point |= out == match_seed;
-                let mut mt = Mt::new(out);
-                let sch = schedule(&odds, &wnd, games as i32, sets as i32, players as i32, || mt.next());
-                let degrees = |k: usize| i32::from_le_bytes(wind[8 * k + 4..8 * k + 8].try_into().unwrap());
-                (past_point && sch.iter().enumerate().all(|(k, g)| g.weather == weathers[k] && g.degrees as i32 == degrees(k)))
-                    .then_some(mt)
-            })
-            .unwrap_or_else(|| panic!("court {court}: no seed gives RAM's weather"));
-        let mut r = Rngs::new(Rand(0), shared);
-        let mut ai_seen = None;
-        let mut banks = Vec::new();
-        for i in 0..players {
-            let drawn = r.shared.r15() % 100 >= 70;
-            banks.push(hst_sim::rng::voice_bank(&chars[..players], i, &banks, drawn));
-            assert_eq!(banks[i], u(28 + 8 * i) != 0, "court {court} characters {chars:?} player {i} voice bank");
-            if u(32 + 8 * i) != 0 {
-                r.new_ai();
-                ai_seen = Some(r.ai.clone());
-            }
-            r.shared.next();
+    for disc in fixture::discs() {
+        if !US_WEATHER.contains(&disc.release) {
+            eprintln!("skipped on {}: its court 10 weather odds differ from the recorded US setups'", disc.name());
+            continue;
         }
-        let ai_seen = ai_seen.expect("an AI object");
-        assert!(reach(&ai_seen, &ai, 200_000).is_some(), "court {court}: AI generator");
-        // the flags RAM shows after the pick, less the pick's own
-        let mut before = std::array::from_fn(|k| k != pick && used[k] != 0);
-        assert_eq!(r.setup_gallery(&mut before), pick, "court {court}: gallery");
+        eprintln!("on {}", disc.name());
+        use hst_sim::rng::{Rand, Rngs};
+        use hst_sim::weather::{Odds, Wind, schedule};
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let Ok(d) = fixture::read(format!("{root}/fixtures/p3d3/setup_ram.bin")) else {
+            return fixture::skip(format_args!("setup_ram.bin missing, skipped"));
+        };
+        let mut iso = disc.iso();
+        // P3f's states (research/journal/2026-10-08-p3d3-setup-draws/scripts/p3d3_setup_ram.py --chars: the characters after each record) have players of one
+        // character; p3d3's have none (all-different characters stand in)
+        // P3f4's (research/journal/2026-10-12-p3f4-four-of-one/scripts/p3f4_four_of_one.py) have all four players on character 1
+        let same: Vec<u8> = ["p3f", "p3f4"]
+            .iter()
+            .flat_map(|t| {
+                fixture::read(format!("{root}/fixtures/{t}/setup_ram.bin")).unwrap_or_else(|_| {
+                    fixture::skip(format_args!("{t}/setup_ram.bin missing: no same-character states from {t}"));
+                    Vec::new()
+                })
+            })
+            .collect();
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let exe = hst_data::exe::Game::new(&cnf, &bin).unwrap();
+        // rand()'s step backwards: its multiplier's inverse mod 2⁶⁴ is a^(2⁶³ − 1)
+        const A: u64 = 0x5851_f42d_4c95_7f2d;
+        let inv = (0..63).fold((1u64, A), |(x, b), _| (x.wrapping_mul(b), b.wrapping_mul(b))).0;
+        const SIZE: usize = 20 + 8 + 32 + 8 + 0x9d0 + 68 + 65 * 8;
+        assert!(d.len() >= SIZE * 5);
+        for (s, chars) in d.as_chunks::<SIZE>().0.iter().map(|s| (s.as_slice(), [0, 1, 2, 3])).chain(same.as_chunks::<{ SIZE + 16 }>().0.iter().map(|s| {
+            (s.as_slice(), std::array::from_fn(|k| u32::from_le_bytes(s[SIZE + 4 * k..][..4].try_into().unwrap())))
+        })) {
+            let u = |o: usize| u32::from_le_bytes(s[o..o + 4].try_into().unwrap());
+            let (court, players, games, sets, match_seed) = (u(0), u(4) as usize, u(8), u(12), u(16));
+            let (pick, used) = (u(60) as usize, &s[64..68]);
+            let ai = Mt::from_ram(&s[68..]);
+            let (weathers, wind) = (&s[68 + 0x9d0..][..65], &s[68 + 0x9d0 + 68..]);
+            let o = exe.weather_odds(court);
+            let odds = Odds { cloudy: o[0], cloudy_len: [o[1], o[2]], rain: o[3], rain_len: [o[4], o[5]], no_border: o[7] != 0, heavy: o[8] != 0 };
+            let ((directions, speed), (chance, kind)) = (exe.wind(court), exe.gusts(court));
+            let wnd = Wind { chance, kind, directions, speed };
+            let mut st = u64::from_le_bytes(s[20..28].try_into().unwrap());
+            let mut past_point = match_seed == 0;
+            let shared = (0..400_000)
+                .find_map(|_| {
+                    let out = (st >> 32) as u32 & 0x7fff_ffff;
+                    st = st.wrapping_sub(1).wrapping_mul(inv);
+                    past_point |= out == match_seed;
+                    let mut mt = Mt::new(out);
+                    let sch = schedule(&odds, &wnd, games as i32, sets as i32, players as i32, || mt.next());
+                    let degrees = |k: usize| i32::from_le_bytes(wind[8 * k + 4..8 * k + 8].try_into().unwrap());
+                    (past_point && sch.iter().enumerate().all(|(k, g)| g.weather == weathers[k] && g.degrees as i32 == degrees(k)))
+                        .then_some(mt)
+                })
+                .unwrap_or_else(|| panic!("court {court}: no seed gives RAM's weather"));
+            let mut r = Rngs::new(Rand(0), shared);
+            let mut ai_seen = None;
+            let mut banks = Vec::new();
+            for i in 0..players {
+                let drawn = r.shared.r15() % 100 >= 70;
+                banks.push(hst_sim::rng::voice_bank(&chars[..players], i, &banks, drawn));
+                assert_eq!(banks[i], u(28 + 8 * i) != 0, "court {court} characters {chars:?} player {i} voice bank");
+                if u(32 + 8 * i) != 0 {
+                    r.new_ai();
+                    ai_seen = Some(r.ai.clone());
+                }
+                r.shared.next();
+            }
+            let ai_seen = ai_seen.expect("an AI object");
+            assert!(reach(&ai_seen, &ai, 200_000).is_some(), "court {court}: AI generator");
+            // the flags RAM shows after the pick, less the pick's own
+            let mut before = std::array::from_fn(|k| k != pick && used[k] != 0);
+            assert_eq!(r.setup_gallery(&mut before), pick, "court {court}: gallery");
+        }
     }
 }
 
@@ -791,14 +804,15 @@ fn intro_ticks_like_the_game() {
 /// every length recorded in the game: research/journal/2026-10-08-p3f2-intro-length/scripts/p3f2_intro_log.py (P3f2: courts 1–11 but 3 in doubles and 10 in
 /// singles) and research/journal/2026-10-12-p3f6-intro-source/scripts/p3f6_intro_watch.py (P3f6: court 3 in doubles, court 10 in singles, and courts 2, 5, 6, 7,
 /// 11 in doubles again; the frame the intro phase ends, + 1).
+///
+/// On the European disc at 50 Hz (B782): each move's frames ×0.8333333 chopped (150 → 124) and the banner at 96 ticks
+/// a frame (75 frames). Court 6 ran 124 + 2 + 124 + 75 + 2 = 327 ticks in the European bot match (its `rand()` trace,
+/// M183a1 part 11; the camera done at 250, the banner at 326); the other courts follow the rule. Every disc's files
+/// give the US lengths at 60 Hz.
 #[test]
 fn intro_ticks_from_the_disc() {
-    let Ok(mut iso) = fixture::iso()
-    else {
-        return fixture::skip(format_args!("ISO absent, skipped"));
-    };
-    // (court, singles, doubles)
-    let recorded = [
+    // (court, singles, doubles), recorded on the US disc
+    let us = [
         (1, 364, 364),
         (2, 394, 394),
         (3, 394, 394),
@@ -811,29 +825,25 @@ fn intro_ticks_from_the_disc() {
         (10, 394, 394),
         (11, 354, 354),
     ];
-    for (court, singles, doubles) in recorded {
-        let ticks = Rngs::intro_ticks_on_disc(&mut iso, court, Build::Us).unwrap();
-        assert_eq!((ticks, ticks), (singles, doubles), "court {court}");
-        assert_eq!(Rngs::intro_ticks(court, Build::Us), ticks, "court {court}");
-    }
-}
-
-/// B782: the intro's length at 50 Hz from the European disc's camera files and banner (`fixtures/discs/SCES-54535.iso`;
-/// skipped without it, as it isn't the user's disc): each move's frames ×0.8333333 chopped (150 → 124) and the banner
-/// at 96 ticks a frame (75 frames). Court 6 ran 124 + 2 + 124 + 75 + 2 = 327 ticks in the European bot match (its
-/// `rand()` trace, M183a1 part 11; the camera done at 250, the banner at 326); the other courts follow the rule.
-#[test]
-fn intro_ticks_at_50_hz() {
-    let path = fixture::path("fixtures/discs/SCES-54535.iso");
-    let Ok(mut iso) = hst_data::iso::Iso::open(&path) else {
-        return eprintln!("skipped: no European disc");
-    };
-    assert_eq!(Rngs::intro_ticks_on_disc(&mut iso, 6, Build::Europe), Some(327), "court 6, recorded");
-    for court in 1..=11 {
-        let ticks = Rngs::intro_ticks_on_disc(&mut iso, court, Build::Europe).unwrap();
-        assert_eq!(Rngs::intro_ticks(court, Build::Europe), ticks, "court {court}");
-        // the European disc's files give the US lengths at 60 Hz
-        assert_eq!(Rngs::intro_ticks_on_disc(&mut iso, court, Build::Us), Some(Rngs::intro_ticks(court, Build::Us)), "court {court} at 60 Hz");
+    let us: Vec<(u32, usize)> = us.iter().flat_map(|&(court, singles, doubles)| [(court, singles), (court, doubles)]).collect();
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        let mut iso = disc.iso();
+        // the build each release plays by, and the lengths recorded on it (court, ticks)
+        let (build, recorded) = match disc.release {
+            Release::Us => (Build::Us, us.clone()),
+            Release::Europe => (Build::Europe, vec![(6, 327)]),
+            // not recorded on its own disc: its files give the US lengths
+            Release::Japan => (Build::Japan, us.clone()),
+        };
+        for (court, want) in recorded {
+            assert_eq!(Rngs::intro_ticks_on_disc(&mut iso, court, build), Some(want), "{}: court {court}, recorded", disc.name());
+        }
+        for court in 1..=11 {
+            let ticks = Rngs::intro_ticks_on_disc(&mut iso, court, build).unwrap();
+            assert_eq!(Rngs::intro_ticks(court, build), ticks, "{}: court {court}", disc.name());
+            assert_eq!(Rngs::intro_ticks_on_disc(&mut iso, court, Build::Us), Some(Rngs::intro_ticks(court, Build::Us)), "{}: court {court} at 60 Hz", disc.name());
+        }
     }
 }
 

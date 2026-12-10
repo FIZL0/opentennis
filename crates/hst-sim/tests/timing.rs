@@ -39,10 +39,18 @@ struct Disc {
     cnf: Vec<u8>,
 }
 
-fn disc() -> Option<Disc> {
+/// Runs `test` on every disc present (`fixture::discs`), naming each on stderr so a failure says which.
+fn on_every_disc(test: impl Fn(&fixture::Disc)) {
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        test(&disc);
+    }
+}
+
+/// `disc`'s TParam rows and program.
+fn disc(disc: &fixture::Disc) -> Option<Disc> {
     use hst_data::xb::Archive;
-    let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let mut iso = fixture::iso().ok()?;
+    let mut iso = disc.iso();
     let data = iso.read("PCDATA/PCDATA.XB").unwrap();
     let arc = Archive::parse(&data).unwrap();
     let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("tparam.csv")).unwrap();
@@ -51,8 +59,8 @@ fn disc() -> Option<Disc> {
     Some(Disc {
         stats: rows.iter().map(|r| ReachStats::from_tparam(&String::from_utf8_lossy(r))).collect(),
         right: rows.iter().map(|r| r.split(|&b| b == b',').nth(6).unwrap().starts_with(&[0x89, 0x45])).collect(),
-        game_bin: fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN")).ok()?,
-        cnf: fixture::read(format!("{ctx}/iso/SYSTEM.CNF")).ok()?,
+        game_bin: iso.read("ZZBIN/GAME.BIN").ok()?,
+        cnf: iso.read("SYSTEM.CNF").ok()?,
     })
 }
 
@@ -61,10 +69,19 @@ fn dir() -> String {
 }
 
 /// Every player's grade (+0x1510, length +0x154c) and bias (+0x1420) tables and the power / pressure stats the
-/// timing uses (+0x138c..+0x139c) against its character's TParam row.
+/// timing uses (+0x138c..+0x139c) against its character's TParam row, from the US recordings (their counts hold on
+/// every release's disc). The Japanese disc also against its own bot match ([`japanese_serves_grade_with_the_rally_table`]):
+/// there every serve grades on the rally table.
 #[test]
 fn timing_tables_like_the_game() {
-    let Some(d) = disc() else { return };
+    on_every_disc(timing_tables_like_the_game_on);
+}
+
+fn timing_tables_like_the_game_on(on: &fixture::Disc) {
+    if on.release == hst_data::exe::Release::Japan {
+        japanese_serves_grade_with_the_rally_table(on);
+    }
+    let Some(d) = disc(on) else { return };
     let mut n = 0;
     for (fx, _) in FIXTURES {
         let Ok(data) = fixture::read(format!("{}/{fx}", dir())) else { continue };
@@ -90,7 +107,11 @@ fn timing_tables_like_the_game() {
 /// and the ball: velocity, flight frames and target (the aim pulled inside, plus the scatter).
 #[test]
 fn timed_launches_like_the_game() {
-    let Some(d) = disc() else { return };
+    on_every_disc(timed_launches_like_the_game_on);
+}
+
+fn timed_launches_like_the_game_on(on: &fixture::Disc) {
+    let Some(d) = disc(on) else { return };
     let game = hst_data::exe::Game::new(&d.cnf, &d.game_bin).unwrap();
     let (lines, angle) = game.court_margins();
     let m = Margins { lines, angle };
@@ -317,8 +338,12 @@ fn wild_aims_by_draw() {
 /// (`smash_blend`) below 0 pulls the aim by the low margins.
 #[test]
 fn timed_smashes_like_the_game() {
+    on_every_disc(timed_smashes_like_the_game_on);
+}
+
+fn timed_smashes_like_the_game_on(on: &fixture::Disc) {
     use hst_sim::swing::{smash_blend, smash_mode, smash_scale, smash_scatter};
-    let Some(d) = disc() else { return };
+    let Some(d) = disc(on) else { return };
     let game = hst_data::exe::Game::new(&d.cnf, &d.game_bin).unwrap();
     let (lines, angle) = game.court_margins();
     let m = Margins { lines, angle };
@@ -383,4 +408,68 @@ fn timed_smashes_like_the_game() {
     }
     eprintln!("{seen} smashes, {scattered} scattered, {held} held, {scaled} scaled, {low_n} low ({low_pulled} pulled further in by it), {} wrong", bad.len());
     assert!(bad.is_empty() && (seen == 0 || scattered > 0), "{} of {seen} smashes wrong", bad.len());
+}
+
+/// The Japanese disc's 14 `TParam.csv` rows as the app reads them (widened to the US layout).
+fn japanese_tparam(disc: &fixture::Disc) -> Option<Vec<String>> {
+    use hst_data::xb::Archive;
+    let mut iso = disc.iso();
+    let data = iso.read("PCDATA/PCDATA.XB").ok()?;
+    let arc = Archive::parse(&data).ok()?;
+    let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("tparam.csv"))?;
+    let csv = String::from_utf8_lossy(&arc.read(e).ok()?).into_owned();
+    Some((0..14).map(|n| csv.lines().find(|l| l.starts_with(&format!("{n},"))).unwrap().to_owned()).collect())
+}
+
+/// [`timing_tables_like_the_game`] on the Japanese disc: every serve in a recorded Japanese bot match (`tools/record_jp.py`, fixtures/m163a1a1/jp-bot.bin) graded by its
+/// timing table at the frame it locked: grade and depth bias are that table's entry, and the table is the app's
+/// serve table for the toss (`serve::timing` over the widened row, i.e. the rally counts) and its rally table. The
+/// recorded counts are the disc row's. Serves only (the server's branch 0); rally locks are in the file too.
+fn japanese_serves_grade_with_the_rally_table(disc: &fixture::Disc) {
+    use hst_sim::player::ReachStats;
+    use hst_sim::{serve, swing};
+    // with the Japanese disc there, the recording is required under HST_REQUIRE_DISC
+    let Some(rows) = japanese_tparam(disc) else { return };
+    let Ok(rec) = hst_data::fixture::read("fixtures/m163a1a1/jp-bot.bin") else { return };
+    let count = u32::from_le_bytes(rec[..4].try_into().unwrap()) as usize;
+    let (globals, head, player) = (0x180usize, 0x100usize, 0x290 + 0x180);
+    let size = 4 + globals + head + count * player;
+    let frames: Vec<&[u8]> = rec[4..].chunks_exact(size).collect();
+    let word = |f: &[u8], at: usize| i32::from_le_bytes(f[at..at + 4].try_into().unwrap());
+    // a player field: the first block holds +0x12a0.., the second +0x3bc0..
+    let field = |p: usize, off: usize| {
+        let base = 4 + globals + head + p * player;
+        if off >= 0x3bc0 { base + 0x290 + off - 0x3bc0 } else { base + off - 0x12a0 }
+    };
+    let (mut serves, mut tosses, mut prev) = (0, [0; 3], vec![-1i32; count]);
+    for f in &frames {
+        let server = word(f, 4 + 0xcc) as usize;
+        for p in 0..count {
+            let idx = word(f, field(p, 0x3c34));
+            let locked = idx >= 0 && prev[p] < 0;
+            prev[p] = idx;
+            if !locked || p != server || f[field(p, 0x3c31)] != 0 {
+                continue;
+            }
+            let at = format!("vsync {} player {p}", word(f, 0));
+            let ch = word(f, 4 + 0x28 + 4 * p) as usize; // the match's characters
+            let counts = |off: usize| [0, 1, 2].map(|i| word(f, field(p, off) + 4 * i));
+            let (after, before) = (counts(0x1318), counts(0x1324));
+            let s = ReachStats::from_tparam(&rows[ch]);
+            assert_eq!((after, before), (s.after, s.before), "{at}: character {ch}'s counts");
+            let len = word(f, field(p, 0x151c)) as usize;
+            let table: (Vec<u8>, Vec<i32>) =
+                ((0..len).map(|k| f[field(p, 0x14e0) + k]).collect(), (0..len).map(|k| word(f, field(p, 0x13f0) + 4 * k)).collect());
+            let stroke = swing::timing(after, before);
+            assert_eq!(table, stroke, "{at}: the recorded table");
+            assert_eq!(serve::timing(after, before, &stroke), stroke, "{at}: the serve table");
+            let (grade, bias) = (f[field(p, 0x3c58)], word(f, field(p, 0x3cf8)));
+            assert!((idx as usize) < len, "{at}: index {idx} past {len}");
+            assert_eq!((grade, bias), (table.0[idx as usize], table.1[idx as usize]), "{at}: index {idx}");
+            tosses[(word(f, field(p, 0x3c10)) as usize).min(2)] += 1;
+            serves += 1;
+        }
+    }
+    eprintln!("{} frames, {serves} serves (toss kinds {tosses:?})", frames.len());
+    assert!(serves >= 20, "only {serves} serves");
 }

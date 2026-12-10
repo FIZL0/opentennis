@@ -12,102 +12,103 @@ use hst_sim::shade::{self, Caster, Frame, Shape};
 
 #[test]
 fn ball_light_scale_matches_the_game() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(rec), Ok(map), Ok(mut iso)) = (
-        fixture::read_to_string(format!("{root}/fixtures/p17t/ball05.txt")),
-        fixture::read(format!("{root}/fixtures/p17t/map05.bin")),
-        fixture::iso(),
-    ) else {
-        fixture::skip(format_args!("recording or disc missing, skipped"));
-        return;
-    };
-    let world = court::world(&mut iso, 10).unwrap();
-    let frame = shade::Frame::new([-113.8475, -10.730181, -141.48601], [102.94255, 17.31305, 158.12808], 1.0, [0.0; 3]);
-    let (mut exact, mut off, mut missed, mut bad) = (0, 0, 0, Vec::new());
-    let mut last = None;
-    for line in rec.lines().filter(|l| !l.starts_with('#')) {
-        let w: Vec<u32> = line.split_whitespace().skip(1).map(|h| u32::from_str_radix(h, 16).unwrap()).collect();
-        let pos = [0, 1, 2, 3].map(|k| f32::from_bits(w[k]));
-        let want = w[4];
-        if pos[0] == 0.0 && pos[2] == 0.0 {
-            // the between-points reset puts the ball at the origin after that frame's light update
-            last = Some(want);
-            continue;
-        }
-        if pos[0].abs() > 10.685 || pos[2].abs() > 19.885 {
-            off += 1;
-        }
-        let got = match shade::ball_height(&world.court, &world.models, pos) {
-            Some(h) => Some(shade::ball(&map, &frame, pos[0], pos[2], h).to_bits()),
-            None => {
-                missed += 1;
-                last
-            }
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let mut iso = disc.iso();
+        let (Ok(rec), Ok(map)) = (fixture::read_to_string(format!("{root}/fixtures/p17t/ball05.txt")), fixture::read(format!("{root}/fixtures/p17t/map05.bin"))) else {
+            fixture::skip(format_args!("recording or disc missing, skipped"));
+            return;
         };
-        match got {
-            Some(g) if g == want => exact += 1,
-            None => {}
-            Some(g) => bad.push(format!("{line}: port {g:08x}")),
+        let world = court::world(&mut iso, 10).unwrap();
+        let frame = shade::Frame::new([-113.8475, -10.730181, -141.48601], [102.94255, 17.31305, 158.12808], 1.0, [0.0; 3]);
+        let (mut exact, mut off, mut missed, mut bad) = (0, 0, 0, Vec::new());
+        let mut last = None;
+        for line in rec.lines().filter(|l| !l.starts_with('#')) {
+            let w: Vec<u32> = line.split_whitespace().skip(1).map(|h| u32::from_str_radix(h, 16).unwrap()).collect();
+            let pos = [0, 1, 2, 3].map(|k| f32::from_bits(w[k]));
+            let want = w[4];
+            if pos[0] == 0.0 && pos[2] == 0.0 {
+                // the between-points reset puts the ball at the origin after that frame's light update
+                last = Some(want);
+                continue;
+            }
+            if pos[0].abs() > 10.685 || pos[2].abs() > 19.885 {
+                off += 1;
+            }
+            let got = match shade::ball_height(&world.court, &world.models, pos) {
+                Some(h) => Some(shade::ball(&map, &frame, pos[0], pos[2], h).to_bits()),
+                None => {
+                    missed += 1;
+                    last
+                }
+            };
+            match got {
+                Some(g) if g == want => exact += 1,
+                None => {}
+                Some(g) => bad.push(format!("{line}: port {g:08x}")),
+            }
+            last = Some(want);
         }
-        last = Some(want);
+        eprintln!("{exact} frames bit-exact, {off} off the court, {missed} ray misses");
+        assert!(bad.is_empty(), "{} frames differ:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
+        assert!(off > 20 && exact > 1250);
+        // far outside the court model the ray hits nothing
+        assert_eq!(shade::ball_height(&world.court, &world.models, [500.0, -0.5, 500.0, 1.0]), None);
     }
-    eprintln!("{exact} frames bit-exact, {off} off the court, {missed} ray misses");
-    assert!(bad.is_empty(), "{} frames differ:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
-    assert!(off > 20 && exact > 1250);
-    // far outside the court model the ray hits nothing
-    assert_eq!(shade::ball_height(&world.court, &world.models, [500.0, -0.5, 500.0, 1.0]), None);
 }
 
 #[test]
 fn court10_map_near_game() {
-    let (Ok(mut iso), Ok(game)) = (
-        fixture::iso(),
-        fixture::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/p17l/map05.bin")),
-    ) else {
-        return;
-    };
-    let (mut models, mut shapes, mut mtls) = (std::collections::HashMap::new(), std::collections::HashMap::new(), std::collections::HashMap::new());
-    let mut read = |xb: &str, suffix: &str| {
-        let d = iso.read(&format!("COURT/10/{xb}")).unwrap();
-        let arc = Archive::parse(&d).unwrap();
-        for e in arc.entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".mdl")) {
-            let stem = &e.name[..e.name.len() - 4];
-            if let Ok(m) = mdl::parse(&arc.read(e).unwrap()) {
-                let mtl = arc.find(&format!("{stem}.MTL")).and_then(|x| arc.read(x).ok());
-                let mti = arc.find(&format!("{stem}.MTI")).and_then(|x| arc.read(x).ok());
-                let key = stem.rsplit('\\').next().unwrap().to_ascii_lowercase();
-                if let Some(mats) = mtl.and_then(|t| mtl::parse(&t, mti.as_deref()).ok()) {
-                    shapes.insert(key.clone(), Shape::new(&m, &mats));
-                    mtls.insert(key.clone(), mats);
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        let mut iso = disc.iso();
+        let Ok(game) = fixture::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/p17l/map05.bin")) else {
+            return;
+        };
+        let (mut models, mut shapes, mut mtls) = (std::collections::HashMap::new(), std::collections::HashMap::new(), std::collections::HashMap::new());
+        let mut read = |xb: &str, suffix: &str| {
+            let d = iso.read(&format!("COURT/10/{xb}")).unwrap();
+            let arc = Archive::parse(&d).unwrap();
+            for e in arc.entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".mdl")) {
+                let stem = &e.name[..e.name.len() - 4];
+                if let Ok(m) = mdl::parse(&arc.read(e).unwrap()) {
+                    let mtl = arc.find(&format!("{stem}.MTL")).and_then(|x| arc.read(x).ok());
+                    let mti = arc.find(&format!("{stem}.MTI")).and_then(|x| arc.read(x).ok());
+                    let key = stem.rsplit('\\').next().unwrap().to_ascii_lowercase();
+                    if let Some(mats) = mtl.and_then(|t| mtl::parse(&t, mti.as_deref()).ok()) {
+                        shapes.insert(key.clone(), Shape::new(&m, &mats));
+                        mtls.insert(key.clone(), mats);
+                    }
+                    models.insert(key, m);
                 }
-                models.insert(key, m);
             }
-        }
-        arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(suffix)).map(|e| arc.read(e).unwrap())
-    };
-    let list = layout::entries(&String::from_utf8_lossy(&read("CMN.XB", "entry_c10.txt").unwrap()));
-    let envir = read("CMN.XB", "envir_c10.dat").unwrap();
-    let hole_envir = read("GRD01.XB", "envir_c10_h01.dat").unwrap();
-    let plants = layout::plants(&read("HOL01.XB", "plant_c10_h01_0.dat").unwrap()).unwrap();
-    let f = |d: &[u8], o: usize| f32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-    let axes = shade::sun_axes(shade::sun(f(&envir, 0x14), f(&envir, 0x18), f(&envir, 0x1c), f(&hole_envir, 0x58), 1).1);
-    let hole = list.iter().find(|e| e.dir == "hole" && e.stem.contains("_h01") && layout::in_season(&e.stem, 0) && models.contains_key(&e.stem)).unwrap();
-    let casters: Vec<Caster> = plants
-        .iter()
-        .filter(|p| p.code[3] != b'0' && (17..=19).contains(&p.category))
-        .filter_map(|p| Some(Caster::new(shapes.get(&layout::resolve(&list, p, 0)?.stem)?, p, &axes)))
-        .collect();
-    assert_eq!(casters.len(), 17);
-    // the hole's frame (`frame_matches_game_ram`)
-    let f = Frame::new([-113.8475, -10.730181, -141.48601], [102.94255, 17.31305, 158.12808], 1.0, [0.0; 3]);
-    let map = shade::build(&f, &casters, &models[&hole.stem], &mtls[&hole.stem]);
-    let ones = |m: &[u8]| m.iter().map(|b| b.count_ones()).sum::<u32>();
-    let both: Vec<u8> = map.iter().zip(&game).map(|(a, b)| a & b).collect();
-    let either: Vec<u8> = map.iter().zip(&game).map(|(a, b)| a | b).collect();
-    let iou = ones(&both) as f64 / ones(&either) as f64;
-    // ponytail: fitted screen (`shade::build`); rendering only has to look right
-    eprintln!("IoU {iou}");
-    assert!(iou >= 0.975, "IoU {iou}");
+            arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(suffix)).map(|e| arc.read(e).unwrap())
+        };
+        let list = layout::entries(&String::from_utf8_lossy(&read("CMN.XB", "entry_c10.txt").unwrap()));
+        let envir = read("CMN.XB", "envir_c10.dat").unwrap();
+        let hole_envir = read("GRD01.XB", "envir_c10_h01.dat").unwrap();
+        let plants = layout::plants(&read("HOL01.XB", "plant_c10_h01_0.dat").unwrap()).unwrap();
+        let f = |d: &[u8], o: usize| f32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+        let axes = shade::sun_axes(shade::sun(f(&envir, 0x14), f(&envir, 0x18), f(&envir, 0x1c), f(&hole_envir, 0x58), 1).1);
+        let hole = list.iter().find(|e| e.dir == "hole" && e.stem.contains("_h01") && layout::in_season(&e.stem, 0) && models.contains_key(&e.stem)).unwrap();
+        let casters: Vec<Caster> = plants
+            .iter()
+            .filter(|p| p.code[3] != b'0' && (17..=19).contains(&p.category))
+            .filter_map(|p| Some(Caster::new(shapes.get(&layout::resolve(&list, p, 0)?.stem)?, p, &axes)))
+            .collect();
+        assert_eq!(casters.len(), 17);
+        // the hole's frame (`frame_matches_game_ram`)
+        let f = Frame::new([-113.8475, -10.730181, -141.48601], [102.94255, 17.31305, 158.12808], 1.0, [0.0; 3]);
+        let map = shade::build(&f, &casters, &models[&hole.stem], &mtls[&hole.stem]);
+        let ones = |m: &[u8]| m.iter().map(|b| b.count_ones()).sum::<u32>();
+        let both: Vec<u8> = map.iter().zip(&game).map(|(a, b)| a & b).collect();
+        let either: Vec<u8> = map.iter().zip(&game).map(|(a, b)| a | b).collect();
+        let iou = ones(&both) as f64 / ones(&either) as f64;
+        // ponytail: fitted screen (`shade::build`); rendering only has to look right
+        eprintln!("IoU {iou}");
+        assert!(iou >= 0.975, "IoU {iou}");
+    }
 }
 
 /// The shade receiver vertices bit for bit against the game's (`fixtures/p17v/rcv.txt`: every receiver triangle
@@ -149,38 +150,42 @@ fn receiver_vertices_match_the_game() {
 /// `research/journal/2026-10-08-b36-ball-shadow/scripts/b36_shadow_rec.py`). Skips when the recording or the disc is absent.
 #[test]
 fn ball_shadow_matches_the_game() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(rec), Ok(mut iso)) = (fixture::read(format!("{root}/fixtures/b36_shadow.bin")), fixture::iso()) else {
-        fixture::skip(format_args!("recording or disc missing, skipped"));
-        return;
-    };
-    let world = court::world(&mut iso, 10).unwrap();
-    let (mut exact, mut off, mut bad) = (0, 0, Vec::new());
-    for r in rec.as_chunks::<0x80>().0 {
-        let f: Vec<f32> = r[0x10..].as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
-        let v = |k: usize| [f[k], f[k + 1], f[k + 2], f[k + 3]];
-        let (pos, eye, normal) = (v(0), v(4), v(8));
-        let want: Vec<u32> = f[12..28].iter().map(|x| x.to_bits()).collect();
-        if normal == [0.0; 4] {
-            continue; // the state's first frame: no shadow placed yet
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let mut iso = disc.iso();
+        let Ok(rec) = fixture::read(format!("{root}/fixtures/b36_shadow.bin")) else {
+            fixture::skip(format_args!("recording or disc missing, skipped"));
+            return;
+        };
+        let world = court::world(&mut iso, 10).unwrap();
+        let (mut exact, mut off, mut bad) = (0, 0, Vec::new());
+        for r in rec.as_chunks::<0x80>().0 {
+            let f: Vec<f32> = r[0x10..].as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
+            let v = |k: usize| [f[k], f[k + 1], f[k + 2], f[k + 3]];
+            let (pos, eye, normal) = (v(0), v(4), v(8));
+            let want: Vec<u32> = f[12..28].iter().map(|x| x.to_bits()).collect();
+            if normal == [0.0; 4] {
+                continue; // the state's first frame: no shadow placed yet
+            }
+            let Some((point, n)) = shade::ground(&world.court, &world.models, pos) else { continue };
+            if pos[0].abs() > 10.685 || pos[2].abs() > 19.885 {
+                off += 1;
+            }
+            let got: Vec<u32> = shade::ball_shadow(point, n, eye).as_flattened().iter().map(|x| x.to_bits()).collect();
+            if got == want && n.map(f32::to_bits) == normal.map(f32::to_bits) {
+                exact += 1;
+            } else {
+                bad.push(format!("pos {pos:?} eye {eye:?} n {normal:?}/{n:?}\n  game {:?}\n  port {:?}", &f[12..28], got.iter().map(|b| f32::from_bits(*b)).collect::<Vec<_>>()));
+            }
         }
-        let Some((point, n)) = shade::ground(&world.court, &world.models, pos) else { continue };
-        if pos[0].abs() > 10.685 || pos[2].abs() > 19.885 {
-            off += 1;
-        }
-        let got: Vec<u32> = shade::ball_shadow(point, n, eye).as_flattened().iter().map(|x| x.to_bits()).collect();
-        if got == want && n.map(f32::to_bits) == normal.map(f32::to_bits) {
-            exact += 1;
-        } else {
-            bad.push(format!("pos {pos:?} eye {eye:?} n {normal:?}/{n:?}\n  game {:?}\n  port {:?}", &f[12..28], got.iter().map(|b| f32::from_bits(*b)).collect::<Vec<_>>()));
-        }
+        eprintln!("{exact} frames bit-exact, {off} off the court");
+        assert!(bad.is_empty(), "{} frames differ:\n{}", bad.len(), bad[..bad.len().min(8)].join("\n"));
+        assert!(off > 20 && exact > 1300);
+        assert_eq!(shade::ball_shadow_stretch([0.0, 0.0, -30.0, 1.0], [0.0, -12.0, -39.0, 1.0]), 1.0);
+        assert_eq!(shade::ball_shadow_stretch([0.0, 0.0, 11.0, 1.0], [0.0, -12.0, -39.0, 1.0]), 3.0);
+        assert_eq!(shade::ball_shadow_stretch([0.0, 0.0, -9.0, 1.0], [0.0, -12.0, -39.0, 1.0]), 2.0);
     }
-    eprintln!("{exact} frames bit-exact, {off} off the court");
-    assert!(bad.is_empty(), "{} frames differ:\n{}", bad.len(), bad[..bad.len().min(8)].join("\n"));
-    assert!(off > 20 && exact > 1300);
-    assert_eq!(shade::ball_shadow_stretch([0.0, 0.0, -30.0, 1.0], [0.0, -12.0, -39.0, 1.0]), 1.0);
-    assert_eq!(shade::ball_shadow_stretch([0.0, 0.0, 11.0, 1.0], [0.0, -12.0, -39.0, 1.0]), 3.0);
-    assert_eq!(shade::ball_shadow_stretch([0.0, 0.0, -9.0, 1.0], [0.0, -12.0, -39.0, 1.0]), 2.0);
 }
 
 /// The casters' shadow textures bit for bit: `fixtures/p17v/pass.txt` (`research/journal/2026-10-08-p17v-shade-bit-exact/scripts/p17v2_fixture.py`: the load pass's
@@ -319,68 +324,72 @@ fn ball_scale_and_outline_match_the_game() {
 /// rendering only has to look right). Skips when absent.
 #[test]
 fn light_matrices_match_the_game() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(txt), Ok(mut iso)) = (fixture::read_to_string(format!("{root}/fixtures/p17v/rcv.txt")), fixture::iso()) else {
-        fixture::skip(format_args!("recording or disc missing, skipped"));
-        return;
-    };
-    let mut models = std::collections::HashMap::new();
-    let mut read = |xb: &str, suffix: &str| {
-        let d = iso.read(&format!("COURT/10/{xb}")).unwrap();
-        let arc = Archive::parse(&d).unwrap();
-        for e in arc.entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".mdl")) {
-            if let Ok(m) = mdl::parse(&arc.read(e).unwrap()) {
-                models.insert(e.name[..e.name.len() - 4].rsplit('\\').next().unwrap().to_ascii_lowercase(), m);
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let mut iso = disc.iso();
+        let Ok(txt) = fixture::read_to_string(format!("{root}/fixtures/p17v/rcv.txt")) else {
+            fixture::skip(format_args!("recording or disc missing, skipped"));
+            return;
+        };
+        let mut models = std::collections::HashMap::new();
+        let mut read = |xb: &str, suffix: &str| {
+            let d = iso.read(&format!("COURT/10/{xb}")).unwrap();
+            let arc = Archive::parse(&d).unwrap();
+            for e in arc.entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".mdl")) {
+                if let Ok(m) = mdl::parse(&arc.read(e).unwrap()) {
+                    models.insert(e.name[..e.name.len() - 4].rsplit('\\').next().unwrap().to_ascii_lowercase(), m);
+                }
+            }
+            arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(suffix)).map(|e| arc.read(e).unwrap())
+        };
+        let list = layout::entries(&String::from_utf8_lossy(&read("CMN.XB", "entry_c10.txt").unwrap()));
+        let envir = read("CMN.XB", "envir_c10.dat").unwrap();
+        let hole = read("GRD01.XB", "envir_c10_h01.dat").unwrap();
+        let plants = layout::plants(&read("HOL01.XB", "plant_c10_h01_0.dat").unwrap()).unwrap();
+        let f = |d: &[u8], o: usize| f32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+        let (_, sun) = shade::sun(f(&envir, 0x14), f(&envir, 0x18), f(&envir, 0x1c), f(&hole, 0x58), 1);
+        let axes = shade::sun_axes(sun);
+        let built: Vec<_> = plants
+            .iter()
+            .filter(|p| p.code[3] != b'0' && (17..=19).contains(&p.category))
+            .map(|p| {
+                let m = &models[&layout::resolve(&list, p, 0).unwrap().stem];
+                let (mut item, _) = hst_sim::world::place(p.category, p.pos, p.yaw, p.code);
+                if p.scale != 1.0 {
+                    item[..3].iter_mut().for_each(|r| r[..3].iter_mut().for_each(|x| *x = hst_sim::vu0::mul(*x, p.scale)));
+                }
+                let centre = [0, 1, 2].map(|k| ps2::mul(ps2::add(m.lo[k], m.hi[k]), 0.5));
+                let half = [0, 1, 2].map(|k| ps2::mul(ps2::sub(m.hi[k], m.lo[k]), 0.5));
+                (shade::light_matrix(&item, p.scale, centre, half, &axes).map(|r| r.map(f32::to_bits)), shade::planes(&item, p.scale, centre, half, &axes))
+            })
+            .collect();
+        let (built, planes): (Vec<[[u32; 4]; 4]>, Vec<shade::Planes>) = built.into_iter().unzip();
+        // the planes against the game's (`fixtures/p17v/cull.txt` `P` rows, the caster's two blocks as it left them)
+        if let Ok(cull) = fixture::read_to_string(format!("{root}/fixtures/p17v/cull.txt")) {
+            let want: Vec<Vec<u32>> = cull.lines().filter(|l| l.starts_with("P ")).map(|l| l.split_whitespace().skip(2).map(|h| u32::from_str_radix(h, 16).unwrap()).collect()).collect();
+            let got: Vec<Vec<u32>> = planes.iter().map(|p| p.as_flattened().as_flattened().iter().map(|x| x.to_bits()).collect()).collect();
+            assert_eq!(got.len(), want.len());
+            for (c, (g, w)) in got.iter().zip(&want).enumerate() {
+                assert_eq!(g, w, "caster {c} planes");
             }
         }
-        arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(suffix)).map(|e| arc.read(e).unwrap())
-    };
-    let list = layout::entries(&String::from_utf8_lossy(&read("CMN.XB", "entry_c10.txt").unwrap()));
-    let envir = read("CMN.XB", "envir_c10.dat").unwrap();
-    let hole = read("GRD01.XB", "envir_c10_h01.dat").unwrap();
-    let plants = layout::plants(&read("HOL01.XB", "plant_c10_h01_0.dat").unwrap()).unwrap();
-    let f = |d: &[u8], o: usize| f32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-    let (_, sun) = shade::sun(f(&envir, 0x14), f(&envir, 0x18), f(&envir, 0x1c), f(&hole, 0x58), 1);
-    let axes = shade::sun_axes(sun);
-    let built: Vec<_> = plants
-        .iter()
-        .filter(|p| p.code[3] != b'0' && (17..=19).contains(&p.category))
-        .map(|p| {
-            let m = &models[&layout::resolve(&list, p, 0).unwrap().stem];
-            let (mut item, _) = hst_sim::world::place(p.category, p.pos, p.yaw, p.code);
-            if p.scale != 1.0 {
-                item[..3].iter_mut().for_each(|r| r[..3].iter_mut().for_each(|x| *x = hst_sim::vu0::mul(*x, p.scale)));
-            }
-            let centre = [0, 1, 2].map(|k| ps2::mul(ps2::add(m.lo[k], m.hi[k]), 0.5));
-            let half = [0, 1, 2].map(|k| ps2::mul(ps2::sub(m.hi[k], m.lo[k]), 0.5));
-            (shade::light_matrix(&item, p.scale, centre, half, &axes).map(|r| r.map(f32::to_bits)), shade::planes(&item, p.scale, centre, half, &axes))
-        })
-        .collect();
-    let (built, planes): (Vec<[[u32; 4]; 4]>, Vec<shade::Planes>) = built.into_iter().unzip();
-    // the planes against the game's (`fixtures/p17v/cull.txt` `P` rows, the caster's two blocks as it left them)
-    if let Ok(cull) = fixture::read_to_string(format!("{root}/fixtures/p17v/cull.txt")) {
-        let want: Vec<Vec<u32>> = cull.lines().filter(|l| l.starts_with("P ")).map(|l| l.split_whitespace().skip(2).map(|h| u32::from_str_radix(h, 16).unwrap()).collect()).collect();
-        let got: Vec<Vec<u32>> = planes.iter().map(|p| p.as_flattened().as_flattened().iter().map(|x| x.to_bits()).collect()).collect();
-        assert_eq!(got.len(), want.len());
-        for (c, (g, w)) in got.iter().zip(&want).enumerate() {
-            assert_eq!(g, w, "caster {c} planes");
+        let want: Vec<[[u32; 4]; 4]> = txt
+            .lines()
+            .filter(|l| l.starts_with("L "))
+            .map(|l| {
+                let w: Vec<u32> = l.split_whitespace().skip(2).map(|h| u32::from_str_radix(h, 16).unwrap()).collect();
+                std::array::from_fn(|i| std::array::from_fn(|j| w[4 * i + j]))
+            })
+            .collect();
+        assert_eq!(want.len(), 17);
+        assert_eq!(built.len(), want.len());
+        for (c, (g, w)) in built.iter().zip(&want).enumerate() {
+            let f = |m: &[[u32; 4]; 4]| m.as_flattened().iter().map(|&x| f32::from_bits(x)).collect::<Vec<_>>();
+            let (g, w) = (f(g), f(w));
+            let worst = g.iter().zip(&w).map(|(a, b)| (a - b).abs() / b.abs().max(1.0)).fold(0.0, f32::max);
+            assert!(worst < 1e-5, "caster {c} light matrix off by {worst}: {g:?} vs {w:?}");
         }
-    }
-    let want: Vec<[[u32; 4]; 4]> = txt
-        .lines()
-        .filter(|l| l.starts_with("L "))
-        .map(|l| {
-            let w: Vec<u32> = l.split_whitespace().skip(2).map(|h| u32::from_str_radix(h, 16).unwrap()).collect();
-            std::array::from_fn(|i| std::array::from_fn(|j| w[4 * i + j]))
-        })
-        .collect();
-    assert_eq!(want.len(), 17);
-    assert_eq!(built.len(), want.len());
-    for (c, (g, w)) in built.iter().zip(&want).enumerate() {
-        let f = |m: &[[u32; 4]; 4]| m.as_flattened().iter().map(|&x| f32::from_bits(x)).collect::<Vec<_>>();
-        let (g, w) = (f(g), f(w));
-        let worst = g.iter().zip(&w).map(|(a, b)| (a - b).abs() / b.abs().max(1.0)).fold(0.0, f32::max);
-        assert!(worst < 1e-5, "caster {c} light matrix off by {worst}: {g:?} vs {w:?}");
     }
 }
 
@@ -390,42 +399,46 @@ fn light_matrices_match_the_game() {
 /// x z, slot 5). Skips when absent.
 #[test]
 fn receiver_triangles_match_the_game() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(txt), Ok(mut iso)) = (fixture::read_to_string(format!("{root}/fixtures/p17v/cull.txt")), fixture::iso()) else {
-        fixture::skip(format_args!("recording or disc missing, skipped"));
-        return;
-    };
-    let d = iso.read("COURT/10/GRD01.XB").unwrap();
-    let arc = Archive::parse(&d).unwrap();
-    let file = |ext: &str| arc.read(arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("hole\\greece_h01_s1111.{ext}"))).unwrap()).unwrap();
-    let hole = mdl::parse(&file("mdl")).unwrap();
-    let mats = mtl::parse(&file("mtl"), Some(&file("mti"))).unwrap();
-    type Tri = [[u32; 2]; 3];
-    let key = |t: [[f32; 3]; 3]| -> Option<Tri> {
-        let mut k = t.map(|p| [p[0].to_bits(), p[2].to_bits()]);
-        k.sort();
-        (k[0] != k[1] && k[1] != k[2]).then_some(k) // y is flattened away
-    };
-    let (mut planes, mut want) = (Vec::new(), Vec::<std::collections::BTreeSet<Tri>>::new());
-    for l in txt.lines().filter(|l| !l.starts_with('#')) {
-        let w: Vec<u32> = l.split_whitespace().skip(2).map(|h| u32::from_str_radix(h, 16).unwrap()).collect();
-        match l.as_bytes()[0] {
-            b'P' => {
-                planes.push(std::array::from_fn(|b| std::array::from_fn(|r| std::array::from_fn(|j| f32::from_bits(w[16 * b + 4 * r + j])))));
-                want.push(Default::default());
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let mut iso = disc.iso();
+        let Ok(txt) = fixture::read_to_string(format!("{root}/fixtures/p17v/cull.txt")) else {
+            fixture::skip(format_args!("recording or disc missing, skipped"));
+            return;
+        };
+        let d = iso.read("COURT/10/GRD01.XB").unwrap();
+        let arc = Archive::parse(&d).unwrap();
+        let file = |ext: &str| arc.read(arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("hole\\greece_h01_s1111.{ext}"))).unwrap()).unwrap();
+        let hole = mdl::parse(&file("mdl")).unwrap();
+        let mats = mtl::parse(&file("mtl"), Some(&file("mti"))).unwrap();
+        type Tri = [[u32; 2]; 3];
+        let key = |t: [[f32; 3]; 3]| -> Option<Tri> {
+            let mut k = t.map(|p| [p[0].to_bits(), p[2].to_bits()]);
+            k.sort();
+            (k[0] != k[1] && k[1] != k[2]).then_some(k) // y is flattened away
+        };
+        let (mut planes, mut want) = (Vec::new(), Vec::<std::collections::BTreeSet<Tri>>::new());
+        for l in txt.lines().filter(|l| !l.starts_with('#')) {
+            let w: Vec<u32> = l.split_whitespace().skip(2).map(|h| u32::from_str_radix(h, 16).unwrap()).collect();
+            match l.as_bytes()[0] {
+                b'P' => {
+                    planes.push(std::array::from_fn(|b| std::array::from_fn(|r| std::array::from_fn(|j| f32::from_bits(w[16 * b + 4 * r + j])))));
+                    want.push(Default::default());
+                }
+                b'T' => {
+                    let mut t: Tri = std::array::from_fn(|i| [w[2 * i], w[2 * i + 1]]);
+                    t.sort();
+                    want.last_mut().unwrap().insert(t);
+                }
+                _ => {}
             }
-            b'T' => {
-                let mut t: Tri = std::array::from_fn(|i| [w[2 * i], w[2 * i + 1]]);
-                t.sort();
-                want.last_mut().unwrap().insert(t);
-            }
-            _ => {}
         }
-    }
-    assert_eq!(planes.len(), 17);
-    for (c, p) in planes.iter().enumerate() {
-        let got: std::collections::BTreeSet<Tri> = shade::receiver_tris(p, &hole, &mats).into_iter().filter_map(key).collect();
-        let (miss, extra): (Vec<_>, Vec<_>) = (want[c].difference(&got).collect(), got.difference(&want[c]).collect());
-        assert!(miss.is_empty() && extra.is_empty(), "caster {c}: missing {miss:?}, extra {extra:?}");
+        assert_eq!(planes.len(), 17);
+        for (c, p) in planes.iter().enumerate() {
+            let got: std::collections::BTreeSet<Tri> = shade::receiver_tris(p, &hole, &mats).into_iter().filter_map(key).collect();
+            let (miss, extra): (Vec<_>, Vec<_>) = (want[c].difference(&got).collect(), got.difference(&want[c]).collect());
+            assert!(miss.is_empty() && extra.is_empty(), "caster {c}: missing {miss:?}, extra {extra:?}");
+        }
     }
 }

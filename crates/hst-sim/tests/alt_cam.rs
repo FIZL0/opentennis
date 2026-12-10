@@ -10,34 +10,34 @@ use hst_sim::camera::View;
 
 #[test]
 fn behind_the_human_as_the_original() {
-    let Ok(mut iso) = fixture::iso() else {
-        return fixture::skip(format_args!("ISO absent, skipped"));
-    };
-    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
-    let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
-    let mut f = Follow::new(&shots, true);
-    let mut v = f.step([3.0, 0.0, -12.25], true, [2.939, -0.086, -12.353], Play::Quiet);
-    for _ in 0..60 {
-        v = f.step([3.0, 0.0, -12.25], true, [2.939, -0.086, -12.353], Play::Quiet);
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
+        let mut f = Follow::new(&shots, true);
+        let mut v = f.step([3.0, 0.0, -12.25], true, [2.939, -0.086, -12.353], Play::Quiet);
+        for _ in 0..60 {
+            v = f.step([3.0, 0.0, -12.25], true, [2.939, -0.086, -12.353], Play::Quiet);
+        }
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.0015);
+        assert!(near(v.eye, [3.314, -5.576, -23.989]), "{d}: eye {:?}", v.eye);
+        assert!(near(v.rot[2], [-0.027, 0.276, 0.961]), "{d}: forward {:?}", v.rot[2]);
+        assert!(near(v.rot[0], [1.0, 0.0, 0.028]), "{d}: right {:?}", v.rot[0]);
+        // the script's 35° is the full angle: the half-angle is 17.5°, as recorded (0.3054)
+        assert!((v.fov - 0.3054).abs() < 1e-4, "{d}: fov {}", v.fov);
+        // the other end: the same view turned round the court centre
+        let mut g = Follow::new(&shots, true);
+        let mut w = v;
+        for _ in 0..61 {
+            w = g.step([-3.0, 0.0, 12.25], false, [-2.939, -0.086, 12.353], Play::Quiet);
+        }
+        let turned = [-v.eye[0], v.eye[1], -v.eye[2]];
+        assert!(turned.iter().zip(w.eye).all(|(x, y)| (x - y).abs() < 1e-3), "{d}: far end eye {:?}", w.eye);
+        // singles: shot 8, nearer and higher pitched framing
+        let mut s = Follow::new(&shots, false);
+        let e = s.step([3.0, 0.0, -12.25], true, [2.939, -0.086, -12.353], Play::Quiet).eye;
+        assert!(e[2] < -12.25 && e[2] > v.eye[2], "{d}: singles eye {e:?} not between the human and the doubles eye");
     }
-    let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.0015);
-    assert!(near(v.eye, [3.314, -5.576, -23.989]), "eye {:?}", v.eye);
-    assert!(near(v.rot[2], [-0.027, 0.276, 0.961]), "forward {:?}", v.rot[2]);
-    assert!(near(v.rot[0], [1.0, 0.0, 0.028]), "right {:?}", v.rot[0]);
-    // the script's 35° is the full angle: the half-angle is 17.5°, as recorded (0.3054)
-    assert!((v.fov - 0.3054).abs() < 1e-4, "fov {}", v.fov);
-    // the other end: the same view turned round the court centre
-    let mut g = Follow::new(&shots, true);
-    let mut w = v;
-    for _ in 0..61 {
-        w = g.step([-3.0, 0.0, 12.25], false, [-2.939, -0.086, 12.353], Play::Quiet);
-    }
-    let turned = [-v.eye[0], v.eye[1], -v.eye[2]];
-    assert!(turned.iter().zip(w.eye).all(|(x, y)| (x - y).abs() < 1e-3), "far end eye {:?}", w.eye);
-    // singles: shot 8, nearer and higher pitched framing
-    let mut s = Follow::new(&shots, false);
-    let e = s.step([3.0, 0.0, -12.25], true, [2.939, -0.086, -12.353], Play::Quiet).eye;
-    assert!(e[2] < -12.25 && e[2] > v.eye[2], "singles eye {e:?} not between the human and the doubles eye");
 }
 
 #[test]
@@ -87,66 +87,66 @@ fn follows_through_the_rally_as_the_original() {
     let Ok(data) = fixture::read("fixtures/b621/alt_follow_s04.bin") else {
         return fixture::skip(format_args!("alt_follow_s04.bin absent, skipped"));
     };
-    let Ok(mut iso) = fixture::iso() else {
-        return fixture::skip(format_args!("ISO absent, skipped"));
-    };
-    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
-    let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
-    let f = |s: &[u8], o: usize| f32::from_le_bytes(s[o..o + 4].try_into().unwrap());
-    let v3 = |s: &[u8], o: usize| [f(s, o), f(s, o + 4), f(s, o + 8)];
-    let frames: Vec<&[u8]> = data.as_chunks::<SAMPLE>().0.iter().map(|s| s.as_slice()).collect();
-    let (mut follow, mut worst, mut n, mut runs) = (None::<Follow>, 0.0f32, 0, 0);
-    // the serve struck this point: the rally phase's ball leaving the server's hand
-    let mut struck = false;
-    // the ball the camera looks at: held where the rally left it once the point is over
-    let mut held = [0.0; 3];
-    for (k, s) in frames.iter().enumerate() {
-        if k > 0 && s[GM..] == frames[k - 1][GM..] {
-            continue;
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
+        let f = |s: &[u8], o: usize| f32::from_le_bytes(s[o..o + 4].try_into().unwrap());
+        let v3 = |s: &[u8], o: usize| [f(s, o), f(s, o + 4), f(s, o + 8)];
+        let frames: Vec<&[u8]> = data.as_chunks::<SAMPLE>().0.iter().map(|s| s.as_slice()).collect();
+        let (mut follow, mut worst, mut n, mut runs) = (None::<Follow>, 0.0f32, 0, 0);
+        // the serve struck this point: the rally phase's ball leaving the server's hand
+        let mut struck = false;
+        // the ball the camera looks at: held where the rally left it once the point is over
+        let mut held = [0.0; 3];
+        for (k, s) in frames.iter().enumerate() {
+            if k > 0 && s[GM..] == frames[k - 1][GM..] {
+                continue;
+            }
+            let phase = s[GM + 5];
+            let ran = u16::from_le_bytes([s[GM + 8], s[GM + 9]]) as u32;
+            if phase == 2 {
+                struck = false;
+            } else if phase == 3 && k > 0 {
+                let (b, a) = (v3(s, BALL), v3(frames[k - 1], BALL));
+                struck |= (b[2] - a[2]).abs() > 0.05;
+            }
+            if phase != 4 {
+                held = v3(s, BALL);
+            }
+            // the change of ends' first frame: the camera still sees the ball reset to the court centre (the recorder
+            // reads it later that frame, already in the server's hand)
+            if phase == 1 && ran == 1 {
+                held = [0.0; 3];
+            }
+            // the director's mode and the shot camera's shot both 9 (the first frame of a switch still has the old mode)
+            // and each point's set-up starts it again
+            if s[CH + 1] != 9 || s[NUM + 4] != 9 || phase == 2 && frames[k - 1][GM + 5] != 2 {
+                follow = None;
+                continue;
+            }
+            let spot = v3(s, PL + 0x30);
+            let play = Play::new(struck as u32, (phase == 3).then_some(ran));
+            let v = follow
+                .get_or_insert_with(|| {
+                    runs += 1;
+                    Follow::new(&shots, true)
+                })
+                .step(spot, spot[2] < 0.0, held, play);
+            let want = View { rot: [v3(s, CAM), v3(s, CAM + 0x10), v3(s, CAM + 0x20)], eye: v3(s, CAM + 0x30), fov: f(s, CAM + 0x44) };
+            let err = (0..3)
+                .map(|j| (v.eye[j] - want.eye[j]).abs())
+                .chain((0..3).map(|j| (v.rot[2][j] - want.rot[2][j]).abs()))
+                .fold((v.fov - want.fov).abs(), f32::max);
+            if err > worst {
+                worst = err;
+                eprintln!("frame {k} (phase {phase}, {ran}): err {err:.4} port eye {:?} fwd {:?} | game eye {:?} fwd {:?}", v.eye, v.rot[2], want.eye, want.rot[2]);
+            }
+            n += 1;
         }
-        let phase = s[GM + 5];
-        let ran = u16::from_le_bytes([s[GM + 8], s[GM + 9]]) as u32;
-        if phase == 2 {
-            struck = false;
-        } else if phase == 3 && k > 0 {
-            let (b, a) = (v3(s, BALL), v3(frames[k - 1], BALL));
-            struck |= (b[2] - a[2]).abs() > 0.05;
-        }
-        if phase != 4 {
-            held = v3(s, BALL);
-        }
-        // the change of ends' first frame: the camera still sees the ball reset to the court centre (the recorder
-        // reads it later that frame, already in the server's hand)
-        if phase == 1 && ran == 1 {
-            held = [0.0; 3];
-        }
-        // the director's mode and the shot camera's shot both 9 (the first frame of a switch still has the old mode)
-        // and each point's set-up starts it again
-        if s[CH + 1] != 9 || s[NUM + 4] != 9 || phase == 2 && frames[k - 1][GM + 5] != 2 {
-            follow = None;
-            continue;
-        }
-        let spot = v3(s, PL + 0x30);
-        let play = Play::new(struck as u32, (phase == 3).then_some(ran));
-        let v = follow
-            .get_or_insert_with(|| {
-                runs += 1;
-                Follow::new(&shots, true)
-            })
-            .step(spot, spot[2] < 0.0, held, play);
-        let want = View { rot: [v3(s, CAM), v3(s, CAM + 0x10), v3(s, CAM + 0x20)], eye: v3(s, CAM + 0x30), fov: f(s, CAM + 0x44) };
-        let err = (0..3)
-            .map(|j| (v.eye[j] - want.eye[j]).abs())
-            .chain((0..3).map(|j| (v.rot[2][j] - want.rot[2][j]).abs()))
-            .fold((v.fov - want.fov).abs(), f32::max);
-        if err > worst {
-            worst = err;
-            eprintln!("frame {k} (phase {phase}, {ran}): err {err:.4} port eye {:?} fwd {:?} | game eye {:?} fwd {:?}", v.eye, v.rot[2], want.eye, want.rot[2]);
-        }
-        n += 1;
+        eprintln!("{runs} runs, {n} frames compared");
+        assert!(runs >= 5 && n > 2000, "{d}: {runs} runs, {n} frames");
+        assert!(worst < 0.0015, "{d}: worst error {worst}");
     }
-    eprintln!("{runs} runs, {n} frames compared");
-    assert!(runs >= 5 && n > 2000, "{runs} runs, {n} frames");
-    assert!(worst < 0.0015, "worst error {worst}");
 }
 

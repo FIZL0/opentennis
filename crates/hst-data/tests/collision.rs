@@ -105,73 +105,72 @@ fn objects(r: &Ram) -> Vec<u32> {
 #[test]
 fn court_10_collision_matches_ram() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(ram), Ok(mut iso)) = (fixture::read(format!("{root}/fixtures/ram/s05.bin")), fixture::iso())
-    else {
-        fixture::skip(format_args!("RAM dump or disc missing, skipped"));
-        return;
-    };
+    let Ok(ram) = fixture::read(format!("{root}/fixtures/ram/s05.bin")) else { return };
     let r = Ram(ram);
-    let mut files = Vec::new();
-    for arc in ["GRD01.XB", "HOL01.XB"] {
-        let data = iso.read(&format!("COURT/10/{arc}")).unwrap();
-        let a = Archive::parse(&data).unwrap();
-        let read = |n: &str| a.entries.iter().find(|e| e.name.eq_ignore_ascii_case(n)).map(|e| a.read(e).unwrap());
-        for e in a.entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".mdl")) {
-            let stem = &e.name[..e.name.len() - 4];
-            let mtl = read(&format!("{stem}.MTL")).expect("material file");
-            files.push((e.name.clone(), a.read(e).unwrap(), mtl, read(&format!("{stem}.MTI"))));
-        }
-    }
-    let (mut models, mut tris) = (Vec::new(), 0);
-    for obj in objects(&r) {
-        let inst = r.u(obj + 0xc);
-        let data = r.u(inst + 0x54);
-        let (base, size) = (r.u(data), r.u(data + 4) as usize);
-        // loading patches some bytes outside the collision data (batch state): take the closest file of that size
-        let diff = |f: &[u8]| f.iter().zip(r.bytes(base, size)).filter(|(a, b)| a != b).count();
-        let (name, bytes, mtl_bytes, mti) = files
-            .iter()
-            .filter(|f| f.1.len() == size)
-            .min_by_key(|f| diff(&f.1))
-            .unwrap_or_else(|| panic!("object {obj:#x}: no disc model"));
-        if models.contains(name) {
-            continue;
-        }
-        let m = mdl::parse(bytes).unwrap();
-        let mt = mtl::parse(mtl_bytes, mti.as_deref()).unwrap();
-        let (mut got, mut mats) = (Vec::new(), Vec::new());
-        walk(&r, data, r.u(inst + 0x64), &mut got, &mut mats);
-        let want: Vec<_> = m.colliding(&mt).collect();
-        assert_eq!(want.len(), got.len(), "{name}: triangle count");
-        for (k, (a, b)) in want.iter().zip(&got).enumerate() {
-            assert_eq!(*a, b, "{name}: triangle {k}");
-        }
-        for (idx, mat) in mats {
-            assert_eq!(m.node_inverse[idx], mat, "{name}: node {idx} matrix");
-        }
-        for (k, mat) in mt.materials.iter().enumerate() {
-            let rec = r.u(data + 0x40) + k as u32 * 0x60;
-            let state = r.u(rec + 0x10) & 0x1ff_ffff;
-            assert_eq!(r.u(state + 0x10) & 1 != 0, mat.two_sided, "{name}: material {k} sides");
-            assert_eq!(r.u(state + 0x10) & 8 != 0, mat.texture.is_some(), "{name}: material {k} textured");
-            let clamp = r.b(state + 0x30);
-            assert_eq!([clamp & 3, clamp >> 2 & 3], m.wrap[k], "{name}: material {k} wrap");
-            let map = r.u(r.u(rec + 0x58) + 0x94);
-            assert_eq!(map != 0, mat.attributes.is_some(), "{name}: material {k} attribute map");
-            let Some(a) = mat.attributes else { continue };
-            let a = &mt.attributes[a];
-            assert_eq!(r.bytes(r.u(map + 4), 0x48), a.header, "{name}: material {k} map header");
-            assert_eq!(r.bytes(r.u(map + 0xc), a.texels.len()), a.texels, "{name}: material {k} texels");
-            // the game marks palette entries the texels never use as 0xff; only used ones are read
-            let table = r.bytes(r.u(map + 0x2c), 16);
-            for t in a.texels.iter().flat_map(|&b| [b & 0xf, b >> 4]) {
-                assert_eq!(table[t as usize], a.table[t as usize], "{name}: material {k} table entry {t}");
+    for disc in fixture::discs() {
+        let mut iso = disc.iso();
+        let mut files = Vec::new();
+        for arc in ["GRD01.XB", "HOL01.XB"] {
+            let data = iso.read(&format!("COURT/10/{arc}")).unwrap();
+            let a = Archive::parse(&data).unwrap();
+            let read = |n: &str| a.entries.iter().find(|e| e.name.eq_ignore_ascii_case(n)).map(|e| a.read(e).unwrap());
+            for e in a.entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".mdl")) {
+                let stem = &e.name[..e.name.len() - 4];
+                let mtl = read(&format!("{stem}.MTL")).expect("material file");
+                files.push((e.name.clone(), a.read(e).unwrap(), mtl, read(&format!("{stem}.MTI"))));
             }
         }
-        eprintln!("{name}: {} triangles, {} nodes", got.len(), m.node_count);
-        tris += got.len();
-        models.push(name.clone());
+        let (mut models, mut tris) = (Vec::new(), 0);
+        for obj in objects(&r) {
+            let inst = r.u(obj + 0xc);
+            let data = r.u(inst + 0x54);
+            let (base, size) = (r.u(data), r.u(data + 4) as usize);
+            // loading patches some bytes outside the collision data (batch state): take the closest file of that size
+            let diff = |f: &[u8]| f.iter().zip(r.bytes(base, size)).filter(|(a, b)| a != b).count();
+            let (name, bytes, mtl_bytes, mti) = files
+                .iter()
+                .filter(|f| f.1.len() == size)
+                .min_by_key(|f| diff(&f.1))
+                .unwrap_or_else(|| panic!("object {obj:#x}: no disc model"));
+            if models.contains(name) {
+                continue;
+            }
+            let m = mdl::parse(bytes).unwrap();
+            let mt = mtl::parse(mtl_bytes, mti.as_deref()).unwrap();
+            let (mut got, mut mats) = (Vec::new(), Vec::new());
+            walk(&r, data, r.u(inst + 0x64), &mut got, &mut mats);
+            let want: Vec<_> = m.colliding(&mt).collect();
+            assert_eq!(want.len(), got.len(), "{name}: triangle count");
+            for (k, (a, b)) in want.iter().zip(&got).enumerate() {
+                assert_eq!(*a, b, "{name}: triangle {k}");
+            }
+            for (idx, mat) in mats {
+                assert_eq!(m.node_inverse[idx], mat, "{name}: node {idx} matrix");
+            }
+            for (k, mat) in mt.materials.iter().enumerate() {
+                let rec = r.u(data + 0x40) + k as u32 * 0x60;
+                let state = r.u(rec + 0x10) & 0x1ff_ffff;
+                assert_eq!(r.u(state + 0x10) & 1 != 0, mat.two_sided, "{name}: material {k} sides");
+                assert_eq!(r.u(state + 0x10) & 8 != 0, mat.texture.is_some(), "{name}: material {k} textured");
+                let clamp = r.b(state + 0x30);
+                assert_eq!([clamp & 3, clamp >> 2 & 3], m.wrap[k], "{name}: material {k} wrap");
+                let map = r.u(r.u(rec + 0x58) + 0x94);
+                assert_eq!(map != 0, mat.attributes.is_some(), "{name}: material {k} attribute map");
+                let Some(a) = mat.attributes else { continue };
+                let a = &mt.attributes[a];
+                assert_eq!(r.bytes(r.u(map + 4), 0x48), a.header, "{name}: material {k} map header");
+                assert_eq!(r.bytes(r.u(map + 0xc), a.texels.len()), a.texels, "{name}: material {k} texels");
+                // the game marks palette entries the texels never use as 0xff; only used ones are read
+                let table = r.bytes(r.u(map + 0x2c), 16);
+                for t in a.texels.iter().flat_map(|&b| [b & 0xf, b >> 4]) {
+                    assert_eq!(table[t as usize], a.table[t as usize], "{name}: material {k} table entry {t}");
+                }
+            }
+            eprintln!("{name}: {} triangles, {} nodes", got.len(), m.node_count);
+            tris += got.len();
+            models.push(name.clone());
+        }
+        eprintln!("{} models, {tris} triangles", models.len());
+        assert!(models.iter().any(|n| n.to_ascii_lowercase().contains("znet")), "net model among the collision objects");
     }
-    eprintln!("{} models, {tris} triangles", models.len());
-    assert!(models.iter().any(|n| n.to_ascii_lowercase().contains("znet")), "net model among the collision objects");
 }

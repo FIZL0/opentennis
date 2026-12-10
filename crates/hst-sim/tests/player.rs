@@ -1,9 +1,12 @@
 //! Locomotion of every player through two doubles matches, frame by frame: run velocity bit-exact and the motion the
 //! game sets for standing and running players. Slot 5 (`fixtures/match_s05.bin`, court 10): characters 0, 2,
 //! 1, 5, all right-handed CPUs. `1p3goodcpus.bin` (court 11): human Carol (6) and CPUs Will (11), 2
-//! and 10; Carol and Will left-handed. Each line-up from its save state's RAM.
+//! and 10; Carol and Will left-handed. Each line-up from its save state's RAM. The European program's run speed is
+//! checked on M177's CPU-only doubles match on its disc (`fixtures/m169/`); the disc tests run on each disc present.
 
+use hst_data::exe::Release;
 use hst_data::fixture;
+use hst_sim::build::Build;
 use hst_sim::player::{Body, Facing, Scene, Stats, pad_dir, mover, stroke_stamina, turn, StanceInput, angle, base_motion, dashing, run_motion, run_speed, run_velocity, stance, stand_motion, with_tiredness};
 use hst_sim::replay::{Frame, frames_live};
 
@@ -42,24 +45,40 @@ fn matches() -> Vec<(&'static str, Vec<u8>, Vec<Player>)> {
                 fixture::skip(format_args!("{name} or {ram} absent, skipped"));
                 return None;
             };
-            let ru = |a: usize| u32::from_le_bytes(ram[a & 0x1ff_ffff..][..4].try_into().unwrap()) as usize;
-            let i = |a: usize| ru(a) as i32;
-            let players = (0..4)
-                .map(|p| {
-                    let pl = ru(ru(0x422f80) + 0xa8 + 4 * p);
-                    let s = Stats { speed: f(&ram, pl + 0x1374), agility: i(pl + 0x1388), stamina: i(pl + 0x1378), dive: i(pl + 0x137c), backhand: i(pl + 0x1380), smash: i(pl + 0x1384) };
-                    let pelvis = (0..48).map(|m| [f(&ram, pl + 0x6b0 + m * 0x40 + 0x20), f(&ram, pl + 0x6b0 + m * 0x40 + 0x28)]).collect();
-                    Player { s, hand: f(&ram, pl + 0x12b4), pelvis }
-                })
-                .collect();
-            Some((name, data, players))
+            Some((name, data, players_at(&ram, 0x422f80)))
         })
         .collect()
 }
 
+/// The line-up of a RAM image whose match globals are at `globals`.
+fn players_at(ram: &[u8], globals: usize) -> Vec<Player> {
+    let ru = |a: usize| u32::from_le_bytes(ram[a & 0x1ff_ffff..][..4].try_into().unwrap()) as usize;
+    let i = |a: usize| ru(a) as i32;
+    (0..4)
+        .map(|p| {
+            let pl = ru(ru(globals) + 0xa8 + 4 * p);
+            let s = Stats { speed: f(ram, pl + 0x1374), agility: i(pl + 0x1388), stamina: i(pl + 0x1378), dive: i(pl + 0x137c), backhand: i(pl + 0x1380), smash: i(pl + 0x1384) };
+            let pelvis = (0..48).map(|m| [f(ram, pl + 0x6b0 + m * 0x40 + 0x20), f(ram, pl + 0x6b0 + m * 0x40 + 0x28)]).collect();
+            Player { s, hand: f(ram, pl + 0x12b4), pelvis }
+        })
+        .collect()
+}
+
+/// The matches `match_locomotion` checks with the build each plays by: `MATCHES` (US), and M177's European bot
+/// match (`fixtures/m169/eu-bot-match.bin`, its program's match globals at 0x437e00; the line-up from the later state's
+/// RAM, as the start state is taken before the players load). None of the Japanese game yet.
+fn locomotion_matches() -> Vec<(&'static str, Vec<u8>, Vec<Player>, Build)> {
+    let mut all: Vec<_> = matches().into_iter().map(|(n, d, l)| (n, d, l, Build::Us)).collect();
+    if let (Ok(data), Ok(ram)) = (fixture::read("fixtures/m169/eu-bot-match.bin"), fixture::read("fixtures/m169/eu-bot-late_ee.bin")) {
+        all.push(("eu-bot-match.bin", data, players_at(&ram, 0x437e00), Build::Europe));
+    }
+    all
+}
+
 #[test]
 fn match_locomotion() {
-    for (name, data, lineup) in matches() {
+    use hst_sim::player::run_speed_in;
+    for (name, data, lineup, build) in locomotion_matches() {
         let frames = frames_live(&data);
         let (mut speeds, mut motions, mut bad_speed, mut bad_motion, mut moves, mut bad_move, mut pushes) = (0, 0, 0, 0, 0, 0, 0);
         for k in 1..frames.len() {
@@ -81,7 +100,7 @@ fn match_locomotion() {
                 // the turn toward the run direction ends (flag cleared) after the motion is chosen
                 let turned = p_u8(fr, p, 0x3dd1) != 0 || p_u8(a, p, 0x3dd1) != 0;
                 if mode == 1 && target != [0.0, 0.0, fwd] && target != [-0.0, -0.0, -fwd] {
-                    let v = run_velocity(target, run_speed(s, run, stamina, 100));
+                    let v = run_velocity(target, run_speed_in(s, run, stamina, 100, build));
                     let got = p_v3(fr, p, 0x3e00);
                     speeds += 1;
                     if v.map(f32::to_bits) != got.map(f32::to_bits) {
@@ -93,8 +112,9 @@ fn match_locomotion() {
                 }
                 let current = base_motion(p_i32(a, p, 0x3df0));
                 let want = p_i32(fr, p, 0x3df0);
-                // only frames where the game set a stand/run motion (when it does is the player state machine's call)
-                if want >= 16 {
+                // only frames where the game set a stand/run motion (when it does is the player state machine's call);
+                // on the European recording only the run speed is checked (its motions and moves differ, not pinned down)
+                if want >= 16 || build != Build::Us {
                     continue;
                 }
                 // the mover: partner push, step, bounds (the partner has moved already if it updates first)
@@ -146,7 +166,7 @@ fn match_locomotion() {
             }
         }
         eprintln!("{name}: speed {speeds} checked, {bad_speed} off; motion {motions} checked, {bad_motion} off; moves {moves} checked ({pushes} partner pushes), {bad_move} off");
-        assert!(speeds > 300 && motions > 3000 && moves > 3000, "{name}");
+        assert!(speeds > 300 && (build != Build::Us || motions > 3000 && moves > 3000), "{name}");
         assert_eq!((bad_speed, bad_motion, bad_move), (0, 0, 0), "{name}");
     }
 }
@@ -243,43 +263,46 @@ fn pelvis_table_from_disc() {
     use hst_data::{ani, mdl, xb::Archive};
     use hst_sim::pose::{Clip, Skeleton, pelvis_row};
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let (Ok(ram), Ok(mut iso)) = (fixture::read(format!("{dir}/slot5_ee.bin")), fixture::iso()) else {
-        return fixture::skip(format_args!("slot5_ee.bin or ISO absent, skipped"));
+    let Ok(ram) = fixture::read(format!("{dir}/slot5_ee.bin")) else {
+        return fixture::skip(format_args!("slot5_ee.bin absent, skipped"));
     };
-    let ru = |a: usize| u32::from_le_bytes(ram[a..a + 4].try_into().unwrap()) as usize;
-    let gm = ru(0x422f80);
-    let (mut rows, mut bad) = (0, 0);
-    let mut tables: Vec<(usize, Vec<u8>)> = [(0, 0), (1, 2), (2, 1), (3, 5)].map(|(p, c)| (c, ram[ru(gm + 0xa8 + 4 * p) + 0x6b0..][..48 * 0x40].to_vec())).into();
-    if let Ok(ram) = fixture::read(format!("{dir}/1p3goodcpus_ee.bin")) {
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
         let ru = |a: usize| u32::from_le_bytes(ram[a..a + 4].try_into().unwrap()) as usize;
-        tables.extend((0..4).map(|p| ru(ru(0x422f80) + 0xa8 + 4 * p)).map(|pl| (ru(pl + 0x12bc), ram[pl + 0x6b0..][..48 * 0x40].to_vec())));
-    }
-    tables.extend((0..14).filter_map(|c| Some((c, fixture::read(format!("{dir}/p7b_c{c:02}_pelvis.bin")).ok()?))));
-    for (c, table) in tables {
-        let data = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
-        let arc = Archive::parse(&data).unwrap();
-        let e = arc.entries.iter().find(|e| { let n = e.name.to_ascii_lowercase(); n.contains(&format!("pc{c:02}_t")) && n.ends_with("_c00.mdl") }).unwrap();
-        let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
-        let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
-        let pelvis = sk.names.iter().position(|n| n == "Bip01Pelvis").unwrap();
-        let anims = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-        let aarc = Archive::parse(&anims).unwrap();
-        for mo in 0..48 {
-            let stem = ani::motion_name(mo, c).unwrap().to_ascii_lowercase();
-            let Some(e) = aarc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))) else { continue };
-            let a = ani::parse(&aarc.read(e).unwrap()).unwrap();
-            let row = pelvis_row(&sk, &Clip::new(&sk, &a), pelvis);
-            let want = [f(&table, mo * 0x40 + 0x20), f(&table, mo * 0x40 + 0x28)];
-            if row.map(f32::to_bits) != want.map(f32::to_bits) {
-                eprintln!("char {c} motion {mo:#x}: {row:?} vs {want:?}");
-                bad += 1;
-            }
-            rows += 1;
+        let gm = ru(0x422f80);
+        let (mut rows, mut bad) = (0, 0);
+        let mut tables: Vec<(usize, Vec<u8>)> = [(0, 0), (1, 2), (2, 1), (3, 5)].map(|(p, c)| (c, ram[ru(gm + 0xa8 + 4 * p) + 0x6b0..][..48 * 0x40].to_vec())).into();
+        if let Ok(ram) = fixture::read(format!("{dir}/1p3goodcpus_ee.bin")) {
+            let ru = |a: usize| u32::from_le_bytes(ram[a..a + 4].try_into().unwrap()) as usize;
+            tables.extend((0..4).map(|p| ru(ru(0x422f80) + 0xa8 + 4 * p)).map(|pl| (ru(pl + 0x12bc), ram[pl + 0x6b0..][..48 * 0x40].to_vec())));
         }
+        tables.extend((0..14).filter_map(|c| Some((c, fixture::read(format!("{dir}/p7b_c{c:02}_pelvis.bin")).ok()?))));
+        for (c, table) in tables {
+            let data = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
+            let arc = Archive::parse(&data).unwrap();
+            let e = arc.entries.iter().find(|e| { let n = e.name.to_ascii_lowercase(); n.contains(&format!("pc{c:02}_t")) && n.ends_with("_c00.mdl") }).unwrap();
+            let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
+            let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
+            let pelvis = sk.names.iter().position(|n| n == "Bip01Pelvis").unwrap();
+            let anims = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
+            let aarc = Archive::parse(&anims).unwrap();
+            for mo in 0..48 {
+                let stem = ani::motion_name(mo, c).unwrap().to_ascii_lowercase();
+                let Some(e) = aarc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))) else { continue };
+                let a = ani::parse(&aarc.read(e).unwrap()).unwrap();
+                let row = pelvis_row(&sk, &Clip::new(&sk, &a), pelvis);
+                let want = [f(&table, mo * 0x40 + 0x20), f(&table, mo * 0x40 + 0x28)];
+                if row.map(f32::to_bits) != want.map(f32::to_bits) {
+                    eprintln!("char {c} motion {mo:#x}: {row:?} vs {want:?}");
+                    bad += 1;
+                }
+                rows += 1;
+            }
+        }
+        eprintln!("pelvis rows {rows} checked, {bad} off");
+        assert!(rows >= 14 * 40, "{d}");
+        assert_eq!(bad, 0, "{d}");
     }
-    eprintln!("pelvis rows {rows} checked, {bad} off");
-    assert!(rows >= 14 * 40);
-    assert_eq!(bad, 0);
 }
 
 /// A human's movement from the pad, replayed: slot 4 with P1 (player 0) driven by a scripted stick/d-pad, as Carol
@@ -293,102 +316,105 @@ fn pelvis_table_from_disc() {
 fn human_pad_replay() {
     use hst_data::xb::Archive;
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let (Ok(pel), Ok(mut iso)) = (fixture::read(format!("{dir}/p7_pelvis_s04.bin")), fixture::iso()) else {
-        return fixture::skip(format_args!("p7_pelvis_s04.bin or ISO absent, skipped"));
+    let Ok(pel) = fixture::read(format!("{dir}/p7_pelvis_s04.bin")) else {
+        return fixture::skip(format_args!("p7_pelvis_s04.bin absent, skipped"));
     };
-    let rows = |pel: &[u8]| -> Vec<[f32; 2]> { (0..48).map(|m| [f(pel, m * 0x40 + 0x20), f(pel, m * 0x40 + 0x28)]).collect() };
-    let data = iso.read("PCDATA/PCDATA.XB").unwrap();
-    let arc = Archive::parse(&data).unwrap();
-    let csv = arc.read(arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("tparam.csv")).unwrap()).unwrap();
-    let stats = |n: usize| {
-        let row = csv.split(|&b| b == b'\n').find(|l| l.starts_with(format!("{n},").as_bytes())).unwrap();
-        let row: Vec<String> = row.split(|&b| b == b',').map(|c| String::from_utf8_lossy(c).trim().to_string()).collect();
-        let c: Vec<i32> = row[42].split('/').map(|v| v.parse().unwrap()).collect();
-        Stats::new(row[40].parse().unwrap(), row[43].parse().unwrap(), row[41].parse().unwrap(), [c[0], c[1], c[2]], 0)
-    };
-    let p_v4 = |fr: Frame, p: usize, off: usize| [0, 4, 8, 12].map(|o| fr.player_f32(p, off + o));
-    let hand = |n: usize| {
-        let row = csv.split(|&b| b == b'\n').find(|l| l.starts_with(format!("{n},").as_bytes())).unwrap();
-        if row.split(|&b| b == b',').nth(6).unwrap().trim_ascii() == [0x89, 0x45] { 1.0 } else { -1.0 } // 右
-    };
-    let mut runs = vec![("p7_carol_s04.bin".to_string(), 6, rows(&pel), 1.0), ("p7_kaito_s04.bin".into(), 3, rows(&pel), 1.0)];
-    // P5's press recording: d-pad diagonals held (full length, the d-pad path of `pad_dir`)
-    runs.push(("p5_presses_s04.bin".into(), 6, rows(&pel), 1.0));
-    for ch in 0..14 {
-        if let Ok(pel) = fixture::read(format!("{dir}/p7b_c{ch:02}_pelvis.bin")) {
-            runs.push((format!("p7b_c{ch:02}.bin"), ch, rows(&pel), -hand(ch)));
-        }
-    }
-    for (name, _, lineup) in matches().into_iter().filter(|m| m.0 == "1p3goodcpus.bin") {
-        runs.push((name.into(), 6, lineup[0].pelvis.clone(), lineup[0].hand));
-    }
-    for (file, ch, pelvis, hand) in runs {
-        let Ok(rec) = fixture::read(format!("{dir}/{file}")) else {
-            fixture::skip(format_args!("{file} absent, skipped"));
-            continue;
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let rows = |pel: &[u8]| -> Vec<[f32; 2]> { (0..48).map(|m| [f(pel, m * 0x40 + 0x20), f(pel, m * 0x40 + 0x28)]).collect() };
+        let data = iso.read("PCDATA/PCDATA.XB").unwrap();
+        let arc = Archive::parse(&data).unwrap();
+        let csv = arc.read(arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("tparam.csv")).unwrap()).unwrap();
+        let stats = |n: usize| {
+            let row = csv.split(|&b| b == b'\n').find(|l| l.starts_with(format!("{n},").as_bytes())).unwrap();
+            let row: Vec<String> = row.split(|&b| b == b',').map(|c| String::from_utf8_lossy(c).trim().to_string()).collect();
+            let c: Vec<i32> = row[42].split('/').map(|v| v.parse().unwrap()).collect();
+            Stats::new(row[40].parse().unwrap(), row[43].parse().unwrap(), row[41].parse().unwrap(), [c[0], c[1], c[2]], 0)
         };
-        let s = stats(ch);
-        let frames = frames_live(&rec);
-        // speed (+0x1374) isn't recorded; the run velocities check it
-        assert_eq!(p_i32(frames[0], 0, 0x1388), s.agility, "{file}: TParam row {ch}");
-        let (mut n, mut moving, mut bad, mut body) = (0, 0, 0, None::<Body>);
-        for k in 1..frames.len() {
-            let (a, fr) = (frames[k - 1], frames[k]);
-            let live = |x: Frame| p_u8(x, 0, 0x3fa4) == 0 && p_u8(x, 0, 0x3fa5) <= 1;
-            // a face button in play starts a swing (P5), not running: skip it and resync after (a held button steers
-            // the approach until the frame after its release, when the stroke starts)
-            let swing = (a.pad(0).buttons | fr.pad(0).buttons) & 0xf000 != 0;
-            if !live(a) || !live(fr) || swing || f(fr.gm(), 0x50).to_bits().wrapping_sub(f(a.gm(), 0x50).to_bits()) != 1 {
-                body = None;
-                continue;
-            }
-            let fwd = if a.player_f32(0, 0x3d78) < 0.0 { 1.0 } else { -1.0 };
-            let mut b = body.unwrap_or(Body {
-                pos: a.player_pos(0),
-                vel: p_v3(a, 0, 0x3e00),
-                running: p_u8(a, 0, 0x3fa5) == 1,
-                run: p_i32(a, 0, 0x3dfc),
-                stamina: p_i32(a, 0, 0x3df4),
-                stamina_tick: p_i32(a, 0, 0x3df8),
-                motion: p_i32(a, 0, 0x3df0),
-                target: p_v4(a, 0, 0x3dc0),
-                face: Facing { dir: p_v4(a, 0, 0x3d60), turned: p_u8(a, 0, 0x3dd1) != 0, reversed: p_u8(a, 0, 0x3dd0) != 0, way: p_i32(a, 0, 0x3dd4), cross: p_v4(a, 0, 0x3de0) },
-                handicap: Default::default(),
-                ..Body::default()
-            });
-            // player 0 updates first: the hitter of this frame (a later player) hasn't changed the ball yet
-            let (old, new) = (a.global(0x423058), fr.global(0x423058));
-            let ball = if old != new { a.live_ball() } else { fr.live_ball() };
-            let sc = Scene {
-                players: 4,
-                phase: fr.gm()[0x55],
-                last_hitter: old,
-                team: 0,
-                forward: fwd,
-                hand,
-                mate: Some(a.player_pos(2)),
-                ball: [f(ball, 0xe0), f(ball, 0xe4), f(ball, 0xe8)],
-                ball_dir: [f(ball, 0x140), f(ball, 0x144), f(ball, 0x148)],
-                short: false,
-            };
-            let pad = fr.pad(0);
-            b.step(&s, pad_dir(pad.buttons, pad.lx, pad.ly, sc.phase), &sc, &pelvis);
-            body = Some(b);
-            n += 1;
-            moving += b.running as i32;
-            let got = (b.pos, b.vel, b.motion, b.face.dir);
-            let want = (fr.player_pos(0), p_v3(fr, 0, 0x3e00), p_i32(fr, 0, 0x3df0), p_v4(fr, 0, 0x3d60));
-            if (got.0.map(f32::to_bits), got.1.map(f32::to_bits), got.2, got.3.map(f32::to_bits)) != (want.0.map(f32::to_bits), want.1.map(f32::to_bits), want.2, want.3.map(f32::to_bits)) {
-                bad += 1;
-                if bad <= 10 {
-                    eprintln!("{file} k={k} pad {:04x} {:02x},{:02x}: {got:?}\n   vs {want:?}", pad.buttons, pad.lx, pad.ly);
-                }
-                body = None;
+        let p_v4 = |fr: Frame, p: usize, off: usize| [0, 4, 8, 12].map(|o| fr.player_f32(p, off + o));
+        let hand = |n: usize| {
+            let row = csv.split(|&b| b == b'\n').find(|l| l.starts_with(format!("{n},").as_bytes())).unwrap();
+            if row.split(|&b| b == b',').nth(6).unwrap().trim_ascii() == [0x89, 0x45] { 1.0 } else { -1.0 } // 右
+        };
+        let mut runs = vec![("p7_carol_s04.bin".to_string(), 6, rows(&pel), 1.0), ("p7_kaito_s04.bin".into(), 3, rows(&pel), 1.0)];
+        // P5's press recording: d-pad diagonals held (full length, the d-pad path of `pad_dir`)
+        runs.push(("p5_presses_s04.bin".into(), 6, rows(&pel), 1.0));
+        for ch in 0..14 {
+            if let Ok(pel) = fixture::read(format!("{dir}/p7b_c{ch:02}_pelvis.bin")) {
+                runs.push((format!("p7b_c{ch:02}.bin"), ch, rows(&pel), -hand(ch)));
             }
         }
-        eprintln!("{file}: {n} frames stepped ({moving} running), {bad} off");
-        assert!(moving > 50);
-        assert_eq!(bad, 0, "{file}");
+        for (name, _, lineup) in matches().into_iter().filter(|m| m.0 == "1p3goodcpus.bin") {
+            runs.push((name.into(), 6, lineup[0].pelvis.clone(), lineup[0].hand));
+        }
+        for (file, ch, pelvis, hand) in runs {
+            let Ok(rec) = fixture::read(format!("{dir}/{file}")) else {
+                fixture::skip(format_args!("{file} absent, skipped"));
+                continue;
+            };
+            let s = stats(ch);
+            let frames = frames_live(&rec);
+            // speed (+0x1374) isn't recorded; the run velocities check it
+            assert_eq!(p_i32(frames[0], 0, 0x1388), s.agility, "{d}: {file}: TParam row {ch}");
+            let (mut n, mut moving, mut bad, mut body) = (0, 0, 0, None::<Body>);
+            for k in 1..frames.len() {
+                let (a, fr) = (frames[k - 1], frames[k]);
+                let live = |x: Frame| p_u8(x, 0, 0x3fa4) == 0 && p_u8(x, 0, 0x3fa5) <= 1;
+                // a face button in play starts a swing (P5), not running: skip it and resync after (a held button steers
+                // the approach until the frame after its release, when the stroke starts)
+                let swing = (a.pad(0).buttons | fr.pad(0).buttons) & 0xf000 != 0;
+                if !live(a) || !live(fr) || swing || f(fr.gm(), 0x50).to_bits().wrapping_sub(f(a.gm(), 0x50).to_bits()) != 1 {
+                    body = None;
+                    continue;
+                }
+                let fwd = if a.player_f32(0, 0x3d78) < 0.0 { 1.0 } else { -1.0 };
+                let mut b = body.unwrap_or(Body {
+                    pos: a.player_pos(0),
+                    vel: p_v3(a, 0, 0x3e00),
+                    running: p_u8(a, 0, 0x3fa5) == 1,
+                    run: p_i32(a, 0, 0x3dfc),
+                    stamina: p_i32(a, 0, 0x3df4),
+                    stamina_tick: p_i32(a, 0, 0x3df8),
+                    motion: p_i32(a, 0, 0x3df0),
+                    target: p_v4(a, 0, 0x3dc0),
+                    face: Facing { dir: p_v4(a, 0, 0x3d60), turned: p_u8(a, 0, 0x3dd1) != 0, reversed: p_u8(a, 0, 0x3dd0) != 0, way: p_i32(a, 0, 0x3dd4), cross: p_v4(a, 0, 0x3de0) },
+                    handicap: Default::default(),
+                    ..Body::default()
+                });
+                // player 0 updates first: the hitter of this frame (a later player) hasn't changed the ball yet
+                let (old, new) = (a.global(0x423058), fr.global(0x423058));
+                let ball = if old != new { a.live_ball() } else { fr.live_ball() };
+                let sc = Scene {
+                    players: 4,
+                    phase: fr.gm()[0x55],
+                    last_hitter: old,
+                    team: 0,
+                    forward: fwd,
+                    hand,
+                    mate: Some(a.player_pos(2)),
+                    ball: [f(ball, 0xe0), f(ball, 0xe4), f(ball, 0xe8)],
+                    ball_dir: [f(ball, 0x140), f(ball, 0x144), f(ball, 0x148)],
+                    short: false,
+                };
+                let pad = fr.pad(0);
+                b.step(&s, pad_dir(pad.buttons, pad.lx, pad.ly, sc.phase), &sc, &pelvis);
+                body = Some(b);
+                n += 1;
+                moving += b.running as i32;
+                let got = (b.pos, b.vel, b.motion, b.face.dir);
+                let want = (fr.player_pos(0), p_v3(fr, 0, 0x3e00), p_i32(fr, 0, 0x3df0), p_v4(fr, 0, 0x3d60));
+                if (got.0.map(f32::to_bits), got.1.map(f32::to_bits), got.2, got.3.map(f32::to_bits)) != (want.0.map(f32::to_bits), want.1.map(f32::to_bits), want.2, want.3.map(f32::to_bits)) {
+                    bad += 1;
+                    if bad <= 10 {
+                        eprintln!("{file} k={k} pad {:04x} {:02x},{:02x}: {got:?}\n   vs {want:?}", pad.buttons, pad.lx, pad.ly);
+                    }
+                    body = None;
+                }
+            }
+            eprintln!("{file}: {n} frames stepped ({moving} running), {bad} off");
+            assert!(moving > 50, "{d}");
+            assert_eq!(bad, 0, "{d}: {file}");
+        }
     }
 }
 
@@ -399,103 +425,103 @@ fn lefty_s04() {
     use hst_data::{ani, mdl, xb::Archive};
     use hst_sim::pose::{Clip, Skeleton, pelvis_row};
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let Ok(mut iso) = fixture::iso() else {
-        return fixture::skip(format_args!("ISO absent, skipped"));
-    };
-    let c = 11;
-    let data = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
-    let arc = Archive::parse(&data).unwrap();
-    let e = arc.entries.iter().find(|e| { let n = e.name.to_ascii_lowercase(); n.contains(&format!("pc{c:02}_t")) && n.ends_with("_c00.mdl") }).unwrap();
-    let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
-    let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
-    let hip = sk.names.iter().position(|n| n == "Bip01Pelvis").unwrap();
-    let anims = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-    let aarc = Archive::parse(&anims).unwrap();
-    let pelvis: Vec<[f32; 2]> = (0..48)
-        .map(|mo| {
-            let stem = ani::motion_name(mo, c).unwrap().to_ascii_lowercase();
-            aarc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).map_or([0.0, 1.0], |e| {
-                let a = ani::parse(&aarc.read(e).unwrap()).unwrap();
-                pelvis_row(&sk, &Clip::new(&sk, &a), hip)
+    for disc in fixture::discs() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let c = 11;
+        let data = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
+        let arc = Archive::parse(&data).unwrap();
+        let e = arc.entries.iter().find(|e| { let n = e.name.to_ascii_lowercase(); n.contains(&format!("pc{c:02}_t")) && n.ends_with("_c00.mdl") }).unwrap();
+        let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
+        let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
+        let hip = sk.names.iter().position(|n| n == "Bip01Pelvis").unwrap();
+        let anims = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
+        let aarc = Archive::parse(&anims).unwrap();
+        let pelvis: Vec<[f32; 2]> = (0..48)
+            .map(|mo| {
+                let stem = ani::motion_name(mo, c).unwrap().to_ascii_lowercase();
+                aarc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).map_or([0.0, 1.0], |e| {
+                    let a = ani::parse(&aarc.read(e).unwrap()).unwrap();
+                    pelvis_row(&sk, &Clip::new(&sk, &a), hip)
+                })
             })
-        })
-        .collect();
-    let p_v4 = |fr: Frame, p: usize, off: usize| [0, 4, 8, 12].map(|o| fr.player_f32(p, off + o));
-    let (p, hand) = (3, -1.0);
-    let (mut motions, mut bad_motion, mut faces, mut bad_face) = (0, 0, 0, 0);
-    for file in ["p7_carol_s04.bin", "p7_kaito_s04.bin"] {
-        let Ok(rec) = fixture::read(format!("{dir}/{file}")) else {
-            fixture::skip(format_args!("{file} absent, skipped"));
-            continue;
-        };
-        let frames = frames_live(&rec);
-        for k in 1..frames.len() {
-            let (a, fr) = (frames[k - 1], frames[k]);
-            if f(fr.gm(), 0x50).to_bits().wrapping_sub(f(a.gm(), 0x50).to_bits()) != 1 || fr.gm()[0x55] != a.gm()[0x55] {
+            .collect();
+        let p_v4 = |fr: Frame, p: usize, off: usize| [0, 4, 8, 12].map(|o| fr.player_f32(p, off + o));
+        let (p, hand) = (3, -1.0);
+        let (mut motions, mut bad_motion, mut faces, mut bad_face) = (0, 0, 0, 0);
+        for file in ["p7_carol_s04.bin", "p7_kaito_s04.bin"] {
+            let Ok(rec) = fixture::read(format!("{dir}/{file}")) else {
+                fixture::skip(format_args!("{file} absent, skipped"));
                 continue;
-            }
-            let fwd = if fr.player_f32(p, 0x3d78) < 0.0 { 1.0 } else { -1.0 };
-            let (mode, run, stamina) = (p_u8(fr, p, 0x3fa5), p_i32(fr, p, 0x3dfc), p_i32(fr, p, 0x3df4));
-            let target = p_v3(fr, p, 0x3dc0);
-            let turned = p_u8(fr, p, 0x3dd1) != 0 || p_u8(a, p, 0x3dd1) != 0;
-            let current = base_motion(p_i32(a, p, 0x3df0));
-            let want = p_i32(fr, p, 0x3df0);
-            if p_u8(fr, p, 0x3fa4) == 0 && mode <= 1 && p_u8(a, p, 0x3fa5) <= 1 && want < 16 {
-                let m = if mode == 1 {
-                    let d = if turned { p_v3(a, p, 0x3d60) } else { target };
-                    run_motion(current, angle(d, fwd, hand), dashing(&Stats::new(11, 25, 40, [8, 4, 7], 0), run))
-                } else {
-                    let d = if turned { p_v3(a, p, 0x3d60) } else { [0.0, 0.0, fwd] };
-                    let (old, new) = (a.global(0x423058), fr.global(0x423058));
-                    let before = old != new && (p as i32) < new;
-                    let ball = if before { a.live_ball() } else { fr.live_ball() };
-                    stand_motion(angle(d, fwd, hand), || {
-                        stance(&StanceInput {
-                            players: 4,
-                            phase: fr.gm()[0x55],
-                            last_hitter: if before { old } else { new },
-                            team: p as i32,
-                            current,
-                            watching: true,
-                            pos: fr.player_pos(p),
-                            ball: [f(ball, 0xe0), f(ball, 0xe4), f(ball, 0xe8)],
-                            ball_dir: [f(ball, 0x140), f(ball, 0x144), f(ball, 0x148)],
-                            hand,
-                        })
-                    })
-                };
-                motions += 1;
-                if with_tiredness(m, stamina) != want {
-                    bad_motion += 1;
-                    if bad_motion <= 10 {
-                        eprintln!("{file} motion k={k} mode={mode} current={current} turned={turned} target {target:?}: {m} vs {want}");
-                    }
-                }
-            }
-            if p_u8(fr, p, 0x3fa4) == 0 {
-                let mut face = Facing { dir: p_v4(a, p, 0x3d60), turned: p_u8(fr, p, 0x3dd1) != 0, reversed: p_u8(fr, p, 0x3dd0) != 0, way: p_i32(a, p, 0x3dd4), cross: p_v4(a, p, 0x3de0) };
-                let (start, now) = (p_i32(a, p, 0x3df0), p_i32(fr, p, 0x3df0));
-                if !(0..48).contains(&start) || !(0..48).contains(&now) {
+            };
+            let frames = frames_live(&rec);
+            for k in 1..frames.len() {
+                let (a, fr) = (frames[k - 1], frames[k]);
+                if f(fr.gm(), 0x50).to_bits().wrapping_sub(f(a.gm(), 0x50).to_bits()) != 1 || fr.gm()[0x55] != a.gm()[0x55] {
                     continue;
                 }
-                let target = p_v4(fr, p, 0x3dc0);
-                if mode >= 2 && mode != p_u8(a, p, 0x3fa5) {
-                    face.dir = target;
+                let fwd = if fr.player_f32(p, 0x3d78) < 0.0 { 1.0 } else { -1.0 };
+                let (mode, run, stamina) = (p_u8(fr, p, 0x3fa5), p_i32(fr, p, 0x3dfc), p_i32(fr, p, 0x3df4));
+                let target = p_v3(fr, p, 0x3dc0);
+                let turned = p_u8(fr, p, 0x3dd1) != 0 || p_u8(a, p, 0x3dd1) != 0;
+                let current = base_motion(p_i32(a, p, 0x3df0));
+                let want = p_i32(fr, p, 0x3df0);
+                if p_u8(fr, p, 0x3fa4) == 0 && mode <= 1 && p_u8(a, p, 0x3fa5) <= 1 && want < 16 {
+                    let m = if mode == 1 {
+                        let d = if turned { p_v3(a, p, 0x3d60) } else { target };
+                        run_motion(current, angle(d, fwd, hand), dashing(&Stats::new(11, 25, 40, [8, 4, 7], 0), run))
+                    } else {
+                        let d = if turned { p_v3(a, p, 0x3d60) } else { [0.0, 0.0, fwd] };
+                        let (old, new) = (a.global(0x423058), fr.global(0x423058));
+                        let before = old != new && (p as i32) < new;
+                        let ball = if before { a.live_ball() } else { fr.live_ball() };
+                        stand_motion(angle(d, fwd, hand), || {
+                            stance(&StanceInput {
+                                players: 4,
+                                phase: fr.gm()[0x55],
+                                last_hitter: if before { old } else { new },
+                                team: p as i32,
+                                current,
+                                watching: true,
+                                pos: fr.player_pos(p),
+                                ball: [f(ball, 0xe0), f(ball, 0xe4), f(ball, 0xe8)],
+                                ball_dir: [f(ball, 0x140), f(ball, 0x144), f(ball, 0x148)],
+                                hand,
+                            })
+                        })
+                    };
+                    motions += 1;
+                    if with_tiredness(m, stamina) != want {
+                        bad_motion += 1;
+                        if bad_motion <= 10 {
+                            eprintln!("{file} motion k={k} mode={mode} current={current} turned={turned} target {target:?}: {m} vs {want}");
+                        }
+                    }
                 }
-                turn(&mut face, target, fwd, hand, start as usize, base_motion(start), now as usize, &pelvis);
-                faces += 1;
-                let want = (p_v4(fr, p, 0x3d60), p_i32(fr, p, 0x3dd4));
-                if (face.dir.map(f32::to_bits), face.way) != (want.0.map(f32::to_bits), want.1) {
-                    bad_face += 1;
-                    if bad_face <= 10 {
-                        eprintln!("{file} facing k={k} start={start:#x} now={now:#x}: {:?} way {} vs {:?} way {}", face.dir, face.way, want.0, want.1);
+                if p_u8(fr, p, 0x3fa4) == 0 {
+                    let mut face = Facing { dir: p_v4(a, p, 0x3d60), turned: p_u8(fr, p, 0x3dd1) != 0, reversed: p_u8(fr, p, 0x3dd0) != 0, way: p_i32(a, p, 0x3dd4), cross: p_v4(a, p, 0x3de0) };
+                    let (start, now) = (p_i32(a, p, 0x3df0), p_i32(fr, p, 0x3df0));
+                    if !(0..48).contains(&start) || !(0..48).contains(&now) {
+                        continue;
+                    }
+                    let target = p_v4(fr, p, 0x3dc0);
+                    if mode >= 2 && mode != p_u8(a, p, 0x3fa5) {
+                        face.dir = target;
+                    }
+                    turn(&mut face, target, fwd, hand, start as usize, base_motion(start), now as usize, &pelvis);
+                    faces += 1;
+                    let want = (p_v4(fr, p, 0x3d60), p_i32(fr, p, 0x3dd4));
+                    if (face.dir.map(f32::to_bits), face.way) != (want.0.map(f32::to_bits), want.1) {
+                        bad_face += 1;
+                        if bad_face <= 10 {
+                            eprintln!("{file} facing k={k} start={start:#x} now={now:#x}: {:?} way {} vs {:?} way {}", face.dir, face.way, want.0, want.1);
+                        }
                     }
                 }
             }
         }
+        eprintln!("lefty: motion {motions} checked, {bad_motion} off; facing {faces} checked, {bad_face} off");
+        assert_eq!((bad_motion, bad_face), (0, 0), "{d}");
     }
-    eprintln!("lefty: motion {motions} checked, {bad_motion} off; facing {faces} checked, {bad_face} off");
-    assert_eq!((bad_motion, bad_face), (0, 0));
 }
 
 /// Every character's reach and contact heights from the disc's TParam.csv against the game's parsed records in RAM
@@ -506,40 +532,45 @@ fn reach_stats_from_tparam() {
     use hst_data::xb::Archive;
     use hst_sim::player::ReachStats;
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let Ok(mut iso) = fixture::iso() else {
-        return fixture::skip(format_args!("disc absent, skipped"));
-    };
-    let data = iso.read("PCDATA/PCDATA.XB").unwrap();
-    let arc = Archive::parse(&data).unwrap();
-    let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("tparam.csv")).unwrap();
-    let csv = String::from_utf8_lossy(&arc.read(e).unwrap()).into_owned();
-    let stats: Vec<ReachStats> = (0..14)
-        .map(|n| ReachStats::from_tparam(csv.lines().find(|l| l.starts_with(&format!("{n},"))).unwrap()))
-        .collect();
-    for slot in [5, 3] {
-        let Ok(ram) = fixture::read(format!("{dir}/p7c_tparam_s0{slot}.bin")) else {
-            return fixture::skip(format_args!("p7c_tparam_s0{slot}.bin absent, skipped"));
-        };
-        for (n, s) in stats.iter().enumerate() {
-            let rec = &ram[n * 0x118..(n + 1) * 0x118];
-            let i = |o: usize| i32::from_le_bytes(rec[o - 0x12d8..o - 0x12d4].try_into().unwrap());
-            let fl = |o: usize| f(rec, o - 0x12d8).to_bits();
-            assert_eq!([s.body_adj, s.vbody_adj, s.rising_adj, s.smash_low_pow, s.stroke_high_pow], [0x1310, 0x1314, 0x1318, 0x13a0, 0x13a4].map(i), "character {n}");
-            let ints = [s.power.as_slice(), &s.after, &s.before, &s.stroke_miss, &s.volley_miss, &[s.body_down, s.back_down, s.volley_down], &s.low_power].concat();
-            let offs = [0x12e4, 0x12e8, 0x12ec, 0x12f0, 0x12f4, 0x131c, 0x1320, 0x1324, 0x1328, 0x132c, 0x1330, 0x1364, 0x1368, 0x136c, 0x1370, 0x138c, 0x1390, 0x1394, 0x1398, 0x139c];
-            assert_eq!(ints, offs.map(i), "character {n}");
-            let mine = [
-                [s.serve_scatter, s.base, s.reach, s.under_min, s.stroke_height, s.volley_height].as_slice(),
-                &s.smash, &s.serve, &s.under_serve, &[s.dive_start, s.dive_limit, s.collision],
-            ]
-            .concat();
-            assert_eq!(mine.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), (0x13a8..0x13f0).step_by(4).map(fl).collect::<Vec<_>>(), "character {n}");
+    for disc in fixture::discs() {
+        // the parsed records are the US program's (save slots 5 and 3)
+        if disc.release == Release::Japan {
+            eprintln!("skipped on {}: no TParam records of its game; its reach tuning differs", disc.name());
+            continue;
         }
-        for p in ram[14 * 0x118..].chunks(0x11c) {
-            let c = u32::from_le_bytes(p[..4].try_into().unwrap()) as usize;
-            let (copy, rec) = (&p[4..], &ram[c * 0x118..(c + 1) * 0x118]);
-            // +0x12e0 is a byte: the three after it belong to something else
-            assert!(copy[..9] == rec[..9] && copy[12..] == rec[12..], "slot {slot} player with character {c}");
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let data = iso.read("PCDATA/PCDATA.XB").unwrap();
+        let arc = Archive::parse(&data).unwrap();
+        let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("tparam.csv")).unwrap();
+        let csv = String::from_utf8_lossy(&arc.read(e).unwrap()).into_owned();
+        let stats: Vec<ReachStats> = (0..14)
+            .map(|n| ReachStats::from_tparam(csv.lines().find(|l| l.starts_with(&format!("{n},"))).unwrap()))
+            .collect();
+        for slot in [5, 3] {
+            let Ok(ram) = fixture::read(format!("{dir}/p7c_tparam_s0{slot}.bin")) else {
+                return fixture::skip(format_args!("p7c_tparam_s0{slot}.bin absent, skipped"));
+            };
+            for (n, s) in stats.iter().enumerate() {
+                let rec = &ram[n * 0x118..(n + 1) * 0x118];
+                let i = |o: usize| i32::from_le_bytes(rec[o - 0x12d8..o - 0x12d4].try_into().unwrap());
+                let fl = |o: usize| f(rec, o - 0x12d8).to_bits();
+                assert_eq!([s.body_adj, s.vbody_adj, s.rising_adj, s.smash_low_pow, s.stroke_high_pow], [0x1310, 0x1314, 0x1318, 0x13a0, 0x13a4].map(i), "{d}: character {n}");
+                let ints = [s.power.as_slice(), &s.after, &s.before, &s.stroke_miss, &s.volley_miss, &[s.body_down, s.back_down, s.volley_down], &s.low_power].concat();
+                let offs = [0x12e4, 0x12e8, 0x12ec, 0x12f0, 0x12f4, 0x131c, 0x1320, 0x1324, 0x1328, 0x132c, 0x1330, 0x1364, 0x1368, 0x136c, 0x1370, 0x138c, 0x1390, 0x1394, 0x1398, 0x139c];
+                assert_eq!(ints, offs.map(i), "{d}: character {n}");
+                let mine = [
+                    [s.serve_scatter, s.base, s.reach, s.under_min, s.stroke_height, s.volley_height].as_slice(),
+                    &s.smash, &s.serve, &s.under_serve, &[s.dive_start, s.dive_limit, s.collision],
+                ]
+                .concat();
+                assert_eq!(mine.iter().map(|v| v.to_bits()).collect::<Vec<_>>(), (0x13a8..0x13f0).step_by(4).map(fl).collect::<Vec<_>>(), "{d}: character {n}");
+            }
+            for p in ram[14 * 0x118..].chunks(0x11c) {
+                let c = u32::from_le_bytes(p[..4].try_into().unwrap()) as usize;
+                let (copy, rec) = (&p[4..], &ram[c * 0x118..(c + 1) * 0x118]);
+                // +0x12e0 is a byte: the three after it belong to something else
+                assert!(copy[..9] == rec[..9] && copy[12..] == rec[12..], "{d}: slot {slot} player with character {c}");
+            }
         }
     }
 }

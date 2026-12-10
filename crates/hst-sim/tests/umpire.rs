@@ -213,10 +213,11 @@ fn run(name: &str, mid: bool) {
 /// Her chair on court 10 where the recording's game put her (umpire +0xa0, read live from slot 5).
 #[test]
 fn chair_c10() {
-    let Ok(mut iso) = fixture::iso() else {
-        return fixture::skip(format_args!("no ISO, skipped"));
-    };
-    let at = hst_sim::court::umpire_chair(&mut iso, 10).unwrap();
-    let live = [6.515_601, -1.771_156_1, -0.010_923_3];
-    assert!((0..3).all(|k| (at[k] - live[k]).abs() < 1e-5), "{at:?}");
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        let mut iso = disc.iso();
+        let at = hst_sim::court::umpire_chair(&mut iso, 10).unwrap();
+        let live = [6.515_601, -1.771_156_1, -0.010_923_3];
+        assert!((0..3).all(|k| (at[k] - live[k]).abs() < 1e-5), "{at:?}");
+    }
 }

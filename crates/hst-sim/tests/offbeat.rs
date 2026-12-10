@@ -55,16 +55,11 @@ fn load(b: &[u8]) -> (Flight, Shot) {
     (fl, shot)
 }
 
-fn disc(court: u32) -> Option<(hst_sim::mesh::World, Vec<Material>)> {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(mut iso), Ok(cnf), Ok(bin)) = (
-        fixture::iso(),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return None;
-    };
-    Some((court::world(&mut iso, court).unwrap(), court::materials(&exe::Game::new(&cnf, &bin).unwrap())))
+/// `court`'s collision world and the materials, from `disc`.
+fn disc_world(disc: &fixture::Disc, court: u32) -> (hst_sim::mesh::World, Vec<Material>) {
+    let mut iso = disc.iso();
+    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+    (court::world(&mut iso, court).unwrap(), court::materials(&exe::Game::new(&cnf, &bin).unwrap()))
 }
 
 /// Every recorded flying frame: (frames bit-exact, frames the rule got wrong, deflected bounces by shot kind, frames
@@ -109,26 +104,26 @@ fn replay(data: &[u8], world: &hst_sim::mesh::World, materials: &[Material]) -> 
 /// Every bounce of a rally turns by the launch's uniforms, bit for bit as the original, and only bounces do.
 #[test]
 fn irregular_bounces_match_the_game() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let Some((world, materials)) = disc(COURT as u32) else {
-        fixture::skip(format_args!("disc missing, skipped"));
-        return;
-    };
-    let mut total = (0, 0);
-    for name in ["r1_b2", "r1_long"] {
-        let Ok(data) = fixture::read(format!("{root}/fixtures/b40g2/run2/{name}.bin")) else {
-            fixture::skip(format_args!("{name} missing, skipped"));
-            return;
-        };
-        let (exact, failures, turned, unruled) = replay(&data, &world, &materials);
-        eprintln!("{name}: {exact} frames bit-exact, deflected bounces by shot kind {turned:?}, missed with the rule off too {unruled:?}");
-        // r1_long has two 2-frame stretches (a serve, a rolling ball after its point) where the game moves the ball
-        // without accelerating it, rule or not; not this rule's
-        assert!(unruled.len() <= 4, "{name}: {unruled:?}");
-        assert!(failures.is_empty(), "{name}: {} frames diverged:\n{}", failures.len(), failures[..failures.len().min(20)].join("\n"));
-        total = (total.0 + exact, total.1 + turned.values().sum::<usize>());
+    for disc in fixture::discs() {
+        eprintln!("on {}", disc.name());
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let (world, materials) = disc_world(&disc, COURT as u32);
+        let mut total = (0, 0);
+        for name in ["r1_b2", "r1_long"] {
+            let Ok(data) = fixture::read(format!("{root}/fixtures/b40g2/run2/{name}.bin")) else {
+                fixture::skip(format_args!("{name} missing, skipped"));
+                return;
+            };
+            let (exact, failures, turned, unruled) = replay(&data, &world, &materials);
+            eprintln!("{name}: {exact} frames bit-exact, deflected bounces by shot kind {turned:?}, missed with the rule off too {unruled:?}");
+            // r1_long has two 2-frame stretches (a serve, a rolling ball after its point) where the game moves the ball
+            // without accelerating it, rule or not; not this rule's
+            assert!(unruled.len() <= 4, "{name}: {unruled:?}");
+            assert!(failures.is_empty(), "{name}: {} frames diverged:\n{}", failures.len(), failures[..failures.len().min(20)].join("\n"));
+            total = (total.0 + exact, total.1 + turned.values().sum::<usize>());
+        }
+        assert!(total.0 > 7000 && total.1 > 90, "{total:?}");
     }
-    assert!(total.0 > 7000 && total.1 > 90, "{total:?}");
 }
 
 /// The turn's range: 0°..15° down, ±15° sideways (±20° for a lob); a uniform of ½ goes straight on.

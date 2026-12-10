@@ -1,7 +1,10 @@
 //! The walking spectators' wander tick (dodge, turn back, court edges, collisions) against the game's, on random
 //! states of one walker in a court 4 match (its animation calls stubbed: they only record the animation picked).
 
-use hst_data::fixture;
+mod common;
+
+use common::on_every_disc;
+use hst_data::fixture::Disc;
 use hst_oracle::{Ee, HstEe, addr};
 use hst_sim::npc::{Around, Walker, Wander};
 use hst_sim::vu0::V4;
@@ -32,6 +35,10 @@ fn v4(e: &Ee, a: u32) -> V4 {
 
 #[test]
 fn walkers_wander_like_the_game() {
+    on_every_disc(walkers_wander_like_the_game_on);
+}
+
+fn walkers_wander_like_the_game_on(disc: &Disc) {
     let Some(mut ee) = Ee::from_ram("s04.bin") else { return };
     let w = 0x18f_b260u32;
     // set animation: only note the animation (+0xc8) and that it was set; the animation tick: nothing
@@ -47,7 +54,7 @@ fn walkers_wander_like_the_game() {
     let an = addr("walker_animate");
     ee.write(an, 4, 0x03e0_0008);
     ee.write(an + 4, 4, 0);
-    let mut iso = fixture::iso().unwrap();
+    let mut iso = disc.iso();
     let world = std::rc::Rc::new(hst_sim::court::world(&mut iso, 4).unwrap());
     let hooked = world.clone();
     let walls = std::rc::Rc::new(std::cell::Cell::new(0u32));

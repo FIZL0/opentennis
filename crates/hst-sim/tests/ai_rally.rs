@@ -25,12 +25,26 @@ fn root() -> &'static str {
     concat!(env!("CARGO_MANIFEST_DIR"), "/../..")
 }
 
+/// The AI parameter table (AIParam.csv) the recordings ran on, read from each disc present that plays them: the US
+/// and European discs hold the same table, so one table stands for both (asserted). Not the Japanese disc: no
+/// recording of its game, and its AI/shot tuning differs.
 fn table() -> Option<Vec<AiParams>> {
-    let mut iso = fixture::iso().ok()?;
-    let data = iso.read("PCDATA/PCDATA.XB").ok()?;
-    let arc = Archive::parse(&data).ok()?;
-    let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv"))?;
-    Some(AiParams::table(&arc.read(e).ok()?))
+    let mut csv: Option<(Vec<u8>, &str)> = None;
+    for disc in fixture::discs() {
+        if disc.release == hst_data::exe::Release::Japan {
+            eprintln!("skipped on {}: no AI recording of its game; its AI/shot tuning differs", disc.name());
+            continue;
+        }
+        let data = disc.iso().read("PCDATA/PCDATA.XB").unwrap();
+        let arc = Archive::parse(&data).unwrap();
+        let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).unwrap();
+        let this = arc.read(e).unwrap();
+        match &csv {
+            Some((first, name)) => assert!(*first == this, "{}: AIParam.csv differs from {name}'s", disc.name()),
+            None => csv = Some((this, disc.release.name())),
+        }
+    }
+    Some(AiParams::table(&csv?.0))
 }
 
 fn u32_at(b: &[u8], o: usize) -> u32 {

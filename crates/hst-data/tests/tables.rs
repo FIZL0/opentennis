@@ -1,21 +1,28 @@
-//! Every known release reads the same way (M163a): the Japanese disc's tables come out equal to the US disc's
-//! except where its own tuning differs and its files answer to the US names; the European disc's come out equal.
-//! Needs the US disc and `fixtures/discs/SCPS-15113.iso` / `SCES-54535.iso` (skipped without them).
+//! Every release's program reads the same way (M163a): each disc's tables come out equal to the US disc's except
+//! where its release differs (a per-release table: the Japanese disc's own tuning, the European disc's two retimed
+//! camera script times), its files answer to the US names, and it plays. Each disc present runs
+//! (`hst_data::fixture::discs`); the US one is the reference.
 
 use hst_data::exe::{Game, Menu, Release, bank_volumes, court_plates, sound_tables, stereo_tables};
 use hst_data::fixture;
 use hst_data::iso::Iso;
 
-const JAPAN: &str = "fixtures/discs/SCPS-15113.iso";
-const EUROPE: &str = "fixtures/discs/SCES-54535.iso";
+/// The disc's program files: `SYSTEM.CNF`, the GAME and MENU overlays, the boot program.
+struct Program([Vec<u8>; 4]);
 
-fn japan() -> Option<Iso> {
-    if !fixture::path(JAPAN).exists() {
-        // not the user's disc: a second release is optional even under HST_REQUIRE_DISC
-        eprintln!("skipped: no {JAPAN}");
-        return None;
+impl Program {
+    fn read(iso: &mut Iso) -> Self {
+        Program(["SYSTEM.CNF", "ZZBIN/GAME.BIN", "ZZBIN/MENU.BIN", Release::Us.boot()].map(|f| iso.read(f).unwrap()))
     }
-    Some(Iso::open(fixture::path(JAPAN)).unwrap())
+    fn game(&self) -> Game<'_> {
+        Game::new(&self.0[0], &self.0[1]).unwrap()
+    }
+    fn menu(&self) -> Menu<'_> {
+        Menu::new(&self.0[0], &self.0[2]).unwrap()
+    }
+    fn boot(&self) -> &[u8] {
+        &self.0[3]
+    }
 }
 
 /// Every table `Game` reads, as text, keyed by what it is.
@@ -67,7 +74,18 @@ fn tables(g: &Game) -> Vec<(String, String)> {
     t
 }
 
-/// Where the Japanese release's own data differs from the US one (M163a's journal lists each).
+/// Which of [`tables`] differ from the US release's on `release`'s disc: on the Japanese disc its own tuning
+/// (M163a's journal lists each); on the European one, two camera script times retuned for 50 Hz (a few hundredths of
+/// a second shorter: presentation only, kept), its shot records' per-frame amounts being stored ×1.2 but read back as
+/// the US values to the bit.
+fn differs(release: Release, key: &str) -> bool {
+    match release {
+        Release::Us => false,
+        Release::Europe => key == "camera",
+        Release::Japan => japan_differs(key),
+    }
+}
+
 fn japan_differs(key: &str) -> bool {
     let n = |k: &str| key.strip_prefix(k).map(|r| r.trim().to_string());
     // its rain is likelier on these courts
@@ -86,103 +104,62 @@ fn japan_differs(key: &str) -> bool {
     key == "serve_miss"
 }
 
+
+/// Each disc's tables against the US disc's: equal but for [`differs`]; the boot program's sound and court tables
+/// and the character select's grades equal everywhere. The shot records come back as the US values to the bit (the
+/// European disc stores them ×1.2 for 50 Hz). Each plays: the Japanese one by its own rules (M163a1a), the European
+/// one at 60 Hz on regenerated trajectory tables, offline.
 #[test]
-fn japanese_tables_match_the_us_ones_but_for_its_tuning() {
-    let Some(mut jp) = japan() else { return };
-    let Ok(mut us) = fixture::iso() else { return };
-    let (us_cnf, us_bin) = (us.read("SYSTEM.CNF").unwrap(), us.read("ZZBIN/GAME.BIN").unwrap());
-    let (jp_cnf, jp_bin) = (jp.read("SYSTEM.CNF").unwrap(), jp.read("ZZBIN/GAME.BIN").unwrap());
-    let (us_game, jp_game) = (Game::new(&us_cnf, &us_bin).unwrap(), Game::new(&jp_cnf, &jp_bin).unwrap());
-    assert_eq!((us_game.release(), jp_game.release()), (Release::Us, Release::Japan));
-    // both play, the Japanese one by its own rules (M163a1a)
-    assert!(us.playable().is_ok());
-    assert!(jp.playable().is_ok());
-    let mut wrong = Vec::new();
-    for ((k, a), (_, b)) in tables(&us_game).into_iter().zip(tables(&jp_game)) {
-        if (a == b) == japan_differs(&k) {
-            wrong.push(k);
+fn tables_read_as_the_us_ones_but_for_each_releases_own() {
+    let discs = fixture::discs();
+    let Some(us_disc) = discs.first() else { return };
+    let us = Program::read(&mut us_disc.iso());
+    let (us_game, us_elf, us_menu) = (us.game(), us.boot(), us.menu());
+    let us_tables = tables(&us_game);
+    let bits = |b: &[f32]| b.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    for disc in &discs {
+        let mut iso = disc.iso();
+        let own = Program::read(&mut iso);
+        let (game, elf, menu) = (own.game(), own.boot(), own.menu());
+        let name = disc.name();
+        // under HST_DISC_EU the "US" disc is the European one with the US disc lent: it reads as the US one
+        assert_eq!(game.release(), disc.release, "{name}");
+        assert!(iso.playable().is_ok(), "{name}");
+        assert_eq!(game.release().regenerated_shots(), disc.release == Release::Europe, "{name}");
+        assert_eq!(bits(&game.shot_params().base), bits(&us_game.shot_params().base), "{name}");
+        let wrong: Vec<String> = us_tables.iter().zip(tables(&game)).filter(|((k, a), (_, b))| (a == b) == differs(disc.release, k)).map(|((k, _), _)| k.clone()).collect();
+        assert!(wrong.is_empty(), "{name}: unexpected (in)equality: {wrong:?}");
+        assert_eq!(sound_tables(elf).unwrap(), sound_tables(us_elf).unwrap(), "{name}");
+        assert_eq!(stereo_tables(elf).unwrap(), stereo_tables(us_elf).unwrap(), "{name}");
+        assert_eq!(bank_volumes(elf).unwrap(), bank_volumes(us_elf).unwrap(), "{name}");
+        assert_eq!(court_plates(elf).unwrap(), court_plates(us_elf).unwrap(), "{name}");
+        assert_eq!(menu.grades(), us_menu.grades(), "{name}");
+        if disc.release == Release::Japan {
+            // no missed-serve table; its umpire's word timing is the US table's Japanese row
+            assert_eq!(game.serve_miss(), [[0; 3]; 3]);
+            assert_eq!(game.umpire_words(0, 0, 0), us_game.umpire_words(0xb, 0, 0));
         }
     }
-    assert!(wrong.is_empty(), "unexpected (in)equality: {wrong:?}");
-    assert_eq!(jp_game.serve_miss(), [[0; 3]; 3]);
-    // the Japanese umpire's word timing is the US table's Japanese row
-    assert_eq!(jp_game.umpire_words(0, 0, 0), us_game.umpire_words(0xb, 0, 0));
-
-    // the boot program's sound and court tables
-    let (us_elf, jp_elf) = (us.read(Release::Us.boot()).unwrap(), jp.read(Release::Japan.boot()).unwrap());
-    assert_eq!(sound_tables(&us_elf).unwrap(), sound_tables(&jp_elf).unwrap());
-    assert_eq!(stereo_tables(&us_elf).unwrap(), stereo_tables(&jp_elf).unwrap());
-    assert_eq!(bank_volumes(&us_elf).unwrap(), bank_volumes(&jp_elf).unwrap());
-    assert_eq!(court_plates(&us_elf).unwrap(), court_plates(&jp_elf).unwrap());
-
-    // the character select's grades
-    let (us_menu, jp_menu) = (us.read("ZZBIN/MENU.BIN").unwrap(), jp.read("ZZBIN/MENU.BIN").unwrap());
-    assert_eq!(Menu::new(&us_cnf, &us_menu).unwrap().grades(), Menu::new(&jp_cnf, &jp_menu).unwrap().grades());
 }
 
+/// Every disc answers to the US file names: the boot program, a language archive, a motion archive and a voice set.
+/// The Japanese disc keeps its motions and voices under other names (both in its motions archive) and maps them.
 #[test]
-fn japanese_files_answer_to_the_us_names() {
-    let Some(mut jp) = japan() else { return };
-    // the boot program, a language archive, motions and a voice set (both in the Japanese motions archive)
-    let boot = jp.read(Release::Us.boot()).unwrap();
-    assert_eq!(&boot[..4], b"\x7fELF");
-    assert!(jp.read("AZUMA/INPANE/INPANE.XB0").is_ok());
-    let motions = jp.read("PCANI/PC00ANI.XB").unwrap();
-    assert_eq!(motions, jp.read("PCANI/PC00ANI0.XB").unwrap());
-    let voices = jp.read("SND/VOICE/PC/PC03VCE5.XB0").unwrap();
-    assert_eq!(voices, jp.read("PCANI/PC03ANI5.XB").unwrap());
-    assert!(jp.read("NOT/THERE.XB0").is_err());
-}
-
-fn europe() -> Option<Iso> {
-    if !fixture::path(EUROPE).exists() {
-        // not the user's disc: optional even under HST_REQUIRE_DISC
-        eprintln!("skipped: no {EUROPE}");
-        return None;
+fn files_answer_to_the_us_names() {
+    for disc in fixture::discs() {
+        let mut iso = disc.iso();
+        let name = disc.name();
+        assert_eq!(&iso.read(Release::Us.boot()).unwrap()[..4], b"\x7fELF", "{name}");
+        assert!(iso.read("AZUMA/INPANE/INPANE.XB0").is_ok(), "{name}");
+        let motions = iso.read("PCANI/PC00ANI.XB").unwrap();
+        let voices = iso.read("SND/VOICE/PC/PC03VCE5.XB0").unwrap();
+        if disc.release == Release::Japan {
+            assert_eq!(motions, iso.read("PCANI/PC00ANI0.XB").unwrap());
+            assert_eq!(voices, iso.read("PCANI/PC03ANI5.XB").unwrap());
+        }
+        assert!(iso.read("NOT/THERE.XB0").is_err(), "{name}");
     }
-    Some(Iso::open(fixture::path(EUROPE)).unwrap())
 }
-
-/// The European disc's program data reads as the US disc's, every table but two camera script times: its shot records (151 per-frame amounts
-/// stored ×1.2 for 50 Hz) come back as the US values to the bit, and so do the boot program's tables and the
-/// select's grades. It plays (at 60 Hz on regenerated trajectory tables, offline).
-#[test]
-fn european_tables_read_as_the_us_ones() {
-    let Some(mut eu) = europe() else { return };
-    let Ok(mut us) = fixture::iso() else { return };
-    let (us_cnf, us_bin) = (us.read("SYSTEM.CNF").unwrap(), us.read("ZZBIN/GAME.BIN").unwrap());
-    let (eu_cnf, eu_bin) = (eu.read("SYSTEM.CNF").unwrap(), eu.read("ZZBIN/GAME.BIN").unwrap());
-    let (us_game, eu_game) = (Game::new(&us_cnf, &us_bin).unwrap(), Game::new(&eu_cnf, &eu_bin).unwrap());
-    assert_eq!(eu_game.release(), Release::Europe);
-    assert!(eu_game.release().regenerated_shots() && !us_game.release().regenerated_shots());
-    assert!(eu.playable().is_ok());
-    let bits = |b: &[f32]| b.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-    assert_eq!(bits(&us_game.shot_params().base), bits(&eu_game.shot_params().base));
-    // two camera script times were retuned for 50 Hz (a few hundredths of a second shorter): presentation only, kept
-    let wrong: Vec<String> = tables(&us_game).into_iter().zip(tables(&eu_game)).filter(|((k, a), (_, b))| a != b && k != "camera").map(|((k, _), _)| k).collect();
-    assert!(wrong.is_empty(), "differ: {wrong:?}");
-
-    let (us_elf, eu_elf) = (us.read(Release::Us.boot()).unwrap(), eu.read(Release::Us.boot()).unwrap());
-    assert_eq!(sound_tables(&us_elf).unwrap(), sound_tables(&eu_elf).unwrap());
-    assert_eq!(stereo_tables(&us_elf).unwrap(), stereo_tables(&eu_elf).unwrap());
-    assert_eq!(bank_volumes(&us_elf).unwrap(), bank_volumes(&eu_elf).unwrap());
-    assert_eq!(court_plates(&us_elf).unwrap(), court_plates(&eu_elf).unwrap());
-
-    let (us_menu, eu_menu) = (us.read("ZZBIN/MENU.BIN").unwrap(), eu.read("ZZBIN/MENU.BIN").unwrap());
-    assert_eq!(Menu::new(&us_cnf, &us_menu).unwrap().grades(), Menu::new(&eu_cnf, &eu_menu).unwrap().grades());
-}
-
-/// Imports the Japanese disc into a pack and checks it's a known copy. ~170 MB hashed: slow in a debug build, so
-/// ignored; run it after touching `write_pack`, `packed` or `KNOWN_PACKS`:
-/// `tools/check.sh -p hst-data --test releases -- --ignored`.
-#[test]
-#[ignore]
-fn the_japanese_disc_imports() {
-    let Some(mut jp) = japan() else { return };
-    let hash = jp.write_pack_to(&mut std::io::Cursor::new(Vec::new()), |_, _| {}).unwrap();
-    assert_eq!(hst_data::iso::release_name(hash), Some("SCPS-15113 Japan 1.00"));
-}
-
 
 /// Archive `data`'s entries (lower-case names), decoded, sorted.
 fn entries(data: &[u8]) -> Vec<(String, Vec<u8>)> {
@@ -198,15 +175,19 @@ fn entries(data: &[u8]) -> Vec<(String, Vec<u8>)> {
 /// drawn models stay its own. It plays, is still the European disc, and reads as itself again once nothing is lent.
 #[test]
 fn the_european_disc_plays_the_us_game_with_the_us_disc_lent() {
-    let Some(mut bare) = europe() else { return };
-    let Ok(mut us) = fixture::iso() else { return };
     if std::env::var_os("HST_DISC_EU").is_some() {
         return eprintln!("skipped: HST_DISC_EU already lends the US disc");
     }
+    let discs = fixture::discs();
+    let Some(eu_disc) = discs.iter().find(|d| d.release == Release::Europe) else {
+        // the Japanese disc plays by its own rules: what the US disc lends it is checked in `crossplay`'s own tests
+        return eprintln!("skipped: no European disc");
+    };
+    let (mut bare, mut us) = (eu_disc.iso(), discs[0].iso());
     // a link of its own, so the other tests read the European disc alone
     let link = std::env::temp_dir().join(format!("hst-lend-{}.iso", std::process::id()));
     let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(fixture::path(EUROPE).canonicalize().unwrap(), &link).unwrap();
+    std::os::unix::fs::symlink(eu_disc.path.canonicalize().unwrap(), &link).unwrap();
     struct Gone(std::path::PathBuf);
     impl Drop for Gone {
         fn drop(&mut self) {
@@ -216,7 +197,7 @@ fn the_european_disc_plays_the_us_game_with_the_us_disc_lent() {
     }
     let _gone = Gone(link.clone());
     let us_digest = hst_data::digest::of(&mut us).unwrap();
-    assert_eq!(hst_data::crossplay::lend(&link, fixture::path(fixture::ISO)), Ok(us_digest));
+    assert_eq!(hst_data::crossplay::lend(&link, &discs[0].path), Ok(us_digest));
     assert!(hst_data::crossplay::lent(&link));
     let mut eu = Iso::open(&link).unwrap();
     assert_eq!(hst_data::digest::of(&mut Iso::open_own(&link).unwrap()), Ok(us_digest));
