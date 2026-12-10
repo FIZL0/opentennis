@@ -64,6 +64,9 @@ pub static EDITING: AtomicBool = AtomicBool::new(false);
 pub static SAVE_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// The pad is on show (no real controller took its place): the match's score panel goes along the top.
 static SHOWN: AtomicBool = AtomicBool::new(false);
+/// F135: no match is on at all (the Clubhouse and every page under it; a match's pause and result screen aside), as
+/// `menu_form` last saw (it runs every frame from the first).
+static FRONT: AtomicBool = AtomicBool::new(false);
 
 /// B1004: the player's moves to the pad (Edit Touch Layout): the face buttons' and the stick's offsets, in `u`, and
 /// sizes, in percent (`SCALES`). `Layout::of` keeps both on the screen whatever the offsets say.
@@ -141,6 +144,13 @@ pub fn scores_on_top() -> bool {
 /// B1004: the on-screen pad is on the screen this frame (Edit Touch Layout has something to move).
 pub fn shown() -> bool {
     scores_on_top()
+}
+
+/// F135: the pad is on but put away: the menus with no match on work by taps alone (a Back button top-left, a tap on
+/// every option), so its face buttons and stick are neither drawn nor take a finger there, and nothing keeps room for
+/// them. Edit Touch Layout shows them all the same; a match (its pause and result screen too) keeps them.
+pub fn tucked() -> bool {
+    FRONT.load(Ordering::Relaxed) && !editing()
 }
 
 /// Whether this app is played by touch: the iPhone or Android app, or anything with `HST_TOUCH` set.
@@ -247,7 +257,7 @@ fn menu_row_off(words: &mut [String; 8], play: bool, in_match: bool) {
 /// B1031: whether the shoulder row is on the screen this frame: the pad shown, not being edited (its bar is there
 /// instead) and one of the row's buttons with something to do. Nothing makes room for a row that isn't drawn.
 pub fn row_drawn() -> bool {
-    scores_on_top() && !editing() && (FACE..KEYS.len()).any(|k| !hidden(k))
+    scores_on_top() && !editing() && !tucked() && (FACE..KEYS.len()).any(|k| !hidden(k))
 }
 
 /// Whether the legend's `act` is pad button `b`'s (as `legend::glyphs` draws it).
@@ -502,7 +512,7 @@ impl Layout {
 
 /// B952: `pad_zones` on a `size` window with this device's safe area; `None` without the pad.
 pub fn zones(size: Vec2) -> Option<[Rect; 3]> {
-    on().then(|| pad_zones(size, super::widescreen::safe_insets(size)))
+    (on() && !tucked()).then(|| pad_zones(size, super::widescreen::safe_insets(size)))
 }
 
 /// How far down `view` (percent) layout `l`'s shoulder row reaches.
@@ -758,6 +768,12 @@ fn menu_form(w: &World) {
     if IN_MATCH.swap(in_match, Ordering::Relaxed) && !in_match {
         EDITING.store(false, Ordering::Relaxed);
     }
+    // F135: no match at all: the pad put away (`tucked`), the browser's too
+    let front = w.get_resource::<super::Game>().is_none();
+    if FRONT.swap(front, Ordering::Relaxed) != front {
+        #[cfg(target_arch = "wasm32")]
+        crate::web::touch_tucked(front);
+    }
     let on = !in_match
         || super::front_end::paused(w)
         || w.get_resource::<super::netplay::OnlineNotice>().is_some_and(|n| n.ask);
@@ -844,6 +860,11 @@ fn drive(
         }
     }
     let l = Layout::new(size, pad.safe);
+    // F135: put away on the menus: every finger is the menu's, nothing held
+    let tucked = tucked();
+    if tucked && (!pad.fingers.control.is_empty() || pad.fingers.stick.is_some()) {
+        pad.fingers.reset();
+    }
     let frame = pad.frame;
     let launch = &mut pad.launch;
     if launch.logged < LOG_TOUCHES {
@@ -855,7 +876,7 @@ fn drive(
     // B1004: Edit Touch Layout takes every touch first: the fingers below find none, the gamepad lets all go
     let mut buzz = editing && edit(&mut pad.edit, &mut touches, size, pad.safe, &l);
     let f = &mut pad.fingers;
-    let landed: Vec<_> = touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect();
+    let landed: Vec<_> = if tucked { Vec::new() } else { touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect() };
     for (id, p) in landed {
         let (took, pressed) = f.land(id, p, &l, menu, frame);
         if took {
@@ -1006,7 +1027,7 @@ fn draw(
     };
     let _ = root;
     let editing = EDITING.load(Ordering::Relaxed);
-    let shown = pad.shown && loading.is_empty();
+    let shown = pad.shown && loading.is_empty() && !tucked();
     for mut v in &mut vis {
         v.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
     }
@@ -1262,6 +1283,10 @@ mod blank_tests;
 #[cfg(test)]
 #[path = "touch_pad_words_tests.rs"]
 mod words_tests;
+
+#[cfg(test)]
+#[path = "touch_pad_tucked_tests.rs"]
+mod tucked_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1643,7 +1668,7 @@ slice = PadSouth
     }
 
     /// `seats::hold_touch` is global: the tests that set it take turns.
-    static HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(super) static HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// B656: the touch pad holding a seat (1P's, from the splash) stays when a controller connects, and both are read.
     #[test]
@@ -1747,5 +1772,6 @@ slice = PadSouth
         w.run_system_once(menu_form).unwrap();
         assert!(!editing(), "still open after the match ended");
         MENU.store(true, Ordering::Relaxed);
+        FRONT.store(false, Ordering::Relaxed);
     }
 }

@@ -415,6 +415,14 @@ window.hstTouchInsets = (l, t, r, b, k) => {
   [['--ui-l', l], ['--ui-t', t], ['--ui-r', r], ['--ui-b', b]].forEach(([n, v]) => s.setProperty(n, `${v}px`));
   s.setProperty('--pad-k', `${k}`);
 };
+// F135: no match is on (`web.rs` `touch_tucked`): the menus work by taps alone, so the pad is put away: hidden, every
+// touch the canvas's, still listed as a pad (it keeps its seat); a match brings it back
+let tucked = true;
+window.hstTouchTucked = on => {
+  tucked = on;
+  touch.root.hidden = !shown || tucked;
+  if (tucked) touch.reset();
+};
 window.hstTouchMenu = on => {
   menu = on;
   touch.menu(on);
@@ -440,7 +448,7 @@ const update = () => {
   const want = started && touched && (held && shown || !anyReal()) && !site() && !document.getElementById('boot')?.classList.contains('err');
   if (want !== shown) {
     shown = want;
-    touch.root.hidden = !want;
+    touch.root.hidden = !want || tucked;
     if (!want) touch.reset();
   }
 };

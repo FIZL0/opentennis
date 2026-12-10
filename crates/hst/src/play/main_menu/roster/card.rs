@@ -6,12 +6,12 @@ use super::*;
 /// B434: an open seat's card `[x, y, w, h]`: empty, dashed and dimmer than a computer player's, seat `p`'s number in
 /// the middle over "Press ✕ to join" (`join`: a device here can take it; the keyboard's Enter works but isn't shown,
 /// the keyboard being 1P's if anyone's), else "Waiting for a player".
-pub(super) fn open_seat(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize, join: bool) {
-    open_seat_saying(d, s, card, p, join, "Waiting for a player");
+pub(super) fn open_seat(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize, join: bool) {
+    open_seat_saying(d, m, s, card, p, join, "Waiting for a player");
 }
 
 /// [`open_seat`] with its own words for "Waiting for a player" (wrapped to the card).
-pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize, join: bool, wait: &str) {
+pub(super) fn open_seat_saying(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize, join: bool, wait: &str) {
     let [x, _, w, _] = card;
     rounded(d, card, 14.0, s.tile, 100.0);
     dashed(d, card, 14.0, 2.0, s.soft, s.tile);
@@ -25,7 +25,11 @@ pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize,
     d.centred(&format!("{}P", p + 1), x + w / 2.0, place.big_y, place.big, s.ring);
     d.out[start..].iter_mut().for_each(|q| q.alpha = 45.0);
     let start = d.out.len();
-    if join {
+    if join && tap_joins(m) {
+        // F135: on touch the face buttons are put away: a tap on the card is the screen's ✕
+        d.label("Tap to join", x + w / 2.0, place.words_y, place.size, max, hex(look::INK));
+        d.hit(card, pointer::Act::Press(pointer::OK));
+    } else if join {
         home::press_hint(d, " to join", x + w / 2.0, place.words_y, place.size, max, hex(look::INK));
     } else {
         for (i, l) in lines.iter().enumerate() {
@@ -33,6 +37,14 @@ pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize,
         }
     }
     d.out[start..].iter_mut().for_each(|q| q.alpha = 110.0);
+}
+
+/// F135: whether a tap on an open seat's card joins it: the menus work by taps alone (`title_bar::taps_only`) and the
+/// screen has no seat yet (no keyboard or pad seated: on a phone the screen's taps are the keyboard's seat, the
+/// on-screen pad its other name), so the tap is the screen's ✕ taking it. With the screen seated, the card keeps the
+/// controllers' "Press ✕ to join".
+pub(super) fn tap_joins(m: &Menu) -> bool {
+    super::super::title_bar::taps_only() && !m.seats.iter().any(|s| matches!(s, Some(Dev::Keys | Dev::Pad(_))))
 }
 
 /// B975: where an open seat's card puts its number and its words.
@@ -300,7 +312,7 @@ pub(super) fn join_bar(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4
 /// B828a: open slot `p`'s card on the local select: the open seat (its number, how a controller joins) with
 /// "<✕> Add CPU" under it in 1P's button art, the press that adds a computer player there once 1P is up on the cards.
 pub(super) fn add_com_card(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize) {
-    open_seat(d, s, card, p, true);
+    open_seat(d, m, s, card, p, true);
     // B828b: a click or tap on the open card adds the computer (`Menu::add_com_tap`)
     d.hit(card, pointer::Act::Grid(p));
     let [x, y, w, h] = card;
