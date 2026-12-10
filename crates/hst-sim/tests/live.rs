@@ -118,11 +118,12 @@ fn live_ball_frames_match_the_game() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     for disc in fixture::discs() {
         // (recording, a p2m2 recording (else record_live.py's), build, least bit-exact frames, least contact frames,
-        // diverged frames allowed: a known gap, all at contacts)
+        // diverged frames: a known gap, pinned to its count)
         let (file, p2m2, build, least, touches, gap) = match disc.release {
             Release::Us => ("live/net_s05.bin", false, Build::Us, 12000, 0, 0),
             Release::Europe => ("m169/eu-bot-match.bin", true, Build::Europe, 8000, 100, 0),
-            // B1103: its court-surface bounces on court 2 (and two net-cord frames) aren't ported yet
+            // B1103: frames in pairs while the ball is on court 2 (last contact its surface, two after the cord) where
+            // the game moves the ball differently; not ported yet
             Release::Japan => ("m163a1a/jp-bot-match.bin", true, Build::Japan, 5000, 80, 63),
         };
         let Ok(data) = fixture::read(format!("{root}/fixtures/{file}")) else { continue };
@@ -136,7 +137,7 @@ fn live_ball_frames_match_the_game() {
         let r = replay(&s, &[], court, &world, &materials, build);
         let contacts: usize = r.touches.values().sum();
         eprintln!("{}: {} frames bit-exact; contact frames by material: {:?}", disc.name(), r.exact, r.touches);
-        assert!(r.failures.len() <= gap, "{}: {} frames diverged:\n{}", disc.name(), r.failures.len(), r.failures[..r.failures.len().min(20)].join("\n"));
+        assert!(r.failures.len() == gap, "{}: {} frames diverged:\n{}", disc.name(), r.failures.len(), r.failures[..r.failures.len().min(20)].join("\n"));
         assert!(r.exact > least && contacts > touches, "{}: {} {contacts}", disc.name(), r.exact);
     }
 }

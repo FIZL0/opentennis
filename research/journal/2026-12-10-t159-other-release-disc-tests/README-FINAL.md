@@ -14,7 +14,7 @@ Commits on task/T159:
     - A voice whose loop start PCSX2 shows as something other than its key-on start, while ours is still the key-on start. The sound driver wrote it; this replay does not model that.
     - A voice in envelope phase 4 (keyed off since; the key-off's tick is not in the state) is skipped. A volume row whose key-on has left the command ring checks the volume but not the tone.
   - Dropped states: the European start state and the Japanese match state, both with keyed tones from a bank the script could not name.
-- `crates/hst-sim/tests/live.rs` live_ball_frames_match_the_game: new Japanese recording `fixtures/m163a1a/jp-bot-match.bin` (9000 samples, `tools/record_p2m2.py 8 …` from state `jp-bot-match.p2s`, court 2 singles), run under Build::Japan. 5167 flying frames are bit-exact. 63 frames diverge: 61 at court-surface contacts (material 34) and 2 net-cord frames. The test allows those 63 as a known gap; follow-up B1103.
+- `crates/hst-sim/tests/live.rs` live_ball_frames_match_the_game: new Japanese recording `fixtures/m163a1a/jp-bot-match.bin` (9000 samples, `tools/record_p2m2.py 8 …` from state `jp-bot-match.p2s`, court 2 singles), run under Build::Japan. 5167 flying frames are bit-exact. 63 frames diverge, mostly in pairs, while the ball is on court 2 (its last contact the court surface, material 34, for 61 of them; the net cord for 2). They are not frames the contact counters mark, so the gap is pinned to exactly 63 frames rather than to contacts; follow-up B1103.
 - `tools/rec.py` DISCS gained the Japanese entry (frame clock 0x1d7b80, globals 0x424880, pad manager 0x2f1f00, rally block 0x318730), so `tools/record_p2m2.py` records the Japanese game. Its player regions are US offsets, so only the ball and match parts of a Japanese sample are valid.
 
 ## How to record the Japanese game
@@ -39,7 +39,7 @@ then copy the state to the copy's sstates as `SCPS-15113 (A35F68F7).08.p2s`. The
 ## Not verified / not 1:1
 
 - Live ball, Japanese: the 63-frame gap (B1103).
-- Sound state allowances (driver-written loop start, released voices) are skips, not checks.
+- Sound state allowances (driver-written loop start, released voices) are skips, not checks; the test asserts both counts are 0 on the US states, so they apply only to the European and Japanese ones. A volume row whose key-on has left the command ring checks its volume, not its tone.
 - The Japanese sound voice table and ring shift 0x2140 is inferred from the ring layout, and is proven only by the test passing.
 - The Japanese pad manager address 0x2f1f00 in rec.py comes from a RAM pattern match. The samples' pad bytes are not used by any test yet.
 

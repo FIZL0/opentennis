@@ -130,5 +130,9 @@ fn key_ons_pitch_and_voices_match_save_states() {
         if tones + pitches > 0 {
             assert!([tones, pitches, voices, levels].iter().zip(least).all(|(&n, l)| n >= l), "{}: fewer than {least:?}", disc.name());
         }
+        // the US states replay every voice in full
+        if disc.release == Release::Us {
+            assert_eq!((driver_loops, released), (0, 0), "{}: voices left unchecked", disc.name());
+        }
     }
 }
