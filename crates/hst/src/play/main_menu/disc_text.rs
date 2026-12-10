@@ -59,7 +59,7 @@ fn table_shift(release: hst_data::exe::Release) -> Option<usize> {
 }
 
 /// The disc's table moved to the US places from [`LOCAL`] on (the first entry the menus read), the entries before
-/// it left empty; `None` when the table is too short to hold every umpire.
+/// it left empty; `None` when the table is too short to hold every umpire or an umpire entry doesn't name one.
 fn at_us_places(mut table: Vec<String>, shift: usize) -> Option<Vec<String>> {
     if table.len() < UMPIRE + 2 * super::UMPIRES + shift {
         return None;
@@ -68,7 +68,8 @@ fn at_us_places(mut table: Vec<String>, shift: usize) -> Option<Vec<String>> {
         table.drain(LOCAL..LOCAL + shift);
         table[..LOCAL].iter_mut().for_each(String::clear);
     }
-    Some(table)
+    // a check on the disc's own words: every umpire entry names one, or the table isn't laid out as we think
+    (0..super::UMPIRES).all(|u| table[UMPIRE + 2 * u].starts_with("Umpire ")).then_some(table)
 }
 
 /// Where the menus read from the table: the Local and Settings rows' words, the mode screen's line, each court's
@@ -143,6 +144,10 @@ mod tests {
             assert_eq!(t[COURT + 2 * (super::super::COURTS - 1)], "Miyabi", "{disc} last court");
             assert_eq!(t[UMPIRE], "Umpire Chika", "{disc} umpire");
             assert_eq!(t[UMPIRE + 2 * (super::super::UMPIRES - 1)], "Umpire Anna", "{disc} last umpire");
+            for c in 0..super::super::COURTS {
+                assert!(!t[COURT + 2 * c].is_empty() && !t[COURT + 2 * c].starts_with("Umpire"), "{disc} court {c}: {}", t[COURT + 2 * c]);
+            }
+            assert!(t[UMPIRE + 2 * super::super::UMPIRES - 1].is_empty(), "{disc} after the umpires");
             assert!(t[198].starts_with("Meet "), "{disc} help: {}", t[198]);
         }
     }
