@@ -111,19 +111,20 @@ fn disc_world(disc: &Disc, court: u32) -> (hst_sim::mesh::World, Vec<Material>) 
 /// release's build against the court's world from its disc, every frame bit for bit, bounces and net touches
 /// included. US: `fixtures/live/net_s05.bin` (slot 5, court 10). European: M177's CPU-only doubles match on its
 /// disc (`fixtures/m169/eu-bot-match.bin`, `tools/record_p2m2.py`), at its 50 Hz gravity 9.8 / 2500 per frame² (the
-/// 0.003 term of the response unchanged). Japanese: no live-ball recording of its game yet.
+/// 0.003 term of the response unchanged). Japanese: its bot match (`fixtures/m163a1a/jp-bot-match.bin`, slot state
+/// `jp-bot-match.p2s` under PCSX2 2.9.179, `tools/record_p2m2.py`; court 2, singles) under its build.
 #[test]
 fn live_ball_frames_match_the_game() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     for disc in fixture::discs() {
-        // (recording, a p2m2 recording (else record_live.py's), build, least bit-exact frames, least contact frames)
-        let (file, p2m2, build, least, touches) = match disc.release {
-            Release::Us => ("live/net_s05.bin", false, Build::Us, 12000, 0),
-            Release::Europe => ("m169/eu-bot-match.bin", true, Build::Europe, 8000, 100),
-            Release::Japan => {
-                eprintln!("skipped on {}: no live-ball recording of its game", disc.name());
-                continue;
-            }
+        // (recording, a p2m2 recording (else record_live.py's), build, least bit-exact frames, least contact frames,
+        // diverged frames: a known gap, pinned to its count)
+        let (file, p2m2, build, least, touches, gap) = match disc.release {
+            Release::Us => ("live/net_s05.bin", false, Build::Us, 12000, 0, 0),
+            Release::Europe => ("m169/eu-bot-match.bin", true, Build::Europe, 8000, 100, 0),
+            // B1103: frames in pairs while the ball is on court 2 (last contact its surface, two after the cord) where
+            // the game moves the ball differently; not ported yet
+            Release::Japan => ("m163a1a/jp-bot-match.bin", true, Build::Japan, 5000, 80, 63),
         };
         let Ok(data) = fixture::read(format!("{root}/fixtures/{file}")) else { continue };
         let frames = hst_sim::replay::frames_live(&data);
@@ -136,7 +137,7 @@ fn live_ball_frames_match_the_game() {
         let r = replay(&s, &[], court, &world, &materials, build);
         let contacts: usize = r.touches.values().sum();
         eprintln!("{}: {} frames bit-exact; contact frames by material: {:?}", disc.name(), r.exact, r.touches);
-        assert!(r.failures.is_empty(), "{}: {} frames diverged:\n{}", disc.name(), r.failures.len(), r.failures[..r.failures.len().min(20)].join("\n"));
+        assert!(r.failures.len() == gap, "{}: {} frames diverged:\n{}", disc.name(), r.failures.len(), r.failures[..r.failures.len().min(20)].join("\n"));
         assert!(r.exact > least && contacts > touches, "{}: {} {contacts}", disc.name(), r.exact);
     }
 }

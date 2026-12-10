@@ -48,15 +48,24 @@ fn table_equals_ram() {
     on_every_disc(table_equals_ram_on);
 }
 
+/// Per release, the RAM image holding the table and where: the US and European discs against slot 5's
+/// (`fixtures/ram/s05.bin`); the Japanese against its bot match's (`fixtures/ram/jp-match.bin`), where the table sits at
+/// 0x319600 in records 8 bytes shorter (no lob and special-serve reaction words, US bytes +0x68..+0x70).
 fn table_equals_ram_on(disc: &Disc) {
-    if !recorded(disc) {
-        return;
-    }
-    let Some((ram, csv)) = load(disc) else { return };
+    let (image, at, jp) = match disc.release {
+        Release::Us | Release::Europe => ("fixtures/ram/s05.bin", TABLE, false),
+        Release::Japan => ("fixtures/ram/jp-match.bin", 0x319600, true),
+    };
+    let Some((_, csv)) = load(disc) else { return };
+    let Ok(ram) = fixture::read(format!("{}/../../{image}", env!("CARGO_MANIFEST_DIR"))) else {
+        return fixture::skip(format_args!("{image} absent, skipped"));
+    };
     let table = AiParams::table(&csv);
+    let record = if jp { RECORD - 8 } else { RECORD };
     for (r, a) in table.iter().enumerate() {
-        let want = &ram[TABLE + r * RECORD..TABLE + (r + 1) * RECORD];
-        assert_eq!(a.bytes(), want, "row {r}: {a:?}");
+        let b = a.bytes();
+        let mine = if jp { [&b[..0x68], &b[0x70..]].concat() } else { b };
+        assert_eq!(mine, &ram[at + r * record..at + (r + 1) * record], "{}: row {r}: {a:?}", disc.name());
     }
     assert_eq!(table.len(), ROWS);
 }
