@@ -535,12 +535,19 @@ impl Menu {
 
     /// F142: the loss screen's Next time: Make it easier (row 0) or Keep it as set (row 1, where the hand starts),
     /// saved for the match; then the page's usual buttons, or the end-of-match menu's pick held for it. Back leaves
-    /// for the list with the match's choice as it was.
+    /// the match's choice as it was: the held pick done, else the list.
     fn challenge_next_time_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
         let c = &mut self.challenge;
+        if k.back && let Some(pick) = c.after_ask.take() {
+            if let Some(d) = c.done.as_mut() {
+                d.ask = false;
+            }
+            self.challenge_after_menu(Some(pick), out);
+            return;
+        }
         if k.back {
-            (c.done, c.after_ask) = (None, None);
+            c.done = None;
             self.challenge_show_list(out);
             self.sel = self.challenge_row();
             out.push(Effect::Sound(1));

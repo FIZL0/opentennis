@@ -1,6 +1,7 @@
 //! F142: after a lost Challenge match that Make it easier would change, the result page asks Next time: Make it
 //! easier / Keep it as set, the hand on Keep it as set; the answer is saved per match and sets how the next try plays.
 
+use super::super::pointer::{self, Act};
 use super::super::{Anchor, Dev, Draw, Effect, Grid, Menu, Press, Screen, Text};
 use super::tests::menu;
 use super::{NEXT_TIME, Page, State, layout};
@@ -94,6 +95,13 @@ fn challenge_next_time_holds_the_end_menu_pick() {
     m.step(Dev::Keys, press(|p| p.ok = true));
     assert_eq!(m.screen, Screen::Main);
 
+    // Back with a held Try Again: the roster, the choice left as it was
+    let (mut m, _) = lost(1);
+    m.challenge.after_ask = Some(Next::TryAgain);
+    m.step(Dev::Keys, press(|p| p.back = true));
+    assert_eq!(m.screen, Screen::Chars);
+    assert!(!m.challenge.prog().unwrap().kept(3));
+
     let (mut m, _) = lost(1);
     m.step(Dev::Keys, press(|p| p.back = true));
     assert_eq!((m.challenge.page, m.challenge.done.is_none()), (Page::List, true));
@@ -113,6 +121,10 @@ fn challenge_next_time_on_every_shape() {
         let inside = |[x, y, w, h]: [f32; 4]| x >= l - 0.5 && y >= t - 0.5 && x + w <= r + 0.5 && y + h <= b + 0.5;
         let rows: Vec<_> = d.hits.iter().filter(|h| inside(h.rect) && h.rect[3] == 32.0).collect();
         assert_eq!(rows.len(), 2, "{aspect} {k}: the two buttons");
+        // the menu's normal pill hits: a click or tap on either picks it (pad, mouse and touch share them)
+        for (i, h) in rows.iter().enumerate() {
+            assert_eq!(h.act, Act::Row(i, pointer::OK), "{aspect} {k}");
+        }
         // no empty band: the smallest box around both buttons (the page's) ends under them and holds just its words
         let (a, z) = (rows[0].rect, rows[1].rect);
         let holds = |[x, y, w, h]: [f32; 4]| x <= a[0] && y <= a[1] && x + w >= z[0] + z[2] && y + h >= z[1] + z[3];
