@@ -29,7 +29,7 @@ pub(super) fn draw(
     mut hits: ResMut<pointer::Hits>,
     images: Res<Assets<Image>>,
     (buttons, umpire_pics, court_pics, logo, name_art, grade_art): (Option<Res<legend::Buttons>>, Option<Res<umpire_mods::Pics>>, Option<Res<court_mods::Pics>>, Option<Res<splash::Logo>>, Option<Res<names::NameArt>>, Option<Res<roster::GradeArt>>),
-    (mut commands, parents, backdrops, soft): (Commands, Query<&ChildOf, With<Slot>>, Option<Res<backdrop::Backdrops>>, Option<Res<soft_backdrop::SoftCourts>>),
+    (mut commands, parents, backdrops, soft, ui_icon_art): (Commands, Query<&ChildOf, With<Slot>>, Option<Res<backdrop::Backdrops>>, Option<Res<soft_backdrop::SoftCourts>>, Option<Res<ui_icons::UiIconArt>>),
 ) {
     let Some(art) = art else { return };
     let mut pads: Vec<_> = gamepads.iter().filter(|(_, g, _)| controls::readable(g)).map(|(e, _, _)| e).collect();
@@ -92,6 +92,13 @@ pub(super) fn draw(
             },
             Tex::Grades => match &grade_art {
                 Some(g) => g.0.clone(),
+                None => {
+                    *vis = Visibility::Hidden;
+                    continue;
+                }
+            },
+            Tex::UiIcons => match &ui_icon_art {
+                Some(a) => a.0.clone(),
                 None => {
                     *vis = Visibility::Hidden;
                     continue;
