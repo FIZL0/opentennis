@@ -156,12 +156,11 @@ pub struct Disc {
 }
 
 impl Disc {
-    /// The disc, opened. The US one comes through [`iso`], so `HST_DISC_EU=1` swaps in the European disc with the
-    /// US disc lent to it there too.
+    /// The disc, opened: always the release it names (`HST_DISC_EU`'s swap is [`iso`]'s alone; the European disc
+    /// has its own entry here).
     #[track_caller]
     pub fn iso(&self) -> Iso {
-        let iso = if self.release == Release::Us { iso() } else { Iso::open(&self.path) };
-        iso.unwrap_or_else(|e| panic!("{}: {e}", self.path.display()))
+        Iso::open(&self.path).unwrap_or_else(|e| panic!("{}: {e}", self.path.display()))
     }
 
     /// Its serial, region and version, for a failure message (`"SCUS-97610 US 1.00"`).
