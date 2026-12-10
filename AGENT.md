@@ -56,6 +56,12 @@ subjects since the last release and has Claude rewrite them for players. So a co
 (for a player-visible change: what the player sees, not how), and never names a mod or the mod store. A published
 mod's change bumps its `mod.json` `version` (*Mod versions*).
 
+Every release task, before it runs `tools/release.sh`, retakes `docs/screenshots/` with the current build: same file
+names (the README and the site link them, `tools/web.sh` copies them), the promo-shot method (`plan/REFERENCE.md`
+*Promo shots*: `--no-hud`, `HST_SIZE`, `HST_KEYS shot=`; how the set was chosen: journal `2026-10-16-m98-promo-shots`).
+Compare each shot with the old one by eye, swap in any menu-*/HUD shots whose screens changed, and commit them in the
+release. Still only a small curated set of our own renderer's shots (*Never*).
+
 ## Cheap context
 
 - Every turn re-reads the whole conversation: pipe long output through `tail`/`grep`, read files by line range, never
