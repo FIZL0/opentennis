@@ -5,7 +5,9 @@
 // OPFS, never in these caches: nothing from the disc is hosted.
 const META = 'hst-meta';
 const SHELL = ['./', 'site.js', 'site.css', 'logo.webp', 'touch.js', 'worker.js', 'opfs.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
-  'touch/topspin.png', 'touch/slice.png', 'touch/lob.png', 'touch/replay.png'];
+  'touch/topspin.png', 'touch/slice.png', 'touch/lob.png', 'touch/replay.png',
+  'touch/pill_pause.png', 'touch/pill_camera.png', 'touch/pill_cheer.png', 'touch/pill_taunt.png', 'touch/pill_chat.png',
+  'touch/stick_base.png', 'touch/stick_knob.png'];
 const scope = new URL(self.registration.scope);
 const local = path => new URL(path, scope).href;
 

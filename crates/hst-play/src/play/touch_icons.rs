@@ -1,9 +1,8 @@
 //! F130: the touch pad's match art. In a match the face buttons bound to a shot show its art (Topspin, Slice, Lob, and
 //! □'s Replay while it asks for one) in the colour of that shot's hit effect, with the word on a shelf at the bottom;
-//! Edit Touch Layout previews them. The top row in a match is icon-only frosted pills: Pause bars, Camera camcorder,
-//! L1 Cheer (a golden smiling face with sparkles), R1 Taunt (a coral grumpy face with a sweat drop). Menus and the
-//! pause keep the plain ✕ ○ □ △ symbols and words. `web/touch.js` draws the same: the same PNGs (`web/touch/`) and
-//! the row icons from the same path data (`ROW_SVG` there).
+//! Edit Touch Layout previews them. The top row in a match is icon-only glossy pills (F133a: Pause, Camera, L1 Cheer,
+//! R1 Taunt pictures), and the stick is a frosted notched ring with a glossy knob. Menus and the pause keep the plain
+//! ✕ ○ □ △ symbols and words. `web/touch.js` draws the same from the same PNGs (`web/touch/`).
 
 use super::{EditUi, FACE, Glyph, KeyNode, Root, StickNode};
 use bevy::prelude::*;
@@ -65,8 +64,7 @@ pub(super) fn pick(play: bool, editing: bool, words: &[String; 8]) -> ([Option<u
     (art, words)
 }
 
-/// A frosted pill's fill (a row button with its icon), and pressed.
-pub(super) const FROST: Color = Color::srgba(0.86, 0.92, 1.0, 0.26);
+/// A row button's fill behind its pill while pressed.
 pub(super) const FROST_ON: Color = Color::srgba(0.92, 0.96, 1.0, 0.5);
 
 /// A button's look with its art (`art`) or without: its border width, how its children sit (the word on the shelf
@@ -75,7 +73,7 @@ pub(super) const FROST_ON: Color = Color::srgba(0.92, 0.96, 1.0, 0.5);
 pub(super) fn key_look(k: usize, art: Option<usize>, width: f32, pressed: bool, wash: Color, on: Color) -> (UiRect, JustifyContent, UiRect, Color) {
     match art {
         Some(_) if k < FACE => (UiRect::ZERO, JustifyContent::FlexEnd, UiRect::bottom(Val::Px((width * 0.09).round())), if pressed { on } else { Color::NONE }),
-        Some(_) => (UiRect::all(Val::Px(2.0)), JustifyContent::Center, UiRect::ZERO, if pressed { FROST_ON } else { FROST }),
+        Some(_) => (UiRect::ZERO, JustifyContent::Center, UiRect::ZERO, if pressed { FROST_ON } else { Color::NONE }),
         None => (UiRect::all(Val::Px(2.0)), JustifyContent::Center, UiRect::ZERO, if pressed { on } else { wash }),
     }
 }
@@ -91,12 +89,9 @@ impl Icons<'_, '_> {
     /// Show each button's art (`art`, from `pick`) or its symbol.
     pub(super) fn show(&mut self, images: &mut Assets<Image>, art: &[Option<usize>; 8]) {
         if self.pictures.is_empty() {
-            for i in 0..4 {
-                let h = shot_image(i).map_or_else(Handle::default, |im| images.add(im));
+            for png in (0..4).map(shot_png).chain((0..PILLS.len()).map(pill_png)) {
+                let h = png.and_then(png_image).map_or_else(Handle::default, |im| images.add(im));
                 self.pictures.push(h);
-            }
-            for i in 0..4 {
-                self.pictures.push(images.add(row_image(i)));
             }
         }
         for (d, mut n, mut img) in &mut self.deco {
@@ -132,7 +127,8 @@ pub(super) fn spawn_art(b: &mut bevy::ecs::hierarchy::ChildSpawnerCommands, k: u
             ..default()
         }
     } else {
-        Node { height: Val::Percent(86.0), aspect_ratio: Some(1.0), display: Display::None, ..default() }
+        // the pill keeps its own shape, centred on the button (a little wider than it: the row buttons run 2.2 : 1)
+        Node { position_type: PositionType::Absolute, height: Val::Percent(PILL_SCALE), aspect_ratio: Some(PILL_ASPECT), display: Display::None, ..default() }
     };
     b.spawn((Deco::Art(k), node, ImageNode::default()));
 }
@@ -154,138 +150,53 @@ fn shot_png(_: usize) -> Option<&'static [u8]> {
     None
 }
 
-/// Shot `i`'s art as a texture.
-fn shot_image(i: usize) -> Option<Image> {
+/// A PNG as a texture.
+fn png_image(png: &[u8]) -> Option<Image> {
     use bevy::asset::RenderAssetUsages;
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    let rgba = image::load_from_memory(shot_png(i)?).ok()?.to_rgba8();
+    let rgba = image::load_from_memory(png).ok()?.to_rgba8();
     let (w, h) = rgba.dimensions();
     Some(Image::new(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, rgba.into_raw(), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD))
 }
 
-/// One shape of a row icon on a 96-unit square: an SVG path (absolute M L H V Q C Z) or a circle, its fill and its
-/// stroke (colour, width). `web/touch.js`'s `ROW_SVG` draws the same shapes.
-enum Shape {
-    Path(&'static str),
-    Circle(f32, f32, f32),
-}
-type Part = (Shape, Option<[u8; 3]>, Option<([u8; 3], f32)>);
+/// The top row's glossy pills in a match (Pause, Camera, Cheer, Taunt; `web/touch/pill_<name>.png`), 208 x 96 px
+/// frosted glass with a 3 px shadow margin round the pill: drawn at `PILL_SCALE` % of the button's height, the pill's
+/// top and bottom land on the button's (its sides about 1 % past, the buttons being a little narrower than the pill).
+const PILLS: [&str; 4] = ["pause", "camera", "cheer", "taunt"];
+pub(super) const PILL_SCALE: f32 = 106.7;
+const PILL_ASPECT: f32 = 208.0 / 96.0;
 
-const WHITE: [u8; 3] = [255; 3];
-const GOLD: [u8; 3] = [0xff, 0xc9, 0x3c];
-const GOLD_RIM: [u8; 3] = [0xe8, 0xa2, 0x1e];
-const BROWN: [u8; 3] = [0x6b, 0x34, 0x10];
-const SPARK: [u8; 3] = [0xff, 0xf6, 0xb0];
-const CORAL: [u8; 3] = [0xff, 0x6f, 0x5e];
-const CORAL_RIM: [u8; 3] = [0xe0, 0x4b, 0x3c];
-const DARK: [u8; 3] = [0x5a, 0x1a, 0x12];
-const SWEAT: [u8; 3] = [0x7f, 0xd0, 0xff];
-
-/// The row icons: Pause, Camera, Cheer, Taunt.
-fn row_parts(i: usize) -> Vec<Part> {
-    use Shape::*;
-    match i {
-        0 => vec![(Path("M34 22 Q28 22 28 28 V68 Q28 74 34 74 H36 Q42 74 42 68 V28 Q42 22 36 22 Z M60 22 Q54 22 54 28 V68 Q54 74 60 74 H62 Q68 74 68 68 V28 Q68 22 62 22 Z"), Some(WHITE), None)],
-        1 => vec![
-            (Path("M20 28 Q10 28 10 38 V58 Q10 68 20 68 H52 Q62 68 62 58 V38 Q62 28 52 28 Z"), Some(WHITE), None),
-            (Path("M67 42 L85 31 V65 L67 54 Z"), Some(WHITE), Some((WHITE, 6.0))),
-        ],
-        2 => vec![
-            (Circle(48.0, 52.0, 30.0), Some(GOLD), Some((GOLD_RIM, 3.0))),
-            (Path("M34 49 Q39 40 44 49 M52 49 Q57 40 62 49"), None, Some((BROWN, 4.0))),
-            (Path("M35 58 Q48 77 61 58 Z"), Some(BROWN), Some((BROWN, 2.0))),
-            (Path("M14 15 Q14 24 23 24 Q14 24 14 33 Q14 24 5 24 Q14 24 14 15 Z"), Some(SPARK), None),
-            (Path("M84 13 Q84 20 91 20 Q84 20 84 27 Q84 20 77 20 Q84 20 84 13 Z"), Some(SPARK), None),
-            (Path("M86 57 Q86 62 91 62 Q86 62 86 67 Q86 62 81 62 Q86 62 86 57 Z"), Some(SPARK), None),
-        ],
-        _ => vec![
-            (Circle(44.0, 54.0, 30.0), Some(CORAL), Some((CORAL_RIM, 3.0))),
-            (Path("M28 42 L41 47 M60 42 L47 47"), None, Some((DARK, 4.0))),
-            (Circle(35.0, 53.0, 3.5), Some(DARK), None),
-            (Circle(53.0, 53.0, 3.5), Some(DARK), None),
-            (Path("M33 69 Q44 60 55 69"), None, Some((DARK, 4.0))),
-            (Path("M80 14 C74 25 71 31 74 36 C77 41 85 41 87 35 C89 30 86 24 80 14 Z"), Some(SWEAT), Some((WHITE, 2.0))),
-        ],
-    }
+#[cfg(not(target_arch = "wasm32"))]
+fn pill_png(i: usize) -> Option<&'static [u8]> {
+    const PNG: [&[u8]; 4] = [
+        include_bytes!("../../../hst/assets/touch/pill_pause.png"),
+        include_bytes!("../../../hst/assets/touch/pill_camera.png"),
+        include_bytes!("../../../hst/assets/touch/pill_cheer.png"),
+        include_bytes!("../../../hst/assets/touch/pill_taunt.png"),
+    ];
+    PNG.get(i).copied()
 }
 
-/// An SVG path's absolute commands (M L H V Q C Z, separated by spaces) as a tiny_skia path.
-fn svg_path(d: &str) -> Option<tiny_skia::Path> {
-    let mut pb = tiny_skia::PathBuilder::new();
-    let mut toks = d.split_whitespace().peekable();
-    let (mut x, mut y) = (0.0f32, 0.0f32);
-    let mut cmd = 'M';
-    let num = |t: &str| t.parse::<f32>().ok();
-    while let Some(t) = toks.next() {
-        let (c, rest) = match t.chars().next()? {
-            c if c.is_ascii_alphabetic() => (c, &t[1..]),
-            _ => (cmd, t),
-        };
-        cmd = c;
-        if c == 'Z' {
-            pb.close();
-            continue;
-        }
-        // the numbers this command takes: the first may be glued to its letter
-        let want = match c {
-            'H' | 'V' => 1,
-            'M' | 'L' => 2,
-            'Q' => 4,
-            'C' => 6,
-            _ => return None,
-        };
-        let mut v = Vec::with_capacity(want);
-        if !rest.is_empty() {
-            v.push(num(rest)?);
-        }
-        while v.len() < want {
-            v.push(num(toks.next()?)?);
-        }
-        match c {
-            'M' => pb.move_to(v[0], v[1]),
-            'L' => pb.line_to(v[0], v[1]),
-            'H' => pb.line_to(v[0], y),
-            'V' => pb.line_to(x, v[0]),
-            'Q' => pb.quad_to(v[0], v[1], v[2], v[3]),
-            _ => pb.cubic_to(v[0], v[1], v[2], v[3], v[4], v[5]),
-        }
-        match c {
-            'H' => x = v[0],
-            'V' => y = v[0],
-            _ => (x, y) = (v[want - 2], v[want - 1]),
-        }
-    }
-    pb.finish()
+#[cfg(target_arch = "wasm32")]
+fn pill_png(_: usize) -> Option<&'static [u8]> {
+    None
 }
 
-/// Row icon `i` (Pause, Camera, Cheer, Taunt) drawn on a clear square.
-fn row_pixmap(i: usize) -> tiny_skia::Pixmap {
-    const S: u32 = 96;
-    let mut p = tiny_skia::Pixmap::new(S, S).expect("size");
-    let t = tiny_skia::Transform::identity();
-    for (shape, fill, stroke) in row_parts(i) {
-        let path = match shape {
-            Shape::Path(d) => svg_path(d),
-            Shape::Circle(cx, cy, r) => tiny_skia::PathBuilder::from_circle(cx, cy, r),
-        }
-        .expect("icon path");
-        if let Some(c) = fill {
-            super::super::menu_art::fill_rgb(&mut p, &path, c, t);
-        }
-        if let Some((c, w)) = stroke {
-            super::super::menu_art::stroke_rgb(&mut p, &path, c, w, t);
-        }
-    }
-    p
+/// The stick's pictures: its frosted base ring with eight notches (256 px) and its glossy knob (128 px), drawn the
+/// size of the base's and knob's circles.
+#[cfg(not(target_arch = "wasm32"))]
+fn stick_png(knob: bool) -> Option<&'static [u8]> {
+    Some(if knob { include_bytes!("../../../hst/assets/touch/stick_knob.png") } else { include_bytes!("../../../hst/assets/touch/stick_base.png") })
 }
 
-/// Row icon `i` as a texture.
-fn row_image(i: usize) -> Image {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    let p = row_pixmap(i);
-    let (w, h) = (p.width(), p.height());
-    Image::new(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, super::super::menu_art::unpremultiply(p), TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::RENDER_WORLD)
+#[cfg(target_arch = "wasm32")]
+fn stick_png(_: bool) -> Option<&'static [u8]> {
+    None
+}
+
+/// The stick's base (`knob` false) or knob picture as a texture.
+pub(super) fn stick_image(knob: bool) -> Option<Image> {
+    png_image(stick_png(knob)?)
 }
 
 #[cfg(test)]
@@ -333,13 +244,17 @@ mod tests {
     }
 
     #[test]
-    fn row_icons_draw() {
-        for i in 0..4 {
-            let p = row_pixmap(i);
-            let inked = p.pixels().iter().filter(|c| c.alpha() > 128).count();
-            assert!(inked > 96 * 96 / 8, "icon {i}: {inked} px");
-            assert_eq!(p.pixel(0, 95).unwrap().alpha(), 0, "icon {i}: clear corner");
+    fn pills_and_stick_load() {
+        for (i, name) in PILLS.iter().enumerate() {
+            let im = image::load_from_memory(pill_png(i).unwrap()).unwrap().to_rgba8();
+            assert_eq!(im.dimensions(), (208, 96), "{name}");
+            // the shadow fades out at the edge; the pill's rim sits 3 px in
+            assert!(im.get_pixel(0, 48)[3] < 16 && im.get_pixel(3, 48)[3] > 200 && im.get_pixel(104, 3)[3] > 200, "{name}: shadow margin");
         }
-        assert!(svg_path("M0 0 X1").is_none());
+        assert!((PILL_ASPECT * 96.0 - 208.0).abs() < 1e-3);
+        // drawn at 106.7 % of the button's height, the pill's rim (3 px in of 96) lands on the button's edge
+        assert!((PILL_SCALE / 100.0 * (96.0 - 6.0) / 96.0 - 1.0).abs() < 0.005);
+        let (base, knob) = (stick_image(false).unwrap(), stick_image(true).unwrap());
+        assert_eq!((base.width(), knob.width()), (256, 128));
     }
 }
