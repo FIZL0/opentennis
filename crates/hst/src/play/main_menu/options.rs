@@ -1404,11 +1404,23 @@ fn row_pill(d: &mut Draw, r @ [x, y, _, h]: [f32; 4], on: bool, label: &str, roo
 pub(super) fn drop_row(d: &mut Draw, r @ [x, y, w, h]: [f32; 4], i: usize, on: bool, label: &str, value: &str, open: bool) -> [f32; 4] {
     let vh = (h - 10.0 * PY).min(26.0 * PY);
     let vw = if value.chars().count() > 12 { 200.0f32 } else { 130.0 }.min(w * 0.4);
-    let vb = [x + w - vw - 5.0 * PX, y + (h - vh) / 2.0, vw, vh];
+    let vb = fit_value(d, r, [x + w - vw - 5.0 * PX, y + (h - vh) / 2.0, vw, vh], label, value, (h * 0.42).min(15.0 * PY));
     let size = row_pill(d, r, on, label, vb[0] - x - 30.0 * PX, false);
     drop_pill(d, vb, value, size, open, false);
     d.hit(r, pointer::Act::Row(i, pointer::OK));
     r
+}
+
+/// B1090a: a dropdown row's value pill `vb` widened leftwards to fit `value` whole at `size` ([`drop_pill`]'s words
+/// beside its ▼), as far as row `r`'s `label` stays whole beside it ([`row_pill`]'s room); never narrower than it was.
+fn fit_value(d: &Draw, [x, _, w, _]: [f32; 4], vb @ [_, y, vw, vh]: [f32; 4], label: &str, value: &str, size: f32) -> [f32; 4] {
+    let need = d.width(value, size) + size * 0.7 + 36.0 * PX;
+    let most = w - 35.0 * PX - d.width(label, size);
+    if need <= vw || most <= vw {
+        return vb;
+    }
+    let vw = need.min(most);
+    [x + w - vw - 5.0 * PX, y, vw, vh]
 }
 
 /// A page's name as its header says it (B411: Advanced's under Graphics).
@@ -1480,8 +1492,10 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             // (a way in, not a value: no arrows; B707: Rendering's ✕ asks, ◀ ▶ do nothing)
             look::steps(d, vb, false, &value, size, locked(o), [false; 2]);
         } else if listed(o) {
-            // B498: a dropdown's pill: its value and a ▼ (▲ blue while its list is open)
+            // B498: a dropdown's pill: its value and a ▼ (▲ blue while its list is open); B1090a: as wide as its value
+            // needs where the row has room
             let shown = on && m.listing.is_some();
+            let vb = fit_value(d, r, vb, label(o), &value, size);
             drop_pill(d, vb, &value, size, shown, false);
             if shown {
                 open = Some((o, r));
@@ -2966,6 +2980,28 @@ mod tests {
             }
         }
         crate::replay_choice::choose(Default::default());
+    }
+
+    /// B1090a: a dropdown's value pill grows leftwards to fit its value whole, as far as the row's label stays whole
+    /// beside it, and never shrinks below the width it was given.
+    #[test]
+    fn a_dropdown_pill_fits_its_value_where_the_row_has_room() {
+        let text = pointer::tests::text_with_mods(0);
+        let d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Default::default(), hits: Vec::new(), outside: None, clock: 0.0 };
+        let size = 12.0;
+        let room = |vb: [f32; 4]| vb[2] - size * 0.7 - 34.0 * PX;
+        let given = |w: f32| [w - 130.0 - 5.0 * PX, 2.0, 130.0, 20.0];
+        for (w, value) in [(400.0, "Random each round"), (400.0, "a court with a very long name"), (300.0, "a court with a very long name"), (200.0, "Short")] {
+            let vb = fit_value(&d, [0.0, 0.0, w, 30.0], given(w), "Courts", value, size);
+            assert!(vb[2] >= 130.0, "{w} {value}");
+            assert!((vb[0] + vb[2] - (w - 5.0 * PX)).abs() < 1e-3, "right edge kept: {w} {value}");
+            // the label whole in row_pill's room
+            assert!(d.width("Courts", size) <= vb[0] - 30.0 * PX + 1e-3, "{w} {value}");
+            let fits = d.width(value, size) <= room(vb);
+            let wanted = d.width(value, size) + size * 0.7 + 36.0 * PX;
+            assert!(fits || wanted > w - 35.0 * PX - d.width("Courts", size), "{w} {value}: cut with room to spare");
+        }
+        assert_eq!(fit_value(&d, [0.0, 0.0, 400.0, 30.0], given(400.0), "Courts", "Short", size), given(400.0));
     }
 
     /// F137: an old settings file's `touch_layout = classic` (or standard) loads as if it weren't there, and no

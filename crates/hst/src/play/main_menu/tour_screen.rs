@@ -165,6 +165,12 @@ fn rule_choices(m: &Menu, text: &Text, l: Line) -> Vec<String> {
     }
 }
 
+/// B1090a: rule `l`'s dropdown choices, for the tests.
+#[cfg(test)]
+pub(super) fn rule_words(m: &Menu, text: &Text, l: Line) -> Vec<String> {
+    rule_choices(m, text, l)
+}
+
 /// B801b: the line the setup list scrolls to: the cursor's, or while the on-screen keys are up (the cursor on a key),
 /// the line they type into, so moving round the keys never scrolls the list.
 pub(super) fn list_row(m: &Menu) -> usize {

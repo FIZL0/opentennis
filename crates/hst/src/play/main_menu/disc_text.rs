@@ -41,9 +41,26 @@ pub(in crate::play) fn messages(iso: &mut Iso) -> Vec<String> {
         arc.read(e).ok()
     });
     match table {
-        Some(d) => super::messages(&d),
+        Some(d) => aligned(super::messages(&d)),
         None => fallback(),
     }
+}
+
+/// The US table's length; the European one has [`EXTRA`] more entries.
+const US_LEN: usize = 830;
+/// B1090a: the European table words its memory card messages over 20 more entries, so from the first entry past them
+/// ([`PAST_CARD`]) on everything sits 20 later than on the US disc (court 1's name at 296, not 276).
+const EXTRA: usize = 20;
+const PAST_CARD: usize = 184;
+
+/// The table with its entries where the menus read them: the European one with its 20 extra entries taken out just
+/// before [`PAST_CARD`], so every entry from there on lines up with the US table's; any other table as it is. Known by
+/// its length, not the disc's serial: the menus read the disc's own table whatever data is lent over it (M174).
+fn aligned(mut t: Vec<String>) -> Vec<String> {
+    if t.len() == US_LEN + EXTRA {
+        t.drain(PAST_CARD..PAST_CARD + EXTRA);
+    }
+    t
 }
 
 /// Where the menus read from the table: the Local and Settings rows' words, the mode screen's line, each court's
@@ -80,6 +97,45 @@ mod tests {
         assert!([LOCAL, SETTINGS, MODE].iter().all(|&i| !t[i].is_empty()));
         assert_eq!((t[COURT].as_str(), t[COURT + 1].as_str()), ("Court 1", ""));
         assert_eq!(super::super::pause::umpire_caption(&t[UMPIRE + 2]), "Umpire 2");
+    }
+
+    /// B1090a: the European disc (`fixtures/discs/SCES-54535.iso`; skipped without it, as below) reads the same entries
+    /// as the US one wherever the menus read: the mode, Local and Settings lines and each court's two-line name word
+    /// for word, each umpire's caption at the same entry (the European disc renames one of them; compared by its first
+    /// word). No words of our own are compared to the disc's.
+    #[test]
+    fn the_european_table_lines_up_with_the_us_one() {
+        let path = hst_data::fixture::path("fixtures/discs/SCES-54535.iso");
+        if !path.exists() {
+            return eprintln!("skipped: no fixtures/discs/SCES-54535.iso");
+        }
+        let Ok(mut iso) = hst_data::fixture::iso() else {
+            return hst_data::fixture::skip("no ISO, skipped");
+        };
+        let us = messages(&mut iso);
+        let eu = messages(&mut Iso::open(&path).unwrap());
+        assert_eq!(us.len(), US_LEN);
+        assert_eq!(eu.len(), US_LEN);
+        let read = [LOCAL, SETTINGS, MODE].into_iter().chain((0..super::super::COURTS).flat_map(|c| [COURT + 2 * c, COURT + 2 * c + 1]));
+        for i in read {
+            assert_eq!(eu[i], us[i], "entry {i}");
+        }
+        assert!((0..super::super::COURTS).all(|c| !us[COURT + 2 * c].is_empty()));
+        let first = |t: &str| t.split(' ').next().unwrap_or_default().to_string();
+        for i in (0..super::super::UMPIRES).map(|u| UMPIRE + 2 * u) {
+            assert!(!eu[i].is_empty() && first(&eu[i]) == first(&us[i]) && eu[i + 1].is_empty(), "entry {i}");
+        }
+    }
+
+    /// Any table but the European one's length is left as it is.
+    #[test]
+    fn only_the_european_length_is_moved() {
+        let t: Vec<String> = (0..US_LEN + EXTRA).map(|i| i.to_string()).collect();
+        let a = aligned(t.clone());
+        assert_eq!((a.len(), a[PAST_CARD - 1].as_str(), a[PAST_CARD].as_str()), (US_LEN, "183", "204"));
+        for n in [US_LEN, US_LEN + 1, 10] {
+            assert_eq!(aligned(t[..n].to_vec()), t[..n].to_vec());
+        }
     }
 
     /// The Japanese disc (`fixtures/discs/SCPS-15113.iso`; skipped without it, even under HST_REQUIRE_DISC: it isn't

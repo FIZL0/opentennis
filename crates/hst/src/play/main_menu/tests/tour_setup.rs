@@ -526,3 +526,28 @@ fn the_empty_lists_line_and_dropdowns_leave_the_rows_and_count() {
         }
     }
 }
+
+/// B1090a: the Courts and Final court dropdowns list Random and then the eleven courts by name, the same names on the
+/// European disc as on the US one (its text table sits 20 entries later from its memory card messages on; the
+/// European disc is `fixtures/discs/SCES-54535.iso`, its half skipped without it).
+#[test]
+fn the_courts_dropdown_lists_the_courts() {
+    let Ok(mut iso) = hst_data::fixture::iso() else {
+        return hst_data::fixture::skip("no ISO, skipped");
+    };
+    let mut m = Menu::default();
+    super::tour::sample(&mut m, "tour-setup");
+    let words = |msg: Vec<String>, l: Line| super::tour_screen::rule_words(&m, &Text { msg, ..pointer::tests::text_with_mods(0) }, l);
+    let us = super::disc_text::messages(&mut iso);
+    let names: Vec<String> = (0..COURTS).map(|c| format!("{} {}", us[276 + 2 * c], us[277 + 2 * c])).collect();
+    assert!(names.iter().all(|n| !n.trim().is_empty()));
+    assert_eq!(words(us.clone(), Line::Courts)[1..], names[..]);
+    assert_eq!(words(us.clone(), Line::Final)[1..], names[..]);
+    let eu = hst_data::fixture::path("fixtures/discs/SCES-54535.iso");
+    if !eu.exists() {
+        return eprintln!("skipped: no fixtures/discs/SCES-54535.iso");
+    }
+    let eu = super::disc_text::messages(&mut hst_data::iso::Iso::open(&eu).unwrap());
+    assert_eq!(words(eu.clone(), Line::Courts), words(us.clone(), Line::Courts));
+    assert_eq!(words(eu, Line::Final), words(us, Line::Final));
+}
