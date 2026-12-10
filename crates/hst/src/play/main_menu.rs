@@ -1868,25 +1868,6 @@ fn tile_face(c: Option<Who>) -> (Tex, [f32; 4]) {
     }
 }
 
-/// B306: a T-shirt drawn from quads in `rgb` with an ink outline, filling `[x, y, w, h]`: the body, two sleeves
-/// tilted out, a neck cut out in the card's colour `bg`.
-fn shirt(d: &mut Draw, [x, y, w, h]: [f32; 4], rgb: [f32; 3], bg: [f32; 3]) {
-    let parts = [
-        ([x + w * 0.24, y + h * 0.1, w * 0.52, h * 0.9], 0.0),
-        ([x + w * 0.02, y + h * 0.14, w * 0.36, h * 0.3], -0.6),
-        ([x + w * 0.62, y + h * 0.14, w * 0.36, h * 0.3], 0.6),
-    ];
-    for (k, rgb) in [(1.5, INK), (0.0, rgb)] {
-        for ([px, py, pw, ph], a) in parts {
-            d.q(Tex::Solid, [0.0; 4], [px - k, py - k, pw + 2.0 * k, ph + 2.0 * k], rgb, 128.0);
-            d.out.last_mut().unwrap().angle = a;
-        }
-    }
-    for (r, rgb) in [(w * 0.14 + 1.5, INK), (w * 0.14, bg)] {
-        d.disc([x + w / 2.0 - r, y + h * 0.1 - r, 2.0 * r, 2.0 * r], rgb);
-    }
-}
-
 /// B263: the warm fill behind a face icon.
 const FACE_FILL: [f32; 3] = [110.0, 100.0, 90.0];
 

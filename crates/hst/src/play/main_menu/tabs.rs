@@ -9,7 +9,7 @@
 //! section the cursor is in. □ marks the highlighted character a favorite (or not): saved in `favorites.txt` beside
 //! `settings.txt`, a star on its tile. (B369's per-game tabs and B391's tab row are gone: squished, unclear.)
 
-use super::{Draw, Effect, GOLD, Menu, Press, Who};
+use super::{Effect, Menu, Press, Who};
 #[cfg(test)]
 use super::pointer;
 
@@ -334,12 +334,6 @@ pub(super) fn foot(m: &Menu, p: usize) -> [String; 2] {
     let all = m.roster().iter().filter(|c| c.is_some()).count();
     let total = format!("{all} character{}", if all == 1 { "" } else { "s" });
     [format!("{at} of {} in {} · {total}", secs[s].cells.len(), secs[s].name), format!("{at} of {} · {total}", secs[s].cells.len())]
-}
-
-/// A favorite's star in a tile's top-right corner (the font's `*`, gold over a dark ring).
-pub(super) fn star(d: &mut Draw, [x, y, w, _]: [f32; 4]) {
-    let s = (w * 0.34).clamp(12.0, 22.0);
-    d.outlined(|d| d.centred("*", x + w - s * 0.45, y + 1.0, s, GOLD));
 }
 
 #[cfg(test)]

@@ -183,7 +183,11 @@ fn draw(d: &mut Draw, m: &Menu, text: &Text) {
     d.outlined(|d| super::left(d, "Choose the umpire", px + 12.0, py + 5.0, 14.0, pw * 0.6, WHITE));
     // B1008: △'s Hear voice as a pill at the header's right, for the mouse (an umpire with a voice to preview)
     if axes(m).2 {
-        super::pad_pills::row(d, &[("Hear voice".into(), pointer::press(|k| k.card = true))], [px + pw * 0.6, px + pw - 12.0, py + 3.0, 18.0], 11.0);
+        let x = super::pad_pills::row(d, &[("Hear voice".into(), pointer::press(|k| k.card = true))], [px + pw * 0.6 + 18.0, px + pw - 12.0, py + 3.0, 18.0], 11.0);
+        // F132: the speaker icon before it
+        if x < px + pw - 12.0 {
+            d.ui_icon(super::ui_icons::UiIcon::Voice, [x - 18.0, py + 4.0, 16.0], WHITE, 128.0);
+        }
     }
     for (r, row) in rows.iter().enumerate().take(g.band.len()) {
         let n = row.len();

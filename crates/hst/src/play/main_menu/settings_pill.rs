@@ -4,6 +4,7 @@
 
 use super::frame;
 use super::pointer::{self, OK};
+use super::ui_icons::{self, UiIcon};
 use super::roster::PX;
 use super::{Dev, Draw, Menu, Press, WHITE};
 
@@ -13,8 +14,8 @@ pub(super) const TAP: Press = Press { ok: false, settings: true, ..OK };
 /// The pill's words.
 const WORDS: &str = "Settings";
 
-/// The lobby's pill's width (mockup px): fixed, as the lobby's other top bar buttons are.
-pub(super) const LOBBY_W: f32 = 84.0;
+/// The lobby's pill's width (mockup px): fixed, as the lobby's other top bar buttons are (F132: room for the gear).
+pub(super) const LOBBY_W: f32 = 100.0;
 
 impl Menu {
     /// Whether the menus keep room for the pill: played by touch (the touch pad in the menus' reach, or a touch page).
@@ -41,15 +42,15 @@ fn size(h: f32) -> f32 {
 
 /// How wide the pill is at height `h`.
 pub(super) fn width(d: &Draw, h: f32) -> f32 {
-    d.width(WORDS, size(h)) + 28.0 * PX
+    d.width(WORDS, size(h)) + ui_icons::icon_room(size(h), h) + 28.0 * PX
 }
 
 /// The pill at `rect` (left, top, width, height), and its tap.
 pub(super) fn draw(d: &mut Draw, rect: [f32; 4]) {
     let [x, y, w, h] = rect;
     frame::ringed(d, rect, h / 2.0, 2.0 * PX, WHITE, Some(frame::BUTTON));
-    let s = size(h);
-    d.label(WORDS, x + w / 2.0, y + (h - s) / 2.0, s, w - 12.0 * PX, WHITE);
+    // F132: the gear before the words
+    d.icon_label(UiIcon::Settings, WORDS, [x, y, w, h], size(h), 6.0 * PX, WHITE);
     d.hit(rect, pointer::Act::Press(TAP));
 }
 

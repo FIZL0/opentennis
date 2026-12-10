@@ -14,6 +14,7 @@ use super::super::frame::{self, Cell, Thumb};
 use super::super::Press;
 use super::super::roster::{self, PX, PY};
 use super::super::settings_pill;
+use super::super::ui_icons::UiIcon;
 use super::super::{Draw, Menu, Screen, WHITE};
 use super::{Act, Item, OK, SETTINGS, long_code, shared};
 use crate::net::Room;
@@ -411,8 +412,10 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
     let dim = shared(&m.net).is_none() && !long_code(&m.net);
     let copy = if long_code(&m.net) { "Copy long code" } else { "Copy link" };
     let side = if m.lan_host() { (Item::Button("Paste"), "Paste", frame::BUTTON) } else { (Item::Button("Public"), if r.private { "Private" } else { "Public" }, if r.private { frame::BUTTON } else { frame::GREEN }) };
-    for (it, rect, words, fill) in [(Item::Button("Copy Link"), g.copy, copy, frame::BUTTON), (side.0, g.public, side.1, side.2)] {
-        let [bx, by, bw, bh] = rect;
+    // F132: each wears its icon: the link, a lock while Private, a globe while Public (Paste: the link too)
+    let side_icon = if m.lan_host() { UiIcon::CopyLink } else if r.private { UiIcon::Lock } else { UiIcon::Globe };
+    for (it, rect, words, fill, icon) in [(Item::Button("Copy Link"), g.copy, copy, frame::BUTTON, UiIcon::CopyLink), (side.0, g.public, side.1, side.2, side_icon)] {
+        let [_, _, bw, bh] = rect;
         if bw <= 0.0 || !at(it) && !(it == Item::Button("Copy Link") && m.online()) {
             continue;
         }
@@ -422,7 +425,7 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
         }
         let size = 14.0 * PY;
         let rgb = if dim && it == Item::Button("Copy Link") { [70.0; 3] } else { WHITE };
-        d.label(words, bx + bw / 2.0, by + (bh - size) / 2.0, size, bw - 12.0 * PX, rgb);
+        d.icon_label(icon, words, rect, size, 6.0 * PX, rgb);
         hit(d, it, rect, OK);
     }
     settings_pill(d, m);
