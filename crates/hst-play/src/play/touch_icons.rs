@@ -160,8 +160,8 @@ fn png_image(png: &[u8]) -> Option<Image> {
 }
 
 /// The top row's glossy pills in a match (Pause, Camera, Cheer, Taunt; `web/touch/pill_<name>.png`), 208 x 96 px
-/// frosted glass with a 3 px shadow margin round the pill: drawn at `PILL_SCALE` % of the button's height, the pill's own
-/// edge lands on the button's.
+/// frosted glass with a 3 px shadow margin round the pill: drawn at `PILL_SCALE` % of the button's height, the pill's
+/// top and bottom land on the button's (its sides about 1 % past, the buttons being a little narrower than the pill).
 const PILLS: [&str; 4] = ["pause", "camera", "cheer", "taunt"];
 pub(super) const PILL_SCALE: f32 = 106.7;
 const PILL_ASPECT: f32 = 208.0 / 96.0;
