@@ -45,7 +45,7 @@ fn disc(disc: &Disc) -> Option<(Vec<AiParams>, [i32; 14])> {
     let data = iso.read("PCDATA/PCDATA.XB").ok()?;
     let arc = Archive::parse(&data).ok()?;
     let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv"))?;
-    let table = AiParams::table(&arc.read(e).ok()?);
+    let table = AiParams::table(&hst_data::columns::us_layout(&e.name, arc.read(e).ok()?));
     let (cnf, bin) = (iso.read("SYSTEM.CNF").ok()?, iso.read("ZZBIN/GAME.BIN").ok()?);
     Some((table, exe::Game::new(&cnf, &bin).ok()?.second_toss()))
 }
@@ -96,8 +96,11 @@ impl Call<'_> {
     fn ai(&self, o: usize) -> u8 {
         self.e[AI + o]
     }
-    fn row<'t>(&self, table: &'t [AiParams]) -> &'t AiParams {
-        &table[((u32_at(self.e, AI + 0xc) - TABLE) / RECORD) as usize]
+    /// The AI's AIParam row, from its pointer into the game's table; `japanese`: recorded on the Japanese game, whose
+    /// table sits elsewhere and whose records lack two reaction words.
+    fn row<'t>(&self, table: &'t [AiParams], japanese: bool) -> &'t AiParams {
+        let (base, record) = if japanese { (0x319600, RECORD - 8) } else { (TABLE, RECORD) };
+        &table[((u32_at(self.e, AI + 0xc) - base) / record) as usize]
     }
 }
 
@@ -139,7 +142,7 @@ fn replay(on: &Disc, name: &str) -> Option<[usize; 7]> {
             used += 1;
             mt.next()
         };
-        let row = c.row(&table);
+        let row = c.row(&table, name.starts_with("b1106/jp-"));
         let at = format!("{}: {name} v{} tag {}", on.name(), c.vsync, c.tag);
         let going = u32_at(c.e, GOING) == 1;
         let side = f32_at(c.e, SIDE);
@@ -221,14 +224,13 @@ fn replay(on: &Disc, name: &str) -> Option<[usize; 7]> {
     Some(n)
 }
 
+/// The Japanese disc: its bot match (Eleanor and Jun, `fixtures/m163a1a/jp-bot-intro.p2s`), recorded the same way with
+/// `tools/record_jp_serve.py 8 7000`.
 #[test]
 fn singles_serves_and_kind_lock() {
     for disc in discs::present() {
-        if disc.release == Release::Japan {
-            eprintln!("skipped on {}: no singles serve recording of its game; its AI/shot tuning differs", disc.name());
-            continue;
-        }
-        let Some(n) = replay(&disc, "ai_serve_singles.bin") else { return };
+        let file = if disc.release == Release::Japan { "b1106/jp-serve-singles.bin" } else { "ai_serve_singles.bin" };
+        let Some(n) = replay(&disc, file) else { return };
         eprintln!("{}: button locks, stick locks, tosses, swings, aims: {n:?}", disc.name());
         assert!(n[..5].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
     }
@@ -237,15 +239,13 @@ fn singles_serves_and_kind_lock() {
 /// P116: `ai_serve_singles_dash.bin`, the same singles match with P0 on row 49 (an ALL row with a 70 % net dash)
 /// and every CPU row's serve timing error poked to 25 frames so serves fault (`HST_AI=0:49:3 HST_SERVE_ERROR=25
 /// tools/record_ai_serve.py 8 9000`; the hooked calls don't read that cell): second-serve tosses and serve aims
-/// that dash in, checked against the disc's rows.
+/// that dash in, checked against the disc's rows. The Japanese disc: its bot match the same way (row 49 of its own
+/// table), `HST_AI=0:49:3 HST_SERVE_ERROR=25 tools/record_jp_serve.py 8 9000`.
 #[test]
 fn singles_second_serves_and_net_dash() {
     for disc in discs::present() {
-        if disc.release == Release::Japan {
-            eprintln!("skipped on {}: no singles serve recording of its game; its AI/shot tuning differs", disc.name());
-            continue;
-        }
-        let Some(n) = replay(&disc, "ai_serve_singles_dash.bin") else { return };
+        let file = if disc.release == Release::Japan { "b1106/jp-serve-singles-dash.bin" } else { "ai_serve_singles_dash.bin" };
+        let Some(n) = replay(&disc, file) else { return };
         eprintln!("{}: button locks, stick locks, tosses, swings, aims, second tosses, dashes: {n:?}", disc.name());
         assert!(n.iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
     }

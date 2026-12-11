@@ -152,8 +152,8 @@ fn timing_errors_match_the_game() {
 }
 
 fn timing_errors_match_the_game_on(disc: &Disc) {
-    if !recorded(disc) {
-        return;
+    if disc.release == Release::Japan {
+        return japanese_timing_errors(disc);
     }
     use hst_sim::ai::{Picks, Seen, Shots};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -243,8 +243,8 @@ fn guesses_match_the_game() {
 }
 
 fn guesses_match_the_game_on(disc: &Disc) {
-    if !recorded(disc) {
-        return;
+    if disc.release == Release::Japan {
+        return japanese_guesses(disc);
     }
     use hst_sim::ai::{Guess, Seen, Shots};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -669,15 +669,18 @@ fn singles_aims_match_the_game() {
 }
 
 fn singles_aims_match_the_game_on(disc: &Disc) {
-    if !recorded(disc) {
-        return;
-    }
     use hst_sim::aim::Look;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_aim_singles.bin"))) else {
-        return fixture::skip(format_args!("disc or ai_aim_singles.bin missing, skipped"));
+    // per release: the recording, and where the game's AIParam table sits and how long its records are (the
+    // Japanese records lack two reaction words). The Japanese: `tools/record_jp_aim.py`, its bot match
+    let (file, base, record) = match disc.release {
+        Release::Japan => ("fixtures/b1106/jp-aim-singles.bin", 0x319600, RECORD - 8),
+        Release::Us | Release::Europe => ("fixtures/ai_aim_singles.bin", TABLE, RECORD),
     };
-    let table = AiParams::table(&csv);
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/{file}"))) else {
+        return fixture::skip(format_args!("disc or {file} missing, skipped"));
+    };
+    let table = AiParams::table(&hst_data::columns::us_layout("aiparam.csv", csv));
     let f = |b: &[u8], o: usize| f32::from_bits(word(b, o) as u32);
     let at = |b: &[u8], o: usize| [f(b, o), f(b, o + 4)];
     let (mut seen, mut opp) = ([[0; 5]; 2], [0; 5]);
@@ -687,7 +690,7 @@ fn singles_aims_match_the_game_on(disc: &Disc) {
         let tag = word(a, 0);
         assert!((1..=2).contains(&tag) && word(b, 0) == 0x10 && word(a, 8) == word(b, 8), "unpaired at vsync {}", word(a, 4));
         let ai = &a[0x10..0x290];
-        let row = &table[(word(ai, 0xc) - TABLE) / RECORD];
+        let row = &table[(word(ai, 0xc) - base) / record];
         let l = Look {
             me: at(a, 0x290),
             opp: at(a, 0x2a0),
@@ -723,6 +726,10 @@ fn singles_aims_match_the_game_on(disc: &Disc) {
     // ponytail: bot-only singles never took the return-of-serve chooser in 8000 frames (every call is the rally's),
     // so `receive_aim` stays checked by hand only; record a human-served game to cover it
     assert!(seen[1].iter().sum::<i32>() > 0, "{seen:?}");
+    if disc.release == Release::Japan {
+        // the Japanese bot match does take the return-of-serve chooser
+        assert!(seen[0].iter().sum::<i32>() > 0, "{seen:?}");
+    }
 }
 
 /// Slot 5's bots, every frame (`tools/record_ai_dive.py 5 15000`): each dive a computer player starts is one it drew
@@ -941,4 +948,206 @@ fn serve_return(a: &hst_sim::ai::AiParams, f: &[u8], ai: usize, mut g: hst_sim::
         let guess = a.guess(&t, true, true, &mut roll);
         (used == end).then(|| (guess.map_or(reaction, |_| a.guess[1]), guess))
     })
+}
+
+/// The Japanese bot match recorded with its AI every frame (`tools/record_jp.py <slot> <frames> <out> ai`,
+/// fixtures/m163a1a1/jp-bot-ai.bin, singles, both players computers), with each CPU's AIParam row: the row of the
+/// Japanese disc's table whose in-memory record is the one in jp-bot-ai.rows (the US record without the lob and
+/// special-serve reaction words).
+struct JpAi {
+    rec: Vec<u8>,
+    count: usize,
+    rows: Vec<AiParams>,
+}
+
+impl JpAi {
+    fn load(disc: &Disc) -> Option<JpAi> {
+        use hst_sim::ai::RECORD_BYTES;
+        let (Ok(rec), Ok(rows)) = (fixture::read("fixtures/m163a1a1/jp-bot-ai.bin"), fixture::read("fixtures/m163a1a1/jp-bot-ai.rows")) else {
+            fixture::skip(format_args!("jp-bot-ai.bin or jp-bot-ai.rows absent, skipped"));
+            return None;
+        };
+        let mut iso = disc.iso();
+        let xb = iso.read("PCDATA/PCDATA.XB").expect("PCDATA.XB on the Japanese disc");
+        let arc = Archive::parse(&xb).expect("PCDATA.XB parses");
+        let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).expect("aiparam.csv in PCDATA.XB");
+        let table = AiParams::table(&hst_data::columns::us_layout(&e.name, arc.read(e).expect("aiparam.csv reads")));
+        let head = word(&rec, 0);
+        assert_eq!(head & 0x100, 0x100, "not an `ai` recording");
+        let count = head & 0xff;
+        let rows = (0..count)
+            .map(|p| {
+                let want = &rows[p * RECORD_BYTES..(p + 1) * RECORD_BYTES];
+                let jp = |a: &AiParams| [&a.bytes()[..0x68], &a.bytes()[0x70..]].concat();
+                *table.iter().find(|a| jp(a)[..] == want[..RECORD_BYTES - 8] && a.react_lob == 0 && a.react_special_serve == 0).expect("no AIParam row")
+            })
+            .collect();
+        Some(JpAi { rec, count, rows })
+    }
+
+    /// The AI generator's block in a frame sample (state at +4, index at +0x9c4).
+    fn mt(&self) -> usize {
+        4 + 0x180 + 0x100 + self.count * (0x290 + 0x180)
+    }
+
+    /// Player `p`'s AI object in a frame sample.
+    fn ai(&self, p: usize) -> usize {
+        self.mt() + 0x9d0 + p * 0x260
+    }
+
+    fn frames(&self) -> impl Iterator<Item = &[u8]> {
+        self.rec[4..].chunks_exact(self.ai(self.count))
+    }
+}
+
+/// Where a field the doubles-layout readers above use sits in the singles AI object the Japanese recording holds: 0x10
+/// lower from the team's own shot record (+0xf0) on. Both releases lay the singles AI out this way; the US recordings
+/// these readers were written for are doubles.
+fn jp(us: usize) -> usize {
+    if us >= 0xf0 { us - 0x10 } else { us }
+}
+
+/// The Japanese AI object's seen shots: the opponent's last shot, the one before and the serve before.
+fn jp_shots(o: &[u8]) -> (i32, hst_sim::ai::Shots) {
+    use hst_sim::ai::{Seen, Shots};
+    let int = |x: usize| word(o, jp(x)) as i32;
+    let f = |x: usize| f32::from_bits(word(o, jp(x)) as u32);
+    let seen = |r: usize| Seen { kind: int(r + 4), vel: [f(r + 0x30), f(r + 0x34), f(r + 0x38)] };
+    let shots = Shots {
+        last: seen(0x130),
+        before: (int(0x170) >= 0).then(|| seen(0x170)),
+        serve_before: (int(0x1f0) >= 0).then(|| seen(0x1f0).vel),
+    };
+    (int(0x130), shots)
+}
+
+/// [`timing_errors_match_the_game`] on the Japanese disc, against its recorded singles bot match ([`JpAi`]): each time
+/// a CPU's four timing errors change, they and the shot-choice picks after them must come out of consecutive draws of
+/// the recorded AI generator from the frame before, with the change of pace where it took hold.
+fn japanese_timing_errors(disc: &Disc) {
+    use hst_sim::ai::Picks;
+    let Some(jpai) = JpAi::load(disc) else { return };
+    let frames: Vec<&[u8]> = jpai.frames().collect();
+    let int = |b: &[u8], o: usize| word(b, o) as i32;
+    let (mut checked, mut paced, mut fast, mut dives) = (0, 0, 0, 0);
+    for w in frames.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if word(b, 0) != word(a, 0) + 1 {
+            continue; // a missed frame
+        }
+        for (k, row) in jpai.rows.iter().enumerate() {
+            let (oa, ob) = (&a[jpai.ai(k)..][..0x260], &b[jpai.ai(k)..][..0x260]);
+            let errs = |o: &[u8]| [0x234, 0x238, 0x23c, 0x240].map(|x| int(o, jp(x)));
+            if errs(oa) == errs(ob) {
+                continue;
+            }
+            let (hitter, seen) = jp_shots(ob);
+            let new_shot = oa[jp(0x130)..jp(0x170)] != ob[jp(0x130)..jp(0x170)];
+            let shots = (new_shot && hitter >= 0 && hitter & 1 != k as i32 & 1).then_some(seen);
+            // the receiver is in the globals (+0xd4), as in the US game
+            let receiver = int(b, 4 + 0xd4) == k as i32;
+            let (first, third) = (ob[jp(0x230)] != 0, int(ob, 0x28) != 0);
+            let mut g = Mt::of(&a[jpai.mt()..]);
+            let draws: Vec<u32> = (0..200).map(|_| g.next()).collect();
+            let own = oa[jp(0xf0)..jp(0x130)] != ob[jp(0xf0)..jp(0x130)];
+            let dives_drawn: &[bool] = match (shots.is_some(), own) {
+                (true, _) => &[false],
+                (false, true) => &[int(ob, jp(0xf0)) == k as i32 && int(ob, jp(0xf4)) == 3],
+                (false, false) => &[true, false],
+            };
+            let byte = |o: usize| ob[jp(o)];
+            let want = |p: Picks| {
+                [p.quick_serve as u8, p.body as u8, p.low as u8, p.dive.map_or(oa[jp(0x245)], |d| d as u8)]
+                    == [byte(0x244), byte(0x24c), byte(0x24d), byte(0x245)]
+                    && [p.serve_level, p.volley_level, p.return_level, p.high_level] == ob[0x5c..0x60]
+            };
+            let draw = |shots: Option<&hst_sim::ai::Shots>| {
+                (0..150).find_map(|j| {
+                    let mut n = draws[j..].iter().copied();
+                    let mut roll = || n.next().unwrap();
+                    let t = row.timing(shots, receiver, first, third, &mut roll);
+                    let rest: Vec<u32> = (0..10).map(|_| roll()).collect();
+                    let picked = |dive: bool| {
+                        let mut r = rest.iter().copied();
+                        want(row.picks(dive, &mut || r.next().unwrap()))
+                    };
+                    ([t.stroke, t.volley, t.smash, t.serve] == errs(ob)).then_some(t).zip(dives_drawn.iter().copied().find(|&d| picked(d)))
+                })
+            };
+            let (t, dive) = draw(shots.as_ref())
+                .unwrap_or_else(|| panic!("vsync {} AI {k}: errors {:?} not drawn ({shots:?})", word(b, 0), errs(ob)));
+            dives += dive as u32;
+            checked += 1;
+            if t.pace != 0 {
+                assert!(draw(None).is_none(), "vsync {} AI {k}: errors match without the pace", word(b, 0));
+                paced += 1;
+            }
+            fast += (t.fast_ball != 0) as u32;
+        }
+    }
+    eprintln!("Japanese: {checked} draws checked, {paced} with a change of pace, {fast} fast-ball reactions, {dives} dive draws");
+    assert!(checked >= 100, "only {checked} draws");
+    assert!(paced > 0, "no change of pace seen");
+}
+
+/// [`guesses_match_the_game`] on the Japanese disc, against its recorded singles bot match ([`JpAi`]): on each
+/// opponent hit, right after the timing draw, the picks and the reaction (one draw: the Japanese game has no lob or
+/// special-serve half), the guess must come out as the game's guess byte, with the move frames in place of the
+/// reaction.
+fn japanese_guesses(disc: &Disc) {
+    use hst_sim::ai::Guess;
+    let Some(jpai) = JpAi::load(disc) else { return };
+    let frames: Vec<&[u8]> = jpai.frames().collect();
+    let int = |b: &[u8], o: usize| word(b, o) as i32;
+    let (mut hits, mut serves, mut guesses) = (0, 0, 0);
+    for w in frames.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if word(b, 0) != word(a, 0) + 1 {
+            continue;
+        }
+        for (k, row) in jpai.rows.iter().enumerate() {
+            let (oa, ob) = (&a[jpai.ai(k)..][..0x260], &b[jpai.ai(k)..][..0x260]);
+            let (hitter, shots) = jp_shots(ob);
+            if oa[jp(0x130)..jp(0x170)] == ob[jp(0x130)..jp(0x170)] || hitter < 0 || hitter & 1 == k as i32 & 1 {
+                continue;
+            }
+            let receiver = int(b, 4 + 0xd4) == k as i32;
+            let errs = |o: &[u8]| [0x234, 0x238, 0x23c, 0x240].map(|x| int(o, jp(x)));
+            let mut g = Mt::of(&a[jpai.mt()..]);
+            let draws: Vec<u32> = (0..200).map(|_| g.next()).collect();
+            let at = format!("vsync {} AI {k}", word(b, 0));
+            let got = (0..150)
+                .find_map(|j| {
+                    let mut n = draws[j..].iter().copied();
+                    let mut roll = || n.next().unwrap();
+                    let t = row.timing(Some(&shots), receiver, ob[jp(0x230)] != 0, int(ob, 0x28) != 0, &mut roll);
+                    ([t.stroke, t.volley, t.smash, t.serve] == errs(ob)).then(|| {
+                        let p = row.picks(false, &mut roll);
+                        let bytes = [p.quick_serve as u8, p.body as u8, p.low as u8];
+                        let levels = [p.serve_level, p.volley_level, p.return_level, p.high_level];
+                        assert_eq!(bytes, [ob[jp(0x244)], ob[jp(0x24c)], ob[jp(0x24d)]], "{at}: picks");
+                        assert_eq!(levels, ob[0x5c..0x60], "{at}: levels");
+                        row.reaction(&t, &shots.last, Reacting::default(), &mut roll);
+                        row.guess(&t, shots.last.kind == 0, true, &mut roll)
+                    })
+                })
+                .unwrap_or_else(|| panic!("{at}: timing draw not found"));
+            let want = match ob[jp(0x24f)] {
+                0 => None,
+                1 => Some(Guess::Wide),
+                _ => Some(Guess::Other),
+            };
+            assert_eq!(got, want, "{at}");
+            if want.is_some() {
+                let left = int(ob, jp(0x248));
+                assert!((row.guess[1] - 1..=row.guess[1]).contains(&left), "{at}: move frames {left}");
+                guesses += 1;
+            }
+            hits += 1;
+            serves += (shots.last.kind == 0) as u32;
+        }
+    }
+    eprintln!("Japanese: {hits} opponent hits, {serves} serves seen by the receiving CPU, {guesses} guesses");
+    // one guess in the 30,000 frames (its row's chance is 15 %)
+    assert!(hits >= 200 && serves >= 20 && guesses >= 1, "{hits} hits, {serves} serves, {guesses} guesses");
 }
