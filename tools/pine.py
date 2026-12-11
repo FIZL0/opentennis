@@ -158,6 +158,12 @@ class Pine:
         """Read several (addr, n) blocks (n multiple of 8) in one PINE batch; returns their bytes concatenated."""
         return self._call_raw(b"".join(struct.pack("<BI", 3, a + i) for a, n in regions for i in range(0, n, 8)))
 
+    def read_words(self, addrs):
+        """The u32 at each address, read in one PINE batch (microseconds apart)."""
+        w = struct.unpack("<%dI" % len(addrs), self._call_raw(b"".join(struct.pack("<BI", 2, a) for a in addrs)))
+        if VSYNC in addrs: self._watch(w[addrs.index(VSYNC)])
+        return w
+
     def settle(self, regions, v):
         """read_regions until two reads agree within frame v (the EE runs while PINE reads); None if the frame
         ticks first (at full speed it can tick on every try: waiting for v again would spin forever)."""
