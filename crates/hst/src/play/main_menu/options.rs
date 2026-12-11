@@ -49,6 +49,8 @@ pub(super) enum Opt {
     AddVoices,
     /// T35: ✕ writes a bug report (the last sessions' recordings, settings, mods, build) and shows where it went.
     SaveBugReport,
+    /// F146: ✕ hands the game's log over as plain text: the share sheet on a phone, its folder on a computer.
+    ShareLog,
     Downloads,
     /// B339: how many store downloads run at once.
     AtOnce,
@@ -165,14 +167,14 @@ const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads,
 /// pad's Vibration (B118, was the Mobile tab's), last since only a touch screen shows it (`gameplay`).
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
 /// M165: Add Disc (the AddVoices row) first, but in the browser (it can't keep another disc).
-/// T35: Save Bug Report before Vibration, but in the browser (it records nothing).
-const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport] };
+/// T35: Save Bug Report before Vibration, but in the browser (it records nothing); F146: Share Log after it.
+const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport, ShareLog] };
 /// M176: Gameplay's rows where 60 Hz is the only speed.
-const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport] };
+const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport, ShareLog] };
 /// M180: [`GAMEPLAY`] and [`GAMEPLAY_60`] with Base Disc first, where 2+ releases' discs are here (`disc::bases`:
 /// never in the browser).
-const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport];
-const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport];
+const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport, ShareLog];
+const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport, ShareLog];
 /// Gameplay's rows on this device: Base Disc only with another release's disc here (M180), Match Speed only with a
 /// choice to make (F109: the touch rows have a page of their own, `TOUCH`).
 fn gameplay() -> &'static [Opt] {
@@ -249,6 +251,7 @@ fn label(o: Opt) -> &'static str {
         VoiceLanguage => "Voice Language",
         AddVoices => "Add Disc",
         SaveBugReport => "Save Bug Report",
+        ShareLog => "Share Log",
         Downloads => "Upscaled Downloads",
         AtOnce => "Downloads at Once",
         OnlineMods => "Online Mod Downloads",
@@ -314,6 +317,8 @@ fn about(o: Opt) -> &'static str {
         VoiceLanguage => "The players', the umpire's and the crowd's voices in another release's language, heard at once. Gameplay → Add Disc brings the languages in. Only you hear it: the match plays exactly the same, online too.",
         AddVoices if cfg!(target_os = "ios") => "Copies another release's voices into the game, then they're on Voice Language. In the Files app, put the European (Everybody's Tennis: English, French, Italian, German, Spanish, Japanese) or Japanese (Minna no Tennis) disc image in Hot Shots Tennis → voices, then choose Add Voices here. It takes a few seconds; afterwards the image can go.",
         SaveBugReport => "Saves one file to send in with a bug report: the last few sessions' button presses (the game records them as you play, nothing else), your settings, your mods and their versions, and the game's version. With it the bug can be played back exactly as it happened.",
+        ShareLog if cfg!(any(target_os = "ios", target_os = "android")) => "Sends the game's log as plain text files through the share sheet (mail, a messenger, a drive): this launch's and the one before's, so a crash's log is in it too. It may name your device's folders.",
+        ShareLog => "Opens the folder holding the game's log, hst-log.txt (this launch's) and hst-log-previous.txt (the one before's), to attach to a message or a bug report. A launch from a terminal logs there instead. It may name your folders.",
         AddVoices => "Choose the European (Everybody's Tennis: English, French, Italian, German, Spanish, Japanese) or Japanese (Minna no Tennis) disc image: the game copies its voices (about 25 MB a language) and they're on Voice Language. It takes a few seconds; afterwards the image can go.",
         Downloads => "Download mods' upscaled textures from the mod store (most of a mod's size).",
         AtOnce => "How many mods the mod store downloads side by side (Download all, or several installs). Auto: 3 on a computer, 2 in a browser, 1 on a phone; a browser keeps each one in memory until it's saved, so it allows fewer.",
@@ -551,6 +556,82 @@ fn bug_report_note() -> Option<String> {
     }
 }
 
+/// F146: the last Share Log press's outcome: the log's folder and its files, or why there's none.
+static SHARE_LOG: std::sync::Mutex<Option<Result<(std::path::PathBuf, Vec<std::path::PathBuf>), String>>> = std::sync::Mutex::new(None);
+
+/// F146: whether the last Share Log press opened Android's share sheet (iOS says so itself: [`ios_shared`]).
+static LOG_SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// F146: a Share Log press: the log files as they are, to the share sheet on a phone, else their folder opened.
+fn share_log() {
+    #[cfg(test)]
+    if let Some(data) = tests::BUG_REPORT_DATA.lock().unwrap().clone() {
+        return share_log_with(Ok(crate::bug_record::report::log_files(&data)));
+    }
+    share_log_with(crate::bug_record::log_files());
+}
+
+/// F146: shares (or on a computer shows) the log files `found` names; none there is a "Not shared" with the reason.
+fn share_log_with(found: Result<(std::path::PathBuf, Vec<std::path::PathBuf>), String>) {
+    let r = found.and_then(|(dir, files)| if files.is_empty() { Err(format!("there's no log in {} yet", home_tilde(&dir))) } else { Ok((dir, files)) });
+    match &r {
+        Ok((dir, files)) => {
+            bevy::log::info!("share log: {} file(s) in {}", files.len(), dir.display());
+            #[cfg(not(any(test, target_os = "ios", target_os = "android")))]
+            crate::modstore::open(&dir.to_string_lossy());
+            #[cfg(target_os = "android")]
+            LOG_SHARED.store(crate::android::share_all(files, "text/plain"), std::sync::atomic::Ordering::Relaxed);
+            #[cfg(target_os = "ios")]
+            crate::ios::share_all(files);
+            let _ = (dir, files);
+        }
+        Err(e) => bevy::log::warn!("share log: {e}"),
+    }
+    *SHARE_LOG.lock().unwrap() = Some(r);
+}
+
+/// F146: `dir` with the home folder as ~ (as the bug report's note shows it).
+fn home_tilde(dir: &std::path::Path) -> String {
+    let dir = dir.display().to_string();
+    match std::env::var("HOME").ok().filter(|h| h.len() > 1 && dir.starts_with(h.as_str())) {
+        Some(h) => format!("~{}", &dir[h.len()..]),
+        None => dir,
+    }
+}
+
+/// F146: the Share Log row's value: what ✕ does, or how the last press went.
+fn share_log_value() -> String {
+    let phone = cfg!(any(target_os = "ios", target_os = "android"));
+    match &*SHARE_LOG.lock().unwrap() {
+        None if phone => "Share".into(),
+        None => "Open folder".into(),
+        // (Android: only once its share sheet took the files; else the note says where they are)
+        Some(Ok(_)) if cfg!(target_os = "android") && !LOG_SHARED.load(std::sync::atomic::Ordering::Relaxed) => "Not shared".into(),
+        Some(Ok(_)) if phone => "Shared".into(),
+        Some(Ok(_)) => "Opened".into(),
+        Some(Err(_)) => "No log".into(),
+    }
+}
+
+/// F146: the side panel's line under Share Log: which files went where, or why none did.
+fn share_log_note() -> Option<String> {
+    match &*SHARE_LOG.lock().unwrap() {
+        None => None,
+        Some(Ok((dir, files))) => {
+            let names = files.iter().map(|f| f.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>().join(" and ");
+            let dir = home_tilde(dir);
+            Some(if !cfg!(any(target_os = "ios", target_os = "android")) {
+                format!("{names} in {dir} (its folder is open). Attach them to your message.")
+            } else if LOG_SHARED.load(std::sync::atomic::Ordering::Relaxed) || cfg!(target_os = "ios") && ios_shared() {
+                format!("The share sheet opened with {names}.")
+            } else {
+                format!("Couldn't open the share sheet: the log is {names} in {dir}.")
+            })
+        }
+        Some(Err(e)) => Some(format!("Couldn't share it: {e}")),
+    }
+}
+
 /// A Menu Size value's word (`MENU_SIZES`: 0 Auto, else tenths).
 fn menu_size_name(t: u8) -> String {
     if t == 0 { "Auto".into() } else { format!("{}%", t as u32 * 10) }
@@ -601,7 +682,7 @@ fn choices(o: Opt) -> Vec<String> {
         ReplaysPerPoint => crate::replay_choice::PER_POINT.into_iter().map(crate::replay_choice::per_point_name).collect(),
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
         Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
-        Advanced | AddVoices | SaveBugReport | Name | TouchEdit | LoadingHints => Vec::new(),
+        Advanced | AddVoices | SaveBugReport | ShareLog | Name | TouchEdit | LoadingHints => Vec::new(),
         _ => words(&["Off", "On"]),
     }
 }
@@ -612,7 +693,7 @@ const LIST: usize = 3;
 
 /// B498: whether `o` opens a dropdown (a slider or a way in never does).
 pub(super) fn listed(o: Opt) -> bool {
-    !locked(o) && !matches!(o, Volume(_) | Advanced | AddVoices | SaveBugReport | LoadingHints) && choices(o).len() >= LIST
+    !locked(o) && !matches!(o, Volume(_) | Advanced | AddVoices | SaveBugReport | ShareLog | LoadingHints) && choices(o).len() >= LIST
 }
 
 /// B498: a dropdown choice's short hint (the presets'), so Low and Phone tell apart without the side panel.
@@ -771,7 +852,7 @@ impl Settings {
             Mesh => g.mesh = cycle(&MESHES, g.mesh, d),
             // M180: changes only through its confirm popup (`Menu::switch_step`): the game restarts on the disc
             // F55: Name and Relay are `online.txt`'s (`Menu::online_row_step`)
-            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay | TouchEdit | LoadingHints => {}
+            Advanced | AddVoices | SaveBugReport | ShareLog | BaseDisc | Name | Relay | TouchEdit | LoadingHints => {}
         }
     }
 
@@ -860,6 +941,7 @@ impl Settings {
             Name | Relay => String::new(),
             AddVoices => add_voices_value(),
             SaveBugReport => bug_report_value(),
+            ShareLog => share_log_value(),
         }
     }
 }
@@ -873,7 +955,7 @@ impl Menu {
     pub(super) fn step_page(&mut self, k: Press, out: &mut Vec<Effect>) {
         let o = page(self.screen).get(self.sel).copied().filter(|&o| !locked(o));
         // B411: Advanced is never picked (it opens its page); M165: nor Add Voices (it opens the file picker)
-        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc | TouchEdit | LoadingHints)) {
+        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | ShareLog | BaseDisc | TouchEdit | LoadingHints)) {
             self.editing = None;
         }
         // F55: Name and Relay are `online.txt`'s, not `Settings`' (`online::settings`)
@@ -936,6 +1018,12 @@ impl Menu {
         // T35: Save Bug Report writes the report at once and shows where it went
         if k.ok && o == Some(SaveBugReport) {
             save_bug_report();
+            out.push(Effect::Sound(2));
+            return;
+        }
+        // F146: Share Log hands the log over at once
+        if k.ok && o == Some(ShareLog) {
+            share_log();
             out.push(Effect::Sound(2));
             return;
         }
@@ -1539,7 +1627,7 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             value = format!("{value} ({running})");
         }
         let editing = on && m.editing.is_some() && !locked(o);
-        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name | TouchEdit | LoadingHints) || o == BaseDisc && !listed(o) {
+        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | ShareLog | Name | TouchEdit | LoadingHints) || o == BaseDisc && !listed(o) {
             // (a way in, not a value: no arrows; B707: Rendering's ✕ asks, ◀ ▶ do nothing)
             look::steps(d, vb, false, &value, size, locked(o), [false; 2]);
         } else if listed(o) {
@@ -1595,6 +1683,9 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         // T35: where the bug report went, or why it didn't
         let report = if o == SaveBugReport { bug_report_note() } else { None };
         let note = report.as_deref().unwrap_or(note);
+        // F146: where the log went, or why it didn't
+        let log = if o == ShareLog { share_log_note() } else { None };
+        let note = log.as_deref().unwrap_or(note);
         // the other discs' languages, where they aren't all here yet (not the browser: it can't add one)
         let more = !cfg!(target_arch = "wasm32") && o == VoiceLanguage && crate::voices::available().len() < crate::voices::LANGS.len();
         let note = if more { "More languages: add the European or Japanese disc under Gameplay → Add Disc." } else { note };
@@ -2726,7 +2817,7 @@ mod tests {
         let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         *BUG_REPORT.lock().unwrap() = None;
         let rows = [GAMEPLAY, GAMEPLAY_60, GAMEPLAY_BASE, GAMEPLAY_60_BASE];
-        assert!(rows.iter().all(|r| r.last() == Some(&SaveBugReport)));
+        assert!(rows.iter().all(|r| r[r.len() - 2..] == [SaveBugReport, ShareLog]), "F146: Share Log right after it");
         assert!(choices(SaveBugReport).is_empty() && !listed(SaveBugReport) && !fixed(SaveBugReport));
         let i = page(Screen::Gameplay).iter().position(|&o| o == SaveBugReport).unwrap();
         let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
@@ -2739,6 +2830,43 @@ mod tests {
         assert!(m.editing.is_none() && m.settings == was && fx.contains(&Effect::Sound(2)), "{fx:?}");
         assert_eq!(m.settings.value(SaveBugReport), "Not saved");
         assert!(bug_report_note().is_some_and(|n| n.contains("no data folder")));
+    }
+
+    /// F146: Gameplay's Share Log row, right after Save Bug Report (neither in the browser): a button like it, never picked
+    /// or changed with ◀ ▶; ✕ hands over the log files that are there, this launch's first, or says there's none.
+    #[test]
+    fn share_log_row() {
+        let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        *SHARE_LOG.lock().unwrap() = None;
+        assert!(choices(ShareLog).is_empty() && !listed(ShareLog) && !fixed(ShareLog));
+        let data = std::env::temp_dir().join(format!("hst-f146-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        *BUG_REPORT_DATA.lock().unwrap() = Some(data.clone());
+        let i = page(Screen::Gameplay).iter().position(|&o| o == ShareLog).unwrap();
+        let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
+        let was = m.settings;
+        let phone = cfg!(any(target_os = "ios", target_os = "android"));
+        assert_eq!(m.settings.value(ShareLog), if phone { "Share" } else { "Open folder" });
+        assert!(share_log_note().is_none());
+        for k in [Press { right: true, ..default() }, Press { left: true, ..default() }] {
+            assert!(m.step(Dev::Keys, k).is_empty() && m.settings == was);
+        }
+        // no log yet: nothing to share, and the note says so
+        let fx = m.step(Dev::Keys, press(|k| &mut k.ok));
+        assert!(m.editing.is_none() && m.settings == was && fx.contains(&Effect::Sound(2)), "{fx:?}");
+        assert_eq!(m.settings.value(ShareLog), "No log");
+        assert!(share_log_note().is_some_and(|n| n.contains("no log")), "{:?}", share_log_note());
+        // both logs: both go, as plain .txt files
+        std::fs::write(data.join("hst-log.txt"), "now\n").unwrap();
+        std::fs::write(data.join("hst-log-previous.txt"), "before\n").unwrap();
+        m.step(Dev::Keys, press(|k| &mut k.ok));
+        assert_eq!(m.settings.value(ShareLog), if phone { "Shared" } else { "Opened" });
+        let note = share_log_note().unwrap();
+        assert!(note.contains("hst-log.txt and hst-log-previous.txt"), "{note}");
+        assert!(matches!(&*SHARE_LOG.lock().unwrap(), Some(Ok((d, f))) if *d == data && *f == [data.join("hst-log.txt"), data.join("hst-log-previous.txt")]));
+        *BUG_REPORT_DATA.lock().unwrap() = None;
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     /// B962: two Save Bug Report presses in a row each write a report of their own, and the row shows the second.

@@ -213,6 +213,11 @@ pub fn save_report(build: &str) -> Result<std::path::PathBuf, String> {
     report::save(DATA.get().ok_or("no data folder")?, build)
 }
 
+/// F146: Settings → Share Log: this session's log folder and its log files ([`report::log_files`]).
+pub fn log_files() -> Result<(std::path::PathBuf, Vec<std::path::PathBuf>), String> {
+    Ok(report::log_files(DATA.get().ok_or("no data folder")?))
+}
+
 /// This session's recording, if one is being made.
 pub fn current() -> Option<std::path::PathBuf> {
     RECORDER.lock().unwrap().as_ref().map(|r| r.path.clone())

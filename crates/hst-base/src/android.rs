@@ -416,6 +416,24 @@ pub fn share(file: &std::path::Path, mime: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// F146: the share sheet with several of the game's files at once (Settings → Share Log: `hst-log.txt` and
+/// `hst-log-previous.txt`) as `mime`; one file goes as [`share`]. False when they can't be shared; nothing opens then.
+pub fn share_all(files: &[PathBuf], mime: &str) -> bool {
+    if let [one] = files {
+        return share(one, mime);
+    }
+    with_env(|env, activity| {
+        let paths = env.new_object_array(files.len() as i32, "java/lang/String", JObject::null())?;
+        for (i, f) in files.iter().enumerate() {
+            let s = env.new_string(f.to_string_lossy())?;
+            env.set_object_array_element(&paths, i as i32, s)?;
+        }
+        let m = env.new_string(mime)?;
+        env.call_method(activity, "shareAll", "([Ljava/lang/String;Ljava/lang/String;)Z", &[JValue::Object(&paths), JValue::Object(&m)])?.z()
+    })
+    .unwrap_or(false)
+}
+
 /// `HstActivity.installed`'s word for no answer yet.
 const INSTALLING: i32 = -99;
 
