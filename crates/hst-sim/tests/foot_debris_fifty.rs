@@ -9,7 +9,6 @@
 //! `dive_blades2_eu.bin` (`80670`, 70, two dives). Each frame is laid out as `foot_s05g.bin` (tests/foot.rs). Blades
 //! fall by their row's sink, not gravity: they play the same on either build.
 
-
 use hst_data::{exe, fixture};
 use hst_sim::build::Build;
 use hst_sim::foot::{Bit, Feet, Runner};
@@ -126,7 +125,7 @@ fn replay(t: &exe::Foot, name: &str, kind: usize, build: Build, data: &[u8]) -> 
     // the dirt recordings turn the court's grass off and clay on
     (t.courts[court].grass, t.courts[court].clay) = (kind == 1, kind == 0);
     assert_eq!((data.len() - 8) % FRAME, 0, "{name}: not whole frames");
-    let frames: Vec<&[u8]> = data[8..].chunks_exact(FRAME).collect();
+    let frames: Vec<&[u8]> = data[8..].as_chunks::<FRAME>().0.iter().map(|s| s.as_slice()).collect();
     let (mut thrown, mut alive) = (0, 0);
     for k in 1..frames.len() {
         let (fr, prev) = (frames[k], frames[k - 1]);
