@@ -40,9 +40,8 @@ fn pack_reads_like_the_disc() {
         };
         eprintln!("{}: pack {p} bytes vs ISO {i}", disc.name());
         assert!(p * smaller < i, "{}: pack {p} bytes vs ISO {i}", disc.name());
-        // the same disc always gives the same pack (M2e: peers compare this hash)
-        assert_eq!(iso.write_pack(&out, |_, _| {}).unwrap(), hash);
-        // the browser's path: written into any writer, mounted from memory, opened by its mount path
+        // the browser's path: written into any writer, mounted from memory, opened by its mount path; the same disc
+        // always gives the same pack (M2e: peers compare this hash), here the same hash and the same bytes as the file's
         let mut mem = std::io::Cursor::new(Vec::new());
         assert_eq!(iso.write_pack_to(&mut mem, |_, _| {}).unwrap(), hash);
         assert_eq!(mem.get_ref(), &std::fs::read(&out).unwrap());
