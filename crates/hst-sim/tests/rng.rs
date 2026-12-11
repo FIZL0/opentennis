@@ -11,10 +11,6 @@ use hst_sim::build::Build;
 use hst_sim::rng::{MenuFlame, Mt, Rand, Rngs};
 
 /// Draws from `a` that land on `b`, if any within `max`.
-/// The releases whose weather odds are the US ones the setup recordings were made with: the Japanese disc rains more
-/// often on six courts (court 10 among them).
-const US_WEATHER: &[Release] = &[Release::Us, Release::Europe];
-
 fn reach(a: &Mt, b: &Mt, max: usize) -> Option<usize> {
     let mut m = a.clone();
     (0..=max).find(|_| m == *b || {
@@ -558,19 +554,21 @@ fn reaction_views_like_the_game() {
 /// walking `rand()` back from its saved state, past the first point's seed when one was drawn), each player draws
 /// its voice bank (`% 100 >= 70` → b), an AI reseed when it has an AI object and a placement, then the hit sparks'
 /// 100 and the gallery pick (`Rngs::setup_gallery`): every state's voice flags, AI generator and pick follow.
+/// The Japanese disc rains more often on six courts (court 10 among them), so it checks its own game's setups
+/// instead (`fixtures/b1105/setup_ram_jp.bin`, research/tools/setup_ram_jp.py over its intro and match states:
+/// court 2, singles). Its game makes no gallery pick (its records hold none).
 #[test]
 fn setup_draws_like_the_game() {
     for disc in fixture::discs() {
-        if !US_WEATHER.contains(&disc.release) {
-            eprintln!("skipped on {}: its court 10 weather odds differ from the recorded US setups'", disc.name());
-            continue;
-        }
         eprintln!("on {}", disc.name());
         use hst_sim::rng::{Rand, Rngs};
         use hst_sim::weather::{Odds, Wind, schedule};
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-        let Ok(d) = fixture::read(format!("{root}/fixtures/p3d3/setup_ram.bin")) else {
-            return fixture::skip(format_args!("setup_ram.bin missing, skipped"));
+        let japan = disc.release == Release::Japan;
+        let (file, records) = if japan { ("b1105/setup_ram_jp.bin", 2) } else { ("p3d3/setup_ram.bin", 5) };
+        let Ok(d) = fixture::read(format!("{root}/fixtures/{file}")) else {
+            fixture::skip(format_args!("{file} missing, skipped on {}", disc.name()));
+            continue;
         };
         let mut iso = disc.iso();
         // P3f's states (research/journal/2026-10-08-p3d3-setup-draws/scripts/p3d3_setup_ram.py --chars: the characters after each record) have players of one
@@ -578,6 +576,7 @@ fn setup_draws_like_the_game() {
         // P3f4's (research/journal/2026-10-12-p3f4-four-of-one/scripts/p3f4_four_of_one.py) have all four players on character 1
         let same: Vec<u8> = ["p3f", "p3f4"]
             .iter()
+            .filter(|_| !japan)
             .flat_map(|t| {
                 fixture::read(format!("{root}/fixtures/{t}/setup_ram.bin")).unwrap_or_else(|_| {
                     fixture::skip(format_args!("{t}/setup_ram.bin missing: no same-character states from {t}"));
@@ -591,7 +590,7 @@ fn setup_draws_like_the_game() {
         const A: u64 = 0x5851_f42d_4c95_7f2d;
         let inv = (0..63).fold((1u64, A), |(x, b), _| (x.wrapping_mul(b), b.wrapping_mul(b))).0;
         const SIZE: usize = 20 + 8 + 32 + 8 + 0x9d0 + 68 + 65 * 8;
-        assert!(d.len() >= SIZE * 5);
+        assert!(d.len() >= SIZE * records);
         for (s, chars) in d.as_chunks::<SIZE>().0.iter().map(|s| (s.as_slice(), [0, 1, 2, 3])).chain(same.as_chunks::<{ SIZE + 16 }>().0.iter().map(|s| {
             (s.as_slice(), std::array::from_fn(|k| u32::from_le_bytes(s[SIZE + 4 * k..][..4].try_into().unwrap())))
         })) {
@@ -633,6 +632,10 @@ fn setup_draws_like_the_game() {
             }
             let ai_seen = ai_seen.expect("an AI object");
             assert!(reach(&ai_seen, &ai, 200_000).is_some(), "court {court}: AI generator");
+            if japan {
+                assert_eq!(pick, u32::MAX as usize, "court {court}: the Japanese records hold no gallery pick");
+                continue;
+            }
             // the flags RAM shows after the pick, less the pick's own
             let mut before = std::array::from_fn(|k| k != pick && used[k] != 0);
             assert_eq!(r.setup_gallery(&mut before), pick, "court {court}: gallery");
