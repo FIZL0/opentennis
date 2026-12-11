@@ -967,10 +967,10 @@ impl JpAi {
             return None;
         };
         let mut iso = disc.iso();
-        let xb = iso.read("PCDATA/PCDATA.XB").ok()?;
-        let arc = Archive::parse(&xb).ok()?;
-        let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv"))?;
-        let table = AiParams::table(&hst_data::columns::us_layout(&e.name, arc.read(e).ok()?));
+        let xb = iso.read("PCDATA/PCDATA.XB").expect("PCDATA.XB on the Japanese disc");
+        let arc = Archive::parse(&xb).expect("PCDATA.XB parses");
+        let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).expect("aiparam.csv in PCDATA.XB");
+        let table = AiParams::table(&hst_data::columns::us_layout(&e.name, arc.read(e).expect("aiparam.csv reads")));
         let head = word(&rec, 0);
         assert_eq!(head & 0x100, 0x100, "not an `ai` recording");
         let count = head & 0xff;
