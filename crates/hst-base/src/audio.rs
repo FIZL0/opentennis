@@ -986,6 +986,13 @@ fn reopened(mut reopened: MessageReader<bevy::audio::AudioOutputReopened>, sound
     }
 }
 
+/// B1138/T164a: a test run (`--shot`, or an unattended runner's `HST_BG`) plays no sound and opens no audio output, unless
+/// `HST_AUDIO=1` turns its sound back on (as it does for tools/pcsx2-hst.sh's copies)
+pub fn silent_test_run(shot: bool) -> bool {
+    let test_run = shot || std::env::var_os("HST_BG").is_some();
+    test_run && std::env::var("HST_AUDIO").as_deref() != Ok("1")
+}
+
 fn start(mut commands: Commands, args: Res<Args>, mut streams: ResMut<Assets<Stream>>) {
     let Ok(mut iso) = Iso::open(&args.iso) else { return };
     let sound = Sound(Arc::new(Mutex::new(mix(&mut iso))));
@@ -999,8 +1006,8 @@ fn start(mut commands: Commands, args: Res<Args>, mut streams: ResMut<Assets<Str
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(crate::voices::import_waiting);
     // B1138: `--shot` and unattended runner windows (HST_BG) open no audio output at all, like a machine with no
-    // sound device
-    if args.shot.is_none() && std::env::var_os("HST_BG").is_none() {
+    // sound device (main.rs opens no output device for them either)
+    if !silent_test_run(args.shot.is_some()) {
         commands.spawn(AudioPlayer(streams.add(Stream(sound.0.clone()))));
     }
     if let Some((xb, hd, program, key)) = &args.sound {
