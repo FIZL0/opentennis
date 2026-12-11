@@ -834,11 +834,14 @@ pub struct Gallery {
     hits: i32,
     /// The takes' lengths in ticks: "This is it!" keys 0 and 1, the match's end won and lost.
     takes: [u32; 4],
+    /// The build the match plays by (how many applause shouts take turns, `Build::applause_shouts`).
+    #[serde(default)]
+    pub build: crate::build::Build,
 }
 
 impl Default for Gallery {
     fn default() -> Self {
-        Gallery { cheering: false, pending: false, start: 0, next: 0, stand: 0, count: 0, event: None, wait: 0, chain: false, last: [-1; 7], sounding: 0, checked: false, line: 0, hits: 0, takes: [0; 4] }
+        Gallery { cheering: false, pending: false, start: 0, next: 0, stand: 0, count: 0, event: None, wait: 0, chain: false, last: [-1; 7], sounding: 0, checked: false, line: 0, hits: 0, takes: [0; 4], build: crate::build::Build::Us }
     }
 }
 
@@ -943,7 +946,7 @@ impl Gallery {
         }
         if players >= 2 {
             self.this_is_it(court, watch.near, &mut out, roll);
-            self.react(game, &mut out, roll);
+            self.react(players, game, &mut out, roll);
         }
         // a new hit: the next shot gets its own check (after this tick's, so the hit's own tick sees the old flag)
         if watch.hits != self.hits {
@@ -971,7 +974,7 @@ impl Gallery {
 
     /// The pending reaction's turn: counted down, played when due, then its follow-up set. While a line sounds it is
     /// dropped instead (the after-match cheers and sigh wait).
-    fn react(&mut self, game: bool, out: &mut Vec<(Play, i32)>, roll: &mut impl FnMut() -> u32) {
+    fn react(&mut self, players: u32, game: bool, out: &mut Vec<(Play, i32)>, roll: &mut impl FnMut() -> u32) {
         if self.wait < 1 {
             return;
         }
@@ -997,7 +1000,7 @@ impl Gallery {
                 out.extend([0, 3, 6].map(|s| (play(slot::GALLERY, e, key, CROWD), STANDS[s])));
             }
             APPLAUSE_SHOUT | GROAN_SHOUT => {
-                let key = turn(e as usize, if e == APPLAUSE_SHOUT { 3 } else { 2 });
+                let key = turn(e as usize, if e == APPLAUSE_SHOUT { self.build.applause_shouts(players) } else { 2 });
                 out.push((play(slot::GALLERY, e, key, SHOUT), STANDS[(roll() >> 16 & 7) as usize]));
             }
             // the game picks WON when the shown side is the winner, else LOST: the ceremony's event says the same

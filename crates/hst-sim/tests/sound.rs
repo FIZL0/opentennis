@@ -1076,6 +1076,27 @@ fn gallery_match_end() {
     }
 }
 
+/// The applause shouts (program 5) take turns: keys 0, 1, 2, 0, … from the US crowd, singles or doubles, and from
+/// the Japanese doubles crowd; keys 0, 1, 0, … from the Japanese singles crowd, whose banks have no key 2 (B1121:
+/// the Japanese game, its shout poked over and over in a singles match, plays keys 0 and 1 in turn).
+#[test]
+fn applause_shouts_take_turns() {
+    let mut rng = hst_sim::rng::Mt::new(5);
+    let mut roll = || rng.next();
+    for (build, players, keys) in [(hst_sim::build::Build::Us, 2, [0, 1, 2, 0, 1]), (hst_sim::build::Build::Us, 4, [0, 1, 2, 0, 1]), (hst_sim::build::Build::Japan, 4, [0, 1, 2, 0, 1]), (hst_sim::build::Build::Japan, 2, [0, 1, 0, 1, 0])] {
+        let mut g = sound::Gallery::default();
+        g.build = build;
+        let mut got = Vec::new();
+        for _ in 0..keys.len() {
+            g.point(sound::Reaction { cheer: false, event: Some(sound::event::APPLAUSE), chain: true }, &mut roll);
+            for _ in 0..300 {
+                got.extend(g.step(8, players, false, &sound::Watch::default(), &mut roll).into_iter().filter(|(p, _)| p.program == sound::event::APPLAUSE_SHOUT).map(|(p, _)| p.key));
+            }
+        }
+        assert_eq!(got, keys, "{build:?} with {players} players");
+    }
+}
+
 /// B678: a counting stand-in for the court generator: every draw returns `n << 16` for the next `n` (so the stand is
 /// `n & 7`) and the draws are counted.
 fn counted(draws: &std::cell::Cell<u32>) -> impl FnMut() -> u32 + '_ {

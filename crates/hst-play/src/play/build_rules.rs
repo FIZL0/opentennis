@@ -37,6 +37,7 @@ pub(super) fn apply(g: &mut Game, build: Build) {
         }
     }
     g.finish.no_counter = !build.counter();
+    g.gallery.build = build;
     // M183: the timing the sim plays by (the European program's 50 Hz one): every relaunch keeps the flight's build
     g.flight.build = build;
     g.hit_flight.build = build;
