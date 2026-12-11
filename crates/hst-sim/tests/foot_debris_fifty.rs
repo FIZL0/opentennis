@@ -3,9 +3,11 @@
 //!
 //! Recordings, git-ignored, in `fixtures/b1131/` (`tools/record_foot.py 8 <n> <out> extras` from the European bot
 //! match state `fixtures/m169/eu-bot-late.p2s`, court 6, an instant replay forced after every point):
-//! `dive_clods_eu.bin` (`FOOT_DEBRIS=dirt FOOT_FROM=78420`, 80 frames, one dive), `dive_clods2_eu.bin`
-//! (`FOOT_DEBRIS=dirt FOOT_FROM=83450`, 200 frames, three dives, two groups up at once) and `dive_blades_eu.bin`
-//! (`FOOT_DEBRIS=grass FOOT_FROM=78420`, 80 frames). Each frame is laid out as `foot_s05g.bin` (tests/foot.rs).
+//! `dive_clods_eu.bin` (`FOOT_DEBRIS=dirt FOOT_FROM=78420`, 80 frames, one dive), `dive_clods2_eu.bin` (`83450`, 200
+//! frames, three dives, two groups up at once), `dive_clods3_eu.bin` (`76820`, 40), `dive_clods4_eu.bin` (`82300`,
+//! 45), and on the grass court as it is `dive_blades_eu.bin` (`FOOT_DEBRIS=grass FOOT_FROM=73870`, 40, one dive) and
+//! `dive_blades2_eu.bin` (`80670`, 70, two dives). Each frame is laid out as `foot_s05g.bin` (tests/foot.rs). Blades
+//! fall by their row's sink, not gravity: they play the same on either build.
 
 
 use hst_data::{exe, fixture};
