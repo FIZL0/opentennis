@@ -3,9 +3,9 @@
 //! root and fine tune — every voice's SPU pitch register equals our pitch, every sounding voice stepped from its
 //! key-on with our `Voice` reaches PCSX2's decoder and envelope state, and every voice's L/R volume is our `Level`.
 //! Each release against its own states: US `fixtures/spu_s0{3,4,5}.csv` (save slots 3–5), European
-//! `fixtures/m169/spu_eu_late.csv` (`eu-bot-late.p2s`, `--shift 14d00`), Japanese `fixtures/m163a1a/spu_jp_intro.csv`
-//! (`jp-bot-intro.p2s`, `--shift 2140`; both with `--xb` an xbdump of that disc). The other states of those matches
-//! keyed voices from banks the script can't name. Skips without the ISO or the fixtures.
+//! `fixtures/m169/spu_eu_{late,start}.csv` (`eu-bot-late.p2s`, `eu-bot-start.p2s`, `--shift 14d00`), Japanese
+//! `fixtures/m163a1a/spu_jp_{intro,match}.csv` (`jp-bot-intro.p2s`, `jp-bot-match.p2s`, `--shift 2140`; both with `--xb`
+//! an xbdump of that disc). Skips without the ISO or the fixtures.
 
 use hst_data::exe::Release;
 use hst_data::fixture;
@@ -18,8 +18,8 @@ fn key_ons_pitch_and_voices_match_save_states() {
         // per release: its boot program, its states and the least key-ons, pitch registers, voices and volumes
         let (elf, states, least): (_, &[&str], [usize; 4]) = match disc.release {
             Release::Us => ("SCUS_976.10", &["spu_s03.csv", "spu_s04.csv", "spu_s05.csv"], [51, 101, 10, 10]),
-            Release::Europe => ("SCES_545.35", &["m169/spu_eu_late.csv"], [3, 21, 16, 23]),
-            Release::Japan => ("SCPS_151.13", &["m163a1a/spu_jp_intro.csv"], [4, 24, 14, 20]),
+            Release::Europe => ("SCES_545.35", &["m169/spu_eu_late.csv", "m169/spu_eu_start.csv"], [4, 46, 16, 23]),
+            Release::Japan => ("SCPS_151.13", &["m163a1a/spu_jp_intro.csv", "m163a1a/spu_jp_match.csv"], [6, 39, 22, 34]),
         };
         let mut iso = disc.iso();
         let table = exe::pitch_table(&iso.read("MODULES2/SG2IOPM1.IRX").unwrap()).unwrap();
