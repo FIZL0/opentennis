@@ -41,6 +41,9 @@ const VOICES: &[Release] = &[Release::Us, Release::Europe];
 /// shout key (`gallery_banks_have_every_call`).
 const GALLERY: &[Release] = &[Release::Us, Release::Europe];
 
+/// A sequence's own volume, as a play that isn't placed keys on at.
+const FULL_SEQ: u32 = 0x7f;
+
 const CONTACTS: usize = 4 + 0x290 * 2 + 0x40;
 const FIX: usize = CONTACTS + 6 * 0x50;
 
@@ -793,7 +796,9 @@ fn umpire_calls_match_the_game() {
 /// point is applauded (program 0 key 0 from three stands) on the point's tick and cheered (program 10) from 31 ticks
 /// on; the two ground-stroke winners are cheered at once. Every cheer has the key, volume, stand and pitch range
 /// `sound::Gallery` gives; the cheers go round the stands, 12–40 ticks apart, until the next serve is set up. The
-/// stands and gaps are the game's random numbers, so they are checked by rule, not one for one.
+/// stands and gaps are the game's random numbers, so they are checked by rule, not one for one. Each cheer's second
+/// key-on, 17–18 ticks on, has its first's pitch and its second note's level at the first's stand; on the Japanese
+/// match every cheer's second key-on is heard, and a new cheer can key on in that same frame.
 #[test]
 fn gallery_matches_the_game() {
     for disc in discs::present() {
@@ -809,9 +814,9 @@ fn gallery_matches_the_game() {
         let bank = Bank::parse(&hd).unwrap();
         const AT: u32 = 1070656;
         let s = samples(&data, 0x330);
-        // first key-ons of gallery plays in frame k: program, key, L/R, pitch scale (a tone of program 9 key k + 1
-        // is also program 10 key k: taken as 10)
-        let heard = |k: usize| -> Vec<(u8, u8, [i16; 2], u32)> {
+        // first key-ons of gallery plays in frame k: program, key, L/R, pitch scale, voice (a tone of program 9 key
+        // k + 1 is also program 10 key k: taken as 10)
+        let heard = |k: usize| -> Vec<(u8, u8, [i16; 2], u32, u32)> {
             let x = &s[k];
             let mut out = Vec::new();
             for c2 in x.cmds.iter().filter(|c| c[0] == 2 && c[3] != 8) {
@@ -822,25 +827,28 @@ fn gallery_matches_the_game() {
                 }
                 let first = |p: usize, k: usize| bank.key_ons(p, k).and_then(|e| e.first().copied()).filter(|e| bank.tone(e.set as usize, e.note).is_some_and(|t| t.adsr() == (c2[2] as u16, c2[3] as u16) && AT + t.sample() as u32 == c3[2]));
                 if let Some((p, key)) = [10, 0, 1, 5, 6].into_iter().flat_map(|p| (0..8).map(move |k| (p, k))).find(|&(p, k)| first(p, k).is_some()) {
-                    out.push((p as u8, key as u8, [c1[2] as i16, c1[3] as i16], c4[3] & 0xffff));
+                    out.push((p as u8, key as u8, [c1[2] as i16, c1[3] as i16], c4[3] & 0xffff, c2[1]));
                 }
             }
             out
         };
-        let level = |p: u8, key: u8, angle: i32, volume: i32| {
-            let e = bank.key_ons(p as usize, key as usize).unwrap()[0];
+        // the level of note `n` of a play's sequence at sequence volume `seq`
+        let note_level = |p: u8, key: u8, n: usize, seq: [u32; 2]| {
+            let e = bank.key_ons(p as usize, key as usize).unwrap()[n];
             let (t, set) = (bank.tone(e.set as usize, e.note).unwrap(), bank.set_volume(e.set as usize).unwrap());
-            let mut l = Level { seq: sound::stereo(volume, angle, &court.stereo).map(|x| x as u32), bank: bank_volume, velocity: e.velocity as u32, pan: [0x40; 3], ..Default::default() };
+            let mut l = Level { seq, bank: bank_volume, velocity: e.velocity as u32, pan: [0x40; 3], ..Default::default() };
             l.tone(set, t, &court.gain);
             l.volume(&court.pan)
         };
+        let placed = |volume: i32, angle: i32| sound::stereo(volume, angle, &court.stereo).map(|x| x as u32);
+        let level = |p: u8, key: u8, angle: i32, volume: i32| note_level(p, key, 0, placed(volume, angle));
         let points = |k: usize| [u(s[k].hit, 0x68 + 0x24), u(s[k].hit, 0x68 + 0x28)];
         let mut seed = 1u32;
         let mut roll = move || {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
             seed
         };
-        let (mut gallery, mut errors, mut odd) = (sound::Gallery::default(), 0, 0);
+        let (mut gallery, mut errors) = (sound::Gallery::default(), 0);
         let japan = disc.release == Release::Japan;
         // from the US match's first point, the Japanese one's first serve
         let start = if japan { (1..s.len()).find(|&k| u(s[k].hit, 0x68 + 0x20) == 1).unwrap() } else { 900 };
@@ -848,6 +856,9 @@ fn gallery_matches_the_game() {
         // per voice: sample, program, key, angle, volume
         type Call = (usize, u8, u8, i32, i32);
         let (mut want, mut got): (Vec<Call>, Vec<Call>) = (Vec::new(), Vec::new());
+        // per heard play: its pitch scale, whether its pitch came the frame after, and whether its second key-on
+        // has been heard
+        let (mut pitch, mut split, mut second): (Vec<u32>, Vec<bool>, Vec<bool>) = (Vec::new(), Vec::new(), Vec::new());
         for k in 1..s.len() {
             if s[k].rally[0] == 0 && s[k - 1].rally[0] == 1 {
                 gallery.hush();
@@ -867,21 +878,39 @@ fn gallery_matches_the_game() {
             for (p, angle) in gallery.step(rec.court as u8, rec.players, false, &sound::Watch::default(), &mut roll) {
                 want.push((k + 1, p.program, p.key, angle, p.volume));
             }
-            // (the second key-on of a cheer, 18 ticks on, is the same tone)
-            let first: Vec<_> = heard(k).into_iter().filter(|&(p, key, ..)| k > start && !got.iter().any(|g| (if japan { 17 } else { 18 }..=18).contains(&(k - g.0)) && (g.1, g.2) == (p, key))).collect();
-            for (p, key, lr, scale) in first {
+            // (the second key-on of a cheer, 18 ticks on, is the same tone at the same pitch, its second note's
+            // level at the first's bearing; a new cheer can start in that frame too, 17 or 18 ticks after the last)
+            let mut first = Vec::new();
+            for x in heard(k).into_iter().filter(|_| k > start) {
+                let (p, key, lr, scale, _) = x;
+                let of = (0..got.len()).find(|&i| !second[i] && (if japan { 17 } else { 18 }..=18).contains(&(k - got[i].0)) && (got[i].1, got[i].2) == (p, key) && pitch[i] == scale);
+                match of {
+                    Some(i) if bank.key_ons(p as usize, key as usize).unwrap().len() > 1 => {
+                        assert_eq!(lr, note_level(p, key, 1, placed(got[i].4, got[i].3)), "frame {k}: second key-on of {:?}", got[i]);
+                        second[i] = true;
+                    }
+                    _ => first.push(x),
+                }
+            }
+            for (p, key, lr, scale, voice) in first {
                 let [angle, _, volume] = s[k].play;
+                // a Japanese cheer can key on at pitch 1, its pitch set the frame after (the pitch its second key-on
+                // takes); some of those at the sequence's own level (unplaced, centred): then it is at the frame's play
+                let late = s.get(k + 1).and_then(|n| n.cmds.iter().find(|c| c[0] == 4 && c[1] == voice)).map(|c| c[3] & 0xffff);
+                let late = late.filter(|_| japan && p == 10 && scale == 0x1000);
+                let scale = late.unwrap_or(scale);
+                pitch.push(scale);
+                split.push(late.is_some());
+                second.push(false);
+                if late.is_some() && lr == note_level(p, key, 0, [FULL_SEQ; 2]) {
+                    got.push((k, p, key, angle, volume));
+                    continue;
+                }
                 let angle = if p == 0 { [0, 225, 135].into_iter().find(|&a| level(p, key, a, volume) == lr).unwrap() } else { angle };
                 // in singles another play can follow the crowd's in its frame (the Japanese match): then it is at a
                 // stand, at the cheer's or the crowd's volume
                 let stands = [0, 180, 45, 225, 90, 270, 135, 325].into_iter().flat_map(|a| [115, 0x4c].map(|v| (a, v))).filter(|_| japan);
-                let Some((angle, volume)) = std::iter::once((angle, volume)).chain(stands).find(|&(a, v)| level(p, key, a, v) == lr) else {
-                    // a few Japanese key 3 cheer tones come at a level no stand gives, some after the crowd is hushed:
-                    // not the rolling cheer, counted and left out
-                    assert!(japan && (p, key) == (10, 3), "frame {k}: {lr:?} of program {p} key {key} at no stand");
-                    odd += 1;
-                    continue;
-                };
+                let (angle, volume) = std::iter::once((angle, volume)).chain(stands).find(|&(a, v)| level(p, key, a, v) == lr).unwrap_or_else(|| panic!("frame {k}: {lr:?} of program {p} key {key} at no stand"));
                 if p == 10 {
                     assert!((0xe00..=0x1400).contains(&scale), "frame {k}: pitch {scale:#x}");
                 }
@@ -892,9 +921,8 @@ fn gallery_matches_the_game() {
         eprintln!("gallery model {want:?}");
         let set_up = |from: usize, to: usize| (from..to).find(|&k| k < s.len() && s[k].rally[0] == 0 && s[k - 1].rally[0] == 1).unwrap_or(s.len());
         if japan {
-            // the stands, gaps and the applause's key are the game's random numbers; the cheer goes round the stands
-            // as on the US match, but a few more key 3 cheers come at bearings off the stands (`odd`)
-            eprintln!("points {decided:?}, {odd} cheers off the stands");
+            // the first stand, the gaps and the applause's key are the game's random numbers
+            eprintln!("points {decided:?}");
             assert!(decided.len() >= 5 && decided.iter().any(|d| d.1 == Some(sound::event::APPLAUSE)) && decided.iter().any(|d| d.1 == Some(sound::event::GROAN)));
             for (i, &(from, event)) in decided.iter().enumerate() {
                 let to = decided.get(i + 1).map_or(s.len(), |d| d.0);
@@ -919,10 +947,22 @@ fn gallery_matches_the_game() {
                 for (i, x) in g.iter().enumerate() {
                     assert_eq!((x.2, x.4), ([0, 2, 3][i.min(2)], 115), "{x:?}");
                 }
+                // round the stands (a level can't tell front from back: the next stand gives the same level), 12–40
+                // ticks apart (in vsyncs, as the recording dropped frames; the first can come late, as above)
+                const STANDS: [i32; 8] = [0, 180, 45, 225, 90, 270, 135, 325];
+                let heard_at = |c: &Call, stand: usize| level(c.1, c.2, c.3, c.4) == level(c.1, c.2, STANDS[stand % 8], 115);
+                assert!((0..8).any(|first| g.iter().enumerate().all(|(i, c)| heard_at(c, first + i))), "{g:?}");
+                for (i, p) in g.windows(2).enumerate() {
+                    // a key-on whose pitch came the frame after can be a frame off
+                    let at = |c: &Call| got.iter().position(|x| x == c).unwrap();
+                    let early = if i == 0 && event.is_some() { 2 } else { 0 } + split[at(p[1])] as u32;
+                    assert!((12 - early..=40 + split[at(p[0])] as u32).contains(&(s[p[1].0].vsync - s[p[0].0].vsync)), "{p:?}");
+                }
                 assert!(g.last().unwrap().0 < set_up(from, to));
             }
-            // (5 in the recording: one with its second key-on)
-            assert!(odd <= 5);
+            // every cheer's second key-on came
+            let missing: Vec<_> = got.iter().zip(&second).filter(|(g, done)| g.1 == 10 && !**done && g.0 + 20 < s.len()).collect();
+            assert!(missing.is_empty(), "{missing:?}");
             continue;
         }
         // the applause, as given
