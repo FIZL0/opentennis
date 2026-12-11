@@ -9,12 +9,35 @@ use hst_data::fixture;
 use hst_data::{exe, snd::{Bank, Level}, xb::Archive};
 use hst_sim::sound::{self, Bounces};
 
-/// The releases whose court sound bank (`co_se10`: its tones, where they sit) the US match's recordings hold for:
-/// the European disc has the US one; the Japanese disc's differs (fewer of its tones match the key-ons).
-const COURT_BANK: &[Release] = &[Release::Us, Release::Europe];
-/// The releases whose players' voice banks the recordings hold for: each release has voices of its own.
-const VOICES: &[Release] = &[Release::Us];
-/// The releases whose gallery (crowd) banks are the US ones: the Japanese disc's lack calls the US crowd makes.
+/// The Japanese bot match (`tools/record_sound.py 8 7000 … hits` on the Japanese game from
+/// `fixtures/m163a1a/jp-bot-match.p2s`: court 2, singles, characters 0 and 1): its court sound banks differ from the
+/// US ones (fewer of its tones match the US key-ons), so its court and gallery checks read its own match.
+const JAPAN_HITS: &str = "m163a1a/jp-hits.bin";
+/// A release's recording for the court-bank checks.
+struct Recorded {
+    name: &'static str,
+    /// The size of its hit block (`samples`).
+    extra: usize,
+    court: u32,
+    /// The court surface's collision material (court 10's 1, court 2's 34).
+    surface: u8,
+    /// Players in the match (doubles 4).
+    players: u32,
+}
+
+/// Each release's court-bank recording: `us` (`sound_s05.bin` or a `hits` one) on the US and European discs (the
+/// European disc has the US banks), [`JAPAN_HITS`] on the Japanese one.
+fn court_recording(disc: &fixture::Disc, us: &'static str) -> Recorded {
+    match disc.release {
+        Release::Japan => Recorded { name: JAPAN_HITS, extra: 0x330, court: 2, surface: 34, players: 2 },
+        _ => Recorded { name: us, extra: if us.starts_with("hits") { 0x330 } else { 0 }, court: 10, surface: 1, players: 4 },
+    }
+}
+/// The releases whose players' voice banks a recording holds (the US disc's in `hits_s05`/`hits_s04`, the European
+/// disc's in `m169/eu-hits.bin`): each release has voices of its own.
+const VOICES: &[Release] = &[Release::Us, Release::Europe];
+/// The releases whose gallery (crowd) banks have every call the US crowd makes: the Japanese singles banks lack one
+/// shout key (`gallery_banks_have_every_call`).
 const GALLERY: &[Release] = &[Release::Us, Release::Europe];
 
 const CONTACTS: usize = 4 + 0x290 * 2 + 0x40;
@@ -70,11 +93,16 @@ struct Court {
     base: u32,
 }
 
-const BASE: u32 = 0x7f1c0; // where slot 5 has co_se10 in SPU RAM (spu_s05.csv)
+const BASE: u32 = 0x7f1c0; // where slot 5 has co_se10 in SPU RAM (spu_s05.csv); the Japanese match its co_se02 too
 
 impl Court {
-    /// The recording `name` and the court on `disc`; `None` (test skipped) without the recording.
+    /// The recording `name` and court 10 on `disc`; `None` (test skipped) without the recording.
     fn load(name: &str, disc: &fixture::Disc) -> Option<(Vec<u8>, Self)> {
+        Self::load_on(name, disc, 10)
+    }
+
+    /// The recording `name` and court `n`'s sound bank on `disc` (at [`BASE`]).
+    fn load_on(name: &str, disc: &fixture::Disc, n: u32) -> Option<(Vec<u8>, Self)> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let Ok(data) = fixture::read(format!("{root}/fixtures/{name}")) else {
             fixture::skip(format_args!("recording missing, skipped"));
@@ -86,10 +114,10 @@ impl Court {
         let stereo = exe::stereo_tables(&elf).unwrap();
         let bank_volume = exe::bank_volumes(&elf).unwrap()[0];
         assert_eq!(bank_volume, 118);
-        let xb = iso.read("SND/COURT/C_SND10A.XB0").unwrap();
+        let xb = iso.read(&format!("SND/COURT/C_SND{n:02}A.XB0")).unwrap();
         let arc = Archive::parse(&xb).unwrap();
         let read = |name: &str| arc.read(arc.entries.iter().find(|e| e.name.replace('\\', "/").ends_with(name)).unwrap()).unwrap();
-        let (hd, bd) = (read("data/sound/SE/court/co_se10.hd"), read("data/sound/SE/court/co_se10.bd"));
+        let (hd, bd) = (read(&format!("data/sound/SE/court/co_se{n:02}.hd")), read(&format!("data/sound/SE/court/co_se{n:02}.bd")));
         Some((data, Self { pan, gain, stereo, bank_volume, hd, bd_len: bd.len() as u32, base: BASE }))
     }
 
@@ -134,31 +162,33 @@ impl Court {
 #[test]
 fn positional_sounds_match_the_game() {
     for disc in fixture::discs() {
-        if !COURT_BANK.contains(&disc.release) {
-            eprintln!("skipped on {}: its court sound bank differs from the recorded US one", disc.name());
-            continue;
-        }
         eprintln!("on {}", disc.name());
-        let Some((data, court)) = Court::load("sound_s05.bin", &disc) else { return };
-        let s = samples(&data, 0);
+        let rec = court_recording(&disc, "sound_s05.bin");
+        let Some((data, court)) = Court::load_on(rec.name, &disc, rec.court) else { return };
+        let s = samples(&data, rec.extra);
         let keyed = |x: &Sample| court.keyed(x, None);
         let gives = |k: &Key, play| court.gives_any(k, play);
         let (mut bounces, mut keys, mut missed) = (0, 0, 0);
         for w in s.windows(3) {
             let (a, b) = (&w[0], &w[1]);
             let n = u(b.ball, 0x224) as usize;
-            // a live bounce (first or second) on the court (material 1) plays at the contact point, volume 0x80, keyed
+            // a live bounce (first or second) on the court surface plays at the contact point, volume 0x80, keyed
             // this frame or the next (dead-ball bounces and other materials have their own keys and conditions: N3c4)
-            if n > u(a.ball, 0x224) as usize && n <= 2 && b.contacts[(n - 1) * 0x50 + 0x40] == 1 {
+            if n > u(a.ball, 0x224) as usize && n <= 2 && b.contacts[(n - 1) * 0x50 + 0x40] == rec.surface {
                 let pos = std::array::from_fn(|k| f32::from_bits(u(b.contacts, (n - 1) * 0x50 + 0x10 + 4 * k)));
                 let (angle, dist) = sound::place(pos);
                 let play = [angle, dist, sound::falloff(0x80, dist)];
-                assert!(w[1..].iter().flat_map(keyed).any(|k| gives(&k, play)), "bounce {n} at {pos:?}: {play:?}");
+                // (its key-on can carry the voice's unplaced volume, the L/R following the next frame: seen on the
+                // Japanese match)
+                let unplaced = disc.release == Release::Japan && w[1..].iter().zip(&w[2..]).flat_map(|(x, next)| court.keyed(x, Some(next))).any(|k| gives(&k, play));
+                assert!(unplaced || w[1..].iter().flat_map(keyed).any(|k| gives(&k, play)), "bounce {n} at {pos:?}: {play:?}");
                 bounces += 1;
             }
-            // the recording only holds each frame's last play; a key-on of an earlier play that frame is not checkable
-            for k in keyed(b) {
-                if gives(&k, b.play) || gives(&k, a.play) {
+            // the recording only holds each frame's last play; a key-on of an earlier play that frame is not checkable,
+            // nor three or more voices starting one sample at once (court 2's ambience, not a positional play)
+            let now = keyed(b);
+            for k in now.iter().filter(|k| disc.release != Release::Japan || now.iter().filter(|x| x.1 == k.1).count() < 3) {
+                if gives(k, b.play) || gives(k, a.play) {
                     keys += 1;
                 } else {
                     missed += 1;
@@ -166,7 +196,10 @@ fn positional_sounds_match_the_game() {
             }
         }
         eprintln!("{bounces} bounces, {keys} court key-ons ({missed} of other plays)");
-        assert!(bounces >= 10 && keys >= 60 && keys > 2 * missed);
+        // court 2 has more plays the recording can't place (a sample keyed every 38 frames at its own level, a hit's
+        // first tones under its crisp one)
+        let other = if disc.release == Release::Japan { 1 } else { 2 };
+        assert!(bounces >= 10 && keys >= 60 && keys > other * missed);
     }
 }
 
@@ -176,13 +209,10 @@ fn positional_sounds_match_the_game() {
 #[test]
 fn hit_sounds_match_the_game() {
     for disc in fixture::discs() {
-        if !COURT_BANK.contains(&disc.release) {
-            eprintln!("skipped on {}: its court sound bank differs from the recorded US one", disc.name());
-            continue;
-        }
         eprintln!("on {}", disc.name());
-        let Some((data, court)) = Court::load("hits_s05.bin", &disc) else { return };
-        let s = samples(&data, 0x330);
+        let rec = court_recording(&disc, "hits_s05.bin");
+        let Some((data, court)) = Court::load_on(rec.name, &disc, rec.court) else { return };
+        let s = samples(&data, rec.extra);
         let i = |b: &[u8], o: usize| u(b, o) as i32;
         // hit block: effects state from +0xb8, rally from 0x423040 at 0x68, players 0 and 1 from +0x3e90 at 0xf0
         let (fx, rally, players) = (|o: usize| o - 0xb8, 0x68, |p: usize, o: usize| 0xf0 + 0x120 * p + o - 0x3e90);
@@ -210,25 +240,41 @@ fn hit_sounds_match_the_game() {
                 solo: i(h, 0x48 + 4) == 1,
             };
             // the ball where it was hit, this frame or the last: the recorded play (hit sounds, or the flight sound
-            // started after them) has its bearing and distance
-            let (angle, dist) = s[k - 1..=k]
+            // started after them) has its bearing and distance; either frame's place may be the hit's
+            let places: Vec<(i32, i32)> = s[k - 1..=k]
                 .iter()
                 .map(|x| sound::place(std::array::from_fn(|j| f32::from_bits(u(x.ball, 0xe0 + 4 * j)))))
-                .find(|&(angle, dist)| s[k..=k + 1].iter().any(|x| x.play[..2] == [angle, dist]))
-                .unwrap_or_else(|| panic!("hit {n} at frame {k}: no play at the ball, {:?}", s[k].play));
+                .filter_map(|(angle, dist)| {
+                    // on the Japanese match a hit at the listener's feet played 1 m out at the ball's bearing
+                    let near = |x: &&Sample| x.play[0] == angle && dist == 0 && x.play[1] == 1 && disc.release == Release::Japan;
+                    s[k..=k + 1].iter().find(|x| x.play[..2] == [angle, dist]).or_else(|| s[k..=k + 1].iter().find(near)).map(|x| (angle, x.play[1]))
+                })
+                .take(if disc.release == Release::Japan { 2 } else { 1 })
+                .collect();
+            assert!(!places.is_empty(), "hit {n} at frame {k}: no play at the ball, {:?}", s[k].play);
             // a hit's key-on can carry the voice's unplaced volume, its L/R following the next frame
             let window: Vec<Key> = (k..=k + 1).flat_map(|j| court.keyed(&s[j], Some(&s[j + 1]))).collect();
-            let keyed = |pl: &sound::Play| {
+            let keyed_at = |(angle, dist): (i32, i32), pl: &sound::Play| {
                 let play = [angle, dist, sound::falloff(pl.volume, dist)];
                 window.iter().filter(|w| court.gives(w, play, [(pl.program as usize, pl.key as usize)])).count()
             };
             // ponytail: slot 9 (framed hits) is the character's bank, not recorded here — its plays are not checked
-            let court_plays = |hit| sound::hit_sounds(&hit).into_iter().filter(|pl| pl.slot == 0).collect::<Vec<_>>();
-            let Some(plays) = [false, true].map(|r| court_plays(hit(r))).into_iter().find(|p| p.iter().all(|pl| keyed(pl) > 0)) else {
+            // the Japanese build plays the crisp tone (program 6 key 4) at 0x20, not 0x62
+            let crisp = |pl: sound::Play| match (pl.program, pl.key, pl.volume) {
+                (6, 4, 0x62) if disc.release == Release::Japan => sound::Play { volume: 0x20, ..pl },
+                _ => pl,
+            };
+            let court_plays = |hit| sound::hit_sounds(&hit).into_iter().filter(|pl| pl.slot == 0).map(crisp).collect::<Vec<_>>();
+            let Some((place, plays)) = [false, true]
+                .map(|r| court_plays(hit(r)))
+                .into_iter()
+                .flat_map(|p| places.iter().map(move |&at| (at, p.clone())))
+                .find(|(at, p)| p.iter().all(|pl| keyed_at(*at, pl) > 0))
+            else {
                 panic!("hit {n} at frame {k}: {:?} / {:?} not keyed in {window:x?}", hit(false), court_plays(hit(false)))
             };
             for pl in &plays {
-                keys += keyed(pl);
+                keys += keyed_at(place, pl);
                 if pl.speed != 1.0 {
                     let word = sound::speed_word(pl.speed);
                     assert!(s[k..k + 3].iter().flat_map(|x| &x.cmds).any(|c| c[0] == 4 && c[3] & 0xffff == word), "hit {n}: scale {word:#x}");
@@ -501,10 +547,18 @@ fn dive_thuds_match_the_game() {
 fn shouts_match_the_game() {
     for disc in fixture::discs() {
         if !VOICES.contains(&disc.release) {
-            eprintln!("skipped on {}: its players' voice banks are its own, recorded on the US disc only", disc.name());
+            eprintln!("skipped on {}: its players' voice banks are its own, and no doubles match of it is recorded", disc.name());
             continue;
         }
         eprintln!("on {}", disc.name());
+        if disc.release == Release::Europe {
+            // the European voices: a doubles match on court 6 (`m169/eu-hits.bin`, `record_sound.py … hits` from its
+            // late-match state, banks of `spu_eu_late.csv`)
+            // ponytail: its two reaction voices (73608, 75591) unchecked, no view recording of that run
+            let Some((sure, banks, dives, whiffs, calls, _)) = shouts("m169/eu-hits.bin", "m169/spu_eu_late.csv", &disc) else { return };
+            assert!(sure >= 6 && banks == 4 && dives == 6 && whiffs == 4 && calls == 0);
+            continue;
+        }
         let Some((sure, banks, dives, whiffs, calls, reactions)) = shouts("hits_s05.bin", "spu_s05.csv", &disc) else { return };
         assert!(sure >= 10 && banks == 4 && dives == 2 && whiffs == 1 && calls == 3);
         // the one reaction voice `rng::shared_draws_like_the_game` draws from the port: player 1's program 7 key 1 on
@@ -593,21 +647,23 @@ fn shouts(recording: &str, spu: &str, disc: &fixture::Disc) -> Option<(i32, usiz
         let p = i(h, rally + 0x18) as usize;
         launches.push((k, p));
         let rec = fx(0xd8 + 8 * p);
-        let hit = sound::Hit {
+        let hit = |strong_toss| sound::Hit {
             branch: h[rec + 5],
             grade: h[rec + 4],
             offset: i(h, rec),
             kind: i(h, fx(0xd0)),
             framed: h[fx(0xbc)] != 0,
             dull: h[fx(0xbd)] != 0,
-            strong_toss: i(h, 0xf0 + 0x3ea0 - 0x3e90) == 1,
+            strong_toss,
             ..Default::default()
         };
-        if hit.branch == 3 {
+        if h[rec + 5] == 3 {
             continue;
         }
+        // the toss is the hitter's own: players 0 and 1 are recorded; another server's toss may be either
+        let toss = (p < 2).then(|| i(h, 0xf0 + 0x120 * p + 0x3ea0 - 0x3e90) == 1);
         let c = i(h, 0x50 + 4 * p);
-        check(k, p, sound::stroke_shout(&hit, c, 4, || 99), sound::stroke_shout(&hit, c, 4, || 0));
+        check(k, p, sound::stroke_shout(&hit(toss == Some(true)), c, 4, || 99), sound::stroke_shout(&hit(toss != Some(false)), c, 4, || 0));
     }
     eprintln!("{sure} certain shouts, {chance} by chance, {dives} dives, {quiet} quiet strokes; banks {bank_of:?}");
     // a missed swing shouts program 4 at its contact pose, 8–10 frames after the miss, unless the player's previous
@@ -740,18 +796,15 @@ fn umpire_calls_match_the_game() {
 #[test]
 fn gallery_matches_the_game() {
     for disc in fixture::discs() {
-        if !GALLERY.contains(&disc.release) {
-            eprintln!("skipped on {}: its gallery banks lack calls the recorded US crowd makes", disc.name());
-            continue;
-        }
         eprintln!("on {}", disc.name());
-        let Some((data, court)) = Court::load("hits_s05.bin", &disc) else { return };
+        let rec = court_recording(&disc, "hits_s05.bin");
+        let Some((data, court)) = Court::load_on(rec.name, &disc, rec.court) else { return };
         let mut iso = disc.iso();
         let bank_volume = exe::bank_volumes(&iso.read("SCUS_976.10").unwrap()).unwrap()[6];
-        let xb = iso.read("SND/COURT/C_SND10A.XB0").unwrap();
+        let xb = iso.read(&format!("SND/COURT/C_SND{:02}A.XB0", rec.court)).unwrap();
         let arc = Archive::parse(&xb).unwrap();
         let read = |name: &str| arc.read(arc.entries.iter().find(|e| e.name.replace('\\', "/").ends_with(name)).unwrap()).unwrap();
-        let (hd, bd) = (read("galsg10a.hd"), read("galsg10a.bd"));
+        let (hd, bd) = (read(&format!("galsg{:02}a.hd", rec.court)), read(&format!("galsg{:02}a.bd", rec.court)));
         let bank = Bank::parse(&hd).unwrap();
         const AT: u32 = 1070656;
         let s = samples(&data, 0x330);
@@ -786,7 +839,11 @@ fn gallery_matches_the_game() {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
             seed
         };
-        let (mut gallery, mut errors) = (sound::Gallery::default(), 0);
+        let (mut gallery, mut errors, mut odd) = (sound::Gallery::default(), 0, 0);
+        let japan = disc.release == Release::Japan;
+        // from the US match's first point, the Japanese one's first serve
+        let start = if japan { (1..s.len()).find(|&k| u(s[k].hit, 0x68 + 0x20) == 1).unwrap() } else { 900 };
+        let mut decided: Vec<(usize, Option<u8>)> = Vec::new();
         // per voice: sample, program, key, angle, volume
         type Call = (usize, u8, u8, i32, i32);
         let (mut want, mut got): (Vec<Call>, Vec<Call>) = (Vec::new(), Vec::new());
@@ -794,20 +851,36 @@ fn gallery_matches_the_game() {
             if s[k].rally[0] == 0 && s[k - 1].rally[0] == 1 {
                 gallery.hush();
             }
-            if points(k) != points(k - 1) {
+            if points(k) != points(k - 1) && !japan {
                 // the last hitter's branch (4 smash)
                 let branch = s[k].hit[0x20 + 8 * (u(s[k].rally, 8) as usize & 3) + 5];
                 gallery.point(sound::reaction(0, false, (branch == 4).then_some(false), &mut errors).unwrap(), &mut roll);
             }
-            for (p, angle) in gallery.step(10, 4, false, &sound::Watch::default(), &mut roll) {
+            // the Japanese match's points (not the score's reset after a game, nor those before its first serve): the
+            // applause or groan taken from the point's tick, the cheer with it unless groaned
+            if points(k) != points(k - 1) && japan && k > start && points(k) != [0, 0] {
+                let event = heard(k + 1).iter().find_map(|&(p, ..)| (p <= sound::event::GROAN).then_some(p));
+                gallery.point(sound::Reaction { cheer: event != Some(sound::event::GROAN), event, chain: false }, &mut roll);
+                decided.push((k, event));
+            }
+            for (p, angle) in gallery.step(rec.court as u8, rec.players, false, &sound::Watch::default(), &mut roll) {
                 want.push((k + 1, p.program, p.key, angle, p.volume));
             }
             // (the second key-on of a cheer, 18 ticks on, is the same tone)
-            let first: Vec<_> = heard(k).into_iter().filter(|&(p, key, ..)| k > 900 && !got.iter().any(|g| g.0 + 18 == k && (g.1, g.2) == (p, key))).collect();
+            let first: Vec<_> = heard(k).into_iter().filter(|&(p, key, ..)| k > start && !got.iter().any(|g| (if japan { 17 } else { 18 }..=18).contains(&(k - g.0)) && (g.1, g.2) == (p, key))).collect();
             for (p, key, lr, scale) in first {
                 let [angle, _, volume] = s[k].play;
                 let angle = if p == 0 { [0, 225, 135].into_iter().find(|&a| level(p, key, a, volume) == lr).unwrap() } else { angle };
-                assert_eq!(level(p, key, angle, volume), lr, "frame {k}");
+                // in singles another play can follow the crowd's in its frame (the Japanese match): then it is at a
+                // stand, at the cheer's or the crowd's volume
+                let stands = [0, 180, 45, 225, 90, 270, 135, 325].into_iter().flat_map(|a| [115, 0x4c].map(|v| (a, v))).filter(|_| japan);
+                let Some((angle, volume)) = std::iter::once((angle, volume)).chain(stands).find(|&(a, v)| level(p, key, a, v) == lr) else {
+                    // a few Japanese key 3 cheer tones come at a level no stand gives, some after the crowd is hushed:
+                    // not the rolling cheer, counted and left out
+                    assert!(japan && (p, key) == (10, 3), "frame {k}: {lr:?} of program {p} key {key} at no stand");
+                    odd += 1;
+                    continue;
+                };
                 if p == 10 {
                     assert!((0xe00..=0x1400).contains(&scale), "frame {k}: pitch {scale:#x}");
                 }
@@ -816,6 +889,41 @@ fn gallery_matches_the_game() {
         }
         eprintln!("gallery heard {got:?}");
         eprintln!("gallery model {want:?}");
+        let set_up = |from: usize, to: usize| (from..to).find(|&k| k < s.len() && s[k].rally[0] == 0 && s[k - 1].rally[0] == 1).unwrap_or(s.len());
+        if japan {
+            // the stands, gaps and the applause's key are the game's random numbers; the cheer goes round the stands
+            // as on the US match, but a few more key 3 cheers come at bearings off the stands (`odd`)
+            eprintln!("points {decided:?}, {odd} cheers off the stands");
+            assert!(decided.len() >= 5 && decided.iter().any(|d| d.1 == Some(sound::event::APPLAUSE)) && decided.iter().any(|d| d.1 == Some(sound::event::GROAN)));
+            for (i, &(from, event)) in decided.iter().enumerate() {
+                let to = decided.get(i + 1).map_or(s.len(), |d| d.0);
+                // the applause (keys 0..2) or groan (0..1) from the three stands at once, at the crowd's volume
+                let calls: Vec<_> = got.iter().filter(|g| g.0 == from + 1 && g.1 <= 1).collect();
+                match event {
+                    Some(e) => {
+                        assert_eq!(calls.iter().map(|g| g.3).collect::<Vec<_>>(), [0, 225, 135], "{calls:?}");
+                        assert!(calls.iter().all(|g| g.1 == e && g.2 == calls[0].2 && g.2 <= 2 - e && g.4 == 0x4c), "{calls:?}");
+                    }
+                    None => assert!(calls.is_empty()),
+                }
+                let g: Vec<_> = got.iter().filter(|g| g.1 == 10 && (from..to).contains(&g.0)).collect();
+                let w: Vec<_> = want.iter().filter(|w| w.1 == 10 && (from..to).contains(&w.0)).collect();
+                if event == Some(sound::event::GROAN) {
+                    assert!(g.is_empty(), "{g:?}");
+                    continue;
+                }
+                // the first on time (up to two frames late after the applause), keys as given, at 115
+                assert!(g.len() >= 4, "{g:?}");
+                assert!((w[0].0..=w[0].0 + if event.is_some() { 2 } else { 0 }).contains(&g[0].0), "{g:?} / {w:?}");
+                for (i, x) in g.iter().enumerate() {
+                    assert_eq!((x.2, x.4), ([0, 2, 3][i.min(2)], 115), "{x:?}");
+                }
+                assert!(g.last().unwrap().0 < set_up(from, to));
+            }
+            // (5 in the recording: one with its second key-on)
+            assert!(odd <= 5);
+            continue;
+        }
         // the applause, as given
         let applause = |v: &Vec<(usize, u8, u8, i32, i32)>| v.iter().filter(|g| g.1 == 0).cloned().collect::<Vec<_>>();
         assert_eq!(applause(&got), applause(&want));
@@ -841,14 +949,11 @@ fn gallery_matches_the_game() {
 }
 
 /// Every court's four gallery banks (archive A `galsg`, B `galdv`, crowd a/b) have the sequences `sound::Gallery`
-/// plays: cheer keys 0/2/3 (1/4/5 on court 5), applause 0..2, groan 0..1, shouts 5 (0..2) and 6 (0..1).
+/// plays: cheer keys 0/2/3 (1/4/5 on court 5), applause 0..2, groan 0..1, shouts 5 (0..2) and 6 (0..1). The
+/// Japanese disc's singles banks (`galsg`) have shout 5 keys 0..1 only, on every court.
 #[test]
 fn gallery_banks_have_every_call() {
     for disc in fixture::discs() {
-        if !GALLERY.contains(&disc.release) {
-            eprintln!("skipped on {}: its gallery banks lack calls the US crowd makes", disc.name());
-            continue;
-        }
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         for n in 1..=11 {
@@ -863,7 +968,8 @@ fn gallery_banks_have_every_call() {
                     let cheer = if n == 5 { [1, 4, 5] } else { [0, 2, 3] };
                     let calls = cheer.map(|k| (10, k)).into_iter().chain([(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (5, 0), (5, 1), (5, 2), (6, 0), (6, 1)]);
                     for (p, k) in calls {
-                        assert!(bank.key_ons(p, k).is_some_and(|e| !e.is_empty()), "{name}: program {p} key {k}");
+                        let lacks = !GALLERY.contains(&disc.release) && set == "sg" && (p, k) == (5, 2);
+                        assert_eq!(bank.key_ons(p, k).is_some_and(|e| !e.is_empty()), !lacks, "{name}: program {p} key {k}");
                     }
                 }
             }
