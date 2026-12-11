@@ -113,34 +113,23 @@ fn disc_world(disc: &Disc, court: u32) -> (hst_sim::mesh::World, Vec<Material>) 
 /// included. US: `fixtures/live/net_s05.bin` (slot 5, court 10). European: M177's CPU-only doubles match on its
 /// disc (`fixtures/m169/eu-bot-match.bin`, `tools/record_p2m2.py`), at its 50 Hz gravity 9.8 / 2500 per frame² (the
 /// 0.003 term of the response unchanged). Japanese: its bot match (`fixtures/m163a1a/jp-bot-match.bin`, slot state
-/// `jp-bot-match.p2s` under PCSX2 2.9.179, `tools/record_p2m2.py`; court 2, singles) under its build, and only the
-/// frames a second recording of the same match (`jp-bot-match-2.bin`) holds byte for byte: the recorder sometimes
-/// reads the Japanese game mid-update (a velocity or a whole ball one frame ahead of its vsync), at different frames
-/// on each run, and the game plays the match the same every time (B1103).
+/// `jp-bot-match.p2s` under PCSX2 2.9.179, `tools/record_p2m2.py`; court 2, singles) under its build, every frame:
+/// the recorder keeps only samples taken between the game's updates (T160).
 #[test]
 fn live_ball_frames_match_the_game() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     for disc in discs::present() {
-        // (recording, a p2m2 recording (else record_live.py's), build, least bit-exact frames, least contact frames,
-        // a second p2m2 recording of the same match: only the frames both hold alike are replayed)
-        let (file, p2m2, build, least, touches, again) = match disc.release {
-            Release::Us => ("live/net_s05.bin", false, Build::Us, 12000, 0, None),
-            Release::Europe => ("m169/eu-bot-match.bin", true, Build::Europe, 8000, 100, None),
-            Release::Japan => ("m163a1a/jp-bot-match.bin", true, Build::Japan, 4000, 60, Some("m163a1a/jp-bot-match-2.bin")),
+        // (recording, a p2m2 recording (else record_live.py's), build, least bit-exact frames, least contact frames)
+        let (file, p2m2, build, least, touches) = match disc.release {
+            Release::Us => ("live/net_s05.bin", false, Build::Us, 12000, 0),
+            Release::Europe => ("m169/eu-bot-match.bin", true, Build::Europe, 8000, 100),
+            Release::Japan => ("m163a1a/jp-bot-match.bin", true, Build::Japan, 4000, 60),
         };
         let Ok(data) = fixture::read(format!("{root}/fixtures/{file}")) else { continue };
-        let frames = hst_sim::replay::frames_live(&data);
-        let second = match again {
-            Some(f) => {
-                let Ok(d) = fixture::read(format!("{root}/fixtures/{f}")) else { continue };
-                Some(d)
-            }
-            None => None,
-        };
         let (s, court) = if p2m2 {
-            let alike = agreeing_frames(second.as_deref());
+            let frames = hst_sim::replay::frames_live(&data);
             (
-                frames.iter().filter(|f| alike(f.vsync(), f.live_ball())).map(|f| (f.vsync() as i32, f.live_ball())).collect(),
+                frames.iter().map(|f| (f.vsync() as i32, f.live_ball())).collect(),
                 frames.last().unwrap().global(0x422f90) as usize,
             )
         } else {
@@ -153,14 +142,6 @@ fn live_ball_frames_match_the_game() {
         assert!(r.failures.is_empty(), "{}: {} frames diverged:\n{}", disc.name(), r.failures.len(), r.failures[..r.failures.len().min(20)].join("\n"));
         assert!(r.exact > least && contacts > touches, "{}: {} {contacts}", disc.name(), r.exact);
     }
-}
-
-/// Whether a frame (vsync, live ball) of one recording is held byte for byte by `second`, another p2m2 recording of
-/// the same match; every frame when there is none.
-fn agreeing_frames(second: Option<&[u8]>) -> impl Fn(u32, &[u8]) -> bool + '_ {
-    let other: Option<std::collections::HashMap<u32, &[u8]>> =
-        second.map(|d| hst_sim::replay::frames_live(d).into_iter().map(|f| (f.vsync(), f.live_ball())).collect());
-    move |vsync, ball| other.as_ref().is_none_or(|o| o.get(&vsync) == Some(&ball))
 }
 
 /// Aimed shots from slot 5 (`record_live.py 5 … --aim`, `fixtures/live/p15/*.bin`): balls into the net post (22),
