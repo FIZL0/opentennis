@@ -14,7 +14,9 @@ after the other two, its counts after theirs in the header. BOUNCE_LOBS=1,3 forc
 every frame (research/smash_mark_rec.py), so the other team smashes: smash landings in a bot match. BOUNCE_DRY=<vsync>
 dries the court every frame from that vsync on (the run object's +0xa090 and the bounce object's wet flag +0xd13 to 0,
 its raises-dust flag +0xd12, which rain clears, to 1: only for a court that raises dust, like court 6): a smash already
-hit in rain then lands as on a dry court, raising the dust cloud (B1126)."""
+hit in rain then lands as on a dry court, raising the dust cloud (B1126). BOUNCE_CLODS=1 appends to each sample, after
+the models, the sound manager's MT19937 (0x9c8) and the bounce debris object's four particle pools (0x1100 each: a
+0x20 head, then 30 bits of 0x90; the first two are the ones a first bounce fills, the third the smash clods) (B1130)."""
 import os, struct, sys, time
 from pine import Pine
 import rec
@@ -32,6 +34,7 @@ r = [(bo, 0xfc0), (fx, 0x100), (ball, 0x290)]
 head = [p.read32(COURT)]
 models = []
 RAIN, DRY = os.environ.get("BOUNCE_RAIN"), int(os.environ.get("BOUNCE_DRY", "0"))
+CLODS = os.environ.get("BOUNCE_CLODS") == "1"
 LOBS = [int(k) for k in os.environ.get("BOUNCE_LOBS", "").split(",") if k]
 for off in (0x50, 0x74) + ((0x54,) if RAIN else ()):
     m = p.read32(bo + off)
@@ -52,6 +55,10 @@ if RAIN:
 
 
 run = p.read32(p.read32(CE_PTR) + 0x720)
+if CLODS:
+    ce = p.read32(CE_PTR)
+    debris = p.read32(ce + 0x730)
+    models += [(p.read32(ce + 0x740), 0x9c8), (p.read32(debris + 0x60), 0x4400)]
 
 
 def poke():
