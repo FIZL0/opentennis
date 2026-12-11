@@ -34,7 +34,7 @@ Entry paths covered in `slide/tests_entry.rs` (the title tab and the Span title 
 
 - Settings and Extras pills tapped with the cursor on Match.
 - Settings pill pressed with the cursor on it.
-- Start on home with the cursor on Match (`start_from_match`): Settings zooms out of home, not Match.
+- Start on home with the cursor on Match (`start_from_match`): Settings slides in plainly under its own title, not out of the Match tile; Back comes home on Match.
 - Gauntlet, Challenge and Mods tiles tapped with the cursor on Match: zoom from the tapped tile, and its name.
 - Match → select → Settings key (the select's Settings pill sends the same press) → Back to the select: the select's own label again.
 - Quick back and forth with taps mid-slide (1–12 frames).
