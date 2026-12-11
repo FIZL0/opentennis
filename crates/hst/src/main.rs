@@ -423,6 +423,15 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
 }
 
 /// The app for `argv` = disc, flags (see the module doc).
+/// T164a: a test window's size in logical pixels: `HST_SIZE`'s "W H" when it gives two numbers, else 640x360.
+fn test_window_size(size: Option<&str>) -> (u32, u32) {
+    let v: Vec<u32> = size.unwrap_or("").split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    match v[..] {
+        [w, h, ..] if w > 0 && h > 0 => (w, h),
+        _ => (640, 360),
+    }
+}
+
 fn start(argv: Vec<String>) {
     // T35: the bug recording from launch (the session's seed and clock, the frames' keys and pads)
     #[cfg(not(target_arch = "wasm32"))]
@@ -494,6 +503,12 @@ fn start(argv: Vec<String>) {
     {
         resolution = bevy::window::WindowResolution::new(v[0] as u32, v[1] as u32).with_scale_factor_override(v.get(2).copied().unwrap_or(1.0));
     }
+    // T164a: test windows open small (640x360) so they stay out of the way; `HST_SIZE="1280 720"` asks for another size in
+    // logical pixels (tools/shot.sh passes its window size, so shots keep theirs), `HST_WINDOW` wins over both
+    else if bg {
+        let (w, h) = test_window_size(std::env::var("HST_SIZE").ok().as_deref());
+        resolution = bevy::window::WindowResolution::new(w, h);
+    }
     // B547: the page's size from the start, not Bevy's 1280x720 until the canvas reports its own (on a DPR-3 phone the
     // render targets were made at 3840x2160 for it)
     #[cfg(target_arch = "wasm32")]
@@ -545,6 +560,8 @@ fn start(argv: Vec<String>) {
     let fbdev = fbdev::wanted();
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     let plugins = if fbdev { plugins.disable::<bevy::winit::WinitPlugin>() } else { plugins };
+    // T164a: test runs open no audio output (no stream in the desktop's mixer) unless `HST_AUDIO=1`
+    let plugins = if audio::silent_test_run(args.shot.is_some()) { plugins.set(bevy::audio::AudioPlugin { no_output: true, ..default() }) } else { plugins };
     app.add_plugins(plugins);
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     if fbdev {
@@ -2281,5 +2298,14 @@ mod tests {
         assert_eq!((0..48).filter(|&i| cloud_kept(i, true)).count(), 16);
         assert_eq!((0..48).filter(|&i| cloud_kept(i, false)).count(), 48);
         assert!(cloud_kept(0, true) && cloud_kept(45, true) && !cloud_kept(47, true));
+    }
+
+    /// T164a: test windows are 640x360 unless `HST_SIZE` gives "W H"
+    #[test]
+    fn test_window_size_default_and_override() {
+        assert_eq!(test_window_size(None), (640, 360));
+        assert_eq!(test_window_size(Some("1280 720")), (1280, 720));
+        assert_eq!(test_window_size(Some("bad")), (640, 360));
+        assert_eq!(test_window_size(Some("0 720")), (640, 360));
     }
 }
