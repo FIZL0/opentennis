@@ -26,6 +26,8 @@ mod touch_band;
 pub(super) mod teams;
 // B855: a doubles cup's teams keep their two people
 pub(super) mod pairs;
+// B1116: the shared title band and tab on the local select's top bar
+pub(super) mod local_top;
 pub(super) use draw::*;
 pub(super) use stats::*;
 pub(super) use band::*;
@@ -347,11 +349,10 @@ pub(super) const MODE_GLYPH: u8 = 4;
 
 /// The character select, one column per player.
 pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]) {
-    let [l, t, r, _] = m.grid.view;
+    let [_, t, r, _] = m.grid.view;
     // the background over the whole window
     super::look::backdrop(d);
-    // the top bar: the back pill and the title, the players and the mode
-    let size = 30.0 * PY;
+    // the top bar: the title band and tab, the players and the mode
     let contest = m.contest_title();
     let title = if let Some(t) = &contest { t.as_str() } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
     // B911: online, the shared title band and tab (`online::top`), as every menu page has, for the Clubhouse's zoom
@@ -359,17 +360,12 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         super::online::top(d, m);
         return online_chars(d, m, text, bind, pads);
     }
-    // B1009: on a touch screen on its side, under the touch pad's shoulder row
-    let t = t + pad_drop_local(m);
-    // B819: the back pill before it (the Main Menu's look); the title fits the room left before the top bar's buttons
-    // B1007: on a touch screen the Settings pill right of the title, clear of the touch pad's shoulder keys at the ends
-    let gear = if m.settings_pill_shows() { super::settings_pill::width(d, super::settings_pill::select_h(m) * PY) + 12.0 * PX } else { 0.0 };
-    let right = r - MARGIN * PX - gear - if contest.is_some() { 0.0 } else { 200.0 * PX };
-    let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
+    // B1116: the shared title band and tab, as the page before (Match's Singles / Doubles, a contest's page) wears,
+    // so the bar keeps its height and the tab its size through the slide; the pills under the band right of the tab
+    let x = local_top::band(d, m);
+    let x = local_top::settings(d, m, x);
     if contest.is_some() {
-        let cx = settings_pill(d, m, tx + d.width(title, size), t);
-        // F56: who's playing, right of the title
-        d.title_chip(cx, t + 31.0 * PY, r - MARGIN * PX, PY);
+        local_top::words(d, m, title, x, local_top::right(m));
         // F22: no mode pill (the match sets it), the match's conditions in the strip
         let c = player_columns(d, m, text, bind, pads);
         let g = m.confirm_geo();
@@ -398,14 +394,13 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     let gw = glyph.map_or(0.0, |s| gh * legend::glyph_aspect(s, legend::MODE_GLYPH) + 6.0 * PX * ps);
     let mw = d.width(mode, ms) + 28.0 * PX * ps + gw;
     let mx = r - MARGIN * PX - mw;
-    let my = t + 31.0 * PY - 15.0 * PY * ps;
-    let cx = settings_pill(d, m, tx + d.width(title, size), t);
-    // F56: who's playing, right of the title, if it fits before the mode pill
-    d.title_chip(cx, t + 31.0 * PY, mx, PY);
+    let mid = local_top::row_mid(m, t);
+    let my = mid - 15.0 * PY * ps;
+    local_top::words(d, m, title, x, mx - 12.0 * PX);
     rounded(d, [mx, my, mw, 30.0 * PY * ps], 15.0 * ps, WHITE, 128.0);
     rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 30.0 * PY * ps - 4.0 * PY], 15.0 * ps - 2.0, hex(fill), 128.0);
     if let Some(style) = glyph {
-        d.q(Tex::Glyph(style, legend::MODE_GLYPH), [0.0; 4], [mx + 8.0 * PX * ps, t + 31.0 * PY - gh / 2.0, gw - 6.0 * PX * ps, gh], WHITE, 128.0);
+        d.q(Tex::Glyph(style, legend::MODE_GLYPH), [0.0; 4], [mx + 8.0 * PX * ps, mid - gh / 2.0, gw - 6.0 * PX * ps, gh], WHITE, 128.0);
     }
     d.centred(mode, mx + gw + (mw - gw) / 2.0, my + 7.0 * PY * ps, ms, WHITE);
     if swaps {
@@ -421,20 +416,6 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     names(d, m, &c);
     // F81: the Mode menu over it all
     super::mode_local::draw(d, m);
-}
-
-/// B1007: the Settings pill in the local select's top bar (view top `t`) right of the title's end `x`, where it shows
-/// (the title left it room); where the title chip starts after it.
-fn settings_pill(d: &mut Draw, m: &Menu, x: f32, t: f32) -> f32 {
-    use super::settings_pill as pill;
-    if !m.settings_pill_shows() {
-        return x;
-    }
-    // B1079: round the Back pill's middle line, as tall as it on a touch screen
-    let h = pill::select_h(m) * PY;
-    let rect = [x + 12.0 * PX, t + 31.0 * PY - h / 2.0, pill::width(d, h), h];
-    pill::draw(d, rect);
-    rect[0] + rect[2]
 }
 
 /// B1009: how far the local select's top bar (and the cards under it) drops on a touch screen, so the touch pad's
