@@ -142,7 +142,7 @@ fn replay(on: &Disc, name: &str) -> Option<[usize; 7]> {
             used += 1;
             mt.next()
         };
-        let row = c.row(&table, name.starts_with("b1106/jp-"));
+        let row = c.row(&table, name.contains("/jp-"));
         let at = format!("{}: {name} v{} tag {}", on.name(), c.vsync, c.tag);
         let going = u32_at(c.e, GOING) == 1;
         let side = f32_at(c.e, SIDE);
@@ -251,21 +251,26 @@ fn singles_second_serves_and_net_dash() {
     }
 }
 
+/// The Japanese disc: its doubles bot match (Eleanor and Jun against Yuki and Eleanor, all computers,
+/// `fixtures/b1122/jp-bot-doubles.p2s`), `tools/record_jp_serve.py 9 9000`.
 #[test]
 fn doubles_serves() {
     for disc in discs::present() {
-        let Some(n) = replay(&disc, "ai_serve_s05.bin") else { return };
+        let file = if disc.release == Release::Japan { "b1122/jp-serve-doubles.bin" } else { "ai_serve_s05.bin" };
+        let Some(n) = replay(&disc, file) else { return };
         eprintln!("{}: tosses, swings, aims: {:?}", disc.name(), &n[2..5]);
         assert!(n[2..5].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
     }
 }
 
 /// P116: `ai_serve_s05_second.bin`, slot 5 with every CPU row's serve timing error poked to 25 frames
-/// (`HST_SERVE_ERROR=25 tools/record_ai_serve.py 5 9000`): a doubles bot's second serve.
+/// (`HST_SERVE_ERROR=25 tools/record_ai_serve.py 5 9000`): a doubles bot's second serve. The Japanese disc: its
+/// doubles bot match the same way, `HST_SERVE_ERROR=25 tools/record_jp_serve.py 9 9000`.
 #[test]
 fn doubles_second_serves() {
     for disc in discs::present() {
-        let Some(n) = replay(&disc, "ai_serve_s05_second.bin") else { return };
+        let file = if disc.release == Release::Japan { "b1122/jp-serve-doubles-second.bin" } else { "ai_serve_s05_second.bin" };
+        let Some(n) = replay(&disc, file) else { return };
         eprintln!("{}: tosses, swings, aims, second tosses: {:?}", disc.name(), &n[2..6]);
         assert!(n[2..6].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
     }

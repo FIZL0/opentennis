@@ -18,17 +18,6 @@ fn on_every_disc(test: impl Fn(&Disc)) {
     }
 }
 
-/// Whether the slot-5 recordings hold on `disc`: they were made on the US disc, whose AIParam rows the European disc
-/// shares. The Japanese disc's rows are its own tuning (and its records lack the lob and special-serve reaction
-/// words), and none of these was recorded on it: skipped there, saying so.
-fn recorded(disc: &Disc) -> bool {
-    let on = disc.release != Release::Japan;
-    if !on {
-        eprintln!("skipped on {}: no recording on the Japanese disc (its AIParam tuning differs)", disc.name());
-    }
-    on
-}
-
 /// Slot 5's RAM and `disc`'s AIParam.csv.
 fn load(disc: &Disc) -> Option<(Vec<u8>, Vec<u8>)> {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -613,22 +602,25 @@ fn stand_sides_match_the_game_on(disc: &Disc) {
 
 /// Every aim choice of the slot-5 bots (`fixtures/ai_aim_s05.bin`, tools/record_ai_aim.py; skipped when
 /// absent): from the AI object, the four players' spots and the generator at the doubles chooser's entry, the stick,
-/// the plan byte and the generator's index at its exit must come out as the game's.
+/// the plan byte and the generator's index at its exit must come out as the game's. The Japanese disc: its doubles
+/// bot match (`fixtures/b1122/jp-bot-doubles.p2s`), `tools/record_jp_aim.py 9 15000 … doubles`.
 #[test]
 fn aims_match_the_game() {
     on_every_disc(aims_match_the_game_on);
 }
 
 fn aims_match_the_game_on(disc: &Disc) {
-    if !recorded(disc) {
-        return;
-    }
     use hst_sim::aim::Pair;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/fixtures/ai_aim_s05.bin"))) else {
-        return fixture::skip(format_args!("disc or ai_aim_s05.bin missing, skipped"));
+    // per release: the recording, and where the game's AIParam table sits and how long its records are
+    let (file, base, record) = match disc.release {
+        Release::Japan => ("fixtures/b1122/jp-aim-doubles.bin", 0x319600, RECORD - 8),
+        Release::Us | Release::Europe => ("fixtures/ai_aim_s05.bin", TABLE, RECORD),
     };
-    let table = AiParams::table(&csv);
+    let (Some((_, csv)), Ok(d)) = (load(disc), fixture::read(format!("{root}/{file}"))) else {
+        return fixture::skip(format_args!("disc or {file} missing, skipped"));
+    };
+    let table = AiParams::table(&hst_data::columns::us_layout("aiparam.csv", csv));
     let f = |b: &[u8], o: usize| f32::from_bits(word(b, o) as u32);
     let at = |b: &[u8], o: usize| [f(b, o), f(b, o + 4)];
     let mut kinds = [0; 5];
@@ -637,7 +629,7 @@ fn aims_match_the_game_on(disc: &Disc) {
         let (a, b) = (w[0], w[1]);
         assert_eq!((word(a, 0), word(b, 0) & 0x10, word(a, 8)), (3, 0x10, word(b, 8)), "unpaired at vsync {}", word(a, 4));
         let ai = &a[0x10..0x290];
-        let row = &table[(word(ai, 0xc) - TABLE) / RECORD];
+        let row = &table[(word(ai, 0xc) - base) / record];
         let l = Pair {
             me: at(a, 0x290),
             mate: at(a, 0x298),
