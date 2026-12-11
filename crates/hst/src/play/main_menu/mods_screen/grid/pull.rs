@@ -67,9 +67,9 @@ fn shift(d: &Draw, m: &Menu, l: &Lay, lines: &[Line], tops: &[f32], total: f32) 
     pull::shift(Some(Screen::Mods), &list, normal)
 }
 
-/// The grid's lines on view as `m` stands scrolled ([`shift`]): each heading's section and box, each tile and its box
-/// (a line partly above the grid hidden, the row peeking under the last whole line cut at the grid's foot, B426), and
-/// its first whole line and how many show whole.
+/// The grid's lines on view as `m` stands scrolled ([`shift`]): each heading's section and box, each tile and its box,
+/// whole (a line partly above the grid, and the row peeking under the last whole line, B426, are cut to the grid as
+/// drawn: [`cut`], [`on_view`]), and its first whole line and how many show whole.
 pub(super) fn laid(d: &Draw, m: &Menu, l: &Lay, lines: &[Line]) -> (Vec<(usize, [f32; 4])>, Vec<(usize, [f32; 4])>, usize, usize) {
     let (tops, total) = tops(l, lines);
     let shift = shift(d, m, l, lines, &tops, total);
@@ -86,6 +86,13 @@ pub(super) fn laid(d: &Draw, m: &Menu, l: &Lay, lines: &[Line]) -> (Vec<(usize, 
     for (i, ln) in lines.iter().enumerate() {
         let y = y0 + tops[i] - shift;
         if y < y0 - 0.01 {
+            // partly above the grid: drawn whole, then cut at its top ([`cut`])
+            if y + l.line_h(ln) > y0 + 0.01 {
+                match *ln {
+                    Line::Head(k) => heads.push((k, [x, y, w, HEADING * PY])),
+                    Line::Row(s, e) => row(&mut tiles, s, e, y, th),
+                }
+            }
             continue;
         }
         // (the first line shows whole even where it's taller than the grid)
@@ -93,7 +100,7 @@ pub(super) fn laid(d: &Draw, m: &Menu, l: &Lay, lines: &[Line]) -> (Vec<(usize, 
             if let Line::Row(s, e) = *ln
                 && foot - y >= PEEK * PY
             {
-                row(&mut tiles, s, e, y, th.min(foot - y));
+                row(&mut tiles, s, e, y, th);
             }
             break;
         }
@@ -107,6 +114,38 @@ pub(super) fn laid(d: &Draw, m: &Menu, l: &Lay, lines: &[Line]) -> (Vec<(usize, 
     let first = first.unwrap_or(m.add.top.min(lines.len()));
     seen(|s| *s = Some((shows(&m.add), first)));
     (heads, tiles, first, fit.max(1))
+}
+
+/// The quads drawn from `from` on cut to the grid `g`'s top and foot (a line partly scrolled out of it), their
+/// pictures with them; the corners on a cut square.
+pub(super) fn cut(d: &mut Draw, from: usize, g: [f32; 4]) {
+    roster::cut(d, from, g[1] + g[3]);
+    let top = g[1];
+    let mut rest = d.out.split_off(from);
+    rest.retain_mut(|q| {
+        let [_, y, _, h] = q.dst;
+        if y >= top {
+            return true;
+        }
+        let gone = top - y;
+        if gone >= h {
+            return false;
+        }
+        q.src[1] += q.src[3] * gone / h;
+        q.src[3] *= (h - gone) / h;
+        q.dst[1] = top;
+        q.dst[3] = h - gone;
+        q.round[0] = 0.0;
+        q.round[1] = 0.0;
+        true
+    });
+    d.out.append(&mut rest);
+}
+
+/// The part of `r` inside the grid `g` (top to foot): where a tile cut by [`cut`] takes taps.
+pub(super) fn on_view([x, y, w, h]: [f32; 4], g: [f32; 4]) -> [f32; 4] {
+    let top = y.max(g[1]);
+    [x, top, w, ((y + h).min(g[1] + g[3]) - top).max(0.0)]
 }
 
 /// Whether a finger's pull on `m` goes to the grid's own scroll position: the Mods screen's tiles up, nothing over

@@ -90,3 +90,41 @@ fn another_tab_starts_at_the_top() {
     assert!(grid::lines(&m.add.secs(), l.cols).len() > l.fit(&grid::lines(&m.add.secs(), l.cols), 0) + 4, "Installed's grid is as long");
     assert!(tile(&m, 0).is_some(), "back at the top");
 }
+
+/// A row scrolled partly over the grid's top shows its lower part, cut at the grid's top, and takes taps only there;
+/// once a finger moved the grid, the page's top line follows it (`follow`: the pictures fetched and the arrows' next
+/// scroll go from there).
+#[test]
+fn a_row_slides_out_at_the_top_and_top_follows() {
+    let _one = DRAWN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut m = long_grid();
+    let l = grid::lay_of(&m);
+    let g = l.grid;
+    let r0 = tile(&m, 0).expect("the first tile on view");
+    // the first row (under its heading) pushed 10 over the grid's top
+    let up = r0[1] - g[1] + 10.0;
+    pull(&mut m, 8_100_006, -up, 0);
+    let r = tile(&m, 0).expect("the first row's lower part");
+    assert!((r[1] - g[1]).abs() < 1e-3 && (r[3] - (l.tile[1] - 10.0)).abs() < 1e-3, "{r:?} in {g:?}");
+    // pushed further: the page's top is the first line showing whole
+    pull(&mut m, 8_100_006, -(up + l.tile[1] * 2.0), 0);
+    let _ = hits(&m);
+    // (on this thread: the grid's last drawing is kept per test thread)
+    let mut world = World::new();
+    world.insert_resource(m);
+    bevy::ecs::system::RunSystemOnce::run_system_once(&mut world, grid::pull::follow).unwrap();
+    let m = world.resource::<Menu>();
+    assert!(m.add.top > 1, "{}", m.add.top);
+    assert!(m.add.b.down);
+    let lines = grid::lines(&m.add.secs(), l.cols);
+    let first = match lines[m.add.top] {
+        grid::Line::Row(s, _) => s,
+        grid::Line::Head(_) => panic!("a heading"),
+    };
+    let r = tile(m, first).expect("the top line's tiles on view");
+    assert!(r[1] >= g[1] - 1e-3 && (r[3] - l.tile[1]).abs() < 1e-3, "{r:?} in {g:?}");
+    // the row over it is cut at the grid's top, or gone
+    if let Some(r) = tile(m, first - l.cols) {
+        assert!(r[3] < l.tile[1] - 1e-3, "{r:?}");
+    }
+}

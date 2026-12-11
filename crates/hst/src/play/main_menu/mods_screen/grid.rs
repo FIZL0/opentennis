@@ -1842,7 +1842,9 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
     // B1112: as a finger may have left it
     let (heads, tiles, first, fit) = pull::laid(d, m, l, &lines);
     for (k, rect) in heads {
+        let n0 = d.out.len();
         look::heading(d, &secs[k].name, secs[k].len, rect);
+        pull::cut(d, n0, l.grid);
     }
     let items = v.items();
     let locals = v.locals();
@@ -1852,7 +1854,10 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
         let n0 = d.out.len();
         if v.packs_page() {
             // M5b: a pack's row, with its own taps
-            if let Some(p) = items.get(i).and_then(|e| v.pack_of(e)) {
+            // (a row partly above the list hides: its own taps would land on the footer)
+            if let Some(p) = items.get(i).and_then(|e| v.pack_of(e))
+                && rect[1] >= l.grid[1] - 0.01
+            {
                 super::packs::row(d, v, a, rect, on, p, t0 + i);
                 roster::cut(d, n0, foot);
             }
@@ -1869,8 +1874,8 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
             let pack = (e.meta.kind == Kind::Textures).then_some(e.meta.textures);
             tile(d, m, a, rect, on, &f, loading, &e.meta.name, e.verified, &badges, progress(v, e), pack);
         }
-        roster::cut(d, n0, foot);
-        d.hit(hit, Act::Tile(t0 + i));
+        pull::cut(d, n0, l.grid);
+        d.hit(pull::on_view(hit, l.grid), Act::Tile(t0 + i));
     }
     if lines.is_empty() {
         let none = if v.page == Page::Upload {
