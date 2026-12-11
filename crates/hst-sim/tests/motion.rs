@@ -271,16 +271,12 @@ fn clip_sampler_ram() {
 /// (held at the motion's length), counted in game frames (gm+0x50): a sample can catch two or none (spot unchanged).
 #[test]
 fn match_reaction_root() {
-    use hst_data::{ani, xb::Archive};
+    use hst_data::ani;
     use hst_sim::motion::reaction_root;
     use hst_sim::pose::Path;
-    for disc in discs::present() {
-        let (mut iso, d) = (disc.iso(), disc.name());
-        let cg = iso.read("PCDATA/PCCG0.XB").unwrap();
-        let carc = Archive::parse(&cg).unwrap();
-        let file = |stem: String| {
-            carc.entries.iter().find(|e| e.name.to_ascii_lowercase().replace('\\', "/").ends_with(&format!("mtgrl/{stem}.ani2"))).map(|e| ani::parse(&carc.read(e).unwrap()).unwrap())
-        };
+    for disc in discs::unpacked() {
+        let d = disc.name();
+        let file = |stem: String| disc.file("PCDATA/PCCG0.XB", |n| n.replace('\\', "/").ends_with(&format!("mtgrl/{stem}.ani2"))).map(|b| ani::parse(&b).unwrap());
         let co = ["co01_f", "co02_f", "co03", "co04", "co05"];
         let paths: Vec<Option<Path>> = co.iter().map(|n| file(format!("re_pc00_{n}_dummy")).and_then(|a| Path::new(&a))).collect();
         let lens: Vec<f32> = co.iter().map(|n| { let a = file(format!("re_pc00_{n}")).unwrap(); a.end_tick() as f32 / a.ticks_per_frame as f32 }).collect();
@@ -288,9 +284,7 @@ fn match_reaction_root() {
         let mut gu_set = std::collections::HashMap::new();
         let matches = matches();
         for c in matches.iter().flat_map(|m| m.2.map(|p| p.0)) {
-            let arc_data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-            let arc = Archive::parse(&arc_data).unwrap();
-            let get = |m: usize| { let stem = ani::motion_name(m, c as usize).unwrap().to_ascii_lowercase(); arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).map(|e| ani::parse(&arc.read(e).unwrap()).unwrap()) };
+            let get = |m: usize| { let stem = ani::motion_name(m, c as usize).unwrap().to_ascii_lowercase(); disc.file(&format!("PCANI/PC{c:02}ANI.XB"), |n| n.ends_with(&format!("{stem}.ani2"))).map(|b| ani::parse(&b).unwrap()) };
             let a = get(0x2e).unwrap();
             gu_set.insert(c, (get(0x35).and_then(|d| Path::new(&d)), a.end_tick() as f32 / a.ticks_per_frame as f32));
         }
@@ -919,21 +913,17 @@ fn recorded_whiffs() {
 /// VU0 program's polynomial sine/arctangent against musl's), positions ~1e-7.
 #[test]
 fn drawn_sampler_close() {
-    use hst_data::{ani, mdl, xb::Archive};
+    use hst_data::{ani, mdl};
     use hst_sim::pose::{Clip, Skeleton};
-    for disc in discs::present() {
-        let (mut iso, d) = (disc.iso(), disc.name());
+    for disc in discs::unpacked() {
+        let d = disc.name();
         let (mut samples, mut worst) = (0, [0.0f32; 2]);
         for c in [1, 6] {
-            let mdata = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
-            let marc = Archive::parse(&mdata).unwrap();
-            let e = marc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(".mdl")).unwrap();
-            let m = mdl::parse(&marc.read(e).unwrap()).unwrap();
+            let m = mdl::parse(&disc.file(&format!("PC/PC{c:02}C00.XB"), |n| n.ends_with(".mdl")).unwrap()).unwrap();
             let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
-            let data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-            let arc = Archive::parse(&data).unwrap();
-            for e in arc.entries.iter().filter(|e| e.name.to_ascii_lowercase().ends_with(".ani2")) {
-                let clip = Clip::new(&sk, &ani::parse(&arc.read(e).unwrap()).unwrap());
+            let files = disc.archive(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
+            for (_, data) in files.iter().filter(|(n, _)| n.to_ascii_lowercase().ends_with(".ani2")) {
+                let clip = Clip::new(&sk, &ani::parse(data.as_ref().unwrap()).unwrap());
                 for i in 0..=64 {
                     let t = clip.length * i as f32 / 64.0;
                     for k in 0..clip.tracks.len() {
