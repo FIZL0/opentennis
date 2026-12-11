@@ -5,6 +5,7 @@
 //! (`Rngs::new_point`), and the sound manager's (`Rngs::change_ends`) the next (8656's sample is torn between them:
 //! `sound_draws_like_the_game` has the order).
 
+mod discs;
 use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_sim::build::Build;
@@ -71,7 +72,7 @@ fn generators_step_like_the_game() {
 /// decided where the walkers react.
 #[test]
 fn court_draws_like_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         use hst_data::exe::Game;
         use hst_sim::{npc, sound};
@@ -559,7 +560,7 @@ fn reaction_views_like_the_game() {
 /// court 2, singles). Its game makes no gallery pick (its records hold none).
 #[test]
 fn setup_draws_like_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         use hst_sim::rng::{Rand, Rngs};
         use hst_sim::weather::{Odds, Wind, schedule};
@@ -829,7 +830,7 @@ fn intro_ticks_from_the_disc() {
         (11, 354, 354),
     ];
     let us: Vec<(u32, usize)> = us.iter().flat_map(|&(court, singles, doubles)| [(court, singles), (court, doubles)]).collect();
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         // the build each release plays by, and the lengths recorded on it (court, ticks)

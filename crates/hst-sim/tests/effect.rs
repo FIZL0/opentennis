@@ -3,6 +3,7 @@
 //! morph weights and material alphas match the game's bit for bit, it ends the same frame, and its scale follows
 //! from the ball's velocity.
 
+mod discs;
 use hst_data::fixture;
 use hst_data::{ani, mdl, mor, mtl, xb::Archive};
 use hst_sim::effect::{Effect, impact_matrix, impact_scale};
@@ -22,7 +23,7 @@ fn impacts_s05() {
     let Ok(data) = fixture::read(format!("{dir}/effects_s05.bin")) else {
         return fixture::skip(format_args!("effects_s05.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if disc.release == hst_data::exe::Release::Japan {
             eprintln!("skipped on {}: the recording is the US program's; its shot tuning differs", disc.name());
             continue;
@@ -116,7 +117,7 @@ fn impacts_s05() {
 /// `impact_lob_a.MTA` drives a `Material #25` the model lacks, and the game skips it as the port does.)
 #[test]
 fn every_effect_binds() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let arc_data = iso.read("AZUMA/C_EFF/EFFCT.XB0").unwrap();
         let arc = Archive::parse(&arc_data).unwrap();
@@ -170,7 +171,7 @@ fn smash_mark_s04() {
 /// a plain one-shot would cut the blob off at about half alpha.
 #[test]
 fn smash_mark_holds() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let data = iso.read("PCDATA/PCCG0.XB").unwrap();
         let arc = Archive::parse(&data).unwrap();

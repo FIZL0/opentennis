@@ -7,7 +7,12 @@ use crate::ball::{Ball, Params};
 
 const EUROPE: &str = "fixtures/discs/SCES-54535.iso";
 
+/// The European disc, on full runs only (`HST_FULL_TESTS=1`: release.sh); a normal run tests the US disc only (T157a).
 fn europe() -> Option<Iso> {
+    if !std::env::var("HST_FULL_TESTS").is_ok_and(|v| !v.is_empty() && v != "0") {
+        eprintln!("skipped on the European disc: a normal run (HST_FULL_TESTS=1 runs it)");
+        return None;
+    }
     let p = hst_data::fixture::path(EUROPE);
     if !p.exists() {
         eprintln!("skipped: no {EUROPE}");

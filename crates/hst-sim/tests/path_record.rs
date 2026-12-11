@@ -12,6 +12,7 @@
 //!
 //! Skips when the recordings are absent.
 
+mod discs;
 mod common;
 
 use common::exes;

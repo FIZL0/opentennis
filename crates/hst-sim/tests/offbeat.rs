@@ -4,6 +4,7 @@
 //! frame's ball object is loaded into a `Flight`, its irregular turn made from the two launch uniforms the game keeps
 //! on the ball, stepped once and compared bit for bit with the next frame. Skips without the recordings or the disc.
 
+mod discs;
 use hst_data::exe;
 use hst_data::fixture;
 use hst_sim::ball::{self, Ball, COURTS, Flight, Material, Params, Shot};
@@ -104,7 +105,7 @@ fn replay(data: &[u8], world: &hst_sim::mesh::World, materials: &[Material]) -> 
 /// Every bounce of a rally turns by the launch's uniforms, bit for bit as the original, and only bounces do.
 #[test]
 fn irregular_bounces_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let (world, materials) = disc_world(&disc, COURT as u32);

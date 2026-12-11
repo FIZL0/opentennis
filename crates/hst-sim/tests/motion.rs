@@ -4,6 +4,7 @@
 //! serve walk and motion lengths (50 Hz) are checked on its own recordings (`fixtures/m169/`, M177's CPU-only doubles
 //! match on its disc); the disc tests run on each disc present.
 
+mod discs;
 use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_sim::build::Build;
@@ -214,8 +215,8 @@ fn match_reactions() {
 fn clip_sampler_ram() {
     use hst_sim::pose::{Clip, q_matrix};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
-    for disc in fixture::discs() {
-        let (mut iso, d) = (disc.iso(), disc.name());
+    for disc in discs::unpacked() {
+        let d = disc.name();
         let (mut tracks, mut players) = (0, 0);
         for s in ["s03", "s04", "s05", "s08", "s09"] {
             let Ok(ram) = fixture::read(format!("{root}fixtures/ram/{s}.bin")) else { return };
@@ -232,7 +233,7 @@ fn clip_sampler_ram() {
                 let list_n = |l: usize| if l == 0 { 0 } else { u(u(l + 0xc)) };
                 let nodes = u(u(u(u(an)) + 0xc) + 0x64);
                 let node_of = |k: usize| nodes + ((u(u(clip + 0x1c) + 2 * (k & !1)) >> (16 * (k & 1))) as u16 as usize) * 0x120;
-                let (a, sk) = ram_clip(&mut iso, &ram, an, clip, motion);
+                let (a, sk) = ram_clip(disc, &ram, an, clip, motion);
                 let ours = Clip::new(&sk, &a);
                 assert_eq!(ours.tracks.len(), u(clip + 0xc), "{d}: {s} p{p} track count");
                 assert_eq!(ours.length.to_bits(), fr(clip + 0x2c).to_bits(), "{d}: {s} p{p} length");
@@ -273,7 +274,7 @@ fn match_reaction_root() {
     use hst_data::{ani, xb::Archive};
     use hst_sim::motion::reaction_root;
     use hst_sim::pose::Path;
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let cg = iso.read("PCDATA/PCCG0.XB").unwrap();
         let carc = Archive::parse(&cg).unwrap();
@@ -391,8 +392,8 @@ fn anim_s05_clock() {
 
 /// The arm table of the player struct at `pl` in a RAM image: the costume whose arm nodes have the player's rest
 /// translations, the character's stroke motions 0x10–0x19.
-fn ram_arm_table(iso: &mut hst_data::iso::Iso, ram: &[u8], pl: usize) -> (hst_sim::pose::ArmTable, i32) {
-    use hst_data::{ani, mdl, xb::Archive};
+fn ram_arm_table(disc: &discs::Unpacked, ram: &[u8], pl: usize) -> (hst_sim::pose::ArmTable, i32) {
+    use hst_data::{ani, mdl};
     use hst_sim::pose::{arm_table, Clip, Skeleton};
     let u = |a: usize| u32::from_le_bytes(ram[(a & 0x1ff_ffff)..][..4].try_into().unwrap()) as usize;
     let c = u(pl + 0x12bc) as i32;
@@ -401,21 +402,17 @@ fn ram_arm_table(iso: &mut hst_data::iso::Iso, ram: &[u8], pl: usize) -> (hst_si
     let names = ["Racket", "Bip01RHand", "Bip01RForearm", "Bip01RUpperArm", "Bip01LUpperArm"];
     let sk = (0..10)
         .filter_map(|costume| {
-            let mdata = iso.read(&format!("PC/PC{c:02}C{costume:02}.XB")).ok()?;
-            let marc = Archive::parse(&mdata).unwrap();
-            let e = marc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(".mdl"))?;
-            let m = mdl::parse(&marc.read(e).unwrap()).unwrap();
+            let mdata = disc.file(&format!("PC/PC{c:02}C{costume:02}.XB"), |n| n.ends_with(".mdl"))?;
+            let m = mdl::parse(&mdata).unwrap();
             Some(Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() })
         })
         .find(|sk| names.iter().zip(&want).all(|(n, w)| sk.names.iter().position(|x| x == n).map(|i| [0, 1, 2].map(|j| sk.rest[i][3][j].to_bits())) == Some(*w)))
         .unwrap_or_else(|| panic!("no costume of character {c} matches"));
-    let data = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-    let arc = Archive::parse(&data).unwrap();
     let clips: Vec<Clip> = (0x10..0x1c)
         .map(|m| {
             let stem = ani::motion_name(m, c as usize).unwrap().to_ascii_lowercase();
-            let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).unwrap();
-            Clip::new(&sk, &ani::parse(&arc.read(e).unwrap()).unwrap())
+            let data = disc.file(&format!("PCANI/PC{c:02}ANI.XB"), |n| n.ends_with(&format!("{stem}.ani2"))).unwrap();
+            Clip::new(&sk, &ani::parse(&data).unwrap())
         })
         .collect();
     (arm_table(&sk, &clips, c), c)
@@ -428,8 +425,8 @@ fn ram_arm_table(iso: &mut hst_data::iso::Iso, ram: &[u8], pl: usize) -> (hst_si
 fn arm_table_ram() {
     use hst_sim::pose::M4;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
-    for disc in fixture::discs() {
-        let (mut iso, d) = (disc.iso(), disc.name());
+    for disc in discs::unpacked() {
+        let d = disc.name();
         let mut players = 0;
         for s in ["s03", "s04", "s05", "s08", "s09"] {
             let Ok(ram) = fixture::read(format!("{root}fixtures/ram/{s}.bin")) else { return };
@@ -437,7 +434,7 @@ fn arm_table_ram() {
             let gm = u(0x422f80);
             for p in 0..4 {
                 let pl = u(gm + 0xa8 + 4 * p);
-                let (t, c) = ram_arm_table(&mut iso, &ram, pl);
+                let (t, c) = ram_arm_table(disc, &ram, pl);
                 let ctx = format!("{s} p{p} char {c}");
                 let bits = |a: usize, n: usize| (0..n).map(|k| u(a + 4 * k) as u32).collect::<Vec<_>>();
                 let mbits = |m: &M4| m.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>();
@@ -474,15 +471,15 @@ fn arm_table_ram() {
 fn contact_solve_anim() {
     use hst_sim::pose::{contact_solve, ik_frames};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
-    for disc in fixture::discs() {
-        let (mut iso, d) = (disc.iso(), disc.name());
+    for disc in discs::unpacked() {
+        let d = disc.name();
         let (Ok(ram), Ok(anim)) = (fixture::read(format!("{root}fixtures/ram/s05.bin")), fixture::read(format!("{root}fixtures/anim_s05.bin"))) else {
             return fixture::skip(format_args!("s05 captures absent, skipped"));
         };
         let u = |a: usize| u32::from_le_bytes(ram[(a & 0x1ff_ffff)..][..4].try_into().unwrap()) as usize;
         let gm = u(0x422f80);
         let pls: Vec<usize> = (0..4).map(|p| u(gm + 0xa8 + 4 * p)).collect();
-        let tables: Vec<_> = pls.iter().map(|&pl| ram_arm_table(&mut iso, &ram, pl).0).collect();
+        let tables: Vec<_> = pls.iter().map(|&pl| ram_arm_table(disc, &ram, pl).0).collect();
         const S: usize = 4 + 0x100 + 4 * 0x484;
         let blk = |k: usize, p: usize| &anim[k * S + 0x104 + p * 0x484..][..0x400];
         let v4 = |b: &[u8], o: usize| [0, 4, 8, 12].map(|j| f(b, o - 0x3c00 + j));
@@ -642,8 +639,8 @@ fn anim_s05_fade() {
 
 /// The character, motion file and skeleton of the clip at `clip` (motion `motion`) of player anim object `an`:
 /// the character whose motion file has the clip's first rotation keys, the costume whose rest bones match.
-fn ram_clip(iso: &mut hst_data::iso::Iso, ram: &[u8], an: usize, clip: usize, motion: usize) -> (hst_data::ani::Anim, hst_sim::pose::Skeleton) {
-    use hst_data::{ani, mdl, xb::Archive};
+fn ram_clip(disc: &discs::Unpacked, ram: &[u8], an: usize, clip: usize, motion: usize) -> (hst_data::ani::Anim, hst_sim::pose::Skeleton) {
+    use hst_data::{ani, mdl};
     use hst_sim::pose::Skeleton;
     let u = |a: usize| u32::from_le_bytes(ram[(a & 0x1ff_ffff)..][..4].try_into().unwrap()) as usize;
     let cstr = |a: usize| { let a = a & 0x1ff_ffff; String::from_utf8_lossy(&ram[a..a + ram[a..].iter().position(|&b| b == 0).unwrap()]).into_owned() };
@@ -656,20 +653,16 @@ fn ram_clip(iso: &mut hst_data::iso::Iso, ram: &[u8], an: usize, clip: usize, mo
     let names: Vec<String> = (0..u(clip + 0xc)).map(|k| cstr(u(track(k) + 8))).collect();
     let rests: Vec<[u32; 3]> = (0..names.len()).map(|k| [0, 4, 8].map(|o| u(u(u(node_of(k) + 0x108) + 0x10) + 0x70 + o) as u32)).collect();
     for c in 0..16 {
-        let Ok(data) = iso.read(&format!("PCANI/PC{c:02}ANI.XB")) else { continue };
-        let arc = Archive::parse(&data).unwrap();
         let stem = ani::motion_name(motion, c).unwrap().to_ascii_lowercase();
-        let Some(e) = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))) else { continue };
-        let a = ani::parse(&arc.read(e).unwrap()).unwrap();
+        let Some(data) = disc.file(&format!("PCANI/PC{c:02}ANI.XB"), |n| n.ends_with(&format!("{stem}.ani2"))) else { continue };
+        let a = ani::parse(&data).unwrap();
         let keys: Vec<[u32; 4]> = a.tracks.iter().find(|t| t.name == names[0]).map(|t| t.rotation.iter().map(|k| k.1.map(f32::to_bits)).collect()).unwrap_or_default();
         if keys != want0 {
             continue;
         }
         for costume in 0..10 {
-            let Ok(mdata) = iso.read(&format!("PC/PC{c:02}C{costume:02}.XB")) else { continue };
-            let marc = Archive::parse(&mdata).unwrap();
-            let Some(e) = marc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(".mdl")) else { continue };
-            let m = mdl::parse(&marc.read(e).unwrap()).unwrap();
+            let Some(mdata) = disc.file(&format!("PC/PC{c:02}C{costume:02}.XB"), |n| n.ends_with(".mdl")) else { continue };
+            let m = mdl::parse(&mdata).unwrap();
             let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
             let rest = |n: &String| sk.names.iter().position(|x| x == n).map(|i| [0, 1, 2].map(|j| sk.rest[i][3][j].to_bits()));
             if names.iter().zip(&rests).all(|(n, r)| rest(n) == Some(*r)) {
@@ -687,8 +680,8 @@ fn ram_clip(iso: &mut hst_data::iso::Iso, ram: &[u8], an: usize, clip: usize, mo
 fn fade_mix_ram() {
     use hst_sim::{motion::mix, pose::{Clip, q_matrix}};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
-    for disc in fixture::discs() {
-        let (mut iso, d) = (disc.iso(), disc.name());
+    for disc in discs::unpacked() {
+        let d = disc.name();
         let (mut tracks, mut players) = (0, 0);
         for s in ["s03", "s04", "s05", "s08", "s09"] {
             let Ok(ram) = fixture::read(format!("{root}fixtures/ram/{s}.bin")) else { return };
@@ -702,7 +695,7 @@ fn fade_mix_ram() {
                     continue;
                 }
                 assert_eq!((u(an + 0x70), u(an + 0x74) as i32), (23, -1), "{d}: {s} p{p} blend count, special track");
-                let (a, sk) = ram_clip(&mut iso, &ram, an, clip, old);
+                let (a, sk) = ram_clip(disc, &ram, an, clip, old);
                 let ours = Clip::new(&sk, &a);
                 let (t, w) = (fr(an + 0x4c), hst_sim::ps2::div((count + 1) as f32, u(an + 0x5c) as f32));
                 let nodes = u(u(u(u(an)) + 0xc) + 0x64);
@@ -740,8 +733,8 @@ fn fade_mix_ram() {
 fn nodes_ram() {
     use hst_sim::pose::{Clip, Nodes};
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
-    for disc in fixture::discs() {
-        let (mut iso, d) = (disc.iso(), disc.name());
+    for disc in discs::unpacked() {
+        let d = disc.name();
         let (mut players, mut fading, mut nodes_n) = (0, 0, 0);
         for s in ["s03", "s04", "s05", "s08", "s09"] {
             let Ok(ram) = fixture::read(format!("{root}fixtures/ram/{s}.bin")) else { return };
@@ -754,7 +747,7 @@ fn nodes_ram() {
                 if clip == 0 || ram[(an + 0x6c) & 0x1ff_ffff] != 0 {
                     continue;
                 }
-                let (a, sk) = ram_clip(&mut iso, &ram, an, clip, id);
+                let (a, sk) = ram_clip(disc, &ram, an, clip, id);
                 let new = Clip::new(&sk, &a);
                 let base = u(u(u(u(an)) + 0xc) + 0x64);
                 // the game's node of each of our skeleton's nodes a clip tracks (its node list isn't the model's)
@@ -766,7 +759,7 @@ fn nodes_ram() {
                 };
                 bind(clip, &new);
                 let other = (oclip != 0).then(|| {
-                    let (a, sk) = ram_clip(&mut iso, &ram, an, oclip, old);
+                    let (a, sk) = ram_clip(disc, &ram, an, oclip, old);
                     Clip::new(&sk, &a)
                 });
                 if let Some(o) = &other {
@@ -928,7 +921,7 @@ fn recorded_whiffs() {
 fn drawn_sampler_close() {
     use hst_data::{ani, mdl, xb::Archive};
     use hst_sim::pose::{Clip, Skeleton};
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (mut samples, mut worst) = (0, [0.0f32; 2]);
         for c in [1, 6] {
@@ -1010,7 +1003,7 @@ fn paced_swings() {
 fn motion_lengths_match_the_program() {
     const S: usize = 4 + 0x100 + 4 * 0x484;
     let i = |b: &[u8], o: usize| i32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         // (recording, RAM image, its match globals, build, least lengths checked, least at the US rate)
         let (anim, ram, globals, build, least, least_us) = match disc.release {
             Release::Us => ("anim_s05.bin", "slot5_ee.bin", 0x422f80, Build::Us, 40, 40),

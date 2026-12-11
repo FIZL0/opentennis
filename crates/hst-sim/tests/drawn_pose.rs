@@ -4,6 +4,7 @@
 //! and B676c1's scratch slot 8 (characters 0, 6, 2, 5 in doubles, Carol left-handed in costume 3 on the far court,
 //! in her ready stance), 60 samples.
 
+mod discs;
 use hst_data::{ani, fixture, iso::Iso, mdl, xb::Archive};
 use hst_sim::pose::{Clip, Skeleton, M4};
 
@@ -92,7 +93,7 @@ fn in_frame(m: &M4, p: [f32; 3]) -> [f32; 3] {
 /// shared team reactions (0x30..).
 #[test]
 fn stance_poses_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, dn) = (disc.iso(), disc.name());
         let (mut quats, mut hands) = (0, 0);
         for file in ["b676c1/s8.bin", "b676/s4.bin", "b676/s5.bin"] {
@@ -141,7 +142,7 @@ fn stance_poses_match_the_game() {
 #[test]
 #[ignore]
 fn extra_turns() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let mut iso = disc.iso();
         let file = std::env::var("B676").unwrap_or("b676/s4.bin".into());
         let Ok(data) = fixture::read(format!("fixtures/{file}")) else { return };
@@ -179,7 +180,7 @@ fn extra_turns() {
 /// for every costume.
 #[test]
 fn thighs_untwist_like_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (mut halved, mut plain, mut skipped) = (0, 0, 0);
         for file in ["b676/s4.bin", "b676/s5.bin"] {
@@ -262,7 +263,7 @@ fn outside(h: &[[f32; 2]], q: [f32; 2]) -> f32 {
 /// mirrored racket they would sit 7 mm or more inside it, the hand through the lower strings.
 #[test]
 fn lefty_fingers_wrap_the_rim() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let file = "b676c1/s8.bin";
         let Ok(data) = fixture::read(format!("fixtures/{file}")) else { return fixture::skip(file) };

@@ -9,6 +9,7 @@
 //! 5 level 0, both BASE); the AI fields 0x234..0x260 sit 0x10 lower there. `ai_rally_s05_weak.bin`: slot 5 with level-0
 //! doubles rows (`HST_AI=0:89:0,1:84:0,2:86:0,3:97:0`).
 
+mod discs;
 use hst_data::fixture;
 use hst_data::xb::Archive;
 use hst_sim::ai::{AiParams, Mind, Play};
@@ -29,7 +30,7 @@ fn root() -> &'static str {
 /// European discs. Not the Japanese disc: no recording of its game, and its AI/shot tuning differs.
 fn tables() -> Vec<(&'static str, Vec<AiParams>)> {
     let mut all = Vec::new();
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if disc.release == hst_data::exe::Release::Japan {
             eprintln!("skipped on {}: no AI recording of its game; its AI/shot tuning differs", disc.name());
             continue;

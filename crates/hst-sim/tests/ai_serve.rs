@@ -9,6 +9,7 @@
 //! costume 0: rows 84, 86 / 85, 89, level 3 (P11a). Doubles has no kind lock and its serve aim has no net dash.
 //! The `_dash` and `_second` fixtures (P116) reach second serves and the singles serve-and-dash; see their tests.
 
+mod discs;
 use hst_data::exe::Release;
 use hst_data::fixture::{self, Disc};
 use hst_data::{exe, xb::Archive};
@@ -222,7 +223,7 @@ fn replay(on: &Disc, name: &str) -> Option<[usize; 7]> {
 
 #[test]
 fn singles_serves_and_kind_lock() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if disc.release == Release::Japan {
             eprintln!("skipped on {}: no singles serve recording of its game; its AI/shot tuning differs", disc.name());
             continue;
@@ -239,7 +240,7 @@ fn singles_serves_and_kind_lock() {
 /// that dash in, checked against the disc's rows.
 #[test]
 fn singles_second_serves_and_net_dash() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if disc.release == Release::Japan {
             eprintln!("skipped on {}: no singles serve recording of its game; its AI/shot tuning differs", disc.name());
             continue;
@@ -252,7 +253,7 @@ fn singles_second_serves_and_net_dash() {
 
 #[test]
 fn doubles_serves() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let Some(n) = replay(&disc, "ai_serve_s05.bin") else { return };
         eprintln!("{}: tosses, swings, aims: {:?}", disc.name(), &n[2..5]);
         assert!(n[2..5].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
@@ -263,7 +264,7 @@ fn doubles_serves() {
 /// (`HST_SERVE_ERROR=25 tools/record_ai_serve.py 5 9000`): a doubles bot's second serve.
 #[test]
 fn doubles_second_serves() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let Some(n) = replay(&disc, "ai_serve_s05_second.bin") else { return };
         eprintln!("{}: tosses, swings, aims, second tosses: {:?}", disc.name(), &n[2..6]);
         assert!(n[2..6].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());

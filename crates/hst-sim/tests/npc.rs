@@ -5,6 +5,7 @@
 //! game's (record, type); every trigger creature's matrix bit-exact, and a walker's wherever it still stands where
 //! it was made (all four on court 1).
 
+mod discs;
 use hst_data::fixture;
 use hst_data::exe::Game;
 use hst_data::iso::Iso;
@@ -29,7 +30,7 @@ impl Ram {
 
 #[test]
 fn creatures_match_ram_on_four_courts() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
@@ -354,7 +355,7 @@ fn walkers_face_like_the_game() {
 /// were reset (their last message changed) the reset may come before or after the tick.
 #[test]
 fn emitters_count_down_like_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
@@ -457,7 +458,7 @@ fn emitters_count_down_like_the_game() {
 /// and the leg's target), since the path manager is not ported.
 #[test]
 fn trigger_engine_matches_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
@@ -543,7 +544,7 @@ fn trigger_engine_matches_the_game() {
 /// ported); a stalled recording's catch-up of up to three ticks is stepped as such.
 #[test]
 fn startled_creatures_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
@@ -763,7 +764,7 @@ fn trigger_at(s: &[u8], o: usize, row: &hst_data::exe::TriggerRow, anchor: [f32;
 /// leaves it inactive, must give the game's state after bit for bit.
 #[test]
 fn passing_ball_matches_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
@@ -863,7 +864,7 @@ fn passing_ball_matches_the_game() {
 /// before the ball and players: taking any of the three from the state after fails).
 #[test]
 fn ball_hit_obstacles_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
@@ -982,7 +983,7 @@ fn ball_hit_obstacles_match_the_game() {
 /// court 9's cheer. Their draws: only the game-end roll (one each, armed or not).
 #[test]
 fn match_event_creatures() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
@@ -1080,7 +1081,7 @@ fn match_event_creatures() {
 /// creature's `done`, kept `done`, kept matrix and place and `active` must be the game's.
 #[test]
 fn serve_setup_keeps_and_restores_like_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
@@ -1284,7 +1285,7 @@ fn ball_model_and_last_move_match_the_game() {
 /// 327.79 ... at -60 every other tick), its volume (|z| over 550, squared) loudest overhead.
 #[test]
 fn beach_plane_flies_over() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());

@@ -4,6 +4,7 @@
 //! and 10; Carol and Will left-handed. Each line-up from its save state's RAM. The European program's run speed is
 //! checked on M177's CPU-only doubles match on its disc (`fixtures/m169/`); the disc tests run on each disc present.
 
+mod discs;
 use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_sim::build::Build;
@@ -260,14 +261,14 @@ fn match_facing() {
 /// dumps (`p7b_cNN_pelvis.bin`) for all 14.
 #[test]
 fn pelvis_table_from_disc() {
-    use hst_data::{ani, mdl, xb::Archive};
+    use hst_data::{ani, mdl};
     use hst_sim::pose::{Clip, Skeleton, pelvis_row};
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
     let Ok(ram) = fixture::read(format!("{dir}/slot5_ee.bin")) else {
         return fixture::skip(format_args!("slot5_ee.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
-        let (mut iso, d) = (disc.iso(), disc.name());
+    for disc in discs::unpacked() {
+        let d = disc.name();
         let ru = |a: usize| u32::from_le_bytes(ram[a..a + 4].try_into().unwrap()) as usize;
         let gm = ru(0x422f80);
         let (mut rows, mut bad) = (0, 0);
@@ -278,18 +279,14 @@ fn pelvis_table_from_disc() {
         }
         tables.extend((0..14).filter_map(|c| Some((c, fixture::read(format!("{dir}/p7b_c{c:02}_pelvis.bin")).ok()?))));
         for (c, table) in tables {
-            let data = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
-            let arc = Archive::parse(&data).unwrap();
-            let e = arc.entries.iter().find(|e| { let n = e.name.to_ascii_lowercase(); n.contains(&format!("pc{c:02}_t")) && n.ends_with("_c00.mdl") }).unwrap();
-            let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
+            let model = disc.file(&format!("PC/PC{c:02}C00.XB"), |n| n.contains(&format!("pc{c:02}_t")) && n.ends_with("_c00.mdl")).unwrap();
+            let m = mdl::parse(&model).unwrap();
             let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
             let pelvis = sk.names.iter().position(|n| n == "Bip01Pelvis").unwrap();
-            let anims = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-            let aarc = Archive::parse(&anims).unwrap();
             for mo in 0..48 {
                 let stem = ani::motion_name(mo, c).unwrap().to_ascii_lowercase();
-                let Some(e) = aarc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))) else { continue };
-                let a = ani::parse(&aarc.read(e).unwrap()).unwrap();
+                let Some(clip) = disc.file(&format!("PCANI/PC{c:02}ANI.XB"), |n| n.ends_with(&format!("{stem}.ani2"))) else { continue };
+                let a = ani::parse(&clip).unwrap();
                 let row = pelvis_row(&sk, &Clip::new(&sk, &a), pelvis);
                 let want = [f(&table, mo * 0x40 + 0x20), f(&table, mo * 0x40 + 0x28)];
                 if row.map(f32::to_bits) != want.map(f32::to_bits) {
@@ -319,7 +316,7 @@ fn human_pad_replay() {
     let Ok(pel) = fixture::read(format!("{dir}/p7_pelvis_s04.bin")) else {
         return fixture::skip(format_args!("p7_pelvis_s04.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let rows = |pel: &[u8]| -> Vec<[f32; 2]> { (0..48).map(|m| [f(pel, m * 0x40 + 0x20), f(pel, m * 0x40 + 0x28)]).collect() };
         let data = iso.read("PCDATA/PCDATA.XB").unwrap();
@@ -422,25 +419,21 @@ fn human_pad_replay() {
 /// through the slot-4 recordings, with his pelvis rows from the disc and stats from TParam.csv.
 #[test]
 fn lefty_s04() {
-    use hst_data::{ani, mdl, xb::Archive};
+    use hst_data::{ani, mdl};
     use hst_sim::pose::{Clip, Skeleton, pelvis_row};
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    for disc in fixture::discs() {
-        let (mut iso, d) = (disc.iso(), disc.name());
+    for disc in discs::unpacked() {
+        let d = disc.name();
         let c = 11;
-        let data = iso.read(&format!("PC/PC{c:02}C00.XB")).unwrap();
-        let arc = Archive::parse(&data).unwrap();
-        let e = arc.entries.iter().find(|e| { let n = e.name.to_ascii_lowercase(); n.contains(&format!("pc{c:02}_t")) && n.ends_with("_c00.mdl") }).unwrap();
-        let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
+        let model = disc.file(&format!("PC/PC{c:02}C00.XB"), |n| n.contains(&format!("pc{c:02}_t")) && n.ends_with("_c00.mdl")).unwrap();
+        let m = mdl::parse(&model).unwrap();
         let sk = Skeleton { names: m.node_names.clone(), parent: m.node_parent.clone(), rest: m.node_local.clone() };
         let hip = sk.names.iter().position(|n| n == "Bip01Pelvis").unwrap();
-        let anims = iso.read(&format!("PCANI/PC{c:02}ANI.XB")).unwrap();
-        let aarc = Archive::parse(&anims).unwrap();
         let pelvis: Vec<[f32; 2]> = (0..48)
             .map(|mo| {
                 let stem = ani::motion_name(mo, c).unwrap().to_ascii_lowercase();
-                aarc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with(&format!("{stem}.ani2"))).map_or([0.0, 1.0], |e| {
-                    let a = ani::parse(&aarc.read(e).unwrap()).unwrap();
+                disc.file(&format!("PCANI/PC{c:02}ANI.XB"), |n| n.ends_with(&format!("{stem}.ani2"))).map_or([0.0, 1.0], |clip| {
+                    let a = ani::parse(&clip).unwrap();
                     pelvis_row(&sk, &Clip::new(&sk, &a), hip)
                 })
             })
@@ -559,7 +552,7 @@ fn reach_stats_from_tparam() {
         ints: [0xc, 0x10, 0x14, 0x18, 0x1c, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x68, 0x84, 0x88, 0x8c, 0x90, 0x94],
         floats: 0xa0,
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let l = match disc.release {
             Release::Us | Release::Europe => &US,
             Release::Japan => &JAPAN,

@@ -6,6 +6,7 @@
 //! or the disc is absent. Every test runs on each disc present (`fixture::discs`); the European program's own ball
 //! (50 Hz gravity) is checked against its own recording.
 
+mod discs;
 use hst_data::exe::{self, Release};
 use hst_data::fixture::{self, Disc};
 use hst_sim::build::Build;
@@ -119,7 +120,7 @@ fn disc_world(disc: &Disc, court: u32) -> (hst_sim::mesh::World, Vec<Material>) 
 #[test]
 fn live_ball_frames_match_the_game() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         // (recording, a p2m2 recording (else record_live.py's), build, least bit-exact frames, least contact frames,
         // a second p2m2 recording of the same match: only the frames both hold alike are replayed)
         let (file, p2m2, build, least, touches, again) = match disc.release {
@@ -172,7 +173,7 @@ fn aimed_net_cord_and_post_hits_match_the_game() {
     };
     let mut files: Vec<_> = dir.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "bin")).collect();
     files.sort();
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (world, materials) = disc_world(&disc, COURT as u32);
         let mut touches = std::collections::BTreeMap::new();
         for path in &files {
@@ -205,7 +206,7 @@ fn goodcpus_live_ball_matches_the_game() {
     let frames = frames_live(&data);
     assert_eq!(frames[0].global(0x422f90), 11, "court");
     let s: Vec<(i32, &[u8])> = frames.iter().map(|f| (f.vsync() as i32, f.live_ball())).collect();
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (world, materials) = disc_world(&disc, 11);
         let r = replay(&s, &[], 11, &world, &materials, Build::Us);
         eprintln!("{}: {} frames bit-exact; contact frames by material: {:?}", disc.name(), r.exact, r.touches);
@@ -229,7 +230,7 @@ fn goodcpus2_lobs_and_fence_hits_match_the_game() {
     let s: Vec<(i32, &[u8])> = frames.iter().map(|f| (f.vsync() as i32, f.live_ball())).collect();
     // lob frames in play: the live ball's shot kind (+0x5c) 3, state (+0xa4) 0 or 1
     let lobs = s.iter().filter(|(_, b)| i(b, 0x5c) == 3 && b[0xa4] <= 1).count();
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (world, materials) = disc_world(&disc, 4);
         let r = replay(&s, &[], 4, &world, &materials, Build::Us);
         eprintln!("{}: {} frames bit-exact, {lobs} lob frames; contact frames by material: {:?}", disc.name(), r.exact, r.touches);
@@ -245,7 +246,7 @@ fn goodcpus2_lobs_and_fence_hits_match_the_game() {
 #[test]
 fn net_touch_words_match_the_game() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         net_touch_words_on(&disc, root);
     }
 }
@@ -309,7 +310,7 @@ fn net_touch_words_on(disc: &Disc, root: &str) {
 
 #[test]
 fn every_court_builds_its_world() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let mut iso = disc.iso();
         for n in 1..=11 {
             let w = court::world(&mut iso, n).unwrap();
@@ -322,7 +323,7 @@ fn every_court_builds_its_world() {
 fn a_court_mod_keeps_only_the_ground_and_net() {
     // game space, Y down: the ball's centre 1 m up, radius 3.5 cm
     let (r, at) = (0.035, |x: f32, y: f32, z: f32| [x, y, z, 1.0]);
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         for n in 1..=11 {
             let w = court::open(court::world(&mut iso, n).unwrap());

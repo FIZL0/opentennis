@@ -2,6 +2,7 @@
 //! flight frames) by `research/tools/traj_inverse2.py`. Fixture `fixtures/shot_tables_s05.csv` stays out of git;
 //! skips when absent. The tables are read off each disc present (`fixture::discs`).
 
+mod discs;
 mod common;
 
 use common::{Traj, exes, exes_except, traj_discs};

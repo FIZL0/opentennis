@@ -5,6 +5,7 @@
 //! programs) and the word countdown. The voice's end isn't recorded: a word is taken to have ended on the
 //! tick the game played the next one.
 
+mod discs;
 use hst_data::fixture;
 use hst_sim::flow::PostPoint;
 use hst_sim::judge::Rally;
@@ -213,7 +214,7 @@ fn run(name: &str, mid: bool) {
 /// Her chair on court 10 where the recording's game put her (umpire +0xa0, read live from slot 5).
 #[test]
 fn chair_c10() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let at = hst_sim::court::umpire_chair(&mut iso, 10).unwrap();

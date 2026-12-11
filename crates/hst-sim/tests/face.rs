@@ -2,6 +2,7 @@
 //! (ticks per frame 80, sampled at least once) holds, per bound track, the weight `face::sample` gives at its last
 //! sampled time, and the key cursor. Also every `.MOR` on the disc parses and binds to its model's targets.
 
+mod discs;
 use hst_data::fixture;
 use hst_sim::face::{length, sample};
 
@@ -56,7 +57,7 @@ fn morph_weights_ram() {
 #[test]
 fn every_morph_binds() {
     use hst_data::{mdl, mor, xb::Archive};
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (mut files, mut tracks, mut unbound) = (0, 0, 0);
         for c in 0..10 {

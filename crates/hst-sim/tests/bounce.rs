@@ -2,6 +2,7 @@
 //! `tools/record_bounce.py 5`): from the ball's bounce count and contact records alone, every frame's marks (matrix,
 //! life, length, alpha), dust puffs, the ring model's matrix, clocks, weights and life match the game bit for bit.
 
+mod discs;
 use hst_data::fixture;
 use hst_data::{ani, exe, mdl, mor, mtl, xb::Archive};
 use hst_sim::effect::{Bounce, Contact, Effect};
@@ -25,7 +26,7 @@ fn bounces_s05() {
     let Ok(data) = fixture::read(format!("{root}/fixtures/bounce_s05.bin")) else {
         return fixture::skip(format_args!("bounce_s05.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let game = exe::Game::new(&cnf, &bin).unwrap();
