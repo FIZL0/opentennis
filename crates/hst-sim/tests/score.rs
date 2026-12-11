@@ -480,11 +480,15 @@ fn post_points(frames: &[Frame], t: &hst_data::exe::ScoreboardTiming, build: Bui
 
 /// The scoreboard timing in `disc`'s program for the match's voice and umpire; `ee`: a save state's EE RAM to read
 /// them from (the menu's umpire at 0x2ef7de, its voice after it; the European program's menu bytes sit 0x14d00
-/// higher), else voice a and umpire 2 (slot 3, no RAM fixture: read live).
+/// higher, the Japanese 0x23f0), else voice a and umpire 2 (slot 3, no RAM fixture: read live).
 fn disc_timing(disc: &Disc, ee: Option<&[u8]>) -> hst_data::exe::ScoreboardTiming {
     let mut iso = disc.iso();
     let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
-    let menu = if disc.release == Release::Europe { 0x2ef7de + 0x14d00 } else { 0x2ef7de };
+    let menu = match disc.release {
+        Release::Us => 0x2ef7de,
+        Release::Europe => 0x2ef7de + 0x14d00,
+        Release::Japan => 0x2ef7de + 0x23f0,
+    };
     let (voice, umpire) = ee.map_or((0, 2), |ram| (ram[menu + 1], ram[menu]));
     hst_data::exe::Game::new(&cnf, &bin).unwrap().scoreboard_timing(voice, umpire)
 }
@@ -501,29 +505,67 @@ fn disc_timing(disc: &Disc, ee: Option<&[u8]>) -> hst_data::exe::ScoreboardTimin
 /// sooner, the change-ends cut is 66 ticks; the scoreboard's waits and show steps are the US table's, read at the
 /// European GAME.BIN's offsets. Every point, game and change of ends asks for the next phase on the game's own tick
 /// (134 ticks a point, 255 a game, 67 a change of ends); the US flow misses most of them.
+///
+/// On the Japanese disc, its bot match (`fixtures/m163a1a/`, umpire 0, voice a) on the US flow timing, from two
+/// recordings of it merged: each recording dropped a sample that held an ask for the next phase.
 #[test]
 fn match_s05_post_point() {
     for disc in fixture::discs() {
         match disc.release {
             Release::Us => {
-                post_point_replay(&disc, "match_s05", "slot5_ee", Build::Us, 30, 1);
-                post_point_replay(&disc, "1p3goodcpus", "1p3goodcpus_ee", Build::Us, 4, 0);
+                post_point_replay(&disc, &["match_s05"], "slot5_ee", Build::Us, 30, 1);
+                post_point_replay(&disc, &["1p3goodcpus"], "1p3goodcpus_ee", Build::Us, 4, 0);
             }
-            Release::Europe => post_point_replay(&disc, "m169/eu-bot-match", "m169/eu-bot-start_ee", Build::Europe, 30, 2),
-            Release::Japan => eprintln!("skipped on {}: no match recording of its game", disc.name()),
+            Release::Europe => post_point_replay(&disc, &["m169/eu-bot-match"], "m169/eu-bot-start_ee", Build::Europe, 30, 2),
+            // two recordings of one match from the same state: each drops a few samples, among them the odd ask
+            Release::Japan => post_point_replay(&disc, &["m163a1a/jp-bot-match", "m163a1a/jp-bot-match-2"], "m163a1a/jp-bot-match_ee", Build::Japan, 10, 2),
         }
     }
 }
 
-fn post_point_replay(disc: &Disc, name: &str, ee: &str, build: Build, min: usize, min_changes: usize) {
+/// The game's own frame counter (gm+0x50): it keys a sample, as the recorded vsync is read apart from the match.
+fn count(f: Frame) -> u32 {
+    u32::from_le_bytes(f.gm()[0x50..0x54].try_into().unwrap())
+}
+
+/// The first recording's samples, each gap in its frame counter filled from the others (same match, same state).
+/// The recordings must agree on the match (gm+0x50..0x60, the score) at every count each holds once.
+fn merged<'a>(recs: &[Vec<Frame<'a>>], d: &str) -> Vec<Frame<'a>> {
+    use std::collections::HashMap;
+    let once = |r: &[Frame<'a>]| {
+        let mut m: HashMap<u32, Option<Frame<'a>>> = HashMap::new();
+        for &f in r {
+            m.entry(count(f)).and_modify(|e| *e = None).or_insert(Some(f));
+        }
+        m
+    };
+    let mut out = recs[0].clone();
+    for other in &recs[1..] {
+        let (a, b) = (once(&out), once(other));
+        let disagree = a.iter().filter(|&(c, &x)| matches!((x, b.get(c)), (Some(x), Some(Some(y))) if x.gm()[0x50..0x60] != y.gm()[0x50..0x60] || score_at(x) != score_at(*y))).count();
+        assert_eq!(disagree, 0, "{d}: the recordings disagree on the match at {disagree} frame counts");
+        let mut filled = Vec::with_capacity(out.len());
+        for (k, &f) in out.iter().enumerate() {
+            if let Some(&prev) = k.checked_sub(1).map(|k| &out[k]) {
+                filled.extend(other.iter().filter(|&&g| count(prev) < count(g) && count(g) < count(f)));
+            }
+            filled.push(f);
+        }
+        out = filled;
+    }
+    out
+}
+
+/// `names`: recordings of one match from one state, merged (`merged`): one fills another's dropped samples.
+fn post_point_replay(disc: &Disc, names: &[&str], ee: &str, build: Build, min: usize, min_changes: usize) {
     use hst_sim::replay::frames_live;
-    let d = disc.name();
+    let (d, name) = (disc.name(), names[0]);
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let (Ok(data), Ok(ram)) = (fixture::read(format!("{dir}/{name}.bin")), fixture::read(format!("{dir}/{ee}.bin"))) else {
-        return fixture::skip(format_args!("{name}.bin or {ee}.bin absent, skipped"));
+    let (Ok(datas), Ok(ram)) = (names.iter().map(|n| fixture::read(format!("{dir}/{n}.bin"))).collect::<Result<Vec<_>, _>>(), fixture::read(format!("{dir}/{ee}.bin"))) else {
+        return fixture::skip(format_args!("{names:?} or {ee}.bin absent, skipped"));
     };
     let timing = disc_timing(disc, Some(&ram));
-    let frames = frames_live(&data);
+    let frames = merged(&datas.iter().map(|data| frames_live(data)).collect::<Vec<_>>(), d);
     let mut changes = 0;
     for k in 1..frames.len() {
         let (a, f) = (frames[k - 1], frames[k]);
@@ -546,8 +588,16 @@ fn post_point_replay(disc: &Disc, name: &str, ee: &str, build: Build, min: usize
             assert_eq!(ram[0x2ef7de + 0x14d00], 0, "{d}: the call clips below are umpire 0's");
             [0, 28, 29, 47, 29, 29].map(|n: u32| n * 50 / 60)
         }
+        // the Japanese disc's umpire 0, voice a: of the ten umpire and voice banks, the only one whose fault and
+        // out-after-net clips end where her lines do
+        "m163a1a/jp-bot-match" => {
+            assert_eq!(ram[0x2ef7de + 0x23f0..][..2], [0, 0], "{d}: the call clips below are umpire 0's, voice a");
+            [0, 27, 30, 50, 28, 30]
+        }
         _ => return,
     };
+    // a call settled on its countdown (line end 0) gives no line end to check
+    let lines: Vec<_> = lines.into_iter().filter(|&(_, v)| v != 0).collect();
     let after = |&(c, v): &(u8, u32)| v - clip[c as usize];
     let lag = hst_sim::umpire::VOICE_LAG;
     assert!(lines.iter().all(|l| after(l) == lag || after(l) == lag - 1), "{d}: {lines:?}");
