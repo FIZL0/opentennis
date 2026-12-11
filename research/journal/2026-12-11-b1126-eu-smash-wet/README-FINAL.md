@@ -85,6 +85,9 @@ Yes. Both bugs fail on main's `effect.rs` and pass after the fix.
 - Every recording is poked, not a natural match. Lobs are forced, the receiver list is written, the weather schedule is written, and for the dry smash the court dries mid-point. Court 6 only, with one wet and one dry smash landing.
 - With the dry poke but +0xd12 left at 0 (court neither wet nor dusty, which cannot happen in a real match), the game keeps a frozen puff that the port drops. Not ported, since it cannot happen in play.
 - The renderer's drawing of the sinking wet puffs was not compared by eye against PCSX2.
+- Both fixes change the US build too but were recorded only on the European disc: there is no US wet-court recording. The effect-end rule (wait for the fade) applies to every effect; only the spray has a fade longer than its morph in the recordings. All 361 hst-sim tests (the US effect tests among them) still pass.
+- The test tells the port a bounce is a smash from the game's crater flag, so a wrong crater start frame is not caught: only the crater's clocks, weights and matrix from its start are checked.
+- `smash_eu.bin` (a recording that starts mid-crater) is in fixtures/b1126 but no test reads it.
 
 ## Files
 
