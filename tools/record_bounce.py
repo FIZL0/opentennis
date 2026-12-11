@@ -8,9 +8,13 @@ Sample: u32 vsync + 4 pad, bounce object 0xfc0, effects object 0x100, ball 0x290
 0x30, the MOR entries (0x28 each), the MTA entries (0x20 each)."""
 import struct, sys, time
 from pine import Pine
+import rec
+from quiet import Quiet
 
-VSYNC, GM_PTR, FX_PTR, CE_PTR, COURT = 0x1d5780, 0x422f80, 0x423f80, 0x43b1d0, 0x422f90
 p, want, out = Pine(step=True), int(sys.argv[2]), open(sys.argv[3], "wb")
+d = rec.disc(p)  # any release: the same pointers at the same offsets from the globals
+G = d["globals"]
+VSYNC, GM_PTR, FX_PTR, CE_PTR, COURT = d["vsync"], G, G + 0x1000, G + 0x18250, G + 0x10
 p.load_state(int(sys.argv[1]))
 time.sleep(2)  # the load lands asynchronously; pointers read before it are stale
 gm, fx = p.read32(GM_PTR), p.read32(FX_PTR)
@@ -26,27 +30,15 @@ for off in (0x50, 0x74):
     models += [(m, 0x80), (p.read32(p.read32(m)) + 0xe0, 0x60), (mor, 0x30), (mta, 0x30)] + [(e, 0x28) for e in me] + [(e, 0x20) for e in te]
     head += [nm, nt]
 out.write(struct.pack(f"<{len(head)}I", *head))
-last, n = p.read32(VSYNC), 0
-while n < want:
-    v = p.next_frame(last)
-    if v != last + 1:
-        print(f"missed frames {last + 1}..{v - 1}", flush=True)
-    last = v
-    def grab():
-        c = p.read32(ball + 0x8f8)
-        ok = 0x100000 <= c < 0x2000000 - 0xf0 and c % 8 == 0  # a stale pointer between points fails the batch
-        if not ok:
-            d = p.read_regions(r + models)
-            return d[:len(d) - sum(n for _, n in models)] + bytes(0xf0) + d[len(d) - sum(n for _, n in models):]
-        return p.read_regions(r + [(c, 0xf0)] + models)
-    a = grab()
-    while True:
-        b = grab()
-        if a == b: break
-        a = b
-    if p.read32(VSYNC) != v:
-        print(f"frame {v} read across a vsync", flush=True)
-    out.write(struct.pack("<II", v, 0) + a)
-    n += 1
-    if n % 1200 == 0: print(n, flush=True)
-print("done", n)
+
+
+def grab():
+    c = p.read32(ball + 0x8f8)
+    ok = 0x100000 <= c < 0x2000000 - 0xf0 and c % 8 == 0  # a stale pointer between points fails the batch
+    if not ok:
+        d = p.read_regions(r + models)
+        return d[:len(d) - sum(n for _, n in models)] + bytes(0xf0) + d[len(d) - sum(n for _, n in models):]
+    return p.read_regions(r + [(c, 0xf0)] + models)
+
+
+Quiet(p, VSYNC, gm, out, pad=8).run(want, grab)

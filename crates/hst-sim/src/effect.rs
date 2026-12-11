@@ -772,6 +772,7 @@ pub struct Contact {
 
 /// Ball marks kept at once (the oldest goes) and the frames one stays.
 pub const MARKS: usize = 20;
+/// A mark's life in frames at 60 Hz ([`Bounce::for_build`]: 1500 at 50).
 pub const MARK_LIFE: i32 = 1800;
 const PUFFS: usize = 2;
 const PUFF_LIFE: i32 = 20;
@@ -864,18 +865,37 @@ pub struct Bounce {
     pub spray: Option<Effect>,
     #[serde(default)]
     pub spraying: bool,
+    /// The build it plays by ([`Bounce::for_build`]): a mark's life in frames.
+    #[serde(default)]
+    pub build: crate::build::Build,
 }
 
 impl Bounce {
     pub fn new(ring: Effect, crater: Effect, puffing: bool) -> Bounce {
         let z = [[0.0; 4]; 4];
-        Bounce { marks: vec![], puffs: vec![], dust: None, ring, ring_at: z, crater, crater_at: z, fading: false, puffing, seen: 0, wet: false, body_hit: false, spray: None, spraying: false }
+        Bounce { marks: vec![], puffs: vec![], dust: None, ring, ring_at: z, crater, crater_at: z, fading: false, puffing, seen: 0, wet: false, body_hit: false, spray: None, spraying: false, build: crate::build::Build::Us }
     }
 
     /// The `run/spray` model a wet court's bounce shows instead of the ring.
     pub fn with_spray(mut self, spray: Effect) -> Bounce {
         self.spray = Some(spray);
         self
+    }
+
+    /// The bounce effects as `build` plays them. The European program gives a mark 1500 frames (30 s at 50 Hz, as
+    /// the US 1800 at 60) and plays the ring, crater and spray models at its rate (`Effect::for_build`); the puffs
+    /// keep their 20 frames. Call after [`Bounce::with_spray`].
+    pub fn for_build(mut self, build: crate::build::Build) -> Bounce {
+        self.build = build;
+        self.ring = self.ring.for_build(build);
+        self.crater = self.crater.for_build(build);
+        self.spray = self.spray.map(|s| s.for_build(build));
+        self
+    }
+
+    /// A mark's life in frames.
+    fn mark_life(&self) -> i32 {
+        self.build.frames(MARK_LIFE)
     }
 
     /// A point is set up: `wet` whether it rains now (the weather's two rain states).
@@ -931,7 +951,7 @@ impl Bounce {
                 let len = (F(c.vel[0]) * c.vel[0] + F(c.vel[2]) * c.vel[2]).sqrt().0;
                 self.marks.push(Mark {
                     m: [side, up, fwd, [p[0], -0.01, p[2], p[3]]],
-                    life: MARK_LIFE,
+                    life: self.mark_life(),
                     len,
                     alpha: 0.0,
                 });
@@ -960,11 +980,11 @@ impl Bounce {
             self.puff(Puff::new(c.point, if self.wet { 0.2 } else { 0.1 }, 0.2));
         }
 
-        let fading = self.fading;
+        let (fading, life) = (self.fading, self.mark_life() as f32);
         self.marks.retain_mut(|m| {
             let before = m.life;
             m.life -= fading as i32;
-            m.alpha = (F((before << 7) as f32) / MARK_LIFE as f32).0;
+            m.alpha = (F((before << 7) as f32) / life).0;
             m.life >= 0
         });
         if self.puffs_show() {
