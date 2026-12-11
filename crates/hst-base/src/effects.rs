@@ -60,6 +60,16 @@ impl Impacts {
     }
 }
 
+impl Impacts {
+    /// The hit effects as `build` plays them (`Effect::for_build`: faster at 50 Hz).
+    pub fn for_build(mut self, build: hst_sim::build::Build) -> Impacts {
+        for (e, _) in &mut self.models {
+            *e = e.clone().for_build(build);
+        }
+        self
+    }
+}
+
 pub fn load(
     iso: &mut Iso,
     commands: &mut Commands,
