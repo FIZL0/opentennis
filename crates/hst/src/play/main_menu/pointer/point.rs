@@ -159,6 +159,8 @@ impl Menu {
                 }
                 let Some((s, j)) = super::super::tabs::unflat(&secs, i) else { return out };
                 let c = secs[s].cells[j];
+                // F144: tapped while the card's band is folded: it unfolds, and the tap picks without confirming
+                let unfolded = tap && (self.cell(p) == c || !self.full(p, c)) && self.unfold_band(p);
                 if self.cell(p) != c {
                     // B66: a face with every costume taken can't be picked
                     if self.full(p, c) {
@@ -172,13 +174,20 @@ impl Menu {
                     out.push(Effect::Sound(0));
                 } else {
                     self.players[p].tab = secs[s].id;
+                    if unfolded {
+                        out.push(Effect::Sound(0));
+                    }
                 }
-                if tap {
+                if tap && !unfolded {
                     out.extend(self.step(dev, OK));
                 }
             }
             // B368: a column scrolls for its own player's device
             Act::Scroll(p, d) => {
+                // F144: and folds a tapped-open band back into the slim strip
+                if self.driven(dev) == Some(p) {
+                    self.fold_band(p);
+                }
                 if self.driven(dev) == Some(p) && self.scroll_by(p, d) {
                     out.push(Effect::Sound(0));
                 }

@@ -142,3 +142,40 @@ fn the_slim_strip_keeps_the_pills_taps() {
         assert!(b[1] >= top[1] - 1e-3 && b[1] + b[3] <= top[1] + top[3] + 1e-3 && b[3] < MIN_TAP, "a half of the strip's pill {top:?}: {b:?}");
     }
 }
+
+/// F144: a tap on a tile while the grid is scrolled (the slim strip) picks the character without confirming and
+/// unfolds the band whole (the costume's < > back), the grid staying scrolled where it is; a second tap confirms; the
+/// next drag of the grid folds the band into the slim strip again.
+#[test]
+fn a_tap_while_scrolled_unfolds_the_band() {
+    for size in [PHONE, TABLET] {
+        let mut m = touch_roster(size, 40);
+        assert!(m.scroll_by(0, 2), "{size}: the grid scrolls");
+        assert!(m.card_columns(0).slim && !m.costume_arrows(0, true), "{size}: scrolled, the slim strip");
+        let (scroll, was) = (m.scroll[0], m.cell(0));
+        let hs = hits(&m).0;
+        let i = hs
+            .iter()
+            .filter_map(|h| match h.act {
+                Act::Cell(0, i) => Some(i),
+                _ => None,
+            })
+            .find(|&i| {
+                let secs = m.sections();
+                tabs::unflat(&secs, i).is_some_and(|(s, j)| secs[s].cells[j] != was)
+            })
+            .expect("another tile on view");
+        m.point(Dev::Keys, Act::Cell(0, i), true);
+        assert!(!m.players[0].ready && m.cell(0) != was, "{size}: the tap picks, not confirms");
+        assert!(!m.card_columns(0).slim && m.costume_arrows(0, true), "{size}: the band whole, its costume < >");
+        assert_eq!(m.scroll[0], scroll, "{size}: the grid stays where it is");
+        // a drag of the grid folds it again
+        m.point(Dev::Keys, Act::Scroll(0, 1), false);
+        assert!(m.card_columns(0).slim && !m.costume_arrows(0, true), "{size}: dragged, the slim strip again");
+        // unfolded, a tap on the picked tile confirms it
+        m.point(Dev::Keys, Act::Cell(0, m.place(0, &m.sections()).unwrap()), true);
+        assert!(!m.card_columns(0).slim, "{size}: unfolded by the tap");
+        m.point(Dev::Keys, Act::Cell(0, m.place(0, &m.sections()).unwrap()), true);
+        assert!(m.players[0].ready, "{size}: the second tap confirms");
+    }
+}
