@@ -27,6 +27,8 @@ use super::super::roster::{self, PX, PY, ellipsis, hex, rounded};
 use super::super::{CHAR_NAMES, Draw, Effect, Menu, Press, STYLE_NAMES, Tex, WHITE};
 use super::{Entry, Kind, Mod, Page, RULE, UP_TOP, Up, View, mb, modstore, mods_kind};
 
+pub(super) mod pull;
+
 /// The sorts, in the sort pill's order.
 const SORTS: [&str; 3] = ["Newest", "A-Z", "Uploader"];
 /// The filter pill's groups.
@@ -1837,7 +1839,8 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
     let lines = lines(&secs, l.cols);
     let t0 = v.acts();
     let foot = l.grid[1] + l.grid[3];
-    let (heads, tiles) = l.laid(&lines, v.top);
+    // B1112: as a finger may have left it
+    let (heads, tiles, first, fit) = pull::laid(d, m, l, &lines);
     for (k, rect) in heads {
         look::heading(d, &secs[k].name, secs[k].len, rect);
     }
@@ -1891,8 +1894,7 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
         };
         look::para(d, none, [l.grid[0] + 6.0 * PX, l.grid[1] + 10.0 * PY], l.grid[2] - 12.0 * PX, 15.0 * PY, 20.0 * PY, 4, look::c(look::MUTED));
     }
-    let fit = l.fit(&lines, v.top);
-    look::scroll_bar(d, l.bar, a, fit, lines.len().max(fit), v.top, l.last_top(&lines));
+    look::scroll_bar(d, l.bar, a, fit, lines.len().max(fit), first, l.last_top(&lines));
 }
 
 /// A store tile's badge: Update, Installed or New (none while it downloads or waits its turn).

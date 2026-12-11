@@ -37,8 +37,11 @@ mod packs;
 mod transfers;
 #[cfg(test)]
 mod osk_done;
+#[cfg(test)]
+mod grid_pull_tests;
 
 pub(super) use daily_store::{store_job, store_job_words, store_list, store_reading, store_reloading};
+pub(super) use grid::pull::pulls as grid_pulls;
 pub(super) use transfers::{button as reload_shown, layout as transfers_layout, play_ask, sample as transfers_sample};
 
 /// B471: which of L1 / R1 (the Show tabs) do nothing on `v`: the legend dims their hint.
@@ -2185,6 +2188,7 @@ fn browse_pictures(menu: &mut Menu, shelf: &mut Shelf, images: &mut Assets<Image
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Shelf>().add_systems(Update, (page.before(super::draw), grid::typing.before(super::step), grid::roll_time.before(super::draw)));
     app.add_systems(Update, live::run.after(super::step).before(super::draw));
+    app.add_systems(Update, grid::pull::follow.after(super::draw));
 }
 
 #[cfg(test)]
@@ -2209,7 +2213,7 @@ mod tests {
     }
 
     /// Held by the tests that draw the grid and read where Add mod was last drawn (`grid::ADD_AT`) or draw a lot.
-    static DRAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(super) static DRAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Held by the tests that run `page`: it takes every store event, one test's outcomes included.
     static PAGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -2248,7 +2252,7 @@ mod tests {
         assert_eq!((m.sel, m.add.store.as_ref().map(Vec::len)), (0, Some(2)));
     }
 
-    fn a_mod(id: &str, name: &str) -> Mod {
+    pub(super) fn a_mod(id: &str, name: &str) -> Mod {
         Mod {
             dir: root().join(id),
             id: id.into(),

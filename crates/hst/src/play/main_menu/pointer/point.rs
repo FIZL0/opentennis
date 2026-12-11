@@ -72,6 +72,11 @@ impl Menu {
     /// B1091: a finger's pull on a list: kept for a list with a scroll position of its own to follow, else the cursor
     /// a step for each whole row it went.
     fn pull_step(&mut self, dev: Dev, p: super::pull::Pull) -> Vec<Effect> {
+        // B1112: the Mods pages' grids keep their own scroll position too
+        if super::super::mods_screen::grid_pulls(self) {
+            super::pull::pulled(self.screen, p);
+            return Vec::new();
+        }
         // (the Main screen's list: not the Clubhouse's tiles or the Continue screen over it)
         let home_list = self.screen != Screen::Main || !self.saved.open && !super::super::clubhouse::on();
         if super::pull::own_scroll(self.screen) && home_list {
