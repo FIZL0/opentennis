@@ -513,7 +513,7 @@ pub(super) fn step(
                 }
             }
         }
-        // B1029b: a fixed tracking shot (unlisted) never holds off the closing shot
+        // B1029b: a tracking shot (unlisted) never holds off the closing shot
         let last = rc.next >= rc.recs.len();
         if (rc.listed || last) && !rc.closed {
             let near_end = rc.end - 4;
