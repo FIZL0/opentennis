@@ -186,6 +186,12 @@ impl Build {
         !self.us()
     }
 
+    /// The crisp racket tone on a clean, well-timed stroke: its volume, and whether every serve can play it (the
+    /// US rule plays it on a serve only with one player or after a strong toss).
+    pub fn crisp(self) -> (i32, bool) {
+        if self.us() { (0x62, false) } else { (0x20, true) }
+    }
+
     /// How many applause shouts (gallery program 5's keys) take turns in a match of `players`: the Japanese
     /// singles crowd has two (its singles banks have no third), every other crowd three.
     pub fn applause_shouts(self, players: u32) -> i32 {

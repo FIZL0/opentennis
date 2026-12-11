@@ -188,11 +188,14 @@ pub struct Hit {
     pub strong_toss: bool,
     /// Only one player in the game.
     pub solo: bool,
+    /// The build the match plays by (the crisp tone's volume and its serves, `Build::crisp`).
+    pub build: crate::build::Build,
 }
 
 /// The racket-hit sounds in the order the game plays them: on the court SE bank (slot 0) program 6 — key 1 for a
 /// smash (0x80 on the sweet frame, else 0x6c, sped up 1.05 / slowed 0.95), key 5 for a sliced smash, keys 0/2
-/// (0x76) for clean strokes, a random 2/3 otherwise, the drop shot's program 5 key 4 — plus the crisp key 4 (0x62) on top of a clean, well-timed stroke, a mis-hit's own
+/// (0x76) for clean strokes, a random 2/3 otherwise, the drop shot's program 5 key 4 — plus the crisp key 4 (0x62; the
+/// Japanese build's 0x20, on every serve too) on top of a clean, well-timed stroke, a mis-hit's own
 /// sound in place of the hit, and the overpowering volley's key 8 played twice (the second slowed to 0.9).
 pub fn hit_sounds(h: &Hit) -> Vec<Play> {
     let mut out = Vec::new();
@@ -235,9 +238,11 @@ pub fn hit_sounds(h: &Hit) -> Vec<Play> {
         && clean
         && sweet
         && h.branch != branch::DIVE
-        && (h.solo || h.hits != 1 || h.strong_toss)
     {
-        out.push(play(slot::COURT, court::RACKET, racket::CRISP, 0x62));
+        let (volume, every_serve) = h.build.crisp();
+        if every_serve || h.solo || h.hits != 1 || h.strong_toss {
+            out.push(play(slot::COURT, court::RACKET, racket::CRISP, volume));
+        }
     }
     // The ball-speed whooshes (keys 6–8 by km/h) are gated on a per-court table that is all zero on the disc and
     // never written, so they never play.

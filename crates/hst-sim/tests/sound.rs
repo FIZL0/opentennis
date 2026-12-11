@@ -242,6 +242,7 @@ fn hit_sounds_match_the_game() {
                 hits: n,
                 strong_toss: i(h, players(0, 0x3ea0)) == 1,
                 solo: i(h, 0x48 + 4) == 1,
+                build: if disc.release == Release::Japan { hst_sim::build::Build::Japan } else { hst_sim::build::Build::Us },
             };
             // the ball where it was hit, this frame or the last: the recorded play (hit sounds, or the flight sound
             // started after them) has its bearing and distance; either frame's place may be the hit's
@@ -263,12 +264,7 @@ fn hit_sounds_match_the_game() {
                 window.iter().filter(|w| court.gives(w, play, [(pl.program as usize, pl.key as usize)])).count()
             };
             // ponytail: slot 9 (framed hits) is the character's bank, not recorded here — its plays are not checked
-            // the Japanese build plays the crisp tone (program 6 key 4) at 0x20, not 0x62
-            let crisp = |pl: sound::Play| match (pl.program, pl.key, pl.volume) {
-                (6, 4, 0x62) if disc.release == Release::Japan => sound::Play { volume: 0x20, ..pl },
-                _ => pl,
-            };
-            let court_plays = |hit| sound::hit_sounds(&hit).into_iter().filter(|pl| pl.slot == 0).map(crisp).collect::<Vec<_>>();
+            let court_plays = |hit| sound::hit_sounds(&hit).into_iter().filter(|pl| pl.slot == 0).collect::<Vec<_>>();
             let Some((place, plays)) = [false, true]
                 .map(|r| court_plays(hit(r)))
                 .into_iter()
@@ -277,6 +273,11 @@ fn hit_sounds_match_the_game() {
             else {
                 panic!("hit {n} at frame {k}: {:?} / {:?} not keyed in {window:x?}", hit(false), court_plays(hit(false)))
             };
+            // and no crisp tone (program 6 key 4, at the volume the build plays it) where none is due
+            if !plays.iter().any(|pl| (pl.program, pl.key) == (6, 4)) {
+                let crisp = [0x62, 0x20].map(|volume| keyed_at(place, &sound::Play { slot: 0, program: 6, key: 4, volume, speed: 1.0 }));
+                assert_eq!(crisp, [0, 0], "hit {n} at frame {k}: a crisp tone keyed, none due for {:?}", hit(false));
+            }
             for pl in &plays {
                 keys += keyed_at(place, pl);
                 if pl.speed != 1.0 {

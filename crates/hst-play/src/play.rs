@@ -2215,6 +2215,7 @@ fn strike(
         random_bit: branch != branch::SMASH && kind != kind::DROP && !swing::grade::clean(grade) && g.rng.sound.bit(),
         framed: framed.is_some(),
         dull: miss.is_some_and(|m| m.dull) && g.build.dull_flag(),
+        build: g.build,
     };
     g.sounds
         .extend(sound::hit_sounds(&hit).into_iter().map(|p| (p, at)));
