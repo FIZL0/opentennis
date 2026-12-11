@@ -411,6 +411,11 @@ impl Shot {
         self.steps += n;
     }
 
+    /// B1092: the shot keeps its reference frames as they were at its first frame (the closing shots).
+    pub fn holds_frames(&self) -> bool {
+        self.byte(rec::HOLD_FRAMES) != 0
+    }
+
     /// B1014: a replay close-up that hands over to the [`STILL`] shot at its hit (the original's 0x37 and 0x4d).
     pub fn hands_to_still(&self) -> bool {
         self.record.get(HANDS_TO_STILL).is_some_and(|&b| b != 0)
