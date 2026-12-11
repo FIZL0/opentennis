@@ -605,6 +605,8 @@ fn share_log_value() -> String {
     match &*SHARE_LOG.lock().unwrap() {
         None if phone => "Share".into(),
         None => "Open folder".into(),
+        // (Android: only once its share sheet took the files; else the note says where they are)
+        Some(Ok(_)) if cfg!(target_os = "android") && !LOG_SHARED.load(std::sync::atomic::Ordering::Relaxed) => "Not shared".into(),
         Some(Ok(_)) if phone => "Shared".into(),
         Some(Ok(_)) => "Opened".into(),
         Some(Err(_)) => "No log".into(),
