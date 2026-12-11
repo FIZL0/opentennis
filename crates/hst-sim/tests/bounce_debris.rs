@@ -43,8 +43,8 @@ fn a_smash_landing_throws_the_games_clods() {
 /// [`a_smash_landing_throws_the_games_clods`] on one disc's program `game`.
 fn smash_landing_on(data: &[u8], game: &exe::Game) {
     let (table, dive) = (game.bounce_debris(), game.foot().debris);
-    let materials = hst_sim::court::materials(&game);
-    let court = u(&data, 0) as usize;
+    let materials = hst_sim::court::materials(game);
+    let court = u(data, 0) as usize;
     let fc = &game.foot().courts[court];
     let ground = DebrisCourt { grass: fc.grass, clay: fc.clay, court };
     let frames: Vec<&[u8]> = data[4..].as_chunks::<SIZE>().0.iter().map(|s| s.as_slice()).collect();
@@ -127,8 +127,8 @@ fn replay_bounce_on(data: &[u8], kind: i32, game: &exe::Game) {
     const WIND: usize = POOL + 60 * 0x90;
     const SIZE: usize = WIND + 0x10;
     let (table, dive) = (game.bounce_debris(), game.foot().debris);
-    let materials = hst_sim::court::materials(&game);
-    let court = u(&data, 0) as usize;
+    let materials = hst_sim::court::materials(game);
+    let court = u(data, 0) as usize;
     let fc = &game.foot().courts[court];
     let mut ground = DebrisCourt { grass: fc.grass, clay: fc.clay, court };
     if kind == 0 {

@@ -118,7 +118,7 @@ fn footsteps(name: &str) {
 
 /// [`footsteps`] of recording `data` on one disc's footstep tuning `t`.
 fn footsteps_on(name: &str, data: &[u8], t: exe::Foot) {
-    let court = i(&data, 0) as usize;
+    let court = i(data, 0) as usize;
     let frames: Vec<&[u8]> = data[8..].as_chunks::<SIZE>().0.iter().map(|s| s.as_slice()).collect();
     let mut feet = state(frames[0]);
     let (mut steps, mut prints, mut checked, mut skipped, mut doubled, mut resets, mut wets, mut stalls) = (0, 0, 0, 0, 0, 0, 0, 0);

@@ -5,9 +5,12 @@ use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_data::xb::Archive;
 
+/// A disc's name, `SYSTEM.CNF` and program.
+pub type Exe = (&'static str, (Vec<u8>, Vec<u8>));
+
 /// Each disc present by name, with its `SYSTEM.CNF` and program (`ZZBIN/GAME.BIN`), for a test that reads the
 /// program's tuning (`exe::Game::new`).
-pub fn exes() -> Vec<(&'static str, (Vec<u8>, Vec<u8>))> {
+pub fn exes() -> Vec<Exe> {
     exes_except(&[])
 }
 
@@ -51,7 +54,7 @@ fn runs_on(disc: &fixture::Disc, skip: &[(Release, &str)]) -> bool {
 }
 
 /// [`exes`] but for the releases `skip` names (with why).
-pub fn exes_except(skip: &[(Release, &str)]) -> Vec<(&'static str, (Vec<u8>, Vec<u8>))> {
+pub fn exes_except(skip: &[(Release, &str)]) -> Vec<Exe> {
     let read = |disc: fixture::Disc| {
         let mut iso = disc.iso();
         (disc.name(), (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap()))

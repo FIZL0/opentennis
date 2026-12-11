@@ -104,7 +104,7 @@ fn tornado_slowmo_on(d: &str, data: &[u8], floor: i32) {
     const MODEL: usize = T + 0x190;
     const ANIM: usize = MODEL + 8;
     const B: usize = ANIM + 0x30;
-    let fade = i(&data, 0);
+    let fade = i(data, 0);
     let frames: Vec<&[u8]> = data[4..].as_chunks::<{ B + 0x290 }>().0.iter().map(|s| s.as_slice()).collect();
     let state = |fr: &[u8]| {
         let t = &fr[T..];
