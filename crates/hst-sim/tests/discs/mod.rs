@@ -36,10 +36,13 @@ pub fn present() -> Vec<Disc> {
 /// One archive's files, decompressed: (name as stored, bytes or why they wouldn't unpack).
 pub type Files = Vec<(String, Result<Arc<[u8]>, String>)>;
 
+/// One archive's place in the cache: filled once, None when the disc has no such archive.
+type Slot = Arc<OnceLock<Option<Arc<Files>>>>;
+
 /// A disc whose archives are unpacked when first asked for and kept for the rest of the test binary.
 pub struct Unpacked {
     pub disc: Disc,
-    archives: Mutex<HashMap<String, Arc<OnceLock<Option<Arc<Files>>>>>>,
+    archives: Mutex<HashMap<String, Slot>>,
 }
 
 /// [`present`]'s discs, each [`Unpacked`], shared by every test in the binary.
