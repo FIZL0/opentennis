@@ -238,7 +238,8 @@ fn setup(d: &mut Draw, m: &Menu, text: &Text, area @ [x, y, w, h]: [f32; 4], han
     let hs: Vec<f32> = listed.iter().map(|&i| row_h(lines[i])).collect();
     let at_sel = listed.iter().position(|&i| i == list_row(m)).unwrap_or(0);
     let room = h - 34.0 - if wide { 0.0 } else { 22.0 };
-    let tops = home::scrolled(d, &hs, at_sel, y + 34.0, room, lx + lw + 6.0);
+    // B1113: a finger's drag scrolls it pixel for pixel, the cursor staying put (`pointer::pull`)
+    let tops = home::scrolled_on(d, Some(m.screen), &hs, at_sel, y + 34.0, room, lx + lw + 6.0);
     let mut rects: Vec<(usize, [f32; 4])> = listed.iter().zip(&tops).filter_map(|(&i, t)| t.map(|ty| (i, [lx, ty, lw, row_h(lines[i]) - 4.0]))).collect();
     if wide && !guest {
         // the panel: the count over the rules and Draw, its rows shrunk to fit any height

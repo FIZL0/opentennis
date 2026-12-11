@@ -20,6 +20,8 @@ pub(in crate::play::main_menu) struct Pull {
     pub k: f32,
     pub moved: f32,
     pub rows: i32,
+    /// B1113: a drag across (a row of cards side by side): `moved` is how far right, `rows` the cards right.
+    pub across: bool,
 }
 
 /// A list a finger moved: its band on the screen, the screen, the drag that moved it, where it stood as that drag
@@ -38,20 +40,46 @@ struct Held {
 /// How long (s) a moved list may go undrawn before it's the cursor's again.
 const GONE: f32 = 0.5;
 
+/// B1113: a list that scrolls this way, as last drawn: its screen, band (placed by `anchor`), whether it scrolls
+/// across, and when.
+struct Drawn {
+    screen: Screen,
+    band: [f32; 4],
+    anchor: Anchor,
+    across: bool,
+    seen: bevy::platform::time::Instant,
+}
+
+/// B1113: the online lobby's rows area under a finger (its scroll position is the menu's own, `Menu::lobby_top`):
+/// the drag, where the area stood as it began and the row chosen then.
+#[derive(Clone, Copy)]
+struct Lobby {
+    drag: u64,
+    base: f32,
+    sel: usize,
+}
+
 /// The latest pull (on its screen) and the lists moved.
 struct Store {
     pull: Option<(Screen, Pull)>,
     lists: Vec<Held>,
     /// The last drag a list took (each takes one list, once).
     taken: u64,
+    /// B1113: the lists drawn lately that scroll this way (a pull on one is the list's, not its cursor's).
+    drawn: Vec<Drawn>,
+    lobby: Option<Lobby>,
+    /// B1113: the zoom the lists drawn now are scaled out by afterwards (`look::Zoom`: about `c`, `z` times).
+    zoom: Option<([f32; 2], f32)>,
 }
+
+const EMPTY: Store = Store { pull: None, lists: Vec::new(), taken: 0, drawn: Vec::new(), lobby: None, zoom: None };
 
 // (the menu plays the acts and draws on two systems; a test plays and draws on its own thread, beside other tests)
 #[cfg(not(test))]
-static STORE: std::sync::Mutex<Store> = std::sync::Mutex::new(Store { pull: None, lists: Vec::new(), taken: 0 });
+static STORE: std::sync::Mutex<Store> = std::sync::Mutex::new(EMPTY);
 #[cfg(test)]
 thread_local! {
-    static STORE: std::cell::RefCell<Store> = const { std::cell::RefCell::new(Store { pull: None, lists: Vec::new(), taken: 0 }) };
+    static STORE: std::cell::RefCell<Store> = const { std::cell::RefCell::new(EMPTY) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
@@ -85,6 +113,7 @@ pub(in crate::play::main_menu) fn forget(s: Screen) {
 
 /// A list that can scroll: its band (as drawn, placed by `anchor`), list units per menu unit, the furthest it
 /// scrolls, its room and its chosen row's top and foot (list units).
+#[derive(Clone, Copy)]
 pub(in crate::play::main_menu) struct List {
     pub band: [f32; 4],
     pub anchor: Anchor,
@@ -94,14 +123,59 @@ pub(in crate::play::main_menu) struct List {
     pub sel: (usize, f32, f32),
 }
 
-/// How far list `l` on screen `s` (none: a list with no scroll position of its own) stands scrolled: `normal`, the
-/// shift its cursor gives it, until a finger pulls it; then where the finger leaves it, moved only to keep the chosen
-/// row in view when the cursor moves.
-pub(in crate::play::main_menu) fn shift(s: Option<Screen>, l: &List, normal: f32) -> f32 {
-    let Some(s) = s else { return normal };
+/// B1113: whether pull `p` on screen `s` lands on a list there that keeps a scroll position of its own (one drawn a
+/// moment ago, scrolling the pull's way, under where the finger went down).
+pub(in crate::play::main_menu) fn takes(s: Screen, p: &Pull) -> bool {
     with(|st| {
         let now = bevy::platform::time::Instant::now();
+        st.drawn.iter().any(|l| {
+            l.screen == s
+                && l.across == p.across
+                && now.duration_since(l.seen).as_secs_f32() < GONE
+                && hit_at(&[Hit { rect: l.band, anchor: l.anchor, act: Act::Wheel(false) }], p.p, p.aspect, p.k, 0.0).is_some()
+        })
+    })
+}
+
+/// How far list `l` on screen `s` (none: a list with no scroll position of its own) stands scrolled: `normal`, the
+/// shift its cursor gives it, until a finger pulls it; then where the finger leaves it, moved only to keep the chosen
+/// row in view when the cursor moves. (B1113: a chosen row of `(sel, f32::INFINITY, f32::NEG_INFINITY)`, one off the
+/// list such as a button under it, moves nothing.)
+pub(in crate::play::main_menu) fn shift(s: Option<Screen>, l: &List, normal: f32) -> f32 {
+    shift_way(s, l, normal, false)
+}
+
+/// B1113: [`shift`] for a list whose items lie side by side (a row of cards scrolling sideways): `l`'s sizes across,
+/// moved by a finger's drag across.
+pub(in crate::play::main_menu) fn shift_across(s: Option<Screen>, l: &List, normal: f32) -> f32 {
+    shift_way(s, l, normal, true)
+}
+
+/// B1113: `f`'s lists drawn on a page that's scaled out `z` times about `c` once drawn (`look::Zoom`, a portrait
+/// view's or a short window's): their bands as on the screen, the finger's pull scaled down to the page.
+pub(in crate::play::main_menu) fn zoomed<R>(c: [f32; 2], z: f32, f: impl FnOnce() -> R) -> R {
+    with(|st| st.zoom = Some((c, z)));
+    let r = f();
+    with(|st| st.zoom = None);
+    r
+}
+
+fn shift_way(s: Option<Screen>, l: &List, normal: f32, across: bool) -> f32 {
+    let Some(s) = s else { return normal };
+    with(|st| {
+        // (zoomed: the band as it lands on the screen, the finger's distance on the page)
+        let (band, per) = match st.zoom {
+            Some(([cx, cy], z)) if l.anchor == Anchor::Centre => {
+                let [x, y, w, h] = l.band;
+                ([cx + (x - cx) * z, cy + (y - cy) * z, w * z, h * z], l.per / z)
+            }
+            _ => (l.band, l.per),
+        };
+        let l = &List { band, per, ..*l };
+        let now = bevy::platform::time::Instant::now();
         st.lists.retain(|h| h.screen == s && now.duration_since(h.seen).as_secs_f32() < GONE);
+        st.drawn.retain(|d| d.screen == s && d.band != l.band && now.duration_since(d.seen).as_secs_f32() < GONE);
+        st.drawn.push(Drawn { screen: s, band: l.band, anchor: l.anchor, across, seen: now });
         if st.pull.is_some_and(|(ps, _)| ps != s) {
             st.pull = None;
         }
@@ -110,6 +184,7 @@ pub(in crate::play::main_menu) fn shift(s: Option<Screen>, l: &List, normal: f32
         // a new drag starting on this list takes it from where it stands
         if let Some(p) = pull
             && p.drag != st.taken
+            && p.across == across
             && hit_at(&[Hit { rect: l.band, anchor: l.anchor, act: Act::Wheel(false) }], p.p, p.aspect, p.k, 0.0).is_some()
         {
             let base = st.lists.iter().find(|h| h.key == key).map_or(normal, |h| h.shift);
@@ -141,5 +216,36 @@ pub(in crate::play::main_menu) fn shift(s: Option<Screen>, l: &List, normal: f32
         }
         (h.shift, h.seen) = (at, now);
         at
+    })
+}
+
+/// B1113: pull `p` on the online lobby where its rows area scrolls (`Menu::lobby_rows`): the area follows the finger
+/// pixel for pixel, the cursor stays. Whether the lobby took it.
+pub(in crate::play::main_menu) fn lobby(m: &mut Menu, p: &Pull) -> bool {
+    let rows = m.lobby_rows();
+    if m.screen != Screen::Lobby || p.across || rows.extra <= 0.0 {
+        return false;
+    }
+    with(|st| {
+        let mut l = st.lobby.filter(|l| l.drag == p.drag).unwrap_or(Lobby { drag: p.drag, base: rows.off, sel: m.sel });
+        let at = (l.base - p.moved).clamp(0.0, rows.extra);
+        // held at an end: the finger turning back moves it at once
+        l.base = at + p.moved;
+        l.sel = m.sel;
+        st.lobby = Some(l);
+        m.lobby_top = at;
+    });
+    true
+}
+
+/// B1113: whether a finger left the lobby's rows area where it is, the cursor still on row `sel` (the area then
+/// stays put; once the cursor moves, it's the cursor's again). Off the lobby, it forgets.
+pub(in crate::play::main_menu) fn lobby_held(m: &Menu) -> bool {
+    with(|st| {
+        let held = m.screen == Screen::Lobby && st.lobby.is_some_and(|l| l.sel == m.sel);
+        if !held {
+            st.lobby = None;
+        }
+        held
     })
 }

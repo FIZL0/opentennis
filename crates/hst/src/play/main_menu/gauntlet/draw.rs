@@ -426,7 +426,7 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], area: [f32; 4], hand_x: f32) 
         line(d, &s, MUTED);
     }
     line(d, &best_line(m.gauntlet.best.as_ref()), MUTED);
-    card_scroll(d, from, [cx, y, cw, ch], change);
+    card_scroll(d, m, from, [cx, y, cw, ch], change);
     // F111: a local run's buttons say what they do
     let play = format!("Play match {}", r.wins() + 1);
     let words = if local { [play.as_str(), "Give up run"] } else { ["Play", "Give up"] };
@@ -441,7 +441,8 @@ fn ladder_page(d: &mut Draw, m: &Menu, l: &[Rung], area: [f32; 4], hand_x: f32) 
 /// Size, a short window): they scroll in it, its bottom (the lines down to Best run) in view while the cursor is on
 /// the buttons, your card or team line (their taps, row 2) while it's on them (`mine`), cut to the card under its
 /// heading and a thin bar down its right edge. Nothing moves where they fit.
-fn card_scroll(d: &mut Draw, from: (usize, usize), [cx, y, cw, ch]: [f32; 4], mine: bool) {
+/// (B1113: where a finger's drag left them, pixel for pixel, until the cursor moves.)
+fn card_scroll(d: &mut Draw, m: &Menu, from: (usize, usize), [cx, y, cw, ch]: [f32; 4], mine: bool) {
     use super::super::daily_challenge::scroll;
     let band = [y + 28.0, y + ch - 2.0];
     let room = band[1] - band[0];
@@ -451,10 +452,11 @@ fn card_scroll(d: &mut Draw, from: (usize, usize), [cx, y, cw, ch]: [f32; 4], mi
         return;
     }
     let taps = d.hits[from.1..].iter().filter(|h| matches!(h.act, pointer::Act::Row(2, _))).map(|h| [h.rect[1] - band[0], h.rect[1] + h.rect[3] - band[0]]);
-    let off = match taps.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]) {
-        Some(span) if mine => scroll::offset(total, room, span),
-        _ => total - room,
+    let (off, span) = match taps.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]) {
+        Some(span) if mine => (scroll::offset(total, room, span), span),
+        _ => (total - room, [total, total]),
     };
+    let off = scroll::held(d, m.screen, [cx, band[0], cw, room], total, (m.sel, span), off);
     d.out[from.0..].iter_mut().for_each(|q| q.dst[1] -= off);
     d.hits[from.1..].iter_mut().for_each(|h| h.rect[1] -= off);
     scroll::clip(d, from, band);

@@ -105,6 +105,10 @@ pub(in crate::play::main_menu) fn shift(g: &mut frame::Geo, off: f32) {
 /// Scrolls the rows area just enough to show what it follows (`Menu::lobby_followed`; the top of it if it's taller
 /// than the area), and back to the top where it fits. Whether it moved.
 pub(in crate::play::main_menu) fn follow(m: &mut Menu) -> bool {
+    // B1113: where a finger's drag left it, until the cursor moves
+    if super::super::super::pointer::pull::lobby_held(m) {
+        return false;
+    }
     let rows = m.lobby_rows();
     let to = match (rows.extra > 0.0).then(|| m.lobby_followed()).flatten() {
         Some([_, y, _, h]) => {

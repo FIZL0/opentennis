@@ -131,6 +131,8 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         let ph = PANEL_H.min(h - below - 16.0).max(0.0);
         let total = col_h + 16.0 + ph;
         let off = scroll::offset(total, h, followed(m.sel, total));
+        // B1113: where a finger's drag left it
+        let off = scroll::held(d, m.screen, [lx, y, lw, h], total, (m.sel, followed(m.sel, total)), off);
         let at = scroll::mark(d);
         column(d, m, [lx, y - off, lw, col_h], hand_x);
         panel(d, m, [lx, y - off + col_h + 16.0, lw, ph]);
@@ -140,6 +142,8 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     }
     // B1080: a column taller than the view scrolls in it to the cursor
     let off = scroll::offset(col_h, h, followed(m.sel, col_h));
+    // B1113: where a finger's drag left it
+    let off = scroll::held(d, m.screen, [sx, y, sw, h], col_h, (m.sel, followed(m.sel, col_h)), off);
     let at = scroll::mark(d);
     column(d, m, [sx, y - off, sw, h], hand_x);
     scroll::clip(d, at, [y, y + h]);

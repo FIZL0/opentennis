@@ -876,7 +876,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let zoom = look::Zoom { c: [x + w / 2.0, y], z };
     let inner = [x + w / 2.0 - w / z / 2.0, y, w / z, h / z];
     let (n0, h0) = (d.out.len(), d.hits.len());
-    column(d, m, page, inner, true, hand_x);
+    // (B1113: a list scrolled by a finger knows where it lands on the screen)
+    pointer::pull::zoomed(zoom.c, zoom.z, || column(d, m, page, inner, true, hand_x));
     for q in d.out[n0..].iter_mut().filter(|q| q.anchor == Anchor::Centre) {
         q.dst = zoom.at(q.dst);
         q.round = q.round.map(|r| r * zoom.z);
@@ -1002,9 +1003,20 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
     let (ly, lh) = (y + 110.0, h - 110.0 - 44.0);
     let pitch = 30.0;
     let shown = ((lh / pitch).floor() as usize).max(1);
-    let first = m.sel.saturating_sub(shown / 2).min(ids.len().saturating_sub(shown));
-    for (k, &id) in ids.iter().enumerate().skip(first).take(shown) {
-        let ry = ly + pitch * (k - first) as f32;
+    // B1113: the rows where a finger's drag left them (pixel for pixel, `pointer::pull`), else the cursor's centred
+    let centred = m.sel.saturating_sub(shown / 2).min(ids.len().saturating_sub(shown));
+    let up = if ids.len() > shown {
+        let sel = m.sel.min(ids.len() - 1);
+        let l = pointer::pull::List { band: [lx, ly, lw, pitch * shown as f32], anchor: d.anchor, per: 1.0 / pitch, end: (ids.len() - shown) as f32, room: shown as f32, sel: (sel, sel as f32, sel as f32 + 1.0) };
+        pointer::pull::shift(Some(m.screen), &l, centred as f32)
+    } else {
+        0.0
+    };
+    // (a row only partly in the list's room is hidden: the menus draw with no clipping)
+    let on_view = |k: usize| k as f32 - up >= -1e-3 && k as f32 - up + 1.0 <= shown as f32 + 1e-3;
+    let first = (0..ids.len()).find(|&k| on_view(k)).unwrap_or(0);
+    for (k, &id) in ids.iter().enumerate().filter(|&(k, _)| on_view(k)) {
+        let ry = ly + pitch * (k as f32 - up);
         let rect = [lx, ry, lw, pitch - 4.0];
         let on = k == m.sel;
         let Some(t) = c.table.get(id) else { continue };
@@ -1046,10 +1058,12 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
         d.label("more above", lx + lw / 2.0, ly - 12.0 + 2.0, 10.0, lw, MUTED.map(|v| v * 2.5));
         d.hit([lx, ly - 14.0, lw, 12.0], pointer::Act::Row(first.saturating_sub(shown), Press::default()));
     }
-    if first + shown < ids.len() {
-        let by = ly + pitch * shown as f32;
+    // (the rows on view now: fewer than a page while a drag leaves one half out; a tap still moves a whole page)
+    let seen = (first..ids.len()).take_while(|&k| on_view(k)).count();
+    if first + seen < ids.len() {
+        let by = ly + pitch * ((first + seen) as f32 - up);
         d.label("more below", lx + lw / 2.0, by, 10.0, lw, MUTED.map(|v| v * 2.5));
-        d.hit([lx, by - 2.0, lw, 14.0], pointer::Act::Row((first + 2 * shown - 1).min(ids.len() - 1), Press::default()));
+        d.hit([lx, by - 2.0, lw, 14.0], pointer::Act::Row((first + seen - 1 + shown).min(ids.len() - 1), Press::default()));
     }
     if let Some(p) = c.prog() {
         d.outlined(|d| {

@@ -204,5 +204,7 @@ pub(super) mod tests;
 mod drag_tests;
 #[cfg(test)]
 mod pull_tests;
+#[cfg(test)]
+mod list_pull_tests;
 
 pub(in crate::play) use system::pointer;

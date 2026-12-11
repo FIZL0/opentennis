@@ -79,11 +79,16 @@ impl Menu {
         }
         // (the Main screen's list: not the Clubhouse's tiles or the Continue screen over it)
         let home_list = self.screen != Screen::Main || !self.saved.open && !super::super::clubhouse::on();
-        if super::pull::own_scroll(self.screen) && home_list {
+        // B1113: and the online lobby's rows area (its own scroll), or any list drawn as one that keeps its own
+        if super::pull::lobby(self, &p) {
+            return Vec::new();
+        }
+        if (super::pull::own_scroll(self.screen) && home_list && !p.across) || super::pull::takes(self.screen, &p) {
             super::pull::pulled(self.screen, p);
             return Vec::new();
         }
-        let k = Press { up: p.rows < 0, down: p.rows > 0, ..Press::default() };
+        let (v, h) = if p.across { (0, p.rows) } else { (p.rows, 0) };
+        let k = Press { up: v < 0, down: v > 0, left: h < 0, right: h > 0, ..Press::default() };
         let mut out = Vec::new();
         for _ in 0..p.rows.unsigned_abs() {
             out.extend(self.drag_step(dev, k));
