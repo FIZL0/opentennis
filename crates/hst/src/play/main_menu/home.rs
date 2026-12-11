@@ -78,11 +78,7 @@ pub(super) fn span(g: &super::Grid) -> (f32, f32) {
 /// B695: a list's rows `hs` tall (each with the gap under it) down from `top`, in `room`: each row's top, `None` for
 /// one scrolled out of it. All fit: as they come; else scrolled a whole row at a time to keep row `sel` centred
 /// (B840, [`list_shift`]), with a thumb at x `bar` for where the shown part is in the list.
-pub(super) fn scrolled(d: &mut Draw, hs: &[f32], sel: usize, top: f32, room: f32, bar: f32) -> Vec<Option<f32>> {
-    scrolled_on(d, None, hs, sel, top, room, bar)
-}
-
-/// [`scrolled`] on screen `screen`: B1091, where a list there has a scroll position of its own, a finger's drag moves
+/// On screen `screen`: B1091, where a list there has a scroll position of its own, a finger's drag moves
 /// it pixel for pixel and leaves it there (`pointer::pull`), the cursor's row kept in view as the cursor moves.
 pub(super) fn scrolled_on(d: &mut Draw, screen: Option<Screen>, hs: &[f32], sel: usize, top: f32, room: f32, bar: f32) -> Vec<Option<f32>> {
     let total: f32 = hs.iter().sum();

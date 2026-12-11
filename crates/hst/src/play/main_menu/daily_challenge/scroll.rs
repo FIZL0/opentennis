@@ -3,7 +3,7 @@
 //! The page is drawn moved up, then cut to the area (pictures and words cut alike, taps too), and a thin bar beside it
 //! says where it is.
 
-use super::super::{Draw, GOLD};
+use super::super::{Draw, GOLD, Screen, pointer};
 use super::super::look;
 
 /// How far up a page `total` tall scrolls in an area `room` tall to show `[a, b]` (down from the page's top): not at
@@ -15,6 +15,18 @@ pub(in crate::play::main_menu) fn offset(total: f32, room: f32, [a, b]: [f32; 2]
     }
     let off = if b - a <= room { (a + b - room) / 2.0 } else { a };
     off.clamp(0.0, total - room)
+}
+
+/// B1113: how far up a page `total` tall scrolls in the area `band` on screen `s`: `normal` (its cursor's, as
+/// [`offset`] puts it) until a finger drags it; then where the finger leaves it (pixel for pixel, `pointer::pull`),
+/// moved only to show `[a, b]` (down from the page's top) when the cursor moves to another row `sel`.
+pub(in crate::play::main_menu) fn held(d: &Draw, s: Screen, band: [f32; 4], total: f32, (sel, [a, b]): (usize, [f32; 2]), normal: f32) -> f32 {
+    let room = band[3];
+    if total <= room + 0.01 {
+        return normal;
+    }
+    let l = pointer::pull::List { band, anchor: d.anchor, per: 1.0, end: total - room, room, sel: (sel, a, b) };
+    pointer::pull::shift(Some(s), &l, normal)
 }
 
 /// Where the quads and taps drawn from here on start, for [`clip`].

@@ -554,7 +554,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     // B1082: the cards take the room from just under the tab down to the bar, and scroll sideways when they don't fit
     let room = [l + HAND_ROOM, top + 6.0, r - l - HAND_ROOM, room_foot - 10.0 - (top + 6.0)];
     // F77: the shared match card, laid out for room for the most saves kept so the size doesn't change with the count
-    let (s, spots) = card_spots(n, save_game::KEEP, sel, room);
+    let (s, spots) = card_spots_held(d, m, n, sel, room);
     let mut hand = spots.first().map_or([room[0] - 60.0, room[1]], |a| [a[0] - 60.0, a[1]]);
     for (i, &at) in spots.iter().enumerate() {
         let card = match (m.save_at(i), m.saved.cup.as_ref()) {
@@ -616,6 +616,25 @@ fn card_spots(n: usize, slots: usize, sel: usize, [x, y, w, h]: [f32; 4]) -> (f3
     let x0 = if used_w <= w + 0.01 { x + (w - used_w) / 2.0 } else { x - super::home::list_shift(&vec![step; cols], sel.min(n.saturating_sub(1)) % cols, w + CARD_GAP, None) };
     let y0 = y + (h - used_h) / 2.0;
     (s, (0..n).map(|i| [x0 + (i % cols) as f32 * step, y0 + (i / cols) as f32 * (H * s + CARD_GAP)]).collect())
+}
+
+/// B1113: [`card_spots`] for `m`'s cards, a row wider than the room standing where a finger's drag across left it
+/// (pixel for pixel, `pointer::pull`), moved only to show card `sel` when the cursor moves.
+fn card_spots_held(d: &Draw, m: &Menu, n: usize, sel: usize, room: [f32; 4]) -> (f32, Vec<[f32; 2]>) {
+    let (s, mut spots) = card_spots(n, save_game::KEEP, sel, room);
+    let Some(&first) = spots.first() else { return (s, spots) };
+    let step = match_card::W * s + CARD_GAP;
+    let cols = spots.iter().filter(|a| (a[1] - first[1]).abs() < 0.01).count();
+    let used_w = cols as f32 * step - CARD_GAP;
+    if used_w <= room[2] + 0.01 {
+        return (s, spots);
+    }
+    let normal = room[0] - first[0];
+    let c = (sel.min(n - 1) % cols) as f32;
+    let l = pointer::pull::List { band: room, anchor: d.anchor, per: 1.0, end: used_w - room[2], room: room[2], sel: (sel, c * step, c * step + step - CARD_GAP) };
+    let shift = pointer::pull::shift_across(Some(m.screen), &l, normal);
+    spots.iter_mut().for_each(|a| a[0] += normal - shift);
+    (s, spots)
 }
 
 /// The gold Continue tab and band, as `Draw::frame` draws a screen's.

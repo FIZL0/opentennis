@@ -1268,7 +1268,9 @@ fn rows_up(d: &Draw, m: &Menu, list: [f32; 4], n: usize) -> f32 {
         room: shown,
         sel: (sel, place(s, sel), place(s, sel) + 1.0),
     };
-    pointer::pull::shift(Some(s), &l, normal)
+    // (B1113: on a portrait view the page is drawn zoomed)
+    let z = zoom(&m.grid).1;
+    pointer::pull::zoomed(z.c, z.z, || pointer::pull::shift(Some(s), &l, normal))
 }
 
 /// B1091: row `i` of page `s`'s `n` in the list `list`, the rows scrolled up `up` rows; `None` unless all of it shows.
@@ -1896,6 +1898,29 @@ pub(super) fn controls_top(m: &Menu) -> usize {
     if m.sel < n { top.min(m.sel).max((m.sel + 1).saturating_sub(shown)) } else { top }
 }
 
+/// B1113: how far (rows) the Controls table's `n` rows stand scrolled up: where a finger's drag left them
+/// (`pointer::pull`), moved only to keep the chosen row in view; else as the cursor puts them ([`controls_top`]).
+fn controls_up(d: &Draw, m: &Menu, t: &Table, n: usize) -> f32 {
+    let normal = controls_top(m) as f32;
+    let shown = t.shown.min(n);
+    if shown >= n {
+        return normal;
+    }
+    // (Reset and Swap: no row of the table to show)
+    let sel = if m.sel < n { (m.sel, m.sel as f32, m.sel as f32 + 1.0) } else { (m.sel, f32::INFINITY, f32::NEG_INFINITY) };
+    let l = pointer::pull::List { band: [t.rows[0], t.rows[1], t.rows[2], t.pitch * shown as f32], anchor: d.anchor, per: 1.0 / t.pitch, end: (n - shown) as f32, room: shown as f32, sel };
+    // (on a portrait view the page is drawn zoomed)
+    let z = zoom(&m.grid).1;
+    pointer::pull::zoomed(z.c, z.z, || pointer::pull::shift(Some(m.screen), &l, normal))
+}
+
+/// B1113: the Controls table's row for action `i` of `n`, the rows scrolled up `up` rows; `None` unless all of it shows.
+fn controls_row(t: &Table, n: usize, i: usize, up: f32) -> Option<[f32; 4]> {
+    let at = i as f32 - up;
+    let [x, y, w, _] = t.rows;
+    (at >= -1e-3 && at + 1.0 <= t.shown.min(n) as f32 + 1e-3).then_some([x, y + t.pitch * at, w, t.pitch - look::ROW_GAP * PY])
+}
+
 /// B609: the pointer's row index of the Controls table's cell: action `a`'s Controller (`keys` false) or Keyboard &
 /// mouse cell; past every action, the Reset button.
 pub(super) fn controls_cell(a: usize, keys: bool) -> usize {
@@ -1971,16 +1996,18 @@ pub(super) fn controls_layout(d: &mut Draw, m: &Menu, bind: &controls::Bindings,
     }
     let waiting = m.rebinding.is_some();
     let style = legend::pad_style_shown();
-    let top = controls_top(m);
     let shown = t.shown.min(n);
-    for (j, i) in (top..top + shown).enumerate() {
-        let r @ [x, y, _, h] = t.row(j);
+    // B1113: the rows where a finger's drag left them (pixel for pixel), else as the cursor puts them
+    let up = controls_up(d, m, &t, n);
+    let top = up.ceil() as usize;
+    for (i, name) in names.iter().enumerate() {
+        let Some(r @ [x, y, _, h]) = controls_row(&t, n, i, up) else { continue };
         let on = i == m.sel;
         look::button(d, r, on);
         let (label, cells) = t.cells(r);
         let size = (h * 0.4).min(16.0 * PY);
         let ink = if on { look::c(look::INK) } else { WHITE };
-        d.text(&roster::ellipsis(d, &names[i], size, label - 20.0 * PX), x + 16.0 * PX, y + (h - size) / 2.0, size, ink);
+        d.text(&roster::ellipsis(d, name, size, label - 20.0 * PX), x + 16.0 * PX, y + (h - size) / 2.0, size, ink);
         for (k, b) in cells.into_iter().enumerate() {
             let keys = k == 1;
             let chosen = on && m.keys_tab == keys;
@@ -2008,7 +2035,8 @@ pub(super) fn controls_layout(d: &mut Draw, m: &Menu, bind: &controls::Bindings,
         d.hit([x, y, label, h], pointer::Act::Row(controls_cell(i, m.keys_tab), pointer::OK));
     }
     if n > shown {
-        look::scroll_bar(d, t.bar, look::c(look::BLUE), shown, n, top, n - shown);
+        let on_view = (0..n).filter(|&i| controls_row(&t, n, i, up).is_some()).count();
+        look::scroll_bar(d, t.bar, look::c(look::BLUE), on_view, n, top.min(n - on_view), n - on_view);
     }
     let foot = if m.sel == n + 1 {
         "Swaps every controller's Cross and Circle (A and B): OK / Back in the menus, Topspin / Slice in a match. Saved to controls.txt."

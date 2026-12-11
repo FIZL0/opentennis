@@ -42,7 +42,7 @@ fn rows() -> Vec<Hit> {
 fn steps_of(a: &Act) -> Vec<i32> {
     let k = match a {
         Act::Drag(k) => k,
-        Act::Pull(p) => return vec![p.rows.signum(); p.rows.unsigned_abs() as usize],
+        Act::Pull(p) => return vec![p.rows.signum() * if p.across { 2 } else { 1 }; p.rows.unsigned_abs() as usize],
         _ => return Vec::new(),
     };
     [(k.down, 1), (k.up, -1), (k.right, 2), (k.left, -2)].into_iter().find(|s| s.0).map(|s| s.1).into_iter().collect()

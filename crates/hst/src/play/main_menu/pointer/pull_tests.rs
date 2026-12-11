@@ -137,7 +137,7 @@ fn the_home_list_follows_the_finger() {
     // a finger down on the list's middle (a 4:3 view at Menu Size 1: 640×448 units are its fractions)
     let at = Vec2::new(300.0 / 640.0, 170.0 / 448.0);
     // (as `Menu::point` keeps it with the Clubhouse off)
-    let pull = |moved: f32| pull::pulled(Screen::Main, pull::Pull { drag: 7_000_001, p: at, aspect: 4.0 / 3.0, k: 1.0, moved, rows: 0 });
+    let pull = |moved: f32| pull::pulled(Screen::Main, pull::Pull { drag: 7_000_001, p: at, aspect: 4.0 / 3.0, k: 1.0, moved, rows: 0, across: false });
     pull(-17.0);
     let now = tops(&mut d, 0);
     assert_eq!(now[0], None, "row 0 half gone: hidden");
@@ -154,15 +154,15 @@ fn the_home_list_follows_the_finger() {
     assert_eq!(tops(&mut d, 1)[19], Some(100.0 + room - 30.0));
     // a new drag below the list moves nothing
     let off = Vec2::new(300.0 / 640.0, 420.0 / 448.0);
-    pull::pulled(Screen::Main, pull::Pull { drag: 7_000_002, p: off, aspect: 4.0 / 3.0, k: 1.0, moved: 60.0, rows: 0 });
+    pull::pulled(Screen::Main, pull::Pull { drag: 7_000_002, p: off, aspect: 4.0 / 3.0, k: 1.0, moved: 60.0, rows: 0, across: false });
     assert_eq!(tops(&mut d, 1)[19], Some(100.0 + room - 30.0));
 }
 
-/// On a screen whose lists keep no scroll position (Settings' Controls table, say) a pull still steps the cursor a
+/// On a screen with no list drawn that keeps a scroll position (B1113: Controls before its table is drawn) a pull still steps the cursor a
 /// row for each whole row the finger goes; on a Settings page it moves the list, not the cursor.
 #[test]
 fn other_lists_still_step() {
-    let pull = |rows: i32| Act::Pull(pull::Pull { drag: 7_000_003, p: Vec2::splat(0.5), aspect: 4.0 / 3.0, k: 1.0, moved: -40.0, rows });
+    let pull = |rows: i32| Act::Pull(pull::Pull { drag: 7_000_003, p: Vec2::splat(0.5), aspect: 4.0 / 3.0, k: 1.0, moved: -40.0, rows, across: false });
     let mut m = Menu { screen: Screen::Graphics, ..default() };
     m.point(Dev::Keys, pull(2), true);
     assert_eq!(m.sel, 0, "Settings: the list moves, not the cursor");
@@ -181,7 +181,7 @@ fn a_left_list_forgets_the_drag() {
     let hs = [30.0; 20];
     let tops = |d: &mut super::super::Draw| super::super::home::scrolled_on(d, Some(Screen::Main), &hs, 0, 100.0, 150.0, 400.0);
     tops(&mut d);
-    pull::pulled(Screen::Main, pull::Pull { drag: 7_000_004, p: Vec2::new(300.0 / 640.0, 170.0 / 448.0), aspect: 4.0 / 3.0, k: 1.0, moved: -60.0, rows: 0 });
+    pull::pulled(Screen::Main, pull::Pull { drag: 7_000_004, p: Vec2::new(300.0 / 640.0, 170.0 / 448.0), aspect: 4.0 / 3.0, k: 1.0, moved: -60.0, rows: 0, across: false });
     assert_eq!(tops(&mut d)[2], Some(100.0), "pulled up two rows");
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(tops(&mut d)[0], Some(100.0), "back at the cursor's place");

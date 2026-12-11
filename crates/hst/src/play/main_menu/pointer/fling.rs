@@ -32,8 +32,8 @@ struct Run {
     pitch: f32,
     total: f32,
     sent: i32,
-    /// B1091: a list's drag up and down: the pull it sends (`pull::Pull`, its distance in menu units), the view's
-    /// share down (448-high px to menu units) and the distance last sent.
+    /// B1091: a list's drag up and down (B1113: or across): the pull it sends (`pull::Pull`, its distance in menu
+    /// units), the 448-high px to a menu unit that way and the distance last sent.
     pull: Option<(pull::Pull, f32, f32)>,
 }
 
@@ -85,9 +85,11 @@ impl Drag {
     pub(super) fn new(target: Target, pitch: Vec2, moved: Vec2, now: f32, (at, aspect, k): (Vec2, f32, f32)) -> Self {
         let vertical = matches!(target, Target::Column(_)) || moved.y.abs() >= moved.x.abs();
         let pitch = if vertical { pitch.y } else { pitch.x };
-        let pull = (vertical && target == Target::List).then(|| {
-            let vshare = widescreen::menu_shares(aspect, k).1;
-            (pull::Pull { drag: pull::next_gen(), p: at, aspect, k, moved: 0.0, rows: 0 }, vshare, 0.0)
+        // (B1113: across too, for a row of cards side by side: 448-high px to the menus' 640-wide units)
+        let pull = (target == Target::List).then(|| {
+            let (share, vshare) = widescreen::menu_shares(aspect, k);
+            let per = if vertical { vshare } else { share * aspect * 448.0 / 640.0 };
+            (pull::Pull { drag: pull::next_gen(), p: at, aspect, k, moved: 0.0, rows: 0, across: !vertical }, per, 0.0)
         });
         Drag { run: Run { target, vertical, pitch, total: 0.0, sent: 0, pull }, origin: moved.normalize_or_zero() * SLOP_DRAG, samples: vec![(now, 0.0)] }
     }
