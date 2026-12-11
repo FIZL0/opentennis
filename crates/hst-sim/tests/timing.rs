@@ -5,6 +5,7 @@
 //! one of `wild_aim`'s spots and errors.
 
 mod discs;
+mod common;
 use hst_data::fixture;
 use hst_sim::player::ReachStats;
 use hst_sim::replay::{Frame, frames_live};
@@ -65,6 +66,10 @@ fn disc(disc: &fixture::Disc) -> Option<Disc> {
     })
 }
 
+/// Why the Japanese disc can't fly the recorded strokes and volleys: some of its trajectory files are its own.
+const JAPAN_TRAJ: (hst_data::exe::Release, &str) =
+    (hst_data::exe::Release::Japan, "some of its stroke and volley tables are its own; no recording of its game");
+
 fn dir() -> String {
     std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into())
 }
@@ -108,19 +113,19 @@ fn timing_tables_like_the_game_on(on: &fixture::Disc) {
 /// and the ball: velocity, flight frames and target (the aim pulled inside, plus the scatter).
 #[test]
 fn timed_launches_like_the_game() {
-    on_every_disc(timed_launches_like_the_game_on);
+    for mut traj in common::traj_discs(&[JAPAN_TRAJ]) {
+        eprintln!("on {}", traj.disc.name());
+        timed_launches_like_the_game_on(&mut traj);
+    }
 }
 
-fn timed_launches_like_the_game_on(on: &fixture::Disc) {
-    let Some(d) = disc(on) else { return };
+fn timed_launches_like_the_game_on(traj: &mut common::Traj) {
+    let Some(d) = disc(&traj.disc) else { return };
     let game = hst_data::exe::Game::new(&d.cnf, &d.game_bin).unwrap();
     let (lines, angle) = game.court_margins();
     let m = Margins { lines, angle };
     let down2 = game.down2_blend();
-    let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let table = |c: usize, name: &str| {
-        ["A", "B"].iter().find_map(|ab| std::fs::read(fixture::path(format!("{ctx}/xb/TRAJ/TRAJ{c:02}{ab}.XB/data/hatsuyama/traj/tr_pc{c:02}_{name}.dat"))).ok()).and_then(|b| Table::parse(&b))
-    };
+    let mut table = |c: usize, name: &str| traj.table(c as i32, name).and_then(|b| Table::parse(&b));
     let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let i = |b: &[u8], o: usize| i32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let v3 = |b: &[u8], o: usize| [f(b, o), f(b, o + 4), f(b, o + 8)];
@@ -339,19 +344,19 @@ fn wild_aims_by_draw() {
 /// (`smash_blend`) below 0 pulls the aim by the low margins.
 #[test]
 fn timed_smashes_like_the_game() {
-    on_every_disc(timed_smashes_like_the_game_on);
+    for mut traj in common::traj_discs(&[]) {
+        eprintln!("on {}", traj.disc.name());
+        timed_smashes_like_the_game_on(&mut traj);
+    }
 }
 
-fn timed_smashes_like_the_game_on(on: &fixture::Disc) {
+fn timed_smashes_like_the_game_on(traj: &mut common::Traj) {
     use hst_sim::swing::{smash_blend, smash_mode, smash_scale, smash_scatter};
-    let Some(d) = disc(on) else { return };
+    let Some(d) = disc(&traj.disc) else { return };
     let game = hst_data::exe::Game::new(&d.cnf, &d.game_bin).unwrap();
     let (lines, angle) = game.court_margins();
     let m = Margins { lines, angle };
-    let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let table = |c: usize, kind: i32| {
-        ["A", "B"].iter().find_map(|ab| std::fs::read(fixture::path(format!("{ctx}/xb/TRAJ/TRAJ{c:02}{ab}.XB/data/hatsuyama/traj/tr_pc{c:02}_smsh{kind}.dat"))).ok()).and_then(|b| Table::parse(&b)).unwrap()
-    };
+    let mut table = |c: usize, kind: i32| traj.table(c as i32, &format!("smsh{kind}")).and_then(|b| Table::parse(&b)).unwrap();
     let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let i = |b: &[u8], o: usize| i32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let v3 = |b: &[u8], o: usize| [f(b, o), f(b, o + 4), f(b, o + 8)];
