@@ -420,23 +420,31 @@ fn post_point(frames: &[Frame], t: &hst_data::exe::ScoreboardTiming, build: Buil
         _ => None,
     };
     let mut pp = PostPoint::called(event, rally.judge(body).call, t).in_build(build);
+    let next = |phase: u8| match phase {
+        1 => Next::ChangeEnds,
+        2 => Next::Serve,
+        _ => Next::MatchOver,
+    };
     let (mut asked, mut prev) = (None, f);
     for &s in frames {
-        let press = s.pad(0).buttons & !prev.pad(0).buttons & 0xf000 != 0;
+        // the phase ended in a gap of the recording, its ask unheld: the game asked on the tick before the next
+        // phase's first (a new phase's tick 1 is the count after the ask), found by its frame counter (one a tick)
+        let end = (s.gm()[0x55] != f.gm()[0x55]).then(|| tick(prev) + (count(s) - tick(s)).saturating_sub(count(prev)));
+        let press = end.is_none() && s.pad(0).buttons & !prev.pad(0).buttons & 0xf000 != 0;
         prev = s;
-        while pp.tick < tick(s) {
+        while pp.tick < end.unwrap_or(tick(s)) {
             let idle = settle.is_some_and(|v| pp.tick + 1 >= v);
             // a press is seen on the tick it is sampled
             if let Some(n) = pp.step_with(&mut score, &mut rally, t, idle, press && pp.tick + 1 == tick(s)) {
                 asked.get_or_insert((n, pp.tick));
             }
         }
+        if let Some(at) = end {
+            let want = next(s.gm()[0x55]);
+            return if asked == Some((want, at)) { Ok(at) } else { Err(format!("{event:?}: asked {asked:?}, game {want:?} at {at} (in a gap)")) };
+        }
         if s.gm()[0x56] != 0xff {
-            let want = match s.gm()[0x56] {
-                1 => Next::ChangeEnds,
-                2 => Next::Serve,
-                _ => Next::MatchOver,
-            };
+            let want = next(s.gm()[0x56]);
             return if asked == Some((want, tick(s))) { Ok(tick(s)) } else { Err(format!("{event:?}: asked {asked:?}, game {want:?} at {}", tick(s))) };
         }
         if asked.is_some() {
