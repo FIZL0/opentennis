@@ -11,6 +11,7 @@ Any release (tools/rec.py DISCS): the effect manager's pointer sits 0x1000 past 
 import struct, sys, time
 from pine import Pine
 import rec
+from quiet import Quiet
 
 p, want, out = Pine(step=True), int(sys.argv[2]), open(sys.argv[3], "wb")
 d = rec.disc(p)
@@ -29,17 +30,4 @@ for k in range(6):
     r += [(e, 0x28) for e in me] + [(e, 0x20) for e in te] + [(p.read32(e + 0x18), 0x10) for e in te]
     head += [nm, nt]
 out.write(struct.pack(f"<{len(head)}I", *head))
-last, n = p.read32(VSYNC), 0
-while n < want:
-    v = p.next_frame(last)
-    if v != last + 1:
-        print(f"missed frames {last + 1}..{v - 1}", flush=True)
-    last = v
-    a = p.settle(r, v)
-    if a is None:
-        print(f"missed frame {v} (it ticked mid-read)", flush=True)
-        continue
-    out.write(struct.pack("<I", v) + a)
-    n += 1
-    if n % 1200 == 0: print(n, flush=True)
-print("done", n)
+Quiet(p, VSYNC, gm, out).run(want, lambda: p.read_regions(r))

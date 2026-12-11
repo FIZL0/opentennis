@@ -1844,7 +1844,8 @@ fn load_effects(
         images,
         bindposes,
     )
-    .expect("landing markers");
+    .expect("landing markers")
+    .for_build(build_rules::of(iso));
     commands.insert_resource(marks);
     let bounce = effects::load_bounce(
         iso,
@@ -1856,7 +1857,8 @@ fn load_effects(
         images,
         bindposes,
     )
-    .expect("bounce effects");
+    .expect("bounce effects")
+    .for_build(build_rules::of(iso));
     commands.insert_resource(bounce);
 }
 
