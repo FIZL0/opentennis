@@ -4,6 +4,7 @@
 //! checked on its own recording (`fixtures/m169/`); the disc tests run on each disc present.
 
 mod discs;
+mod common;
 use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_sim::build::Build;
@@ -353,19 +354,22 @@ fn anim_s05_held_ball() {
 /// special condition (`round1_turned_serves` has those).
 #[test]
 fn serves_launch_like_the_game() {
+    for mut traj in common::traj_discs(&[]) {
+        eprintln!("on {}", traj.disc.name());
+        let mut iso = traj.disc.iso();
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let game = hst_data::exe::Game::new(&cnf, &bin).unwrap();
+        serves_launch_on(&game, &mut traj);
+    }
+}
+
+/// [`serves_launch_like_the_game`] with one disc's program and trajectory tables.
+fn serves_launch_on(game: &hst_data::exe::Game, traj: &mut common::Traj) {
     use hst_sim::params::{ShotParams, record_of, spin};
     use hst_sim::shot::Table;
-    let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let (Ok(cnf), Ok(bin)) = (fixture::read(format!("{ctx}/iso/SYSTEM.CNF")), fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN"))) else {
-        return fixture::skip(format_args!("the extracted disc absent, skipped"));
-    };
-    let game = hst_data::exe::Game::new(&cnf, &bin).unwrap();
     let src = game.shot_params();
     let params = ShotParams::build(&src.base, &src.kinds, &src.weights, src.middle_mix);
-    let table = |c: usize, k: i32, dw: bool| {
-        let (ab, sfx) = if dw { ("B", "_dw1") } else { ("A", "") };
-        Table::parse(&std::fs::read(fixture::path(format!("{ctx}/xb/TRAJ/TRAJ{c:02}{ab}.XB/data/hatsuyama/traj/tr_pc{c:02}_serv{k}{sfx}.dat"))).unwrap()).unwrap()
-    };
+    let mut table = |c: usize, k: i32, dw: bool| Table::parse(&traj.table(c as i32, &format!("serv{k}{}", if dw { "_dw1" } else { "" })).unwrap()).unwrap();
     let launched = |x: &[u8]| x[0x58] == 0 && i(x, 0xac) == 0 && f(x, 0x130).abs() + f(x, 0x138).abs() > 0.05;
     for (name, data, ram) in matches() {
         let (mut checked, mut lefty, mut slices) = ([0; 3], 0, 0);
@@ -381,10 +385,10 @@ fn serves_launch_like_the_game() {
             let hit = v3(b, 0x70);
             let aim = serve::inside(w[1].player_pos(p)[0], hit, [0x3e90, 0x3e94, 0x3e98].map(|o| w[1].player_f32(p, o)), false);
             let scatter = [f(b, 0x80) - aim[0], 0.0, f(b, 0x88) - aim[2]];
-            let rec = if weak { params.variant(0, kind as usize, record_of(c), dw1_weight(&game, c, kind)) } else { params.record(0, kind as usize, record_of(c)).try_into().unwrap() };
+            let rec = if weak { params.variant(0, kind as usize, record_of(c), dw1_weight(game, c, kind)) } else { params.record(0, kind as usize, record_of(c)).try_into().unwrap() };
             let turn = (spin(&rec), hst_sim::ps2::mul(rec[10], 0.017453292), hand(&ram, p) < 0.0);
             let target = v3(b, 0x80);
-            let effect = served_effect(&game, w[1], p, c, kind, hit, target, hand(&ram, p) < 0.0);
+            let effect = served_effect(game, w[1], p, c, kind, hit, target, hand(&ram, p) < 0.0);
             let l = serve::launch(&table(c, kind, weak), kind == 3, Params::default().radius, hit, aim, scatter, turn, effect.0);
             let at = format!("{name} vsync {} player {p} (character {c}, hand {}) kind {kind}", w[1].vsync(), hand(&ram, p));
             assert_effect(b, effect, hit, target, &at);
@@ -476,15 +480,22 @@ fn assert_effect(b: &[u8], (bend, curve, turn): (f32, f32, f32), hit: [f32; 3], 
 /// ones (vsync 25558, 28213) among them.
 #[test]
 fn round1_turned_serves() {
-    use hst_sim::replay::frames;
     let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let (Ok(cnf), Ok(bin), Ok(data)) = (fixture::read(format!("{ctx}/iso/SYSTEM.CNF")), fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN")), fixture::read(format!("{ctx}/round1.bin"))) else {
-        return fixture::skip(format_args!("the extracted disc or round1.bin absent, skipped"));
+    let Ok(data) = fixture::read(format!("{ctx}/round1.bin")) else {
+        return fixture::skip(format_args!("round1.bin absent, skipped"));
     };
-    let game = hst_data::exe::Game::new(&cnf, &bin).unwrap();
+    for (d, (cnf, bin)) in common::exes() {
+        eprintln!("on {d}");
+        round1_turned_serves_on(&hst_data::exe::Game::new(&cnf, &bin).unwrap(), &data);
+    }
+}
+
+/// [`round1_turned_serves`] with one disc's program.
+fn round1_turned_serves_on(game: &hst_data::exe::Game, data: &[u8]) {
+    use hst_sim::replay::frames;
     const LEFTY: [bool; 4] = [false, false, false, true];
     let (mut serves, mut turned) = (0, 0);
-    for w in frames(&data).windows(2) {
+    for w in frames(data).windows(2) {
         let (a, b) = (w[0].ball(), w[1].ball());
         if b[0x58] != 0 || a[0x70..0x90] == b[0x70..0x90] {
             continue;
@@ -492,7 +503,7 @@ fn round1_turned_serves() {
         let Some(p) = (0..4).find(|&p| pu8(w[1], p, 0x3ec1) == 0 && pu8(w[1], p, 0x3fa6) == 3) else { continue };
         let c = w[1].global(0x422fa8 + 4 * p) as usize;
         let (hit, target, kind) = (v3(b, 0x70), v3(b, 0x80), i(b, 0x5c));
-        let effect = served_effect(&game, w[1], p, c, kind, hit, target, LEFTY[p]);
+        let effect = served_effect(game, w[1], p, c, kind, hit, target, LEFTY[p]);
         assert_effect(b, effect, hit, target, &format!("round1 vsync {} player {p} (character {c}) kind {kind}", w[1].vsync()));
         serves += 1;
         turned += (effect.2 != 0.0) as i32;
@@ -506,12 +517,16 @@ fn round1_turned_serves() {
 /// game mirrors the bend of a stroke or volley whose motion at the launch is odd (+0x3df0): both of those are.
 #[test]
 fn rally_effects_like_the_game() {
+    for (d, (cnf, bin)) in common::exes() {
+        eprintln!("on {d}");
+        rally_effects_on(&hst_data::exe::Game::new(&cnf, &bin).unwrap());
+    }
+}
+
+/// [`rally_effects_like_the_game`] with one disc's program.
+fn rally_effects_on(game: &hst_data::exe::Game) {
     use hst_sim::replay::frames;
     let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    let (Ok(cnf), Ok(bin)) = (fixture::read(format!("{ctx}/iso/SYSTEM.CNF")), fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN"))) else {
-        return fixture::skip(format_args!("the extracted disc absent, skipped"));
-    };
-    let game = hst_data::exe::Game::new(&cnf, &bin).unwrap();
     for (m, live) in [("match_s05.bin", true), ("1p3goodcpus.bin", true), ("round1.bin", false)] {
         let Ok(data) = fixture::read(format!("{ctx}/{m}")) else { continue };
         let fr = if live { frames_live(&data) } else { frames(&data) };
