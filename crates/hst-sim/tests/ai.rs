@@ -1,6 +1,7 @@
 //! The AI tuning table read from the disc's AIParam.csv must equal the game's own copy in RAM (`fixtures/ram/s05.bin`,
 //! slot 5: a doubles bot match), and each bot's row and level must be the ones the game gave it.
 
+mod discs;
 use hst_data::exe::Release;
 use hst_data::fixture::{self, Disc};
 use hst_data::xb::Archive;
@@ -11,7 +12,7 @@ const RECORD: usize = 0x118;
 
 /// Runs `test` on every disc present (`fixture::discs`), naming each on stderr so a failure says which.
 fn on_every_disc(test: impl Fn(&Disc)) {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         test(&disc);
     }

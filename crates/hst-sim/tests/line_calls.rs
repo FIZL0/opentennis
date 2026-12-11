@@ -5,6 +5,7 @@
 //! with line calls on: the call (+0xa5) and line distance (+0x230) must match bit for bit, and so must the
 //! position and velocity. Runs on each disc present (`fixture::discs`).
 
+mod discs;
 use hst_data::fixture;
 use hst_data::exe::Game;
 use hst_sim::ball::{Ball, COURTS, Flight, Params, Shot};
@@ -142,7 +143,7 @@ fn live(b: &[u8]) -> (Flight, Shot) {
 fn live_ball_comes_to_rest_as_the_game() {
     use hst_sim::{court, judge, replay::frames_live};
     let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let materials = court::materials(&Game::new(&cnf, &bin).unwrap());
@@ -215,7 +216,7 @@ fn live_ball_comes_to_rest_as_the_game() {
 fn live_ball_contact_normal_as_the_game() {
     use hst_sim::{court, replay::frames_live};
     let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let materials = court::materials(&Game::new(&cnf, &bin).unwrap());
@@ -278,7 +279,7 @@ fn rally_timeout_rests_the_ball_and_ends_the_point() {
     let Ok(data) = fixture::read(format!("{ctx}/p7e_c03.bin")) else {
         return fixture::skip("p7e_c03.bin absent");
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let materials = court::materials(&Game::new(&cnf, &bin).unwrap());

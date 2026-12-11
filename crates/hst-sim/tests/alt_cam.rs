@@ -3,6 +3,7 @@
 //! (2.939, −0.086, −12.353); the camera settled at eye (3.314, −5.576, −23.989), forward (−0.027, 0.276, 0.961),
 //! half-angle 0.3054 (17.5°); the game stores its shot views rounded to 0.001).
 
+mod discs;
 use hst_data::exe::Game;
 use hst_data::fixture;
 use hst_sim::alt_cam::{Fade, Follow, GLIDE, Play, blocks, glide_weight};
@@ -10,7 +11,7 @@ use hst_sim::camera::View;
 
 #[test]
 fn behind_the_human_as_the_original() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
@@ -87,7 +88,7 @@ fn follows_through_the_rally_as_the_original() {
     let Ok(data) = fixture::read("fixtures/b621/alt_follow_s04.bin") else {
         return fixture::skip(format_args!("alt_follow_s04.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let shots = Game::new(&cnf, &bin).unwrap().camera_shots();

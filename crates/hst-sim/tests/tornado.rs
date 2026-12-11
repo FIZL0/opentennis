@@ -2,6 +2,7 @@
 //! `tools/record_foot.py 5`): from the ball and the hit messages, every frame's on flag, scale, fade, alpha and
 //! matrix match the game bit for bit.
 
+mod discs;
 mod common;
 
 use common::exes;

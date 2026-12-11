@@ -3,6 +3,7 @@
 //! court come from each match's save state's RAM. The European program's tosses rise at its own 50 Hz gravity,
 //! checked on its own recording (`fixtures/m169/`); the disc tests run on each disc present.
 
+mod discs;
 use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_sim::build::Build;
@@ -202,7 +203,7 @@ fn stance_ball_ram() {
     use hst_data::{ani, xb::Archive};
     use hst_sim::pose::Path;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let mut seen = 0;
         for s in ["s03", "s04", "s05", "s08", "s09"] {
@@ -245,7 +246,7 @@ fn stance_ball_ram() {
 fn toss_setup_ram() {
     use hst_data::{ani, mdl, xb::Archive};
     use hst_sim::pose::{Clip, Skeleton};
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (mut seen, mut exact) = (0, 0);
         for (name, _, ram) in matches() {
@@ -291,7 +292,7 @@ fn anim_s05_held_ball() {
     let (Ok(anim), Ok(mdata)) = (fixture::read(format!("{dir}fixtures/anim_s05.bin")), fixture::read(format!("{dir}fixtures/match_s05.bin"))) else {
         return fixture::skip(format_args!("fixtures absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         struct Char { sk: Skeleton, clips: std::collections::HashMap<usize, Clip>, ball: Path, finger: usize }
         let chars: Vec<Char> = CHARS.iter().map(|&c| {

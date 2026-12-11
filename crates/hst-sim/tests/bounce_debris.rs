@@ -3,6 +3,7 @@
 //! of the sound manager's generator, leaving it in the game's state, and every clod's position, speed, size and cell
 //! match the game's bit for bit over the burst's life.
 
+mod discs;
 mod common;
 
 use common::exes;

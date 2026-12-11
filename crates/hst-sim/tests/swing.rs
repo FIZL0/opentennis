@@ -2,6 +2,7 @@
 //! contact search: same frame, branch, swing side and contact ball as the game. The players' animation-measured
 //! reach values come from the slot-5 save state's RAM (`fixtures/slot5_ee.bin`).
 
+mod discs;
 use hst_data::fixture;
 use hst_data::{ani, xb::Archive};
 use hst_sim::ball::{Ball, COURTS, Flight, Params, Shot};
@@ -261,7 +262,7 @@ fn contact_search(name: &str, ram_name: &str) -> usize {
 /// the test needs them to share the root path too.
 #[test]
 fn recorded_dives() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
         let mut iso = disc.iso();
@@ -524,7 +525,7 @@ fn whiff_uses_own_horizon_and_middle_cell() {
 /// the receive motion's root path (from its time 5); one blocked in the root phase stops moving there.
 #[test]
 fn blocked_dives() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
         let (Ok(data), Ok(pokes)) = (fixture::read(format!("{dir}/p121_blocked.bin")), fixture::read(format!("{dir}/p121_blocked.bin.pokes"))) else {
