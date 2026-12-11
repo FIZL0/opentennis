@@ -5,6 +5,7 @@
 //! change-ends flow runs on each disc present, with that release's recording where one exists (European: M177's
 //! CPU-only doubles match, `fixtures/m169/`).
 
+mod discs;
 use hst_data::exe::Release;
 use hst_data::fixture::{self, Disc};
 use hst_sim::build::Build;
@@ -510,7 +511,7 @@ fn disc_timing(disc: &Disc, ee: Option<&[u8]>) -> hst_data::exe::ScoreboardTimin
 /// recordings of it merged: each recording dropped a sample that held an ask for the next phase.
 #[test]
 fn match_s05_post_point() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         match disc.release {
             Release::Us => {
                 post_point_replay(&disc, &["match_s05"], "slot5_ee", Build::Us, 30, 1);
@@ -617,7 +618,7 @@ fn human_post_point() {
     let Ok(data) = fixture::read(format!("{dir}/new_recording.bin")) else {
         return fixture::skip(format_args!("new_recording.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let d = disc.name();
         let (checked, bad, lines) = post_points(&frames_live(&data), &disc_timing(&disc, None), Build::Us);
         eprintln!("{d}: new_recording: {checked} point-over phases (call line ends {lines:?})");
@@ -779,7 +780,7 @@ fn match_s05_match_over() {
     let frames = frames_live(&data);
     let k = (1..frames.len()).rev().find(|&k| frames[k].gm()[0x55] == 4 && frames[k - 1].gm()[0x55] != 4).unwrap();
     assert!(score_at(frames[k]).match_over, "the last point-over phase ends the match");
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (t, d) = (disc_timing(&disc, Some(&ram)), disc.name());
         // the tick the match call starts: the pause's end
         let (mut score, mut rally) = (score_at(frames[k]), rally_block(frames[k]));

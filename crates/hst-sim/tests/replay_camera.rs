@@ -3,6 +3,7 @@
 //! puts the eye where the game's camera is. Per vsync: u32 vsync, u8 camera handler +0x51, u32 shot camera +0x114, the frame
 //! table (0x79 × 0x40), 0x58 bytes of recorder roles, the camera eye/look/up/fov (0x40).
 
+mod discs;
 use hst_data::fixture;
 use hst_data::exe::Game;
 use hst_sim::cutaway::{CLOSING_RAISED, M4, Shot, closing_step, replay_mirror};
@@ -20,7 +21,7 @@ fn mat(b: &[u8], o: usize) -> M4 {
 
 #[test]
 fn replay_shots_on_the_games_frames() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
         let mut iso = disc.iso();
@@ -77,7 +78,7 @@ const B995_SAMPLE: usize = B995_CAM + 0x40;
 /// its last 6), and never under the court. The shots after the replay (0x61..) are the post-point cut-away's.
 #[test]
 fn every_replay_shot_on_the_games_frames() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
         let mut iso = disc.iso();
@@ -165,7 +166,7 @@ fn roll(down: [f32; 3], fwd: [f32; 3]) -> f32 {
 /// close-up before it (`Shot::blend_from`). Main showed them all level.
 #[test]
 fn replay_close_ups_roll_as_the_games() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
         let mut iso = disc.iso();
@@ -310,7 +311,7 @@ fn shot_sides() {
 /// cut-aways on the director's), median over its gapless frames past the first 30.
 #[test]
 fn replay_sides_follow_the_cut_aways() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
         let mut iso = disc.iso();

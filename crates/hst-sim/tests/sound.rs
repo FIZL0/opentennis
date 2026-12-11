@@ -4,6 +4,7 @@
 //! from the play's bearing and volume — `sound::stereo` into the sequence volume, the court bank's volume, the tone
 //! (resolved from the key-on's ADSR and sample address) and `Level::volume`. Skips without the recording or disc.
 
+mod discs;
 use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_data::{exe, snd::{Bank, Level}, xb::Archive};
@@ -133,7 +134,7 @@ impl Court {
 
 #[test]
 fn positional_sounds_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if !COURT_BANK.contains(&disc.release) {
             eprintln!("skipped on {}: its court sound bank differs from the recorded US one", disc.name());
             continue;
@@ -175,7 +176,7 @@ fn positional_sounds_match_the_game() {
 /// the ball, L/R from the bearing — and the play-speed scale word the next frame.
 #[test]
 fn hit_sounds_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if !COURT_BANK.contains(&disc.release) {
             eprintln!("skipped on {}: its court sound bank differs from the recorded US one", disc.name());
             continue;
@@ -246,7 +247,7 @@ fn hit_sounds_match_the_game() {
 /// bearing (the whoosh is that frame's last play).
 #[test]
 fn swing_sounds_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let Some((data, court)) = Court::load("hits_s05.bin", &disc) else { return };
         let s = samples(&data, 0x330);
@@ -298,7 +299,7 @@ fn swing_sounds_match_the_game() {
 /// serve). Program 2 key 0 keyed only for those, bar two plays well away from the ball a moment after a point.
 #[test]
 fn bounce_sounds_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let Some((data, court)) = Court::load("hits_s05.bin", &disc) else { return };
         let s = samples(&data, 0x330);
@@ -356,7 +357,7 @@ fn bounce_sounds_match_the_game() {
 /// re-placed at 0x80 (from this frame's ball or the last, the recording's phase); it stops at the first bounce.
 #[test]
 fn flight_whistle_matches_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let Some((data, court)) = Court::load("hits_s05.bin", &disc) else { return };
         let s = samples(&data, 0x330);
@@ -410,7 +411,7 @@ fn flight_whistle_matches_the_game() {
 /// `hits_s05.bin`.
 #[test]
 fn rushes_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut rushes = Vec::new();
         for (name, base) in [("special_serve.bin", 0x89b90), ("special_serve_lola.bin", 0x89b90), ("hits_s05.bin", BASE)] {
@@ -469,7 +470,7 @@ fn rushes_match_the_game() {
 /// carries full volume.
 #[test]
 fn dive_thuds_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let Some((data, court)) = Court::load("hits_s05.bin", &disc) else { return };
         let s = samples(&data, 0x330);
@@ -499,7 +500,7 @@ fn dive_thuds_match_the_game() {
 /// bank. No other stroke or dive shouts. Slot 5's one reaction voice is the one `rng::shared_draws_like_the_game` ports.
 #[test]
 fn shouts_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if !VOICES.contains(&disc.release) {
             eprintln!("skipped on {}: its players' voice banks are its own, recorded on the US disc only", disc.name());
             continue;
@@ -663,7 +664,7 @@ fn shouts(recording: &str, spu: &str, disc: &fixture::Disc) -> Option<(i32, usiz
 /// frame after: the ring is read once per frame), at the non-positional level; no other umpire word.
 #[test]
 fn umpire_calls_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let Some((data, court)) = Court::load("hits_s05.bin", &disc) else { return };
         let mut iso = disc.iso();
@@ -739,7 +740,7 @@ fn umpire_calls_match_the_game() {
 /// stands and gaps are the game's random numbers, so they are checked by rule, not one for one.
 #[test]
 fn gallery_matches_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if !GALLERY.contains(&disc.release) {
             eprintln!("skipped on {}: its gallery banks lack calls the recorded US crowd makes", disc.name());
             continue;
@@ -844,7 +845,7 @@ fn gallery_matches_the_game() {
 /// plays: cheer keys 0/2/3 (1/4/5 on court 5), applause 0..2, groan 0..1, shouts 5 (0..2) and 6 (0..1).
 #[test]
 fn gallery_banks_have_every_call() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         if !GALLERY.contains(&disc.release) {
             eprintln!("skipped on {}: its gallery banks lack calls the US crowd makes", disc.name());
             continue;
@@ -876,7 +877,7 @@ fn gallery_banks_have_every_call() {
 /// its own, 148 frames later. Every jingle key-on's sample is a tone of the key playing then.
 #[test]
 fn change_ends_tune_matches_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let mut iso = disc.iso();
@@ -1058,7 +1059,7 @@ fn this_is_it_sounding() {
 /// of the pitch command), and the game keyed the net's sample nowhere else.
 #[test]
 fn net_sounds_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let materials = hst_sim::court::materials(&exe::Game::new(&iso.read("SYSTEM.CNF").unwrap(), &iso.read("ZZBIN/GAME.BIN").unwrap()).unwrap());

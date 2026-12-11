@@ -1,13 +1,13 @@
 //! The umpire's call pop-ups (`AZUMA/INPANE/INPANE.XB0`, `azuma/inpane/mdl`): each model's channels bind to its nodes,
 //! morph targets and materials, and its animation ends where the game's settle test waits for it.
 
-use hst_data::fixture;
+mod discs;
 use hst_data::{ani, mdl, mor, mtl, xb::Archive};
 use hst_sim::effect::Effect;
 
 #[test]
 fn call_models() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let data = iso.read("AZUMA/INPANE/INPANE.XB0").unwrap();
         let arc = Archive::parse(&data).unwrap();

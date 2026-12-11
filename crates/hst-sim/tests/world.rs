@@ -5,6 +5,7 @@
 //! net-post flag, scale, world matrix, root node matrices, bounding sphere centre and — for collision models — the
 //! world → model matrix. The 20 m grid built from the collision props must match the game's bounds and cell lists.
 
+mod discs;
 use hst_data::fixture;
 use hst_data::xb::Archive;
 use hst_data::{layout, mdl, mtl};
@@ -42,7 +43,7 @@ fn bits<const N: usize>(v: &[[f32; 4]; N]) -> Vec<u32> {
 
 #[test]
 fn court_10_props_and_grid_match_ram() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let mut iso = disc.iso();
@@ -137,7 +138,7 @@ fn court_10_props_and_grid_match_ram() {
 /// (`ballboy01.ani`) turns: their axles sit where the walk puts them, their rotation is the motion's (not ported yet).
 #[test]
 fn court_5_prop_nodes_match_ram() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let Ok(ram) = fixture::read("fixtures/p125/court05.bin") else {
@@ -212,7 +213,7 @@ fn prop_nodes(r: &Ram) -> Vec<u32> {
 /// clock and locals bit for bit, and its world nodes are the 35 pose the next sweep sees.
 #[test]
 fn court_5_cart_clocks_match_ram() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let Ok(ram) = fixture::read("fixtures/p125/court05.bin") else {
@@ -253,7 +254,7 @@ fn court_5_cart_clocks_match_ram() {
 /// landing on either side of a pass shows as a 0 next to a 2).
 #[test]
 fn court_5_cart_wheels_follow_their_clock() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let Ok(rec) = fixture::read("fixtures/p133/run2.bin") else {
@@ -336,7 +337,7 @@ fn court_5_cart_wheels_follow_their_clock() {
 /// motion between steps) and a pass that hides the cart; until its first step a cart keeps its disc pose.
 #[test]
 fn cart_clocks_hold_on_the_first_pass_paused_and_hidden() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let (mut w, mut mo) = hst_sim::court::moving(&mut iso, 5).unwrap();
@@ -362,7 +363,7 @@ fn cart_clocks_hold_on_the_first_pass_paused_and_hidden() {
 /// water's texture offset moves as the clock runs.
 #[test]
 fn court_4_waterfall_scrolls() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let hol = iso.read("COURT/04/HOL01.XB").unwrap();

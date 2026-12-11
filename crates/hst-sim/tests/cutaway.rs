@@ -2,6 +2,7 @@
 //! `tools/record_cutaway.py`): shots and scripts from the disc's GAME.BIN, subject frames from the recorded
 //! reference table; every frame's channels and view (eye, axes, field of view) follow the game's.
 
+mod discs;
 use hst_data::fixture;
 use hst_data::exe::Game;
 use hst_sim::cutaway::{M4, Shot};
@@ -25,7 +26,7 @@ fn cutaway_s05() {
     let Ok(data) = fixture::read(format!("{dir}/cutaway_s05.bin")) else {
         return fixture::skip(format_args!("cutaway_s05.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         // the recording is the US program's: the European one retimes the court view (shot 0xd) for 50 Hz, so there
@@ -115,7 +116,7 @@ fn director_s05() {
     let Ok(data) = fixture::read(format!("{dir}/cutaway2_s05.bin")) else {
         return fixture::skip(format_args!("cutaway2_s05.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let lists = Game::new(&cnf, &bin).unwrap().cutaway_lists();
@@ -200,7 +201,7 @@ fn prediction_s05() {
     let Ok(data) = fixture::read(format!("{dir}/cutaway2_s05.bin")) else {
         return fixture::skip(format_args!("cutaway2_s05.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let i32_ = |s: &[u8], o: usize| i32::from_le_bytes(s[o..o + 4].try_into().unwrap());
         let v4 = |s: &[u8], o: usize| [0, 4, 8, 12].map(|d| f(s, o + d));
@@ -288,7 +289,7 @@ fn prediction_s05() {
 /// in the picture (it used to take the asin of a zero-length look, and the view's axes blew up to ~1e38).
 #[test]
 fn low_angle_shot_stays_finite() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, dn) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
@@ -322,7 +323,7 @@ fn close_up_s05() {
     let Ok(data) = fixture::read(format!("{dir}/b665/cutaway64.bin")) else {
         return fixture::skip(format_args!("b665/cutaway64.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         const STRIDE: usize = SAMPLE + 0xd8 + 4 * 0x170;
@@ -342,7 +343,7 @@ fn close_up_s05() {
 #[test]
 fn director_one_human() {
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let lists = Game::new(&cnf, &bin).unwrap().cutaway_lists();

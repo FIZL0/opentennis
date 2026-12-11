@@ -1,5 +1,5 @@
+mod discs;
 use hst_data::exe::Release;
-use hst_data::fixture;
 use hst_sim::weather::{schedule, Mt, Odds, Rand, Wind};
 
 /// Each release's recorded match schedule, as in RAM (match object +0xd8 weathers, +0x11c speed/direction pairs),
@@ -42,7 +42,7 @@ fn slot5_schedule_from_the_game_generator() {
         ],
         speed: 0.0,
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let r = match disc.release {
             Release::Us | Release::Europe => &US,
             Release::Japan => &JAPAN,

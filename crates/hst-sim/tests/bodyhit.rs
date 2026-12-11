@@ -5,6 +5,7 @@
 //! (`Flight::step_plane`, material 0): it must give the hit frame's ball bit for bit — same position, the
 //! reflected velocity, spin, frames and counts — and the frame after must follow by the ordinary step.
 
+mod discs;
 use hst_data::fixture;
 use hst_data::exe;
 use hst_sim::ball::{Ball, COURTS, Flight, Params, Shot};
@@ -67,7 +68,7 @@ fn ball_off_a_player_s05() {
     let Ok(data) = fixture::read(format!("{root}/fixtures/bodyhit_s05.bin")) else {
         return fixture::skip(format_args!("bodyhit_s05.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let (world, materials) = (hst_sim::court::world(&mut iso, 10).unwrap(), hst_sim::court::materials(&exe::Game::new(&cnf, &bin).unwrap()));
@@ -96,7 +97,7 @@ fn struck_toss_c07() {
     let Ok(data) = fixture::read(format!("{root}/fixtures/prox_c07_ball.bin")) else {
         return fixture::skip(format_args!("prox_c07_ball.bin absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let (world, materials) = (hst_sim::court::world(&mut iso, 7).unwrap(), hst_sim::court::materials(&exe::Game::new(&cnf, &bin).unwrap()));

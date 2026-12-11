@@ -59,7 +59,7 @@ pub fn exes_except(skip: &[(Release, &str)]) -> Vec<Exe> {
         let mut iso = disc.iso();
         (disc.name(), (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap()))
     };
-    fixture::discs().into_iter().filter(|d| runs_on(d, skip)).map(read).collect()
+    crate::discs::present().into_iter().filter(|d| runs_on(d, skip)).map(read).collect()
 }
 
 /// Why the European disc's trajectory tables can't fly the recordings.
@@ -69,5 +69,5 @@ pub const EUROPE_TRAJ: (Release, &str) =
 /// Each disc present whose trajectory tables the recordings (all of the 60 Hz US game) were flown on, as [`Traj`]:
 /// not the European disc ([`EUROPE_TRAJ`]), nor the releases `skip` names (with why).
 pub fn traj_discs(skip: &[(Release, &str)]) -> Vec<Traj> {
-    fixture::discs().into_iter().filter(|d| runs_on(d, &[EUROPE_TRAJ]) && runs_on(d, skip)).map(Traj::new).collect()
+    crate::discs::present().into_iter().filter(|d| runs_on(d, &[EUROPE_TRAJ]) && runs_on(d, skip)).map(Traj::new).collect()
 }

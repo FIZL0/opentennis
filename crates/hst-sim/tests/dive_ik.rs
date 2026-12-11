@@ -1,5 +1,6 @@
 //! B716: the contact dive's arm solve as the play state runs it (`pose::DiveIk`), against the recorded dives.
 
+mod discs;
 use hst_data::fixture;
 use hst_sim::pose::{DiveIk, DiveSolve};
 use hst_sim::replay::{Frame, frames_live};
@@ -69,7 +70,7 @@ fn dive_ik_counts_as_recorded() {
 fn dive_solve_points_the_arm_at_the_ball() {
     use hst_data::{ani, xb::Archive};
     use hst_sim::pose::{Clip, Skeleton, dive_rig, dive_solve, vmul};
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let xb = iso.read("PCANI/PC03ANI.XB").unwrap();
         let arc = Archive::parse(&xb).unwrap();
@@ -131,7 +132,7 @@ fn dive_solve_as_recorded() {
     let (Ok(data), Ok(nodes)) = (fixture::read(format!("{dir}/{file}.bin")), fixture::read(format!("{dir}/{file}.bin.nodes"))) else {
         return fixture::skip(format_args!("{file} absent, skipped"));
     };
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         const NODE: usize = 0x120;
         let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());

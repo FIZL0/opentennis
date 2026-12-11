@@ -3,6 +3,7 @@
 //! morph weights and material alphas match the game's bit for bit, it ends the same frame, and its scale follows
 //! from the ball's velocity.
 
+mod discs;
 use hst_data::fixture;
 use hst_data::{ani, mdl, mor, mtl, xb::Archive};
 use hst_sim::effect::{Effect, impact_matrix, impact_scale};
@@ -21,7 +22,7 @@ fn impacts_s05() {
     use hst_data::exe::Release;
     use hst_sim::build::Build;
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         // each release's own bot match (European and Japanese: `tools/record_effects.py 8` from
         // m169/eu-bot-late.p2s and m163a1a/jp-bot-match.p2s)
         let rec = match disc.release {
@@ -139,7 +140,7 @@ fn impacts_s05() {
 /// `impact_lob_a.MTA` drives a `Material #25` the model lacks, and the game skips it as the port does.)
 #[test]
 fn every_effect_binds() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let arc_data = iso.read("AZUMA/C_EFF/EFFCT.XB0").unwrap();
         let arc = Archive::parse(&arc_data).unwrap();
@@ -193,7 +194,7 @@ fn smash_mark_s04() {
 /// a plain one-shot would cut the blob off at about half alpha.
 #[test]
 fn smash_mark_holds() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let data = iso.read("PCDATA/PCCG0.XB").unwrap();
         let arc = Archive::parse(&data).unwrap();

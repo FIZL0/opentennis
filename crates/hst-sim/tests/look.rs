@@ -2,6 +2,7 @@
 //! dumps, every frame, each player's motion player (with its look state), its head node and the head's parent node
 //! (world matrix, local matrix, sampled rotation and position), the live ball and the match globals.
 
+mod discs;
 use hst_data::{ani, fixture, iso::Iso, mdl, xb::Archive};
 use hst_sim::look::{Look, Pose, Target};
 use hst_sim::pose::{Clip, M4, Skeleton, q_matrix};
@@ -148,7 +149,7 @@ fn latched_target(b: &Frame, k: usize) -> Target {
 /// latch is off in a motion that isn't a stroke doesn't call it (state and head as the clip left them).
 #[test]
 fn turns_the_head_like_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let Ok(data) = fixture::read("fixtures/b675/run1.bin") else { return fixture::skip("b675/run1.bin") };
         let mut lengths = Lengths::new(&mut iso);

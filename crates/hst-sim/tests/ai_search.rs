@@ -6,6 +6,7 @@
 //! `fixtures/ai_search_s05.bin`: save slot 5, the bot-only doubles match (rows 84, 86 / 85, 89).
 //! `fixtures/ai_search_singles.bin`: the bot-only singles match of `ai_serve_singles.bin`.
 
+mod discs;
 use hst_data::fixture;
 use hst_data::xb::Archive;
 use hst_sim::ai::{AiParams, PathBall, Runner, Searcher};
@@ -160,7 +161,7 @@ fn replay(disc: &fixture::Disc, name: &str) -> Option<[usize; 3]> {
 
 #[test]
 fn doubles_searches_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let Some(n) = replay(&disc, "ai_search_s05.bin") else { return };
         eprintln!("{}: reach searches, tiered searches, found: {n:?}", disc.name());
         assert!(n[1] > 0 && n[2] > 0, "{}: {n:?}", disc.name());
@@ -169,7 +170,7 @@ fn doubles_searches_match_the_game() {
 
 #[test]
 fn singles_searches_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let Some(n) = replay(&disc, "ai_search_singles.bin") else { return };
         eprintln!("{}: reach searches, tiered searches, found: {n:?}", disc.name());
         assert!(n[2] > 0, "{}: {n:?}", disc.name());
