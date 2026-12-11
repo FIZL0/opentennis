@@ -884,6 +884,15 @@ pub fn load_bounce(
 }
 
 impl BallBounce {
+    /// The bounce effects as `build` plays them (`Bounce::for_build`: at 50 Hz a mark lasts 1500 frames and the ring,
+    /// crater and spray models play at its rate).
+    pub fn for_build(mut self, build: hst_sim::build::Build) -> BallBounce {
+        self.bounce = self.bounce.clone().for_build(build);
+        self
+    }
+}
+
+impl BallBounce {
     /// Before `frame`, each game frame: `serving` the point is in its serve, `wet` it rains, `body_hit` the ball has
     /// struck a player this point. A new serve sets the bounce effect (rain or not) and the debris (the smash burst
     /// stops showing) up.
@@ -1109,6 +1118,16 @@ fn layer(arc: &Archive, s: &str, view: &Shown<Fx>, materials: &mut Assets<Fx>) -
         }
     }
     Ok(())
+}
+
+impl LandingMarks {
+    /// The markers as `build` plays them (`Effect::for_build`: the red pulse wraps every 100 frames at 50 Hz, not 120).
+    pub fn for_build(mut self, build: hst_sim::build::Build) -> LandingMarks {
+        for e in [&mut self.red.0, &mut self.smash.0] {
+            *e = e.clone().for_build(build);
+        }
+        self
+    }
 }
 
 impl LandingMarks {

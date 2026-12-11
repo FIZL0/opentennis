@@ -6,9 +6,12 @@ Sample: u32 vsync (padded to 8), effects object 0x100, flight ribbon (+0x9c) 0xb
 ball glow (+0xa4) 0x70, ball 0x290, court marker 8 (0x40)."""
 import struct, sys, time
 from pine import Pine
+import rec
+from quiet import Quiet
 
-VSYNC, GM_PTR, FX_PTR = 0x1d5780, 0x422f80, 0x423f80
 p, want, out = Pine(step=True), int(sys.argv[2]), open(sys.argv[3], "wb")
+d = rec.disc(p)  # any release: the effect manager's pointer sits 0x1000 past the globals
+VSYNC, GM_PTR, FX_PTR = d["vsync"], d["globals"], d["globals"] + 0x1000
 p.load_state(int(sys.argv[1]))
 time.sleep(2)  # the load lands asynchronously; pointers read before it are stale
 gm, fx = p.read32(GM_PTR), p.read32(FX_PTR)
@@ -16,17 +19,4 @@ fl = p.read32(fx + 0x9c)
 r = [(fx, 0x100), (fl, 0xb0), (p.read32(fl + 0x68), 50 * 0x10), (p.read32(fx + 0xa4), 0x70),
      (p.read32(gm + 0x88), 0x290), (p.read32(gm + 0xb8) + 0xd130 + 8 * 0x40, 0x40)]
 assert p.read32(fl + 0x60) == 50, p.read32(fl + 0x60)
-last, n = p.read32(VSYNC), 0
-while n < want:
-    v = p.next_frame(last)
-    if v != last + 1:
-        print(f"missed frames {last + 1}..{v - 1}", flush=True)
-    last = v
-    a = p.settle(r, v)
-    if a is None:
-        print(f"missed frame {v} (it ticked mid-read)", flush=True)
-        continue
-    out.write(struct.pack("<II", v, 0) + a)
-    n += 1
-    if n % 1200 == 0: print(n, flush=True)
-print("done", n)
+Quiet(p, VSYNC, gm, out, pad=8).run(want, lambda: p.read_regions(r))
