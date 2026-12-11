@@ -770,6 +770,7 @@ pub fn plugin(app: &mut App) {
         // B179: the main menus' 3D hand (`cursor.ani`) points here and on the Settings screens over the match
         .add_systems(Startup, super::main_menu::cursor::setup)
         .add_systems(Update, super::main_menu::cursor::tick.after(draw))
+        .add_systems(Update, hand_camera.after(super::main_menu::cursor::tick))
         .add_systems(Last, super::main_menu::cursor::show);
     super::main_menu::pause::plugin(app);
     super::main_menu::legend::plugin(app);
@@ -959,18 +960,16 @@ fn step(
             }
             // ponytail: the fixed clock runs on but never reaches a step; the overstep is thrown away on closing
             fixed.set_timestep(Duration::from_secs(1 << 20));
+            // B1139: the frame it opens is drawn from this pause's state too (board, rows), not a half-set one
+            frame_state(&mut menu, &mut board, settings.open, net.as_deref());
         }
         return;
     }
-    // F2: the live board beside the dialog the whole time it's up, not under its Settings screens
-    board.open = !settings.open;
+    frame_state(&mut menu, &mut board, settings.open, net.as_deref());
     if settings.open {
         spent(&mut pads);
         return;
     }
-    // M124: online too (concept: with any local player), its own seats only
-    menu.local = net.as_ref().is_none_or(|np| !np.lock.mine.is_empty());
-    menu.save = can_save(net.as_deref().map(|np| np.me.as_str()));
     let pill = |p: Vec2| hits.0.iter().position(|&[x, y, w, h]| (x..x + w).contains(&p.x) && (y..y + h).contains(&p.y));
     // B221: the mouse over a pill moves the hand there; a right click is Back (a click or tap off the pills does
     // nothing: a phone's swipe for its control centre unpaused the match)
@@ -1043,6 +1042,32 @@ fn step(
         let over = fixed.overstep();
         fixed.discard_overstep(over);
     }
+}
+
+/// B1139: what every frame of the open pause screen is drawn from, set before it's drawn (the frame it opens included):
+/// F2 the live board beside the dialog, not under its Settings screens; M124 "Controllers" online too (with any local
+/// player), its own seats only; M194 "Save and Quit" where this machine can save.
+fn frame_state(menu: &mut Menu, board: &mut PauseBoard, settings_open: bool, net: Option<&super::netplay::Netplay>) {
+    board.open = !settings_open;
+    menu.local = net.is_none_or(|np| !np.lock.mine.is_empty());
+    menu.save = can_save(net.map(|np| np.me.as_str()));
+}
+
+/// B1139: the hand's camera on the frame `draw` first shows the hand, before the frame's visibility is worked out:
+/// turned on later (`cursor::show`, in `Last`) it sees nothing that frame and the pause opens without its hand.
+fn hand_camera(cursor: Option<Res<super::main_menu::cursor::Cursor>>, slots: Query<(&ImageNode, &Visibility), With<Slot>>, mut cam: Query<&mut Camera, With<super::main_menu::cursor::CursorCamera>>) {
+    let Some(cursor) = cursor else { return };
+    if let Ok(mut cam) = cam.single_mut()
+        && !cam.is_active
+        && shows(&cursor.image, slots.iter())
+    {
+        cam.is_active = true;
+    }
+}
+
+/// B1139: a slot is set to show `image` this frame (its `Visibility`, not yet propagated).
+fn shows<'a>(image: &Handle<Image>, mut slots: impl Iterator<Item = (&'a ImageNode, &'a Visibility)>) -> bool {
+    slots.any(|(img, vis)| img.image == *image && *vis != Visibility::Hidden)
 }
 
 /// P148: `HST_PAUSE_FOR=<seconds>` (with `HST_PAUSE`) presses Start that long after the timed pause opened, once: a
@@ -1358,6 +1383,33 @@ mod tests {
         spent(&mut pads);
         let s = &pads.slots[1];
         assert_eq!((s.shot, s.serve, s.emote), (None, false, None));
+    }
+
+    /// B1139: the frame a pause opens is drawn from this pause's state, as every frame after it: the live board open (not
+    /// last pause's closed one, which drew the old centred dialog without it), "Controllers" and "Save and Quit" set
+    /// (not `Menu::opened`'s defaults); under its Settings screens no board. And the hand's camera goes on for a hand
+    /// set to show this frame, before its visibility is propagated (`cursor::show` is too late for the first frame).
+    #[test]
+    fn first_frame_is_this_pause() {
+        let mut board = PauseBoard::default();
+        let mut m = Menu::opened();
+        frame_state(&mut m, &mut board, false, None);
+        assert!(board.open && m.local && m.save, "board, Controllers and Save and Quit on the first frame");
+        let first = scene(&View { local: m.local, save: m.save, ..view() }, &around(SCREENS[0]));
+        for _ in 0..5 {
+            m.tick(false, false);
+        }
+        frame_state(&mut m, &mut board, false, None);
+        let later = scene(&View { local: m.local, save: m.save, ..view() }, &around(SCREENS[0]));
+        assert_eq!(first.0.iter().map(|q| (q.tex, q.dst)).collect::<Vec<_>>(), later.0.iter().map(|q| (q.tex, q.dst)).collect::<Vec<_>>());
+        assert_eq!(first.1, later.1, "the same pills");
+        frame_state(&mut m, &mut board, true, None);
+        assert!(!board.open, "no board under Settings");
+        let hand: Handle<Image> = Handle::default();
+        let other = ImageNode::new(Handle::Uuid(bevy::asset::uuid::Uuid::from_u128(7), default()));
+        let node = ImageNode::new(hand.clone());
+        assert!(!shows(&hand, [(&node, &Visibility::Hidden), (&other, &Visibility::Inherited)].into_iter()));
+        assert!(shows(&hand, [(&other, &Visibility::Hidden), (&node, &Visibility::Inherited)].into_iter()));
     }
 
     /// P61: the match crate reaches this screen only through `front_end`; a bare world is never paused.
