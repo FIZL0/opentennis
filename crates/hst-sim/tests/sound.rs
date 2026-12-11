@@ -180,13 +180,14 @@ fn positional_sounds_match_the_game() {
                 let play = [angle, dist, sound::falloff(0x80, dist)];
                 // (its key-on can carry the voice's unplaced volume, the L/R following the next frame: seen on the
                 // Japanese match)
-                assert!(w[1..].iter().zip(&w[2..]).flat_map(|(x, next)| court.keyed(x, Some(next))).chain(keyed(&w[2])).any(|k| gives(&k, play)), "bounce {n} at {pos:?}: {play:?}");
+                let unplaced = disc.release == Release::Japan && w[1..].iter().zip(&w[2..]).flat_map(|(x, next)| court.keyed(x, Some(next))).any(|k| gives(&k, play));
+                assert!(unplaced || w[1..].iter().flat_map(keyed).any(|k| gives(&k, play)), "bounce {n} at {pos:?}: {play:?}");
                 bounces += 1;
             }
             // the recording only holds each frame's last play; a key-on of an earlier play that frame is not checkable,
             // nor three or more voices starting one sample at once (court 2's ambience, not a positional play)
             let now = keyed(b);
-            for k in now.iter().filter(|k| now.iter().filter(|x| x.1 == k.1).count() < 3) {
+            for k in now.iter().filter(|k| disc.release != Release::Japan || now.iter().filter(|x| x.1 == k.1).count() < 3) {
                 if gives(k, b.play) || gives(k, a.play) {
                     keys += 1;
                 } else {
@@ -248,6 +249,7 @@ fn hit_sounds_match_the_game() {
                     let near = |x: &&Sample| x.play[0] == angle && dist == 0 && x.play[1] == 1 && disc.release == Release::Japan;
                     s[k..=k + 1].iter().find(|x| x.play[..2] == [angle, dist]).or_else(|| s[k..=k + 1].iter().find(near)).map(|x| (angle, x.play[1]))
                 })
+                .take(if disc.release == Release::Japan { 2 } else { 1 })
                 .collect();
             assert!(!places.is_empty(), "hit {n} at frame {k}: no play at the ball, {:?}", s[k].play);
             // a hit's key-on can carry the voice's unplaced volume, its L/R following the next frame
@@ -865,13 +867,13 @@ fn gallery_matches_the_game() {
                 want.push((k + 1, p.program, p.key, angle, p.volume));
             }
             // (the second key-on of a cheer, 18 ticks on, is the same tone)
-            let first: Vec<_> = heard(k).into_iter().filter(|&(p, key, ..)| k > start && !got.iter().any(|g| (17..=18).contains(&(k - g.0)) && (g.1, g.2) == (p, key))).collect();
+            let first: Vec<_> = heard(k).into_iter().filter(|&(p, key, ..)| k > start && !got.iter().any(|g| (if japan { 17 } else { 18 }..=18).contains(&(k - g.0)) && (g.1, g.2) == (p, key))).collect();
             for (p, key, lr, scale) in first {
                 let [angle, _, volume] = s[k].play;
                 let angle = if p == 0 { [0, 225, 135].into_iter().find(|&a| level(p, key, a, volume) == lr).unwrap() } else { angle };
                 // in singles another play can follow the crowd's in its frame (the Japanese match): then it is at a
                 // stand, at the cheer's or the crowd's volume
-                let stands = [0, 180, 45, 225, 90, 270, 135, 325].into_iter().flat_map(|a| [115, 0x4c].map(|v| (a, v)));
+                let stands = [0, 180, 45, 225, 90, 270, 135, 325].into_iter().flat_map(|a| [115, 0x4c].map(|v| (a, v))).filter(|_| japan);
                 let Some((angle, volume)) = std::iter::once((angle, volume)).chain(stands).find(|&(a, v)| level(p, key, a, v) == lr) else {
                     // a few Japanese key 3 cheer tones come at a level no stand gives, some after the crowd is hushed:
                     // not the rolling cheer, counted and left out
