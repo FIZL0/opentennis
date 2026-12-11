@@ -49,11 +49,11 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, m: &Menu) -> f32 {
     let [l, t, ..] = m.grid.view;
     let (words, rgb) = title(m);
     let from = d.hits.len();
-    let tab = title_bar::dropped(pad_drop_local(m), || d.title_bar(words, rgb));
+    let tab = title_bar::dropped(band_drop(m), || d.title_bar(words, rgb));
     d.anchor = super::super::Anchor::Centre;
     // the tab's slanted right side where the row's middle is (the band's units are the window's, its top the view's),
     // or where its chip is, past it
-    let y = (row_mid(m, t) - t).min(title_bar::chip_y(pad_drop_local(m)).unwrap_or(f32::MAX));
+    let y = (row_mid(m, t) - t).min(title_bar::chip_y(band_drop(m)).unwrap_or(f32::MAX));
     let side = tab.sides(y).1 + GAP * PX;
     // the tab's Back stops where the row's pills start, so a finger in a pill's tap ring below or beside it gets the
     // pill (the Mode page has nothing beside its tab)
@@ -62,6 +62,14 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, m: &Menu) -> f32 {
         h.rect[2] = h.rect[2].min(side - h.rect[0]);
     }
     l + side
+}
+
+/// B1127: how far the select's band and tab drop under the touch pad's shoulder row: as far as the page before's
+/// did, so the bar doesn't move in the slide: Match's page drops its band (B1116), a contest's page (Gauntlet, Challenge,
+/// the Daily challenge, the Tournament) doesn't. The pills' row under it drops either way (`row_mid`), clear of the
+/// shoulder row.
+fn band_drop(m: &Menu) -> f32 {
+    if m.contest.is_none() && m.tour.pick.is_none() { pad_drop_local(m) } else { 0.0 }
 }
 
 /// The Settings pill at `x` on the row (where it shows); where the next thing on the row starts.
@@ -93,9 +101,11 @@ pub(in crate::play::main_menu) fn right(m: &Menu) -> f32 {
 }
 
 /// Whether the title tab shows its Back arrow (`Draw::title_arrow`) for the local select: the tab is its Back, as
-/// Match's page's is; not under the Mode menu.
+/// Match's page's is; not under the Mode menu. B1127: only where the page before showed it too (Match's page): a
+/// contest's select (Gauntlet, Challenge, the Daily challenge, a Tournament match) keeps its page's tab without it,
+/// so the arrow doesn't pop in mid-slide.
 pub(in crate::play::main_menu) fn arrow(m: &Menu) -> bool {
-    !m.online() && matches!(m.screen, Screen::Chars | Screen::Confirm) && m.mode_local.is_none()
+    !m.online() && matches!(m.screen, Screen::Chars | Screen::Confirm) && m.mode_local.is_none() && m.contest.is_none() && m.tour.pick.is_none()
 }
 
 /// How far the title band is dropped under the touch pad's shoulder row on `m`'s page (Match's page and the local
@@ -103,7 +113,7 @@ pub(in crate::play::main_menu) fn arrow(m: &Menu) -> bool {
 pub(in crate::play::main_menu) fn drop(m: &Menu) -> f32 {
     match m.screen {
         Screen::Mode => m.pad_drop(),
-        Screen::Chars | Screen::Confirm => pad_drop_local(m),
+        Screen::Chars | Screen::Confirm => band_drop(m),
         _ => 0.0,
     }
 }
