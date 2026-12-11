@@ -9,6 +9,9 @@ use hst_sim::build::Build;
 /// What a match set up from `iso` with the menu's flags `a` starts with: each match player's character, the court
 /// and the rules' build (match players 0 and 2 share an end; the doubles line-up's own test checks the ends).
 fn started(iso: &str, a: Vec<String>) -> (Vec<i32>, u8, Build) {
+    // the European disc's 60 Hz shot tables: rebuilt once, then read back from where the game keeps them beside that
+    // disc (a debug build takes seconds per character to rebuild them)
+    hst_sim::shot::regen::cache_in(hst_data::fixture::path(hst_data::fixture::EUROPE_ISO).with_file_name("cache/traj60"));
     let cli = crate::parse(std::iter::once(iso.to_string()).chain(a));
     // every player a bot
     crate::play::AUTOPLAY.store(true, std::sync::atomic::Ordering::Relaxed);

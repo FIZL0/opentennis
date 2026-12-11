@@ -3,6 +3,9 @@
 //! of the sound manager's generator, leaving it in the game's state, and every clod's position, speed, size and cell
 //! match the game's bit for bit over the burst's life.
 
+mod common;
+
+use common::exes;
 use hst_data::{exe, fixture};
 use hst_sim::effect::{BounceBits, Contact, DebrisCourt};
 use hst_sim::weather::Mt;
@@ -28,17 +31,20 @@ const SIZE: usize = CLODS + 0x1120;
 #[test]
 fn a_smash_landing_throws_the_games_clods() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(data), Ok(cnf), Ok(bin)) = (
-        fixture::read(format!("{root}/fixtures/b680/smash_c10.bin")),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return fixture::skip("b680/smash_c10.bin or disc absent, skipped");
+    let Ok(data) = fixture::read(format!("{root}/fixtures/b680/smash_c10.bin")) else {
+        return fixture::skip("b680/smash_c10.bin absent, skipped");
     };
-    let game = exe::Game::new(&cnf, &bin).unwrap();
+    for (d, (cnf, bin)) in exes() {
+        eprintln!("on {d}");
+        smash_landing_on(&data, &exe::Game::new(&cnf, &bin).unwrap());
+    }
+}
+
+/// [`a_smash_landing_throws_the_games_clods`] on one disc's program `game`.
+fn smash_landing_on(data: &[u8], game: &exe::Game) {
     let (table, dive) = (game.bounce_debris(), game.foot().debris);
-    let materials = hst_sim::court::materials(&game);
-    let court = u(&data, 0) as usize;
+    let materials = hst_sim::court::materials(game);
+    let court = u(data, 0) as usize;
     let fc = &game.foot().courts[court];
     let ground = DebrisCourt { grass: fc.grass, clay: fc.clay, court };
     let frames: Vec<&[u8]> = data[4..].as_chunks::<SIZE>().0.iter().map(|s| s.as_slice()).collect();
@@ -98,6 +104,18 @@ fn a_replay_bounce_throws_the_games_grass_blades() {
 }
 
 fn replay_bounce(name: &str, kind: i32) {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let Ok(data) = fixture::read(format!("{root}/fixtures/b991/{name}")) else {
+        return fixture::skip("b991 recording absent, skipped");
+    };
+    for (d, (cnf, bin)) in exes() {
+        eprintln!("on {d}");
+        replay_bounce_on(&data, kind, &exe::Game::new(&cnf, &bin).unwrap());
+    }
+}
+
+/// [`replay_bounce`] of recording `data` on one disc's program `game`.
+fn replay_bounce_on(data: &[u8], kind: i32, game: &exe::Game) {
     // Per frame: vsync 4 + 4 pad, ball 0x290, sound generator 0x9c8, rand() 8, first contact records 0xf0, the
     // debris object's head 0x80, then the pool the bounce fills (30 bits of 0x90: alive +0, matrix +0x10, speed
     // +0x50, size +0x60, cell +0x64, spins +0x70), another 30, and the weather's wind 0x10.
@@ -108,18 +126,9 @@ fn replay_bounce(name: &str, kind: i32) {
     const POOL: usize = CONTACTS + 0xf0 + 0x80;
     const WIND: usize = POOL + 60 * 0x90;
     const SIZE: usize = WIND + 0x10;
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(data), Ok(cnf), Ok(bin)) = (
-        fixture::read(format!("{root}/fixtures/b991/{name}")),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return fixture::skip("b991 recording or disc absent, skipped");
-    };
-    let game = exe::Game::new(&cnf, &bin).unwrap();
     let (table, dive) = (game.bounce_debris(), game.foot().debris);
-    let materials = hst_sim::court::materials(&game);
-    let court = u(&data, 0) as usize;
+    let materials = hst_sim::court::materials(game);
+    let court = u(data, 0) as usize;
     let fc = &game.foot().courts[court];
     let mut ground = DebrisCourt { grass: fc.grass, clay: fc.clay, court };
     if kind == 0 {

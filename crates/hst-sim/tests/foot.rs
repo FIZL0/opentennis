@@ -2,6 +2,9 @@
 //! `tools/record_foot.py 5`): from each player's toe bones, motion and matrix, every frame's step state, dust puffs
 //! (the first 32) and footprints match the game bit for bit.
 
+mod common;
+
+use common::exes;
 use hst_data::fixture;
 use hst_data::exe;
 use hst_sim::foot::{Bit, DiveWatch, Feet, Print, Puff, Runner};
@@ -104,15 +107,18 @@ fn footsteps_rain_s05() {
 
 fn footsteps(name: &str) {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(data), Ok(cnf), Ok(bin)) = (
-        fixture::read(format!("{root}/fixtures/foot_s05{name}.bin")),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return fixture::skip(format_args!("foot_s05{name}.bin or disc absent, skipped"));
+    let Ok(data) = fixture::read(format!("{root}/fixtures/foot_s05{name}.bin")) else {
+        return fixture::skip(format_args!("foot_s05{name}.bin absent, skipped"));
     };
-    let t = exe::Game::new(&cnf, &bin).unwrap().foot();
-    let court = i(&data, 0) as usize;
+    for (d, (cnf, bin)) in exes() {
+        eprintln!("on {d}");
+        footsteps_on(name, &data, exe::Game::new(&cnf, &bin).unwrap().foot());
+    }
+}
+
+/// [`footsteps`] of recording `data` on one disc's footstep tuning `t`.
+fn footsteps_on(name: &str, data: &[u8], t: exe::Foot) {
+    let court = i(data, 0) as usize;
     let frames: Vec<&[u8]> = data[8..].as_chunks::<SIZE>().0.iter().map(|s| s.as_slice()).collect();
     let mut feet = state(frames[0]);
     let (mut steps, mut prints, mut checked, mut skipped, mut doubled, mut resets, mut wets, mut stalls) = (0, 0, 0, 0, 0, 0, 0, 0);
@@ -228,11 +234,15 @@ fn mt(fr: &[u8]) -> hst_sim::weather::Mt {
 
 #[test]
 fn foot_extras_s05() {
+    for (d, (cnf, bin)) in exes() {
+        eprintln!("on {d}");
+        foot_extras_on(exe::Game::new(&cnf, &bin).unwrap().foot());
+    }
+}
+
+/// [`foot_extras_s05`] on one disc's footstep tuning `t`.
+fn foot_extras_on(t: exe::Foot) {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(cnf), Ok(bin)) = (fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")), fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN"))) else {
-        return fixture::skip(format_args!("disc absent, skipped"));
-    };
-    let t = exe::Game::new(&cnf, &bin).unwrap().foot();
     let (mut kinds, mut rings, mut dashes) = ([0; 3], 0, 0);
     // the w and d recordings force the court wet and dusty (`FOOT_POKE`) for the dive rings
     for name in ["x", "w", "d"] {
@@ -376,11 +386,15 @@ fn debris_key(a: &Feet, want: &Feet) -> (usize, [i32; 3], Vec<Vec<u32>>) {
 
 #[test]
 fn foot_debris_s05() {
+    for (d, (cnf, bin)) in exes() {
+        eprintln!("on {d}");
+        foot_debris_on(exe::Game::new(&cnf, &bin).unwrap().foot());
+    }
+}
+
+/// [`foot_debris_s05`] on one disc's footstep tuning `t`.
+fn foot_debris_on(t: exe::Foot) {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(cnf), Ok(bin)) = (fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")), fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN"))) else {
-        return fixture::skip(format_args!("disc absent, skipped"));
-    };
-    let t = exe::Game::new(&cnf, &bin).unwrap().foot();
     let mut thrown = [0; 2];
     for (name, kind) in [("g", 1), ("c", 0)] {
         let Ok(data) = fixture::read(format!("{root}/fixtures/foot_s05{name}.bin")) else {
