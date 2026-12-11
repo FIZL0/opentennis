@@ -2,14 +2,15 @@
 //! scenery (a TV studio's wall between the eye and the ball), or out past the court's scenery, where the view is
 //! empty void. The shots' scripts were made for the disc courts, so on a court mod each drawn replay view is checked
 //! against the court file's opaque triangles: the eye must stand within the scenery's ground plan and see the ball,
-//! and at least one player. The match camera's own eyes always pass, and the plan reaches out to them: the court is
-//! drawn for those (a TV studio's match camera stands back past its open side). A shot that can't on its first frame
-//! (or for [`HIDDEN_FRAMES`] in a row later) gives way to the next shot its list picks, and when no pick can see the
-//! play to the match camera. On a disc court there are no triangles and nothing is checked: every pick is as before.
-//! The picks are the replay camera's own (not the match's random draws), and a replay never feeds its views back to
-//! the match (B1028a).
+//! and at least one player, and (B1135) have the ball or a player in its frame. The match camera's own eyes always
+//! pass, and the plan reaches out to them: the court is drawn for those (a TV studio's match camera stands back past
+//! its open side). A shot that can't on its first frame (or for [`HIDDEN_FRAMES`] in a row later) gives way to the
+//! next shot its list picks, and when no pick can see the play to the match camera. On a disc court there are no
+//! triangles and nothing is checked: every pick is as before. The picks are the replay camera's own (not the match's
+//! random draws), and a replay never feeds its views back to the match (B1028a).
 
 use bevy::prelude::*;
+use hst_sim::camera::{View, ASPECT};
 use hst_sim::cutaway::Look;
 
 use super::super::{Figure, Game};
@@ -70,6 +71,8 @@ pub(in crate::play) enum Blind {
     Ball,
     /// Scenery stands between the eye and every player.
     Players,
+    /// B1135: the ball and every player are out of the shot's frame (it looks away from the play).
+    Frame,
 }
 
 impl ReplaySight {
@@ -118,6 +121,26 @@ impl ReplaySight {
             return Some(Blind::Players);
         }
         None
+    }
+
+    /// B1135: [`Self::blind`] for the eye of `view`, and blind also when the ball and every player's feet and chest
+    /// are out of its frame (its horizontal half-angle, and the screen's 4:3 height, so a wider window only shows
+    /// more). `None` on a disc court or from a match camera eye.
+    pub(super) fn blind_view(&self, view: &View, ball: Vec3, feet: &[Vec3]) -> Option<Blind> {
+        let eye = Vec3::from(view.eye);
+        if let Some(why) = self.blind(eye, ball, feet) {
+            return Some(why);
+        }
+        if self.tris.is_empty() || self.match_eyes.iter().any(|e| e.distance(eye) < SAME_EYE) {
+            return None;
+        }
+        let across = view.fov.tan();
+        let in_frame = |p: Vec3| {
+            let [x, y, z] = view.local(p.to_array());
+            z > 0.0 && x.abs() <= z * across && y.abs() <= z * across * ASPECT
+        };
+        let seen = in_frame(ball) || feet.iter().any(|f| in_frame(*f) || in_frame(*f - Vec3::Y * CHEST));
+        (!seen).then_some(Blind::Frame)
     }
 
     /// B1066: a court mod's sight check (a disc court has nothing to check).
@@ -231,11 +254,7 @@ pub(super) fn show(
             .iter()
             .map(|p| Vec3::new(p.pos[0], p.pos[1], p.pos[2]))
             .collect();
-        let Some(why) = sight.blind(
-            Vec3::from(g.cam.view.eye),
-            Vec3::new(p[0], p[1], p[2]),
-            &feet,
-        ) else {
+        let Some(why) = sight.blind_view(&g.cam.view, Vec3::new(p[0], p[1], p[2]), &feet) else {
             sight.hidden = 0;
             return;
         };
