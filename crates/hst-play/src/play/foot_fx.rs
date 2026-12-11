@@ -47,6 +47,9 @@ pub(super) struct FootFx {
     bits: [Handle<Mesh>; 2],
     /// Each player's state byte (`state`), held once the point is over.
     states: [u8; 4],
+    /// B1133: the last tick's feet while an instant replay shows, for slow motion's in-between frames.
+    #[serde(skip)]
+    last: Option<Feet>,
 }
 
 fn setup(
@@ -82,7 +85,7 @@ fn setup(
     let arc = Archive::parse(&arc).expect("EFFCT.XB0");
     let dash = (0..4).map(|_| model(&arc, "run/dash", &mut commands, root, &mut meshes, &mut materials, &mut images, &mut bindposes).expect("run/dash")).collect();
     let (table, feet) = (game.foot(), Feet::default());
-    commands.insert_resource(FootFx { table, feet, court, dust, serving: false, wet: false, dry_puffs, wet_puffs, prints, dash, dives: [DiveWatch::default(); 4], bits, states: [0; 4] });
+    commands.insert_resource(FootFx { table, feet, court, dust, serving: false, wet: false, dry_puffs, wet_puffs, prints, dash, dives: [DiveWatch::default(); 4], bits, states: [0; 4], last: None });
 }
 
 /// A game colour channel (0..128, the GS's modulate in the framebuffer's gamma) as the linear vertex colour Bevy
@@ -169,6 +172,7 @@ pub(super) fn tick(fx: Option<ResMut<FootFx>>, mut g: ResMut<Game>, w: Option<Re
     let dusty = fx.table.courts[c].dusty && !fx.wet;
     let wind = w.map_or([0.0; 4], |w| hst_sim::weather::wind(w.today().degrees, w.today().speed));
     fx.feet.replay = g.instant.replaying;
+    fx.last = g.instant.replaying.then(|| fx.feet.clone());
     let mt = &mut g.rng.sound;
     fx.feet.tick(&fx.table, c, dusty, fx.wet, wind, &runners, true, &mut || mt.next());
     if g.instant.replaying && g.players.len() < 3 && rc.is_some_and(|rc| rc.close_up()) {
@@ -319,23 +323,36 @@ fn draw_dash(fx: Option<Res<FootFx>>, mut q: Query<(&mut Visibility, &mut MorphW
 
 /// Debris, all in group 0's look: a clod faces the camera (`size` each way, the court's clod colour) over a dark
 /// shadow on the court; a blade lies in its turn's rows 0 and 2 in its own colour. Each shows one 32-pixel cell.
-fn draw_bits(fx: Option<Res<FootFx>>, cam: Query<&Transform, With<crate::Orbit>>, mut meshes: ResMut<Assets<Mesh>>, second: crate::twin_view::Second) {
+fn draw_bits(fx: Option<Res<FootFx>>, cam: Query<&Transform, With<crate::Orbit>>, mut meshes: ResMut<Assets<Mesh>>, second: crate::twin_view::Second, virt: Res<Time<Virtual>>, fixed: Res<Time<Fixed>>) {
     let (Some(fx), Ok(cam)) = (fx, cam.single()) else { return };
     let [shown, empty] = if fx.feet.kinds[0] == 1 { [&fx.bits[1], &fx.bits[0]] } else { [&fx.bits[0], &fx.bits[1]] };
-    let (pos, uv, colour, index) = bits(&fx, cam);
+    // an instant replay's slow-motion frame between two ticks (`replay_pace`): part of the way from the last tick's
+    let slow = (virt.relative_speed() < 1.0).then(|| fixed.overstep_fraction());
+    let debris = shown_debris(&fx.feet, fx.last.as_ref(), slow);
+    let bits = |cam: &Transform| bits(&fx, &debris, cam);
+    let (pos, uv, colour, index) = bits(cam);
     fill(&mut meshes, shown, pos, uv, colour, index);
     fill(&mut meshes, empty, vec![], vec![], vec![], vec![]);
     // the split view's second half
     if let (Some(cam), Some(s), Some(e)) = (second.eye(), second.mesh(shown), second.mesh(empty)) {
-        let (pos, uv, colour, index) = bits(&fx, cam);
+        let (pos, uv, colour, index) = bits(cam);
         fill(&mut meshes, s, pos, uv, colour, index);
         fill(&mut meshes, e, vec![], vec![], vec![], vec![]);
     }
 }
 
-/// `draw_bits`' quads for the camera at `cam`.
+/// The debris groups to draw: `now`'s, or on a slow-motion frame `t` of the way past the last tick (`Feet::between`
+/// from `last`, whose groups show; one `now` threw shows from its own tick on).
+fn shown_debris(now: &Feet, last: Option<&Feet>, t: Option<f32>) -> ([[hst_sim::foot::Bit; hst_sim::foot::BITS]; hst_sim::foot::GROUPS], usize) {
+    match (last, t) {
+        (Some(last), Some(t)) => (last.between(now, t), last.groups),
+        _ => (now.bits, now.groups),
+    }
+}
+
+/// `draw_bits`' quads of `debris` (its groups and their count) for the camera at `cam`.
 #[allow(clippy::type_complexity)]
-fn bits(fx: &FootFx, cam: &Transform) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 4]>, Vec<u32>) {
+fn bits(fx: &FootFx, debris: &([[hst_sim::foot::Bit; hst_sim::foot::BITS]; hst_sim::foot::GROUPS], usize), cam: &Transform) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 4]>, Vec<u32>) {
     let game = |v: Vec3| Vec3::new(v.x, -v.y, -v.z);
     let (right, up) = (game(cam.rotation * Vec3::X), game(cam.rotation * Vec3::Y));
     let v3 = |r: [f32; 4]| Vec3::new(r[0], r[1], r[2]);
@@ -343,7 +360,7 @@ fn bits(fx: &FootFx, cam: &Transform) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32
     let blades = f.kinds[0] == 1;
     let c = fx.table.courts.get(fx.court).unwrap_or(&fx.table.courts[10]);
     let (mut pos, mut uv, mut colour, mut index) = (vec![], vec![], vec![], vec![]);
-    for s in f.bits[..f.groups].iter().flatten().filter(|s| s.alive) {
+    for s in debris.0[..debris.1].iter().flatten().filter(|s| s.alive) {
         // ponytail: both sheets are 64 pixels square (the cells sit at 0 and 32)
         let [u0, v0] = s.cell.map(|c| (c as f32 + 0.5) / 64.0);
         let [u1, v1] = s.cell.map(|c| (c as f32 + 31.5) / 64.0);
@@ -388,6 +405,30 @@ mod tests {
     use crate::{Args, GameSpace};
 
     const ISO: &str = hst_data::fixture::ISO_PATH;
+
+    /// B1133: a replay's slow-motion frame draws the dive clods part of the way from the last tick to this one, not
+    /// held at this tick's; at full speed (or with no last tick kept) it draws this tick's.
+    #[test]
+    fn slow_motion_draws_clods_between_ticks() {
+        use hst_sim::foot::Feet;
+        let clod = |y: f32| {
+            let mut f = Feet { groups: 1, ..Feet::default() };
+            f.bits[0][0].alive = true;
+            f.bits[0][0].m[3] = [1.0, y, 2.0, 1.0];
+            f.bits[0][0].size = 0.1;
+            f
+        };
+        let (last, now) = (clod(-1.0), clod(-0.5));
+        let (bits, groups) = super::shown_debris(&now, Some(&last), Some(0.5));
+        assert_eq!(groups, 1);
+        assert!(bits[0][0].alive);
+        assert_eq!(bits[0][0].m[3][1], -0.75, "drawn height half way between the ticks");
+        assert_eq!(super::shown_debris(&now, Some(&last), None).0[0][0].m[3][1], -0.5, "full speed draws the tick's");
+        assert_eq!(super::shown_debris(&now, None, Some(0.5)).0[0][0].m[3][1], -0.5, "no last tick: the tick's");
+        // a clod that gets down onto the court part of the way is gone on that frame
+        let (bits, _) = super::shown_debris(&clod(0.5), Some(&last), Some(0.75));
+        assert!(!bits[0][0].alive);
+    }
 
     /// A singles bot match's replay sounds footfalls only on its close-up closing shot, and does sound some there.
     #[test]
