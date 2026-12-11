@@ -315,12 +315,19 @@ fn capture(
     for e in raw.read() {
         f.p.push(match e {
             RawGamepadEvent::Connection(c) => match &c.connection {
-                GamepadConnection::Connected { name, vendor_id, product_id } => PadEvent::On { pad: ids.of(c.gamepad), name: name.clone(), vendor: *vendor_id, product: *product_id },
+                GamepadConnection::Connected { name, vendor_id, product_id } => PadEvent::On { pad: ids.of(c.gamepad), name: name.clone(), vendor: *vendor_id, product: *product_id, exact: false },
                 GamepadConnection::Disconnected => PadEvent::Off { pad: ids.of(c.gamepad) },
             },
             RawGamepadEvent::Button(b) => PadEvent::B { pad: ids.of(b.gamepad), b: b.button, v: b.value },
             RawGamepadEvent::Axis(a) => PadEvent::A { pad: ids.of(a.gamepad), a: a.axis, v: a.value },
         });
+    }
+    for (gamepad, mut e) in std::mem::take(&mut *NOTED.lock().unwrap()) {
+        let id = ids.of(gamepad);
+        match &mut e {
+            PadEvent::On { pad, .. } | PadEvent::Off { pad } | PadEvent::B { pad, .. } | PadEvent::A { pad, .. } => *pad = id,
+        }
+        f.p.push(e);
     }
     if let Ok(w) = window.single() {
         let now = [w.resolution.physical_width() as f32, w.resolution.physical_height() as f32, w.resolution.scale_factor()];
@@ -358,6 +365,37 @@ fn shots(mut commands: Commands, mut at: Local<(u32, u64, bool)>) {
         commands.spawn(bevy::render::view::screenshot::Screenshot::primary_window()).observe(bevy::render::view::screenshot::save_to_disk(path));
     }
     *frame += 1;
+}
+
+/// B1136: what the pads that set their own state did this frame (`pad` numbers filled in by `capture`).
+static NOTED: Mutex<Vec<(Entity, PadEvent)>> = Mutex::new(Vec::new());
+
+/// B1136: a pad with no backend behind it (the phone's on-screen pad), which sets its `Gamepad` itself and so sends no
+/// raw events, tells the recording what it did: its connection (`On` with `exact`), `Off`, and each button's or
+/// stick's new value (`pad` in `e` is ignored). Called before [`Keys`] in the frame it happened.
+pub fn note_pad(gamepad: Entity, e: PadEvent) {
+    if RECORDER.lock().unwrap().is_some() {
+        NOTED.lock().unwrap().push((gamepad, e));
+    }
+}
+
+/// B1136: an `exact` pad's recorded button or stick value set straight into its state, as the on-screen pad sets it.
+pub(crate) fn set_pad(g: &mut bevy::input::gamepad::Gamepad, e: &PadEvent) {
+    use bevy::input::gamepad::GamepadInput;
+    match *e {
+        PadEvent::B { b, v, .. } => {
+            if v > 0.5 {
+                g.digital_mut().press(b);
+            } else {
+                g.digital_mut().release(b);
+            }
+            g.analog_mut().set(GamepadInput::Button(b), v);
+        }
+        PadEvent::A { a, v, .. } => {
+            g.analog_mut().set(GamepadInput::Axis(a), v);
+        }
+        PadEvent::On { .. } | PadEvent::Off { .. } => {}
+    }
 }
 
 /// Writes a recorded pad's connection or input as the pad backends do (`sdl_pad`).

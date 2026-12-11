@@ -39,6 +39,8 @@ use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent, GamepadInp
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use hst_base::bug_record::PadEvent;
+
 use super::controls::{Action, Bindings};
 use super::legend::{Act, Drawn, Item};
 
@@ -740,7 +742,7 @@ pub fn plugin(app: &mut App) {
 fn input(app: &mut App) {
     app.init_resource::<Pad>()
         .init_resource::<Tapped>()
-        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(crate::mode::hush));
+        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(crate::mode::hush).before(hst_base::bug_record::Keys));
 }
 
 /// The menus' form while no match is on, or its pause or result screen or an online match's bot-or-lobby question is
@@ -820,12 +822,15 @@ fn drive(
             // B247: gone before this frame's slots and seats see it beside the real pad
             commands.entity(entity).remove::<Gamepad>();
             pad.connected = false;
+            hst_base::bug_record::note_pad(entity, PadEvent::Off { pad: 0 });
         }
         return;
     }
     if !pad.connected {
         connect.write(GamepadConnectionEvent::new(entity, GamepadConnection::Connected { name: NAME.into(), vendor_id: Some(SONY), product_id: None }));
         pad.connected = true;
+        // B1136: no raw events come from it, so the bug recording hears from it directly
+        hst_base::bug_record::note_pad(entity, PadEvent::On { pad: 0, name: NAME.into(), vendor: Some(SONY), product: None, exact: true });
     }
     // M106: the insets `widescreen` follows for the view
     let size = Vec2::new(win.width(), win.height());
@@ -921,16 +926,19 @@ fn drive(
                 g.digital_mut().release(*b);
             }
             g.analog_mut().set(GamepadInput::Button(*b), if down { 1.0 } else { 0.0 });
+            hst_base::bug_record::note_pad(entity, PadEvent::B { pad: 0, b: *b, v: if down { 1.0 } else { 0.0 } });
         }
     }
     let tilt = f.tilt;
     let a = g.analog_mut();
     if a.get(GamepadInput::Axis(GamepadAxis::LeftStickX)) != Some(tilt.x) {
         a.set(GamepadInput::Axis(GamepadAxis::LeftStickX), tilt.x);
+        hst_base::bug_record::note_pad(entity, PadEvent::A { pad: 0, a: GamepadAxis::LeftStickX, v: tilt.x });
     }
     // a gamepad's +y is up
     if a.get(GamepadInput::Axis(GamepadAxis::LeftStickY)) != Some(-tilt.y) {
         a.set(GamepadInput::Axis(GamepadAxis::LeftStickY), -tilt.y);
+        hst_base::bug_record::note_pad(entity, PadEvent::A { pad: 0, a: GamepadAxis::LeftStickY, v: -tilt.y });
     }
 }
 

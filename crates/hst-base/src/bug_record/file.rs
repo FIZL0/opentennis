@@ -117,7 +117,16 @@ impl Typed {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "e")]
 pub enum PadEvent {
-    On { pad: u8, name: String, vendor: Option<u16>, product: Option<u16> },
+    /// B1136: `exact`: the pad sets its own state (the phone's on-screen pad, no backend): its buttons and stick go in
+    /// as recorded, not through the pad settings' dead zones.
+    On {
+        pad: u8,
+        name: String,
+        vendor: Option<u16>,
+        product: Option<u16>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exact: bool,
+    },
     Off { pad: u8 },
     B { pad: u8, b: GamepadButton, v: f32 },
     A { pad: u8, a: GamepadAxis, v: f32 },
