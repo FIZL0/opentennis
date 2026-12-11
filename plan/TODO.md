@@ -44,7 +44,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 - [ ] **B1120** (follow-up, normal) Japanese players' shouts: record a Japanese doubles match with its voice banks (record_sound.py ... hits plus its SPU bank list) and run shouts_match_the_game on the Japanese disc, which it skips today | files: crates/hst-sim/tests/sound.rs, tools/record_sound.py | after: B1109 | test: sound
 - [ ] **B1121** (follow-up, normal) Japanese singles gallery banks (galsg) lack shout 5 key 2 on every court: find what the Japanese crowd plays instead and make sound::Gallery skip or swap it on that build | files: crates/hst-sim/src/sound.rs, crates/hst-sim/tests/sound.rs | after: B1109 | test: sound
 - [ ] **T163** (follow-up, normal) Japanese live-ball test replays one recording: drop the second recording and agreeing_frames now that tools/record_p2m2.py only keeps between-update samples (T160); keep jp-bot-match.bin (T160 run1), no allowance | files: crates/hst-sim/tests/live.rs | after: T160
-- [ ] **B1124** (follow-up, normal) The Japanese bot match's point-over check (hst-sim score test match_s05_post_point) fails on main: at vsync 44220, call 5, the port asks for the point a tick early (Serve at 192, the game at tick 192) | files: crates/hst-sim/tests/score.rs | test: match_s05_post_point
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
