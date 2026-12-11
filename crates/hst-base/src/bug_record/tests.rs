@@ -671,3 +671,15 @@ fn on_screen_pad_replays_exactly() {
     assert!(got.len() >= n, "{} frames played, {n} recorded", got.len());
     assert_eq!(&got[..n], &want[..]);
 }
+
+/// F146: Share Log hands over the log folder's two logs, this launch's first, only those that are there.
+#[test]
+fn share_log_files() {
+    let d = scratch("f146");
+    assert_eq!(super::report::log_files(&d), (d.clone(), vec![]));
+    std::fs::write(d.join("hst-log-previous.txt"), "before\n").unwrap();
+    assert_eq!(super::report::log_files(&d).1, [d.join("hst-log-previous.txt")]);
+    std::fs::write(d.join("hst-log.txt"), "now\n").unwrap();
+    assert_eq!(super::report::log_files(&d).1, [d.join("hst-log.txt"), d.join("hst-log-previous.txt")]);
+    std::fs::remove_dir_all(&d).unwrap();
+}

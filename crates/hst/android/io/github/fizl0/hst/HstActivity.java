@@ -250,6 +250,39 @@ public class HstActivity extends NativeActivity {
         return true;
     }
 
+    /** F146: the share sheet for several of the game's files at once (Settings → Share Log: this launch's log and the one
+     *  before's), as `mime`, each read through `Files` for this share only. False when one can't be shared. */
+    public boolean shareAll(final String[] paths, final String mime) {
+        final java.util.ArrayList<Uri> uris = new java.util.ArrayList<Uri>();
+        try {
+            for (String p : paths) {
+                Uri u = Files.address(this, new File(p));
+                if (u == null) return false;
+                uris.add(u);
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        if (uris.isEmpty()) return false;
+        runOnUiThread(new Runnable() {
+            public void run() {
+                Intent send = new Intent(Intent.ACTION_SEND_MULTIPLE).setType(mime)
+                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                // every file's grant rides the clip, as in `share`
+                ClipData clip = ClipData.newRawUri(new File(paths[0]).getName(), uris.get(0));
+                for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
+                send.setClipData(clip);
+                Intent chooser = Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(chooser);
+                } catch (Exception e) {
+                    // no app takes them: nothing opens
+                }
+            }
+        });
+        return true;
+    }
+
     /** A fresh process for the game: the native side's window can only be made once per process. */
     public void restart() {
         startActivity(new Intent(this, Restart.class).putExtra("pid", android.os.Process.myPid()));

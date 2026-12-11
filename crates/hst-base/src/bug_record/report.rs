@@ -23,6 +23,14 @@ pub fn log_dir(dir: &Path) {
     let _ = LOG_DIR.set(dir.to_path_buf());
 }
 
+/// F146: the folder the log is in (the data folder `data` unless [`log_dir`] named another) and its log files that
+/// are there (this launch's first), for Settings → Share Log to hand over whole.
+pub fn log_files(data: &Path) -> (PathBuf, Vec<PathBuf>) {
+    let dir = LOG_DIR.get().map_or(data, PathBuf::as_path).to_path_buf();
+    let files = LOGS.iter().map(|n| dir.join(n)).filter(|p| p.is_file()).collect();
+    (dir, files)
+}
+
 /// The last [`LOG_TAIL`] bytes of the log at `path`, from a line's start; None if there's none.
 fn log_tail(path: &Path) -> Option<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
