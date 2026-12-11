@@ -25,7 +25,7 @@ fn tile(m: &Menu, i: usize) -> Option<[f32; 4]> {
 fn pull(m: &mut Menu, drag: u64, moved: f32, rows: i32) {
     let g = grid::lay_of(m).grid;
     let p = Vec2::new((g[0] + g[2] / 2.0) / 640.0, (g[1] + g[3] / 2.0) / 448.0);
-    m.point(Dev::Keys, Act::Pull(Pull { drag, p, aspect: 4.0 / 3.0, k: 1.0, moved, rows }), true);
+    m.point(Dev::Keys, Act::Pull(Pull { drag, p, aspect: 4.0 / 3.0, k: 1.0, moved, rows, across: false }), true);
 }
 
 #[test]
