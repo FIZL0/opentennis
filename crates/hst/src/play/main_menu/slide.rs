@@ -16,6 +16,8 @@ mod tests_continue;
 mod tests_entry;
 #[cfg(test)]
 mod tests_submenu;
+// B1127: the touch Back button stays put through a slide between two pages that both show it
+mod back_still;
 
 use bevy::prelude::*;
 
@@ -167,10 +169,10 @@ impl Slide {
             self.t = self.t.max(2.0 * HALF);
         }
         match self.incoming() {
-            Some((dx, a)) => shift(quads, dx, a),
+            Some((dx, a)) => back_still::shift(quads, &self.old, dx, a),
             None => {
                 let e = ease(self.t / HALF);
-                shift(self.old.clone(), -self.dir * TRAVEL * e, 1.0 - e)
+                back_still::shift(self.old.clone(), &self.last, -self.dir * TRAVEL * e, 1.0 - e)
             }
         }
     }
