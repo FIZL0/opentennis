@@ -1058,11 +1058,12 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
         d.label("more above", lx + lw / 2.0, ly - 12.0 + 2.0, 10.0, lw, MUTED.map(|v| v * 2.5));
         d.hit([lx, ly - 14.0, lw, 12.0], pointer::Act::Row(first.saturating_sub(shown), Press::default()));
     }
-    let shown = (first..ids.len()).take_while(|&k| on_view(k)).count();
-    if first + shown < ids.len() {
-        let by = ly + pitch * ((first + shown) as f32 - up);
+    // (the rows on view now: fewer than a page while a drag leaves one half out; a tap still moves a whole page)
+    let seen = (first..ids.len()).take_while(|&k| on_view(k)).count();
+    if first + seen < ids.len() {
+        let by = ly + pitch * ((first + seen) as f32 - up);
         d.label("more below", lx + lw / 2.0, by, 10.0, lw, MUTED.map(|v| v * 2.5));
-        d.hit([lx, by - 2.0, lw, 14.0], pointer::Act::Row((first + 2 * shown - 1).min(ids.len() - 1), Press::default()));
+        d.hit([lx, by - 2.0, lw, 14.0], pointer::Act::Row((first + seen - 1 + shown).min(ids.len() - 1), Press::default()));
     }
     if let Some(p) = c.prog() {
         d.outlined(|d| {
