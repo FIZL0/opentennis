@@ -1,9 +1,16 @@
 //! Stroke launches recorded from a bot match whose table lookups were confirmed exactly (speed, elevation and
-//! flight frames) by `research/tools/traj_inverse2.py`. Fixture `fixtures/shot_tables_s05.csv` and the
-//! tables under `fixtures/xb` stay out of git; skips when absent.
+//! flight frames) by `research/tools/traj_inverse2.py`. Fixture `fixtures/shot_tables_s05.csv` stays out of git;
+//! skips when absent. The tables are read off each disc present (`fixture::discs`).
 
+mod common;
+
+use common::{Traj, exes, exes_except, traj_discs};
+use hst_data::exe::Release;
 use hst_data::fixture;
 use hst_sim::shot::{Bounds, Table, launch, launch_frame, lookup};
+
+/// Why the Japanese disc can't fly the recorded strokes and volleys: some of its trajectory files are its own.
+const JAPAN_TRAJ: (Release, &str) = (Release::Japan, "some of its stroke and volley tables are its own; no recording of its game");
 
 #[test]
 fn strokes_launch_like_the_game() {
@@ -12,10 +19,19 @@ fn strokes_launch_like_the_game() {
         fixture::skip(format_args!("fixture missing, skipped"));
         return;
     };
+    for mut traj in traj_discs(&[JAPAN_TRAJ]) {
+        eprintln!("on {}", traj.disc.name());
+        strokes_on(&mut traj, &text);
+    }
+}
+
+/// [`strokes_launch_like_the_game`] on one disc's tables.
+fn strokes_on(traj: &mut Traj, text: &str) {
     let mut n = 0;
     for line in text.lines() {
         let f: Vec<&str> = line.split(',').collect();
-        let table = Table::parse(&std::fs::read(fixture::path(format!("{ctx}/xb/{}", f[0]))).unwrap()).unwrap();
+        let (archive, inner) = f[0].split_once(".XB/").unwrap();
+        let table = Table::parse(&traj.file(&format!("{archive}.XB"), inner).unwrap()).unwrap();
         let kind: i32 = f[1].parse().unwrap();
         let x: Vec<f32> = f[2..10].iter().map(|v| v.parse::<f64>().unwrap() as f32).collect();
         let (hit, target, want) = ([x[0], x[1], x[2]], [x[3], 0.0, x[4]], [x[5], x[6], x[7]]);
@@ -81,32 +97,36 @@ fn stick_turns_topspin_flat_and_slice_drop() {
 /// off while character 0's table stood in for everyone.)
 #[test]
 fn smashes_launch_like_the_game() {
-    let Some((smashes, exact)) = smashes("match_s05.bin", 0) else { return };
-    assert_eq!((smashes, exact), (9, 9));
+    for (d, got) in smashes("match_s05.bin", 0) {
+        assert_eq!(got, (9, 9), "{d}");
+    }
 }
 
 /// The human's smashes in a slot-4 doubles game driven by the virtual pad (`tools/record_human_smash.py`, P1 human,
 /// the opponents' strokes turned into lobs): two with each of ✕ and ○ (kind 0) and △ (kind 1), plus the partner's.
 #[test]
 fn human_smashes_launch_like_the_game() {
-    let (Some(k0), Some(k1)) = (smashes("human_smash_s04.bin", 0), smashes("human_smash_s04.bin", 1)) else { return };
-    eprintln!("kind 0 {k0:?}, kind 1 {k1:?}");
-    assert!(k0.0 >= 4 && k0.0 == k0.1 && k1.0 >= 2 && k1.0 == k1.1, "kind 0 {k0:?}, kind 1 {k1:?}");
+    for ((d, k0), (_, k1)) in smashes("human_smash_s04.bin", 0).into_iter().zip(smashes("human_smash_s04.bin", 1)) {
+        eprintln!("{d}: kind 0 {k0:?}, kind 1 {k1:?}");
+        assert!(k0.0 >= 4 && k0.0 == k0.1 && k1.0 >= 2 && k1.0 == k1.1, "{d}: kind 0 {k0:?}, kind 1 {k1:?}");
+    }
 }
 
 /// The smash in the slot-3 match with a human (`new_recording.bin`), by the bot opponent (character 8).
 #[test]
 fn human_match_smash_launches_like_the_game() {
-    let Some((smashes, exact)) = smashes("new_recording.bin", 0) else { return };
-    assert_eq!((smashes, exact), (1, 1));
+    for (d, got) in smashes("new_recording.bin", 0) {
+        assert_eq!(got, (1, 1), "{d}");
+    }
 }
 
 /// The same bot match with every smash turned into a △ smash (`tools/record_lob_smash.py`, +0x3ee4 = 4 once the
 /// search locks a smash): kind 1 from the hitter's `smsh1` table, one of them off a lob.
 #[test]
 fn lob_smashes_launch_like_the_game() {
-    let Some((smashes, exact)) = smashes("lob_smash_s05.bin", 1) else { return };
-    assert_eq!((smashes, exact), (3, 3));
+    for (d, got) in smashes("lob_smash_s05.bin", 1) {
+        assert_eq!(got, (3, 3), "{d}");
+    }
 }
 
 /// The smashes off the four lobs of the doubles match with one human and three CPUs on court 11
@@ -114,18 +134,27 @@ fn lob_smashes_launch_like_the_game() {
 /// smashes (kind 1).
 #[test]
 fn goodcpus_lob_smashes_launch_like_the_game() {
-    let (Some(k0), Some(k1)) = (smashes("1p3goodcpus.bin", 0), smashes("1p3goodcpus.bin", 1)) else { return };
-    assert_eq!((k0, k1), ((1, 1), (3, 3)));
+    for ((d, k0), (_, k1)) in smashes("1p3goodcpus.bin", 0).into_iter().zip(smashes("1p3goodcpus.bin", 1)) {
+        assert_eq!((k0, k1), ((1, 1), (3, 3)), "{d}");
+    }
 }
 
-/// (smashes of `kind` launched in `fixture`, how many exactly), None when absent.
-fn smashes(fixture: &str, kind: i32) -> Option<(usize, usize)> {
+/// Per disc whose tables fly the recordings ([`traj_discs`]), (smashes of `kind` launched in `fixture`, how many
+/// exactly); none when absent.
+fn smashes(fixture: &str, kind: i32) -> Vec<(&'static str, (usize, usize))> {
+    let mut all = Vec::new();
+    for mut traj in traj_discs(&[]) {
+        let Some(got) = smashes_on(&mut traj, fixture, kind) else { break };
+        all.push((traj.disc.name(), got));
+    }
+    all
+}
+
+/// [`smashes`] on one disc's tables.
+fn smashes_on(traj: &mut Traj, fixture: &str, kind: i32) -> Option<(usize, usize)> {
     use hst_sim::replay::frames_live;
     let ctx = std::env::var("HST_CONTEXT").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let table = |c: i32| {
-        ["A", "B"].iter().find_map(|ab| std::fs::read(fixture::path(format!("{ctx}/xb/TRAJ/TRAJ{c:02}{ab}.XB/data/hatsuyama/traj/tr_pc{c:02}_smsh{kind}.dat"))).ok())
-            .and_then(|b| Table::parse(&b))
-    };
+    let mut table = |c: i32| traj.table(c, &format!("smsh{kind}")).and_then(|b| Table::parse(&b));
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| ctx.to_string());
     let (Ok(data), Some(_)) = (fixture::read(format!("{dir}/{fixture}")), table(0)) else {
         fixture::skip(format_args!("fixture missing, skipped"));
@@ -172,12 +201,13 @@ fn smashes(fixture: &str, kind: i32) -> Option<(usize, usize)> {
 /// (base, or the up1/dw1/dw2 the game's mode pick took) with the volley bounds and the near-net speed correction.
 #[test]
 fn volleys_launch_like_the_game() {
-    let (seen, exact) = launches(&["match_s05.bin", "new_recording.bin", "1p3goodcpus.bin"], 2, None);
-    if seen == 0 {
-        return fixture::skip(format_args!("fixtures missing, skipped"));
+    for (d, (seen, exact)) in launches(&["match_s05.bin", "new_recording.bin", "1p3goodcpus.bin"], 2, None) {
+        if seen == 0 {
+            return fixture::skip(format_args!("fixtures missing, skipped"));
+        }
+        eprintln!("{d}: {exact} of {seen} volleys exact");
+        assert!(exact == seen && seen >= 9, "{d}: only {exact} of {seen} volleys exact");
     }
-    eprintln!("{exact} of {seen} volleys exact");
-    assert!(exact == seen && seen >= 9, "only {exact} of {seen} volleys exact");
 }
 
 /// The lobs (kind 3) of the doubles match with one human and three CPUs on court 11 (`1p3goodcpus.bin`): Will's
@@ -185,31 +215,35 @@ fn volleys_launch_like_the_game() {
 /// scatter and are left out like any other. Every unscattered ground stroke launches bit for bit too.
 #[test]
 fn goodcpus_lobs_launch_like_the_game() {
-    let lobs = [1, 2].map(|class| launches(&["1p3goodcpus.bin"], class, Some(3)));
-    if lobs[1].0 == 0 {
-        return fixture::skip(format_args!("1p3goodcpus.bin absent, skipped"));
+    for mut traj in traj_discs(&[JAPAN_TRAJ]) {
+        let d = traj.disc.name();
+        let lobs = [1, 2].map(|class| launches_on(&mut traj, &["1p3goodcpus.bin"], class, Some(3)));
+        if lobs[1].0 == 0 {
+            return fixture::skip(format_args!("1p3goodcpus.bin absent, skipped"));
+        }
+        let (seen, exact) = launches_on(&mut traj, &["1p3goodcpus.bin"], 1, None);
+        assert_eq!(seen, exact, "{d}: strokes off their tables");
+        assert_eq!(lobs, [(1, 1), (1, 1)], "{d}");
     }
-    let (seen, exact) = launches(&["1p3goodcpus.bin"], 1, None);
-    assert_eq!(seen, exact, "strokes off their tables");
-    assert_eq!(lobs, [(1, 1), (1, 1)]);
 }
 
 /// (unscattered launches of `class` (1 stroke, 2 volley; of `only` kind if given) in `fixtures`, how many exact
 /// against the hitter's `strk`/`voly` table (base, or the up1/dw1/dw2 the game's mode pick took)). A counter
 /// (+0x3f07: perfect timing against a stronger hitter's topspin or flat) launches from the incoming hitter's tables.
-fn launches(fixtures: &[&str], class: u8, only: Option<i32>) -> (usize, usize) {
+/// One count per disc whose tables fly the recordings ([`traj_discs`]).
+fn launches(fixtures: &[&str], class: u8, only: Option<i32>) -> Vec<(&'static str, (usize, usize))> {
+    traj_discs(&[JAPAN_TRAJ]).into_iter().map(|mut traj| (traj.disc.name(), launches_on(&mut traj, fixtures, class, only))).collect()
+}
+
+/// [`launches`] on one disc's tables.
+fn launches_on(traj: &mut Traj, fixtures: &[&str], class: u8, only: Option<i32>) -> (usize, usize) {
     use hst_sim::replay::{frames_live, SAMPLE_LIVE};
     let ctx = std::env::var("HST_CONTEXT").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| ctx.to_string());
     let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let i = |b: &[u8], o: usize| i32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let v3 = |b: &[u8], o: usize| [f(b, o), f(b, o + 4), f(b, o + 8)];
-    let table = |c: i32, name: &str| {
-        ["A", "B"].iter().find_map(|ab| {
-            std::fs::read(fixture::path(format!("{ctx}/xb/TRAJ/TRAJ{c:02}{ab}.XB/data/hatsuyama/traj/tr_pc{c:02}_{name}.dat"))).ok()
-        })
-        .and_then(|b| Table::parse(&b))
-    };
+    let mut table = |c: i32, name: &str| traj.table(c, name).and_then(|b| Table::parse(&b));
     let (mut seen, mut exact) = (0, 0);
     for fx in fixtures {
         let Ok(data) = fixture::read(format!("{dir}/{fx}")) else { continue };
@@ -263,14 +297,19 @@ fn launches(fixtures: &[&str], class: u8, only: Option<i32>) -> (usize, usize) {
 /// whose record fits, since the nearest one isn't always the hitter.
 #[test]
 fn rally_spins_like_the_game() {
-    use hst_sim::params::{ShotParams, rally_spin, record_of};
-    use hst_sim::replay::frames_live;
     let ctx = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| ctx.to_string());
-    let (Ok(cnf), Ok(bin)) = (fixture::read(format!("{ctx}/iso/SYSTEM.CNF")), fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN"))) else {
-        return fixture::skip(format_args!("extracted disc absent, skipped"));
-    };
-    let game = hst_data::exe::Game::new(&cnf, &bin).unwrap();
+    let japan = (Release::Japan, "its shot blends are its own; no recording of its game");
+    for (d, (cnf, bin)) in exes_except(&[japan]) {
+        eprintln!("on {d}");
+        rally_spins_on(&dir, &hst_data::exe::Game::new(&cnf, &bin).unwrap());
+    }
+}
+
+/// [`rally_spins_like_the_game`] on one disc's program `game`, the recordings in `dir`.
+fn rally_spins_on(dir: &str, game: &hst_data::exe::Game) {
+    use hst_sim::params::{ShotParams, rally_spin, record_of};
+    use hst_sim::replay::frames_live;
     let src = game.shot_params();
     let params = ShotParams::build(&src.base, &src.kinds, &src.weights, src.middle_mix);
     let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
@@ -317,16 +356,20 @@ fn rally_spins_like_the_game() {
 /// `court_pull` covers that).
 #[test]
 fn rally_aims_pulled_inside_like_the_game() {
-    use hst_sim::replay::frames_live;
-    use hst_sim::shot::Margins;
     let ctx = std::env::var("HST_CONTEXT").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let (Ok(cnf), Ok(bin)) = (fixture::read(format!("{ctx}/iso/SYSTEM.CNF")), fixture::read(format!("{ctx}/iso/ZZBIN/GAME.BIN"))) else {
-        return fixture::skip(format_args!("the extracted disc absent, skipped"));
-    };
-    let game = hst_data::exe::Game::new(&cnf, &bin).unwrap();
+    let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| ctx.to_string());
+    for (d, (cnf, bin)) in exes() {
+        eprintln!("on {d}");
+        rally_aims_on(&dir, &hst_data::exe::Game::new(&cnf, &bin).unwrap());
+    }
+}
+
+/// [`rally_aims_pulled_inside_like_the_game`] on one disc's program `game`, the recordings in `dir`.
+fn rally_aims_on(dir: &str, game: &hst_data::exe::Game) {
+    use hst_sim::shot::Margins;
+    use hst_sim::replay::frames_live;
     let (lines, angle) = game.court_margins();
     let m = Margins { lines, angle };
-    let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| ctx.to_string());
     let f = |b: &[u8], o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let i = |b: &[u8], o: usize| i32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let v3 = |b: &[u8], o: usize| [f(b, o), f(b, o + 4), f(b, o + 8)];

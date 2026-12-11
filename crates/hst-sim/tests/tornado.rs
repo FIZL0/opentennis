@@ -2,6 +2,9 @@
 //! `tools/record_foot.py 5`): from the ball and the hit messages, every frame's on flag, scale, fade, alpha and
 //! matrix match the game bit for bit.
 
+mod common;
+
+use common::exes;
 use hst_data::fixture;
 use hst_sim::tornado::Tornado;
 
@@ -30,15 +33,18 @@ fn key(t: &Tornado) -> (bool, i32, Vec<u32>) {
 #[test]
 fn tornado_s05() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(data), Ok(cnf), Ok(bin)) = (
-        fixture::read(format!("{root}/fixtures/foot_s05.bin")),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return fixture::skip(format_args!("foot_s05.bin or disc absent, skipped"));
+    let Ok(data) = fixture::read(format!("{root}/fixtures/foot_s05.bin")) else {
+        return fixture::skip(format_args!("foot_s05.bin absent, skipped"));
     };
-    let fade = hst_data::exe::Game::new(&cnf, &bin).unwrap().tornado_fade();
-    assert_eq!(fade, 30);
+    for (d, game) in exes() {
+        let fade = hst_data::exe::Game::new(&game.0, &game.1).unwrap().tornado_fade();
+        assert_eq!(fade, 30, "{d}");
+        tornado_s05_on(d, &data, fade);
+    }
+}
+
+/// [`tornado_s05`] with the tornado's fade-in length `fade` from disc `d`.
+fn tornado_s05_on(d: &str, data: &[u8], fade: i32) {
     let frames: Vec<&[u8]> = data[8..].as_chunks::<SIZE>().0.iter().map(|s| s.as_slice()).collect();
     let state = |fr: &[u8]| {
         let t = &fr[TOR..];
@@ -67,12 +73,12 @@ fn tornado_s05() {
         let want = state(fr);
         // the game leaves the rest as it was once off
         if want.on || tor.on {
-            assert_eq!(key(&tor), key(&want), "frame {k}");
+            assert_eq!(key(&tor), key(&want), "{d}: frame {k}");
             on += 1;
         }
         tor.m = want.m;
     }
-    eprintln!("{} frames, {starts} starts, {on} frames on", frames.len());
+    eprintln!("{d}: {} frames, {starts} starts, {on} frames on", frames.len());
     assert!(starts > 5 && on > 300);
 }
 
@@ -81,14 +87,17 @@ fn tornado_s05() {
 #[test]
 fn tornado_slowmo() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-    let (Ok(data), Ok(cnf), Ok(bin)) = (
-        fixture::read(format!("{root}/fixtures/tornado_slowmo.bin")),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return fixture::skip(format_args!("tornado_slowmo.bin or disc absent, skipped"));
+    let Ok(data) = fixture::read(format!("{root}/fixtures/tornado_slowmo.bin")) else {
+        return fixture::skip(format_args!("tornado_slowmo.bin absent, skipped"));
     };
-    let floor = hst_data::exe::Game::new(&cnf, &bin).unwrap().tornado_floor();
+    for (d, game) in exes() {
+        let floor = hst_data::exe::Game::new(&game.0, &game.1).unwrap().tornado_floor();
+        tornado_slowmo_on(d, &data, floor);
+    }
+}
+
+/// [`tornado_slowmo`] with the tornado's floor `floor` from disc `d`.
+fn tornado_slowmo_on(d: &str, data: &[u8], floor: i32) {
     // per frame: vsync 4, slow-motion block 0x30, tornado 0x190, its model +0x120 (8), its UV animation 0x30, ball
     const SLOW: usize = 4;
     const T: usize = SLOW + 0x30;
@@ -127,12 +136,12 @@ fn tornado_slowmo() {
             }
         }
         let want = state(fr);
-        assert_eq!(scale.to_bits(), f(fr, MODEL).to_bits(), "scale, vsync {}", i(fr, 0));
-        assert_eq!(time.to_bits(), f(fr, ANIM + 0x20).to_bits(), "uv, vsync {}", i(fr, 0));
-        assert_eq!(key(&tor), key(&want), "vsync {}", i(fr, 0));
-        assert_eq!(tor.alpha.to_bits(), want.alpha.to_bits(), "alpha, vsync {}", i(fr, 0));
+        assert_eq!(scale.to_bits(), f(fr, MODEL).to_bits(), "{d}: scale, vsync {}", i(fr, 0));
+        assert_eq!(time.to_bits(), f(fr, ANIM + 0x20).to_bits(), "{d}: uv, vsync {}", i(fr, 0));
+        assert_eq!(key(&tor), key(&want), "{d}: vsync {}", i(fr, 0));
+        assert_eq!(tor.alpha.to_bits(), want.alpha.to_bits(), "{d}: alpha, vsync {}", i(fr, 0));
         checked += 1;
     }
-    eprintln!("{checked} in-between frames");
+    eprintln!("{d}: {checked} in-between frames");
     assert!(checked > 60);
 }

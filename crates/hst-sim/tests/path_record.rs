@@ -12,6 +12,9 @@
 //!
 //! Skips when the recordings are absent.
 
+mod common;
+
+use common::exes;
 use hst_data::fixture;
 use hst_data::exe::Game;
 use hst_sim::ball::{Ball, COURTS, Flight, Params, Shot};
@@ -257,13 +260,16 @@ fn run(fs: &[Frame], court: usize, margin: f32, poke: &Poke, t: &mut Tally) {
 
 #[test]
 fn the_path_record_matches_the_game_frame_by_frame() {
+    for (d, (cnf, bin)) in exes() {
+        eprintln!("on {d}");
+        path_record_on(Game::new(&cnf, &bin).unwrap().line_margin());
+    }
+}
+
+/// [`the_path_record_matches_the_game_frame_by_frame`] with one disc's line call margin `margin`.
+fn path_record_on(margin: f32) {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let dir = format!("{root}/fixtures/live/p11n1");
-    let (Ok(cnf), Ok(bin)) = (fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")), fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN"))) else {
-        fixture::skip(format_args!("disc missing, skipped"));
-        return;
-    };
-    let margin = Game::new(&cnf, &bin).unwrap().line_margin();
     // (recording, court, the (vsync, end, start) it was poked with, if any)
     type Case = (&'static str, usize, Option<(i32, i32, i32)>);
     let cases: [Case; 10] = [
