@@ -821,8 +821,15 @@ pub fn blocks(eye: Vec3, lo: Vec3, hi: Vec3) -> bool {
     })
 }
 
+/// B1137: while an instant replay runs (it holds `cull::Off`), a `__clear` set piece still isn't drawn while it stands
+/// between the eye and the court. The replay's tracking shot stands at the match camera's own eye, which on a hall
+/// court stands behind its end wall: drawn, the wall filled the whole replay. Any other replay eye behind such a piece
+/// gives way to the next shot (the replay sight counts it as solid), so only the match's own view sees through it.
+#[derive(Resource)]
+pub struct ClearsInReplay;
+
 /// M8f5a3: a `__clear` set piece isn't drawn while it stands between the drawn camera (any mode) and the court; all
-/// are while `cull::Off` holds (B583: the intro's flyover).
+/// are while `cull::Off` holds (B583: the intro's flyover), unless a replay holds it ([`ClearsInReplay`]).
 /// B634: with a second view on (`twin_view`), hidden from the half whose eye it stands in front of only (its meshes
 /// put on the other half's layer), and from both when it stands in front of both.
 /// B683: hidden means put on `shadow::EYE_HIDDEN` (no camera draws it, the sun still does), so its shadow stays put
@@ -832,6 +839,7 @@ fn clear_view(
     mut commands: Commands,
     camera: Query<&Transform, With<crate::Orbit>>,
     off: Option<Res<crate::cull::Off>>,
+    replay: Option<Res<ClearsInReplay>>,
     second: Option<Res<crate::twin_view::SecondEye>>,
     pieces: Query<&ClearView>,
     children: Query<&Children>,
@@ -842,8 +850,9 @@ fn clear_view(
     // game space is Bevy's turned a half-turn about X
     let game = |t: &Transform| t.translation * Vec3::new(1.0, -1.0, -1.0);
     let second = second.as_ref().and_then(|s| s.0.as_ref()).map(|s| game(&s.1));
+    let clears = off.is_none() || replay.is_some();
     for cv in &pieces {
-        let blocked = |eye: Vec3| off.is_none() && blocks(eye, cv.lo, cv.hi);
+        let blocked = |eye: Vec3| clears && blocks(eye, cv.lo, cv.hi);
         // the one layer it's drawn on while the other half's eye has it in front
         let (hidden, only) = match (blocked(game(t)), second.map(blocked)) {
             (true, None | Some(true)) => (true, None),
@@ -982,6 +991,29 @@ mod tests {
         assert!(blocks(Vec3::new(0.0, -2.0, -19.1), lo - Vec3::Z * 38.2, hi - Vec3::Z * 38.2), "the eye inside it");
         assert!(!blocks(eye, Vec3::new(14.0, -3.0, -20.0), Vec3::new(16.0, 0.0, -18.0)), "off to the side");
         assert!(!blocks(eye, Vec3::new(-1.0, -0.2, -20.0), Vec3::new(1.0, 0.0, -18.0)), "low on the ground");
+    }
+
+    /// B1137: a hall's end wall (a `__clear` piece) standing between the match camera's eye and the court is out of
+    /// sight in the match and in an instant replay (which holds `cull::Off`), and drawn only while the intro's flyover
+    /// holds it alone.
+    #[test]
+    fn a_replay_keeps_a_clear_wall_out_of_sight() {
+        let mut app = App::new();
+        app.add_systems(Update, clear_view);
+        // the match camera's resting eye (game space y down, Bevy's turned a half-turn about X), the wall 25 m back
+        let eye = Vec3::new(0.0, -11.9, -39.2) * Vec3::new(1.0, -1.0, -1.0);
+        app.world_mut().spawn((Transform::from_translation(eye), crate::Orbit { focus: Vec3::ZERO, radius: 41.0, yaw: 0.0, pitch: 0.0 }));
+        let wall = app.world_mut().spawn(Mesh3d(Handle::default())).id();
+        app.world_mut().spawn(ClearView { lo: Vec3::new(-28.4, -10.0, -25.3), hi: Vec3::new(28.4, 0.0, -24.8), hide: vec![wall] });
+        let hidden = |app: &mut App| {
+            app.update();
+            app.world().entity(wall).get::<RenderLayers>().is_some_and(|l| *l == RenderLayers::layer(crate::shadow::EYE_HIDDEN))
+        };
+        assert!(hidden(&mut app), "the match");
+        app.insert_resource(crate::cull::Off).insert_resource(ClearsInReplay);
+        assert!(hidden(&mut app), "a replay");
+        app.world_mut().remove_resource::<ClearsInReplay>();
+        assert!(!hidden(&mut app), "the intro's flyover");
     }
 
     /// B433: the umpire's seat in game space through the file's `game_space` and a Get a Grip court's centimetres

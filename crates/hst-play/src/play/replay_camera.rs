@@ -324,6 +324,7 @@ pub(super) fn uncull(mut commands: Commands, g: Option<Res<Game>>, mut held: Loc
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ReplayFloor>().add_systems(Update, (floor, uncull));
     app.init_resource::<sight::ReplaySight>().add_systems(Update, sight::build);
+    app.add_systems(Update, sight::clears);
     speed_lines::plugin(app);
 }
 
