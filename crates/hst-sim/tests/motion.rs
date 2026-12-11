@@ -95,6 +95,8 @@ fn match_stroke_motions() {
 
 /// The European program's match globals in its RAM images (its data sits 0x14e80 above the US program's).
 const EUROPE_GLOBALS: usize = 0x437e00;
+/// The Japanese program's match globals (its match object pointer first).
+const JAPAN_GLOBALS: usize = 0x424880;
 
 /// The line-up (character +0x12bc, hand +0x12b4) of a RAM image whose match globals are at `globals`.
 fn lineup_at(ram: &[u8], globals: usize) -> [(i32, f32); 4] {
@@ -1002,7 +1004,8 @@ fn paced_swings() {
 /// image of the match). US: `anim_s05.bin`, every motion at the file's own rate. European: M177's bot match
 /// (`fixtures/m169/eu-bot-anim.bin`, the line-up from the later state's RAM, as the start state is taken before the
 /// players load): the swings and serve swings keep their US frame counts, everything else (the whiffs too) is 5/6 as
-/// long, nudged when not whole. Japanese: no motion recording of its game yet.
+/// long, nudged when not whole. Japanese: its singles bot match (`fixtures/m163a1a/jp-bot-anim.bin`, from state
+/// `jp-bot-match.p2s`, the line-up from `jp-bot-match_ee.bin`; seats 3 and 4 empty), every motion at the US rate.
 #[test]
 fn motion_lengths_match_the_program() {
     const S: usize = 4 + 0x100 + 4 * 0x484;
@@ -1012,10 +1015,7 @@ fn motion_lengths_match_the_program() {
         let (anim, ram, globals, build, least, least_us) = match disc.release {
             Release::Us => ("anim_s05.bin", "slot5_ee.bin", 0x422f80, Build::Us, 40, 40),
             Release::Europe => ("m169/eu-bot-anim.bin", "m169/eu-bot-late_ee.bin", EUROPE_GLOBALS, Build::Europe, 60, 25),
-            Release::Japan => {
-                eprintln!("skipped on {}: no motion recording of its game", disc.name());
-                continue;
-            }
+            Release::Japan => ("m163a1a/jp-bot-anim.bin", "m163a1a/jp-bot-match_ee.bin", JAPAN_GLOBALS, Build::Japan, 50, 50),
         };
         let (Ok(anim), Ok(ram)) = (fixture::read(format!("fixtures/{anim}")), fixture::read(format!("fixtures/{ram}"))) else { continue };
         let (mut iso, d) = (disc.iso(), disc.name());
