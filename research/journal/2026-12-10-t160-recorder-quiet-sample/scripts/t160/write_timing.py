@@ -4,7 +4,7 @@ Loads the state, then for each frame polls the live ball (and the match object) 
 to the next one, and prints a histogram of the times (ms after the tick) at which a read differed from the one
 before, plus how long frames last."""
 import collections, os, struct, sys, time
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tools"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../../tools"))
 from pine import Pine
 from rec import disc, MATCH_BALL
 

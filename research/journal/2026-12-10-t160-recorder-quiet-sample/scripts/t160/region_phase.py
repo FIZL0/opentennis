@@ -4,7 +4,7 @@ Usage: region_phase.py <slot> <frames>. Polls the whole match sample back to bac
 live ball's first change as 0 and prints, for words that change in most frames, how often and the median time
 (ms, negative = before the ball) of their changes."""
 import collections, os, statistics, sys, time
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tools"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../../tools"))
 from pine import Pine
 from rec import disc, match_regions
 import pine

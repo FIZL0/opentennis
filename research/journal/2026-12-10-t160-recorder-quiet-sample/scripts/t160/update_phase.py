@@ -4,7 +4,7 @@ Polls the frame clock, the match object's update counter (+0x50) and its update 
 points back at the match object's own list head +0x10) in one batch, and prints a histogram of when the counter
 moves and when the cursor is away (ms after the tick), plus how often the counter moved 0, 1 or 2 times a frame."""
 import collections, os, struct, sys, time
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tools"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../../tools"))
 from pine import Pine
 from rec import disc
 p = Pine(); d = disc(p)

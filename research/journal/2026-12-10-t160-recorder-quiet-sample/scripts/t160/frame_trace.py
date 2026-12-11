@@ -2,7 +2,7 @@
 """T160: per frame, the times (ms after the vsync tick) at which the live ball changed and which words changed.
 Usage: frame_trace.py <slot> <frames> [skip]"""
 import os, sys, time
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../tools"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../../../tools"))
 from pine import Pine
 from rec import disc, MATCH_BALL
 import pine
