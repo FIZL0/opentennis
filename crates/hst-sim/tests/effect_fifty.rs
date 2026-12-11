@@ -27,15 +27,20 @@ fn bits<const N: usize>(v: [f32; N]) -> [u32; N] {
 
 /// The European recording `name` (`fixtures/b1117/`), or None (skipped) without it or the European disc.
 fn recording(name: &str) -> Option<(Vec<u8>, fixture::Disc)> {
+    recording_in("b1117", name)
+}
+
+/// The European recording `fixtures/<task>/<name>`, or None (skipped) without it or the European disc.
+fn recording_in(task: &str, name: &str) -> Option<(Vec<u8>, fixture::Disc)> {
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
     let Some(disc) = fixture::discs().into_iter().find(|d| d.release == Release::Europe) else {
         fixture::skip(format_args!("no European disc, {name} skipped"));
         return None;
     };
-    match fixture::read(format!("{dir}/b1117/{name}")) {
+    match fixture::read(format!("{dir}/{task}/{name}")) {
         Ok(data) => Some((data, disc)),
         Err(_) => {
-            fixture::skip(format_args!("b1117/{name} absent, skipped"));
+            fixture::skip(format_args!("{task}/{name} absent, skipped"));
             None
         }
     }
@@ -243,38 +248,108 @@ fn trails_fifty() {
 #[test]
 fn bounces_fifty() {
     let Some((data, disc)) = recording("bounce_eu.bin") else { return };
+    let seen = bounce_case(&data, &disc, false);
+    assert!(seen.marks >= 8 && seen.rings >= 8 && seen.craters == 0, "{seen:?}");
+}
+
+/// Smash landings (`fixtures/b1126/smash_eu.bin`: `BOUNCE_LOBS=1,3 tools/record_bounce.py 9 …` from a state saved as a
+/// player locked a smash, the far team's strokes forced to lobs): the court's crater model plays at the European
+/// rate like the ring, its model, morph and alpha keys at 96 ticks a frame, with the dust cloud drifting as at 60 Hz.
+#[test]
+fn smash_landing_fifty() {
+    let Some((data, disc)) = recording_in("b1126", "smash_eu.bin") else { return };
+    let seen = bounce_case(&data, &disc, false);
+    assert!(seen.craters >= 1 && seen.crater_frames >= 40 && seen.dust_frames >= 10, "{seen:?}");
+}
+
+/// A wet court (`fixtures/b1126/wet_eu.bin`: `BOUNCE_RAIN=3 BOUNCE_LOBS=1,3 tools/record_bounce.py 8 20000`, the
+/// match's weather schedule set to heavy rain, so it rains from the next point on): each court bounce shows the
+/// `run/spray` model in the ring's place, played at the European rate, and the wet puffs rise as at 60 Hz.
+#[test]
+fn wet_court_fifty() {
+    let Some((data, disc)) = recording_in("b1126", "wet_eu.bin") else { return };
+    let seen = bounce_case(&data, &disc, true);
+    assert!(seen.sprays >= 8 && seen.spray_frames >= 80 && seen.wet_puffs >= 8, "{seen:?}");
+}
+
+// the bounce object's dust cloud (a puff record: life, position +0x10, size +0x20, alpha +0x28) and its speed
+const DUST: usize = 0xe70;
+const DUST_SPEED: usize = 0xec0;
+
+/// What a bounce recording showed: marks made, rings, sprays and craters started (and the frames each was checked).
+#[derive(Debug, Default)]
+struct Seen {
+    marks: usize,
+    rings: usize,
+    ring_frames: usize,
+    sprays: usize,
+    spray_frames: usize,
+    craters: usize,
+    crater_frames: usize,
+    dust_frames: usize,
+    wet_puffs: usize,
+}
+
+/// A model of the bounce recording's: its effect (at 60 Hz: `Bounce::for_build` retimes it) and which morph target each recorded MOR entry is.
+fn bounce_model(arc: &Archive, name: &str) -> (Effect, Vec<usize>) {
+    let get = |ext: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&format!("{name}.{ext}"))).map(|e| arc.read(e).unwrap());
+    let m = mdl::parse(&get("mdl").unwrap()).unwrap();
+    // the spray has no skeleton animation
+    let a = get("ani").map_or(ani::Anim { ticks_per_frame: 1, tracks: vec![] }, |a| ani::parse(&a).unwrap());
+    let mo = mor::parse(&get("mor").unwrap(), 1).unwrap();
+    let mt = mor::parse(&get("mta").unwrap(), 1).unwrap();
+    let mats = mtl::parse(&get("mtl").unwrap(), get("mti").as_deref()).unwrap().materials;
+    let wt: Vec<usize> = mo.tracks.iter().filter_map(|t| m.morph_names.iter().position(|n| *n == t.name)).collect();
+    (Effect::new(&m, &a, &mo, &mt, &mats), wt)
+}
+
+/// One model's clocks and morph weights against its recorded block `p` (model 0x80, mesh 0x60, MOR player 0x30,
+/// MTA player 0x30, MOR entries 0x28 each): the model and morph clocks, then each weight.
+fn model_matches(fx: &Effect, wt: &[usize], p: &[u8], what: &str) {
+    let t = fx.times();
+    assert_eq!(bits([t[0], t[1], t[2]]), bits([f(p, 0x38), f(p, 0xe0 + 0x1c), f(p, 0x110 + 0x1c)]), "{what} times");
+    for (j, &tg) in wt.iter().enumerate() {
+        assert_eq!(fx.weights[tg].to_bits(), f(p, 0x140 + 0x28 * j + 0x24).to_bits(), "{what} weight {j}");
+    }
+}
+
+/// Replays a `tools/record_bounce.py` recording of the European program through the port's `Bounce` (European
+/// build) and checks every frame the recorder kept: the marks, the puffs, the ring, the spray (`spray`: recorded as a
+/// third model, `BOUNCE_RAIN`), the smash crater and its dust cloud. The recorder keeps only quiet frames: after a
+/// skipped one the marks carry on from the game's, and the puffs, ring, spray, crater and dust are waited out.
+fn bounce_case(data: &[u8], disc: &fixture::Disc, spray: bool) -> Seen {
     let mut iso = disc.iso();
     let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
     let game = exe::Game::new(&cnf, &bin).unwrap();
     let materials = hst_sim::court::materials(&game);
     let arc_data = iso.read("AZUMA/C_EFF/EFFCT.XB0").unwrap();
     let arc = Archive::parse(&arc_data).unwrap();
-    let get = |name: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(name)).map(|e| arc.read(e).unwrap());
 
-    // header: court, per model (ring, crater) MOR/MTA entry counts; per frame vsync 8, bounce object 0xfc0, effects
-    // 0x100, ball 0x290, 3 contact records 0x50, per model {model 0x80, mesh 0x60, MOR/MTA players 0x30, entries}
-    let court = i(&data, 0) as usize;
-    let counts: Vec<usize> = (0..4).map(|k| i(&data, 4 + 4 * k) as usize).collect();
+    // header: court, per model (ring, crater[, spray]) MOR/MTA entry counts; per frame vsync 8, bounce object 0xfc0,
+    // effects 0x100, ball 0x290, 3 contact records 0x50, per model {model 0x80, mesh 0x60, MOR/MTA players 0x30,
+    // entries}
+    let models = if spray { 3 } else { 2 };
+    let court = i(data, 0) as usize;
+    let counts: Vec<usize> = (0..2 * models).map(|k| i(data, 4 + 4 * k) as usize).collect();
     let msz = |k: usize| 0x140 + counts[2 * k] * 0x28 + counts[2 * k + 1] * 0x20;
     let (bo, ball, rec, m0) = (8, 8 + 0xfc0 + 0x100, 8 + 0xfc0 + 0x100 + 0x290, 8 + 0xfc0 + 0x100 + 0x290 + 0xf0);
-    let size = m0 + msz(0) + msz(1);
-    let frames: Vec<&[u8]> = data[20..].chunks_exact(size).collect();
+    let (m1, m2) = (m0 + msz(0), m0 + msz(0) + msz(1));
+    let size = m0 + (0..models).map(msz).sum::<usize>();
+    let frames: Vec<&[u8]> = data[4 + 8 * models..].chunks_exact(size).collect();
     let gap = gaps(&frames);
 
-    let load = |s: &str| {
-        let m = mdl::parse(&get(&format!("{s}.mdl")).unwrap()).unwrap();
-        let a = ani::parse(&get(&format!("{s}.ani")).unwrap()).unwrap();
-        let mo = mor::parse(&get(&format!("{s}.mor")).unwrap(), 1).unwrap();
-        let mt = mor::parse(&get(&format!("{s}.mta")).unwrap(), 1).unwrap();
-        let mats = mtl::parse(&get(&format!("{s}.mtl")).unwrap(), get(&format!("{s}.mti")).as_deref()).unwrap().materials;
-        let wt: Vec<usize> = mo.tracks.iter().filter_map(|t| m.morph_names.iter().position(|n| *n == t.name)).collect();
-        (Effect::new(&m, &a, &mo, &mt, &mats), wt)
-    };
-    let (ring, wt) = load("bnd/ballbound_00");
-    let (crater, _) = load(&format!("smash_bnd/c{court:02}/c{court:02}_chakudan"));
-    assert_eq!(wt.len(), counts[0]);
+    let (ring, wt) = bounce_model(&arc, "bnd/ballbound_00");
+    let (crater, crater_wt) = bounce_model(&arc, &format!("smash_bnd/c{court:02}/c{court:02}_chakudan"));
+    assert_eq!((wt.len(), crater_wt.len()), (counts[0], counts[2]));
     let look = game.bounce_looks()[court];
-    let mut b = Bounce::new(ring, crater, look.puffs).for_build(Build::Europe);
+    let mut b = Bounce::new(ring, crater, look.puffs);
+    let mut spray_wt = vec![];
+    if spray {
+        let (s, w) = bounce_model(&arc, "run/spray");
+        assert_eq!(w.len(), counts[4]);
+        (b, spray_wt) = (b.with_spray(s), w);
+    }
+    let mut b = b.for_build(Build::Europe);
 
     let contacts = |s: &[u8]| -> Vec<Contact> {
         let r = &s[rec..rec + 0xf0];
@@ -283,9 +358,10 @@ fn bounces_fifty() {
         }
         (0..3).map(|k| Contact { point: v4(r, 0x50 * k + 0x10), vel: v4(r, 0x50 * k + 0x20), normal: v4(r, 0x50 * k + 0x30), court: materials[r[0x50 * k + 0x40] as usize].court }).collect()
     };
-    let (mut marks, mut rings, mut ring_frames) = (0, 0, 0);
-    // a skipped frame: the marks carry on from the game's; it cuts the puffs and the ring until they end
-    let (mut ring_cut, mut puffs_cut) = (true, true);
+    let mut seen = Seen::default();
+    // a skipped frame: the marks carry on from the game's; it cuts the puffs, the ring, the spray, the crater and the
+    // dust until they end
+    let (mut ring_cut, mut spray_cut, mut puffs_cut, mut crater_cut, mut dust_cut) = (true, true, true, true, true);
     // the game's marks: those on the court as the recording starts, and after a skipped frame (it may have stopped or
     // started their fading)
     let game_marks = |o: &[u8]| -> Vec<Mark> {
@@ -300,18 +376,22 @@ fn bounces_fifty() {
         let o = &s[bo..bo + 0xfc0];
         let bounces = i(&s[ball..], 0x224);
         b.fading = o[0xd08] != 0;
+        // the point's set-up: whether it rains (the game keeps it in the bounce object)
+        b.set_up(o[0xd13] != 0);
+        // a first bounce now is a smash landing: the game's crater shows from that frame
+        let smash = o[0xe6c] != 0;
         if n == 0 || gap[n] != 1 {
             // the frames it skipped, then this one, with this frame's ball (a bounce shows in its count)
             for _ in 0..gap[n] {
-                b.tick(bounces, &contacts(s), false);
+                b.tick(bounces, &contacts(s), smash);
             }
             b.marks = game_marks(o);
-            (ring_cut, puffs_cut) = (true, true);
+            (ring_cut, spray_cut, puffs_cut, crater_cut, dust_cut) = (true, true, true, true, true);
         } else {
             if bounces == 1 && b.marks.len() < i(o, 0xd00) as usize {
-                marks += 1;
+                seen.marks += 1;
             }
-            b.tick(bounces, &contacts(s), false);
+            b.tick(bounces, &contacts(s), smash);
         }
         if gap[n] != 1 || n == 0 {
             continue;
@@ -335,33 +415,86 @@ fn bounces_fifty() {
             let g = 0xd60 + 0x40 * k;
             assert_eq!(bits(p.pos), bits(v4(o, g + 0x10)), "frame {n} puff {k} pos");
             assert_eq!((p.life, p.size.to_bits(), p.alpha.to_bits()), (i(o, g), f(o, g + 0x20).to_bits(), f(o, g + 0x28).to_bits()), "frame {n} puff {k}");
+            seen.wet_puffs += (b.wet && p.life == 20) as usize;
         }
-        assert!(o[0xe6c] == 0 && !b.crater.live, "frame {n}: a smash landing (the bot match has none)");
-        let live = o[0xd10] != 0;
+
+        // the crater: shown from the smash landing until its model ends
+        let crater_live = o[0xe6c] != 0;
+        if crater_cut {
+            crater_cut = crater_live;
+            b.crater.live = crater_live;
+        } else {
+            assert_eq!(b.crater.live, crater_live, "frame {n} crater live");
+            if crater_live {
+                seen.craters += (b.crater.times()[1] == 0.0) as usize;
+                model_matches(&b.crater, &crater_wt, &s[m1..], &format!("frame {n} crater"));
+                seen.crater_frames += 1;
+            }
+        }
+        // the dust cloud a dry smash landing raises
+        let dust = i(o, DUST) > 0;
+        if dust_cut {
+            dust_cut = dust;
+            if !dust {
+                b.dust = None;
+            }
+        } else {
+            assert_eq!(b.dust.is_some(), dust, "frame {n} dust");
+            if let Some((d, _, speed)) = &b.dust {
+                assert_eq!(bits(d.pos), bits(v4(o, DUST + 0x10)), "frame {n} dust pos");
+                assert_eq!((d.life, d.size.to_bits(), d.alpha.to_bits(), speed.to_bits()), (i(o, DUST), f(o, DUST + 0x20).to_bits(), f(o, DUST + 0x28).to_bits(), f(o, DUST_SPEED).to_bits()), "frame {n} dust");
+                seen.dust_frames += 1;
+            }
+        }
+
+        // the ring object: the ring model, or on a wet court the spray in its place
+        let (ring_live, spray_live) = (o[0xd10] != 0, o[0xd11] != 0);
         if b.ring.live && b.ring.times()[1] == 0.0 {
             ring_cut = false;
-            rings += 1;
+            seen.rings += 1;
             let want: Vec<u32> = (0..16).map(|j| f(o, 0xd20 + 4 * j).to_bits()).collect();
             assert_eq!(b.ring_at.as_flattened().iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want, "frame {n} ring matrix");
         }
         if ring_cut {
-            ring_cut = live;
-            b.ring.live = live;
-            continue;
-        }
-        assert_eq!(b.ring.live, live, "frame {n} ring live");
-        if live {
-            let p = &s[m0..];
-            let t = b.ring.times();
-            assert_eq!(bits([t[0], t[1]]), bits([f(p, 0x38), f(p, 0xe0 + 0x1c)]), "frame {n} ring times");
-            for (j, &tg) in wt.iter().enumerate() {
-                assert_eq!(b.ring.weights[tg].to_bits(), f(p, 0x140 + 0x28 * j + 0x24).to_bits(), "frame {n} ring weight {j}");
+            ring_cut = ring_live;
+            b.ring.live = ring_live;
+        } else {
+            assert_eq!(b.ring.live, ring_live, "frame {n} ring live");
+            if ring_live {
+                let p = &s[m0..];
+                let t = b.ring.times();
+                assert_eq!(bits([t[0], t[1]]), bits([f(p, 0x38), f(p, 0xe0 + 0x1c)]), "frame {n} ring times");
+                for (j, &tg) in wt.iter().enumerate() {
+                    assert_eq!(b.ring.weights[tg].to_bits(), f(p, 0x140 + 0x28 * j + 0x24).to_bits(), "frame {n} ring weight {j}");
+                }
+                seen.ring_frames += 1;
             }
-            ring_frames += 1;
+        }
+        let Some(sp) = b.spray.as_mut() else {
+            assert!(!spray_live || !spray, "frame {n}: spray shown");
+            continue;
+        };
+        // a spray the port starts as the game does (one forced shown while being waited out ends at 0 too)
+        if sp.live && sp.times()[1] == 0.0 && f(&s[m2..], 0xe0 + 0x1c) == 0.0 {
+            spray_cut = false;
+            seen.sprays += 1;
+            let want: Vec<u32> = (0..16).map(|j| f(o, 0xd20 + 4 * j).to_bits()).collect();
+            assert_eq!(b.ring_at.as_flattened().iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want, "frame {n} spray matrix");
+        }
+        let sp = b.spray.as_mut().unwrap();
+        if spray_cut {
+            spray_cut = spray_live;
+            sp.live = spray_live;
+        } else {
+            assert_eq!(sp.live, spray_live, "frame {n} spray live");
+            if spray_live {
+                model_matches(sp, &spray_wt, &s[m2..], &format!("frame {n} spray"));
+                seen.spray_frames += 1;
+            }
         }
     }
-    eprintln!("{} frames, {marks} marks, {rings} rings ({ring_frames} frames)", frames.len());
-    assert!(marks >= 8 && rings >= 8);
+    eprintln!("{} frames: {seen:?}", frames.len());
+    seen
 }
 
 /// The red landing marker (`taguchi/other/chakudan_p`, `PCDATA/PCCG0.XB`; `tools/record_marker.py 8`: the marker
@@ -430,4 +563,71 @@ fn landing_marker_fifty() {
     }
     eprintln!("{wraps} wraps, {checked} frames");
     assert!(wraps >= 5 && checked >= 400);
+}
+
+/// The yellow smash marker (`taguchi/other/smash_p`, `PCDATA/PCCG0.XB`; `fixtures/b1126/marker_eu.bin`:
+/// `MARKER_HUMANS=0,2 MARKER_LOBS=1,3 tools/record_marker.py 8 8000`, the marker object's first model, shown for the
+/// near team while the far team's strokes are forced to lobs): a held one-shot played like the other models, its
+/// keys at 96 ticks a frame, so its morph track ends after 87.5 frames, not 105, and its fade after 100, not 120.
+/// From each showing the game starts, every frame's morph and alpha clocks and morph weights match the port's.
+#[test]
+fn smash_marker_fifty() {
+    let Some((data, disc)) = recording_in("b1126", "marker_eu.bin") else { return };
+    let mut iso = disc.iso();
+    let arc_data = iso.read("PCDATA/PCCG0.XB").unwrap();
+    let arc = Archive::parse(&arc_data).unwrap();
+    let get = |ext: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&format!("taguchi/other/smash_p.{ext}"))).map(|e| arc.read(e).unwrap());
+    let m = mdl::parse(&get("mdl").unwrap()).unwrap();
+    let mats = mtl::parse(&get("mtl").unwrap(), get("mti").as_deref()).unwrap().materials;
+    let mo = mor::parse(&get("mor").unwrap(), 1).unwrap();
+    let wt: Vec<usize> = mo.tracks.iter().filter_map(|t| m.morph_names.iter().position(|n| *n == t.name)).collect();
+    let mut yellow = Effect::new(&m, &ani::Anim { ticks_per_frame: 1, tracks: vec![] }, &mo, &mor::parse(&get("mta").unwrap(), 1).unwrap(), &mats);
+    yellow.hold = true;
+    let mut yellow = yellow.for_build(Build::Europe);
+
+    // the same layout as landing_marker_fifty's; the yellow marker is the first model
+    let counts = [i(&data, 0) as usize, i(&data, 4) as usize];
+    let msz = |n: usize| 0x80 + 0x60 + 0x28 * n;
+    let at = 4 + 0x200;
+    let size = at + msz(counts[0]) + msz(counts[1]);
+    assert_eq!(wt.len(), counts[0], "the first model is the yellow marker");
+    let frames: Vec<&[u8]> = data[8..].chunks_exact(size).collect();
+    let gap = gaps(&frames);
+    let (morph, alpha) = (|s: &[u8]| f(s, at + 0x80 + 0x1c), |s: &[u8]| f(s, at + 0xb0 + 0x1c));
+    // the game moves the clocks only while the marker shows and starts them from 0 for each new smash point; after a
+    // skipped frame the port picks the game's clock up again, as for the red marker
+    let (mut synced, mut shows, mut checked, mut longest) = (false, 0, 0, 0.0f32);
+    for n in 1..frames.len() {
+        let (was, s) = (frames[n - 1], frames[n]);
+        if gap[n] != 1 || morph(s) < 0.0 {
+            synced = false;
+            continue;
+        }
+        if morph(s) == morph(was) && alpha(s) == alpha(was) {
+            continue;
+        }
+        if morph(s) < morph(was) || !synced {
+            yellow.start();
+            for _ in 0..200 {
+                if yellow.times()[1] == morph(s) {
+                    break;
+                }
+                yellow.tick();
+            }
+            shows += (morph(s) == 0.0) as usize;
+            synced = true;
+        } else {
+            let steps = (alpha(s) - alpha(was)) as usize;
+            (0..steps).for_each(|_| yellow.tick());
+        }
+        let t = yellow.times();
+        assert_eq!(bits([t[1], t[2]]), bits([morph(s), alpha(s)]), "frame {n} clocks");
+        for (j, &tg) in wt.iter().enumerate() {
+            assert_eq!(yellow.weights[tg].to_bits(), f(s, at + 0xe0 + 0x28 * j + 0x24).to_bits(), "frame {n} weight {j}");
+        }
+        longest = longest.max(alpha(s));
+        checked += 1;
+    }
+    eprintln!("{shows} showings, {checked} frames, the longest to {longest}");
+    assert!(shows >= 5 && checked >= 300);
 }
