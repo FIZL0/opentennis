@@ -214,6 +214,22 @@ pub(super) fn build(
     commands.insert_resource(ReplaySight::new(tris));
 }
 
+/// B1137: a court mod's `__clear` pieces keep clearing the eye's view while a replay runs
+/// ([`crate::court_mod::ClearsInReplay`]): its tracking shot stands at the match camera's eye, behind a hall's end
+/// wall the match sees through; every other eye behind one is already blind here.
+pub(super) fn clears(mut commands: Commands, g: Option<Res<Game>>, mut held: Local<bool>) {
+    let want = g.is_some_and(|g| g.instant.replaying);
+    if want == *held {
+        return;
+    }
+    *held = want;
+    if want {
+        commands.insert_resource(crate::court_mod::ClearsInReplay);
+    } else {
+        commands.remove_resource::<crate::court_mod::ClearsInReplay>();
+    }
+}
+
 /// The pick again: the next shot its list gives.
 fn again(rc: &mut ReplayCamera, pick: Pick, players: usize) -> u8 {
     match pick {
