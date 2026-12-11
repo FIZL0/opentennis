@@ -6,12 +6,15 @@ Header: u32 n models (6), then per impact model u32 MOR entry count, u32 MTA ent
 Sample: u32 vsync, effects object 0x100, impact effect (+0xa0 object) 0x60, ball 0x290, court marker 8 (0x40),
 then per impact model: model 0x80, mesh +0xe0..+0x140 (world matrix, scale), MOR player 0x30, MTA player 0x30,
 the MOR entries (0x28 each: +0x20 key cursor, +0x24 weight), the MTA entries (0x20 each: +0x8 key cursor,
-+0xc value) and the colour each MTA entry writes (0x10)."""
++0xc value) and the colour each MTA entry writes (0x10).
+Any release (tools/rec.py DISCS): the effect manager's pointer sits 0x1000 past the globals on each."""
 import struct, sys, time
 from pine import Pine
+import rec
 
-VSYNC, GM_PTR, FX_PTR = 0x1d5780, 0x422f80, 0x423f80
 p, want, out = Pine(step=True), int(sys.argv[2]), open(sys.argv[3], "wb")
+d = rec.disc(p)
+VSYNC, GM_PTR, FX_PTR = d["vsync"], d["globals"], d["globals"] + 0x1000
 p.load_state(int(sys.argv[1]))
 time.sleep(2)  # the load lands asynchronously; pointers read before it are stale
 gm, fx = p.read32(GM_PTR), p.read32(FX_PTR)

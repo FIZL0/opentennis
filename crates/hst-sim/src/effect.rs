@@ -51,6 +51,14 @@ impl Channel {
         Channel { tracks, ticks_per_frame: t.ticks_per_frame as f32, length, clock: Clock::start(1.0, false, None) }
     }
 
+    /// The channel played at `build`'s rate: its keys keep their ticks, so at 50 Hz it takes fewer frames.
+    fn retime(&mut self, build: crate::build::Build) {
+        let rate = build.motion_rate(self.ticks_per_frame as i32, None);
+        let last = self.tracks.iter().filter_map(|t| t.ticks.last().copied()).fold(0, i32::max);
+        self.ticks_per_frame = rate as f32;
+        self.length = build.clip_length(last as f32, self.ticks_per_frame);
+    }
+
     /// Sample every track at the clock's sampled time into `out[target]` (`empty` for a track without keys).
     pub(crate) fn apply(&mut self, out: &mut [f32], empty: f32) {
         let t = (F(self.clock.sampled) * self.ticks_per_frame).0;
@@ -100,6 +108,26 @@ impl Effect {
             looping: false,
             hold: false,
         }
+    }
+
+    /// The effect as `build` plays it. The European program plays an effect's animation, morph and alpha keys at
+    /// 60/50 as many ticks a frame (80 → 96, as a motion: `Build::motion_rate`), so it keeps its real-time speed and
+    /// ends in fewer frames; its clocks still count whole frames. Nothing changes at 60 Hz.
+    pub fn for_build(mut self, build: crate::build::Build) -> Effect {
+        if !build.fifty() {
+            return self;
+        }
+        self.morph.retime(build);
+        self.alpha.retime(build);
+        let clip = &*self.clip;
+        let rate = build.motion_rate(clip.ticks_per_frame as i32, None) as f32;
+        if rate != clip.ticks_per_frame {
+            // the clip's last key tick, a whole number: its length is that over its ticks per frame
+            let last = (F(clip.length) * clip.ticks_per_frame).0.round();
+            self.clip = Clip { ticks_per_frame: rate, length: build.clip_length(last, rate), tracks: clip.tracks.clone() }.into();
+        }
+        self.set_zero();
+        self
     }
 
     /// Start (or restart) the effect: its first frame, sampled at time 0.

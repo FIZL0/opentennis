@@ -1,5 +1,5 @@
-//! The racket-impact effects against a recorded bot match (`fixtures/effects_s05.bin`,
-//! `tools/record_effects.py 5`): from the frame the game starts an impact, every frame it lives the port's clocks,
+//! The racket-impact effects against a recorded bot match on each release (`fixtures/effects_s05.bin`,
+//! `tools/record_effects.py 5`; European and Japanese: `fixtures/b1108/`): from the frame the game starts an impact, every frame it lives the port's clocks,
 //! morph weights and material alphas match the game's bit for bit, it ends the same frame, and its scale follows
 //! from the ball's velocity.
 
@@ -18,16 +18,28 @@ fn u(b: &[u8], o: usize) -> u32 {
 
 #[test]
 fn impacts_s05() {
+    use hst_data::exe::Release;
+    use hst_sim::build::Build;
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let Ok(data) = fixture::read(format!("{dir}/effects_s05.bin")) else {
-        return fixture::skip(format_args!("effects_s05.bin absent, skipped"));
-    };
     for disc in fixture::discs() {
-        if disc.release == hst_data::exe::Release::Japan {
-            eprintln!("skipped on {}: the recording is the US program's; its shot tuning differs", disc.name());
+        // each release's own bot match (European and Japanese: `tools/record_effects.py 8` from
+        // m169/eu-bot-late.p2s and m163a1a/jp-bot-match.p2s)
+        let rec = match disc.release {
+            Release::Us => "effects_s05.bin",
+            Release::Europe => "b1108/effects_eu.bin",
+            Release::Japan => "b1108/effects_jp.bin",
+        };
+        let Ok(data) = fixture::read(format!("{dir}/{rec}")) else {
+            fixture::skip(format_args!("{rec} absent, skipped on {}", disc.name()));
             continue;
-        }
+        };
         let (mut iso, d) = (disc.iso(), disc.name());
+        // the European disc at its own 50 Hz
+        let build = match disc.release {
+            Release::Us => Build::Us,
+            Release::Europe => Build::Europe,
+            Release::Japan => Build::Japan,
+        };
         let arc_data = iso.read("AZUMA/C_EFF/EFFCT.XB0").unwrap();
         let arc = Archive::parse(&arc_data).unwrap();
         let get = |name: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&name.to_ascii_lowercase())).map(|e| arc.read(e).unwrap());
@@ -55,19 +67,30 @@ fn impacts_s05() {
                 // the game's entries are the bound tracks in file order
                 let wt = mo.tracks.iter().filter_map(|t| m.morph_names.iter().position(|n| *n == t.name)).collect();
                 let at = mt.tracks.iter().filter_map(|t| mats.iter().position(|n| n.name == t.name)).collect();
-                (Effect::new(&m, &a, &mo, &mt, &mats), wt, at)
+                (Effect::new(&m, &a, &mo, &mt, &mats).for_build(build), wt, at)
             })
             .collect();
         for (k, (_, w, a)) in fx.iter().enumerate() {
             assert_eq!((w.len(), a.len()), (counts[2 * k], counts[2 * k + 1]), "{d}: {} binding", KINDS[k]);
         }
 
-        let (mut live, mut seen) = (None::<usize>, [0; 6]);
+        // the recorder drops a frame it couldn't read whole: the effect still ticked through it, and one whose start
+        // frame was dropped is only waited out. So is one whose start sample was read so late that the next frame
+        // was dropped: the game had already moved the ball on (European vsync 76745: the ball one step past the
+        // impact's spot)
+        let (mut live, mut seen, mut last, mut missed) = (None::<usize>, [0; 6], None::<u32>, false);
         for (i, s) in frames.iter().enumerate() {
             let (e, imp) = (&s[4..0x104], &s[0x104..0x164]);
             let model = u(imp, 0x54);
             let k = (0..6).find(|&k| u(e, 0x84 + 4 * k) == model);
             let state = u(imp, 0x50);
+            let gap = last.map_or(1, |v| u(s, 0) - v);
+            last = Some(u(s, 0));
+            let late = frames.get(i + 1).is_some_and(|n| u(n, 0) != u(s, 0) + 1);
+            if missed || (live.is_none() && state == 1 && (gap != 1 || late)) {
+                missed = state == 1;
+                continue;
+            }
             match (live, state, k) {
                 (None, 1, Some(k)) => {
                     fx[k].0.start();
@@ -86,7 +109,7 @@ fn impacts_s05() {
                     assert_eq!(m.as_flattened().iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want_m, "{d}: frame {i} matrix {m:?}");
                     assert_eq!(impact_scale(kind, [f(ball, 0x140), f(ball, 0x144), f(ball, 0x148)]).to_bits(), want.to_bits(), "{d}: frame {i} scale");
                 }
-                (Some(k), _, _) => fx[k].0.tick(),
+                (Some(k), _, _) => (0..gap).for_each(|_| fx[k].0.tick()),
                 _ => {}
             }
             let Some(k) = live else { continue };
@@ -107,7 +130,7 @@ fn impacts_s05() {
                 live = None;
             }
         }
-        eprintln!("impacts per kind {seen:?}");
+        eprintln!("{d}: impacts per kind {seen:?}");
         assert!(seen.iter().filter(|&&n| n > 0).count() >= 5, "{d}: kinds seen {seen:?}");
     }
 }

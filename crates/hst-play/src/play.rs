@@ -1801,7 +1801,8 @@ fn load_effects(
         images,
         bindposes,
     )
-    .expect("hit effects");
+    .expect("hit effects")
+    .for_build(build_rules::of(iso));
     commands.insert_resource(impacts);
     let sparks = effects::load_sparks(
         iso,
