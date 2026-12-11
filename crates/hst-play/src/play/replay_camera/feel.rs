@@ -461,10 +461,6 @@ fn an_asked_replay_opens_on_the_serve_camera() {
         let at_serve = frames.iter().find(|f| f.0 == serve).expect("serve not shown").1;
         let cams: Vec<Option<u8>> = frames.iter().take_while(|f| f.0 <= serve).map(|f| f.1).collect();
         eprintln!("shots {shots:?}: cameras to the serve {:?}", cams.iter().collect::<std::collections::BTreeSet<_>>());
-        // a fixed tracking shot takes no serve camera (`tracking_fixed`): nothing to open on
-        if at_serve.is_some_and(|n| (0xe..=0x10).contains(&n)) {
-            continue;
-        }
         assert!(cams.iter().all(|&c| c == at_serve), "the serve's camera {at_serve:x?} not on from the first drawn tick: {cams:x?}");
         let close: Vec<&(i32, Option<u8>)> = frames.iter().filter(|f| f.1.is_some_and(|n| (0x26..0x53).contains(&n))).collect();
         if let (Some(a), Some(b)) = (close.first(), close.last()) {

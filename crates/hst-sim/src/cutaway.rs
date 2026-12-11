@@ -946,6 +946,13 @@ pub fn replay_mirror(n: u8, side: bool) -> bool {
     }
 }
 
+/// B1086: the tracking cameras that stand still (bug reports 20261210-153355 and -153449: a replay held one for ~7 s,
+/// missing the play); replays track on another camera instead ([`ReplayPicks::tracking`]).
+pub const FIXED_TRACKING: std::ops::RangeInclusive<u8> = 0xe..=0x10;
+
+/// The moving tracking camera (the next shot, 0x9, with more than two players on court).
+pub const MOVING_TRACKING: u8 = 8;
+
 /// B1029b: ticks the fast-forwarded replay's first shot holds before it hands over to the shot numbered after it
 /// (seen on the original: 0x5f → 0x60 and 0x5d → 0x5e, 18 ticks apart).
 pub const FIRST_SHOT_HOLD: i32 = 18;
@@ -1034,12 +1041,17 @@ impl ReplayPicks {
     }
 
     /// The tracking camera between shots on the match's `replay`-th replay (from 0), with `players` on court.
+    /// B1086: never a fixed camera ([`FIXED_TRACKING`]): the pair's other camera stands in, or the moving tracking
+    /// camera when the pair has no other (a deliberate change from the original, whose fixed shots miss the play).
     pub fn tracking(&mut self, replay: i32, players: usize) -> u8 {
         let pair = self.lists.tracking[replay.rem_euclid(5) as usize];
         let count = pair.iter().filter(|&&n| n != 0).count().max(1);
-        let n = pair[self.tracking % count];
+        let mut n = pair[self.tracking % count];
         self.tracking += 1;
-        if n == 8 && players > 2 { 9 } else { n }
+        if FIXED_TRACKING.contains(&n) {
+            n = pair.into_iter().find(|&m| m != 0 && !FIXED_TRACKING.contains(&m)).unwrap_or(MOVING_TRACKING);
+        }
+        if n == MOVING_TRACKING && players > 2 { MOVING_TRACKING + 1 } else { n }
     }
 
     /// The closing shot once the last shot's window is over: after a close-up of the hitter its own list, else the
