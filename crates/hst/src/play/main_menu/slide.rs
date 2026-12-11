@@ -12,6 +12,8 @@ mod tests_splash;
 mod tests_cursor;
 #[cfg(test)]
 mod tests_continue;
+#[cfg(test)]
+mod tests_entry;
 
 use bevy::prelude::*;
 
@@ -77,11 +79,13 @@ pub(super) struct Slide {
     /// top left on the centred screen this frame (`set_view`).
     left: Option<Page>,
     origin: [f32; 2],
+    /// B1115: the tile the menu left home by this frame, as the menu has it (`chose`): `Some(None)` for a pill.
+    chose: Option<Option<Tile>>,
 }
 
 impl Default for Slide {
     fn default() -> Self {
-        Slide { on: None, last: Vec::new(), old: Vec::new(), t: 2.0 * HALF, dir: 1.0, zoom: None, tile: None, opened: None, cards: Vec::new(), left: None, origin: [0.0; 2] }
+        Slide { on: None, last: Vec::new(), old: Vec::new(), t: 2.0 * HALF, dir: 1.0, zoom: None, tile: None, opened: None, cards: Vec::new(), left: None, origin: [0.0; 2], chose: None }
     }
 }
 
@@ -112,7 +116,7 @@ impl Slide {
             self.old = std::mem::take(&mut self.last);
             self.zoom = None;
             if !still && !splash_trip(from, page) {
-                if let Some(t) = self.tile.filter(|_| from.home()) {
+                if let Some(t) = self.out_of().filter(|_| from.home()) {
                     // out of the chosen tile
                     self.zoom = Some(Zoom::new(t, false));
                     self.opened = Some((page, t));
@@ -192,8 +196,21 @@ impl Slide {
         }
         match self.opened {
             Some((p, t)) if p.same(page) => Some(t.label),
-            _ => self.on.filter(|on| on.home() && *on != page).and(self.tile).map(|t| t.label),
+            _ => self.on.filter(|on| on.home() && *on != page).and(self.out_of()).map(|t| t.label),
         }
+    }
+
+    /// B1115: the home row the menu left home by, as `clubhouse::opener_tile` has it this frame (before `label` and
+    /// `flow`): a tap opens the row it touched, wherever the cursor was, so the zoom (and the page's title tab) comes
+    /// out of that tile, and a pill's page slides in plainly under its own title.
+    pub(super) fn chose(&mut self, tile: Option<Option<Tile>>) {
+        self.chose = tile;
+    }
+
+    /// B1115: the tile a page left home by comes out of: the one the menu chose (`chose`), else home's chosen tile as
+    /// last shown.
+    fn out_of(&self) -> Option<Tile> {
+        self.chose.unwrap_or(self.tile)
     }
 
     /// B809: the menu's view's top left on the centred screen this frame (`Grid::view`'s): where the zoom's title band

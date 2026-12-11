@@ -68,7 +68,7 @@ use self::layout::*;
 pub(super) use self::player_card::{big_card, big_card_named};
 pub(super) use self::switch::{Party, chip};
 use self::tiles::*;
-pub(super) use self::tiles::{chosen_tile, continue_tagline, faces};
+pub(super) use self::tiles::{chosen_tile, continue_tagline, faces, opener_tile};
 
 use super::home::{Row, para};
 use super::{Anchor, Dev, Draw, Effect, Menu, Press, Screen, Tex, Text, WHITE, Who, pointer};

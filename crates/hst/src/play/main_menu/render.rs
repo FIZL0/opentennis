@@ -40,6 +40,8 @@ pub(super) fn draw(
     let hand_x = 0.0;
     // the description ticker counts the original's 60 Hz frames from its text's change
     ticker.1 += time.delta_secs() * 60.0;
+    // B1115: the row a tap (or ✕) left home by, which the zoom and title tab come out of
+    slide.chose(clubhouse::opener_tile(&menu));
     // B813: a page opened from a Clubhouse tile reads the tile's name on its title tab
     let label = slide.label(slide::Page::of(&menu));
     // F53: a page a Clubhouse mode tile opened says who's playing on its title band (F56: the pages after it too)
