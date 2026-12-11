@@ -262,6 +262,8 @@ impl Menu {
         let band = online::top_h(self);
         // B1009: local, the top bar's drop under the touch pad's shoulder row
         let band = band + roster::pad_drop_local(self);
+        // B1116: local, the shared title band's taller top bar (`roster::local_top`)
+        let band = band + roster::local_top::taller(self);
         // B854: a doubles cup's team names over the cards
         let band = band + roster::teams::team_line_h(self) - rows.off;
         // M121: online, the lobby's strip and bottom row under them; local, the strip too, also while the match

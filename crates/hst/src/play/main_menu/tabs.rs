@@ -663,13 +663,15 @@ mod tests {
         m.players[1] = super::super::Player::fresh();
         m.mods.truncate(3);
         m.mods.extend((0..8).map(|i| a_mod(i, "Hot Shots Golf Fore! 5")));
-        // a tall phone's height where the grid's last whole line is the heading
-        let fits = (60..400).map(|k| k as f32 / 100.0).find(|&h| {
-            m.grid = Grid::fit_at(0.68, h);
+        // a tall phone's height where the grid's last whole line is the heading (B1116: with room under it for a row's top;
+        // a few tall phones' shapes, as the band over the select's pills doesn't grow with Menu Size)
+        let fits = [0.68, 0.62, 0.72, 0.56, 0.75].into_iter().flat_map(|a| (60..400).map(move |k| (a, k as f32 / 100.0))).find(|&(a, h)| {
+            m.grid = Grid::fit_at(a, h);
             let v = m.view(0);
-            v.lines[v.end - 1] == Line::Head(1)
+            v.lines[v.end - 1] == Line::Head(1) && m.columns().laid(0, &v).1.iter().any(|t| t.0 >= flat(&v.secs, 1, 0))
         });
-        m.grid = Grid::fit_at(0.68, fits.expect("some height ends on the heading"));
+        let (a, h) = fits.expect("some height ends on the heading");
+        m.grid = Grid::fit_at(a, h);
         let v = m.view(0);
         let c = m.columns();
         let [_, gy, _, gh] = c.parts(0).grid;

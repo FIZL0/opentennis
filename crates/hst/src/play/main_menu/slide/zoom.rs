@@ -294,8 +294,10 @@ pub(in super::super) fn tab_of(quads: &[Quad]) -> Option<[f32; 4]> {
 
 /// A screen's title band and tab in the tile's colour: its `Span` quads along the top filled the band's colour.
 pub(in super::super) fn recolour(quads: &mut [Quad], hue: [f32; 3]) {
-    let Some(band) = quads.iter().find(|q| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst == [0.0, 0.0, 640.0, title_bar::BAND_FILL]).map(|q| q.rgb) else { return };
-    for q in quads.iter_mut().filter(|q| q.anchor == Anchor::Span && q.rgb == band && q.dst[1] < TAB_FOOT && q.dst[3] < 448.0) {
+    // B1116: a band dropped under the touch pad's shoulder row (`title_bar::dropped`) reaches that much further down
+    let is_band = |q: &Quad| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst[..3] == [0.0, 0.0, 640.0] && (title_bar::BAND_FILL..title_bar::BAND_FILL + 100.0).contains(&q.dst[3]);
+    let Some((band, drop)) = quads.iter().find(|q| is_band(q)).map(|q| (q.rgb, q.dst[3] - title_bar::BAND_FILL)) else { return };
+    for q in quads.iter_mut().filter(|q| q.anchor == Anchor::Span && q.rgb == band && q.dst[1] < TAB_FOOT + drop && q.dst[3] < 448.0) {
         q.rgb = hue;
     }
 }

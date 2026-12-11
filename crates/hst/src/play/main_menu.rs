@@ -1750,7 +1750,8 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
         // F8: Local's mode list: Singles, Doubles, Tournament (B803: just that; Continue lists a saved cup; F55: no
         // Tournament with the Clubhouse)
         Screen::Mode if !m.online() => {
-            d.frame(2, WALL);
+            // B1116: dropped under the touch pad's shoulder row as the select it leads to is, so the bar keeps its height
+            title_bar::dropped(m.pad_drop(), || d.frame(2, WALL));
             // F55: Tournament in the list menu only (the Clubhouse has its tile)
             let n = tour::mode_rows();
             for (i, words) in ["Singles", "Doubles", "Tournament"].into_iter().take(n).enumerate() {
@@ -1762,7 +1763,8 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
             d.info(if m.sel == 2 { "A knockout cup for up to 16: type the players' names, draw, and play it out match by match." } else { text.msg(192) });
         }
         Screen::Mode => {
-            d.frame(2, WALL);
+            // B1116: dropped under the touch pad's shoulder row as the select it leads to is, so the bar keeps its height
+            title_bar::dropped(m.pad_drop(), || d.frame(2, WALL));
             // the whole pill, its dark rim included (it runs to the sheet's edges), at the same scale and place as before
             for (i, words) in ["Singles", "Doubles"].into_iter().enumerate() {
                 let on = (i == 1) == m.doubles;
@@ -1821,8 +1823,9 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
     // B221: the screens with no Back row show the title tab's Back (B819: the select, Ready to play? and the Online
     // lobby have their back pill, `frame::back_pill`)
     // the main menu's pill draws its own arrow (`clubhouse::layout`)
-    if matches!(m.screen, Screen::Mode | Screen::Assign) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
-        d.title_arrow();
+    // B1116: the local select too (the shared tab took its back pill's place), under the band's drop
+    if (matches!(m.screen, Screen::Mode | Screen::Assign) || roster::local_top::arrow(m)) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
+        title_bar::dropped(roster::local_top::drop(m), || d.title_arrow());
     }
     d
 }

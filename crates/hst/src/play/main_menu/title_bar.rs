@@ -91,6 +91,12 @@ pub(super) fn dropped<R>(dy: f32, f: impl FnOnce() -> R) -> R {
     out
 }
 
+/// B1116: where the who's-playing chip's row is under a tab dropped `drop` (`chipped`), if one shows: the tab's side
+/// there (`Trap::sides`) is past the chip, as its side lower down isn't (the chip starts at the slant).
+pub(super) fn chip_y(drop: f32) -> Option<f32> {
+    CHIP.get().map(|_| CHIP_Y + drop)
+}
+
 /// F53: runs `f` (a frame's drawing) with the title bar showing `chip` (Just me / Friends here / Online) in a white
 /// pill right of its tab: a page opened from a Clubhouse mode tile says who's playing.
 pub(super) fn chipped<R>(chip: Option<&'static str>, f: impl FnOnce() -> R) -> R {
@@ -261,7 +267,8 @@ impl Draw<'_> {
         }
         let anchor = self.anchor;
         self.anchor = Anchor::Span;
-        self.outlined(|d| d.text("<", ARROW, WORDS[1], SIZE, WHITE));
+        // B1116: on the tab where the band is dropped (`dropped`)
+        self.outlined(|d| d.text("<", ARROW, WORDS[1] + DROP.get(), SIZE, WHITE));
         self.anchor = anchor;
     }
 

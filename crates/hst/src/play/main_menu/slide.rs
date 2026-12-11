@@ -14,6 +14,8 @@ mod tests_cursor;
 mod tests_continue;
 #[cfg(test)]
 mod tests_entry;
+#[cfg(test)]
+mod tests_submenu;
 
 use bevy::prelude::*;
 
@@ -130,6 +132,11 @@ impl Slide {
                     // (its colour and name; Back from it zooms into the tile)
                     self.opened = Some((page, t));
                     zoom::recolour(&mut quads, t.hue);
+                } else if let Some(t) = self.chose.flatten().filter(|_| submenu(from, page)) {
+                    // B1116: a tile's page and the select it leads to (and back) are one screen's submenus: the page
+                    // coming wears the tile's name and colour too, so the band and tab don't change under the slide
+                    self.opened = Some((page, t));
+                    zoom::recolour(&mut quads, t.hue);
                 }
             }
             if page.home() {
@@ -243,6 +250,13 @@ impl Slide {
             (self.dir * TRAVEL * (1.0 - e), e)
         })
     }
+}
+
+/// B1116: a step between a Clubhouse tile's page (Match's Singles / Doubles, Gauntlet, Challenge, the Tournament,
+/// the Daily challenge's online page) and the character select it leads to, either way: submenus of one screen.
+fn submenu(from: Page, to: Page) -> bool {
+    let parent = |p: Page| !p.saved && matches!(p.screen, Screen::Mode | Screen::Gauntlet | Screen::Challenge | Screen::Tournament | Screen::Online);
+    (parent(from) && to.screen == Screen::Chars) || (from.screen == Screen::Chars && parent(to))
 }
 
 /// B843: to or from the title screen (the splash) the menus slide, no zoom: the splash has no title tab for the

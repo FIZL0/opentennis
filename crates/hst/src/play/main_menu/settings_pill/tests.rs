@@ -40,8 +40,7 @@ fn opens_settings(mut m: Menu, at: &str) {
     assert_eq!(m.screen, back, "{at}: Back returns");
 }
 
-/// The local character select: the pill right of the title, in the top bar's left half (the shoulder keys sit at its
-/// ends), a tap opens Settings.
+/// The local character select: the pill right of the title, before the Mode pill, a tap opens Settings.
 #[test]
 fn the_select_pill_opens_settings() {
     for (w, h, safe) in PHONES {
@@ -49,8 +48,10 @@ fn the_select_pill_opens_settings() {
             let m = Menu { screen: Screen::Chars, doubles, seats: [Some(Dev::Keys), None, None, None], grid: touch_grid(Vec2::new(w, h), safe, 1.0), ..default() };
             let at = format!("select {w}x{h} {safe:?} doubles {doubles}");
             let r = pill(&m).unwrap_or_else(|| panic!("{at}: no Settings pill")).rect;
+            // B1116: right of the shared title tab, under the shoulder row (`roster::pad_tests`), so on a 4:3 tablet past
+            // the middle
             let [l, _, rr, _] = m.grid.view;
-            assert!(r[0] + r[2] <= (l + rr) / 2.0, "{at}: pill {r:?} past the middle");
+            assert!(r[0] >= l && r[0] + r[2] <= rr, "{at}: pill {r:?} off the view");
             let mode = hits(&m).0.into_iter().find(|h| h.act == Act::Press(super::super::mode_local::TAP)).expect("the Mode button").rect;
             assert!(r[0] + r[2] <= mode[0], "{at}: pill {r:?} into the Mode pill {mode:?}");
             opens_settings(m, &at);
