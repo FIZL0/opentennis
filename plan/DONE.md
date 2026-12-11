@@ -1721,6 +1721,7 @@ Oldest entries first (full text as they were in the old TODO.md):
 - [x] **T164a1** Test runs of hst (HST_BG or --shot) are silent (HST_AUDIO=1 turns…: the rest of T164a | files: crates/hst/src/main.rs, tools/shot.sh, tools/bench.sh
 - [x] **T164** Test game windows open hidden, muted and small (split into T164a, T164b) | files: crates/hst/src/main.rs, tools/shot.sh, tools/pcsx2-hst.sh, tools/bench.sh
 - [x] **B1139** Pause menu flashes a stale picture for one frame when opened: the first frame after pausing shows an old version of the pause menu (likely last pause's leftover board/box or pooled UI not yet rebuilt) before the current one. Make the first drawn frame the current pause menu only: build or hide everything before it shows, never draw last time's. Check: pause, resume, change score/state, pause again; frame-step a --shot capture of the first paused frame and compare with the second (must match); add a test that the pause UI's first frame comes from this pause's state. | files: crates/hst/src/play/menu.rs, crates/hst/src/play/menu/**, crates/hst-play/src/play/match_stats/pause_board.rs, crates/hst-play/src/play/match_stats/board.rs, crates/hst-base/src/ui_pool.rs
+- [x] **F145a** Android: mark the app as a game so launchers and frontends file it…: the rest of F145 | files: tools/apk.sh
 
 
 ### Shots
