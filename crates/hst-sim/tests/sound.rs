@@ -35,8 +35,12 @@ fn court_recording(disc: &fixture::Disc, us: &'static str) -> Recorded {
     }
 }
 /// The releases whose players' voice banks a recording holds (the US disc's in `hits_s05`/`hits_s04`, the European
-/// disc's in `m169/eu-hits.bin`): each release has voices of its own.
-const VOICES: &[Release] = &[Release::Us, Release::Europe];
+/// disc's in `m169/eu-hits.bin`, the Japanese disc's in [`JAPAN_SHOUTS`]): each release has voices of its own.
+const VOICES: &[Release] = &[Release::Us, Release::Europe, Release::Japan];
+/// The Japanese doubles bot match (`tools/record_sound.py 8 9000 … hits` from `fixtures/m163a1a/jp-dbl-match.p2s`:
+/// court 2, four COMs, characters 0, 1, 2 and 0, player 3 on character 0's voice b; banks in
+/// `m163a1a/spu_jp_dbl.csv`): the Japanese singles match loads no doubles voice banks.
+const JAPAN_SHOUTS: &str = "m163a1a/jp-dbl-hits.bin";
 /// The releases whose gallery (crowd) banks have every call the US crowd makes: the Japanese singles banks lack one
 /// shout key (`gallery_banks_have_every_call`).
 const GALLERY: &[Release] = &[Release::Us, Release::Europe];
@@ -562,6 +566,12 @@ fn shouts_match_the_game() {
             // ponytail: its two reaction voices (73608, 75591) unchecked, no view recording of that run
             let Some((sure, banks, dives, whiffs, calls, _)) = shouts("m169/eu-hits.bin", "m169/spu_eu_late.csv", &disc) else { return };
             assert!(sure >= 6 && banks == 4 && dives == 6 && whiffs == 4 && calls == 0);
+            continue;
+        }
+        if disc.release == Release::Japan {
+            // ponytail: its three reaction voices (37766, 39652, 46393) unchecked, no view recording of that run
+            let Some((sure, banks, dives, whiffs, calls, _)) = shouts(JAPAN_SHOUTS, "m163a1a/spu_jp_dbl.csv", &disc) else { return };
+            assert!(sure >= 12 && banks == 4 && dives == 3 && whiffs == 1 && calls == 2);
             continue;
         }
         let Some((sure, banks, dives, whiffs, calls, reactions)) = shouts("hits_s05.bin", "spu_s05.csv", &disc) else { return };
