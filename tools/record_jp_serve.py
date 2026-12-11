@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""record_ai_serve.py for the Japanese release (SCPS-15113, B1106): the singles kind lock, serve choices and serve
-contact pick from a save-state load, in the same file format, so ai_serve.rs reads both. Boot it as record_jp.py says.
-Usage: record_jp_serve.py <slot> <frames> <out.bin>; HST_AI and HST_SERVE_ERROR as below (the Japanese table: its
-records are 0x110 bytes at 0x319600).
+"""record_ai_serve.py for the Japanese release (SCPS-15113, B1106): the singles kind lock, the singles and doubles
+serve choices and the serve contact pick from a save-state load, in the same file format, so ai_serve.rs reads both.
+Boot it as record_jp.py says. Usage: record_jp_serve.py <slot> <frames> <out.bin>, from a singles or a doubles state
+(fixtures/b1122/jp-bot-doubles.p2s: both serve states are hooked); HST_AI and HST_SERVE_ERROR as below (the Japanese
+table: its records are 0x110 bytes at 0x319600).
 
 The Japanese addresses: the hooked routines found by matching the US ones' instructions with immediates and jump
 targets masked (one exact match each): generator draw 0x19e730, kind lock 0x364820, singles serve state 0x3ca720,
-contact pick 0x360760 (the doubles serve state, 0x3d0550, isn't hooked: no Japanese doubles state yet). The AI
-generator, globals and ball path sit 0x1900 above the US ones, the rally block 0x2140 above. The player record
+contact pick 0x360760, doubles serve state 0x3d0550 (B1122: its player and globals reads move as the singles one's).
+The AI generator, globals and ball path sit 0x1900 above the US ones, the rally block 0x2140 above. The player record
 (record_jp.py): +0x12b0.. as in the US; the US +0x3d60.. and +0x3ec0.. sit 0x290 lower, +0x3f90.. 0x2a0 lower; the
 TParam copy's serve heights (*(AI+8)) 0x30 lower. The singles AI object is laid out as the US one. The record
 offsets stay the US ones.
@@ -43,7 +44,8 @@ CODE, DATA, SNAP, SCRATCH, BUF, END = 0x1e00000, 0x1e07000, 0x1e08000, 0x1e10000
 PTR, CNT = DATA, DATA + 4
 REC, PATH = 0x380, 0x1200
 # tag: (address, deref a1/a2/a3, keep mask: 1 draws, 2 returns 0, 4 player +0x3ec4 == 1, 8 state byte changed, path)
-HOOKS = {1: (0x364820, "12", 1 | 4, False), 2: (0x3ca720, "12", 1 | 4 | 8, False), 4: (0x360760, "3", 2, True)}
+HOOKS = {1: (0x364820, "12", 1 | 4, False), 2: (0x3ca720, "12", 1 | 4 | 8, False), 3: (0x3d0550, "12", 1 | 4 | 8, False),
+         4: (0x360760, "3", 2, True)}
 GOING = 0x3c34   # the player's +0x3ec4 (US)
 
 
@@ -131,7 +133,10 @@ def counter(first, second):
 slot, want, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 p = Pine()  # the hooks log every frame themselves: any speed, no lock-step
 p.load_state(slot)
-time.sleep(0.3)
+# the load lands late: patches written before it are overwritten by the state's own RAM and the clock jumps (B1122)
+time.sleep(1)
+t0 = p.read32(VSYNC)
+while p.read32(VSYNC) - t0 < 5: time.sleep(0.05)
 gm0 = p.read32(GM_PTR)
 installed = []
 # HST_AI=k:row:level[,...] (P116, as record_ai_rally.py): player k's AI takes table row `row` and level byte, e.g. a
@@ -172,8 +177,10 @@ for tag, (at, *_rest) in HOOKS.items():
     patch(at, CODE + 0x1000 * tag, lambda a, b, tag=tag: entry(tag, a, b))
 v0 = p.read32(VSYNC)
 try:
-    while p.read32(VSYNC) - v0 < want and p.read32(PTR) < END - 0x40000 and p.read32(GM_PTR) == gm0:
+    while (now := p.read32(VSYNC)) >= v0 and now - v0 < want and p.read32(PTR) < END - 0x40000 and p.read32(GM_PTR) == gm0:
         time.sleep(0.5)
+    if now < v0:
+        sys.exit("the frame clock went back: the state load landed after the patches, re-run")
 finally:
     for at, a, b in reversed(installed):
         p.write32(at + 4, b)
