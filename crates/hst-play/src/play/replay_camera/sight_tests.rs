@@ -183,3 +183,44 @@ fn blind_picks_give_way_and_the_match_runs_the_same() {
     }
     assert_ne!(walled, plain, "no pick turned down");
 }
+
+/// A view looking along `forward` from `eye` (game space, up −y), with horizontal half-angle `fov`.
+fn looking(eye: Vec3, forward: Vec3, fov: f32) -> hst_sim::camera::View {
+    let f = forward.normalize();
+    let right = Vec3::NEG_Y.cross(f).normalize();
+    let down = f.cross(right);
+    hst_sim::camera::View {
+        rot: [right.to_array(), down.to_array(), f.to_array()],
+        eye: eye.to_array(),
+        fov,
+    }
+}
+
+/// B1135: a clear sight line isn't enough: a shot whose frame holds neither the ball nor any player (a tracking shot
+/// swung off the play) is blind too; one that frames a player's feet or chest but not the ball still sees the play.
+#[test]
+fn a_view_that_frames_no_play_is_blind() {
+    let s = studio();
+    let ball = Vec3::new(1.0, -1.0, 5.0);
+    let feet = [Vec3::new(3.0, 0.0, -12.0), Vec3::new(-3.0, 0.0, 12.0)];
+    let eye = Vec3::new(-7.0, -4.0, -7.0);
+    let at = |p: Vec3| looking(eye, p - eye, 0.3);
+    assert_eq!(s.blind_view(&at(ball), ball, &feet), None);
+    // off to the side of everything: the sight lines are clear, the frame is empty
+    let away = at(Vec3::new(-20.0, -1.0, 25.0));
+    assert_eq!(s.blind(eye, ball, &feet), None);
+    assert_eq!(s.blind_view(&away, ball, &feet), Some(Blind::Frame));
+    // straight away from the play: everything is behind the lens
+    let back = looking(eye, Vec3::new(-1.0, 0.0, -1.0), 1.2);
+    assert_eq!(s.blind_view(&back, ball, &feet), Some(Blind::Frame));
+    // a player's chest alone in frame
+    assert_eq!(s.blind_view(&at(feet[1] - Vec3::Y), ball, &feet), None);
+    // the frame is 4:3: just above it, a player on the centre line doesn't count
+    let high = looking(eye, (feet[1] - eye).normalize() + Vec3::NEG_Y * 0.35, 0.3);
+    assert_eq!(s.blind_view(&high, feet[1] + Vec3::X * 50.0, &[feet[1]]), Some(Blind::Frame));
+    // scenery still comes first, and a disc court checks nothing
+    let behind = Vec3::new(3.0, -1.5, 25.0);
+    let walled = looking(behind, ball - behind, 0.3);
+    assert_eq!(s.blind_view(&walled, ball, &feet), Some(Blind::Ball));
+    assert_eq!(ReplaySight::default().blind_view(&away, ball, &feet), None);
+}
