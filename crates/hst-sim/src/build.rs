@@ -186,6 +186,18 @@ impl Build {
         !self.us()
     }
 
+    /// The crisp racket tone on a clean, well-timed stroke: its volume, and whether every serve can play it (the
+    /// US rule plays it on a serve only with one player or after a strong toss).
+    pub fn crisp(self) -> (i32, bool) {
+        if self.us() { (0x62, false) } else { (0x20, true) }
+    }
+
+    /// How many applause shouts (gallery program 5's keys) take turns in a match of `players`: the Japanese
+    /// singles crowd has two (its singles banks have no third), every other crowd three.
+    pub fn applause_shouts(self, players: u32) -> i32 {
+        if self == Build::Japan && players == 2 { 2 } else { 3 }
+    }
+
     /// The ball's speed in km/h as the strike pop-up, the CONK sound, the smash bounce and the statistics read it
     /// (`crate::sound::kmh` in the US build).
     pub fn kmh(self, vel: [f32; 3]) -> f32 {
