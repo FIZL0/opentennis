@@ -488,6 +488,26 @@ impl Feet {
         self.groups -= 1;
     }
 
+    /// The debris as an instant replay's slow motion shows it `t` (0 to 1) of the way from this tick to `next`: each
+    /// live bit's place, speed and size go that share of the way to those of `next`'s bit in the same slot, and a
+    /// clod that got down onto the court is gone. A group `next` throws shows only from its tick on.
+    pub fn between(&self, next: &Feet, t: f32) -> [[Bit; BITS]; GROUPS] {
+        let mix = |a: f32, b: f32| (F(a) + (F(b) - a) * t).0;
+        let mut out = self.bits;
+        let shared = self.groups.min(next.groups);
+        for ((group, to), kind) in out.iter_mut().zip(&next.bits).zip(self.kinds).take(shared) {
+            for (s, n) in group.iter_mut().zip(to).filter(|(s, _)| s.alive) {
+                s.m[3] = std::array::from_fn(|k| mix(s.m[3][k], n.m[3][k]));
+                s.vel = std::array::from_fn(|k| mix(s.vel[k], n.vel[k]));
+                s.size = mix(s.size, n.size);
+                if kind == 0 {
+                    s.alive = s.m[3][1] < 0.0;
+                }
+            }
+        }
+        out
+    }
+
     fn push(&mut self, u: Puff) {
         if self.puffs.len() >= PUFFS {
             self.puffs.remove(0);

@@ -11,7 +11,8 @@
 
 use hst_data::{exe, fixture};
 use hst_sim::build::Build;
-use hst_sim::foot::{Bit, Feet, Runner};
+use hst_sim::foot::{BITS, Bit, Feet, Runner};
+use hst_sim::ps2::F;
 
 fn f(b: &[u8], o: usize) -> f32 {
     f32::from_le_bytes(b[o..o + 4].try_into().unwrap())
@@ -75,10 +76,12 @@ fn state(fr: &[u8], build: Build) -> Feet {
     feet
 }
 
-/// The live fields of every bit alive in `want` (by its group's kind), and every alive flag.
+/// The live fields of every bit alive in `want` (by its group's kind), and every alive flag, in `want`'s groups. The
+/// slots past the group count are left out: in slow motion the game keeps the last tick's groups there, two groups up
+/// (`us_dive_17010.bin`), but nothing ages, counts or draws them, and a throw rewrites a slot whole.
 fn debris_key(a: &Feet, want: &Feet) -> (usize, [i32; 3], Vec<Vec<u32>>) {
     let mut v = vec![];
-    for g in 0..3 {
+    for g in 0..want.groups.min(3) {
         for (s, w) in a.bits[g].iter().zip(&want.bits[g]) {
             v.push(vec![s.alive as u32]);
             if w.alive {
@@ -118,19 +121,24 @@ fn runners(fr: &[u8]) -> Vec<Runner> {
 
 /// Every frame of `fixtures/b1131/<name>` on the European tuning `t`, played by `build`: the debris after the port's
 /// tick matches the game's (the dive's sound-generator draws found by skipping up to 400 words other callers took
-/// first; a frame the game didn't update is let through). Returns the dives thrown and the bit-frames checked.
-fn replay(t: &exe::Foot, name: &str, kind: usize, build: Build, data: &[u8]) -> Result<(usize, usize), String> {
+/// first; a frame the game didn't update is let through; slow-motion frames between ticks: `slow_motion`). Returns the
+/// dives thrown, the bit-frames checked at ticks and between them.
+fn replay(t: &exe::Foot, name: &str, kind: usize, build: Build, data: &[u8]) -> Result<(usize, usize, usize), String> {
     let mut t = t.clone();
     let court = i(data, 0) as usize;
     // the dirt recordings turn the court's grass off and clay on
     (t.courts[court].grass, t.courts[court].clay) = (kind == 1, kind == 0);
     assert_eq!((data.len() - 8) % FRAME, 0, "{name}: not whole frames");
     let frames: Vec<&[u8]> = data[8..].as_chunks::<FRAME>().0.iter().map(|s| s.as_slice()).collect();
-    let (mut thrown, mut alive) = (0, 0);
+    let (mut thrown, mut alive, mut blended) = (0, 0, 0);
+    // the last frame shown at a whole tick, and the slow-motion frames shown since, between it and the next
+    let (mut whole, mut slowed) = (0, vec![]);
     for k in 1..frames.len() {
         let (fr, prev) = (frames[k], frames[k - 1]);
         assert_eq!(i(fr, 0), i(prev, 0) + 1, "{name} frame {k}: gap");
         let mut feet = state(prev, build);
+        let held = state(frames[whole], build);
+        (feet.bits, feet.groups) = (held.bits, held.groups);
         let want = state(fr, build);
         let runners = runners(fr);
         let wkey = debris_key(&want, &want);
@@ -154,9 +162,18 @@ fn replay(t: &exe::Foot, name: &str, kind: usize, build: Build, data: &[u8]) -> 
         if let Some(one) = (0..if diving { 400 } else { 1 }).map(tick).find(|one| debris_key(one, &want) == wkey) {
             thrown += (one.groups > before || one.kinds != feet.kinds) as usize;
             alive += one.bits.iter().flatten().filter(|s| s.alive).count();
+            blended += slow_motion(name, &held, &want, whole, &slowed, &frames, build)?;
+            (whole, slowed) = (k, vec![]);
             continue;
         }
         if debris_key(&feet, &want) == wkey {
+            (whole, slowed) = (k, vec![]);
+            continue;
+        }
+        // a slow-motion replay frame between ticks: the game keeps the last tick's groups two groups up
+        let kept = |g: usize| DB + 0x90 * BITS * g..DB + 0x90 * BITS * (g + 1);
+        if (1..=2).contains(&held.groups) && (0..held.groups).all(|g| fr[kept(g + 2)] == frames[whole][kept(g)]) {
+            slowed.push(k);
             continue;
         }
         let (got, w) = (debris_key(&tick(0), &want), wkey);
@@ -167,7 +184,29 @@ fn replay(t: &exe::Foot, name: &str, kind: usize, build: Build, data: &[u8]) -> 
         }
         return Err(msg);
     }
-    Ok((thrown, alive))
+    Ok((thrown, alive, blended))
+}
+
+/// The slow-motion frames `slowed` between the ticks shown at frame `whole` (`held`) and the next (`next`) show the
+/// debris that share of the way between them (`Feet::between`): the same bits alive, each within a few ulps of a metre
+/// from the port's position and size (the draws only have to look right). Returns the bit-frames checked.
+fn slow_motion(name: &str, held: &Feet, next: &Feet, whole: usize, slowed: &[usize], frames: &[&[u8]], build: Build) -> Result<usize, String> {
+    let n = slowed.len() as u32 + 1;
+    let near = |a: f32, b: f32| (F(a) - b).0.abs() <= 2e-6;
+    let mut checked = 0;
+    for (j, &k) in (1..).zip(slowed) {
+        let (got, want) = (held.between(next, (F(j as f32) / n as f32).0), state(frames[k], build));
+        for (g, (got, want)) in got.iter().zip(&want.bits).enumerate().take(held.groups) {
+            for (s, (a, b)) in got.iter().zip(want).enumerate() {
+                let close = a.m[3][..3].iter().zip(&b.m[3][..3]).all(|(&x, &y)| near(x, y)) && near(a.size, b.size);
+                if a.alive != b.alive || b.alive && !close {
+                    return Err(format!("{name} frame {k} ({j}/{n} after frame {whole}): group {g} bit {s}: got {} {:?} {}, want {} {:?} {}", a.alive, a.m[3], a.size, b.alive, b.m[3], b.size));
+                }
+                checked += b.alive as usize;
+            }
+        }
+    }
+    Ok(checked)
 }
 
 #[test]
@@ -184,7 +223,7 @@ fn a_european_dive_throws_the_games_debris() {
             fixture::skip(format_args!("b1131/{name} absent, skipped"));
             continue;
         };
-        let (thrown, alive) = replay(&t, name, kind, Build::Europe, &data).unwrap_or_else(|e| panic!("{e}"));
+        let (thrown, alive, _) = replay(&t, name, kind, Build::Europe, &data).unwrap_or_else(|e| panic!("{e}"));
         eprintln!("{name}: {thrown} throws, {alive} bit-frames");
         assert!(thrown > 0 && alive > 100, "{name}: no debris");
         // the clods' fall is what 50 Hz changes: played at 60 Hz they leave the game's path
@@ -195,8 +234,9 @@ fn a_european_dive_throws_the_games_debris() {
 }
 
 /// The same check on the US disc (`fixtures/b1131/us_dive_<from>.bin`: `FOOT_DEBRIS=dirt FOOT_FROM=<from>
-/// record_foot.py 5 <n> … extras` from the US bot match, four replayed dives): the dive
-/// throw's share of the dive length is the same single-precision 0.3 on both builds.
+/// record_foot.py 5 <n> … extras` from the US bot match, six replayed dives; `17010`'s two play in the replay's slow
+/// motion, the frames between its ticks showing the debris part of the way to the next, B1132): the dive throw's
+/// share of the dive length is the same single-precision 0.3 on both builds.
 #[test]
 fn a_us_dive_throws_the_games_clods() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -206,14 +246,15 @@ fn a_us_dive_throws_the_games_clods() {
     let mut iso = disc.iso();
     let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
     let t = exe::Game::new(&cnf, &bin).unwrap().foot();
-    for from in [14150, 15230, 18380, 19560] {
+    for from in [14150, 15230, 17010, 18380, 19560] {
         let name = format!("us_dive_{from}.bin");
         let Ok(data) = fixture::read(format!("{root}/fixtures/b1131/{name}")) else {
             fixture::skip(format_args!("b1131/{name} absent, skipped"));
             continue;
         };
-        let (thrown, alive) = replay(&t, &name, 0, Build::Us, &data).unwrap_or_else(|e| panic!("{e}"));
-        eprintln!("{name}: {thrown} throws, {alive} bit-frames");
+        let (thrown, alive, blended) = replay(&t, &name, 0, Build::Us, &data).unwrap_or_else(|e| panic!("{e}"));
+        eprintln!("{name}: {thrown} throws, {alive} bit-frames, {blended} in slow motion");
+        assert!(from != 17010 || blended > 1000, "{name}: no slow-motion frames checked");
         assert!(thrown > 0 && alive > 100, "{name}: no debris");
     }
 }
