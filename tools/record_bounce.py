@@ -11,7 +11,10 @@ BOUNCE_RAIN=<weather> (2/3 rain) writes every game of the match's weather schedu
 the start, so the game's own weather change brings the rain at the next point (poking only the current weather byte
 doesn't run that change, and the court never gets wet: R1 journal); a third model (the bounce object's run/spray, +0x54) is then recorded
 after the other two, its counts after theirs in the header. BOUNCE_LOBS=1,3 forces those players' strokes to lobs
-every frame (research/smash_mark_rec.py), so the other team smashes: smash landings in a bot match."""
+every frame (research/smash_mark_rec.py), so the other team smashes: smash landings in a bot match. BOUNCE_DRY=<vsync>
+dries the court every frame from that vsync on (the run object's +0xa090 and the bounce object's wet flag +0xd13 to 0,
+its raises-dust flag +0xd12, which rain clears, to 1: only for a court that raises dust, like court 6): a smash already
+hit in rain then lands as on a dry court, raising the dust cloud (B1126)."""
 import os, struct, sys, time
 from pine import Pine
 import rec
@@ -28,7 +31,8 @@ bo, ball = p.read32(p.read32(CE_PTR) + 0x71c), p.read32(gm + 0x88)
 r = [(bo, 0xfc0), (fx, 0x100), (ball, 0x290)]
 head = [p.read32(COURT)]
 models = []
-RAIN, LOBS = os.environ.get("BOUNCE_RAIN"), [int(k) for k in os.environ.get("BOUNCE_LOBS", "").split(",") if k]
+RAIN, DRY = os.environ.get("BOUNCE_RAIN"), int(os.environ.get("BOUNCE_DRY", "0"))
+LOBS = [int(k) for k in os.environ.get("BOUNCE_LOBS", "").split(",") if k]
 for off in (0x50, 0x74) + ((0x54,) if RAIN else ()):
     m = p.read32(bo + off)
     mor, mta = p.read32(p.read32(m) + 0xc), p.read32(p.read32(m + 12) + 0xc)
@@ -47,7 +51,13 @@ if RAIN:
         p.write32(gm + 0xd8 + k, int(RAIN) * 0x01010101 if k < 64 else p.read32(gm + 0xd8 + k) & ~0xff | int(RAIN))
 
 
+run = p.read32(p.read32(CE_PTR) + 0x720)
+
+
 def poke():
+    if DRY and p.read32(VSYNC) >= DRY:
+        p.write32(run + 0xa090, 0)
+        p.write32(bo + 0xd10, p.read32(bo + 0xd10) & 0xffff | 0x10000)
     for k in LOBS:
         if p.read32(pl[k] + 0x3ec4) < 0x80000000 and p.read32(pl[k] + 0x3ee4) != 4:
             p.write32(pl[k] + 0x3ee4, 4)

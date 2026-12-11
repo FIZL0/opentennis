@@ -252,13 +252,24 @@ fn bounces_fifty() {
     assert!(seen.marks >= 8 && seen.rings >= 8 && seen.craters == 0, "{seen:?}");
 }
 
-/// Smash landings (`fixtures/b1126/smash_eu.bin`: `BOUNCE_LOBS=1,3 tools/record_bounce.py 9 …` from a state saved as a
-/// player locked a smash, the far team's strokes forced to lobs): the court's crater model plays at the European
-/// rate like the ring, its model, morph and alpha keys at 96 ticks a frame, with the dust cloud drifting as at 60 Hz.
+/// A smash landing on a wet court (`fixtures/b1126/wet_smash_eu.bin`: `BOUNCE_RAIN=3 BOUNCE_LOBS=1,3
+/// tools/record_bounce.py 8 900` from a state saved in rain some 260 frames before a far player's smash lands, the far
+/// team's strokes forced to lobs): the court's crater model plays at the European rate like the ring, its model,
+/// morph and alpha keys at 96 ticks a frame, and the doubled wet puff it raises lives and rises as at 60 Hz.
 #[test]
-fn smash_landing_fifty() {
-    let Some((data, disc)) = recording_in("b1126", "smash_eu.bin") else { return };
-    let seen = bounce_case(&data, &disc, false);
+fn wet_smash_landing_fifty() {
+    let Some((data, disc)) = recording_in("b1126", "wet_smash_eu.bin") else { return };
+    let seen = bounce_case(&data, &disc, true);
+    assert!(seen.craters >= 1 && seen.crater_frames >= 40 && seen.wet_puffs >= 1, "{seen:?}");
+}
+
+/// A dry smash landing (`fixtures/b1126/dry_smash_eu.bin`: as [`wet_smash_landing_fifty`]'s, with `BOUNCE_DRY=72950`
+/// clearing the court's wet state after the smash is hit and before it lands): the crater as there, and the dust
+/// cloud it raises lives, grows, fades and drifts as at 60 Hz (whole frames).
+#[test]
+fn dry_smash_landing_fifty() {
+    let Some((data, disc)) = recording_in("b1126", "dry_smash_eu.bin") else { return };
+    let seen = bounce_case(&data, &disc, true);
     assert!(seen.craters >= 1 && seen.crater_frames >= 40 && seen.dust_frames >= 10, "{seen:?}");
 }
 
@@ -272,9 +283,12 @@ fn wet_court_fifty() {
     assert!(seen.sprays >= 8 && seen.spray_frames >= 80 && seen.wet_puffs >= 8, "{seen:?}");
 }
 
-// the bounce object's dust cloud (a puff record: life, position +0x10, size +0x20, alpha +0x28) and its speed
-const DUST: usize = 0xe70;
-const DUST_SPEED: usize = 0xec0;
+// the bounce object's crater matrix (side, up, forward, position), its dust cloud (a puff record: life, position
+// +0x10, size +0x20, alpha +0x28) and the cloud's drift direction and speed
+const CRATER_AT: usize = 0xe70;
+const DUST: usize = 0xec0;
+const DUST_DIR: usize = 0xf40;
+const DUST_SPEED: usize = 0xf50;
 
 /// What a bounce recording showed: marks made, rings, sprays and craters started (and the frames each was checked).
 #[derive(Debug, Default)]
@@ -426,7 +440,11 @@ fn bounce_case(data: &[u8], disc: &fixture::Disc, spray: bool) -> Seen {
         } else {
             assert_eq!(b.crater.live, crater_live, "frame {n} crater live");
             if crater_live {
-                seen.craters += (b.crater.times()[1] == 0.0) as usize;
+                if b.crater.times()[1] == 0.0 {
+                    seen.craters += 1;
+                    let want: Vec<u32> = (0..16).map(|k| f(o, CRATER_AT + 4 * k).to_bits()).collect();
+                    assert_eq!(b.crater_at.as_flattened().iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want, "frame {n} crater matrix");
+                }
                 model_matches(&b.crater, &crater_wt, &s[m1..], &format!("frame {n} crater"));
                 seen.crater_frames += 1;
             }
@@ -440,8 +458,9 @@ fn bounce_case(data: &[u8], disc: &fixture::Disc, spray: bool) -> Seen {
             }
         } else {
             assert_eq!(b.dust.is_some(), dust, "frame {n} dust");
-            if let Some((d, _, speed)) = &b.dust {
+            if let Some((d, dir, speed)) = &b.dust {
                 assert_eq!(bits(d.pos), bits(v4(o, DUST + 0x10)), "frame {n} dust pos");
+                assert_eq!(bits(*dir), bits(v4(o, DUST_DIR)), "frame {n} dust drift");
                 assert_eq!((d.life, d.size.to_bits(), d.alpha.to_bits(), speed.to_bits()), (i(o, DUST), f(o, DUST + 0x20).to_bits(), f(o, DUST + 0x28).to_bits(), f(o, DUST_SPEED).to_bits()), "frame {n} dust");
                 seen.dust_frames += 1;
             }
