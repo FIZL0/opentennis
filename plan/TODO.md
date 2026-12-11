@@ -46,7 +46,6 @@ hst-data and hst-oracle in the crate's `tests/`; hst-base, hst-play and hst in-m
 - [ ] **B1119** (follow-up, normal) Japanese crowd: a few key 3 cheer tones in fixtures/m163a1a/jp-hits.bin key on at levels no stand gives, some after the crowd is hushed (frames 1285, 4947, 5438, 6617); find what plays them and check them in gallery_matches_the_game (journal 2026-12-10-b1109) | files: crates/hst-sim/src/sound.rs, crates/hst-sim/tests/sound.rs | after: B1109 | test: sound
 - [ ] **B1120** (follow-up, normal) Japanese players' shouts: record a Japanese doubles match with its voice banks (record_sound.py ... hits plus its SPU bank list) and run shouts_match_the_game on the Japanese disc, which it skips today | files: crates/hst-sim/tests/sound.rs, tools/record_sound.py | after: B1109 | test: sound
 - [ ] **B1121** (follow-up, normal) Japanese singles gallery banks (galsg) lack shout 5 key 2 on every court: find what the Japanese crowd plays instead and make sound::Gallery skip or swap it on that build | files: crates/hst-sim/src/sound.rs, crates/hst-sim/tests/sound.rs | after: B1109 | test: sound
-- [ ] **T163** (follow-up, normal) Japanese live-ball test replays one recording: drop the second recording and agreeing_frames now that tools/record_p2m2.py only keeps between-update samples (T160); keep jp-bot-match.bin (T160 run1), no allowance | files: crates/hst-sim/tests/live.rs | after: T160
 ### Stretch
 
 ### Lowest priority (user 2026-10-07: creatures, NPCs, ball-hit obstacles after everything else)
