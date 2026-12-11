@@ -217,7 +217,10 @@ fn tournament_to_select_keeps_the_bar() {
             m.tour_record(at, 0, [1, 0], [[4, 0, 0, 0, 0], [1, 0, 0, 0, 0]], &mut vec![]);
         }
         (0..60).for_each(|_| _ = frame(&m, &mut s));
-        to_select(&mut m, &mut s, &format!("{at}: Tournament"), |m| press(m, |k| k.ok = true));
+        to_select(&mut m, &mut s, &format!("{at}: Tournament"), |m| {
+            press(m, |k| k.ok = true);
+            assert!(m.tour.pick.is_some(), "{at}: the cup's select, not Match's");
+        });
     });
 }
 
@@ -260,7 +263,8 @@ fn settings_tabs_keep_the_bar() {
 }
 
 
-/// B1127: Match's page → Singles and → Doubles keeps the bar on every window, the touch Back button too.
+/// B1127: Match's page → Singles and → Doubles keeps the bar on every window, the touch Back button too, and so does
+/// ○ taking 1P off its seat.
 #[test]
 fn match_to_select_keeps_the_bar_by_taps() {
     for down in [false, true] {
@@ -271,7 +275,13 @@ fn match_to_select_keeps_the_bar_by_taps() {
             if down {
                 press(&mut m, |k| k.down = true);
             }
-            to_select_only(&mut m, &mut s, &format!("{at}: Match, Doubles {down}"), |m| press(m, |k| k.ok = true));
+            let at = format!("{at}: Match, Doubles {down}");
+            to_select_only(&mut m, &mut s, &at, |m| press(m, |k| k.ok = true));
+            // ○ takes 1P off its seat under the same bar (a second ○ goes home, B331: no slide back to Match's page)
+            let want = bar(&frame(&m, &mut s));
+            press(&mut m, |k| k.back = true);
+            assert_eq!(m.screen, Screen::Chars, "{at}: 1P off its seat");
+            same_bar(&m, &mut s, &want, &format!("{at}: 1P off its seat"));
         });
     }
 }

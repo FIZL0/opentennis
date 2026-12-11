@@ -97,16 +97,14 @@ pub(super) fn chip_y(drop: f32) -> Option<f32> {
     CHIP.get().map(|_| CHIP_Y + drop)
 }
 
-/// B1127: whether `q` is part of the touch Back button (`Draw::back_button`: its pill, arrow and word), wherever a
-/// dropped band (`dropped`) moved it down: the slide between two pages that both show it leaves it where it is.
+/// B1127: whether `q` is part of the touch Back button (`Draw::back_button`: its pill with its rim, arrow and word): the
+/// slide between two pages that both show it leaves it where it is. The button shows only with the touch pad put away,
+/// where no band drops, so it is always in its own box.
 pub(super) fn back_button_quad(q: &super::Quad) -> bool {
     let [x, y, w, h] = BACK_BOX;
     let [qx, qy, qw, qh] = q.dst;
-    q.anchor == Anchor::Sides && qx >= x - 2.0 && qx + qw <= x + w + 4.0 && qy >= y - 4.0 && qy + qh <= y + h + 8.0 + BACK_DROP_MAX
+    q.anchor == Anchor::Sides && qx >= x - 2.0 && qx + qw <= x + w + 4.0 && qy >= y - 4.0 && qy + qh <= y + h + 8.0
 }
-
-/// B1127: the most a dropped band (`dropped`) moves the touch Back button down: past the touch pad's shoulder row.
-const BACK_DROP_MAX: f32 = 90.0;
 
 /// F53: runs `f` (a frame's drawing) with the title bar showing `chip` (Just me / Friends here / Online) in a white
 /// pill right of its tab: a page opened from a Clubhouse mode tile says who's playing.
