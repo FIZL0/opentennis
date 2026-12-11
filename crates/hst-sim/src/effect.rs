@@ -146,7 +146,8 @@ impl Effect {
         self.alpha.apply(&mut self.alphas, 1.0);
     }
 
-    /// One frame: advance every channel; past the morph length the effect resets to 0 and ends (unless held).
+    /// One frame: advance every channel; once both the morph and the alpha track are past their ends the effect resets
+    /// to 0 and ends (unless held): a fade longer than the morph keeps it drawn (the spray's, B1126).
     pub fn tick(&mut self) {
         if !self.live {
             return;
@@ -156,7 +157,7 @@ impl Effect {
         self.morph.apply(&mut self.weights, 0.0);
         self.alpha.clock.tick(self.alpha.length);
         self.alpha.apply(&mut self.alphas, 1.0);
-        if !self.looping && !self.hold && self.morph.clock.done(self.morph.length) {
+        if !self.looping && !self.hold && self.morph.clock.done(self.morph.length) && self.alpha.clock.done(self.alpha.length) {
             self.live = false;
             self.set_zero();
         }
@@ -776,9 +777,10 @@ pub const MARKS: usize = 20;
 pub const MARK_LIFE: i32 = 1800;
 const PUFFS: usize = 2;
 const PUFF_LIFE: i32 = 20;
-/// A wet court's first-bounce puff starts this big (a dry one 0.15) and every puff rises 0.01 a frame (Y-down).
+/// A wet court's first-bounce puff starts this big (a dry one 0.15) and every puff moves 0.01 a frame along +y (the
+/// game's y points down, so toward and into the court: recorded on the European disc, B1126).
 const WET_PUFF: f32 = 0.25;
-const WET_RISE: f32 = -0.01;
+const WET_RISE: f32 = 0.01;
 
 /// A ball mark on the court: a ground quad stretched along the bounce by the ball's level speed.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
