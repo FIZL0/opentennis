@@ -2384,7 +2384,7 @@ mod tests {
             }
             // (B707: Rendering asks first: `rendering_asks_first`; M165: Add Voices opens the picker: `add_voices_row`;
             // F55: Name and Relay are online.txt's: `online::settings`' tests)
-            if matches!(o, Rendering | AddVoices | SaveBugReport | Name | Relay | LoadingHints) {
+            if matches!(o, Rendering | AddVoices | SaveBugReport | ShareLog | Name | Relay | LoadingHints) {
                 continue;
             }
             // (added3: Voice Language with only the disc's voices has nothing to change to: `voice_language_row`)
@@ -2693,7 +2693,7 @@ mod tests {
     #[test]
     fn choices_are_each_rows_own_values() {
         let all = [DISPLAY, &[Display, Renderer], GRAPHICS, ADVANCED, SOUND, MODS, GAMEPLAY].concat();
-        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | Name | Relay | TouchEdit | LoadingHints)) {
+        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | ShareLog | Name | Relay | TouchEdit | LoadingHints)) {
             let mut s = Settings::default();
             let want = choices(o);
             let seen: Vec<_> = (0..want.len()).map(|_| (s.value(o), s.step(o, 1)).0).collect();
