@@ -27,12 +27,13 @@ fn root() -> &'static str {
 }
 
 /// The AI parameter table (AIParam.csv) of each disc present that plays the recordings, by disc: the US and
-/// European discs. Not the Japanese disc: no recording of its game, and its AI/shot tuning differs.
+/// European discs. Not the Japanese disc: these recordings are of the US game, and its AI/shot tuning differs (its
+/// own recording plays in [`jp_singles_rally_matches_the_game`]).
 fn tables() -> Vec<(&'static str, Vec<AiParams>)> {
     let mut all = Vec::new();
     for disc in discs::present() {
         if disc.release == hst_data::exe::Release::Japan {
-            eprintln!("skipped on {}: no AI recording of its game; its AI/shot tuning differs", disc.name());
+            eprintln!("skipped on {}: US recordings; its own plays in jp_singles_rally_matches_the_game", disc.name());
             continue;
         }
         let data = disc.iso().read("PCDATA/PCDATA.XB").unwrap();
@@ -62,6 +63,22 @@ fn per_disc(test: fn()) {
 /// [`tables`] (the probes); None without the disc.
 fn table() -> Option<Vec<AiParams>> {
     DISC_TABLE.with(|c| c.borrow().clone()).or_else(|| tables().into_iter().next().map(|(_, t)| t))
+}
+
+/// Where the AIParam table a recording ran on sits in its game's RAM, and how long its records are: the Japanese
+/// recordings (`jp-` in the name, `tools/record_jp_rally.py`) 0x319600 with 0x110-byte records, the rest the US
+/// table.
+fn layout(name: &str) -> (u32, u32) {
+    if name.contains("jp-") { (0x319600, 0x110) } else { (TABLE, RECORD) }
+}
+
+/// The Japanese disc's AI parameter table, in the US columns; None without that disc.
+fn jp_table() -> Option<Vec<AiParams>> {
+    let disc = discs::present().into_iter().find(|d| d.release == hst_data::exe::Release::Japan)?;
+    let data = disc.iso().read("PCDATA/PCDATA.XB").unwrap();
+    let arc = Archive::parse(&data).unwrap();
+    let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).unwrap();
+    Some(AiParams::table(&hst_data::columns::us_layout(&e.name, arc.read(e).unwrap())))
 }
 
 fn u32_at(b: &[u8], o: usize) -> u32 {
@@ -380,6 +397,10 @@ fn call(name: &str, e: &[u8], x: &[u8], mt0: &Mt, row: &AiParams, tag: u32, sing
         r.stash = [0.0; 4];
     }
     let mut b = body(e);
+    if name.contains("jp-") {
+        // the Japanese game's rules (its smash search takes a stand spot behind the baseline too)
+        b.build = hst_sim::build::Build::Japan;
+    }
     let mut w = world(e);
     // The copy's entries aren't recorded on entry: taken this frame they are the path's first `count`; an older
     // copy is only ever replaced, so its count is all that shows.
@@ -523,7 +544,8 @@ fn replay(name: &str, tag: u32) -> Option<(usize, [usize; 4])> {
         }
         n += 1;
         let at = format!("{name} v{} #{n}", u32_at(e, 8));
-        let row = &table[((u32_at(e, A + 0xc) - TABLE) / RECORD) as usize];
+        let (base, record) = layout(name);
+        let row = &table[((u32_at(e, A + 0xc) - base) / record) as usize];
         // the dispatcher: receive in state 2, NET/BASE by style in state 3
         let want = match e[A + 0x54] {
             _ if tag == 4 => 4,
@@ -859,6 +881,27 @@ fn singles_receive_matches_the_game_on() {
         let Some(n) = replay(name, 1) else { return };
         eprintln!("{name}: calls, per substate {n:?}");
     }
+}
+
+/// B1123: the singles receive, NET and BASE routines of the Japanese game (SCPS-15113) call by call, against its
+/// bot-only singles match (`fixtures/m163a1a/jp-bot-intro.p2s`, Eleanor vs Jun, both CPUs) recorded with
+/// `tools/record_jp_rally.py 8 6000 fixtures/b1123/jp-rally-singles.bin`: the Japanese regions copied into the US
+/// record layout, the rows from the Japanese table. Runs on the Japanese disc only.
+#[test]
+fn jp_singles_rally_matches_the_game() {
+    let name = "b1123/jp-rally-singles.bin";
+    // discs::present says why when the Japanese disc isn't in this run (missing, or a normal run)
+    let Some(table) = jp_table() else { return };
+    DISC_TABLE.with(|c| *c.borrow_mut() = Some(table));
+    for (tag, what) in [(1, "receive"), (2, "NET"), (3, "BASE")] {
+        let Some(n) = replay(name, tag) else {
+            DISC_TABLE.with(|c| *c.borrow_mut() = None);
+            return fixture::skip(format_args!("skip: fixtures/{name} missing"));
+        };
+        eprintln!("{name} {what}: calls, per substate {n:?}");
+        assert!(n.0 > 0, "{name}: no {what} calls");
+    }
+    DISC_TABLE.with(|c| *c.borrow_mut() = None);
 }
 
 #[test]
