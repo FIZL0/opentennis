@@ -1,12 +1,13 @@
 //! B678a: the plants' `.MOR` (palm leaves, grass and hibiscus snaps, the trees' sway) bind every track to a morph
 //! target of their own model, and those targets move vertices.
 
-use hst_data::{fixture, mdl, mor, xb::Archive};
+mod discs;
+use hst_data::{mdl, mor, xb::Archive};
 use hst_sim::court_anim::CourtAnim;
 
 #[test]
 fn plant_morphs_bind() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         const STILL: [(u32, &str); 4] = [(3, "aroe_s1111"), (3, "kabeki-2_s1111"), (4, "uekomi_s1111"), (6, "sugi_s1111")];
         let mut seen = 0;

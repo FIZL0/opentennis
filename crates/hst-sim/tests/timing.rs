@@ -4,6 +4,7 @@
 //! target, all bit for bit; mis-hits too: a dull hit's launch takes one of `mis_hit`'s scales, a framed hit's
 //! one of `wild_aim`'s spots and errors.
 
+mod discs;
 use hst_data::fixture;
 use hst_sim::player::ReachStats;
 use hst_sim::replay::{Frame, frames_live};
@@ -41,7 +42,7 @@ struct Disc {
 
 /// Runs `test` on every disc present (`fixture::discs`), naming each on stderr so a failure says which.
 fn on_every_disc(test: impl Fn(&fixture::Disc)) {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         test(&disc);
     }

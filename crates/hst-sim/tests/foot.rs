@@ -2,6 +2,7 @@
 //! `tools/record_foot.py 5`): from each player's toe bones, motion and matrix, every frame's step state, dust puffs
 //! (the first 32) and footprints match the game bit for bit.
 
+mod discs;
 mod common;
 
 use common::exes;

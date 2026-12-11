@@ -5,6 +5,7 @@
 //! scale. Skips when the recording or the disc is absent.
 //! Also the sun-shade map built from the disc's court 10 against the game's (`fixtures/p17l/map05.bin`, slot 5).
 
+mod discs;
 use hst_data::fixture;
 use hst_data::{layout, mdl, mtl, xb::Archive};
 use hst_sim::{court, ps2};
@@ -12,7 +13,7 @@ use hst_sim::shade::{self, Caster, Frame, Shape};
 
 #[test]
 fn ball_light_scale_matches_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let mut iso = disc.iso();
@@ -60,7 +61,7 @@ fn ball_light_scale_matches_the_game() {
 
 #[test]
 fn court10_map_near_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let mut iso = disc.iso();
         let Ok(game) = fixture::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/p17l/map05.bin")) else {
@@ -150,7 +151,7 @@ fn receiver_vertices_match_the_game() {
 /// `research/journal/2026-10-08-b36-ball-shadow/scripts/b36_shadow_rec.py`). Skips when the recording or the disc is absent.
 #[test]
 fn ball_shadow_matches_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let mut iso = disc.iso();
@@ -324,7 +325,7 @@ fn ball_scale_and_outline_match_the_game() {
 /// rendering only has to look right). Skips when absent.
 #[test]
 fn light_matrices_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let mut iso = disc.iso();
@@ -399,7 +400,7 @@ fn light_matrices_match_the_game() {
 /// x z, slot 5). Skips when absent.
 #[test]
 fn receiver_triangles_match_the_game() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         eprintln!("on {}", disc.name());
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let mut iso = disc.iso();

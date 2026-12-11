@@ -2,6 +2,7 @@
 //! (the orbit segments too), and the channels and eye follow recordings of the original (`research/journal/2026-10-12-b42-court-intro/scripts/b42_intro_camera.py`:
 //! court 8 in `fixtures/b42/cam_c08.bin`, courts 1–7, 9, 11 in `fixtures/b42d/cam_cNN.bin`, all doubles).
 
+mod discs;
 use hst_data::fixture;
 use hst_data::{exe::Game, xb::Archive};
 use hst_sim::cutaway::{self, Shot};
@@ -15,7 +16,7 @@ fn f(b: &[u8], o: usize) -> f32 {
 
 #[test]
 fn intro_cameras() {
-    for disc in fixture::discs() {
+    for disc in discs::present() {
         let (mut iso, d) = (disc.iso(), disc.name());
         let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
         let shots = Game::new(&cnf, &bin).unwrap().camera_shots();
