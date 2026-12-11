@@ -587,9 +587,6 @@ fn start(argv: Vec<String>) {
     app.add_systems(Update, window_icon);
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Last, (web::shown, web::frame_rate, web::memory_log));
-    if bg {
-        app.insert_resource(GlobalVolume::new(bevy::audio::Volume::SILENT));
-    }
     app.add_plugins((audio::plugin, gs::plugin, shadow::plugin, court_anim::plugin, effects::plugin, textures::plugin, hud_gamma::plugin, weather::plugin, mips::plugin));
     app.add_plugins(asset_use::plugin);
     app.add_plugins(gpu_recover::plugin);
