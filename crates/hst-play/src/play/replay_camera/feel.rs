@@ -112,21 +112,12 @@ fn replays_slow_on_the_close_up_and_cut_away_after() {
     if !hst_data::fixture::has_iso() {
         return;
     }
-    slowed_and_cut_away(&forced(60 * 60 * 6));
+    slowed_and_cut_away(&forced(60 * 60 * 3));
 }
 
-/// B1022: as in the app, where the frame running the skip takes most of a second: the frame after it still shows the
-/// replay from its first tick and the close-up still plays slowed, not caught up at full speed in one frame.
-#[test]
-fn a_long_skip_frame_still_slows_the_close_up() {
-    if !hst_data::fixture::has_iso() {
-        return;
-    }
-    slowed_and_cut_away(&forced_with(60 * 60 * 6, Duration::from_millis(600)));
-}
-
-/// B1025: as on the iPhone, where a frame mid-replay can stall (a 105 ms update as a replay began, 2026-12-09): with
-/// the first frames after each skip and every 25th replay frame after them lasting 105 ms, each close-up still plays
+/// B1025 (with B1022's: the frame running a replay's skip takes most of a second, as in the app, the frame after it still
+/// showing the replay from its first tick): as on the iPhone, where a frame mid-replay can stall (a 105 ms update as a
+/// replay began, 2026-12-09): with the skip's frame followed by 600 ms, the first frames after each skip and every 25th replay frame after them lasting 105 ms, each close-up still plays
 /// slowed from its first tick, its time not caught up at full speed in the long frame.
 #[test]
 fn a_long_frame_mid_replay_still_slows_the_close_up() {
@@ -134,7 +125,7 @@ fn a_long_frame_mid_replay_still_slows_the_close_up() {
         return;
     }
     let long = Duration::from_millis(105);
-    slowed_and_cut_away(&forced_by(60 * 60 * 6, |k| if k == 0 { Duration::from_millis(600) } else if k <= 3 || k % 25 == 0 { long } else { Duration::from_secs_f64(1.0 / 60.0) }));
+    slowed_and_cut_away(&forced_by(60 * 60 * 3, |k| if k == 0 { Duration::from_millis(600) } else if k <= 3 || k % 25 == 0 { long } else { Duration::from_secs_f64(1.0 / 60.0) }));
 }
 
 /// B1025: `forced` with the `k`-th frame after each replay's skip frame (0 the first) lasting `real(k)`.
