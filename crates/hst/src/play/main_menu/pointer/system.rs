@@ -142,7 +142,7 @@ pub(in crate::play) fn pointer(
             let moved = (t.position() - *start) / size.y * 448.0;
             if st.drag.is_none() && moved.length() >= fling::SLOP_DRAG {
                 let target = column(at(*start, SLOP_TOUCH)).map_or(fling::Target::List, fling::Target::Column);
-                st.drag = Some(fling::Drag::new(target, fling::pitch(&hits.0, target, aspect, k), moved, now));
+                st.drag = Some(fling::Drag::new(target, fling::pitch(&hits.0, target, aspect, k), moved, now, ((*start - off) / size, aspect, k)));
                 *dragged = true;
             }
             if let Some(d) = st.drag.as_mut() {

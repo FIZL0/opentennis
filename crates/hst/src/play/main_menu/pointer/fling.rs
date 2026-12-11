@@ -32,6 +32,9 @@ struct Run {
     pitch: f32,
     total: f32,
     sent: i32,
+    /// B1091: a list's drag up and down: the pull it sends (`pull::Pull`, its distance in menu units), the view's
+    /// share down (448-high px to menu units) and the distance last sent.
+    pull: Option<(pull::Pull, f32, f32)>,
 }
 
 impl Run {
@@ -42,6 +45,15 @@ impl Run {
         }
         let want = (self.total / self.pitch).round() as i32;
         let n = want - std::mem::replace(&mut self.sent, want);
+        // B1091: a list's pull carries the finger's distance (a list with its own scroll position follows it pixel
+        // for pixel) and the whole rows it went (one without steps its cursor)
+        if let Some((p, vshare, last)) = self.pull.as_mut() {
+            if self.total == *last {
+                return Vec::new();
+            }
+            *last = self.total;
+            return vec![Act::Pull(pull::Pull { moved: self.total / *vshare, rows: -n, ..*p })];
+        }
         if n == 0 {
             return Vec::new();
         }
@@ -69,10 +81,15 @@ impl Drag {
     /// A drag of `target` begun `moved` (448-high px) from where the finger went down, at `now`, on a screen whose
     /// rows are `pitch` apart (each way; 0 where they don't lie that way). It goes the way the finger went, up and down
     /// on a select column; a list's rows lying only the other way don't move.
-    pub(super) fn new(target: Target, pitch: Vec2, moved: Vec2, now: f32) -> Self {
+    /// B1091: `at`, where the finger went down (a fraction of the view), on a view of `aspect` at Menu Size `k`.
+    pub(super) fn new(target: Target, pitch: Vec2, moved: Vec2, now: f32, (at, aspect, k): (Vec2, f32, f32)) -> Self {
         let vertical = matches!(target, Target::Column(_)) || moved.y.abs() >= moved.x.abs();
         let pitch = if vertical { pitch.y } else { pitch.x };
-        Drag { run: Run { target, vertical, pitch, total: 0.0, sent: 0 }, origin: moved.normalize_or_zero() * SLOP_DRAG, samples: vec![(now, 0.0)] }
+        let pull = (vertical && target == Target::List).then(|| {
+            let vshare = widescreen::menu_shares(aspect, k).1;
+            (pull::Pull { drag: pull::next_gen(), p: at, aspect, k, moved: 0.0, rows: 0 }, vshare, 0.0)
+        });
+        Drag { run: Run { target, vertical, pitch, total: 0.0, sent: 0, pull }, origin: moved.normalize_or_zero() * SLOP_DRAG, samples: vec![(now, 0.0)] }
     }
 
     /// The finger now `moved` from where it went down: the rows the list moves.
