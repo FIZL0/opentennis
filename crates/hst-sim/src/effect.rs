@@ -123,7 +123,7 @@ impl Effect {
         let rate = build.motion_rate(clip.ticks_per_frame as i32, None) as f32;
         if rate != clip.ticks_per_frame {
             // the clip's last key tick, a whole number: its length is that over its ticks per frame
-            let last = (clip.length as f64 * clip.ticks_per_frame as f64).round() as f32;
+            let last = (F(clip.length) * clip.ticks_per_frame).0.round();
             self.clip = Clip { ticks_per_frame: rate, length: build.clip_length(last, rate), tracks: clip.tracks.clone() }.into();
         }
         self.set_zero();
