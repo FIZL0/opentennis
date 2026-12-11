@@ -102,6 +102,22 @@ fn settings_pill_pressed() {
     lands(&m, &s, &frames, None, "Settings pill pressed");
 }
 
+/// Start on home (N, a pad's Start) opens Settings wherever the cursor is, Back coming home to that tile: with the
+/// cursor on Match, Settings still slides in under its own title, not out of the Match tile.
+#[test]
+fn start_from_match() {
+    let mut m = home_on(Row::Local);
+    let mut s = Slide::default();
+    after(&m, &mut s);
+    press(&mut m, |k| k.name = true);
+    assert_eq!(m.screen, Screen::Display);
+    let frames = after(&m, &mut s);
+    assert!(s.opened.is_none(), "not Match's page");
+    lands(&m, &s, &frames, None, "Start from Match");
+    press(&mut m, |k| k.back = true);
+    assert_eq!((m.screen, m.main_rows()[m.sel]), (Screen::Main, Row::Local), "back on Match");
+}
+
 /// A tap on a tile the cursor isn't on zooms out of the tapped tile and its page wears that tile's name, not the
 /// cursor's tile's.
 #[test]
@@ -113,10 +129,18 @@ fn other_tile_tapped() {
         let want = clubhouse::chosen_tile(&home_on(r)).expect("a tile").label;
         tap(&mut m, r);
         assert!(m.screen != Screen::Main, "{r:?} opened a page");
-        frame(&m, &mut s);
-        assert_eq!(s.zoom.as_ref().map(|z| z.tile.label), Some(want), "{r:?}: the zoom comes out of the tapped tile");
-        let frames = after(&m, &mut s);
-        lands_from(&m, &s, &frames, Some(want), 45, &format!("{r:?} tapped"));
+        let mut frames = Vec::new();
+        let mut zoomed = 0;
+        for _ in 0..60 {
+            frames.push(frame(&m, &mut s));
+            if let Some(z) = &s.zoom {
+                assert_eq!(z.tile.label, want, "{r:?}: the zoom comes out of the tapped tile");
+                zoomed = frames.len();
+            }
+        }
+        assert!(zoomed > 0, "{r:?}: zoomed");
+        // the zoom morphs the tile into the page's title bar, so the page is whole from its end on
+        lands_from(&m, &s, &frames, Some(want), zoomed, &format!("{r:?} tapped"));
     }
 }
 
@@ -156,8 +180,13 @@ fn quick_back_and_forth() {
     after(&m, &mut s);
     for n in [1, 3, 5, 9, 12] {
         tap(&mut m, Row::Settings);
-        for _ in 0..n {
-            assert_eq!(frame(&m, &mut s).0, None, "Settings' own title {n} frames in");
+        let own = drawn_page(&m, None);
+        for i in 0..n {
+            let (l, out) = frame(&m, &mut s);
+            assert_eq!(l, None, "Settings' own title {n} frames in");
+            if i >= super::HALF as usize {
+                assert_eq!(out.len(), own.len(), "only Settings' quads past the midpoint ({n}, frame {i})");
+            }
         }
         press(&mut m, |k| k.back = true);
         assert_eq!(m.screen, Screen::Main);

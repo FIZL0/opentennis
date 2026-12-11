@@ -124,6 +124,10 @@ pub(in crate::play::main_menu) fn chosen_tile(m: &Menu) -> Option<super::super::
 /// (a pill, the switch); `None` with no such row known (the slide keeps home's chosen tile).
 pub(in crate::play::main_menu) fn opener_tile(m: &Menu) -> Option<Option<super::super::slide::Tile>> {
     let r = m.club.opener.filter(|_| on() && !(m.screen == Screen::Main && !m.saved.open))?;
+    // no tile opens Settings: the pill does, and Start from anywhere on home (its opener the tile to come back to)
+    if super::super::slide::settings(m.screen) {
+        return Some(None);
+    }
     let rows = m.main_rows();
     let i = rows.iter().position(|&x| x == r)?;
     Some(tile_at(m, i))

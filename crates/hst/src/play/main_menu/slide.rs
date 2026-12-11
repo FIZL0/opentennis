@@ -258,7 +258,7 @@ fn slow() -> f32 {
 }
 
 /// The Settings tabs' pages (`Display..=Gameplay`).
-fn settings(s: Screen) -> bool {
+pub(super) fn settings(s: Screen) -> bool {
     (Screen::Display as u8..=Screen::Gameplay as u8).contains(&(s as u8))
 }
 
