@@ -223,7 +223,7 @@ fn shift_way(s: Option<Screen>, l: &List, normal: f32, across: bool) -> f32 {
 /// pixel for pixel, the cursor stays. Whether the lobby took it.
 pub(in crate::play::main_menu) fn lobby(m: &mut Menu, p: &Pull) -> bool {
     let rows = m.lobby_rows();
-    if m.screen != Screen::Lobby || p.across || rows.extra <= 0.0 {
+    if m.screen != Screen::Lobby || p.across || rows.extra <= 0.0 || !on_lobby_rows(m, p) {
         return false;
     }
     with(|st| {
@@ -236,6 +236,14 @@ pub(in crate::play::main_menu) fn lobby(m: &mut Menu, p: &Pull) -> bool {
         m.lobby_top = at;
     });
     true
+}
+
+/// B1114: whether pull `p` went down on the lobby's rows area (`Menu::lobby_area`, the window's width across), not
+/// on the top bar or anything else over or under it.
+fn on_lobby_rows(m: &Menu, p: &Pull) -> bool {
+    let [top, bottom] = m.lobby_area();
+    let band = [-1e4, top, 2e4, bottom - top];
+    hit_at(&[Hit { rect: band, anchor: Anchor::Centre, act: Act::Wheel(false) }], p.p, p.aspect, p.k, 0.0).is_some()
 }
 
 /// B1113: whether a finger left the lobby's rows area where it is, the cursor still on row `sel` (the area then

@@ -232,3 +232,27 @@ fn gauntlet_ranks() -> Vec<u8> {
     v
 }
 
+
+#[test]
+fn a_drag_above_the_lobby_rows_leaves_them() {
+    // B1114: a finger going down on the top bar (above the rows area) and dragged up doesn't scroll the rows
+    let (a, k) = (21.0 / 9.0, 2.0);
+    let mut m = Menu { screen: Screen::Lobby, ..default() };
+    super::super::online::sample(&mut m);
+    m.net.joinable = false;
+    m.net.hosting = true;
+    let k = super::super::online::lobby_scale::scale(&m, a, super::super::fit_scale(Screen::Lobby, a, k));
+    m.grid = Grid::fit_at(a, k);
+    let v = View { w: 1050.0, h: 450.0, k };
+    assert!(m.lobby_rows().extra > 0.0, "the lobby scrolls");
+    let top = m.lobby_area()[0];
+    let h = find(&m, &|h: &Hit| h.rect[1] + h.rect[3] < top && h.rect[3] > 0.0).expect("something above the rows");
+    let (mut app, win) = app(&m, &v);
+    let p = middle(&h, &v);
+    frame(&mut app, win, &mut m, TouchPhase::Started, p);
+    for i in 1..=5 {
+        frame(&mut app, win, &mut m, TouchPhase::Moved, p + Vec2::new(0.0, -4.0 * i as f32));
+    }
+    frame(&mut app, win, &mut m, TouchPhase::Ended, p + Vec2::new(0.0, -20.0));
+    assert_eq!(m.lobby_top, 0.0, "a drag from {h:?} scrolled the rows");
+}
