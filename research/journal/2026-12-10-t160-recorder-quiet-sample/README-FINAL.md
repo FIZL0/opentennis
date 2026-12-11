@@ -6,7 +6,7 @@
 
 ## Measured
 
-Scripts are in `research/t160/`: `write_timing.py`, `frame_trace.py`, `region_phase.py`, `update_phase.py`. Setup: PCSX2 copy 4 with the Japanese disc and `jp-bot-match.p2s` in slot 8. That state needs PCSX2 2.9.179, so it was launched with `HST_PCSX2_BIN=pcsx2-qt`; the copies' default v2.9.52 refuses it. The US disc was in slot 5.
+Scripts are in `scripts/t160/` (in this journal): `write_timing.py`, `frame_trace.py`, `region_phase.py`, `update_phase.py`. Setup: PCSX2 copy 4 with the Japanese disc and `jp-bot-match.p2s` in slot 8. That state needs PCSX2 2.9.179, so it was launched with `HST_PCSX2_BIN=pcsx2-qt`; the copies' default v2.9.52 refuses it. The US disc was in slot 5.
 
 1. The game steps the match, and the live ball, right before the frame clock ticks, not after. In the Japanese game the ball's words change 0.3 to 0.7 ms before the tick, over about 0.4 ms, in three bursts: the frame counter word first, then the other fields, then position and velocity. The gaps between bursts are long enough for two whole-sample PINE reads (about 0.16 ms each) to agree. The US game has the same phase: its count moves about 14 ms after the previous tick, which is just before the next one.
 2. Under host load PCSX2's frames stretch (up to 500+ ms) and then catch up: frames of about 4 ms, sometimes two updates in one frame period, then none. So an update can land anywhere in wall time, including inside the old read that came 4 ms after the tick. Waiting a fixed time after the tick cannot fix it.
