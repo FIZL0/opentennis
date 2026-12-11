@@ -42,7 +42,8 @@ fn quads(v: &View) -> Vec<Quad> {
     super::board::widget(v, super::board::Kind::Live)
 }
 
-/// The system that sets the board's pictures: the pause menu opens the board before it and draws them after.
+/// The systems that set the board's words and pictures: the pause menu opens the board before them and draws it after
+/// (B1139: so the frame it opens has this pause's names and title, not none).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Build;
 

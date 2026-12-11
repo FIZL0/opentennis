@@ -470,7 +470,7 @@ pub fn plugin(app: &mut App) {
         .init_resource::<plate::Words>()
         .init_resource::<next::Hits>()
         .init_resource::<pause_board::PauseBoard>()
-        .add_systems(Update, plate::refresh.before(draw))
+        .add_systems(Update, plate::refresh.before(draw).in_set(pause_board::Build))
         .add_systems(Update, pause_board::build.after(plate::refresh).in_set(pause_board::Build))
         .add_systems(PostStartup, setup.after(super::setup))
         .add_systems(FixedUpdate, tick.after(super::simulate))
