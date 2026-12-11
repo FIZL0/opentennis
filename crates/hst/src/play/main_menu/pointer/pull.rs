@@ -78,6 +78,11 @@ pub(in crate::play::main_menu) fn pulled(s: Screen, p: Pull) {
     with(|st| st.pull = Some((s, p)));
 }
 
+/// B1112: screen `s`'s lists go back to following their cursor (what they show changed: a finger's old place is gone).
+pub(in crate::play::main_menu) fn forget(s: Screen) {
+    with(|st| st.lists.retain(|h| h.screen != s));
+}
+
 /// A list that can scroll: its band (as drawn, placed by `anchor`), list units per menu unit, the furthest it
 /// scrolls, its room and its chosen row's top and foot (list units).
 pub(in crate::play::main_menu) struct List {
