@@ -32,13 +32,31 @@ impl Columns {
 
 impl Menu {
     /// Whether player `p`'s card (laid out in `c`) shows the slim strip: played by touch, a picking player's card
-    /// (not a compact one), its grid scrolled down from the top.
+    /// (not a compact one), its grid scrolled down from the top, its band not unfolded by a tap (F144).
     pub(super) fn slim_card(&self, p: usize, c: &Columns) -> bool {
-        if p >= c.n || !self.settings_pill_room() || self.compact(p) {
+        if p >= c.n || !self.settings_pill_room() || self.compact(p) || self.band_open[p] {
             return false;
         }
         let lines = tabs::lines(&self.sections(), c.cols);
         self.scroll[p].min(c.last_top(&lines)) > 0
+    }
+
+    /// F144: a tap on a tile of player `p`'s grid while its card shows the slim strip unfolds the band whole (the grid
+    /// stays scrolled where it is) so the player sees the stats and sets the costume before confirming. Whether it did:
+    /// then the tap only picks the tile, it doesn't confirm it.
+    pub(in crate::play::main_menu) fn unfold_band(&mut self, p: usize) -> bool {
+        if p >= 4 || !self.slim_card(p, &self.columns()) {
+            return false;
+        }
+        self.band_open[p] = true;
+        true
+    }
+
+    /// F144: a drag of player `p`'s grid folds a tapped-open band back into the slim strip (where it's scrolled).
+    pub(in crate::play::main_menu) fn fold_band(&mut self, p: usize) {
+        if let Some(open) = self.band_open.get_mut(p) {
+            *open = false;
+        }
     }
 
     /// Player `p`'s card's columns: [`Self::columns`], slimmed where its card shows the slim strip.

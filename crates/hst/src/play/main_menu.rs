@@ -839,6 +839,9 @@ struct Menu {
     /// (`Menu::follow`).
     scroll: [usize; 4],
     followed: [Option<Option<Who>>; 4],
+    /// F144: each player's card's top band unfolded by a tap on a tile while its grid is scrolled (touch), till the
+    /// next drag of that grid folds it back into the slim strip.
+    band_open: [bool; 4],
     /// The custom roster's indices, newest installed first (each `mod.json`'s time, read once at startup; folder
     /// order where there's no time, as in the browser): the main screen's Mods picture.
     newest: Vec<usize>,
@@ -989,6 +992,7 @@ impl Default for Menu {
             court_pics: Vec::new(),
             scroll: [0; 4],
             followed: [None; 4],
+            band_open: [false; 4],
             newest: Vec::new(),
             focus: 0,
             broken: default(),
