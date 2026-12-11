@@ -53,6 +53,9 @@ mod own_banner_tests;
 /// B1064: the won jingle around the game's own replay.
 #[cfg(test)]
 mod jingle_tests;
+/// B1143: no emote voice line from the skipped serve wait as a replay starts.
+#[cfg(test)]
+mod emote_voice_tests;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;

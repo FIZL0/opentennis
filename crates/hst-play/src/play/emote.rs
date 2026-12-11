@@ -240,8 +240,14 @@ pub(super) fn play_lines(
     mut commands: Commands,
     time: Res<Time<Virtual>>,
     mut sounding: Option<ResMut<super::reaction_voices::Sounding>>,
+    pace: Option<Res<super::replay_pace::Pace>>,
 ) {
-    let lines = std::mem::take(&mut g.lines);
+    let mut lines = std::mem::take(&mut g.lines);
+    // B1143: a replay's skip is unheard: an emote made while waiting for the serve it skips past isn't voiced as the
+    // replay starts (the cuts still cut)
+    if pace.is_some_and(|p| p.skipping(&g)) {
+        lines.retain(|l| matches!(l, Line::Cut(_)));
+    }
     let (Some(sound), Some(voices)) = (sound, voices) else { return };
     // a line done or cut gives the mouth back to the clip
     for (e, .., talk) in &figures {

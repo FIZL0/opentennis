@@ -287,10 +287,18 @@ fn mark(g: &Game, p: &mut Pace) {
 /// While the replay skips, nothing is heard.
 // ponytail: drops the tick's queued sounds, crowd and umpire words; the ball's whistle stops on its own
 fn hush(mut g: ResMut<Game>, p: Res<Pace>) {
-    if p.replay.is_some() && g.instant.replaying && g.instant.ticks < p.from.0 {
+    if p.skipping(&g) {
         g.sounds.clear();
         g.cheers.clear();
         g.umpire.voice = None;
+    }
+}
+
+impl Pace {
+    /// A replay is skipping: running unseen and unheard up to its first shown tick (B1143: voice lines too,
+    /// `emote::play_lines`).
+    pub(super) fn skipping(&self, g: &Game) -> bool {
+        self.replay.is_some() && g.instant.replaying && g.instant.ticks < self.from.0
     }
 }
 
