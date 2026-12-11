@@ -32,6 +32,11 @@ const NEG_ACROSS: f32 = -ACROSS;
 const TWO_POW_M31: f32 = 4.656_613e-10;
 /// A clod's fall a frame: 9.8 m/s² over 60² frames², times its row's `fall`.
 const GRAVITY: f32 = 0.002_722_222_4;
+/// The European program's (50 Hz): 9.8 m/s² over 50² frames² (B1131).
+const GRAVITY_FIFTY: f32 = 0.003_92;
+/// A dive throw's way out is this share of the dive's slide length: 0.3 cut to single precision, just under 0.3
+/// (B1131: six European and four US replayed dives, where a true 0.3 leaves the clods an ulp or more off).
+const LUNGE_SHARE: f32 = f32::from_bits(0x3e99_9999);
 /// Past the point, a reaction (from `id::WON` on) stops stepping once its sub-state reaches this.
 const LATE_SUB: i32 = 0x30;
 
@@ -171,9 +176,19 @@ pub struct Feet {
     pub kinds: [i32; GROUPS + 1],
     /// The C library's `rand()`, drawn to spin blades.
     pub crand: weather::Rand,
+    /// The build it plays by ([`Feet::for_build`]): how fast a clod falls a frame.
+    #[serde(default)]
+    pub build: crate::build::Build,
 }
 
 impl Feet {
+    /// The feet as `build` plays them: the European program pulls its dive clods down at 9.8 m/s² over its own 50²
+    /// frames², as it does the smash clods (`effect::BounceBits::for_build`); their other steps stay per frame.
+    pub fn for_build(mut self, build: crate::build::Build) -> Feet {
+        self.build = build;
+        self
+    }
+
     /// Which of runner `p`'s toes, pelvis, spine and head `tick` can read this frame (its matrix always): the toes
     /// in a motion that steps, a dive or while a puff of theirs waits to be aimed, the pelvis for a sit-down burst
     /// not yet spent or a dive, the spine for the one character's burst, the head for a dive. The others may be left
@@ -359,9 +374,9 @@ impl Feet {
     /// the way from the head (the motion object's head node) through the player, up to the row's `reach` and `spread`
     /// around it.
     fn throw(&mut self, t: &Foot, court: usize, kind: usize, r: &Runner, rand: &mut impl FnMut() -> u32) {
-        // the game's soft-float double multiply, rounded to nearest on the way back
+        // the game's soft-float double multiply by its single-precision share, rounded to nearest on the way back
         #[allow(clippy::float_arithmetic)]
-        let lunge = (r.lunge as f64 * 0.3) as f32;
+        let lunge = (r.lunge as f64 * f64::from(LUNGE_SHARE)) as f32;
         let (dx, dz) = (F(r.m[3][0]) - r.head[0], F(r.m[3][2]) - r.head[2]);
         let q = F::ONE / (dx * dx).madd(dz, dz).sqrt();
         let dir = f32s([dx * q * lunge, F(0.08), dz * q * lunge, F(lunge) * 0.0]);
@@ -439,6 +454,7 @@ impl Feet {
                 continue;
             }
             let row = t.debris.rows[kind as usize];
+            let gravity = if self.build.fifty() { GRAVITY_FIFTY } else { GRAVITY };
             let mut any = false;
             for s in self.bits[i].iter_mut().filter(|s| s.alive) {
                 any = true;
@@ -446,7 +462,7 @@ impl Feet {
                     s.m[3] = std::array::from_fn(|k| (F(s.m[3][k]) + s.vel[k]).0);
                     s.alive = s.m[3][1] < 0.0;
                     s.vel = s.vel.map(|v| (F(v) * row.decay).0);
-                    s.vel[1] = (F(s.vel[1]) + F(row.fall) * GRAVITY).0;
+                    s.vel[1] = (F(s.vel[1]) + F(row.fall) * gravity).0;
                 } else {
                     s.m[3] = std::array::from_fn(|k| (F(s.m[3][k]) + F(s.vel[k]).madd(wind[k], 0.5)).0);
                     s.m[3][1] = (F(s.m[3][1]) + t.debris.sink).0;

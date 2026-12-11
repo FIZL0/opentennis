@@ -100,7 +100,7 @@ pub(super) fn tick(fx: Option<ResMut<FootFx>>, mut g: ResMut<Game>, w: Option<Re
     let fx = &mut *fx;
     // the game clears the run object as a point is set up
     if g.phase == Phase::Serve && !fx.serving {
-        fx.feet = Feet::default();
+        fx.feet = Feet::default().for_build(g.build);
     }
     fx.serving = g.phase == Phase::Serve;
     fx.feet.after_point = g.phase == Phase::Post;
