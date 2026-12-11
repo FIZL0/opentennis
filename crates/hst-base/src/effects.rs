@@ -885,9 +885,10 @@ pub fn load_bounce(
 
 impl BallBounce {
     /// The bounce effects as `build` plays them (`Bounce::for_build`: at 50 Hz a mark lasts 1500 frames and the ring,
-    /// crater and spray models play at its rate).
+    /// crater and spray models play at its rate; `BounceBits::for_build`: the clods fall at its rate).
     pub fn for_build(mut self, build: hst_sim::build::Build) -> BallBounce {
         self.bounce = self.bounce.clone().for_build(build);
+        self.bits = self.bits.clone().for_build(build);
         self
     }
 }

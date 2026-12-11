@@ -1054,6 +1054,8 @@ fn sin_table() -> [f32; 258] {
 pub const BOUNCE_BITS: usize = 30;
 /// A clod's fall a frame: 9.8 m/s² over 60² frames², times its row's `fall`.
 const CLOD_GRAVITY: f32 = 0.002_722_222_4;
+/// The European program's (50 Hz): 9.8 m/s² over 50² frames² (B1130).
+const CLOD_GRAVITY_FIFTY: f32 = 0.003_92;
 
 /// What the ball's bounce debris knows of the court: its flags (`FootCourt` grass, clay) and its disc number.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -1087,6 +1089,9 @@ pub struct BounceBits {
     /// This frame's replay, set before each `tick`.
     #[serde(skip)]
     pub replay: Replayed,
+    /// The build it plays by ([`BounceBits::for_build`]): how fast a clod falls a frame.
+    #[serde(default)]
+    pub build: crate::build::Build,
 }
 
 /// What a frame tells the bounce debris of an instant replay (all off in live play).
@@ -1107,6 +1112,18 @@ pub struct Replayed {
 }
 
 impl BounceBits {
+    /// The debris as `build` throws it: the European program pulls its clods down at 9.8 m/s² over its own 50²
+    /// frames², so they fall as fast in real time and land in fewer frames; their other steps stay per frame.
+    pub fn for_build(mut self, build: crate::build::Build) -> BounceBits {
+        self.build = build;
+        self
+    }
+
+    /// A clod's fall a frame, before its row's `fall`.
+    fn gravity(&self) -> f32 {
+        if self.build.fifty() { CLOD_GRAVITY_FIFTY } else { CLOD_GRAVITY }
+    }
+
     /// A point is set up: the smash burst stops showing (its clods stay as they were).
     pub fn set_up(&mut self) {
         self.smash_live = false;
@@ -1197,6 +1214,7 @@ impl BounceBits {
         let blades = self.kind == 1;
         let row = t.rows[blades as usize];
         let wind = self.replay.wind;
+        let gravity = self.gravity();
         let mut any = false;
         for s in self.bits.iter_mut().filter(|s| s.alive) {
             any = true;
@@ -1211,7 +1229,7 @@ impl BounceBits {
                 s.m[3] = std::array::from_fn(|k| (F(s.m[3][k]) + s.vel[k]).0);
                 s.alive = s.m[3][1] < 0.0;
                 s.vel = s.vel.map(|v| (F(v) * row.decay).0);
-                s.vel[1] = (F(s.vel[1]) + F(row.fall) * CLOD_GRAVITY).0;
+                s.vel[1] = (F(s.vel[1]) + F(row.fall) * gravity).0;
                 s.size = (F(s.size) * row.shrink).0;
             }
         }
@@ -1279,13 +1297,14 @@ impl BounceBits {
             return;
         }
         let row = t.rows[0];
+        let gravity = self.gravity();
         let mut any = false;
         for s in self.smash.iter_mut().filter(|s| s.alive) {
             any = true;
             s.m[3] = std::array::from_fn(|k| (F(s.m[3][k]) + s.vel[k]).0);
             s.alive = s.m[3][1] < 0.0;
             s.vel = s.vel.map(|v| (F(v) * row.decay).0);
-            s.vel[1] = (F(s.vel[1]) + F(row.fall) * CLOD_GRAVITY).0;
+            s.vel[1] = (F(s.vel[1]) + F(row.fall) * gravity).0;
             s.size = (F(s.size) * row.shrink).0;
         }
         self.smash_live = any;

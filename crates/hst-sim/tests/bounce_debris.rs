@@ -226,3 +226,97 @@ fn replay_bounce_on(data: &[u8], kind: i32, game: &exe::Game) {
 fn a_replay_bounce_throws_the_games_clay_clods() {
     replay_bounce("replay_clay.bin", 0);
 }
+
+/// B1130: a smash landing on the European disc (50 Hz), recorded on court 6 from the B1126 smash state
+/// (`BOUNCE_CLODS=1 BOUNCE_RAIN=3 BOUNCE_LOBS=1,3 tools/record_bounce.py 8 300`, `fixtures/b1130/wet_clods_eu.bin`; with
+/// `BOUNCE_DRY=72950` the court dries before the landing, `dry_clods_eu.bin`). The game's crater flag says which bounce
+/// is the smash. The port throws the game's 30 clods with the same 120 draws of the sound manager's generator, and
+/// every clod's alive flag, position, speed, size and cell match the game's bit for bit, frame by frame, until all
+/// have landed: the European program steps them whole frames, as at 60 Hz.
+#[test]
+fn a_european_smash_landing_throws_the_games_clods() {
+    for name in ["wet_clods_eu.bin", "dry_clods_eu.bin"] {
+        european_smash(name);
+    }
+}
+
+/// [`a_european_smash_landing_throws_the_games_clods`] on recording `fixtures/b1130/<name>`.
+fn european_smash(name: &str) {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let Some(disc) = fixture::discs().into_iter().find(|d| d.release == exe::Release::Europe) else {
+        return fixture::skip(format_args!("no European disc, {name} skipped"));
+    };
+    let Ok(data) = fixture::read(format!("{root}/fixtures/b1130/{name}")) else {
+        return fixture::skip(format_args!("b1130/{name} absent, skipped"));
+    };
+    let mut iso = disc.iso();
+    let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+    let game = exe::Game::new(&cnf, &bin).unwrap();
+    // Header: court, then each of the three models' MOR and MTA entry counts. Per frame: vsync 4 + 4 pad, the bounce
+    // object 0xfc0 (crater live +0xe6c), effects 0x100, ball 0x290, first contact records 0xf0, the three models
+    // (0x140 each with their entries), the sound generator 0x9c8, then the debris object's four pools of 0x1100
+    // (30 bits of 0x90, then the next pool's 0x20 head): the third holds the smash clods.
+    let head: Vec<usize> = (0..7).map(|k| u(&data, 4 * k) as usize).collect();
+    const BOUNCE: usize = 8;
+    const BALL: usize = BOUNCE + 0xfc0 + 0x100;
+    const CONTACTS: usize = BALL + 0x290;
+    let mt_at = CONTACTS + 0xf0 + (0..3).map(|m| 0x140 + head[1 + 2 * m] * 0x28 + head[2 + 2 * m] * 0x20).sum::<usize>();
+    let clods = mt_at + 0x9c8 + 2 * 0x1100;
+    let size = mt_at + 0x9c8 + 4 * 0x1100;
+    let (table, foot) = (game.bounce_debris(), game.foot());
+    let dive = foot.debris;
+    let materials = hst_sim::court::materials(&game);
+    let court = head[0];
+    let fc = &foot.courts[court];
+    let ground = DebrisCourt { grass: fc.grass, clay: fc.clay, court };
+    let frames: Vec<&[u8]> = data[28..].chunks_exact(size).collect();
+    let mt = |b: &[u8]| Mt::from_ram(&b[mt_at..]);
+    let mut bits = BounceBits::default().for_build(hst_sim::build::Build::Europe);
+    let (mut thrown, mut live_frames) = (0, 0);
+    for w in frames.windows(2) {
+        let (prev, b) = (w[0], w[1]);
+        let v = u(b, 0);
+        if v != u(prev, 0) + 1 {
+            // a frame the recorder skipped: only allowed while no clod flies
+            assert!(!bits.smash_live, "{name}: frames skipped before vsync {v} with clods in the air");
+            continue;
+        }
+        let ball = &b[BALL..];
+        let c = &b[CONTACTS..CONTACTS + 0xf0];
+        let first = (c.iter().any(|&x| x != 0)).then(|| Contact {
+            point: v4(c, 0x10),
+            vel: v4(c, 0x20),
+            normal: v4(c, 0x30),
+            court: materials[c[0x40] as usize].court,
+        });
+        let pos = v4(ball, 0xe0);
+        let smash = b[BOUNCE + 0xe6c] != 0;
+        let mut g = mt(prev);
+        let mut draws = 0;
+        bits.tick(&table, &dive, ground, u(ball, 0x224) as i32, first.as_ref(), [pos[0], pos[1], pos[2]], false, smash, &mut || {
+            draws += 1;
+            g.next()
+        });
+        if draws > 0 {
+            thrown += 1;
+            assert_eq!(draws, 120, "{name}: vsync {v}");
+            let want = mt(b);
+            assert_eq!((g.0.0, g.0.1), (want.0.0, want.0.1), "{name}: generator after the throw, vsync {v}");
+        }
+        let pool = &b[clods..];
+        for (k, s) in bits.smash.iter().enumerate() {
+            let e = &pool[k * 0x90..];
+            assert_eq!(s.alive, e[0] != 0, "{name}: clod {k} alive, vsync {v}");
+            if thrown == 0 {
+                continue;
+            }
+            let got = [s.m[3], s.vel].concat().into_iter().chain([s.size]).map(f32::to_bits).collect::<Vec<_>>();
+            let want = [v4(e, 0x40), v4(e, 0x50)].concat().into_iter().chain([f(e, 0x60)]).map(f32::to_bits).collect::<Vec<_>>();
+            assert_eq!(got, want, "{name}: clod {k} position, speed, size, vsync {v}");
+            assert_eq!(s.cell, [u(e, 0x64) as i32, u(e, 0x68) as i32], "{name}: clod {k} cell, vsync {v}");
+        }
+        live_frames += bits.smash_live as usize;
+    }
+    assert_eq!(thrown, 1, "{name}");
+    assert!(live_frames >= 20 && !bits.smash_live, "{name}: {live_frames} frames with clods in the air");
+}
