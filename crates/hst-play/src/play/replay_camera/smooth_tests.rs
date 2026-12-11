@@ -15,6 +15,9 @@ const SCRIPTED_CUT: f32 = 3.0;
 /// frame at every hit; its smooth turns stay under 1°.
 const MAX_TURN: f32 = 2.0;
 
+/// Most the eye moves (m) in one drawn frame within a tracking shot, short of a scripted cut.
+const MAX_MOVE: f32 = 0.3;
+
 fn angle(a: [f32; 3], b: [f32; 3]) -> f32 {
     let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt() * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
@@ -60,10 +63,11 @@ fn eye_move(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// The most the aim turns in one drawn frame within a tracking shot (`tracking`), and how many hits those shots saw.
+/// The most the aim turns and the eye moves in one drawn frame within a tracking shot (`tracking`), how many hits
+/// those shots saw, and the tick of the biggest turn.
 /// A tick held for n app frames turns over all n of them.
-fn worst(replays: &[Vec<Drawn>], tracking: u8) -> (f32, usize, i32) {
-    let (mut most, mut hits, mut at) = (0f32, 0, 0);
+fn worst(replays: &[Vec<Drawn>], tracking: u8) -> (f32, f32, usize, i32) {
+    let (mut most, mut moved, mut hits, mut at) = (0f32, 0f32, 0, 0);
     for rep in replays {
         let mut held = 1;
         for w in rep.windows(2) {
@@ -78,16 +82,18 @@ fn worst(replays: &[Vec<Drawn>], tracking: u8) -> (f32, usize, i32) {
                 continue;
             }
             hits += (b.3 != a.3) as usize;
+            moved = moved.max(eye_move(a.5, b.5) / frames as f32);
             let turn = angle(a.4, b.4) / frames as f32;
             if turn > most {
                 (most, at) = (turn, b.0);
             }
         }
     }
-    (most, hits, at)
+    (most, moved, hits, at)
 }
 
-/// In asked replays tracking on 0x8 (after three △), the aim never turns more than `MAX_TURN` in one drawn frame
+/// In asked replays tracking on 0x8 (after three △), the aim never turns more than `MAX_TURN` (the eye never moves
+/// more than `MAX_MOVE`) in one drawn frame
 /// within the shot, across hits too. 0x8 is the tracking camera that turns toward the last hitter. 0x6 and 0x15 read no
 /// role frames, so a hit doesn't move them (measured: 0x6 never turns, 0x15 turns at most 0.05° a frame).
 #[test]
@@ -96,8 +102,9 @@ fn tracking_cameras_turn_smoothly_across_hits() {
         return;
     }
     let replays = drawn(vec![6, 1], 3, 2, 60 * 60 * 3);
-    let (most, hits, at) = worst(&replays, 0x8);
-    eprintln!("tracking 0x8: {} replays, {hits} hits, most turn {most:.2}° a frame (tick {at})", replays.len());
+    let (most, moved, hits, at) = worst(&replays, 0x8);
+    eprintln!("tracking 0x8: {} replays, {hits} hits, most turn {most:.2}° a frame (tick {at}), eye {moved:.3} m", replays.len());
+    assert!(moved < MAX_MOVE, "tracking 0x8's eye moves {moved:.2} m in one frame");
     assert!(hits >= 3, "tracking 0x8: only {hits} hits seen under it");
     assert!(most < MAX_TURN, "tracking 0x8 turns {most:.2}° in one frame at tick {at}");
 }

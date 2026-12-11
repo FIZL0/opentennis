@@ -575,17 +575,27 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
     let refs = Refs::of(g, rc, q, &snap, roles);
     // B1092: a hit changes the role frames' players; within a shot the view eases onto them from the old ones' view
     let (first, holds) = rc.shot.as_ref().map_or((true, false), |s| (s.fov == 0.0, s.holds_frames()));
-    let eased = rc.ease.step(first, holds, roles).map(|(from, t)| (Refs::of(g, rc, q, &snap, from), t));
+    let eased = rc.ease.step(first, holds, roles).map(|(from, t)| match from {
+        role_ease::From::Roles(r) => (Some(Refs::of(g, rc, q, &snap, r)), None, t),
+        role_ease::From::View(v) => (None, Some(v), t),
+    });
     let shot = rc.shot.as_mut().unwrap();
     shot.step(|i| refs.frame(i));
     // B1014: tilted by its roll (the close-ups)
     g.cam.view = shot.rolled();
-    if let Some((old, t)) = eased {
-        shot.build(&|i| old.frame(i));
-        let from = shot.rolled();
-        shot.build(&|i| refs.frame(i));
+    if let Some((old, held, t)) = eased {
+        let from = match (old, held) {
+            (Some(old), _) => {
+                shot.build(&|i| old.frame(i));
+                let from = shot.rolled();
+                shot.build(&|i| refs.frame(i));
+                from
+            }
+            (None, held) => held.unwrap_or(g.cam.view),
+        };
         g.cam.view = role_ease::blend(&from, &g.cam.view, t);
     }
+    rc.ease.drawn(g.cam.view);
     ground.lift(&mut g.cam.view.eye);
     if first {
         g.prev_view = g.cam.view; // a cut doesn't blend

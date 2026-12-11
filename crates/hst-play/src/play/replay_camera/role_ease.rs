@@ -23,24 +23,38 @@ pub(super) struct Roles {
 pub(super) struct RoleEase {
     /// The frames the tick being shown stays on screen (1 at full speed, more in slow motion).
     pub(super) frames: u32,
-    /// Who the frames showed last tick; while easing, who they showed before the change, and the drawn frames since.
+    /// Who the frames showed last tick; while easing, what it eases from and the drawn frames since the change.
     now: Option<Roles>,
-    from: Option<Roles>,
+    from: Option<From>,
     done: u32,
+    /// The view drawn last tick.
+    shown: Option<View>,
+}
+
+/// What the view eases from: the view on the players the frames showed before the change, or (a change while easing)
+/// the view drawn then, held.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) enum From {
+    Roles(Roles),
+    View(View),
 }
 
 impl RoleEase {
     /// This tick's roles are `roles`: while easing, who the view eases from and how far onto the new view it is
     /// (0 to 1, eased in and out). `cut`: the shot has just started, nothing to ease from. `holds`: the shot keeps
     /// its first frame's references, so a change of player can't move it.
-    pub(super) fn step(&mut self, cut: bool, holds: bool, roles: Roles) -> Option<(Roles, f32)> {
+    pub(super) fn step(&mut self, cut: bool, holds: bool, roles: Roles) -> Option<(From, f32)> {
         if cut || holds || self.now.is_none() {
             (self.now, self.from, self.done) = (Some(roles), None, 0);
             return None;
         }
         if self.now != Some(roles) {
-            // a change mid-ease starts again from the new view's old players
-            (self.from, self.done) = (self.now, 0);
+            // a change while easing eases on from the view drawn last
+            self.from = match (self.from, self.shown) {
+                (Some(_), Some(v)) => Some(From::View(v)),
+                _ => self.now.map(From::Roles),
+            };
+            self.done = 0;
             self.now = Some(roles);
         }
         let from = self.from?;
@@ -51,6 +65,11 @@ impl RoleEase {
         }
         let t = self.done as f32 / EASE_FRAMES as f32;
         Some((from, t * t * (3.0 - 2.0 * t)))
+    }
+
+    /// The view drawn this tick (what a change while easing eases on from).
+    pub(super) fn drawn(&mut self, view: View) {
+        self.shown = Some(view);
     }
 }
 
@@ -85,7 +104,7 @@ mod tests {
         let mut e = RoleEase { frames: 1, ..Default::default() };
         assert_eq!(e.step(true, false, R0), None);
         let ts: Vec<f32> = (0..EASE_FRAMES).map_while(|_| e.step(false, false, R1)).map(|(from, t)| {
-            assert_eq!(from, R0);
+            assert_eq!(from, From::Roles(R0));
             t
         }).collect();
         assert_eq!(ts.len() as u32, EASE_FRAMES - 1);
@@ -98,6 +117,14 @@ mod tests {
         e.step(false, false, R0);
         assert_eq!(e.step(true, false, R1), None);
         assert_eq!(e.step(false, true, R0), None);
+        // a change while easing eases on from the view drawn last
+        let mut e = RoleEase { frames: 1, ..Default::default() };
+        e.step(false, false, R0);
+        e.step(false, false, R1);
+        let v = View { rot: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]], eye: [1.0, 2.0, 3.0], fov: 0.5 };
+        e.drawn(v);
+        let r2 = Roles { last: 0, before: 1, coming: 4 };
+        assert_eq!(e.step(false, false, r2).map(|(f, _)| f), Some(From::View(v)));
     }
 
     /// Halfway between two views a quarter turn apart, the axes are square and the eye is midway.
