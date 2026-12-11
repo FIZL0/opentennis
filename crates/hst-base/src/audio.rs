@@ -998,7 +998,11 @@ fn start(mut commands: Commands, args: Res<Args>, mut streams: ResMut<Assets<Str
     crate::voices::choose(crate::voices::parse_setting(&text));
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(crate::voices::import_waiting);
-    commands.spawn(AudioPlayer(streams.add(Stream(sound.0.clone()))));
+    // B1138: `--shot` and unattended runner windows (HST_BG) open no audio output at all, like a machine with no
+    // sound device
+    if args.shot.is_none() && std::env::var_os("HST_BG").is_none() {
+        commands.spawn(AudioPlayer(streams.add(Stream(sound.0.clone()))));
+    }
     if let Some((xb, hd, program, key)) = &args.sound {
         let bank = Arc::new(SoundBank::load(&mut iso, xb, hd).expect("sound bank on disc"));
         if let Some(mid) = midi(&mut iso, xb) {
