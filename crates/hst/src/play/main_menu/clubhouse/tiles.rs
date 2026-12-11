@@ -187,7 +187,10 @@ pub(super) fn pills(d: &mut Draw, rows: &[Row], sel: usize, lay: &Lay) {
         // F131: the row's icon left of its words
         let left = pill_icon(d, rows[i], rect, ink);
         let right = x + w - 10.0;
-        d.label(name(rows[i]), (left + right) / 2.0, y + (h - 18.0) / 2.0, 18.0, right - left, ink);
+        // B1134: too long for the pill, the words shrink whole rather than squeeze across
+        let s = name(rows[i]);
+        let size = 18.0 * ((right - left) / d.width(s, 18.0).max(1.0)).min(1.0);
+        d.label(s, (left + right) / 2.0, y + (h - size) / 2.0, size, right - left, ink);
         d.hit(rect, pointer::Act::Row(i, pointer::OK));
     }
 }
