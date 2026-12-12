@@ -3,7 +3,7 @@
 Rust/Bevy remaster of Hot Shots Tennis (SCUS-97610). Faithful: same AI, physics, timing; better rendering. PLAN.md
 has the rules and where code lives; this is how to work. How-tos on demand: `agent-runner plan "<section>"` (from
 `plan/GUIDE.md`): *PS2 libraries*, *Research setup*, *Function oracle*, *Tests in detail*, *Waiting on things*,
-*Driving the game*, *Unattended runs*, *Mod versions*, *Concept branches*, *Main checkout in detail*.
+*Driving the game*, *Unattended runs*, *Mod versions*, *Concept branches*, *iOS Simulator*, *Main checkout in detail*.
 
 ## Never
 
@@ -18,6 +18,9 @@ has the rules and where code lives; this is how to work. How-tos on demand: `age
   `context/<task>/runN/` or let the tool overwrite.
 - `pkill pcsx2-qt`, or touch PCSX2 while a capture (`pgrep -f record_p2m2`) runs (*Driving the game*).
 - `git add -A/./-u` or `git commit -a` in the main checkout (below).
+- Test iOS work on the user's own iPhone 15 Pro (go-ios/WDA, `tools/ui-15.sh`) only when the check really needs the device
+  (signing/install, GPU perf, controllers); say why when you use it. Everything else, and by-hand checks you ask the
+  person for, goes on the iOS Simulator on the MacBook Air (`tools/ios-sim.sh`, *iOS Simulator*) (user 2026-12-12).
 
 ## Ports
 

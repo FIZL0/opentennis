@@ -112,6 +112,33 @@ screenshots of it with `hst --shot` and `HST_MENU=<screen>` (*Driving the game*)
 each at 4:3 and at a wide window size. The page uses a dark theme. Never draw a game screen as a hand-made HTML
 mock-up: if an option can't be built rough enough to screenshot, say so on the page instead of faking it.
 
+## iOS Simulator
+
+The iOS build is cross-compiled on this Linux box for target `aarch64-apple-ios-sim` (`tools/ios-ipa.sh` /
+`tools/ios-build.sh` with `HST_IOS_SIM=1`, against `~/.local/share/hst-ios/iPhoneSimulator.sdk`). The Mac (`ssh mba`,
+MacBook Air M-series, Xcode 26.3 at `/Applications/Xcode.app`) only signs it ad hoc, installs, runs and screenshots it
+with `xcrun simctl`. The script sets `DEVELOPER_DIR` itself, since the Mac's active developer dir is the command-line
+tools.
+
+- One-time: `tools/ios-sim.sh sdk` copies the simulator SDK from the Mac's Xcode (again after an Xcode update) and adds
+  the rustup target.
+- End to end: `tools/ios-sim.sh all [OUT.png]` = build, install, iso, run, wait `HST_SIM_WAIT` s (default 25), shot
+  (default `context/ios-sim.png`), then prints the app's last log lines.
+- Steps one by one:
+  - `build`: writes `target/opentennis-ios-sim.ipa`.
+  - `install`: sends, signs, boots the simulator, installs.
+  - `iso [ISO]`: the disc goes to `~/hst-sim/disc.iso` on the Mac once, then an APFS clone into the app's Documents
+    folder, which is where the game reads its ISO, `settings.txt` and `mods/` on iOS.
+  - `run [ARGS…]`: restarts the app; output to `~/hst-sim/app.log` on the Mac.
+  - `shot OUT.png`, `log [N]`, `stop` (quit app, shut the simulator down).
+- `HST_MAC` is the ssh host (default `mba`). `HST_SIM_DEVICE` defaults to "iPhone 17 Pro"; list the others with
+  `ssh mba xcrun simctl list devices available` (with `DEVELOPER_DIR` set). The iOS 26.3 runtime is installed.
+- The Mac sometimes drops off Tailscale (it sleeps). `ssh mba true` checks it. If it is offline, that is a wait on the
+  Mac, not a fault in the build.
+- Screenshots go in `context/`, not the journal.
+- The simulator can't stand in for signing/installing the real IPA, GPU performance or frame rate, or game
+  controllers. Use the iPhone 15 Pro (`tools/ui-15.sh`, `docs/iphone15.md`) for those only.
+
 ## Main checkout in detail
 
 Other sessions and the runners' merges work in the main checkout at the same time. Commit as soon as a change is
