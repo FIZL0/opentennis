@@ -6,9 +6,11 @@
 
 use super::super::{Screen, confirm};
 
-/// Whether `screen` is drawn at the select's size: the select, its confirm, or a page that opens it.
+/// Whether `screen` is drawn at the select's size: the select, its confirm, or a page that opens it. B1148: the
+/// Online screen too (the Daily challenge's page, whose Play opens the select); the online lobby and the online select
+/// keep their own size (`online::lobby_scale`).
 pub(in crate::play::main_menu) fn shares_select(screen: Screen) -> bool {
-    matches!(screen, Screen::Chars | Screen::Confirm | Screen::Mode | Screen::Gauntlet | Screen::Challenge | Screen::Tournament)
+    matches!(screen, Screen::Chars | Screen::Confirm | Screen::Mode | Screen::Gauntlet | Screen::Challenge | Screen::Tournament | Screen::Online)
 }
 
 /// The largest Menu Size up to `k`, in steps of 5%, no smaller than `whole` (the 640×448 screen filling the view),

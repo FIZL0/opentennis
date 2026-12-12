@@ -90,11 +90,13 @@ fn menu_size_fits_the_view() {
     let wide = 16.0 / 9.0;
     let (s, v) = super::super::super::super::widescreen::menu_shares(wide, 1.0);
     let whole = 1.0 / s.max(v);
-    for screen in [Screen::Press, Screen::Main, Screen::Online, Screen::Lobbies, Screen::Code, Screen::Extras] {
+    for screen in [Screen::Press, Screen::Main, Screen::Lobbies, Screen::Code, Screen::Extras] {
         assert_eq!(fit_scale(screen, wide, 1.5), 1.5);
         assert_eq!(fit_scale(screen, wide, 0.8), 0.8);
     }
-    // B616: the select and confirm screens until their cards keep a whole tile row over the strip
+    // B616: the select and confirm screens until their cards keep a whole tile row over the strip (B1148: the
+    // Online screen, the Daily challenge's page, at the select's size)
+    assert_eq!(fit_scale(Screen::Online, wide, 1.5), fit_scale(Screen::Chars, wide, 1.5));
     for screen in [Screen::Chars, Screen::Confirm] {
         let k = fit_scale(screen, wide, 1.5);
         assert!(k >= whole && k < 1.5 && confirm::cards_fit(wide, k, screen == Screen::Confirm), "{k}");
@@ -221,4 +223,20 @@ fn repeat_after_hold() {
     // the press, then at 0.4 s and every 0.1 s after
     assert_eq!(fired.iter().filter(|&&f| f).count(), 1 + 6);
     assert!(fired[0] && !fired[1]);
+}
+
+/// B1148: on an iPhone on its side (Auto Menu Size) the Daily challenge's page (the Online screen) is drawn at the
+/// character select's size, as B1147's Match page is, so the top bar keeps its size when Play opens the select; the
+/// online lobby keeps its own size.
+#[test]
+fn online_page_takes_the_selects_size_on_iphones() {
+    use super::super::super::widescreen::menu_shares;
+    // iPhone 15 Pro, 15 Pro Max, 13 mini on their side: the view inside the safe area, in points
+    for view in [Vec2::new(734.0, 372.0), Vec2::new(814.0, 409.0), Vec2::new(712.0, 354.0), Vec2::new(667.0, 375.0)] {
+        let a = view.x / view.y;
+        let auto = Settings::default().menu_scale_on(auto_size::measured_h(view.y * menu_shares(a, 1.0).1, 3.0, true), true);
+        assert!(fit_scale(Screen::Chars, a, auto) < auto, "{view}: the select fits a size under Auto");
+        assert_eq!(fit_scale(Screen::Online, a, auto), fit_scale(Screen::Chars, a, auto), "{view}: Online at the select's size");
+        assert_eq!(fit_scale(Screen::Lobby, a, auto), auto, "{view}: the lobby's size is its own (`lobby_scale`)");
+    }
 }
