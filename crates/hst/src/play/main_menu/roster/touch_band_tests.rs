@@ -60,7 +60,7 @@ fn next() -> Act {
     pointer::press(|k| k.next = true)
 }
 
-/// Scrolled down, 1P's card folds its top band into the slim strip and the grid grows up into the room (same foot,
+/// Scrolled down, 1P's card folds its top band into the slim strip and the grid grows up into the room (no lower foot,
 /// more lines on view); scrolled back to the top the band is whole again. At 19.5:9 and 4:3.
 #[test]
 fn a_scrolled_card_shows_the_slim_strip() {
@@ -74,8 +74,10 @@ fn a_scrolled_card_shows_the_slim_strip() {
         assert!(slim.slim, "{size}: scrolled, the slim strip");
         let (v1, g1) = (m.view(0), slim.parts(0).grid);
         assert!(slim.parts(0).top[3] < whole.parts(0).top[3] / 3.0, "{size}: a slim strip {:?}", slim.parts(0).top);
-        assert!(g1[1] < g0[1] && (g1[1] + g1[3] - g0[1] - g0[3]).abs() < 1e-3, "{size}: the grid grows up: {g0:?} → {g1:?}");
-        assert!(v1.end - v1.top > v0.end - v0.top, "{size}: more lines on view ({v0:?} → {v1:?})");
+        // B1150: no lower: on a card too short for it all the whole band's grid runs under the Confirm's taller footer
+        assert!(g1[1] < g0[1] && g1[1] + g1[3] <= g0[1] + g0[3] + 1e-3, "{size}: the grid grows up: {g0:?} → {g1:?}");
+        // B1150: a taller grid; on a phone on its side the Confirm's thumb-high footer takes the third whole line
+        assert!(g1[3] > g0[3] && v1.end - v1.top >= v0.end - v0.top, "{size}: more of the grid on view ({v0:?} → {v1:?})");
         // back to the top: whole again
         while m.scroll_by(0, -1) {}
         assert!(!m.card_columns(0).slim && m.scroll[0] == 0, "{size}: whole again at the top");
