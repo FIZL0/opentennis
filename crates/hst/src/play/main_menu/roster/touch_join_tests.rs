@@ -95,3 +95,53 @@ fn a_computer_cards_join_bar_has_no_button_on_touch() {
         assert!(d.out.len() > 3, "taps {taps}: the bar and its words are drawn");
     }
 }
+
+/// B1151: on a phone played by taps, a tap on 2P's open card adds a computer player there whose pick opens for the
+/// person: a tap on a face shows it, Confirm picks it; before or after the person's own pick.
+#[test]
+fn a_tap_on_an_open_card_adds_a_cpu_picked_by_taps() {
+    use super::super::super::safe_reach::touch_grid;
+    use super::super::super::Settings;
+    let size = bevy::math::Vec2::new(874.0, 402.0);
+    let k = Settings::default().menu_scale_on(size.y, true);
+    for own_first in [false, true] {
+        let mut m = Menu { screen: Screen::Chars, seats: [Some(Dev::Keys), None, None, None], grid: touch_grid(size, [0.0; 4], k), ..Menu::default() };
+        with_taps(true, || {
+            let hits = |m: &Menu| super::super::super::pointer::tests::hits(m).0;
+            let faces = |m: &Menu, p: usize| -> Vec<usize> {
+                let secs = m.sections();
+                let was = m.cell(p);
+                hits(m)
+                    .iter()
+                    .filter_map(|h| match h.act {
+                        pointer::Act::Cell(q, i) if q == p => Some(i),
+                        _ => None,
+                    })
+                    .filter(|&i| super::super::tabs::unflat(&secs, i).is_some_and(|(s, j)| secs[s].cells[j] != was && !m.full(p, secs[s].cells[j])))
+                    .collect()
+            };
+            let confirm = |m: &mut Menu| {
+                assert!(hits(m).iter().any(|h| h.act == pointer::Act::Press(pointer::OK)), "own_first {own_first}: a Confirm button");
+                m.point(Dev::Keys, pointer::Act::Press(pointer::OK), true);
+            };
+            if own_first {
+                let i = faces(&m, 0)[0];
+                m.point(Dev::Keys, pointer::Act::Cell(0, i), true);
+                confirm(&mut m);
+                assert!(m.players[0].ready, "1P's pick in");
+            }
+            assert!(m.add_com_slot(1), "own_first {own_first}: 2P's card is open");
+            assert!(hits(&m).iter().any(|h| h.act == pointer::Act::Grid(1)), "own_first {own_first}: the open card takes taps");
+            let fx = m.point(Dev::Keys, pointer::Act::Grid(1), true);
+            assert!(m.com_added(1), "own_first {own_first}: the tap adds no CPU: {fx:?}");
+            assert_eq!(m.driven(Dev::Keys), Some(1), "own_first {own_first}: the CPU's pick open for the person");
+            let i = faces(&m, 1)[0];
+            let secs = m.sections();
+            let face = super::super::tabs::unflat(&secs, i).map(|(s, j)| secs[s].cells[j]).unwrap();
+            m.point(Dev::Keys, pointer::Act::Cell(1, i), true);
+            assert!(!m.players[1].ready, "own_first {own_first}: a tap only shows the face");
+            confirm(&mut m);
+            assert!(m.players[1].ready && m.cell(1) == face, "own_first {own_first}: Confirm picks the face tapped for the CPU");
+        });
+    }
+}

@@ -43,6 +43,8 @@ impl Menu {
             self.com_cursor.at[p] = None;
         } else {
             self.players[p] = card;
+            // B1151: a face tapped for it on touch stays shown on its card (its Confirm button), wherever the cursor is
+            self.players[p].shown |= cursor.shown;
             let same = self.cell_of(&cursor) == self.cell(p);
             // the section it's in is only where it's drawn: the card's goes with the cursor back on its face
             if same {
