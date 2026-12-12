@@ -18,6 +18,8 @@ mod stats;
 mod band;
 mod pills;
 mod card;
+/// T165: the select on its own, without the disc, for the Roster lab page
+pub(super) mod lab;
 // F135a: the touch screen's Favorite button on the card
 mod fav_button;
 // F136: on a touch screen, the card's slim strip while its grid is scrolled, the costume's < and > buttons

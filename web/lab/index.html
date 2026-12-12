@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Roster lab</title>
+<!-- T165: the game's real character select (the browser build's RosterLab), no disc: placeholder cards with names
+     stand in for the faces and the 3D preview. tools/lab/adapter.py serves it in agent-lab. -->
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1a2e; color: #e8eefc; overflow: hidden;
+               font: 13px/1.3 system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #stage { position: absolute; left: 0; top: 0; right: 0; bottom: 30px; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; display: flex; gap: 10px; align-items: center;
+         padding: 0 8px; background: #08101e; border-top: 1px solid #23324d; white-space: nowrap; overflow: hidden; }
+  #bar label { display: flex; gap: 4px; align-items: center; }
+  #bar button { font: inherit; padding: 2px 8px; }
+  #status { opacity: .8; overflow: hidden; text-overflow: ellipsis; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+         padding: 20px; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas><div id="msg">Loading the roster…</div></div>
+<div id="bar">
+  <label title="Play it as on a phone: tap a face, then Confirm"><input type="checkbox" id="touch"> Touch</label>
+  <label><input type="checkbox" id="doubles"> Doubles</label>
+  <button id="reset">Start over</button>
+  <span id="status"></span>
+</div>
+<script type="module">
+const $ = id => document.getElementById(id);
+const canvas = $('c'), ctx = canvas.getContext('2d');
+const scratch = document.createElement('canvas'), sctx = scratch.getContext('2d');
+let lab = null, cfg = {}, ink = null, white = null, frame = null, scale = 2;
+
+function fail(text) { $('msg').textContent = text; $('msg').style.display = 'flex'; }
+
+// our letter sheet: grey = the white's coverage, alpha = the letter's with its dark ring. Split into a dark ring layer
+// and a white layer that each letter's colour tints.
+async function letters() {
+  const img = new Image();
+  img.src = 'letters.png';
+  await img.decode();
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const src = g.getImageData(0, 0, c.width, c.height);
+  const a = new ImageData(c.width, c.height), b = new ImageData(c.width, c.height);
+  for (let i = 0; i < src.data.length; i += 4) {
+    const grey = src.data[i], alpha = src.data[i + 3];
+    a.data[i] = a.data[i + 1] = a.data[i + 2] = 22; a.data[i + 3] = alpha;
+    b.data[i] = b.data[i + 1] = b.data[i + 2] = 255; b.data[i + 3] = grey;
+  }
+  const layer = d => { const k = document.createElement('canvas'); k.width = d.width; k.height = d.height; k.getContext('2d').putImageData(d, 0, 0); return k; };
+  ink = layer(a); white = layer(b);
+}
+
+const css = (r, g, b, a = 1) => `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a})`;
+
+function shape(x, y, w, h, round) {
+  ctx.beginPath();
+  const [tl, tr, br, bl] = (round || [0, 0, 0, 0]).map(r => Math.max(0, Math.min(r, w / 2, h / 2)));
+  ctx.roundRect ? ctx.roundRect(x, y, w, h, [tl, tr, br, bl]) : ctx.rect(x, y, w, h);
+}
+
+function label(text, x, y, w, h, size, colour = '#fff') {
+  if (!text) return;
+  let s = size;
+  ctx.font = `800 ${s}px "Roster", system-ui, sans-serif`;
+  while (s > 6 && ctx.measureText(text).width > w * 0.92) { s -= 1; ctx.font = `800 ${s}px "Roster", system-ui, sans-serif`; }
+  ctx.fillStyle = colour; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + w / 2, y + h / 2);
+}
+
+function draw() {
+  if (!lab) return;
+  frame = JSON.parse(lab.frame());
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, frame.w, frame.h);
+  for (const [kind, x, y, w, h, r, g, b, a, e] of frame.q) {
+    ctx.save();
+    if (e && e.angle) { ctx.translate(x + w / 2, y + h / 2); ctx.rotate(e.angle); ctx.translate(-(x + w / 2), -(y + h / 2)); }
+    if (kind === 'fill' || kind === 'wall') {
+      shape(x, y, w, h, e.round);
+      if (e.rim > 0) { ctx.lineWidth = e.rim; ctx.strokeStyle = css(r, g, b, a); ctx.stroke(); }
+      else { ctx.fillStyle = css(r, g, b, a); ctx.fill(); }
+    } else if (kind === 'letter') {
+      const [sx, sy, sw, sh] = e.src.map(v => v * scale);
+      if (sw > 0 && sh > 0) {
+        ctx.globalAlpha = a;
+        ctx.drawImage(ink, sx, sy, sw, sh, x, y, w, h);
+        scratch.width = Math.max(1, Math.ceil(sw)); scratch.height = Math.max(1, Math.ceil(sh));
+        sctx.globalCompositeOperation = 'source-over';
+        sctx.drawImage(white, sx, sy, sw, sh, 0, 0, sw, sh);
+        sctx.globalCompositeOperation = 'source-in';
+        sctx.fillStyle = css(r, g, b); sctx.fillRect(0, 0, sw, sh);
+        ctx.drawImage(scratch, 0, 0, sw, sh, x, y, w, h);
+      }
+    } else if (kind === 'card' || kind === 'preview' || kind === 'art') {
+      // a placeholder for disc art: the character's name on a card
+      shape(x, y, w, h, e.round);
+      ctx.fillStyle = kind === 'preview' ? css(0.22, 0.3, 0.45, a) : css(0.3 * r, 0.36 * g, 0.5 * b, a);
+      ctx.fill();
+      ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.stroke();
+      ctx.globalAlpha = a;
+      if (kind === 'preview') {
+        label(e.name, x, y + h * 0.35, w, h * 0.2, Math.min(h * 0.12, 40));
+        label('3D preview', x, y + h * 0.55, w, h * 0.1, Math.min(h * 0.06, 16), 'rgba(255,255,255,.6)');
+      } else {
+        label(e.name, x, y, w, h, Math.min(h * 0.28, w * 0.3, 22));
+      }
+    } else if (kind === 'tag') {
+      ctx.globalAlpha = a;
+      label(e.name, x, y, w, h, Math.min(h * 0.8, 24), css(r, g, b));
+    }
+    ctx.restore();
+  }
+  const s = frame.status;
+  $('status').textContent = s.slots.map(p => `${p.who}: ${p.pick}${p.ready ? ' ✓' : ''}`).join(' · ') + (s.screen === 'Chars' ? '' : ` → ${s.screen}`);
+}
+
+let queued = false;
+function redraw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }
+
+function fit() {
+  const box = $('stage').getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(box.width * dpr); canvas.height = Math.round(box.height * dpr);
+  if (lab) lab.resize(box.width, box.height, $('touch').checked);
+  redraw();
+}
+
+function at(ev) { const b = canvas.getBoundingClientRect(); return [ev.clientX - b.left, ev.clientY - b.top]; }
+
+async function start() {
+  try { cfg = await (await fetch('lab-config')).json(); } catch { cfg = {}; }
+  scale = cfg.letter_scale || 2;
+  $('touch').checked = cfg.touch === 'auto' || cfg.touch === undefined ? matchMedia('(pointer: coarse)').matches : !!cfg.touch;
+  $('doubles').checked = !!cfg.doubles;
+  try {
+    const face = new FontFace('Roster', 'url(font.ttf)');
+    await face.load(); document.fonts.add(face);
+  } catch { /* the system font stands in */ }
+  await letters();
+  let mod;
+  try { mod = await import('./pkg/hst.js'); await mod.default({ module_or_path: 'pkg/hst_bg.wasm' }); }
+  catch (e) { return fail('No browser build to run: build it with tools/lab/build.sh, then reload. (' + e + ')'); }
+  if (!mod.RosterLab) return fail('This browser build has no roster lab in it: rebuild with tools/lab/build.sh.');
+  const box = $('stage').getBoundingClientRect();
+  lab = new mod.RosterLab(box.width, box.height, $('touch').checked, $('doubles').checked);
+  $('msg').style.display = 'none';
+  // for the lab chat's agent and checks: the select itself, its last frame, a redraw
+  window.roster = { lab, redraw, frame: () => JSON.parse(lab.frame()) };
+  fit();
+
+  let down = null;
+  canvas.addEventListener('pointerdown', ev => { down = at(ev); canvas.setPointerCapture(ev.pointerId); });
+  canvas.addEventListener('pointerup', ev => {
+    const p = at(ev);
+    if (down && Math.hypot(p[0] - down[0], p[1] - down[1]) < 10 && lab.tap(p[0], p[1])) redraw();
+    down = null;
+  });
+  canvas.addEventListener('pointermove', ev => { if (ev.pointerType === 'mouse' && !down) { const p = at(ev); if (lab.hover(p[0], p[1])) redraw(); } });
+  canvas.addEventListener('wheel', ev => { ev.preventDefault(); const p = at(ev); if (lab.wheel(p[0], p[1], ev.deltaY > 0)) redraw(); }, { passive: false });
+  addEventListener('keydown', ev => {
+    if (ev.target.tagName === 'INPUT' || ev.target.tagName === 'BUTTON') return;
+    if (lab.key(ev.key)) { ev.preventDefault(); redraw(); }
+  });
+  $('touch').addEventListener('change', fit);
+  $('doubles').addEventListener('change', () => { lab.reset($('doubles').checked); fit(); });
+  $('reset').addEventListener('click', () => { lab.reset($('doubles').checked); fit(); });
+  new ResizeObserver(fit).observe($('stage'));
+}
+start();
+</script>
+</body>
+</html>
