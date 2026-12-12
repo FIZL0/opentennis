@@ -2010,7 +2010,7 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
     let fed = script.strip_prefix('@').map(|f| std::fs::read_to_string(f).unwrap_or_default());
     let script = fed.clone().unwrap_or(script);
     let steps: Vec<_> = script.split_whitespace().filter_map(|s| s.split_once(':')).collect();
-    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10, KeyCode::F6, KeyCode::F7] {
+    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyM, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10, KeyCode::F6, KeyCode::F7] {
         // held through at least one 60 Hz menu tick (a fast display's frame may fall between two)
         if keys.pressed(k) && !keys.just_pressed(k) && time.elapsed_secs() - *pressed_at >= hold.max(1.0 / 30.0) {
             keys.release(k);
@@ -2052,6 +2052,8 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
         "KeyD" => KeyCode::KeyD,
         // the select's Singles / Doubles
         "Tab" => KeyCode::Tab,
+        // B1141: the local select's Mode menu
+        "KeyM" => KeyCode::KeyM,
         // Settings' page tabs
         "KeyQ" => KeyCode::KeyQ,
         "KeyE" => KeyCode::KeyE,

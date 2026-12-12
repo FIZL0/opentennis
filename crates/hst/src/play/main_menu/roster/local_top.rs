@@ -50,6 +50,11 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, m: &Menu) -> f32 {
     let (words, rgb) = title(m);
     let from = d.hits.len();
     let tab = title_bar::dropped(band_drop(m), || d.title_bar(words, rgb));
+    // B1141: the tab's Back arrow with it, under any pop-up (the Mode menu, the name picker): part of the bar, so it
+    // stays while one is up
+    if arrow(m) {
+        title_bar::dropped(band_drop(m), || d.title_arrow());
+    }
     d.anchor = super::super::Anchor::Centre;
     // the tab's slanted right side where the row's middle is (the band's units are the window's, its top the view's),
     // or where its chip is, past it
@@ -75,12 +80,18 @@ fn band_drop(m: &Menu) -> f32 {
 /// The Settings pill at `x` on the row (where it shows); where the next thing on the row starts.
 pub(in crate::play::main_menu) fn settings(d: &mut Draw, m: &Menu, x: f32) -> f32 {
     use super::super::settings_pill as pill;
-    if !m.settings_pill_shows() {
+    // B1141: kept (dimmed, no tap) under the Mode menu, so the row doesn't shift while it's up
+    let under = m.mode_local.is_some() && m.settings_pill_room();
+    if !m.settings_pill_shows() && !under {
         return x;
     }
     let h = pill::select_h(m) * PY;
     let rect = [x, row_mid(m, m.grid.view[1]) - h / 2.0, pill::width(d, h), h];
+    let hits = d.hits.len();
     pill::draw(d, rect);
+    if under {
+        d.hits.truncate(hits);
+    }
     rect[0] + rect[2] + 12.0 * PX
 }
 
@@ -101,11 +112,11 @@ pub(in crate::play::main_menu) fn right(m: &Menu) -> f32 {
 }
 
 /// Whether the title tab shows its Back arrow (`Draw::title_arrow`) for the local select: the tab is its Back, as
-/// Match's page's is; not under the Mode menu. B1127: only where the page before showed it too (Match's page): a
+/// Match's page's is (B1141: the Mode menu up over it too, as a pop-up leaves the bar alone). B1127: only where the page before showed it too (Match's page): a
 /// contest's select (Gauntlet, Challenge, the Daily challenge, a Tournament match) keeps its page's tab without it,
 /// so the arrow doesn't pop in mid-slide.
 pub(in crate::play::main_menu) fn arrow(m: &Menu) -> bool {
-    !m.online() && matches!(m.screen, Screen::Chars | Screen::Confirm) && m.mode_local.is_none() && m.contest.is_none() && m.tour.pick.is_none()
+    !m.online() && matches!(m.screen, Screen::Chars | Screen::Confirm) && m.contest.is_none() && m.tour.pick.is_none()
 }
 
 /// How far the title band is dropped under the touch pad's shoulder row on `m`'s page (Match's page and the local

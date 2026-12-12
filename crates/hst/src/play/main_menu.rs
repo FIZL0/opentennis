@@ -1824,7 +1824,8 @@ fn drawn<'a>(m: &Menu, text: &'a Text, bind: &Bindings, pads: &[Entity], control
     // lobby have their back pill, `frame::back_pill`)
     // the main menu's pill draws its own arrow (`clubhouse::layout`)
     // B1116: the local select too (the shared tab took its back pill's place), under the band's drop
-    if (matches!(m.screen, Screen::Mode | Screen::Assign) || roster::local_top::arrow(m)) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
+    // B1141: the local select's is drawn with its band (`local_top::band`), so a pop-up over it doesn't take it away
+    if matches!(m.screen, Screen::Mode | Screen::Assign) && m.picking.is_none() && m.add.ask.is_none() && m.stale.0.is_none() && m.update_ask.is_none() {
         title_bar::dropped(roster::local_top::drop(m), || d.title_arrow());
     }
     d
