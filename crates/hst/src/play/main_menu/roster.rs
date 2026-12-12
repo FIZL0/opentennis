@@ -28,6 +28,8 @@ mod touch_band;
 pub(super) mod teams;
 // B855: a doubles cup's teams keep their two people
 pub(super) mod pairs;
+// B1147: one Menu Size for the select and the pages that open it
+pub(super) mod fit;
 // B1116: the shared title band and tab on the local select's top bar
 pub(super) mod local_top;
 pub(super) use draw::*;
@@ -817,6 +819,8 @@ mod touch_band_tests;
 mod touch_tap_tests;
 #[cfg(test)]
 mod pad_tests;
+#[cfg(test)]
+mod ios_tests;
 
 /// B1008: the favorite star's corner of the pointer's column's cursor tile `rect` (within its hit `hit`): a tap there
 /// is △, the favorite in or out. Not a favorite yet, a faint star shows where while the mouse is in use.

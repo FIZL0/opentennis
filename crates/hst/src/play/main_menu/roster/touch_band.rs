@@ -69,8 +69,15 @@ impl Menu {
     /// F147: whether player `p` picks by tapping faces: played by touch, its card picked for by the touch screen's
     /// device (the keyboard's seat, or the computer player it adds) and still picking on the select's grid. A tap on a face shows it on the
     /// card ([`Self::show_face`]); only the card's Confirm button picks it. Pads keep their own flow.
+    /// B1147: the touch screen's device is the keyboard's seat or the on-screen pad's: on a phone a press of the pad
+    /// (the pause menu, the results) hands the screen's seats to it (B752), and the taps are its from then on.
     pub(in crate::play::main_menu) fn tap_first(&self, p: usize) -> bool {
-        p < 4 && self.screen == super::super::Screen::Chars && self.settings_pill_room() && !self.compact(p) && !self.players[p].ready && self.driven(Dev::Keys) == Some(p)
+        p < 4 && self.screen == super::super::Screen::Chars && self.settings_pill_room() && !self.compact(p) && !self.players[p].ready && self.screen_driven() == Some(p)
+    }
+
+    /// B1147: the player the touch screen's taps pick for: the keyboard's seat's, else the on-screen pad's.
+    fn screen_driven(&self) -> Option<usize> {
+        self.driven(Dev::Keys).or_else(|| self.takeover_touch().and_then(|t| self.driven(Dev::Pad(t))))
     }
 
     /// F147: player `p` picks by tapping and hasn't tapped a face yet: the card shows no character (its band folded,

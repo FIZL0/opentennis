@@ -40,7 +40,8 @@ pub(in crate::play::main_menu) fn scale(m: &Menu, aspect: f32, k: f32) -> f32 {
     }
     let whole = floor(aspect);
     let mut t = k;
-    while t > whole && !(fits(aspect, t) && confirm::cards_fit(aspect, t, false)) {
+    // B1147: the select's cards on its confirm too, as the local select's size (`roster::fit`)
+    while t > whole && !(fits(aspect, t) && confirm::cards_fit(aspect, t, false) && confirm::cards_fit(aspect, t, true)) {
         t = (t - 0.05).max(whole);
     }
     t

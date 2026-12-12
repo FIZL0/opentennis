@@ -250,14 +250,9 @@ fn fit_scale(screen: Screen, aspect: f32, k: f32) -> f32 {
             }
             t
         }
-        // B616: the select and the confirm screen until their cards keep their least height over the strip
-        Screen::Chars | Screen::Confirm => {
-            let mut t = k;
-            while t > whole && !confirm::cards_fit(aspect, t, screen == Screen::Confirm) {
-                t = (t - 0.05).max(whole);
-            }
-            t
-        }
+        // B616: the select and the confirm screen until their cards keep their least height over the strip; B1147:
+        // both at one size, and the pages that open the select with it, so the top bar keeps its size
+        s if roster::fit::shares_select(s) => roster::fit::select_scale(aspect, k, whole),
         _ => k,
     }
 }
