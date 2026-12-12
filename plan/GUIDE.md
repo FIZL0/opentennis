@@ -129,12 +129,14 @@ tools.
   - `install`: sends, signs, boots the simulator, installs.
   - `iso [ISO]`: the disc goes to `~/hst-sim/disc.iso` on the Mac once, then an APFS clone into the app's Documents
     folder, which is where the game reads its ISO, `settings.txt` and `mods/` on iOS.
-  - `run [ARGS…]`: restarts the app; output to `~/hst-sim/app.log` on the Mac.
-  - `shot OUT.png`, `log [N]`, `stop` (quit app, shut the simulator down).
+  - `run [ARGS…]`: restarts the app. It passes the caller's `HST_*` variables to the app (not `HST_MAC`, `HST_SIM_*`
+    or `HST_ISO`) and sets `HST_BG=1` (no audio output) unless `HST_AUDIO=1`. The sim build leaves out `ship` for this.
+  - `shot OUT.png`, `log [N]` (the game's own `Documents/hst-log.txt`), `stop` (quit app, shut the simulator down).
 - `HST_MAC` is the ssh host (default `mba`). `HST_SIM_DEVICE` defaults to "iPhone 17 Pro"; list the others with
   `ssh mba xcrun simctl list devices available` (with `DEVELOPER_DIR` set). The iOS 26.3 runtime is installed.
-- The Mac sometimes drops off Tailscale (it sleeps). `ssh mba true` checks it. If it is offline, that is a wait on the
-  Mac, not a fault in the build.
+- The Mac stays awake only with its lid open or on power. Lid shut on battery, it dark-wakes for at most ~180 s and
+  sleeps mid-run whatever `caffeinate` says. Check `ssh mba true`; if it fails, ask the person to open the lid rather
+  than retrying.
 - Screenshots go in `context/`, not the journal.
 - The simulator can't stand in for signing/installing the real IPA, GPU performance or frame rate, or game
   controllers. Use the iPhone 15 Pro (`tools/ui-15.sh`, `docs/iphone15.md`) for those only.
