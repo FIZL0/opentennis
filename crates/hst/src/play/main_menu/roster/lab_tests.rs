@@ -85,3 +85,38 @@ fn hits_name_the_faces_where_they_are() {
     });
     assert!(on, "a face's tap area under Cody's card");
 }
+
+/// On a phone by tapping alone: 1P picks Cody, a tap on the open card adds a computer player, and its own grid of
+/// faces is where a tap reaches it.
+#[test]
+fn a_com_picks_by_tap_on_a_phone() {
+    let mut lab = RosterLab::new(PHONE.0, PHONE.1, true, false);
+    let confirm = |lab: &mut RosterLab| {
+        let d = drawn(&lab.m, &lab.text, &Bindings::default(), &[], 0, 0.0);
+        let hit = d.hits.iter().find(|h| h.act == Act::Press(super::super::super::pointer::OK)).expect("a Confirm button");
+        let (share, vshare) = widescreen::menu_shares(lab.aspect(), lab.k);
+        let (l, wd) = widescreen::place(hit.rect[0], hit.rect[2], share, hit.anchor);
+        let (t, ht) = widescreen::vplace_in(hit.rect[1], hit.rect[3], vshare, hit.anchor);
+        assert!(lab.tap((l + wd / 2.0) * PHONE.0 / 100.0, (t + ht / 2.0) * PHONE.1 / 100.0));
+    };
+    let (x, y) = card(&lab, "Cody");
+    lab.tap(x, y);
+    confirm(&mut lab);
+    assert!(lab.m.players[0].ready);
+    let hits: Vec<(String, [f32; 4])> = serde_json::from_str::<Vec<Value>>(&lab.hits()).unwrap().iter()
+        .map(|h| (h[0].as_str().unwrap().to_string(), [1, 2, 3, 4].map(|i| h[i].as_f64().unwrap() as f32))).collect();
+    let before = lab.status();
+    // the open card: a hit on the right half that adds a computer player
+    let added = hits.iter().filter(|(_, r)| r[0] > PHONE.0 / 2.0).any(|(_, r)| {
+        let mut t = RosterLab::new(PHONE.0, PHONE.1, true, false);
+        t.m = lab.m.clone();
+        t.tap(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) && t.m.bots[1] && { lab = t; true }
+    });
+    assert!(added, "a tap adds a COM: {before}");
+    // the COM's own grid is under its face: the lab shows what a tap there does (on a phone it doesn't pick yet,
+    // one of the problems the lab is for), so no pick is asserted here
+    let r = quads(&lab, "card").into_iter().filter(|(_, e)| e["name"] == "Kent").map(|(r, _)| r).last().unwrap();
+    let at = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    let now: Vec<(String, f32, f32, f32, f32)> = serde_json::from_str(&lab.hits()).unwrap();
+    assert!(now.iter().any(|(a, x, y, w, h)| a.starts_with("Cell(1,") && (*x..x + w).contains(&at.0) && (*y..y + h).contains(&at.1)), "{now:?}");
+}

@@ -54,6 +54,13 @@ changes in the browser. Placeholders show names. Four problems to try:
 - For the four problems, the shots show: on the phone the Confirm button is a small red pill at the card's bottom
   right. The open 2P card says "Tap to add CPU" when upright.
 
+## Found while checking
+
+On a phone (Touch on), after a tap on the open card adds a computer player, a tap on a face in the computer's own
+grid lands on its cell but doesn't change its pick; with the mouse on the wide page the same click picks it. That is
+the "COMs can't be selected" problem, and the lab shows it. It is left for the person to fix in the lab; the test
+`a_com_picks_by_tap_on_a_phone` stops at the computer joining and its grid being under the finger.
+
 ## Not verified, not 1:1
 
 - Placeholder cards replace faces, the 3D preview and disc art. This is by design, since there is no disc.
