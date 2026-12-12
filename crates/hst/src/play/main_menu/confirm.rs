@@ -67,7 +67,7 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &
     let picking = m.picking.is_some();
     let on = |row: usize| !picking && m.sel == row;
     // the top bar: the title (Back for the pointer), Singles / Doubles (1P's □ or a tap)
-    frame::bar(d, &g, "Ready to play?", m.doubles, false, frame::page_glyph(m, Some(0)).filter(|_| !m.online()), !m.online(), false);
+    frame::bar(d, &g, "Ready to play?", m.doubles, false, frame::page_glyph(m, Some(0)).filter(|_| !m.online() && !tap_seat(m)), !m.online(), false);
     d.hit(g.title, pointer::press(|k| k.back = true));
     // F56: who's playing, right of the title, if it fits before the code pill (where there's one) and the mode
     let [tx, ty, _, th] = g.title;
@@ -163,6 +163,11 @@ fn rules_words(m: &Menu) -> String {
     }
 }
 
+/// B1149: 1P's seat is the on-screen pad's on a phone worked by taps, which draws no keys (`art_pad`).
+fn tap_seat(m: &Menu) -> bool {
+    matches!(m.seats[0], Some(super::Dev::Pad(e)) if m.art_pad(e).is_none())
+}
+
 /// B616: over the Rules cell `[x, y, w, h]` (as `frame::strip` drew it): the button that opens the box (Select / C)
 /// right of its caption, the rules on as chips after its value (as many as fit, then "+N").
 fn rules_cell(d: &mut Draw, m: &Menu, bind: &Bindings, [x, y, w, h]: [f32; 4], k: f32) {
@@ -170,8 +175,9 @@ fn rules_cell(d: &mut Draw, m: &Menu, bind: &Bindings, [x, y, w, h]: [f32; 4], k
     if w <= 0.0 {
         return;
     }
+    // B1149: none for the on-screen pad's seat on a phone worked by taps (`art_pad`)
     let dev = match m.lead() {
-        Some(super::Dev::Pad(e)) => Some(e),
+        Some(super::Dev::Pad(e)) => m.art_pad(e),
         _ => None,
     };
     let (ls, vs) = (11.0 * k * PY, 20.0 * k * PY);
@@ -360,3 +366,7 @@ mod tests {
         assert!(cards_fit(9.0 / 16.0, 1.5, true));
     }
 }
+
+#[cfg(test)]
+#[path = "tap_art_tests.rs"]
+mod tap_art_tests;

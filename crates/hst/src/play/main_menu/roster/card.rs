@@ -190,7 +190,8 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
     let naming = match m.seats[p] {
         _ if !mine || !m.name_hint() => None,
         Some(Dev::Keys) => Some((None, "N")),
-        Some(Dev::Pad(e)) => Some((Some(e), "Start")),
+        // B1149: no Start key for the on-screen pad's seat on a phone worked by taps (`art_pad`)
+        Some(Dev::Pad(e)) => Some((m.art_pad(e), "Start")),
         _ => None,
     };
     let dev_end = band(d, s, [x, y, w, BAND * PY], !com, p, m.player_name(p).as_deref(), &f.owner, &sub, side, glyph, false, naming);
