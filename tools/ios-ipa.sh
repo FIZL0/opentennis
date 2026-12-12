@@ -3,14 +3,15 @@
 # Payload/OpenTennis.app with Info.plist + icon, zipped. Usage: tools/ios-ipa.sh [OUT.ipa]  (default target/opentennis-ios.ipa)
 # HST_SYMBOLS=1: keep function names (not stripped) so Xcode Instruments' Time Profiler can name them; bigger file.
 # HST_BETA=1: a beta beside the normal app (its own bundle id and name "OpenTennis Beta", so its own folder too).
-# HST_IOS_SIM=1: for the iOS Simulator (tools/ios-sim.sh): built for aarch64-apple-ios-sim, platform iPhoneSimulator.
+# HST_IOS_SIM=1: for the iOS Simulator (tools/ios-sim.sh): built for aarch64-apple-ios-sim, platform iPhoneSimulator,
+# without the `ship` feature so the app keeps the HST_* variables the simulator launch passes it (debug logs too).
 # On the phone: the app's folder in the Files app ("On My iPhone → OpenTennis") takes the ISO, settings.txt and mods/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(realpath -m "${1:-target/opentennis-ios.ipa}")
-target=aarch64-apple-ios platform=iPhoneOS
-[ -z "${HST_IOS_SIM:-}" ] || { target=aarch64-apple-ios-sim platform=iPhoneSimulator; }
-HST_BUILD=$(git rev-list --count HEAD) tools/ios-build.sh build --release -p hst --features ship
+target=aarch64-apple-ios platform=iPhoneOS features=(--features ship)
+[ -z "${HST_IOS_SIM:-}" ] || { target=aarch64-apple-ios-sim platform=iPhoneSimulator features=(); }
+HST_BUILD=$(git rev-list --count HEAD) tools/ios-build.sh build --release -p hst "${features[@]}"
 stage=target/$target/ipa
 app=$stage/Payload/OpenTennis.app
 rm -rf "target/$target/ipa"

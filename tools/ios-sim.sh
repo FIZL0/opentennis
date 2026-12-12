@@ -8,9 +8,11 @@
 #   build          cross-build target/opentennis-ios-sim.ipa
 #   install        send it to the Mac, sign it ad hoc, boot the simulator, install the app
 #   iso [ISO]      put the disc image in the app's Documents (sent to the Mac once; default the repo's USA ISO)
-#   run [ARGS…]    (re)start the app; its stdout/stderr go to a log on the Mac (`log` reads it)
+#   run [ARGS…]    (re)start the app (its log is Documents/hst-log.txt, as on the phone; `log` reads it). The app gets this
+#                  shell's HST_* variables (not HST_MAC/HST_SIM_*/HST_ISO), and HST_BG=1 (no audio output: the Mac
+#                  with its lid shut has no sound device and the app aborts starting one) unless HST_AUDIO=1
 #   shot OUT.png   screenshot of the simulator's screen (PNG, as the device shows it)
-#   log [N]        last N (default 40) lines of the app's output
+#   log [N]        last N (default 40) lines of the app's log
 #   stop           quit the app and shut the simulator down
 #   all [OUT.png]  build, install, iso, run, wait HST_SIM_WAIT seconds (default 25), shot (default context/ios-sim.png)
 # HST_MAC: ssh host (default mba). HST_SIM_DEVICE: simulator name (default "iPhone 17 Pro").
@@ -20,8 +22,12 @@ mac=${HST_MAC:-mba} device=${HST_SIM_DEVICE:-iPhone 17 Pro} id=io.github.fizl0.h
 xcode=/Applications/Xcode.app/Contents/Developer
 ipa=target/opentennis-ios-sim.ipa
 
-# a command on the Mac with Xcode's tools (its active developer dir may be the command-line tools only)
-on_mac() { ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 "$mac" "export DEVELOPER_DIR=$xcode; mkdir -p $dir; cd $dir; $1"; }
+# a command on the Mac with Xcode's tools (its active developer dir may be the command-line tools only); each one keeps
+# the Mac awake for 15 minutes (caffeinate), since it drops off the network when it sleeps
+on_mac() {
+	ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 "$mac" \
+		"(nohup caffeinate -dimsu -t 900 >/dev/null 2>&1 &); export DEVELOPER_DIR=$xcode; mkdir -p $dir; cd $dir; $1"
+}
 udid() {
 	local u
 	u=$(on_mac "xcrun simctl list devices available" | grep -F "    $device (" | head -1 | grep -oE '[0-9A-F-]{36}') || true
@@ -60,7 +66,9 @@ iso)
 	size=$(stat -c %s "$iso")
 	if [ "$(on_mac "stat -f %z disc.iso 2>/dev/null || echo 0")" != "$size" ]; then
 		echo "sending the ISO to $mac…"
-		ssh -o ConnectTimeout=10 "$mac" "mkdir -p $dir && cat > $dir/disc.iso.part && mv $dir/disc.iso.part $dir/disc.iso" < "$iso"
+		# rsync --partial: a dropped connection resumes where it stopped on the next run
+		on_mac true
+		rsync --partial --inplace -e "ssh -o ConnectTimeout=10 -o ServerAliveInterval=15" "$iso" "$mac:$dir/disc.iso"
 	fi
 	u=$(udid); boot "$u"
 	# cp -c: an APFS clone, instant and no extra space
@@ -70,7 +78,11 @@ iso)
 run)
 	u=$(udid); boot "$u"
 	args=""; for a in "$@"; do args+=" $(printf %q "$a")"; done
-	on_mac "xcrun simctl launch --terminate-running-process --stdout=\$HOME/$dir/app.log --stderr=\$HOME/$dir/app.log $u $id$args"
+	envs=""; [ "${HST_AUDIO:-}" = 1 ] || envs="SIMCTL_CHILD_HST_BG=1"
+	while IFS='=' read -r k v; do
+		case $k in HST_MAC | HST_SIM_* | HST_ISO) ;; HST_*) envs+=" SIMCTL_CHILD_$k=$(printf %q "$v")" ;; esac
+	done < <(env)
+	on_mac "$envs xcrun simctl launch --terminate-running-process $u $id$args"
 	;;
 shot)
 	out=${1:?usage: tools/ios-sim.sh shot OUT.png}
@@ -79,7 +91,10 @@ shot)
 	ssh -o ConnectTimeout=10 "$mac" "cat $dir/shot.png" > "$out"
 	echo "$out"
 	;;
-log) on_mac "tail -n ${1:-40} app.log" ;;
+log)
+	u=$(udid)
+	on_mac "tail -n ${1:-40} \"\$(xcrun simctl get_app_container $u $id data)/Documents/hst-log.txt\""
+	;;
 stop)
 	u=$(udid)
 	on_mac "xcrun simctl terminate $u $id 2>/dev/null; xcrun simctl shutdown $u 2>/dev/null; true"
