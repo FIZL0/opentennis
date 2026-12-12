@@ -325,6 +325,8 @@ pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ReplayFloor>().add_systems(Update, (floor, uncull));
     app.init_resource::<sight::ReplaySight>().add_systems(Update, sight::build);
     app.add_systems(Update, sight::clears);
+    // after the match camera's rig, which drops the roll
+    app.add_systems(Update, tilt::tilt.after(super::camera).before(crate::character::animate));
     speed_lines::plugin(app);
 }
 
@@ -680,6 +682,9 @@ mod hold;
 mod role_ease;
 
 pub(super) mod shared;
+
+/// B1142: the replay shots' roll on the picture.
+mod tilt;
 
 /// B1028a: the match camera kept apart from the replay camera's views while a replay re-runs its point.
 pub(super) fn shared_plugin(app: &mut App) {
