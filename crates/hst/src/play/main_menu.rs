@@ -770,6 +770,9 @@ struct Player {
     handicap: crate::grades::Handicap,
     /// B369 / B382: the roster section the cursor is in (`tabs.rs`: a favorite is in two).
     tab: u8,
+    /// F147: on a touch screen, a face tapped: the card shows the character's band and its Confirm button
+    /// (`roster/touch_band.rs`); till then the band stays folded.
+    shown: bool,
 }
 
 impl Player {

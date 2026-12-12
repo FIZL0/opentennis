@@ -33,8 +33,15 @@ impl Columns {
 impl Menu {
     /// Whether player `p`'s card (laid out in `c`) shows the slim strip: played by touch, a picking player's card
     /// (not a compact one), its grid scrolled down from the top, its band not unfolded by a tap (F144).
+    /// F147: and, on the touch screen's own card, before a face is tapped, at any scroll ([`Self::face_hidden`]).
     pub(super) fn slim_card(&self, p: usize, c: &Columns) -> bool {
-        if p >= c.n || !self.settings_pill_room() || self.compact(p) || self.band_open[p] {
+        if p >= c.n || !self.settings_pill_room() || self.compact(p) {
+            return false;
+        }
+        if self.face_hidden(p) {
+            return true;
+        }
+        if self.band_open[p] {
             return false;
         }
         let lines = tabs::lines(&self.sections(), c.cols);
@@ -57,6 +64,33 @@ impl Menu {
         if let Some(open) = self.band_open.get_mut(p) {
             *open = false;
         }
+    }
+
+    /// F147: whether player `p` picks by tapping faces: played by touch, its card picked for by the touch screen's
+    /// device (the keyboard's seat, or the computer player it adds) and still picking on the select's grid. A tap on a face shows it on the
+    /// card ([`Self::show_face`]); only the card's Confirm button picks it. Pads keep their own flow.
+    pub(in crate::play::main_menu) fn tap_first(&self, p: usize) -> bool {
+        p < 4 && self.screen == super::super::Screen::Chars && self.settings_pill_room() && !self.compact(p) && !self.players[p].ready && self.driven(Dev::Keys) == Some(p)
+    }
+
+    /// F147: player `p` picks by tapping and hasn't tapped a face yet: the card shows no character (its band folded,
+    /// "Tap a player" in the strip, no cursor on the grid).
+    pub(in crate::play::main_menu) fn face_hidden(&self, p: usize) -> bool {
+        self.tap_first(p) && !self.players[p].shown
+    }
+
+    /// F147: a face tapped on player `p`'s card: the band shows it whole, with the Confirm button.
+    pub(in crate::play::main_menu) fn show_face(&mut self, p: usize) {
+        if p < 4 {
+            self.players[p].shown = true;
+            self.band_open[p] = true;
+        }
+    }
+
+    /// F147: whether player `p`'s card has the Confirm button: it picks by tapping, has tapped a face, and this
+    /// machine's taps pick for it (`mine`).
+    pub(super) fn confirm_button(&self, p: usize, mine: bool) -> bool {
+        mine && self.tap_first(p) && self.players[p].shown
     }
 
     /// Player `p`'s card's columns: [`Self::columns`], slimmed where its card shows the slim strip.
@@ -120,3 +154,33 @@ pub(super) fn strip(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
     let view = m.cursor_view(p);
     pills(d, view.as_ref().unwrap_or(m), text, bind, p, [x + w - pw, y + (h - ph) / 2.0, pw, ph], mine);
 }
+
+/// The folded strip in `top` before a face is tapped (F147): no character, only the prompt.
+pub(super) fn tap_prompt(d: &mut Draw, [x, y, _, h]: [f32; 4], soft: [f32; 3]) {
+    let ns = (STYLE_S * PY).min(h * 0.8);
+    d.text(TAP_PROMPT, x, y + (h - ns) / 2.0, ns, soft);
+}
+
+/// F147: the slim strip's words before a face is tapped.
+pub(super) const TAP_PROMPT: &str = "Tap a player";
+
+/// F147: the Confirm button at the right end of player `p`'s footer `[x, y, w, h]` (where "Ready!" shows once it
+/// picks), when the card has it: a tap is ✕ on the face shown. Taller than the footer, standing on its bottom, its
+/// tap `MIN_TAP` each way at least. The width it takes from the footer's line, with its gap.
+pub(super) fn confirm(d: &mut Draw, m: &Menu, s: &Seat, p: usize, [x, y, w, h]: [f32; 4], mine: bool) -> f32 {
+    if !m.confirm_button(p, mine) {
+        return 0.0;
+    }
+    let bh = h + 4.0 * PY;
+    let size = (15.0 * PY).min(bh * 0.6);
+    let bw = (d.width(CONFIRM, size) + 28.0 * PX).max(MIN_TAP * 2.0).min(w);
+    let (bx, by) = (x + w - bw, y + h - bh);
+    rounded(d, [bx, by, bw, bh], 12.0, s.ring, 128.0);
+    d.centred(CONFIRM, bx + bw / 2.0, by + (bh - size) / 2.0, size, s.ink);
+    let th = MIN_TAP.max(bh);
+    d.hit([bx, y + h - th, bw, th], pointer::Act::Press(pointer::OK));
+    bw + 8.0 * PX
+}
+
+/// F147: the Confirm button's word.
+pub(super) const CONFIRM: &str = "Confirm";

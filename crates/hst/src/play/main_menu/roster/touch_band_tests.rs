@@ -20,6 +20,13 @@ fn touch_roster(size: Vec2, mods: usize) -> Menu {
     m
 }
 
+/// [`touch_roster`] with 1P's face tapped (F147): the band shows, as F136 / F144 have it.
+fn shown_roster(size: Vec2, mods: usize) -> Menu {
+    let mut m = touch_roster(size, mods);
+    m.players[0].shown = true;
+    m
+}
+
 fn a_mod(i: usize) -> crate::mods::Mod {
     crate::mods::Mod {
         dir: format!("mods/m{i}").into(),
@@ -58,7 +65,7 @@ fn next() -> Act {
 #[test]
 fn a_scrolled_card_shows_the_slim_strip() {
     for size in [PHONE, TABLET] {
-        let mut m = touch_roster(size, 40);
+        let mut m = shown_roster(size, 40);
         let whole = m.card_columns(0);
         assert!(!whole.slim, "{size}: at the top the band is whole");
         let (v0, g0) = (m.view(0), whole.parts(0).grid);
@@ -90,7 +97,7 @@ fn off_touch_the_band_stays_whole() {
 #[test]
 fn the_costume_arrows_are_two_finger_sized_buttons() {
     for size in [PHONE, TABLET] {
-        let m = touch_roster(size, 0);
+        let m = shown_roster(size, 0);
         let hs = hits(&m).0;
         let find = |a: Act| hs.iter().filter(|h| h.act == a).map(|h| h.rect).collect::<Vec<_>>();
         let (l, r) = (find(prev()), find(next()));
@@ -109,7 +116,7 @@ fn the_costume_arrows_are_two_finger_sized_buttons() {
         }
     }
     // four cards on a phone: a narrow thumbnail, the taps still 44 pt each, apart, inside 1P's card
-    let mut four = touch_roster(PHONE, 0);
+    let mut four = shown_roster(PHONE, 0);
     four.doubles = true;
     let hs = hits(&four).0;
     let (l, r) = (hs.iter().find(|h| h.act == prev()).expect("<").rect, hs.iter().find(|h| h.act == next()).expect(">").rect);
@@ -131,7 +138,7 @@ fn the_costume_arrows_are_two_finger_sized_buttons() {
 /// The slim strip draws no costume buttons; its costume pill's halves and its hand pill take the taps.
 #[test]
 fn the_slim_strip_keeps_the_pills_taps() {
-    let mut m = touch_roster(PHONE, 40);
+    let mut m = shown_roster(PHONE, 40);
     assert!(m.scroll_by(0, 1));
     let hs = hits(&m).0;
     let top = m.card_columns(0).parts(0).top;
@@ -144,12 +151,12 @@ fn the_slim_strip_keeps_the_pills_taps() {
 }
 
 /// F144: a tap on a tile while the grid is scrolled (the slim strip) picks the character without confirming and
-/// unfolds the band whole (the costume's < > back), the grid staying scrolled where it is; a second tap confirms; the
-/// next drag of the grid folds the band into the slim strip again.
+/// unfolds the band whole (the costume's < > back), the grid staying scrolled where it is; the next drag of the grid
+/// folds the band into the slim strip again. F147: a second tap doesn't confirm either: the card's Confirm button does.
 #[test]
 fn a_tap_while_scrolled_unfolds_the_band() {
     for size in [PHONE, TABLET] {
-        let mut m = touch_roster(size, 40);
+        let mut m = shown_roster(size, 40);
         assert!(m.scroll_by(0, 2), "{size}: the grid scrolls");
         assert!(m.card_columns(0).slim && !m.costume_arrows(0, true), "{size}: scrolled, the slim strip");
         let (scroll, was) = (m.scroll[0], m.cell(0));
@@ -176,6 +183,8 @@ fn a_tap_while_scrolled_unfolds_the_band() {
         m.point(Dev::Keys, Act::Cell(0, m.place(0, &m.sections()).unwrap()), true);
         assert!(!m.card_columns(0).slim, "{size}: unfolded by the tap");
         m.point(Dev::Keys, Act::Cell(0, m.place(0, &m.sections()).unwrap()), true);
-        assert!(m.players[0].ready, "{size}: the second tap confirms");
+        assert!(!m.players[0].ready, "{size}: a second tap doesn't confirm (F147)");
+        m.point(Dev::Keys, Act::Press(pointer::OK), true);
+        assert!(m.players[0].ready, "{size}: Confirm does");
     }
 }

@@ -160,7 +160,9 @@ impl Menu {
                 let Some((s, j)) = super::super::tabs::unflat(&secs, i) else { return out };
                 let c = secs[s].cells[j];
                 // F144: tapped while the card's band is folded: it unfolds, and the tap picks without confirming
-                let unfolded = tap && (self.cell(p) == c || !self.full(p, c)) && self.unfold_band(p);
+                // F147: a card that picks by tapping only shows the face; its Confirm button picks
+                let first = tap && self.tap_first(p);
+                let unfolded = first || tap && (self.cell(p) == c || !self.full(p, c)) && self.unfold_band(p);
                 if self.cell(p) != c {
                     // B66: a face with every costume taken can't be picked
                     if self.full(p, c) {
@@ -177,6 +179,9 @@ impl Menu {
                     if unfolded {
                         out.push(Effect::Sound(0));
                     }
+                }
+                if first {
+                    self.show_face(p);
                 }
                 if tap && !unfolded {
                     out.extend(self.step(dev, OK));

@@ -177,6 +177,8 @@ fn roster_card_has_favorite_rename_and_leave_buttons() {
     for (w, h, safe) in TOUCH {
         let mut m = Menu { grid: touch_grid(Vec2::new(w, h), safe, 1.0), ..base(Screen::Chars) };
         m.skip_taken();
+        // F147: a face tapped, so the card shows it
+        m.players[0].shown = true;
         let all = hits(&m).0;
         let star = |k: Press| k.card && !k.ok;
         let fav = all.iter().filter(|h| matches!(h.act, P::Press(k) if star(k))).max_by(|a, b| a.rect[2].total_cmp(&b.rect[2])).expect("a Favorite tap");

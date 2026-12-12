@@ -278,8 +278,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.seats[p] == Some(dev) && !me.random {
                 v.push((Act::Emote, "Emote"));
             }
-            // B369 / B375: △ in or out of the favorites (not Random)
-            if !me.ready && m.grid_cell(p).is_some() {
+            // B369 / B375: △ in or out of the favorites (not Random); F147: not before a face is tapped
+            if !me.ready && m.grid_cell(p).is_some() && !m.face_hidden(p) {
                 v.push((Act::Card, "Favorite"));
             }
             // B371 / B375: Start names the player on the device's own seat (Stats / Picture is the card's pill); B927: "Change name", so the Start glyph never reads as starting the match

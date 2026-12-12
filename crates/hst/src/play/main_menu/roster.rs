@@ -586,7 +586,10 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         None if let Some(line) = random_com_line(fm, text, p) => line,
         None => dev_name(m.seats[p], pads),
     };
+    // F147: nothing of a character before a face is tapped
+    let face_hidden = m.face_hidden(p);
     let name = match fm.who(p) {
+        _ if face_hidden => "-".to_string(),
         _ if fpl.random => "Random".to_string(),
         _ if !active => "-".to_string(),
         Who::Mod(i) => m.mods[i].name.clone(),
@@ -654,7 +657,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     }
     // beside it: the character's name and play style, the pills (they say the hand and costume), the grades
     let [ix, iy, iw, ih] = at.info;
-    let hidden = fpl.random || !active;
+    let hidden = fpl.random || !active || face_hidden;
     let ns = NAME_S * PY;
     let style_of = |w: Who| match w {
         Who::Mod(i) => text.mods[i].0,
@@ -679,7 +682,11 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     if c.slim {
         d.out.truncate(band_from.0);
         d.hits.truncate(band_from.1);
-        touch_band::strip(d, m, text, bind, p, at.top, &name, style, s.soft, mine);
+        if face_hidden {
+            touch_band::tap_prompt(d, at.top, s.soft);
+        } else {
+            touch_band::strip(d, m, text, bind, p, at.top, &name, style, s.soft, mine);
+        }
         if online && active && m.seats[p].is_some() {
             device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), dev_end, &s, solid);
         }
@@ -695,7 +702,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     let v = m.view(p);
     // B799: a computer player's tile is its card's; the cursor of the human picking for it roams apart
     let (mine_cell, mine_at) = (m.grid_cell(p), m.grid_place(p, &v.secs));
-    let active_at: Vec<Option<usize>> = (0..n).map(|q| if is_active(m, n, q) { m.grid_place(q, &v.secs) } else { None }).collect();
+    // F147: no tag for a player who hasn't tapped a face yet
+    let active_at: Vec<Option<usize>> = (0..n).map(|q| if is_active(m, n, q) && !m.face_hidden(q) { m.grid_place(q, &v.secs) } else { None }).collect();
     let (heads, tiles) = c.laid(p, &v);
     // B425: with no mods at all, 1P's first heading on view ends in a ghost chip that opens the mod store (M148: the
     // section rail it ended is gone)
@@ -721,7 +729,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         // B426: a row peeking under the last whole line comes cut at the grid's foot: drawn whole, then cut
         let rect = [hit[0], hit[1], c.tile[0], c.tile[1]];
         let n0 = d.out.len();
-        let on = active && Some(k) == mine_at;
+        let on = active && Some(k) == mine_at && !face_hidden;
         if on && pl.ready {
             locked = Some((k, cell, hit, rect));
             continue;
@@ -729,7 +737,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         if on {
             // B422: the cursor's tile filled in the seat's colour
             rounded(d, rect, 10.0, s.ring, 128.0);
-        } else if active && cell == mine_cell {
+        } else if active && cell == mine_cell && !face_hidden {
             rounded(d, rect, 10.0, s.sel, 128.0);
         } else {
             rounded(d, rect, 10.0, s.tile, 128.0);
@@ -790,6 +798,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         d.centred("Ready!", fx + fw - rw / 2.0, fy + (fh - rs) / 2.0, rs, hex(BG));
         fw -= rw + 8.0 * PX;
     }
+    fw -= touch_band::confirm(d, m, &s, p, at.foot, mine);
     fw = super::handicap::pill(d, m, p, [fx, fy, fw, fh]);
     let fs = 12.0 * PY;
     let [long, short] = tabs::foot(view.as_ref().unwrap_or(m), p);
@@ -802,6 +811,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
 mod tests;
 #[cfg(test)]
 mod touch_band_tests;
+#[cfg(test)]
+mod touch_tap_tests;
 #[cfg(test)]
 mod pad_tests;
 
