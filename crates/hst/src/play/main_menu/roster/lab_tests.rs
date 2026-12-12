@@ -5,6 +5,8 @@ use super::*;
 /// An iPhone on its side and a wide desktop page (CSS pixels).
 const PHONE: (f32, f32) = (874.0, 402.0);
 const WIDE: (f32, f32) = (1600.0, 900.0);
+/// The lab's phone frame, upright.
+const UPRIGHT: (f32, f32) = (390.0, 844.0);
 
 /// The frame's quads of `kind` as (rect, extra).
 fn quads(lab: &RosterLab, kind: &str) -> Vec<([f32; 4], Value)> {
@@ -22,7 +24,7 @@ fn card(lab: &RosterLab, name: &str) -> (f32, f32) {
 /// wide sizes, and nothing outside the page.
 #[test]
 fn the_select_draws_without_a_disc() {
-    for (w, h, touch) in [(PHONE.0, PHONE.1, true), (WIDE.0, WIDE.1, false)] {
+    for (w, h, touch) in [(PHONE.0, PHONE.1, true), (UPRIGHT.0, UPRIGHT.1, true), (WIDE.0, WIDE.1, false)] {
         let lab = RosterLab::new(w, h, touch, false);
         assert!(!quads(&lab, "fill").is_empty() && !quads(&lab, "letter").is_empty(), "{w}x{h}");
         let names: Vec<String> = quads(&lab, "card").into_iter().map(|(_, e)| e["name"].as_str().unwrap().to_string()).collect();
@@ -33,7 +35,12 @@ fn the_select_draws_without_a_disc() {
 /// On a phone, 1P taps a face (shown, not picked), then Confirm picks it.
 #[test]
 fn p1_picks_by_tap_and_confirm() {
-    let mut lab = RosterLab::new(PHONE.0, PHONE.1, true, false);
+    // upright, the browser's page says it's played by touch (`hstTouched`), which a native test can't
+    tap_and_confirm(PHONE);
+}
+
+fn tap_and_confirm(size: (f32, f32)) {
+    let mut lab = RosterLab::new(size.0, size.1, true, false);
     let (x, y) = card(&lab, "Cody");
     assert!(lab.tap(x, y));
     assert!(!lab.m.players[0].ready);
@@ -44,7 +51,7 @@ fn p1_picks_by_tap_and_confirm() {
     let (share, vshare) = widescreen::menu_shares(lab.aspect(), lab.k);
     let (l, wd) = widescreen::place(hit.rect[0], hit.rect[2], share, hit.anchor);
     let (t, ht) = widescreen::vplace_in(hit.rect[1], hit.rect[3], vshare, hit.anchor);
-    assert!(lab.tap((l + wd / 2.0) * PHONE.0 / 100.0, (t + ht / 2.0) * PHONE.1 / 100.0));
+    assert!(lab.tap((l + wd / 2.0) * size.0 / 100.0, (t + ht / 2.0) * size.1 / 100.0));
     assert!(lab.m.players[0].ready, "Confirm picks");
 }
 

@@ -11,7 +11,7 @@ use bevy::math::Vec2;
 use serde_json::{Value, json};
 
 use super::super::pointer::{Act, hit_at};
-use super::super::safe_reach::touch_grid;
+use super::super::safe_reach::Reach;
 use super::super::super::widescreen;
 use super::super::{CHAR_NAMES, Dev, Grid, Menu, Press, Quad, Screen, Settings, Tex, Text, Who, drawn, tap_area};
 use super::super::super::controls::Bindings;
@@ -49,7 +49,7 @@ impl RosterLab {
         self.size = Vec2::new(w.max(1.0), h.max(1.0));
         self.touch = touch;
         self.k = Settings::default().menu_scale_on(self.size.y, touch);
-        self.m.grid = if touch { touch_grid(self.size, [0.0; 4], self.k) } else { Grid::fit_at(self.aspect(), self.k) };
+        self.m.grid = if touch { touch_grid(self.size, self.k) } else { Grid::fit_at(self.aspect(), self.k) };
         for p in 0..4 {
             self.m.followed[p] = None;
         }
@@ -219,6 +219,23 @@ impl RosterLab {
         let px = px.map(|v| (v * 100.0).round() / 100.0);
         Some(json!([kind, px[0], px[1], px[2], px[3], r, g, b, a, extra]))
     }
+}
+
+/// The menus' grid on a `size` touch screen at Menu Size `k`, as `safe_reach::of_window` lays it out on a phone: the
+/// on-screen pad's zones kept clear on its side (the pad is landscape only), none upright.
+fn touch_grid(size: Vec2, k: f32) -> Grid {
+    use super::super::super::touch_pad;
+    let view = bevy::math::Rect::new(0.0, 0.0, size.x, size.y);
+    let aspect = size.x / size.y;
+    let (share, vshare) = widescreen::menu_shares(aspect, k);
+    let reach = if size.x > size.y {
+        let (row, face) = touch_pad::pad_edges(size, [0.0; 4]);
+        let [_, face_box, stick] = touch_pad::pad_zones(size, [0.0; 4]);
+        Reach::of(size, view, share, vshare, Some(row), Some(face)).with_pad(view, share, vshare, face_box, stick)
+    } else {
+        Reach::of(size, view, share, vshare, None, None)
+    };
+    Grid { reach, ..Grid::fit_at(aspect, k) }
 }
 
 /// A character's name on its placeholder card.

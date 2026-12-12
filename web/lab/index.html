@@ -134,6 +134,9 @@ function fit() {
 
 function at(ev) { const b = canvas.getBoundingClientRect(); return [ev.clientX - b.left, ev.clientY - b.top]; }
 
+// the game asks the page whether it's played by touch (`web::touched`, as web/touch.js answers in the game's page)
+window.hstTouched = () => $('touch').checked;
+
 async function start() {
   try { cfg = await (await fetch('lab-config')).json(); } catch { cfg = {}; }
   scale = cfg.letter_scale || 2;
