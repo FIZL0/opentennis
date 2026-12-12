@@ -226,6 +226,10 @@ pub(super) fn step(
             continue;
         }
         if k != Press::default() {
+            // F147: a real key on the touch screen's card picks as off touch: the face shows
+            if dev == Dev::Keys {
+                menu.keys_show_face();
+            }
             fx.extend(menu.step(dev, k));
         }
         // F126: a save's controllers step just opened: its seats on today's guess

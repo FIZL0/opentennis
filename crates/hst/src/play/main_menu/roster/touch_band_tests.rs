@@ -27,7 +27,7 @@ fn shown_roster(size: Vec2, mods: usize) -> Menu {
     m
 }
 
-fn a_mod(i: usize) -> crate::mods::Mod {
+pub(super) fn a_mod(i: usize) -> crate::mods::Mod {
     crate::mods::Mod {
         dir: format!("mods/m{i}").into(),
         id: format!("m{i}"),

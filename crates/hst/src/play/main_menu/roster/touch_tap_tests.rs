@@ -3,7 +3,8 @@
 
 use super::super::pointer::{self, Act, tests::hits};
 use super::super::safe_reach::touch_grid;
-use super::super::{Dev, Grid, Screen, Settings};
+
+use super::super::{Dev, Grid, Press, Screen, Settings};
 use super::touch_band::MIN_TAP;
 use super::*;
 use bevy::math::Vec2;
@@ -95,4 +96,38 @@ fn off_touch_a_click_picks() {
     let i = other_tiles(&m)[0];
     m.point(Dev::Keys, Act::Cell(0, i), true);
     assert!(m.players[0].ready, "a click picks");
+}
+
+/// A first tap on a face whose costumes are all taken shows nothing (the card stays waiting for a tap).
+#[test]
+fn a_tap_on_a_full_face_shows_nothing() {
+    let mut m = touch_roster(PHONE);
+    m.mods = vec![super::touch_band_tests::a_mod(0)];
+    // the custom character's one costume taken by 2P
+    m.seats = [Some(Dev::Keys), None, None, None];
+    m.players[1] = super::super::Player { pick: 0, modded: true, ready: true, ..default() };
+    let secs = m.sections();
+    let i = (0..500)
+        .find(|&i| tabs::unflat(&secs, i).is_some_and(|(s, j)| secs[s].cells[j] == Some(Who::Mod(0))))
+        .expect("the custom character's face");
+    assert!(m.full(0, Some(Who::Mod(0))), "its costume taken");
+    m.point(Dev::Keys, Act::Cell(0, i), true);
+    assert!(m.face_hidden(0) && !m.players[0].ready, "a full face neither shows nor picks");
+}
+
+/// Backing out of Ready keeps the face shown (the player tapped it); a real key on a tablet's keyboard shows the face
+/// as off touch.
+#[test]
+fn unready_keeps_the_face_and_keys_show_it() {
+    let mut m = touch_roster(PHONE);
+    let i = other_tiles(&m)[0];
+    m.point(Dev::Keys, Act::Cell(0, i), true);
+    m.point(Dev::Keys, Act::Press(pointer::OK), true);
+    assert!(m.players[0].ready);
+    m.step(Dev::Keys, Press { back: true, ..default() });
+    assert!(!m.players[0].ready && !m.face_hidden(0), "un-readied, the face still shows");
+    let mut k = touch_roster(PHONE);
+    assert!(k.face_hidden(0));
+    k.keys_show_face();
+    assert!(!k.face_hidden(0) && confirm_hit(&k).is_some(), "a key shows the face");
 }

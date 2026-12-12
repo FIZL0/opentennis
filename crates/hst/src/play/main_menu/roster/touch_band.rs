@@ -87,6 +87,14 @@ impl Menu {
         }
     }
 
+    /// F147: a real key pressed for the keyboard's card (a tablet's keyboard): it picks as off touch, so the face
+    /// shows from then on.
+    pub(in crate::play::main_menu) fn keys_show_face(&mut self) {
+        if let Some(p) = self.driven(Dev::Keys).filter(|&p| self.face_hidden(p)) {
+            self.show_face(p);
+        }
+    }
+
     /// F147: whether player `p`'s card has the Confirm button: it picks by tapping, has tapped a face, and this
     /// machine's taps pick for it (`mine`).
     pub(super) fn confirm_button(&self, p: usize, mine: bool) -> bool {
