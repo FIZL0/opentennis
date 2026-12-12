@@ -338,4 +338,33 @@ mod tests {
         // the donor's own clip (online without the looks) never turns
         assert!(data.reaction_turn(0x2c, &data.motions[&0x2c]).is_none());
     }
+
+    /// B1146: a mod's own reaction ends facing where the donor's does, whether it holds its root (Mitsuzane) or turns
+    /// by itself (Sophie's lost game turns her round at the hips: the game-ending shot on the loser saw her back).
+    #[test]
+    fn mod_reactions_end_facing_like_the_donor() {
+        let Ok(mut iso) = hst_data::fixture::iso() else { return };
+        let facing = |h: M4| [-h[2][0], -h[2][2]];
+        // Sophie's lost point is left out: the donor bows its head past straight down, so its head axis points back
+        for (name, ids) in [("oob_pc02_sophie", &[0x2c, 0x2e, 0x2f][..]), ("getagrip_pc06_mitsuzane", &[0x2c, 0x2d, 0x2e, 0x2f][..])] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/hst-mods").join(name);
+            let Ok(m) = crate::mods::read(&dir) else { return eprintln!("no mods/hst-mods/{name}, skipped") };
+            let (mut a, mut b, mut c, mut d) = (Assets::default(), Assets::default(), Assets::default(), Assets::default());
+            let data = crate::mods::load(&mut iso, &m, 0, &mut a, &mut b, &mut c, &mut d).unwrap();
+            let mut p = Player { hand: 1.0, ..default() };
+            p.body.face.dir = [0.0, 0.0, 1.0, 0.0];
+            let pos = [0.0, 0.0, 0.0, 1.0];
+            let sk = &data.skeleton;
+            let head = sk.names.iter().position(|s| s == "Bip01Head").unwrap();
+            for &id in ids {
+                let donor = &data.motions[&id];
+                let don = facing(node_world(sk, &donor.locals(sk, donor.length), head, &player_matrix(&p)));
+                // the game-ending point's predicted time, past every clip's end
+                let own = facing(bone(&p, &data, id, 0, 378.0, pos, "Bip01Head").unwrap());
+                let cos = (own[0] * don[0] + own[1] * don[1]) / (own[0].hypot(own[1]) * don[0].hypot(don[1]));
+                assert!(cos > 0.9, "{name} {id:#x}: ends facing {own:?}, the donor {don:?}");
+            }
+        }
+    }
 }
+
