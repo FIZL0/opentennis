@@ -116,9 +116,14 @@ pub(super) const TABS: [(&str, Screen); 7] = [
 ];
 /// The tabs on show, a front part of `TABS` (a tab's tap finds its page by place): Touch Controls (F109) only on a
 /// touch screen, Gameplay only where it has a row to show (it always has Rules, so never with Touch Controls hidden
-/// behind it).
+/// behind it). B1144: not over a match either: the pause's Settings leave the touch rows to the main menu's.
 pub(super) fn tabs_shown() -> &'static [(&'static str, Screen)] {
-    tabs_on(super::touch_page())
+    tabs_on(touch_tab(super::touch_page(), super::super::touch_pad::in_match()))
+}
+/// B1144: whether Settings has its Touch Controls tab: on a screen played by touch (`touch`), and only from the main
+/// menu, not the pause's Settings over a match (`in_match`).
+fn touch_tab(touch: bool, in_match: bool) -> bool {
+    touch && !in_match
 }
 /// [`tabs_shown`] on a screen played by touch (`touch`) or not.
 fn tabs_on(touch: bool) -> &'static [(&'static str, Screen)] {
@@ -190,7 +195,7 @@ fn gameplay() -> &'static [Opt] {
 const TOUCH: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchFixedStick, TouchEdit, Vibration] };
 /// The Touch Controls page's rows on this device: none where the pad isn't on.
 fn touch() -> &'static [Opt] {
-    touch_rows(super::touch_page())
+    touch_rows(touch_tab(super::touch_page(), super::super::touch_pad::in_match()))
 }
 /// [`touch`] on a screen played by touch (`touch`) or not.
 fn touch_rows(touch: bool) -> &'static [Opt] {
@@ -3241,6 +3246,20 @@ mod tests {
         assert_eq!(rows(ButtonIcons), [true, false]);
         assert_eq!(display_rows(true, true).len() + 2, DISPLAY.len());
         assert_eq!(page_name(Screen::TouchControls), "Touch Controls");
+    }
+
+    /// B1144: the pause's Settings (a match on) have no Touch Controls tab or rows, even on a touch screen; the main
+    /// menu's Settings keep them there.
+    #[test]
+    fn no_touch_controls_over_a_match() {
+        assert!(touch_tab(true, false));
+        assert!(!touch_tab(true, true));
+        assert!(!touch_tab(false, false));
+        let paused = tabs_on(touch_tab(true, true));
+        assert!(paused.iter().all(|t| t.1 != Screen::TouchControls));
+        assert!(paused.iter().any(|t| t.1 == Screen::Gameplay));
+        assert!(touch_rows(touch_tab(true, true)).is_empty());
+        assert!(tabs_on(touch_tab(true, false)).iter().any(|t| t.1 == Screen::TouchControls));
     }
 
     /// F110: Edit Touch Layout isn't locked on a touch screen (the pad on show) with no match on (none runs in a
