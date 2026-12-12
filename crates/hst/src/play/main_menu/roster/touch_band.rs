@@ -24,6 +24,17 @@ impl Columns {
         self
     }
 
+    /// B1150: the columns with a card's footer a thumb's height (`MIN_TAP`) for its Confirm button, the grid giving
+    /// up the room it has past a heading and a row (a card too short for that already runs its grid under the footer).
+    pub(super) fn confirming(mut self) -> Self {
+        if self.foot < MIN_TAP {
+            let spare = (self.grid - (HEADING * PY + self.gap[1] + self.tile[1])).max(0.0);
+            self.grid -= (MIN_TAP - self.foot).min(spare);
+            self.foot = MIN_TAP;
+        }
+        self
+    }
+
     /// The top band's height: the whole band, or the slim strip.
     pub(super) fn top_h(&self) -> f32 {
         if self.slim { STRIP * PY } else { TOP_H * PY }
@@ -114,10 +125,17 @@ impl Menu {
         mine && self.tap_first(p) && self.players[p].shown
     }
 
-    /// Player `p`'s card's columns: [`Self::columns`], slimmed where its card shows the slim strip.
+    /// Player `p`'s card's columns: [`Self::columns`], slimmed where its card shows the slim strip, its footer a
+    /// thumb's height where it has the Confirm button (B1150).
     pub(in crate::play::main_menu) fn card_columns(&self, p: usize) -> Columns {
         let c = self.columns();
-        if self.slim_card(p, &c) { c.slimmed() } else { c }
+        let c = if self.slim_card(p, &c) { c.slimmed() } else { c };
+        if self.confirm_button(p, true) { c.confirming() } else { c }
+    }
+
+    /// B1150: player `p`'s card's columns `c` with its footer grown for the Confirm button, when the card has it.
+    pub(super) fn confirm_room(&self, p: usize, c: &Columns, mine: bool) -> Option<Columns> {
+        self.confirm_button(p, mine).then(|| c.clone().confirming())
     }
 
     /// Whether player `p`'s card has the costume's < and > buttons: played by touch, this machine's taps pick for it
@@ -186,22 +204,30 @@ pub(super) fn tap_prompt(d: &mut Draw, [x, y, _, h]: [f32; 4], soft: [f32; 3]) {
 pub(super) const TAP_PROMPT: &str = "Tap a player";
 
 /// F147: the Confirm button at the right end of player `p`'s footer `[x, y, w, h]` (where "Ready!" shows once it
-/// picks), when the card has it: a tap is ✕ on the face shown. Taller than the footer, standing on its bottom, its
-/// tap `MIN_TAP` each way at least. The width it takes from the footer's line, with its gap.
+/// picks), when the card has it: a tap is ✕ on the face shown. B1150: as tall as the footer, which the card grows to a
+/// thumb's height for it ([`Columns::confirming`]), and `MIN_TAP` wide twice at least: the button drawn is its tap. On
+/// a card too short for its band, grid and footer (a phone on its side) the button stands up no higher than the band's
+/// foot, as big as the costume's buttons at least, its tap still `MIN_TAP` high (up over the stats, which take no
+/// taps). The width it takes from the footer's line, with its gap.
 pub(super) fn confirm(d: &mut Draw, m: &Menu, s: &Seat, p: usize, [x, y, w, h]: [f32; 4], mine: bool) -> f32 {
     if !m.confirm_button(p, mine) {
         return 0.0;
     }
-    let bh = h + 4.0 * PY;
-    let size = (15.0 * PY).min(bh * 0.6);
+    let [_, ty, _, th] = m.card_columns(p).parts(p).top;
+    let bottom = y + h;
+    let bh = MIN_TAP.min(bottom - ty - th).max(LEAST_BUTTON).max(h);
+    let size = (18.0 * PY).min(bh * 0.6);
     let bw = (d.width(CONFIRM, size) + 28.0 * PX).max(MIN_TAP * 2.0).min(w);
-    let (bx, by) = (x + w - bw, y + h - bh);
+    let (bx, by) = (x + w - bw, bottom - bh);
     rounded(d, [bx, by, bw, bh], 12.0, s.ring, 128.0);
     d.centred(CONFIRM, bx + bw / 2.0, by + (bh - size) / 2.0, size, s.ink);
-    let th = MIN_TAP.max(bh);
-    d.hit([bx, y + h - th, bw, th], pointer::Act::Press(pointer::OK));
+    let tap = MIN_TAP.max(bh);
+    d.hit([bx, bottom - tap, bw, tap], pointer::Act::Press(pointer::OK));
     bw + 8.0 * PX
 }
+
+/// B1150: the least height the Confirm button is drawn (menu units): the costume's < and > buttons' size.
+pub(super) const LEAST_BUTTON: f32 = 28.0;
 
 /// F147: the Confirm button's word.
 pub(super) const CONFIRM: &str = "Confirm";
