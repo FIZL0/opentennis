@@ -115,7 +115,7 @@ fn a_com_picks_by_tap_on_a_phone() {
     assert!(added, "a tap adds a COM: {before}");
     // the COM's own grid is under its face: the lab shows what a tap there does (on a phone it doesn't pick yet,
     // one of the problems the lab is for), so no pick is asserted here
-    let r = quads(&lab, "card").into_iter().filter(|(_, e)| e["name"] == "Kent").map(|(r, _)| r).last().unwrap();
+    let r = quads(&lab, "card").into_iter().filter(|(_, e)| e["name"] == "Kent").map(|(r, _)| r).next_back().unwrap();
     let at = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
     let now: Vec<(String, f32, f32, f32, f32)> = serde_json::from_str(&lab.hits()).unwrap();
     assert!(now.iter().any(|(a, x, y, w, h)| a.starts_with("Cell(1,") && (*x..x + w).contains(&at.0) && (*y..y + h).contains(&at.1)), "{now:?}");

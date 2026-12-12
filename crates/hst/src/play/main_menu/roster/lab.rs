@@ -6,6 +6,8 @@
 //!
 //! The browser build exports [`RosterLab`] (`tools/web.sh`'s wasm, or `tools/lab/build.sh`); the page draws its
 //! frames on a canvas and sends it taps, the wheel and keys.
+// native builds only test it: the browser build is its user (wasm-bindgen exports)
+#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 use bevy::math::Vec2;
 use serde_json::{Value, json};
