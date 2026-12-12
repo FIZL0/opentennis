@@ -604,14 +604,16 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // the side pill: "Swap teams" with the seat's own □ / X / Tab while its device can switch (doubles), else its side
     let swap = match m.seats[p] {
         // B522: online, a guest's too
-        Some(dev @ Dev::Pad(e)) if m.team_switch(dev).is_some() || m.online_team(dev).is_some() => Some(legend::dev_style(Some(e))),
-        Some(Dev::Keys) if m.team_switch(Dev::Keys).is_some() || m.online_team(Dev::Keys).is_some() => Some(legend::dev_style(None)),
+        // B1149: the pill keeps its words with no key for the on-screen pad's seat on a phone worked by taps (`art_pad`),
+        // nor the keyboard's (B1084)
+        Some(dev @ Dev::Pad(e)) if m.team_switch(dev).is_some() || m.online_team(dev).is_some() => Some(m.art_pad(e).map(|e| legend::dev_style(Some(e)))),
+        Some(Dev::Keys) if m.team_switch(Dev::Keys).is_some() || m.online_team(Dev::Keys).is_some() => Some((!super::title_bar::taps_only()).then(|| legend::dev_style(None))),
         _ => None,
     };
     // concept: a joined local player's ○ leaves its seat (1P's leaves the screen)
     let leave = m.seats[p].filter(|_| (online || m.local_roster()) && m.droppable(p) && !m.players[p].ready);
     let (side, swap) = match (swap, leave) {
-        (Some(g), _) => ("Swap teams", Some((g, MODE_GLYPH))),
+        (Some(g), _) => ("Swap teams", g.map(|g| (g, MODE_GLYPH))),
         (None, Some(Dev::Pad(e))) => ("Leave", legend::button_glyph(GamepadButton::East).and_then(|i| m.art_pad(e).map(|e| (legend::dev_style(Some(e)), i)))),
         (None, Some(_)) => ("Leave", None),
         _ => ("", None),

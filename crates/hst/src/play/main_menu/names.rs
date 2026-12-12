@@ -424,8 +424,9 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4]) {
             let hint = *sel < m.names.saved.len();
             let bottom = y + h - 8.0 - if hint { 26.0 } else { 0.0 };
             if hint {
+                // B1149: no key for the on-screen pad's seat on a phone worked by taps (`art_pad`)
                 let dev = match m.name_dev(p) {
-                    Some(Dev::Pad(e)) => Some(e),
+                    Some(Dev::Pad(e)) => m.art_pad(e),
                     _ => None,
                 };
                 let (gh, ts) = (18.0, 15.0);
@@ -489,11 +490,13 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4]) {
                 // Caps lit gold while it's on
                 let rgb = if i == CAPS && !m.names.lower[p] { GOLD } else if on { WHITE } else { [100.0; 3] };
                 // B1072: Back is also ○ (Esc), OK Start (Enter): that key, the seat's own device's, before the word
-                let dev = match m.name_dev(p) {
-                    Some(Dev::Pad(e)) => Some(e),
+                // B1149: none for the on-screen pad's seat on a phone worked by taps (`art_pad`), nor the keyboard's (B1084)
+                let pad = match m.name_dev(p) {
+                    Some(Dev::Pad(e)) => Some(m.art_pad(e)),
                     _ => None,
                 };
-                let (key, style) = (typer_key(i), super::legend::dev_style(dev));
+                let shown = pad.map_or(!super::title_bar::taps_only(), |e| e.is_some());
+                let (key, style) = (typer_key(i).filter(|_| shown), super::legend::dev_style(pad.flatten()));
                 let size = if key.is_some() { super::look::keyed_fit(d, style, bw - 8.0, key, l, 16.0) } else { 18.0 };
                 super::look::keyed_words_in(d, style, [bx + 4.0, by, bw - 8.0, 26.0], key, l, size, rgb);
                 d.hit([bx, by, bw, 26.0], Act::Name(p, i));
