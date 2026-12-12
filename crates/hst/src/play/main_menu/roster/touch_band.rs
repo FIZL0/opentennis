@@ -135,7 +135,7 @@ impl Menu {
 
     /// B1150: player `p`'s card's columns `c` with its footer grown for the Confirm button, when the card has it.
     pub(super) fn confirm_room(&self, p: usize, c: &Columns, mine: bool) -> Option<Columns> {
-        self.confirm_button(p, mine).then(|| c.clone().confirming())
+        self.confirm_button(p, mine).then(|| (*c).confirming())
     }
 
     /// Whether player `p`'s card has the costume's < and > buttons: played by touch, this machine's taps pick for it
