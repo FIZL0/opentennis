@@ -181,11 +181,13 @@ pub fn model_light(envir: &[u8], w: &Look) -> Option<(Vec4, Vec4, Vec4)> {
     Some((k(0x1c, 0x10)?, k(0x18, 0xc)?, k(0x20, 0x14)?))
 }
 
-/// The ball's light: the light row's RGB × its own factors (ambient 0.832, light 0.5824, no second), read from the
-/// ball's light block in the original's RAM (the same in slots 3, 4 and 5); drawn unlit, so it shows ambient + light.
+/// The ball's light: the models' ambient ([`model_light`]) × 1.04 as its ambient and × 0.728 as its light (which the
+/// sun-shade scales), no second; drawn unlit, so it shows ambient + light. On court 4 (row RGB 1, models' ambient
+/// 0.8) that is ambient 0.832 and light 0.5824; B1145: on court 9 (ambient 0.99, light 0.79) the original's ball is
+/// as bright as this, where the row's RGB × 0.832/0.5824 drew it ~20 % darker.
 pub fn ball_light(envir: &[u8], w: &Look) -> Option<(Vec4, Vec4, Vec4)> {
-    let (rgb, _) = light_rgb(envir, w)?;
-    Some(((rgb * 0.5824).extend(1.0), (rgb * 0.832).extend(1.0), Vec4::ZERO))
+    let ambient = model_light(envir, w)?.1.truncate();
+    Some(((ambient * 0.728).extend(1.0), (ambient * 1.04).extend(1.0), Vec4::ZERO))
 }
 
 /// The light VU1 has for the match's players: (colour, ambient) = the light row's RGB × the court's own player factors
@@ -911,6 +913,27 @@ mod tests {
         assert!(near(colour, [0.60392, 0.58745, 0.58745]) && near(ambient, [0.60392, 0.58745, 0.58745]), "{colour} {ambient}");
         assert_eq!((ambient * 128.0).truncate().as_uvec3().to_array(), [77, 75, 75]);
         assert_eq!(((ambient + colour) * 128.0).truncate().as_uvec3().to_array(), [154, 150, 150]);
+    }
+
+    #[test]
+    fn ball_light_follows_the_models_ambient() {
+        // court 4 season 0: RGB 1, the models' ambient 0.8 → the ball's ambient 0.832, light 0.5824
+        let mut envir = vec![0; 0x550];
+        envir[0x10] = 18;
+        for (o, v) in [(0xd0, 1.0f32), (0xd4, 1.0), (0xd8, 1.0), (0xdc, 0.7), (0xe0, 0.5), (0xe4, 0.02), (0xe8, 0.8), (0xec, 1.0), (0xf0, 0.08)] {
+            envir[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let near = |a: Vec4, b: [f32; 3]| (a.truncate() - Vec3::from(b)).abs().max_element() < 1e-5;
+        let (light, ambient, second) = ball_light(&envir, &Look::CLEAR).unwrap();
+        assert!(near(light, [0.5824; 3]) && near(ambient, [0.832; 3]) && second == Vec4::ZERO, "{light} {ambient}");
+        // court 9 season 0 (threshold 0: the second row): RGB (0.7451, 0.5882, 0.549), the models' ambient 0.99
+        envir[0x10] = 0;
+        for (o, v) in [(0x108, 0.7451f32), (0x10c, 0.5882), (0x110, 0.549), (0x114, 0.82), (0x118, 1.0), (0x11c, 0.0), (0x120, 0.99), (0x124, 0.79), (0x128, 0.02)] {
+            envir[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let (light, ambient, _) = ball_light(&envir, &Look::CLEAR).unwrap();
+        let a = [0.7451 * 0.99 * 1.04, 0.5882 * 0.99 * 1.04, 0.549 * 0.99 * 1.04];
+        assert!(near(ambient, a) && near(light, a.map(|v| v * 0.7)), "{light} {ambient}");
     }
 
     #[test]
