@@ -17,16 +17,22 @@
 #   all [OUT.png]  build, install, iso, run, wait HST_SIM_WAIT seconds (default 25), shot (default context/ios-sim.png)
 # HST_MAC: ssh host (default mba). HST_SIM_DEVICE: simulator name (default "iPhone 17 Pro").
 set -euo pipefail
-cd "$(dirname "$0")/.."
+self=$(realpath "$0")
+# paths the caller gave, taken from where they ran it
+case ${1:-} in
+shot | all) [ -z "${2:-}" ] || set -- "$1" "$(realpath -m "$2")" ;;
+iso) [ -z "${2:-}" ] || set -- "$1" "$(realpath "$2")" ;;
+esac
+cd "$(dirname "$self")/.."
 mac=${HST_MAC:-mba} device=${HST_SIM_DEVICE:-iPhone 17 Pro} id=io.github.fizl0.hst dir=hst-sim
 xcode=/Applications/Xcode.app/Contents/Developer
 ipa=target/opentennis-ios-sim.ipa
 
 # a command on the Mac with Xcode's tools (its active developer dir may be the command-line tools only); each one keeps
-# the Mac awake for 15 minutes (caffeinate), since it drops off the network when it sleeps
+# the Mac awake for 15 minutes (one caffeinate, restarted), which holds it on power; lid shut on battery nothing does
 on_mac() {
 	ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 "$mac" \
-		"(nohup caffeinate -dimsu -t 900 >/dev/null 2>&1 &); export DEVELOPER_DIR=$xcode; mkdir -p $dir; cd $dir; $1"
+		"pkill -f 'caffeinate -dimsu -t 900' 2>/dev/null; (nohup caffeinate -dimsu -t 900 >/dev/null 2>&1 &);export DEVELOPER_DIR=$xcode; mkdir -p $dir; cd $dir; $1"
 }
 udid() {
 	local u
@@ -55,7 +61,7 @@ install)
 	[ -f "$ipa" ] || { echo "no $ipa: tools/ios-sim.sh build" >&2; exit 1; }
 	u=$(udid)
 	ssh -o ConnectTimeout=10 "$mac" "mkdir -p $dir && cat > $dir/app.ipa" < "$ipa"
-	on_mac "rm -rf Payload && unzip -q app.ipa && codesign -s - -f Payload/OpenTennis.app 2>&1 | grep -v 'replacing existing signature' || true"
+	on_mac "rm -rf Payload && unzip -q app.ipa && codesign -s - -f Payload/OpenTennis.app 2>/dev/null || codesign -s - -f Payload/OpenTennis.app"
 	boot "$u"
 	on_mac "xcrun simctl install $u Payload/OpenTennis.app"
 	echo "installed on $device ($u)"
@@ -88,7 +94,7 @@ shot)
 	out=${1:?usage: tools/ios-sim.sh shot OUT.png}
 	u=$(udid)
 	on_mac "xcrun simctl io $u screenshot --type=png shot.png >/dev/null 2>&1"
-	ssh -o ConnectTimeout=10 "$mac" "cat $dir/shot.png" > "$out"
+	scp -q -o ConnectTimeout=10 "$mac:$dir/shot.png" "$out"
 	echo "$out"
 	;;
 log)
@@ -102,10 +108,10 @@ stop)
 all)
 	out=${1:-context/ios-sim.png}
 	mkdir -p "$(dirname "$out")"
-	"$0" build && "$0" install && "$0" iso && "$0" run
+	"$self" build && "$self" install && "$self" iso && "$self" run
 	sleep "${HST_SIM_WAIT:-25}"
-	"$0" shot "$out"
-	"$0" log 15
+	"$self" shot "$out"
+	"$self" log 15
 	;;
-*) sed -n '2,/^set -e/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
+*) sed -n '2,/^set -e/p' "$self" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
 esac
