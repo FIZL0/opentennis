@@ -267,7 +267,9 @@ pub fn plugin(app: &mut App) {
         // after the base's `orbit`, or its rig transform could land over the intro's and the ceremony's camera (B288);
         // B579: before the base's spring hair, or the mode's `animate` (match, select cards) poses over its swing
         .add_systems(Update, (|w: &mut World| run(w, Update)).before(crate::character::texture_faces).after(crate::orbit).before(crate::spring::swing))
-        .add_systems(PostUpdate, (|w: &mut World| run(w, PostUpdate)).before(bevy::ui::UiSystems::Layout).before(warm))
+        // B1140: and before the UI's draw order is worked out, or what a mode spawns in its PostUpdate (the key legend's
+        // keys) sits a frame at the bottom of it, under the screens it should cover
+        .add_systems(PostUpdate, (|w: &mut World| run(w, PostUpdate)).before(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::Stack).before(warm))
         // before winit drops the windows on an `AppExit`
         .add_systems(Last, ((|w: &mut World| run(w, Last)), back).chain().before(bevy::window::ExitSystems));
     // B850b: the match debug report, after the exit checks (an `AppExit` still there then is the game closing)
@@ -896,6 +898,22 @@ mod tests {
         let names: Vec<String> = s.systems().unwrap().map(|(_, s)| s.name().to_string()).collect();
         let at = |n: &str| names.iter().position(|s| s.contains(n)).unwrap_or_else(|| panic!("no {n} in {names:?}"));
         assert!(at("mode::plugin::{{closure}}") < at("spring::swing"), "{names:?}");
+    }
+
+    fn stand_in_stack() {}
+
+    /// B1140: the mode's `PostUpdate` (the key legend's `draw`, which makes the strip's keys) runs before the UI works
+    /// out its draw order, or what it spawns is drawn a frame at the bottom of that order (faded under the pause's shade).
+    #[test]
+    fn the_mode_spawns_before_the_ui_stacks() {
+        let mut app = App::new();
+        // added first, so only an ordering puts it after the mode's
+        app.add_systems(PostUpdate, stand_in_stack.in_set(bevy::ui::UiSystems::Stack)).add_plugins(plugin);
+        let mut s = app.world_mut().resource_mut::<Schedules>().remove(PostUpdate).unwrap();
+        s.initialize(app.world_mut()).unwrap();
+        let names: Vec<String> = s.systems().unwrap().map(|(_, s)| s.name().to_string()).collect();
+        let at = |n: &str| names.iter().position(|s| s.contains(n)).unwrap_or_else(|| panic!("no {n} in {names:?}"));
+        assert!(at("mode::plugin::{{closure}}") < at("stand_in_stack"), "{names:?}");
     }
 
     #[derive(Resource, Default)]
