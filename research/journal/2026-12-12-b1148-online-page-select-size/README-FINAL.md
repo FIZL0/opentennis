@@ -17,5 +17,5 @@ On an iPhone on its side, the Daily challenge's page (the Online screen) was dra
 
 ## Not verified / not 1:1
 - Not run on a real iPhone or in the iOS build. Checked through the sizing function with the iPhone window sizes and safe areas, as B1147's tests do.
-- The Online screen's other use (the hosts list) also takes the select's size now: at most one size step smaller on phones, unchanged at 100% on desktops.
+- The Online screen's other use (the hosts list) also takes the select's size now: smaller only where the chosen Menu Size is more than the select fits (a phone's Auto, or a big size on a desktop); unchanged at 100%.
 - The front-end is ours to design (PLAN.md), so nothing is compared with the original.
