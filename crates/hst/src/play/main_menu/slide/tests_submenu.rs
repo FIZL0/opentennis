@@ -32,9 +32,10 @@ fn press(m: &mut Menu, f: impl FnOnce(&mut Press)) {
 }
 
 /// The top bar's band and tab: the title bar's quads (`Anchor::Span`, the wall left out) along the window's top; B1127:
-/// and the touch Back button left of the tab where it shows.
+/// and the touch Back button left of the tab where it shows. B1141: a pop-up's dim over the whole window isn't the bar.
 fn bar(q: &[Quad]) -> Vec<Quad> {
-    q.iter().filter(|q| (q.anchor == Anchor::Span && !matches!(q.tex, Tex::Sheet(_)) && q.dst[1] < title_bar::FOOT) || title_bar::back_button_quad(q)).copied().collect()
+    let dim = |q: &Quad| q.dst[1] + q.dst[3] > 2.0 * title_bar::FOOT;
+    q.iter().filter(|q| (q.anchor == Anchor::Span && !matches!(q.tex, Tex::Sheet(_)) && q.dst[1] < title_bar::FOOT && !dim(q)) || title_bar::back_button_quad(q)).copied().collect()
 }
 
 /// Home → the Match tile → its Singles / Doubles page, settled, laid out on `grid`.
@@ -284,4 +285,29 @@ fn match_to_select_keeps_the_bar_by_taps() {
             same_bar(&m, &mut s, &want, &format!("{at}: 1P off its seat"));
         });
     }
+}
+
+/// B1141: on Match's select, the Mode menu (M / L3 / the Singles or Doubles button) opening, and Doubles or Singles
+/// picked on it, keeps the top bar on every frame: the tab, its Back arrow and the band never change.
+#[test]
+fn select_mode_switch_keeps_the_bar() {
+    each_window(|at, grid| {
+        let mut s = Slide::default();
+        let mut m = tile_page(&mut s, grid, Row::Local, |_| {});
+        press(&mut m, |k| k.ok = true);
+        (0..60).for_each(|_| _ = frame(&m, &mut s));
+        assert_eq!((m.screen, m.doubles), (Screen::Chars, false), "{at}: Singles' select");
+        let want = bar(&frame(&m, &mut s));
+        for doubles in [true, false] {
+            press(&mut m, |k| k.mode = true);
+            assert!(m.mode_local.is_some(), "{at}: the Mode menu is up");
+            same_bar(&m, &mut s, &want, &format!("{at}: Mode menu open"));
+            // Singles and Doubles side by side on the menu's first row, its cursor on the format now
+            press(&mut m, |k| if doubles { k.right = true } else { k.left = true });
+            assert_eq!(m.mode_local.and_then(super::super::online::mode_menu::choice), Some(super::super::online::mode_menu::Choice::Match(doubles)), "{at}: the cursor on it");
+            press(&mut m, |k| k.ok = true);
+            assert_eq!((m.screen, m.doubles, m.mode_local), (Screen::Chars, doubles, None), "{at}: switched");
+            same_bar(&m, &mut s, &want, &format!("{at}: to Doubles {doubles}"));
+        }
+    });
 }
