@@ -80,8 +80,11 @@ cat >"$out/AndroidManifest.xml" <<'EOF'
   <application android:label="OpenTennis" android:icon="@mipmap/ic_launcher"
       android:roundIcon="@mipmap/ic_launcher_round" android:networkSecurityConfig="@xml/network_security_config" android:hasCode="true" android:extractNativeLibs="false"
       android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:appCategory="game" android:isGame="true">
+    <!-- B1152: configChanges lists every change a window resize, a second display or desktop mode brings (size,
+         smallest width, density...), so Android hands them to the running game (winit gets a Resized) instead of
+         destroying and recreating the activity, which the native game can't survive -->
     <activity android:name="io.github.fizl0.hst.HstActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:launchMode="singleTop"
-        android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|keyboard|navigation|uiMode|fontScale|colorMode|touchscreen|layoutDirection"
         android:resizeableActivity="true">
       <meta-data android:name="android.app.lib_name" android:value="hst"/>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
