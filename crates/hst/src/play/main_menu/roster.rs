@@ -521,6 +521,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // F136: a touch screen's card scrolled down: the slim strip over a taller grid
     let slim = if m.slim_card(p, c) { Some(c.slimmed()) } else { None };
     let c = slim.as_ref().unwrap_or(c);
+    // B1150: a footer a thumb's height for the Confirm button
+    let roomy = m.confirm_room(p, c, mine);
+    let c = roomy.as_ref().unwrap_or(c);
     let online = m.select_online();
     let s = seat(p);
     let pl = m.players[p];

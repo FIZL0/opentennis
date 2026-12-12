@@ -131,3 +131,35 @@ fn unready_keeps_the_face_and_keys_show_it() {
     k.keys_show_face();
     assert!(!k.face_hidden(0) && confirm_hit(&k).is_some(), "a key shows the face");
 }
+
+/// B1150: on a phone (on its side or upright) and a tablet, the Confirm button a face's tap shows is a thumb's target:
+/// its tap `MIN_TAP` each way at least, the button drawn as big as the costume's buttons at least and as big as its tap
+/// where the card has the room, standing on the footer's foot; its tap reaches no higher than the footer (grown for it)
+/// or, on a card too short for it all, the band's foot (not up over the faces), with the band whole or folded.
+#[test]
+fn confirm_is_a_thumb_target() {
+    for size in [PHONE, Vec2::new(390.0, 844.0), TABLET] {
+        let mut m = touch_roster(size);
+        let tiles = other_tiles(&m);
+        m.point(Dev::Keys, Act::Cell(0, tiles[0]), true);
+        for scrolled in [false, true] {
+            if scrolled {
+                m.scroll[0] = 1;
+                m.fold_band(0);
+            }
+            let b = confirm_hit(&m).unwrap_or_else(|| panic!("{size}: a Confirm button"));
+            assert!(b[2] >= MIN_TAP - 1e-3 && b[3] >= MIN_TAP - 1e-3, "{size} {scrolled}: Confirm under a thumb: {b:?}");
+            let at = m.card_columns(0).parts(0);
+            let [_, fy, _, fh] = at.foot;
+            let band = at.top[1] + at.top[3];
+            assert!((b[1] + b[3] - fy - fh).abs() < 1e-3, "{size} {scrolled}: on the footer's foot {:?}: {b:?}", at.foot);
+            assert!(b[1] >= fy.min(band) - 1e-3, "{size} {scrolled}: the tap up over the faces: footer {:?}, band's foot {band}: {b:?}", at.foot);
+            let t = super::super::pointer::tests::text_with_mods(0);
+            let d = super::super::drawn(&m, &t, &Bindings::default(), &[], 0, 0.0);
+            let q = d.out.iter().find(|q| q.dst[0] == b[0] && q.dst[2] == b[2] && (q.dst[1] + q.dst[3] - b[1] - b[3]).abs() < 1e-3).unwrap_or_else(|| panic!("{size} {scrolled}: the button drawn"));
+            let room = fy + fh - band;
+            assert!(q.dst[3] >= touch_band::LEAST_BUTTON - 1e-3, "{size} {scrolled}: drawn {:?}", q.dst);
+            assert!(room < MIN_TAP || (q.dst[1] - b[1]).abs() < 1e-3, "{size} {scrolled}: the button drawn {:?} is its tap {b:?}", q.dst);
+        }
+    }
+}
