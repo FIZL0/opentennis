@@ -109,6 +109,10 @@ fn the_touch_roster_shows_on_iphones() {
                 assert!(super::super::settings_pill::phone_scale(&m) > 1.0, "{at}: the tall pills");
                 let confirm = |m: &Menu| ios_hits(m).iter().find(|h| h.act == Act::Press(pointer::OK)).map(|h| h.rect);
                 assert!(confirm(&m).is_none(), "{at}: no Confirm before a tap");
+                // B1084: no button art on the select played by taps (the Singles / Doubles pill's key too)
+                let t = text_with_mods(m.mods.len());
+                let art = super::super::look::with_touch(true, || drawn(&m, &t, &Bindings::default(), &[touch_pad()], 0, 0.0)).out.iter().filter(|q| matches!(q.tex, Tex::Glyph(..))).count();
+                assert_eq!(art, 0, "{at}: button art");
                 let face = ios_hits(&m)
                     .iter()
                     .find_map(|h| match h.act {

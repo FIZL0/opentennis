@@ -389,7 +389,8 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     let swaps = m.lead().is_some_and(|d| m.mode_local_opens(d));
     // B427: the button that opens it in 1P's device's art, as the costume and hand pills show theirs
     let glyph = match m.lead() {
-        Some(Dev::Pad(e)) if swaps => Some(legend::dev_style(Some(e))),
+        // B1147: none for the on-screen pad's seat either (`art_pad`)
+        Some(Dev::Pad(e)) if swaps => m.art_pad(e).map(|e| legend::dev_style(Some(e))),
         // B1084: none for the touch screen's seat (the keyboard's, on a touch screen): the pill is its tap
         Some(Dev::Keys) if swaps && !super::title_bar::taps_only() => Some(legend::dev_style(None)),
         _ => None,
@@ -611,7 +612,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     let leave = m.seats[p].filter(|_| (online || m.local_roster()) && m.droppable(p) && !m.players[p].ready);
     let (side, swap) = match (swap, leave) {
         (Some(g), _) => ("Swap teams", Some((g, MODE_GLYPH))),
-        (None, Some(Dev::Pad(e))) => ("Leave", legend::button_glyph(GamepadButton::East).map(|i| (legend::dev_style(Some(e)), i))),
+        (None, Some(Dev::Pad(e))) => ("Leave", legend::button_glyph(GamepadButton::East).and_then(|i| m.art_pad(e).map(|e| (legend::dev_style(Some(e)), i)))),
         (None, Some(_)) => ("Leave", None),
         _ => ("", None),
     };
@@ -622,7 +623,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     let naming = match m.seats[p] {
         _ if !m.name_hint() => None,
         Some(Dev::Keys) => Some((None, "N")),
-        Some(Dev::Pad(e)) => Some((Some(e), "Start")),
+        Some(Dev::Pad(e)) => Some((m.art_pad(e), "Start")),
         _ => None,
     };
     let dev_end = band(d, &s, at.head, solid, p, m.player_name(p).as_deref(), &name, &device, side, swap, false, naming);

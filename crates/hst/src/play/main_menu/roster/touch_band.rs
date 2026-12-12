@@ -75,6 +75,12 @@ impl Menu {
         p < 4 && self.screen == super::super::Screen::Chars && self.settings_pill_room() && !self.compact(p) && !self.players[p].ready && self.screen_driven() == Some(p)
     }
 
+    /// B1147: the pad whose button art a card draws for pad `e`'s seat: none for the on-screen pad's on a phone worked
+    /// by taps alone, which is the touch screen's seat (B1084 draws no keys for it).
+    pub(in crate::play::main_menu) fn art_pad(&self, e: Entity) -> Option<Entity> {
+        (!(super::super::title_bar::taps_only() && self.takeover_touch() == Some(e))).then_some(e)
+    }
+
     /// B1147: the player the touch screen's taps pick for: the keyboard's seat's, else the on-screen pad's.
     fn screen_driven(&self) -> Option<usize> {
         self.driven(Dev::Keys).or_else(|| self.takeover_touch().and_then(|t| self.driven(Dev::Pad(t))))

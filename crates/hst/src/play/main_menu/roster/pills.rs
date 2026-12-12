@@ -12,7 +12,7 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
     // a computer player's keys are those of the human picking for it (else 1P's)
     let driver = m.seats.iter().flatten().copied().find(|&d| m.driven(d) == Some(p));
     let dev = match m.seats[p].or(driver).or_else(|| m.lead()) {
-        Some(Dev::Pad(e)) => Some(e),
+        Some(Dev::Pad(e)) => m.art_pad(e),
         _ => None,
     };
     let keys = !pl.ready && (m.seats[p].is_some() || driver.is_some());
