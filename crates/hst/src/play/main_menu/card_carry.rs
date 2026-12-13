@@ -187,6 +187,13 @@ impl Menu {
         self.unready(p);
         if self.com_added(p) {
             self.com_cursor.by[p] = Some(dev);
+        } else if self.seats[p] == Some(dev) {
+            // B1156: its own card: it picks for itself now, a computer player it was picking for waits until it's ready
+            for q in 0..self.players() {
+                if q != p && self.com_cursor.by[q] == Some(dev) && !self.players[q].ready {
+                    self.com_cursor.by[q] = None;
+                }
+            }
         }
         out.push(Effect::Sound(1));
     }
