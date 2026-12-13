@@ -12,6 +12,9 @@
 //! fresh install warms the menu's and the match's pipelines up front instead of compiling them behind the loading
 //! screen (a Mac compiles in the frame, [`IN_PLACE`]). Refresh it from a device's `pipelines.json` after a few matches
 //! on different courts: entries this build no longer asks for only cost a compile in the menu.
+//! B1154: a recorded pipeline whose layout needs a feature this device lacks (the seed's bindless StandardMaterial on
+//! the iOS Simulator, which has no texture binding arrays) is left out of the warm-up, never created: it would fail
+//! validation and quit the app. The game's own pipelines on that device ask for no such layout.
 //! `HST_PREWARM=0` turns it off (neither recorded nor warmed).
 
 use bevy::platform::time::Instant;
@@ -21,7 +24,9 @@ use bevy::render::render_resource::{
     PipelineDescriptor, PrimitiveState, RenderPipelineDescriptor, VertexAttribute, VertexState, VertexStepMode,
 };
 use bevy::mesh::VertexBufferLayout;
-use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
+use bevy::render::render_resource::{BindingType, BufferBindingType};
+use bevy::render::settings::WgpuFeatures;
 use bevy::render::{Render, RenderApp, RenderSystems as R};
 use bevy::shader::{Shader, ShaderDefVal, ShaderImport, Source};
 use serde::{Deserialize, Serialize};
@@ -435,12 +440,48 @@ fn device(info: &RenderAdapterInfo) -> String {
     format!("{} | {:?} | {}", info.name, info.backend, info.driver_info)
 }
 
+/// The device features a bind group layout entry needs (B1154): only a binding array (`count`) needs any, as wgpu
+/// validates them.
+fn needs(e: &BindGroupLayoutEntry) -> WgpuFeatures {
+    if e.count.is_none() {
+        return WgpuFeatures::empty();
+    }
+    match e.ty {
+        BindingType::Buffer { ty: BufferBindingType::Storage { .. }, .. } => WgpuFeatures::BUFFER_BINDING_ARRAY | WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY,
+        BindingType::Buffer { .. } => WgpuFeatures::BUFFER_BINDING_ARRAY,
+        BindingType::Sampler(_) | BindingType::Texture { .. } => WgpuFeatures::TEXTURE_BINDING_ARRAY,
+        BindingType::StorageTexture { .. } => WgpuFeatures::TEXTURE_BINDING_ARRAY | WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY,
+        _ => WgpuFeatures::empty(),
+    }
+}
+
+impl Record {
+    /// Entry `p`'s layouts can be made on a device with `features` (B1154).
+    fn fits(&self, p: &Pipeline, features: WgpuFeatures) -> bool {
+        p.layout.iter().all(|&i| self.layouts.get(i as usize).is_none_or(|l| l.entries.iter().all(|e| features.contains(needs(e)))))
+    }
+
+    /// The entries to feed on a device with `features`, in order, and how many were left out.
+    fn feedable(&self, features: WgpuFeatures) -> (std::collections::VecDeque<usize>, usize) {
+        let todo: std::collections::VecDeque<usize> = (0..self.pipelines.len()).filter(|&i| self.fits(&self.pipelines[i].0, features)).collect();
+        let left_out = self.pipelines.len() - todo.len();
+        (todo, left_out)
+    }
+}
+
 /// Main world: loads the record once the renderer is up, adds the pipelines the game newly asked for and saves it once
 /// they stop coming.
-fn collect<Match: Resource>(mut w: ResMut<Warmup>, args: Option<Res<crate::Args>>, info: Option<Res<RenderAdapterInfo>>, shaders: Res<Assets<Shader>>, game: Option<Res<Match>>) {
+fn collect<Match: Resource>(
+    mut w: ResMut<Warmup>,
+    args: Option<Res<crate::Args>>,
+    info: Option<Res<RenderAdapterInfo>>,
+    render_device: Option<Res<RenderDevice>>,
+    shaders: Res<Assets<Shader>>,
+    game: Option<Res<Match>>,
+) {
     let w = &mut *w;
     if !w.loaded {
-        let (Some(args), Some(info)) = (args, info) else { return };
+        let (Some(args), Some(info), Some(render_device)) = (args, info, render_device) else { return };
         w.loaded = true;
         w.path = crate::store::settings(&args.iso).with_file_name("pipelines.json");
         let device = device(&info);
@@ -451,8 +492,9 @@ fn collect<Match: Resource>(mut w: ResMut<Warmup>, args: Option<Res<crate::Args>
             .filter(|r| r.device == device)
             .or_else(|| SEED.and_then(parse).map(|r| Record { device: device.clone(), ..r }))
             .unwrap_or(Record { version: VERSION, device, ..default() });
-        w.todo = (0..w.record.pipelines.len()).collect();
-        info!("pipelines: {} recorded for this GPU", w.todo.len());
+        let (todo, left_out) = w.record.feedable(render_device.features());
+        w.todo = todo;
+        info!("pipelines: {} recorded for this GPU ({left_out} left out: a layout needs a feature it lacks)", w.todo.len());
     }
     let asked = std::mem::take(&mut *w.link.asked.lock().unwrap());
     if !asked.is_empty() {
@@ -556,6 +598,35 @@ mod tests {
         let seed: Record = serde_json::from_str(seed).expect("pipelines-apple.json parses");
         assert_eq!(seed.version, VERSION, "re-record pipelines-apple.json on an Apple device after a format change");
         assert!(seed.pipelines.len() > 50);
+    }
+
+    /// B1154: the seed's bindless StandardMaterial pipelines (recorded on an iPhone) aren't fed on a device without
+    /// texture and buffer binding arrays (the iOS Simulator); the rest are, and all of them where the features are on.
+    #[test]
+    fn a_layout_the_device_cant_make_is_left_out() {
+        let Some(seed) = SEED else { return };
+        let seed: Record = serde_json::from_str(seed).unwrap();
+        let arrays = WgpuFeatures::TEXTURE_BINDING_ARRAY | WgpuFeatures::BUFFER_BINDING_ARRAY | WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY;
+        let (all, none_out) = seed.feedable(arrays);
+        assert_eq!((all.len(), none_out), (seed.pipelines.len(), 0));
+        let (fed, left_out) = seed.feedable(WgpuFeatures::empty());
+        assert!(left_out > 0, "the seed has bindless pipelines");
+        assert_eq!(fed.len() + left_out, seed.pipelines.len());
+        for &i in &fed {
+            let p = &seed.pipelines[i].0;
+            assert!(p.layout.iter().all(|&l| seed.layouts[l as usize].entries.iter().all(|e| e.count.is_none())), "{:?} fed with a binding array", p.label);
+        }
+        assert!(fed.iter().zip(fed.iter().skip(1)).all(|(a, b)| a < b), "in the record's order");
+    }
+
+    #[test]
+    fn binding_arrays_need_their_features() {
+        let entry = |ty, count| BindGroupLayoutEntry { binding: 0, visibility: ShaderStages::FRAGMENT, ty, count };
+        let texture = BindingType::Texture { sample_type: bevy::render::render_resource::TextureSampleType::Float { filterable: true }, view_dimension: bevy::render::render_resource::TextureViewDimension::D2, multisampled: false };
+        let storage = BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None };
+        assert_eq!(needs(&entry(texture, None)), WgpuFeatures::empty());
+        assert_eq!(needs(&entry(texture, std::num::NonZeroU32::new(16))), WgpuFeatures::TEXTURE_BINDING_ARRAY);
+        assert_eq!(needs(&entry(storage, std::num::NonZeroU32::new(16))), WgpuFeatures::BUFFER_BINDING_ARRAY | WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY);
     }
 
     #[test]
