@@ -7,6 +7,23 @@
 # that last passed, plus every workspace package depending on them (tools/gate_since.py); nothing changed that cargo
 # builds: nothing runs. A change that can reach everything (Cargo.lock, the gate's own scripts) runs the whole gate.
 cd "$(dirname "$(realpath "$0")")/.." || exit 1
+# B1155: a worktree (a runner's merge folder) has none of the main checkout's git-ignored shared data unless someone
+# linked it: without the disc the disc tests fail and the merge is evicted for it (R25). Link each missing one from
+# the main checkout (the first `git worktree list` entry); no disc there either: stop with the reason instead.
+gate_links() {
+  local main n
+  main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+  [ -n "$main" ] && [ "$(realpath "$main")" != "$(realpath .)" ] || return 0
+  for n in "Hot Shots Tennis (USA).iso" fixtures context mods replacements; do
+    [ -e "$n" ] && continue
+    if [ -e "$main/$n" ]; then
+      ln -sfn "$main/$n" "$n" && echo "gate: linked $n from $main"
+    elif [ "$n" = "Hot Shots Tennis (USA).iso" ]; then
+      echo "gate: no disc link and none in the main checkout ($main/$n): put the disc there to run the gate"; return 1
+    fi
+  done
+}
+gate_links || exit 1
 pkgs=()
 if [ "$1" = "--since" ]; then
   sel=$(tools/gate_since.py "$2") || { echo "gate: could not select packages since $2: running everything"; sel=FULL; }
