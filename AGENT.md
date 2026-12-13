@@ -20,7 +20,7 @@ has the rules and where code lives; this is how to work. How-tos on demand: `age
 - `git add -A/./-u` or `git commit -a` in the main checkout (below).
 - Test iOS work on the user's own iPhone 15 Pro (go-ios/WDA, `tools/ui-15.sh`) only when the check really needs the device
   (signing/install, GPU perf, controllers); say why when you use it. Everything else, and by-hand checks you ask the
-  person for, goes on the iOS Simulator on the MacBook Air (`tools/ios-sim.sh`, *iOS Simulator*) (user 2026-12-12).
+  person for, goes on the iOS Simulator on this desktop (`tools/ios-sim.sh`, *iOS Simulator*) (user 2026-12-12).
 
 ## Ports
 

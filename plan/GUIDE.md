@@ -114,32 +114,38 @@ mock-up: if an option can't be built rough enough to screenshot, say so on the p
 
 ## iOS Simulator
 
-The iOS build is cross-compiled on this Linux box for target `aarch64-apple-ios-sim` (`tools/ios-ipa.sh` /
-`tools/ios-build.sh` with `HST_IOS_SIM=1`, against `~/.local/share/hst-ios/iPhoneSimulator.sdk`). The Mac (`ssh mba`,
-MacBook Air M-series, Xcode 26.3 at `/Applications/Xcode.app`) only signs it ad hoc, installs, runs and screenshots it
-with `xcrun simctl`. The script sets `DEVELOPER_DIR` itself, since the Mac's active developer dir is the command-line
-tools.
+The iOS Simulator runs on this desktop: simbox (`~/.local/bin/simbox`) over x86sim, which runs Apple's own iOS 27.2
+simulator runtime on x86-64 Linux, with graphics on the GPU through Vulkan. No Mac and no VM. Setup and notes:
+`~/repos/iFizBox/docs/simulator.md` (*Setup*). The iFizBox tools (`tools/ui-sim.sh`) use the same simulator.
 
-- One-time: `tools/ios-sim.sh sdk` copies the simulator SDK from the Mac's Xcode (again after an Xcode update) and adds
-  the rustup target.
-- End to end: `tools/ios-sim.sh all [OUT.png]` = build, install, iso, run, wait `HST_SIM_WAIT` s (default 25), shot
-  (default `context/ios-sim.png`), then prints the app's last log lines.
+- The build is cross-compiled here for `aarch64-apple-ios-sim` (`tools/ios-build.sh` with `HST_IOS_SIM=1`, against
+  `~/.local/share/hst-ios/iPhoneSimulator.sdk`).
+- One-time: `tools/ios-sim.sh sdk` copies that SDK from a Mac's Xcode (`HST_MAC`, default `mba`). It is already done on
+  this desktop; repeat only after an Xcode update. Nothing else needs a Mac.
+- End to end: `tools/ios-sim.sh all [OUT.png]` = build, install, iso, run, wait `HST_SIM_WAIT` s (default 30), shot
+  (default `context/ios-sim.png`), then the app's last log lines. It takes about 8 min, most of it the build.
 - Steps one by one:
   - `build`: writes `target/opentennis-ios-sim.ipa`.
-  - `install`: sends, signs, boots the simulator, installs.
-  - `iso [ISO]`: the disc goes to `~/hst-sim/disc.iso` on the Mac once, then an APFS clone into the app's Documents
-    folder, which is where the game reads its ISO, `settings.txt` and `mods/` on iOS.
-  - `run [ARGS…]`: restarts the app. It passes the caller's `HST_*` variables to the app (not `HST_MAC`, `HST_SIM_*`
-    or `HST_ISO`) and sets `HST_BG=1` (no audio output) unless `HST_AUDIO=1`. The sim build leaves out `ship` for this.
-  - `shot OUT.png`, `log [N]` (the game's own `Documents/hst-log.txt`), `stop` (quit app, shut the simulator down).
-- `HST_MAC` is the ssh host (default `mba`). `HST_SIM_DEVICE` defaults to "iPhone 17 Pro"; list the others with
-  `ssh mba xcrun simctl list devices available` (with `DEVELOPER_DIR` set). The iOS 26.3 runtime is installed.
-- The Mac stays awake only with its lid open or on power. Lid shut on battery, it dark-wakes for at most ~180 s and
-  sleeps mid-run whatever `caffeinate` says. Check `ssh mba true`; if it fails, ask the person to open the lid rather
-  than retrying.
+  - `install`: boots the simulator (`HST_SIM_DEVICE`, default `hst`, an iPhone 18 Pro preset; created the first time)
+    and installs the unsigned ipa. A cold boot takes about 40 s, a warm one about 16 s, and uses about 4 GB of RAM.
+  - `iso [ISO]`: a reflink copy of the disc image into the app's Documents folder, where the game reads its ISO,
+    `settings.txt` and `mods/` on iOS.
+  - `run [ARGS…]`: restarts the app. It passes the caller's `HST_*` variables to the app (not `HST_SIM_*` or `HST_ISO`)
+    and sets `HST_BG=1` (no audio) unless `HST_AUDIO=1`. If the launch gets no answer, the device restarts once.
+  - `shot OUT.png` (1206x2622 PNG), `log [N]` (the game's `Documents/hst-log.txt`), `stop`.
+- Lock: one agent at a time, across projects. Every command but `build` and `sdk` takes the desktop's simulator lock,
+  the same one iFizBox's `tools/ui-sim.sh` uses, as `opentennis-<task>`. When it is busy the script exits 75: do
+  another task, don't poll. A lock untouched for 30 minutes is stale. Run `tools/ios-sim.sh stop` when done: it shuts
+  the simulator down (frees the RAM) and releases the lock.
+- Known problem: the game's own screen is not verified on the simulator yet. The game starts and reaches the main
+  menu setup, but the simulator's Metal host (`com.x86sim.metalhostd`) traps while the render pipelines compile. The app
+  then aborts ("Connection to SimMetalHost … XPC service was lost") and the screenshot is black. `all` exits 1 when the
+  log shows this. The device answers nothing until it restarts. Follow-up task B1153 (`agent-runner plan B1153`) tracks
+  it; until it lands, a black `shot` is this crash, not a game bug to chase.
 - Screenshots go in `context/`, not the journal.
-- The simulator can't stand in for signing/installing the real IPA, GPU performance or frame rate, or game
-  controllers. Use the iPhone 15 Pro (`tools/ui-15.sh`, `docs/iphone15.md`) for those only.
+- The simulator can't stand in for signing or installing the real IPA (the unsigned ipa is what it takes), GPU
+  performance or frame rate, or game controllers. Use the iPhone 15 Pro (`tools/ui-15.sh`, `docs/iphone15.md`) for those
+  only, and say why.
 
 ## Main checkout in detail
 
