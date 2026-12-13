@@ -163,3 +163,51 @@ fn confirm_is_a_thumb_target() {
         }
     }
 }
+
+/// A face tile of player `p`'s grid on view (a stock character, not Random).
+fn a_face(m: &Menu, p: usize) -> usize {
+    let secs = m.sections();
+    hits(m)
+        .0
+        .iter()
+        .find_map(|h| match h.act {
+            Act::Cell(q, i) if q == p && tabs::unflat(&secs, i).is_some_and(|(s, j)| matches!(secs[s].cells[j], Some(Who::Disc(_)))) => Some(i),
+            _ => None,
+        })
+        .expect("a face on view")
+}
+
+/// Whether player `p`'s card has its touch buttons: Confirm and the costume's < and >.
+fn touch_buttons(m: &Menu, p: usize) -> bool {
+    confirm_hit(m).is_some() && m.costume_arrows(p, true)
+}
+
+/// B1156: 1P picked, a computer player the touch screen adds gets its card's Confirm and costume buttons once a face
+/// is tapped for it, and Confirm picks it.
+#[test]
+fn a_computer_player_gets_the_touch_buttons() {
+    let mut m = touch_roster(PHONE);
+    m.point(Dev::Keys, Act::Cell(0, a_face(&m, 0)), true);
+    m.point(Dev::Keys, Act::Press(pointer::OK), true);
+    m.point(Dev::Keys, Act::Grid(1), true);
+    assert_eq!(m.driven(Dev::Keys), Some(1), "the screen picks for the computer player");
+    m.point(Dev::Keys, Act::Cell(1, a_face(&m, 1)), true);
+    assert!(!m.players[1].ready && touch_buttons(&m, 1), "a tap shows the face with Confirm and the costume buttons");
+    m.point(Dev::Keys, Act::Press(pointer::OK), true);
+    assert!(m.players[1].ready, "Confirm picks for the computer player");
+}
+
+/// B1156: a tap on 1P's own card while it picks for a computer player opens 1P's pick again with its touch buttons;
+/// once 1P confirms, the computer player's pick comes back.
+#[test]
+fn picking_again_gets_the_touch_buttons() {
+    let mut m = touch_roster(PHONE);
+    m.point(Dev::Keys, Act::Cell(0, a_face(&m, 0)), true);
+    m.point(Dev::Keys, Act::Press(pointer::OK), true);
+    m.point(Dev::Keys, Act::Grid(1), true);
+    m.point(Dev::Keys, Act::Grid(0), true);
+    assert!(!m.players[0].ready && m.driven(Dev::Keys) == Some(0), "1P picks again");
+    assert!(touch_buttons(&m, 0), "with Confirm and the costume buttons");
+    m.point(Dev::Keys, Act::Press(pointer::OK), true);
+    assert!(m.players[0].ready && m.driven(Dev::Keys) == Some(1), "then the computer player's pick");
+}

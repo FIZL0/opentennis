@@ -43,6 +43,8 @@ impl Menu {
             self.com_cursor.at[p] = None;
         } else {
             self.players[p] = card;
+            // B1156: a face tapped on a touch screen shows on the card (its Confirm and costume buttons with it)
+            self.players[p].shown |= cursor.shown;
             let same = self.cell_of(&cursor) == self.cell(p);
             // the section it's in is only where it's drawn: the card's goes with the cursor back on its face
             if same {
