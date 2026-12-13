@@ -44,7 +44,8 @@ holder() { cat "$lock/owner" 2>/dev/null || echo '?'; }
 take_lock() {
 	[ -x "$simbox" ] && [ -x "$x86sim" ] || { echo "simbox/x86sim aren't installed: plan/GUIDE.md *iOS Simulator*, Setup" >&2; exit 69; }
 	if ! mkdir "$lock" 2>/dev/null && [ "$(holder)" != "$me" ]; then
-		if [ -z "$(find "$lock/owner" -mmin +30 2>/dev/null)" ]; then
+		# stale: owner untouched for 30 minutes (or, with no owner file, the lock folder itself)
+		if [ -n "$(find "$lock/owner" -mmin -30 2>/dev/null)" ] || { [ ! -e "$lock/owner" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin -30)" ]; }; then
 			echo "the iOS Simulator is in use by $(holder); try again later (agent-runner wait-for, or another task)" >&2
 			exit 75
 		fi
@@ -146,7 +147,9 @@ stop)
 	;;
 all)
 	out=${1:-context/ios-sim.png}
-	"$self" build && "$self" install && "$self" iso
+	"$self" build
+	"$self" install
+	"$self" iso
 	"$self" run
 	sleep "${HST_SIM_WAIT:-30}"
 	"$self" shot "$out"
