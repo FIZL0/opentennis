@@ -9,7 +9,7 @@ use super::*;
 fn page(aspect: f32, k: f32) -> Menu {
     let net = super::super::online::View { cfg: Some(crate::net::Online { name: "Robin".into(), ..Default::default() }), ..Default::default() };
     let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
-    let _ = m.net.daily.today(&board::today());
+    let _ = m.net.daily.today(&super::page::daily_day());
     m.net.daily.open = true;
     m.grid = Grid::fit_at(aspect, k);
     m

@@ -10,7 +10,7 @@ pub(in super::super) fn sample(m: &mut Menu) {
     let menu = std::env::var("HST_MENU").unwrap_or_default();
     let doubles = menu.contains("-doubles");
     let d = &mut m.net.daily;
-    let _ = d.today(&board::today());
+    let _ = d.today(&super::page::daily_day());
     // F70: `HST_DAILY_MODDED` (or `HST_DAILY_STORE`) the Modded daily's page
     d.modded = ["HST_DAILY_MODDED", "HST_DAILY_STORE"].iter().any(|v| std::env::var_os(v).is_some());
     let champion = menu.ends_with("-champion");

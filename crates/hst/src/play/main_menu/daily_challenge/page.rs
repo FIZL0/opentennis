@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// The Daily challenge's day as YYYYMMDD: today's US Eastern date (`board::today`), or in the tests their own
+/// Test day (B1166), so which daily is live never changes what a test sees.
+pub(super) fn daily_day() -> String {
+    #[cfg(test)]
+    return std::env::var("HST_DAILY_TEST_DAY").unwrap_or_else(|_| TEST_DAY.into());
+    #[cfg(not(test))]
+    board::today()
+}
+
+/// B1166: the tests' Daily challenge day; `HST_DAILY_TEST_DAY=YYYYMMDD` runs them on another (the day B1165's
+/// costume collision showed up on is the default).
+#[cfg(test)]
+pub(super) const TEST_DAY: &str = "20261214";
+
 impl Menu {
     pub(super) fn daily_name(&self) -> String {
         self.net.cfg.as_ref().map_or_else(|| "Player".into(), |c| c.name.clone())
@@ -12,7 +26,7 @@ impl Menu {
     pub(super) fn daily_today(&mut self) {
         let name = self.daily_name();
         let d = &mut self.net.daily;
-        for (day, kind, modded, run) in d.today(&board::today()) {
+        for (day, kind, modded, run) in d.today(&daily_day()) {
             if cfg!(test) {
                 continue;
             }
