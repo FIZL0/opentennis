@@ -83,9 +83,9 @@ fn closing(n: u8) -> bool {
     (0x53..=0x5a).contains(&n) && n != hst_sim::cutaway::STILL || matches!(n, 0x5c | 0x5e | 0x60)
 }
 
-/// B1029: no replay shot is on screen for under half a second (30 frames) but the replay's last, which the match going
-/// on cuts off; every replay ends on a closing shot (or the still shot's hand-over into one), and a replay whose last
-/// shot won the point shows a shot of it before the close.
+/// B1029: no replay shot is on screen for under half a second (30 frames; an ace's first shot 24, B1159b) but the
+/// replay's last, which the match going on cuts off; every replay ends on a closing shot (or the still shot's hand-over
+/// into one), and a replay whose last shot won the point shows a shot of it before the close.
 #[test]
 fn replay_shots_hold_and_end_on_the_close() {
     if !hst_data::fixture::has_iso() {
@@ -102,7 +102,9 @@ fn replay_shots_hold_and_end_on_the_close() {
             };
             let (last, before) = shown.split_last().expect("nothing shown");
             for &(n, f) in before {
-                assert!(f >= 30, "{chars:?} replay {}: shot {n:#x} on screen {f} frames, {:x?}", i + 1, d.shown);
+                // B1159b: an ace's replay hands its first shot over on the serve, 25 vsyncs in on the original
+                let least = if matches!(n, 0x5b | 0x5d | 0x5f) { 24 } else { 30 };
+                assert!(f >= least, "{chars:?} replay {}: shot {n:#x} on screen {f} frames, {:x?}", i + 1, d.shown);
             }
             assert!(closing(last.0), "{chars:?} replay {}: ends on {:#x}, not a closing shot: {:x?}", i + 1, last.0, d.shown);
             if d.won().is_some() {
