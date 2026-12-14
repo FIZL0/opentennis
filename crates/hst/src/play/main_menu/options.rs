@@ -248,7 +248,7 @@ fn label(o: Opt) -> &'static str {
         Vsync => "VSync",
         Original => "Original Mode",
         Upscaled => "Texture Replacements",
-        Cull => "Skip Off-Screen",
+        Cull => "Off-Screen Things",
         Volume(i) => ["Master", "Music", "Sound Effects", "Voices", "Ambience"][i],
         MenuMusic => "Menu Music",
         MatchMusic => "Match Music",
@@ -277,7 +277,7 @@ fn label(o: Opt) -> &'static str {
         ReplaysPerPoint => "Replays per Point",
         BaseDisc => "Base Disc",
         UpdateCheck => "Updates",
-        FewerShadows => "Fewer Shadows",
+        FewerShadows => "Low Shadows From",
         Mesh => "Mesh",
         Shading => "Character Shading",
         CourtLife => "Court Life",
@@ -295,21 +295,21 @@ fn about(o: Opt) -> &'static str {
         KeyHints => "Show the keyboard's keys at the bottom during a match while you play on the keyboard.",
         SplitScreen => "How split screen divides the window when players on both teams share this device: Vertical puts the halves side by side, Horizontal stacks them. A tall window always stacks them.",
         ButtonIcons => "The controller buttons the hints show. Auto: each controller's own (PlayStation, Switch, Steam Deck, else Xbox); or the same set for every controller.",
-        Preset => "High draws at full quality with every speed-up off; Default looks the same with Fewer Shadows and Skip Off-Screen on; Low and Phone trade detail for frame rate; Lowest is the cheapest that keeps everything (half resolution, no shadows, simpler characters) for the weakest devices; Potato is Lowest without Court Life (no crowd, small props or costume sway) for handhelds. Auto picks one for this device, then times the first seconds of each match and lowers the resolution and shadows until it holds 60 fps.",
+        Preset => "High: full quality, every speed-up off. Medium: looks the same as High, with Low Shadows From on Players & Court and Off-Screen Things on Skip. Low and Phone trade detail for frame rate. Lowest: the cheapest that keeps everything (half resolution, no shadows, simpler characters), for the weakest devices. Potato: Lowest with Court Life on Hide (no crowd, small props or costume sway), for handhelds. Auto picks one for this device, then times the first seconds of each match and lowers the resolution and shadows until it holds 60 fps.",
         Scale => "Draw the 3D scene (court, players, ball) at this share of the window's resolution, scaled up to fill it; menus and the HUD stay sharp. Lower runs faster. Above 100 % draws it larger and scales it down: smoother edges, more work for the graphics card.",
-        Shadows => "Off, or the shadow map's detail (Low: one cascade, and only what shades the court casts). Original: the trees' and buildings' shadows soft as on the PS2 (Original Mode always draws them so).",
+        Shadows => "Off, or the shadow map's detail (Low: one cascade; Advanced's Low Shadows From picks what casts one). Original: the trees' and buildings' shadows soft as on the PS2 (Original Mode always draws them so).",
         Msaa if locked(o) => "Off on WebGL2: anti-aliasing makes the browser build every drawing setup a second time, which stalls the first match for seconds. WebGPU (Display → Renderer) or the desktop app has it.",
         Msaa => "Smooth the court's jagged edges (MSAA): off, 2x or 4x samples per pixel.",
         Fps => "The most frames drawn a second (the game itself always runs at 60 Hz).",
         Vsync => "Wait for the display between frames: no tearing, at most its refresh rate.",
-        Mesh => "Draw the players, their rackets and the court's figures (umpire, ball kids, crowd) with this share of their triangles: lower runs faster on a weak GPU, most of all with detailed mod characters. Faces and the edges between parts keep their shape. Applies to characters loaded after a change (the next match).",
-        Shading => "Soft shade in the players' and figures' creases (under the chin, skirt and arms), worked out once as each loads. Off in Original Mode. Applies to characters loaded after a change (the next match).",
+        Mesh => "How detailed the players, their rackets and the court's figures (umpire, ball kids, crowd) are: the highest share draws every triangle, a lower one only that share of them and runs faster on a weak GPU, most of all with detailed mod characters. Faces and the edges between parts keep their shape. Applies from the next match.",
+        Shading => "On: soft shade in the players' and figures' creases (under the chin, skirt and arms). Off: no shade there. Worked out as each character loads, so a change shows from the next match. Always off in Original Mode.",
         Original => "Draw at the PS2's 640x448, 4:3, with the disc's textures, scaled up unfiltered.",
         Downloads if locked(o) => "Upscaled textures aren't available in the browser.",
         Upscaled if cfg!(target_arch = "wasm32") => "Draw the installed texture packs' textures in place of the disc's.",
         Upscaled => "Draw the installed texture packs' textures and the ones in mods/texture-replacements in place of the disc's, and mods' upscaled textures (those from the next match).",
-        CourtLife => "Draw the crowd, the other figures around the court, the small props and the costumes' sway. Off runs faster on a weak device; the match plays the same.",
-        Cull => "Don't draw players, figures and effects that are out of view (or their shadows out of the light's). Looks the same; turn it off if it makes this device slower.",
+        CourtLife => "Show: the crowd, the other figures around the court, the small props and the costumes' sway are drawn. Hide: they're left out, which runs faster on a weak device. The match plays the same either way.",
+        Cull => "The picture looks the same either way. Skip: players, figures and effects out of view aren't drawn (nor shadows from outside the light's view), which is usually faster. Draw: everything is drawn each frame; pick it if Skip makes this device slower.",
         Volume(0) => "The volume of everything.",
         Volume(1) => "The menu and match music and the jingles.",
         Volume(2) => "The ball, the crowd, the weather and the menu sounds.",
@@ -343,8 +343,8 @@ fn about(o: Opt) -> &'static str {
         BaseDisc => "Which release's disc the game runs from: its menus and their text, its pictures, and the game Rules plays by default. The other releases' discs stay beside it, so Rules and Voice Language still offer them. A change asks first, then the game restarts on that disc (a disc image is copied in first, which takes a few seconds).",
         Rules => "Which release's game a match plays: the US one (Hot Shots Tennis) or the Japanese one (Minna no Tennis), an earlier build with a few rules of its own (no counters or special serves, a mistimed hard toss never strays, a different aim on lobs and smashes). A release shows once its disc is here: the game's own, or another release's disc in the same folder. Online, the lobby always plays its host's rules.",
         UpdateCheck => "Look for a newer version while the game runs. Ask: the main menu asks Update? the first time it finds one. Always: it installs by itself where it can (a phone's installer still asks you to confirm). Never: no looking.",
-        FewerShadows => "At Low shadows, only the players, the umpire and what shades the court cast: fewer draws. Off: Low casts as many as High.",
-        Advanced => "Switches that trade a little detail for speed on a slow device: the characters' mesh detail, fewer shadows, skipping what's off-screen.",
+        FewerShadows => "Which things cast a shadow at Low shadows. Players & Court: only the players, the umpire and what shades the court, which is faster. Everything: every figure and prop too, as at High. Works only when Shadows is Low; at any other setting it changes nothing.",
+        Advanced => "Switches that trade a little detail for speed on a slow device: how detailed the characters are, what casts Low shadows, whether off-screen things are drawn, and the life around the court.",
         Name => "Your name on your seats in an online lobby; a lobby you host is listed under it.",
         Relay => if cfg!(target_arch = "wasm32") {
             "The relay carries an online match when players can't connect directly: n0's public relays or your own for the internet; Off for this network only (no internet needed): codes go by copied link both ways. Every player in a lobby needs the same one."
@@ -688,6 +688,10 @@ fn choices(o: Opt) -> Vec<String> {
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
         Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
         Advanced | AddVoices | SaveBugReport | ShareLog | Name | TouchEdit | LoadingHints => Vec::new(),
+        // B1162: what each value does, not On/Off (off first, as On/Off)
+        FewerShadows => words(&["Everything", "Players & Court"]),
+        Cull => words(&["Draw", "Skip"]),
+        CourtLife => words(&["Hide", "Show"]),
         _ => words(&["Off", "On"]),
     }
 }
@@ -733,6 +737,11 @@ pub(super) fn net_delay_name(n: usize) -> String {
 /// B339: a Downloads at Once value's word (0 Auto).
 fn at_once_name(n: usize) -> String {
     if n == 0 { "Auto".into() } else { n.to_string() }
+}
+
+/// B1162: whether row `o` changes nothing at graphics `g` (Low Shadows From away from Low shadows): drawn greyed out.
+fn no_effect(g: &Graphics, o: Opt) -> bool {
+    o == FewerShadows && g.shadows != crate::graphics::Shadows::Low
 }
 
 fn on_off(on: bool) -> String {
@@ -914,8 +923,8 @@ impl Settings {
             Fps => fps_name(g.fps),
             Vsync => on_off(g.vsync),
             Original => on_off(g.original),
-            Cull => on_off(g.cull),
-            CourtLife => on_off(g.scenery),
+            Cull => if g.cull { "Skip" } else { "Draw" }.into(),
+            CourtLife => if g.scenery { "Show" } else { "Hide" }.into(),
             Mesh => format!("{} %", g.mesh),
             Shading => on_off(g.shading),
             Upscaled => on_off(self.upscaled_textures),
@@ -940,7 +949,7 @@ impl Settings {
             ReplaysPerPoint => crate::replay_choice::per_point_name(self.replays.per_point),
             BaseDisc => base_value(),
             UpdateCheck => ASK_VALUES.iter().find(|(a, _)| *a == self.updates()).unwrap().1.into(),
-            FewerShadows => on_off(g.fewer_shadows),
+            FewerShadows => if g.fewer_shadows { "Players & Court" } else { "Everything" }.into(),
             Advanced => ">".into(),
             // F55: `online.txt`'s, shown by `Menu::row_value`
             Name | Relay => String::new(),
@@ -1606,7 +1615,7 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         // (the Renderer's value carries the renderer running and Hardware/Software: room for "Auto (WebGPU, Hardware)")
         let vw = if o == Renderer || o == Rendering && rendering_running(m).is_some() { 200.0 } else { 130.0f32 }.min(w * 0.4);
         let vb = [x + w - vw - 5.0 * PX, y + (h - vh) / 2.0, vw, vh];
-        let size = row_pill(d, r, on, label(o), vb[0] - x - 30.0 * PX, locked(o));
+        let size = row_pill(d, r, on, label(o), vb[0] - x - 30.0 * PX, locked(o) || no_effect(&m.settings.graphics, o));
         if m.editing.is_none() {
             d.hit(r, pointer::Act::Row(i, pointer::OK));
         }
@@ -1645,7 +1654,7 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
                 open = Some((o, r));
             }
         } else if !editing {
-            look::steps(d, vb, false, &value, size, value == "Off" || locked(o), [true; 2]);
+            look::steps(d, vb, false, &value, size, value == "Off" || locked(o) || no_effect(&m.settings.graphics, o), [true; 2]);
         }
         if let Volume(k) = o {
             // B471: a white track in a dark outline, filled blue
@@ -1664,7 +1673,9 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     }
     if let Some(&o) = opts.get(m.sel) {
         let preset = matches!(o, Scale | Shadows | Msaa | Fps | Vsync | Original | Mesh | FewerShadows | Cull | Shading | CourtLife);
-        let note = if preset {
+        let note = if no_effect(&m.settings.graphics, o) {
+            "Changes nothing now: Shadows isn't Low. Set by Preset; changing it switches Preset to Custom."
+        } else if preset {
             "Set by Preset. Changing it switches Preset to Custom."
         } else if o == MenuSize {
             if super::touch_page() { "Auto picks a size that reads well at this screen's size. The match HUD keeps its size." } else { "Auto is 100%, 80% on screens taller than 1440 px. The match HUD keeps its size." }
@@ -3271,5 +3282,50 @@ mod tests {
         assert!(locked_with(TouchEdit, false));
         assert_eq!(locked(TouchEdit), !super::super::super::touch_pad::shown());
         assert!(!about(TouchEdit).contains("pause"));
+    }
+}
+
+/// B1162: the Advanced switches read as what they do, not On/Off; Fewer Shadows only matters at Low shadows.
+#[cfg(test)]
+mod advanced_words_tests {
+    use super::super::Graphics;
+    use super::*;
+    use crate::graphics::Shadows;
+
+    #[test]
+    fn advanced_switches_say_what_they_do() {
+        assert_eq!(label(FewerShadows), "Low Shadows From");
+        assert_eq!(label(Cull), "Off-Screen Things");
+        for o in [FewerShadows, Cull, CourtLife] {
+            let c = choices(o);
+            assert!(!c.iter().any(|c| c == "On" || c == "Off"), "{o:?}: {c:?}");
+        }
+        assert_eq!(choices(FewerShadows), ["Everything", "Players & Court"]);
+        assert_eq!(choices(Cull), ["Draw", "Skip"]);
+        assert_eq!(choices(CourtLife), ["Hide", "Show"]);
+        let mut s = Settings::default();
+        s.graphics = Graphics::HIGH;
+        assert_eq!((s.value(FewerShadows).as_str(), s.value(Cull).as_str()), ("Everything", "Draw"));
+        s.graphics = Graphics::DEFAULT;
+        assert_eq!((s.value(FewerShadows).as_str(), s.value(Cull).as_str()), ("Players & Court", "Skip"));
+        // every About names the setting's values and says what each gives
+        for o in [FewerShadows, Cull, CourtLife] {
+            assert!(choices(o).iter().all(|c| about(o).contains(c)), "{o:?}: {}", about(o));
+        }
+        // the Preset's text names the presets and the rows as the page shows them
+        for n in Graphics::PRESETS.iter().map(|p| p.0).chain([label(FewerShadows), label(Cull), label(CourtLife)]) {
+            assert!(about(Preset).contains(n), "{n}: {}", about(Preset));
+        }
+    }
+
+    #[test]
+    fn fewer_shadows_greys_out_off_low() {
+        let mut g = Graphics::HIGH;
+        for (sh, dim) in [(Shadows::Off, true), (Shadows::Low, false), (Shadows::High, true), (Shadows::Original, true)] {
+            g.shadows = sh;
+            assert_eq!(no_effect(&g, FewerShadows), dim, "{sh:?}");
+            assert!(!no_effect(&g, Cull));
+        }
+        assert!(about(FewerShadows).contains("only when Shadows is Low"), "{}", about(FewerShadows));
     }
 }
