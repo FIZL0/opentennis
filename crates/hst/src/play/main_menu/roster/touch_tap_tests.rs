@@ -211,3 +211,33 @@ fn picking_again_gets_the_touch_buttons() {
     m.point(Dev::Keys, Act::Press(pointer::OK), true);
     assert!(m.players[0].ready && m.driven(Dev::Keys) == Some(1), "then the computer player's pick");
 }
+
+/// The act drawn for `want` on `m` (the tap a finger on it sends), as the pointer's device sends it.
+fn tap_drawn(m: &mut Menu, want: impl Fn(Act) -> bool) {
+    let act = hits(m).0.iter().map(|h| h.act).find(|&a| want(a)).unwrap_or_else(|| panic!("no tap for it on {:?}", m.screen));
+    let dev = pointer::device(m, &[]);
+    m.point(dev, act, true);
+}
+
+/// B1160: singles against the computer played by taps alone, every tap on what the screen draws: a face and Confirm
+/// pick 1P, the "Tap to add CPU" card adds the computer player, a face and Confirm pick its character; both ready, the
+/// computer player on the face tapped for it, and the touch seat named Touch.
+#[test]
+fn taps_pick_1p_then_the_computer_player() {
+    for size in [PHONE, TABLET] {
+        let mut m = touch_roster(size);
+        let mine = a_face(&m, 0);
+        tap_drawn(&mut m, |a| a == Act::Cell(0, mine));
+        tap_drawn(&mut m, |a| a == Act::Press(pointer::OK));
+        assert!(m.players[0].ready, "{size}: 1P picked");
+        tap_drawn(&mut m, |a| a == Act::Grid(1));
+        assert!(m.bot(1) && m.driven(pointer::device(&m, &[])) == Some(1), "{size}: the computer player added, the taps pick for it");
+        let theirs = a_face(&m, 1);
+        tap_drawn(&mut m, |a| a == Act::Cell(1, theirs));
+        let shown = m.cell(1);
+        assert!(!m.players[1].ready && touch_buttons(&m, 1), "{size}: the face shown with Confirm");
+        tap_drawn(&mut m, |a| a == Act::Press(pointer::OK));
+        assert!(m.players[1].ready && m.cell(1) == shown, "{size}: Confirm picks the computer player's face");
+        super::super::title_bar::with_taps(true, || assert_eq!(super::seat_name::seat_name(&m, 0, &[]), super::seat_name::TOUCH));
+    }
+}
