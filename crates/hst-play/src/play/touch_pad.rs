@@ -62,8 +62,8 @@ pub static EDITING: AtomicBool = AtomicBool::new(false);
 pub static SAVE_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// The pad is on show (no real controller took its place): the match's score panel goes along the top.
 static SHOWN: AtomicBool = AtomicBool::new(false);
-/// F135: no match is on at all (the Clubhouse and every page under it; a match's pause and result screen aside), as
-/// `menu_form` last saw (it runs every frame from the first).
+/// F135: no match is on at all (the Clubhouse and every page under it; a match's result screen aside), B1157: or its
+/// pause screen is up, as `menu_form` last saw (it runs every frame from the first).
 static FRONT: AtomicBool = AtomicBool::new(false);
 
 /// B1004: the player's moves to the pad (Edit Touch Layout): the face buttons' and the stick's offsets, in `u`, and
@@ -146,7 +146,8 @@ pub fn shown() -> bool {
 
 /// F135: the pad is on but put away: the menus with no match on work by taps alone (a Back button top-left, a tap on
 /// every option), so its face buttons and stick are neither drawn nor take a finger there, and nothing keeps room for
-/// them. Edit Touch Layout shows them all the same; a match (its pause and result screen too) keeps them.
+/// them. B1157: a match's pause too (a tap on each of its pills, "Resume the Match" its way back). Edit Touch Layout
+/// shows them all the same; a match being played and its result screen keep them.
 pub fn tucked() -> bool {
     FRONT.load(Ordering::Relaxed) && !editing()
 }
@@ -745,6 +746,12 @@ fn input(app: &mut App) {
         .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(crate::mode::hush).before(hst_base::bug_record::Keys));
 }
 
+/// F135 / B1157: whether the pad is put away (`tucked`, Edit Touch Layout aside): no match on (`game`), or its pause
+/// screen up (`paused`).
+fn put_away(game: bool, paused: bool) -> bool {
+    !game || paused
+}
+
 /// The menus' form while no match is on, or its pause or result screen or an online match's bot-or-lobby question is
 /// up (`web/touch.js` `hstTouchMenu`), so taps reach its pills.
 fn menu_form(w: &World) {
@@ -754,9 +761,9 @@ fn menu_form(w: &World) {
     if IN_MATCH.swap(in_match, Ordering::Relaxed) && !in_match {
         EDITING.store(false, Ordering::Relaxed);
     }
-    // F135: no match at all: the pad put away (`tucked`), the browser's too
+    // F135: no match at all (B1157: or its pause up): the pad put away (`tucked`), the browser's too
     // (Edit Touch Layout shows it: the browser's told whenever `tucked` turns, not just the match)
-    FRONT.store(w.get_resource::<super::Game>().is_none(), Ordering::Relaxed);
+    FRONT.store(put_away(w.get_resource::<super::Game>().is_some(), super::front_end::paused(w)), Ordering::Relaxed);
     #[cfg(target_arch = "wasm32")]
     {
         static SENT: AtomicBool = AtomicBool::new(false);

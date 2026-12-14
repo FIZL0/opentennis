@@ -68,3 +68,20 @@ fn put_away_every_finger_is_the_menus() {
     touch(&mut app, TouchPhase::Ended, l.keys[0].center(), 3);
     app.update();
 }
+
+/// B1157: a match's pause puts the pad away as the menus do (its pills take taps, "Resume the Match" its way back);
+/// the match being played keeps it, and Edit Touch Layout opened over the pause shows it.
+#[test]
+fn put_away_while_paused() {
+    let _held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(super::put_away(false, false), "no match on");
+    assert!(super::put_away(true, true), "a match's pause");
+    assert!(!super::put_away(true, false), "a match being played");
+    FRONT.store(super::put_away(true, true), Ordering::Relaxed);
+    assert!(tucked(), "the pause hides the pad");
+    EDITING.store(true, Ordering::Relaxed);
+    assert!(!tucked(), "Edit Touch Layout over the pause shows it");
+    EDITING.store(false, Ordering::Relaxed);
+    FRONT.store(super::put_away(true, false), Ordering::Relaxed);
+    assert!(!tucked(), "resumed, the pad is back");
+}
