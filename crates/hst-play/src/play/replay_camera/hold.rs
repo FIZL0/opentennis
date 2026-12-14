@@ -29,7 +29,10 @@ pub(super) fn first_drawn(rc: &mut ReplayCamera, pace: &Pace, t: i32) {
     if pace.half_speed() {
         let n = rc.picks.first_shot();
         rc.start(n, false);
-        (rc.opened, rc.closed, rc.hand_over, rc.hand_to) = (true, true, t + cutaway::FIRST_SHOT_HOLD, n + 1);
+        // B1159b: an ace's replay, drawn from before its serve, hands over on the serve (the original's 13 ticks on)
+        let at = t + cutaway::FIRST_SHOT_HOLD;
+        let at = pace.ace_serve().filter(|&s| s > t).map_or(at, |s| s.min(at));
+        (rc.opened, rc.closed, rc.hand_over, rc.hand_to) = (true, true, at, n + 1);
         return;
     }
     let pick = rc.recs.get(rc.next).filter(|r| rc.pick_at > t && rc.pick_starts(r)).map(|_| rc.pick_at);
