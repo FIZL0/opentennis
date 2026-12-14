@@ -40,12 +40,14 @@ pub(in crate::play::main_menu) fn chip(m: &Menu, label: Option<&'static str>) ->
 
 impl Menu {
     /// F87: who's playing in the chip's words: with Online on, "Joinable: " and the session's code (the one the
-    /// lobby it hosts gives friends) until a lobby someone else hosts is joined (that lobby says Online).
+    /// lobby it hosts gives friends) until a lobby someone else hosts is joined (that lobby says Online); otherwise
+    /// Local.
     pub(in crate::play::main_menu) fn party_chip(&self) -> &'static str {
         match self.club.party {
             Party::Online if self.net.room.is_none() || self.net.hosting => joinable(&crate::net::session_code()),
             Party::Online => Party::Online.words(),
-            p => p.words(),
+            // B1158: Friends here lives only on Challenge's match list (its □ toggle); the chip says Local
+            Party::Solo | Party::Friends => Party::Solo.words(),
         }
     }
 }
@@ -262,8 +264,9 @@ mod tests {
     fn only_mode_pages_wear_the_chip() {
         let mut m = home();
         assert_eq!(chip(&m, Some("Gauntlet")), Some("Local"));
+        // B1158: Friends here (Challenge's toggle) never reaches the chip
         m.club.party = Party::Friends;
-        assert_eq!(chip(&m, Some("Match")), Some("Friends here"));
+        assert_eq!(chip(&m, Some("Match")), Some("Local"));
         assert_eq!(chip(&m, Some("Continue")), None);
         assert_eq!(chip(&m, None), None);
     }
