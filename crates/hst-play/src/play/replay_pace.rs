@@ -144,7 +144,7 @@ fn lead_ticks(lead: i32) -> i32 {
 fn unmarked_shown(shots: &[i32]) -> i32 {
     match shots {
         [.., before, shot] => (shot - 20).max(before + 1),
-        [serve] => serve - 13,
+        [serve] => (serve - 13).max(2),
         [] => 0,
     }
 }

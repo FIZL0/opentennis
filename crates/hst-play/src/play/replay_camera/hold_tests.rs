@@ -103,7 +103,7 @@ fn replay_shots_hold_and_end_on_the_close() {
             let (last, before) = shown.split_last().expect("nothing shown");
             for (k, &(n, f)) in before.iter().enumerate() {
                 // B1159b: an ace's replay hands its opening shot over on the serve, 25 vsyncs in on the original
-                let ace = k == 0 && d.won().is_none() && matches!(n, 0x5b | 0x5d | 0x5f);
+                let ace = k == 0 && d.shots.len() == 1 && matches!(n, 0x5b | 0x5d | 0x5f);
                 let least = if ace { 24 } else { 30 };
                 assert!(f >= least, "{chars:?} replay {}: shot {n:#x} on screen {f} frames, {:x?}", i + 1, d.shown);
             }
