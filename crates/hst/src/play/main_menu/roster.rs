@@ -11,7 +11,7 @@ use bevy::prelude::*;
 
 use super::super::controls::Bindings;
 use super::tabs::{self, Line, Section};
-use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, RANDOM_TILE, STYLE_NAMES, Tex, Text, WHITE, Who, dev_name, home, legend, look, pointer, tile_face};
+use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, RANDOM_TILE, STYLE_NAMES, Tex, Text, WHITE, Who, home, legend, look, pointer, tile_face};
 
 mod draw;
 mod stats;
@@ -24,6 +24,8 @@ pub(super) mod lab;
 mod fav_button;
 // F136: on a touch screen, the card's slim strip while its grid is scrolled, the costume's < and > buttons
 mod touch_band;
+// B1160: the touch screen's seat says Touch
+mod seat_name;
 // B854: a doubles cup's team names over their pairs
 pub(super) mod teams;
 // B855: a doubles cup's teams keep their two people
@@ -542,7 +544,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         let owner = match m.contest_owner(p) {
             Some((who, _)) if com => who.to_string(),
             _ if com => "Computer".to_string(),
-            _ => dev_name(m.seats[p], pads),
+            _ => seat_name::seat_name(m, p, pads),
         };
         let rank = com.then(|| com_line(m, text, p).trim_start_matches("COM - ").to_string());
         let device = (online && !com).then(|| *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()));
@@ -592,7 +594,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         None if m.seats[p].is_none() && !fpl.random => com_line(fm, text, p),
         // F6: on Random with a costume picked, its rank where every disc character has the same for it
         None if let Some(line) = random_com_line(fm, text, p) => line,
-        None => dev_name(m.seats[p], pads),
+        None => seat_name::seat_name(m, p, pads),
     };
     // F147: nothing of a character before a face is tapped
     let face_hidden = m.face_hidden(p);
