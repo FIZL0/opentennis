@@ -8,7 +8,7 @@ use super::*;
 fn page() -> Menu {
     let net = super::super::online::View { cfg: Some(crate::net::Online { name: "Robin".into(), ..Default::default() }), ..Default::default() }; // F85: a set name (a default one asks first)
     let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
-    let _ = m.net.daily.today(&board::today());
+    let _ = m.net.daily.today(&super::page::daily_day());
     m.net.daily.open = true;
     m.sel = m.net.daily.first_row();
     m

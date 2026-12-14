@@ -12,7 +12,7 @@ fn board_page(n: usize, view: [f32; 4]) -> Menu {
     let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
     m.grid.view = view;
     let d = &mut m.net.daily;
-    let _ = d.today(&board::today());
+    let _ = d.today(&super::page::daily_day());
     d.open = true;
     d.saved.id = "me".into();
     let list = (0..n)
