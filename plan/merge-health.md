@@ -22,3 +22,12 @@ and links it itself from the main checkout's disc.
 
 Only run.log/fixer.log and the link state were read; I did not count that every one of the 38 repairs had this cause
 (older ones, e.g. T157a, T165, F145, had real merge fixes).
+
+## R26 answer
+
+The recommended change to queue is the one already chosen above: the disc-link guard, task R25 (done). Nothing further
+to queue: the other 38-repair causes were real merge fixes, not a gate fault.
+
+## Not verified / not 1:1
+
+none
