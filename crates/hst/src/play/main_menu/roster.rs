@@ -657,7 +657,6 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
             // M148: the model framed to fill the thumbnail
             d.q(Tex::Preview(p), super::previews::FIT, at.preview, WHITE, 128.0);
         }
-        fav_button::fav_button(d, m, p, at.preview, mine);
         touch_band::costume_arrows(d, m, p, at.preview, mine);
     }
     if online && active && m.seats[p].is_some() {
@@ -809,6 +808,10 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         fw -= rw + 8.0 * PX;
     }
     fw -= touch_band::confirm(d, m, &s, p, at.foot, mine);
+    // B1161: the Favorite button left of Confirm, off the model
+    if active {
+        fw -= fav_button::fav_button(d, m, p, [fx, fy, fw, fh], mine);
+    }
     fw = super::handicap::pill(d, m, p, [fx, fy, fw, fh]);
     let fs = 12.0 * PY;
     let [long, short] = tabs::foot(view.as_ref().unwrap_or(m), p);
