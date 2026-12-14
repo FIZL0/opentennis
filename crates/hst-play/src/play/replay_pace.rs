@@ -19,7 +19,10 @@ pub(super) fn plugin(app: &mut App) {
     app.init_resource::<CatchUp>()
         .add_systems(RunFixedMainLoop, catch_up_resume.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop))
         .add_systems(FixedUpdate, catch_up_bank.after(pace));
+    unseen::plugin(app);
 }
+
+mod unseen;
 
 #[derive(Resource, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Pace {
