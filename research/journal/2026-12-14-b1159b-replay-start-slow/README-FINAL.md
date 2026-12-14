@@ -21,8 +21,8 @@ The new test `an_ace_replays_its_serve_in_slow_motion` (`replay_pace.rs`) failed
 ## Fix
 
 - `replay_pace.rs`: a one-shot point's replay is first held 13 ticks before the serve, then the half-speed row (unchanged, 101 ticks). The point's decided tick is no longer needed, and was removed from the pacing.
-- `replay_camera/hold.rs`: the unmarked replay's first shot hands over on the last shot when that comes before the usual 18 ticks. For an ace, that is on the serve, 13 ticks (~26 frames) in, as the original's 25 vsyncs.
-- `replay_camera/hold_tests.rs`: the half-second minimum is 24 frames for the first-shot list's opening shot (the original's 25 vsyncs). The bot match 3 vs 6's replay 4 shows it at 28 frames.
+- `replay_camera/hold.rs`: an ace's replay (a point of just the serve) hands its first shot over on the serve when that comes before the usual 18 ticks: on the serve, 13 ticks (~26 frames) in, as the original's 25 vsyncs.
+- `replay_camera/hold_tests.rs`: the half-second minimum is 24 frames for an unmarked replay's opening shot from the first-shot list (the original's 25 vsyncs). The bot match 3 vs 6's replay 4 shows it at 28 frames.
 
 ## After
 
