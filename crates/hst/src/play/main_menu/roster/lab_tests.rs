@@ -120,3 +120,44 @@ fn a_com_picks_by_tap_on_a_phone() {
     let now: Vec<(String, f32, f32, f32, f32)> = serde_json::from_str(&lab.hits()).unwrap();
     assert!(now.iter().any(|(a, x, y, w, h)| a.starts_with("Cell(1,") && (*x..x + w).contains(&at.0) && (*y..y + h).contains(&at.1)), "{now:?}");
 }
+
+/// B1160: on a phone by tapping alone (the game's own tap test on each tap), singles vs a computer player: 1P taps a
+/// face and Confirm, a tap on the open card adds the computer player, a tap on a face in its grid shows it on the
+/// computer's card and Confirm picks it for the computer player. (On its side: upright, a native test can't say the
+/// app is played by touch, see `p1_picks_by_tap_and_confirm`.)
+#[test]
+fn touch_tap_picks_for_the_computer_on_a_phone() {
+    for size in [PHONE] {
+        let mut lab = RosterLab::new(size.0, size.1, true, false);
+        let tap_act = |lab: &mut RosterLab, want: &dyn Fn(&str) -> bool| -> bool {
+            let hits: Vec<(String, f32, f32, f32, f32)> = serde_json::from_str(&lab.hits()).unwrap();
+            let Some((_, x, y, w, h)) = hits.into_iter().rev().find(|h| want(&h.0)) else { return false };
+            lab.tap(x + w / 2.0, y + h / 2.0)
+        };
+        let confirm = |a: &str| a.starts_with("Press(") && a.contains("ok: true");
+        let (x, y) = card(&lab, "Cody");
+        lab.tap(x, y);
+        assert!(tap_act(&mut lab, &confirm), "{size:?}: a Confirm button for 1P");
+        assert!(lab.m.players[0].ready, "{size:?}: 1P picked");
+        // the open card: whatever hit adds the computer player
+        let hits: Vec<(String, f32, f32, f32, f32)> = serde_json::from_str(&lab.hits()).unwrap();
+        let added = hits.iter().any(|(_, x, y, w, h)| {
+            let mut t = RosterLab::new(size.0, size.1, true, false);
+            t.m = lab.m.clone();
+            t.follow();
+            t.tap(x + w / 2.0, y + h / 2.0) && t.m.bots[1] && {
+                lab = t;
+                true
+            }
+        });
+        assert!(added, "{size:?}: a tap adds a computer player: {}", lab.status());
+        assert!(!lab.m.players[1].ready);
+        let r = quads(&lab, "card").into_iter().filter(|(_, e)| e["name"] == "Kent").map(|(r, _)| r).next_back().expect("Kent in the computer's grid");
+        lab.tap(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        let kent = Who::Disc(CHAR_NAMES.iter().position(|n| *n == "Kent").unwrap() as _);
+        assert_eq!(super::super::card_face(&lab.m, 1).pick(1).0, kent, "{size:?}: the tap shows Kent on the computer's card: {}", lab.status());
+        assert!(!lab.m.players[1].ready, "{size:?}: the tap doesn't pick");
+        assert!(tap_act(&mut lab, &confirm), "{size:?}: a Confirm button for the computer player: {}", lab.status());
+        assert!(lab.m.players[1].ready && lab.m.pick(1).0 == kent, "{size:?}: Confirm picks Kent for the computer player: {}", lab.status());
+    }
+}

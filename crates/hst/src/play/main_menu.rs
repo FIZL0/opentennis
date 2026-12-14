@@ -1608,6 +1608,8 @@ fn controllers<'a>(names: impl Iterator<Item = Option<&'a str>>) -> usize {
 fn dev_name(d: Option<Dev>, pads: &[Entity]) -> String {
     match d {
         None => "COM".into(),
+        // B1160: on a phone worked by taps the keyboard's seat is the touch screen's
+        Some(Dev::Keys) if title_bar::taps_only() => "Touch".into(),
         Some(Dev::Keys) => "Keyboard".into(),
         Some(Dev::Pad(e)) => format!("Controller {}", pads.iter().position(|x| *x == e).map_or(0, |i| i + 1)),
         Some(Dev::Open) => "OK or Enter joins".into(),

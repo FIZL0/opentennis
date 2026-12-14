@@ -211,3 +211,12 @@ fn picking_again_gets_the_touch_buttons() {
     m.point(Dev::Keys, Act::Press(pointer::OK), true);
     assert!(m.players[0].ready && m.driven(Dev::Keys) == Some(1), "then the computer player's pick");
 }
+
+/// B1160: on a phone worked by taps the touch screen's seat (the keyboard's) is named Touch on its card, not Keyboard;
+/// off touch it stays Keyboard.
+#[test]
+fn the_touch_seat_is_named_touch() {
+    use super::super::title_bar::with_taps;
+    assert_eq!(with_taps(true, || super::super::dev_name(Some(Dev::Keys), &[])), "Touch");
+    assert_eq!(with_taps(false, || super::super::dev_name(Some(Dev::Keys), &[])), "Keyboard");
+}
