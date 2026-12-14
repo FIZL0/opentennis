@@ -370,9 +370,12 @@ impl Pace {
         self.replay.is_some() && self.from.1 == Slow::Marked(Mark::None)
     }
 
-    /// B1159b: the playing replay's last shot (an ace's serve), once it is planned.
-    pub(super) fn last_shot(&self) -> Option<i32> {
-        self.replay.as_ref()?.last().copied()
+    /// B1159b: the playing replay's serve when the point was just the serve (an ace), once it is planned.
+    pub(super) fn ace_serve(&self) -> Option<i32> {
+        match self.replay.as_deref()? {
+            [serve] => Some(*serve),
+            _ => None,
+        }
     }
 
     /// The frames replay tick `tick` stays on screen (1 at full speed).

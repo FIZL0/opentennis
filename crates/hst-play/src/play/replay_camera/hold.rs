@@ -31,7 +31,7 @@ pub(super) fn first_drawn(rc: &mut ReplayCamera, pace: &Pace, t: i32) {
         rc.start(n, false);
         // B1159b: an ace's replay, drawn from before its serve, hands over on the serve (the original's 13 ticks on)
         let at = t + cutaway::FIRST_SHOT_HOLD;
-        let at = pace.last_shot().filter(|&s| s > t).map_or(at, |s| s.min(at));
+        let at = pace.ace_serve().filter(|&s| s > t).map_or(at, |s| s.min(at));
         (rc.opened, rc.closed, rc.hand_over, rc.hand_to) = (true, true, at, n + 1);
         return;
     }
