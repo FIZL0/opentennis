@@ -117,8 +117,11 @@ fn bot_styles_hold_their_home_spots() {
         let at_net = c.iter().filter(|k| k.phase == Phase::AtNet).count();
         assert!(c.len() > 40, "{style:?}: too few contacts");
         assert!(off < 1.5, "{style:?}: median {off:.2} m off its home spot");
-        // per shot it faced, not per point: its rallies run longer than the stock player's, so a point holds more balls
-        assert!(per_shot < 1.3 * stock_shot, "{style:?}: {per_shot:.2} m a shot, stock {stock_shot:.2}");
+        // per shot it faced, not per point: its rallies run longer than the stock player's, so a point holds more balls.
+        // F117: a serve-and-volleyer also turns and runs back for the lobs over it, which the stock player, rarely at the
+        // net, never has to
+        let most = if style == Style::NetRusher { 1.6 } else { 1.3 };
+        assert!(per_shot < most * stock_shot, "{style:?}: {per_shot:.2} m a shot, stock {stock_shot:.2}");
         match style {
             Style::Baseliner | Style::Counterpuncher => {
                 let deep = median(c.iter().filter(|k| k.phase != Phase::AtNet).map(|k| k.depth));
@@ -144,4 +147,93 @@ fn bot_style_rides_the_human_cpu_flag() {
     assert_eq!(human_cpus(&flag), seats);
     assert_eq!(human_cpu_styles(&flag), [(1, Style::NetRusher), (2, Style::Counterpuncher)]);
     assert_eq!(human_cpu_styles("2:ace:base,3:pro"), [(1, Style::Baseliner)]);
+}
+
+/// Points won by the bot (2P) and by the stock player, counted off the score's changes.
+fn points(ticks: &[Tick]) -> [u32; 2] {
+    let mut won = [0; 2];
+    for w in ticks.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        for side in 0..2 {
+            if b.points[side] > a.points[side] || b.games[side] > a.games[side] {
+                won[1 - side] += 1;
+            }
+        }
+    }
+    won
+}
+
+/// The stock player's balls that fly over the bot's head (crossing where it stood as they were hit higher than 3 m)
+/// while it is at the net, and how many of those it played back.
+fn lobs_over(ticks: &[Tick]) -> (u32, u32) {
+    let (mut over, mut played) = (0, 0);
+    // where the bot stood as the stock player hit (it was at the net), and whether the ball went over its head there
+    let mut flight: Option<(f32, bool)> = None;
+    for w in ticks.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        if b.moment != Moment::Rally || b.hitter != a.hitter || b.points != a.points || b.games != a.games {
+            if let Some((_, true)) = flight {
+                over += 1;
+                played += u32::from(b.hitter == 1 && a.hitter == 0);
+            }
+            flight = (b.moment == Moment::Rally && b.hitter == 0 && b.me[2].abs() < SERVICE_LINE).then_some((b.me[2], false));
+            continue;
+        }
+        if let Some((z, high)) = flight.as_mut()
+            && (a.ball[2] - *z) * (b.ball[2] - *z) < 0.0
+            && -b.ball[1] > 3.0
+        {
+            *high = true;
+        }
+    }
+    (over, played)
+}
+
+/// F117: a serve-and-volleyer at the net turns and runs back for a lob over its head instead of standing still: in one
+/// match against the stock player, it plays most of them back (before F117 it played none).
+#[test]
+fn bot_at_the_net_chases_lobs() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let t = headless(hst_data::fixture::ISO_PATH, [1, 6], HumanBot::at(Level::Ace, 1).with_style(Style::NetRusher), 6000);
+    let (over, played) = lobs_over(&t);
+    eprintln!("lobs over its head at the net: {over}, played back {played}");
+    assert!(over >= 2, "only {over} lobs over it");
+    assert!(played * 2 > over, "played back {played} of {over}");
+}
+
+/// F117: Ace in each style against the stock player over 12 seeded matches (6 each way round, characters 1 and 6):
+/// serve-and-volley wins at least 40% of its points now it chases lobs (18–170 before), the others stay well ahead.
+/// About a minute: `tools/check.sh -p hst-play --test bot_style -- --ignored` after changing how the bot plays.
+#[test]
+#[ignore]
+fn bot_styles_win_points_against_the_stock_cpu() {
+    if !hst_data::fixture::has_iso() {
+        return;
+    }
+    let iso = hst_data::fixture::ISO_PATH;
+    let won: Vec<(Style, [u32; 2])> = std::thread::scope(|sc| {
+        let runs: Vec<_> = Style::ALL
+            .into_iter()
+            .map(|style| {
+                let hs: Vec<_> = (1..=12u64)
+                    .map(|seed| {
+                        let chars = if seed % 2 == 1 { [1, 6] } else { [6, 1] };
+                        sc.spawn(move || points(&headless(iso, chars, HumanBot::at(Level::Ace, seed).with_style(style), 12000)))
+                    })
+                    .collect();
+                (style, hs)
+            })
+            .collect();
+        runs.into_iter()
+            .map(|(style, hs)| (style, hs.into_iter().map(|h| h.join().unwrap()).fold([0, 0], |[a, b], [x, y]| [a + x, b + y])))
+            .collect()
+    });
+    for (style, [bot, stock]) in won {
+        let share = bot as f32 / (bot + stock).max(1) as f32;
+        eprintln!("{style:?}: Ace {bot} – stock {stock} ({:.0}%)", share * 100.0);
+        let floor = if style == Style::NetRusher { 0.4 } else { 0.55 };
+        assert!(share >= floor, "{style:?}: Ace {bot} – stock {stock}");
+    }
 }

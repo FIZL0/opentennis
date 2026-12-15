@@ -18,6 +18,7 @@ use super::partner::{self, Call, Share};
 use super::eyes::{Eyes, Sight};
 use super::hands::{self, Hands, Plan, Spot};
 use super::head::{Head, Situation, TacticsDepth};
+use super::lob::{self, Retreat};
 use super::memory::Memory;
 use super::style::{self, Phase, Style};
 use super::{Around, Bot, Moment, View, VirtualPad, pad};
@@ -132,6 +133,8 @@ pub struct HumanBot {
     serve_watch: ServeWatch,
     /// F112a: in doubles, its half of the court and its call on the coming ball.
     share: Share,
+    /// F117: its watch for a ball over its head.
+    retreat: Retreat,
 }
 
 /// The bot's own serve: toss, then the hit press, aimed at a box corner.
@@ -180,6 +183,7 @@ impl HumanBot {
             toward: false,
             serve_watch: ServeWatch::default(),
             share: Share::default(),
+            retreat: Retreat::default(),
         }
     }
 
@@ -421,6 +425,10 @@ impl Bot for HumanBot {
             let plan = Plan { to: Spot::At(home), ..Plan::default() };
             return self.hands.tick(v, going, self.eyes.delay, &plan, pad);
         }
+        // F117: a ball over its head: it turns and runs back to meet it (in doubles, only a ball it called)
+        if let Some(m) = self.retreat.look(v.me, sight.as_ref(), self.eyes.delay, self.bounced) {
+            return self.run_back(v, around, sight.as_ref(), &m, pad);
+        }
         let situation = read.map(|s| Situation {
             me: v.me,
             them: around.them,
@@ -455,5 +463,37 @@ impl Bot for HumanBot {
 
     fn stance(&self) -> Option<([f32; 2], Phase)> {
         self.home.map(|h| (h, self.phase))
+    }
+}
+
+impl HumanBot {
+    /// F117: chasing a ball that goes over its head: it runs to where it means to meet it (`m`) and picks its shot as
+    /// if it stood there already, an overhead out of the air or a stroke after the bounce; the press is timed for that
+    /// spot.
+    fn run_back(&mut self, v: &View, around: &Around, sight: Option<&Sight>, m: &lob::Meet, pad: &mut VirtualPad) {
+        let from = [m.stand[0], v.me[1], m.stand[1]];
+        let habits = Default::default();
+        let choice = sight.and_then(|s| {
+            self.head.choose(&Situation {
+                me: from,
+                them: around.them,
+                sight: s,
+                delay: self.eyes.delay,
+                score: around.score,
+                habits: self.memory.as_ref().map_or(&habits, |m| m.habits()),
+            })
+        });
+        let mut plan = match choice {
+            Some(c) => {
+                if let Some(mem) = self.memory.as_mut() {
+                    mem.played(c.shot);
+                }
+                c.plan()
+            }
+            // nothing it can read from there yet: a lob back buys time
+            None => Plan { shot: pad::TRIANGLE, ..Plan::default() },
+        };
+        plan.to = Spot::At(m.stand);
+        self.hands.tick_from(v, sight, self.eyes.delay, &plan, from, pad);
     }
 }

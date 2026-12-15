@@ -141,6 +141,20 @@ impl Hands {
         plan: &Plan,
         pad: &mut VirtualPad,
     ) {
+        self.tick_from(v, sight, delay, plan, v.me, pad);
+    }
+
+    /// F117: the same, timing the press for a bot standing at `from` rather than where it is now: it runs there
+    /// (`plan.to`) and swings as the ball reaches that spot's contact line (a lob it runs back for).
+    pub fn tick_from(
+        &mut self,
+        v: &View,
+        sight: Option<&Sight>,
+        delay: u32,
+        plan: &Plan,
+        from: V3,
+        pad: &mut VirtualPad,
+    ) {
         let Some(s) = sight.filter(|s| coming(v.me, s)) else {
             // the ball isn't coming (or not seen yet): the next one that comes is a new swing
             if sight.is_some() {
@@ -168,7 +182,7 @@ impl Hands {
         swing.bounced |= s.ball[2] * v.me[2] > 0.0 && swing.fall > 0.0 && s.ball_vel[1] < 0.0;
         swing.fall = s.ball_vel[1];
         let (bounced, swing) = (swing.bounced, *swing);
-        let meet = meet(v.me, s, delay, bounced);
+        let meet = meet(from, s, delay, bounced);
         let to = match plan.to {
             Spot::Read => meet.map(|m| [m.x, v.me[2]]),
             Spot::At(to) => Some(to),

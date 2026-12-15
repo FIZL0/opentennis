@@ -8,6 +8,7 @@ pub mod dials;
 pub mod doubles;
 pub mod eyes;
 pub mod hands;
+pub mod lob;
 pub mod head;
 pub mod memory;
 pub mod pad;
