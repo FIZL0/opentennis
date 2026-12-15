@@ -1,12 +1,12 @@
 {
- "prompts": 4393,
- "tokens": 17251763483,
- "input_tokens": 401372,
- "output_tokens": 99914871,
- "cache_read_tokens": 16695735160,
- "cache_write_tokens": 455712080,
- "commits": 8575,
- "sessions": 5461,
+ "prompts": 4395,
+ "tokens": 17261389768,
+ "input_tokens": 401618,
+ "output_tokens": 99967381,
+ "cache_read_tokens": 16704992852,
+ "cache_write_tokens": 456027917,
+ "commits": 8587,
+ "sessions": 5465,
  "since": "2026-09-17",
  "updated": "2026-12-15"
 }
