@@ -424,8 +424,9 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4]) {
             let hint = *sel < m.names.saved.len();
             let bottom = y + h - 8.0 - if hint { 26.0 } else { 0.0 };
             if hint {
+                // B1149: no key for the on-screen pad's seat on a phone worked by taps (`art_pad`)
                 let dev = match m.name_dev(p) {
-                    Some(Dev::Pad(e)) => Some(e),
+                    Some(Dev::Pad(e)) => m.art_pad(e),
                     _ => None,
                 };
                 let (gh, ts) = (18.0, 15.0);
@@ -488,10 +489,29 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4]) {
                 d.pill_at([bx + 1.0, by, bw - 2.0, 26.0], [INK, WHITE, if on { ON } else { OFF }], 128.0);
                 // Caps lit gold while it's on
                 let rgb = if i == CAPS && !m.names.lower[p] { GOLD } else if on { WHITE } else { [100.0; 3] };
-                d.label(l, bx + bw / 2.0, by + 4.0, 18.0, bw - 12.0, rgb);
+                // B1072: Back is also ○ (Esc), OK Start (Enter): that key, the seat's own device's, before the word
+                // B1149: none for the on-screen pad's seat on a phone worked by taps (`art_pad`), nor the keyboard's (B1084)
+                let pad = match m.name_dev(p) {
+                    Some(Dev::Pad(e)) => Some(m.art_pad(e)),
+                    _ => None,
+                };
+                let shown = pad.map_or(!super::title_bar::taps_only(), |e| e.is_some());
+                let (key, style) = (typer_key(i).filter(|_| shown), super::legend::dev_style(pad.flatten()));
+                let size = if key.is_some() { super::look::keyed_fit(d, style, bw - 8.0, key, l, 16.0) } else { 18.0 };
+                super::look::keyed_words_in(d, style, [bx + 4.0, by, bw - 8.0, 26.0], key, l, size, rgb);
                 d.hit([bx, by, bw, 26.0], Act::Name(p, i));
             }
         }
+    }
+}
+
+/// B1072: the key art of the Names typer's button `i` (Back: ○ / Esc; OK: Start / Enter, which finish the name; Caps
+/// has no key).
+fn typer_key(i: usize) -> Option<u8> {
+    match i {
+        BACK => Some(super::legend::BACK_GLYPH),
+        OK => Some(super::legend::GO_GLYPH),
+        _ => None,
     }
 }
 

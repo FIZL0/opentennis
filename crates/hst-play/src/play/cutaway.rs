@@ -29,6 +29,15 @@ pub(super) struct Director {
     held: bool,
     /// Each player's head as last predicted for a cut-away (shown or other), kept until they are a subject again.
     heads: [Option<[f32; 4]>; 4],
+    /// B1066: how the shot on screen was picked, to pick again on a court mod when it can't see its player.
+    #[serde(default)]
+    repick: Option<sight::Repick>,
+    /// B1066: frames in a row the shot on screen hasn't seen its player.
+    #[serde(default)]
+    hidden: u32,
+    /// B1066: no pick could see the player this point: the match camera stays until the next.
+    #[serde(default)]
+    given_up: bool,
 }
 
 impl Director {
@@ -51,6 +60,12 @@ impl Director {
         side
     }
 
+    /// The player the cut-away picked or on screen films.
+    #[cfg(test)]
+    pub(super) fn subject(&self) -> Option<usize> {
+        self.shot.as_ref().map(|s| s.2)
+    }
+
     /// Player `i`'s head as the last cut-away they were in predicted it (`None` before their first).
     pub(super) fn head(&self, i: usize) -> Option<[f32; 4]> {
         self.heads.get(i).copied().flatten()
@@ -60,6 +75,7 @@ impl Director {
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, setup)
         .add_systems(FixedUpdate, (step, super::replay_camera::step).chain().after(super::simulate).before(super::start_effects));
+    super::replay_camera::shared_plugin(app);
 }
 
 fn setup(mut commands: Commands, args: Res<Args>) {
@@ -75,6 +91,9 @@ fn setup(mut commands: Commands, args: Res<Args>) {
         shot: None,
         held: false,
         heads: [None; 4],
+        repick: None,
+        hidden: 0,
+        given_up: false,
     });
     commands.insert_resource(super::replay_camera::ReplayCamera::new(game.camera_shots(), game.replay_cameras()));
 }
@@ -131,7 +150,13 @@ fn predicted(g: &Game, i: usize, t: f32, motion: Option<(usize, u32)>) -> Option
 /// [`cutaway::pick`], but a mod (`own_reactions`) never gets the close-up (B665): the game keeps that shot, the camera
 /// on the ground in front of the player looking up, for the characters whose reaction is made for it, and a mod plays
 /// its own reactions. The close-up's turn goes on to the next shot that fits, as for a character without it.
+///
+/// B1146: nor the shots the game swaps in for its donor's own reactions: a mod is picked for as a character the game
+/// makes no exception for. A donor whose lost game falls to the ground (character 6) gets the loser's shot, which looks
+/// down at a player sitting on the court; a mod standing in its own reaction was framed from the knees down by it.
 fn pick(lists: &[Vec<u8>; 3], counters: &mut [usize; 3], i: &PickInput, own_reactions: bool) -> u8 {
+    let plain = PickInput { character: PLAIN, ..*i };
+    let i = if own_reactions { &plain } else { i };
     let mut n = cutaway::pick(lists, counters, i);
     while own_reactions && n == cutaway::post::CLOSE_UP {
         n = cutaway::pick(lists, counters, i);
@@ -139,11 +164,16 @@ fn pick(lists: &[Vec<u8>; 3], counters: &mut [usize; 3], i: &PickInput, own_reac
     n
 }
 
-pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figure, &Motion)>, mods: Option<Res<crate::mods::MatchMod>>) {
+/// B1146: a character the post-point picks make no exception for (it has the close-up, the winner's shot on a lost
+/// game, and a lost game's reaction standing), a mod's stand-in for them.
+const PLAIN: i32 = 1;
+
+pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figure, &Motion)>, mods: Option<Res<crate::mods::MatchMod>>, seen: sight::Seen) {
     // a replay runs on its own cameras (`replay_camera`); after the match-ending one its closing shot holds. B996: a
     // replay's post-point plays its cut-away as a live one does (the original's), over the closing shot
     if g.instant.replaying && (g.phase != Phase::Post || g.score.match_over) {
         d.shot = None;
+        d.given_up = false;
         return;
     }
     if g.last_hitter >= 0 && g.last_hitter as usize != d.roles[0] {
@@ -163,9 +193,13 @@ pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figu
             g.prev_view = g.cam.view; // a cut doesn't blend
         }
         d.held = false;
+        d.given_up = false;
         return;
     };
     let d = &mut *d;
+    if d.shot.is_none() && d.given_up {
+        return;
+    }
     if d.shot.is_none() {
         let game_end = matches!(event, Event::Game | Event::Set);
         let winner = |i: usize| i as i32 & 1 == g.post_winner & 1;
@@ -189,27 +223,25 @@ pub(super) fn step(mut g: ResMut<Game>, mut d: ResMut<Director>, q: Query<(&Figu
             head: cutaway::IDENTITY,
             spot: [p.pos[0], p.pos[1], p.pos[2], 1.0],
         };
-        let n = pick(
-            &d.lists,
-            &mut d.counters,
-            &PickInput {
-                team: p.root.is_some_and(|r| r.motion >= id::TEAM as usize),
-                game_end,
-                lost: !winner(shown),
-                low: frames.shown[0][2][3][1] > -0.8,
-                replays: g.instant.replays,
-                character: g.chars[shown],
-            },
-            // the match's mods, the same on every peer online (a stand-in without the looks too)
-            mods.as_ref().is_some_and(|m| m.get(shown).is_some()),
-        );
+        let input = PickInput {
+            team: p.root.is_some_and(|r| r.motion >= id::TEAM as usize),
+            game_end,
+            lost: !winner(shown),
+            low: frames.shown[0][2][3][1] > -0.8,
+            replays: g.instant.replays,
+            character: g.chars[shown],
+        };
+        // the match's mods, the same on every peer online (a stand-in without the looks too)
+        let own = mods.as_ref().is_some_and(|m| m.get(shown).is_some());
+        let n = pick(&d.lists, &mut d.counters, &input, own);
+        d.repick = Some(sight::Repick::new(&input, own));
         d.mirror = !d.mirror;
         info!("cut-away shot {n:#x} on player {shown} (other {other}), mirror {}", d.mirror);
         d.shot = Some((Shot::new(&d.shots, n, d.mirror), frames, shown));
         // picked the tick the reactions start, as the game; its camera switches to it (and steps it) the next
         return;
     }
-    show(&mut g, d, &q);
+    sight::show(&mut g, d, &q, &seen);
 }
 
 /// Steps the shot and shows it.
@@ -233,6 +265,8 @@ fn show(g: &mut Game, d: &mut Director, q: &Query<(&Figure, &Motion)>) {
 }
 
 impl super::snapshot::Wire for Director {}
+
+mod sight;
 
 #[cfg(test)]
 mod tests {
@@ -287,6 +321,25 @@ mod tests {
         assert!(seen, "the disc character never got the close-up");
     }
 
+    /// B1146: a mod on character 6 losing a game isn't given the loser's shot the game shows over that character's fall
+    /// to the ground (its own reaction stands): it's picked for as a plain character.
+    #[test]
+    fn mods_skip_the_donors_own_shots() {
+        let Ok(mut iso) = hst_data::fixture::iso() else { return };
+        let (cnf, bin) = (iso.read("SYSTEM.CNF").unwrap(), iso.read("ZZBIN/GAME.BIN").unwrap());
+        let lists = hst_data::exe::Game::new(&cnf, &bin).unwrap().cutaway_lists();
+        let lost = |character| PickInput { team: false, game_end: true, lost: true, low: false, replays: 3, character };
+        let (mut stock, mut modded, mut plain) = ([0; 3], [0; 3], [0; 3]);
+        let (mut swapped, mut kept) = (false, false);
+        for _ in 0..40 {
+            swapped |= pick(&lists, &mut stock, &lost(6), false) == cutaway::post::LOSER;
+            let n = pick(&lists, &mut modded, &lost(6), true);
+            assert_eq!(n, pick(&lists, &mut plain, &lost(PLAIN), true), "a mod on character 6 not picked for as a plain one");
+            kept |= n == cutaway::post::WINNER;
+        }
+        assert!(swapped && kept, "character 6 swapped {swapped}, the mod kept the winner's shot {kept}");
+    }
+
     /// A mod's own won-point reaction (which holds its root) turns where the donor's does, so a shot made for the
     /// donor's turn (0x66, 0x68 look past the player at the other one) sees its face, not its back.
     #[test]
@@ -314,4 +367,33 @@ mod tests {
         // the donor's own clip (online without the looks) never turns
         assert!(data.reaction_turn(0x2c, &data.motions[&0x2c]).is_none());
     }
+
+    /// B1146: a mod's own reaction ends facing where the donor's does, whether it holds its root (Mitsuzane) or turns
+    /// by itself (Sophie's lost game turns her round at the hips: the game-ending shot on the loser saw her back).
+    #[test]
+    fn mod_reactions_end_facing_like_the_donor() {
+        let Ok(mut iso) = hst_data::fixture::iso() else { return };
+        let facing = |h: M4| [-h[2][0], -h[2][2]];
+        // Sophie's lost point is left out: the donor bows its head past straight down, so its head axis points back
+        for (name, ids) in [("oob_pc02_sophie", &[0x2c, 0x2e, 0x2f][..]), ("getagrip_pc06_mitsuzane", &[0x2c, 0x2d, 0x2e, 0x2f][..])] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/hst-mods").join(name);
+            let Ok(m) = crate::mods::read(&dir) else { return eprintln!("no mods/hst-mods/{name}, skipped") };
+            let (mut a, mut b, mut c, mut d) = (Assets::default(), Assets::default(), Assets::default(), Assets::default());
+            let data = crate::mods::load(&mut iso, &m, 0, &mut a, &mut b, &mut c, &mut d).unwrap();
+            let mut p = Player { hand: 1.0, ..default() };
+            p.body.face.dir = [0.0, 0.0, 1.0, 0.0];
+            let pos = [0.0, 0.0, 0.0, 1.0];
+            let sk = &data.skeleton;
+            let head = sk.names.iter().position(|s| s == "Bip01Head").unwrap();
+            for &id in ids {
+                let donor = &data.motions[&id];
+                let don = facing(node_world(sk, &donor.locals(sk, donor.length), head, &player_matrix(&p)));
+                // the game-ending point's predicted time, past every clip's end
+                let own = facing(bone(&p, &data, id, 0, 378.0, pos, "Bip01Head").unwrap());
+                let cos = (own[0] * don[0] + own[1] * don[1]) / (own[0].hypot(own[1]) * don[0].hypot(don[1]));
+                assert!(cos > 0.9, "{name} {id:#x}: ends facing {own:?}, the donor {don:?}");
+            }
+        }
+    }
 }
+

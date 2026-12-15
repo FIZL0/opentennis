@@ -1,0 +1,9 @@
+# F114: the account cloud save's server (worker.js). `npx wrangler deploy` from this folder.
+name = "hst-cloud-save"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "SAVES"
+id = "95dedddfb68341c6ad5a1348c3b6a4a3"

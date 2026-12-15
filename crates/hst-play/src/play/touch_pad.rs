@@ -1,7 +1,7 @@
 //! M91a1: the on-screen pad of the native iPhone app, as the browser's (`web/touch.js`, B247): a virtual gamepad the
 //! game reads like any controller, so menus and matches take it through the same bindings as a real pad (✕ = shot / OK,
 //! ○ = slice / back, △ = lob, □, L1/R1, Select = swap hand, Start = pause; in a match L1/R1 also emote, `emote::touch`
-//! knowing it by its name). Face buttons for the right thumb (B1004: in a curve, or the Classic diamond), the shoulders
+//! knowing it by its name). Face buttons for the right thumb (B1004, F137: in a curve), the shoulders
 //! and Select/Start along the top, clear of the notch and the home indicator (the window's safe area). It shows while no real controller is connected:
 //! one connecting takes it away in the same frame, before any seat or slot sees both (B247). B656: unless it holds a
 //! seat (it pressed Start on the splash, `seats::hold_touch`): then it stays and keeps playing as 1P, and the
@@ -39,6 +39,8 @@ use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent, GamepadInp
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use hst_base::bug_record::PadEvent;
+
 use super::controls::{Action, Bindings};
 use super::legend::{Act, Drawn, Item};
 
@@ -49,10 +51,6 @@ const NAME: &str = if cfg!(target_os = "android") { "Touch controls (Android)" }
 
 /// The Vibration setting (Settings → Gameplay), as the menus last had it.
 pub static BUZZ: AtomicBool = AtomicBool::new(true);
-/// B1004: Settings → Gameplay → Touch Layout's Classic: the face buttons in the diamond and the shoulder row along the
-/// top, as before; off (Standard) they sit in a curve for the thumb, Pause and Camera at the top left, the emotes at
-/// the top right.
-pub static CLASSIC: AtomicBool = AtomicBool::new(false);
 /// B1004: Fixed Stick: in a match too the stick stays on its circle at the bottom left instead of coming to the thumb.
 pub static FIXED_STICK: AtomicBool = AtomicBool::new(false);
 /// B1004: a match is running (with or without its pause up): Edit Touch Layout opens over the court then, over the
@@ -64,6 +62,9 @@ pub static EDITING: AtomicBool = AtomicBool::new(false);
 pub static SAVE_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// The pad is on show (no real controller took its place): the match's score panel goes along the top.
 static SHOWN: AtomicBool = AtomicBool::new(false);
+/// F135: no match is on at all (the Clubhouse and every page under it; a match's result screen aside), B1157: or its
+/// pause screen is up, as `menu_form` last saw (it runs every frame from the first).
+static FRONT: AtomicBool = AtomicBool::new(false);
 
 /// B1004: the player's moves to the pad (Edit Touch Layout): the face buttons' and the stick's offsets, in `u`, and
 /// sizes, in percent (`SCALES`). `Layout::of` keeps both on the screen whatever the offsets say.
@@ -143,6 +144,14 @@ pub fn shown() -> bool {
     scores_on_top()
 }
 
+/// F135: the pad is on but put away: the menus with no match on work by taps alone (a Back button top-left, a tap on
+/// every option), so its face buttons and stick are neither drawn nor take a finger there, and nothing keeps room for
+/// them. B1157: a match's pause too (a tap on each of its pills, "Resume the Match" its way back). Edit Touch Layout
+/// shows them all the same; a match being played and its result screen keep them.
+pub fn tucked() -> bool {
+    FRONT.load(Ordering::Relaxed) && !editing()
+}
+
 /// Whether this app is played by touch: the iPhone or Android app, or anything with `HST_TOUCH` set.
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -211,6 +220,45 @@ fn labels(items: &[Item], play: bool, camera: bool, replay: bool, bind: &Binding
     })
 }
 
+/// B1093: every word [`labels`] (and F133c's [`replay_words`]) can set in a match.
+const MATCH_WORDS: [&str; 9] = ["Emote", "Topspin", "Slice", "Lob", "Camera", "Pause", "Replay", "Skip", "Next"];
+
+/// F133c: while an instant replay plays (`replaying`), the face buttons say what they do to it: the one bound to
+/// Slice skips it ("Skip"), Topspin's goes on to the next ("Next"), Lob's starts it over from another camera
+/// ("Camera") while it can (`restartable`), else nothing; □ keeps Replay while it asks for one.
+fn replay_words(words: &mut [String; 8], replaying: bool, restartable: bool, bind: &Bindings) {
+    if !replaying {
+        return;
+    }
+    for (k, w) in words[..FACE].iter_mut().enumerate() {
+        let now = match bind.pad_action(KEYS[k]) {
+            Some(Action::Cut) => "Skip",
+            Some(Action::Normal) => "Next",
+            Some(Action::Lob) if restartable => "Camera",
+            Some(Action::Replay) => continue,
+            _ => "",
+        };
+        if w != now {
+            *w = now.into();
+        }
+    }
+}
+
+/// B1031: the main menus (no match on, its pause aside) take a tap on every option, so the shoulder row (L1, R1,
+/// Select, Start) is off the pad there: its `words` blank, as a button that does nothing (`hidden_with`). The pause
+/// keeps it (Start resumes).
+fn menu_row_off(words: &mut [String; 8], play: bool, in_match: bool) {
+    if !play && !in_match {
+        words[FACE..].iter_mut().for_each(String::clear);
+    }
+}
+
+/// B1031: whether the shoulder row is on the screen this frame: the pad shown, not being edited (its bar is there
+/// instead) and one of the row's buttons with something to do. Nothing makes room for a row that isn't drawn.
+pub fn row_drawn() -> bool {
+    scores_on_top() && !editing() && !tucked() && (FACE..KEYS.len()).any(|k| !hidden(k))
+}
+
 /// Whether the legend's `act` is pad button `b`'s (as `legend::glyphs` draws it).
 fn on_button(act: Act, b: GamepadButton) -> bool {
     use GamepadButton as B;
@@ -245,8 +293,15 @@ fn relabel(
     let play = g.is_some() && !MENU.load(Ordering::Relaxed);
     let original = gr.is_some_and(|gr| gr.original);
     let replay = g.as_ref().is_some_and(|g| super::instant_replay::askable(g, rules.as_deref(), np.is_some()));
+    let replaying = play && g.as_ref().is_some_and(|g| g.instant.replaying && matches!(g.phase, super::Phase::Serve | super::Phase::Rally));
+    let restartable = g.as_ref().is_some_and(|g| super::instant_replay::restartable(g, np.is_some()));
     let camera = g.zip(pads).is_some_and(|(g, p)| super::alt_camera::offered(&g, &p, np.as_deref(), original));
-    let now = (play, labels(group.map_or(&[][..], |g| &g.items), play, camera, replay, &bind));
+    let mut now = (play, labels(group.map_or(&[][..], |g| &g.items), play, camera, replay, &bind));
+    replay_words(&mut now.1, replaying, restartable, &bind);
+    menu_row_off(&mut now.1, play, in_match());
+    if EDITING.load(Ordering::Relaxed) {
+        icons::set_preview(&labels(&[], true, false, true, &bind));
+    }
     let mut was = LABELS.lock().unwrap();
     if *was != now {
         #[cfg(target_arch = "wasm32")]
@@ -273,35 +328,23 @@ struct Layout {
 }
 
 impl Layout {
-    /// The live pad's: the chosen style (`CLASSIC`) and the player's moves.
+    /// The live pad's: the player's moves.
     fn new(size: Vec2, safe: [f32; 4]) -> Layout {
-        Layout::of(size, safe, CLASSIC.load(Ordering::Relaxed), custom_layout())
+        Layout::of(size, safe, custom_layout())
     }
 
-    /// `safe`: the safe-area insets, left, top, right, bottom; `classic`: the diamond, else Standard's curve; `custom`:
-    /// the player's moves. The face buttons stay in the right half under the shoulder row, the stick in the left half
+    /// `safe`: the safe-area insets, left, top, right, bottom; `custom`: the player's moves. The face buttons sit in a
+    /// curve for the thumb, Pause and Camera at the top left, the emotes at the top right (F137: the only layout). The face buttons stay in the right half under the shoulder row, the stick in the left half
     /// (B1004), each on the screen however far they were moved: the safe area sets where they start, and a move may
     /// take them into its margin up to the screen's edge (B1012).
-    fn of(size: Vec2, safe: [f32; 4], classic: bool, custom: CustomLayout) -> Layout {
+    fn of(size: Vec2, safe: [f32; 4], custom: CustomLayout) -> Layout {
         let [l, t, r, b] = safe;
         // B924: smaller by the Safe Area setting's margin, as the menus it sits over
         let u = (size.x * 0.07).min(size.y * 0.125) * super::widescreen::pad_scale();
         // face buttons by their right and bottom edges' distance from the safe area's, `d` across
         let face = |x: f32, y: f32, d: f32| Rect::from_corners(Vec2::new(size.x - r - u * x - u * d, size.y - b - u * y - u * d), Vec2::new(size.x - r - u * x, size.y - b - u * y));
         let small = |left: f32, w: f32, h: f32| Rect::from_corners(Vec2::new(left, t + u * 0.3), Vec2::new(left + u * w, t + u * (0.3 + h)));
-        let mut keys = if classic {
-            let small = |left: f32| small(left, 1.5, 0.7);
-            [
-                face(1.4, 0.3, 1.25),
-                face(0.2, 1.5, 1.25),
-                face(2.6, 1.5, 1.25),
-                face(1.4, 2.7, 1.25),
-                small(l + u * 0.4),
-                small(size.x - r - u * 1.9),
-                small(size.x / 2.0 - u * 1.8),
-                small(size.x / 2.0 + u * 0.3),
-            ]
-        } else {
+        let mut keys = {
             let small = |left: f32| small(left, 1.3, 0.6);
             [
                 // ✕ the biggest, in the curve's middle; ○ below left, △ above right, where the thumb swings
@@ -403,9 +446,10 @@ fn edit_bar(size: Vec2, safe: [f32; 4], u: f32) -> [Rect; 4] {
 }
 
 /// B610: how far down the HUD's view the shoulder row (L1, R1, Select, Start) reaches on a `size` window, in
-/// percent of the view's height; 0 without the pad. The score panel's top half drops below it.
+/// percent of the view's height; 0 without the pad or while its row isn't drawn (B1031: `row_drawn`). The score
+/// panel's top half drops below it.
 pub fn top_row(size: Vec2) -> f32 {
-    if !on() {
+    if !on() || !row_drawn() {
         return 0.0;
     }
     row_bottom(&Layout::new(size, super::widescreen::safe_insets(size)), super::widescreen::view(size))
@@ -424,9 +468,10 @@ pub fn face_left(size: Vec2) -> Option<f32> {
 }
 
 /// B924: the box round the shoulder row (L1, R1, Select, Start) on a `size` window (logical px); `None` without
-/// the pad. It runs along the top: the Clubhouse's toggle and pills go under it.
+/// the pad or while its row isn't drawn (B1031: `row_drawn`; never in the main menus). It runs along the top: the
+/// Clubhouse's toggle and pills go under it.
 pub fn row_box(size: Vec2) -> Option<Rect> {
-    zones(size).map(|z| z[0])
+    zones(size).filter(|_| row_drawn()).map(|z| z[0])
 }
 
 /// B936b: the shoulder row's box (`row_box`) and the face buttons' left edge (`face_left`) on a `size` window with
@@ -454,7 +499,7 @@ impl Layout {
 
 /// B952: `pad_zones` on a `size` window with this device's safe area; `None` without the pad.
 pub fn zones(size: Vec2) -> Option<[Rect; 3]> {
-    on().then(|| pad_zones(size, super::widescreen::safe_insets(size)))
+    (on() && !tucked()).then(|| pad_zones(size, super::widescreen::safe_insets(size)))
 }
 
 /// How far down `view` (percent) layout `l`'s shoulder row reaches.
@@ -698,7 +743,13 @@ pub fn plugin(app: &mut App) {
 fn input(app: &mut App) {
     app.init_resource::<Pad>()
         .init_resource::<Tapped>()
-        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(crate::mode::hush));
+        .add_systems(PreUpdate, drive.after(bevy::input::InputSystems).before(crate::mode::hush).before(hst_base::bug_record::Keys));
+}
+
+/// F135 / B1157: whether the pad is put away (`tucked`, Edit Touch Layout aside): no match on (`game`), or its pause
+/// screen up (`paused`).
+fn put_away(game: bool, paused: bool) -> bool {
+    !game || paused
 }
 
 /// The menus' form while no match is on, or its pause or result screen or an online match's bot-or-lobby question is
@@ -709,6 +760,17 @@ fn menu_form(w: &World) {
     // shuts it, its moves undone (`drive`)
     if IN_MATCH.swap(in_match, Ordering::Relaxed) && !in_match {
         EDITING.store(false, Ordering::Relaxed);
+    }
+    // F135: no match at all (B1157: or its pause up): the pad put away (`tucked`), the browser's too
+    // (Edit Touch Layout shows it: the browser's told whenever `tucked` turns, not just the match)
+    FRONT.store(put_away(w.get_resource::<super::Game>().is_some(), super::front_end::paused(w)), Ordering::Relaxed);
+    #[cfg(target_arch = "wasm32")]
+    {
+        static SENT: AtomicBool = AtomicBool::new(false);
+        let t = tucked();
+        if SENT.swap(t, Ordering::Relaxed) != t {
+            crate::web::touch_tucked(t);
+        }
     }
     let on = !in_match
         || super::front_end::paused(w)
@@ -767,12 +829,15 @@ fn drive(
             // B247: gone before this frame's slots and seats see it beside the real pad
             commands.entity(entity).remove::<Gamepad>();
             pad.connected = false;
+            hst_base::bug_record::note_pad(entity, PadEvent::Off { pad: 0 });
         }
         return;
     }
     if !pad.connected {
         connect.write(GamepadConnectionEvent::new(entity, GamepadConnection::Connected { name: NAME.into(), vendor_id: Some(SONY), product_id: None }));
         pad.connected = true;
+        // B1136: no raw events come from it, so the bug recording hears from it directly
+        hst_base::bug_record::note_pad(entity, PadEvent::On { pad: 0, name: NAME.into(), vendor: Some(SONY), product: None, exact: true });
     }
     // M106: the insets `widescreen` follows for the view
     let size = Vec2::new(win.width(), win.height());
@@ -796,6 +861,11 @@ fn drive(
         }
     }
     let l = Layout::new(size, pad.safe);
+    // F135: put away on the menus: every finger is the menu's, nothing held
+    let tucked = tucked();
+    if tucked && (!pad.fingers.control.is_empty() || pad.fingers.stick.is_some()) {
+        pad.fingers.reset();
+    }
     let frame = pad.frame;
     let launch = &mut pad.launch;
     if launch.logged < LOG_TOUCHES {
@@ -807,7 +877,7 @@ fn drive(
     // B1004: Edit Touch Layout takes every touch first: the fingers below find none, the gamepad lets all go
     let mut buzz = editing && edit(&mut pad.edit, &mut touches, size, pad.safe, &l);
     let f = &mut pad.fingers;
-    let landed: Vec<_> = touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect();
+    let landed: Vec<_> = if tucked { Vec::new() } else { touches.iter_just_pressed().map(|t| (t.id(), t.position())).collect() };
     for (id, p) in landed {
         let (took, pressed) = f.land(id, p, &l, menu, frame);
         if took {
@@ -863,16 +933,19 @@ fn drive(
                 g.digital_mut().release(*b);
             }
             g.analog_mut().set(GamepadInput::Button(*b), if down { 1.0 } else { 0.0 });
+            hst_base::bug_record::note_pad(entity, PadEvent::B { pad: 0, b: *b, v: if down { 1.0 } else { 0.0 } });
         }
     }
     let tilt = f.tilt;
     let a = g.analog_mut();
     if a.get(GamepadInput::Axis(GamepadAxis::LeftStickX)) != Some(tilt.x) {
         a.set(GamepadInput::Axis(GamepadAxis::LeftStickX), tilt.x);
+        hst_base::bug_record::note_pad(entity, PadEvent::A { pad: 0, a: GamepadAxis::LeftStickX, v: tilt.x });
     }
     // a gamepad's +y is up
     if a.get(GamepadInput::Axis(GamepadAxis::LeftStickY)) != Some(-tilt.y) {
         a.set(GamepadInput::Axis(GamepadAxis::LeftStickY), -tilt.y);
+        hst_base::bug_record::note_pad(entity, PadEvent::A { pad: 0, a: GamepadAxis::LeftStickY, v: -tilt.y });
     }
 }
 
@@ -915,7 +988,7 @@ fn edit(e: &mut EditState, touches: &mut Touches, size: Vec2, safe: [f32; 4], l:
             (id, t.position())
         });
     }
-    set_custom_layout(Layout::of(size, safe, CLASSIC.load(Ordering::Relaxed), c).custom);
+    set_custom_layout(Layout::of(size, safe, c).custom);
     pressed
 }
 
@@ -942,6 +1015,7 @@ fn draw(
     mut glyphs: Query<(&Glyph, &mut Node, &mut ImageNode), (Without<KeyNode>, Without<StickNode>, Without<EditUi>)>,
     mut stick: Query<(&StickNode, &mut Node, &mut Visibility), (Without<KeyNode>, Without<Glyph>, Without<Root>, Without<EditUi>)>,
     mut edit_ui: Query<(&EditUi, &mut Node, &mut Visibility, &mut BorderColor), (Without<KeyNode>, Without<Glyph>, Without<StickNode>, Without<Root>)>,
+    mut icons: icons::Icons,
     // ponytail: every word ever shown stays baked (a few dozen menu words)
     mut words: Local<HashMap<String, Option<(Handle<Image>, f32)>>>,
 ) {
@@ -950,13 +1024,14 @@ fn draw(
         if pad.shown {
             let syms = std::array::from_fn(|k| images.add(symbol(k)));
             let bar_imgs = ["-", "+", "Reset", "Done"].map(|s| bake(&mut images, s));
-            spawn(&mut commands, syms, bar_imgs);
+            let stick = [false, true].map(|knob| icons::stick_image(knob).map(|im| images.add(im)));
+            spawn(&mut commands, syms, bar_imgs, stick);
         }
         return;
     };
     let _ = root;
     let editing = EDITING.load(Ordering::Relaxed);
-    let shown = pad.shown && loading.is_empty();
+    let shown = pad.shown && loading.is_empty() && !tucked();
     for mut v in &mut vis {
         v.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
     }
@@ -966,6 +1041,14 @@ fn draw(
         }
     }
     if !shown {
+        // B1093: under the loading screen, the pad's pictures and every word a match can put on it made now, not on
+        // the pad's first show or a word's first use mid-match
+        if pad.shown && !loading.is_empty() {
+            icons.show(&mut images, &[None; 8]);
+            for w in MATCH_WORDS {
+                words.entry(w.to_string()).or_insert_with_key(|s| bake(&mut images, s));
+            }
+        }
         return;
     }
     let size = Vec2::new(win.width(), win.height());
@@ -977,6 +1060,12 @@ fn draw(
             (n.left, n.top, n.width, n.height) = (x, y, w, h);
         }
     };
+    // F130: the shot art and row icons in a match (and the edit's preview), and the words they go with
+    let (art, labels) = {
+        let now = LABELS.lock().unwrap();
+        icons::pick(now.0, editing, &now.1)
+    };
+    icons.show(&mut images, &art);
     for (k, mut n, mut bg) in &mut keys {
         place(&mut n, l.keys[k.0]);
         let display = if hidden(k.0) { Display::None } else { Display::Flex };
@@ -987,11 +1076,19 @@ fn draw(
         if n.border_radius != r {
             n.border_radius = r;
         }
-        let c = if !editing && (pad.fingers.down[k.0].is_some() || !pad.fingers.held[k.0].is_empty()) { ON } else { WASH };
+        let pressed = !editing && (pad.fingers.down[k.0].is_some() || !pad.fingers.held[k.0].is_empty());
+        let (border, justify, padding, c) = icons::key_look(k.0, art[k.0], l.keys[k.0].width(), pressed, WASH, ON);
+        if (n.border, n.justify_content, n.padding) != (border, justify, padding) {
+            (n.border, n.justify_content, n.padding) = (border, justify, padding);
+        }
         bg.set_if_neq(BackgroundColor(c));
     }
-    let labels = LABELS.lock().unwrap().1.clone();
     for (gl, mut n, mut img) in &mut glyphs {
+        // F130: a row icon stands alone; the word under a shot's art sits a little smaller on its shelf
+        let display = if gl.0 >= FACE && art[gl.0].is_some() { Display::None } else { Display::Flex };
+        if n.display != display {
+            n.display = display;
+        }
         let word = words.entry(labels[gl.0].clone()).or_insert_with_key(|s| bake(&mut images, s));
         let (handle, aspect) = word.clone().unwrap_or_default();
         if img.image != handle {
@@ -999,7 +1096,8 @@ fn draw(
         }
         // the browser's font sizes (web/touch.js `fit`): .22 u under a face button's symbol, .3 u on the small ones,
         // shrunk to fit 85 % of the button's width
-        let h = if gl.0 < FACE { l.u * 0.22 } else { l.u * 0.3 }.min(l.keys[gl.0].width() * 0.85 / aspect.max(0.01));
+        let (size, room) = if art[gl.0].is_some() { (0.2, 0.7) } else if gl.0 < FACE { (0.22, 0.85) } else { (0.3, 0.85) };
+        let h = (l.u * size).min(l.keys[gl.0].width() * room / aspect.max(0.01));
         let (w, h) = (px(h * aspect), px(h));
         if (n.width, n.height) != (w, h) {
             (n.width, n.height) = (w, h);
@@ -1040,7 +1138,7 @@ fn draw(
 
 /// The pad's nodes: the stick's base and knob, then the buttons: a face button's symbol (`syms`), and each one's word
 /// (`draw` sets them), plus the edit overlay's selection boxes and top toolbar.
-fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option<(Handle<Image>, f32)>; 4]) {
+fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option<(Handle<Image>, f32)>; 4], stick: [Option<Handle<Image>>; 2]) {
     let full = Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() };
     let abs = || Node { position_type: PositionType::Absolute, border_radius: BorderRadius::MAX, ..default() };
     // over the composited picture, black bars included: its own (HDR) main texture cleared clear, blended on top (a
@@ -1068,15 +1166,15 @@ fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option
                 Visibility::Hidden,
             ));
         }
-        p.spawn((StickNode::Base, Node { border: UiRect::all(Val::Px(2.0)), ..abs() }, BackgroundColor(BASE), BorderColor::all(LINE), Visibility::Hidden));
-        p.spawn((StickNode::Knob, abs(), BackgroundColor(ON), Visibility::Hidden));
+        spawn_stick(p, stick);
         for k in 0..KEYS.len() {
             let node = Node { border: UiRect::all(Val::Px(2.0)), flex_direction: FlexDirection::Column, justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..abs() };
             // the small buttons at the browser's 70 % opacity
             let a = if k < FACE { 1.0 } else { 0.7 };
             p.spawn((KeyNode(k), node, BackgroundColor(WASH), BorderColor::all(LINE.with_alpha(LINE.alpha() * a)))).with_children(|b| {
+                icons::spawn_art(b, k);
                 if let Some(sym) = syms.get(k) {
-                    b.spawn((Node { height: Val::Percent(34.0), aspect_ratio: Some(1.0), margin: UiRect::bottom(Val::Percent(4.0)), ..default() }, ImageNode::new(sym.clone())));
+                    b.spawn((icons::Deco::Sym(k), Node { height: Val::Percent(34.0), aspect_ratio: Some(1.0), margin: UiRect::bottom(Val::Percent(4.0)), ..default() }, ImageNode::new(sym.clone())));
                 }
                 b.spawn((Glyph(k), Node::default(), ImageNode::default().with_color(Color::WHITE.with_alpha(a))));
             });
@@ -1103,6 +1201,21 @@ fn spawn(commands: &mut Commands, syms: [Handle<Image>; FACE], bar_imgs: [Option
             });
         }
     });
+}
+
+/// F133a: the stick's base and knob under `p`: its frosted notched ring and glossy knob (`pictures`, base then knob),
+/// plain circles where a picture is missing.
+fn spawn_stick(p: &mut bevy::ecs::hierarchy::ChildSpawnerCommands, pictures: [Option<Handle<Image>>; 2]) {
+    let abs = || Node { position_type: PositionType::Absolute, border_radius: BorderRadius::MAX, ..default() };
+    let [base, knob] = pictures;
+    match base {
+        Some(h) => p.spawn((StickNode::Base, abs(), ImageNode::new(h), Visibility::Hidden)),
+        None => p.spawn((StickNode::Base, Node { border: UiRect::all(Val::Px(2.0)), ..abs() }, BackgroundColor(BASE), BorderColor::all(LINE), Visibility::Hidden)),
+    };
+    match knob {
+        Some(h) => p.spawn((StickNode::Knob, abs(), ImageNode::new(h), Visibility::Hidden)),
+        None => p.spawn((StickNode::Knob, abs(), BackgroundColor(ON), Visibility::Hidden)),
+    };
 }
 
 /// A face button's symbol, ✕ ○ □ △ by `KEYS` index, white on clear.
@@ -1164,9 +1277,20 @@ fn disc_waiting() -> bool {
     false
 }
 
+#[path = "touch_icons.rs"]
+mod icons;
+
 #[cfg(test)]
 #[path = "touch_pad_blank_tests.rs"]
 mod blank_tests;
+
+#[cfg(test)]
+#[path = "touch_pad_words_tests.rs"]
+mod words_tests;
+
+#[cfg(test)]
+#[path = "touch_pad_tucked_tests.rs"]
+mod tucked_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1207,30 +1331,48 @@ mod tests {
         assert_eq!(labels(&[], false, false, false, &bind), [""; 8]);
     }
 
+    /// F133c: through a playing instant replay ✕ says Next, ○ Skip, △ Camera only while the replay can start over,
+    /// □ keeps Replay while it asks; rebound buttons follow their actions; out of a replay nothing changes.
+    #[test]
+    fn replay_buttons_say_skip_camera_next() {
+        let bind = Bindings::default();
+        let mut w = labels(&[], true, false, true, &bind);
+        replay_words(&mut w, true, true, &bind);
+        assert_eq!(w[..FACE], ["Next", "Skip", "Replay", "Camera"]);
+        let mut w = labels(&[], true, false, false, &bind);
+        replay_words(&mut w, true, false, &bind);
+        assert_eq!(w[..FACE], ["Next", "Skip", "", ""]);
+        assert!(hidden_with(true, &w, SQUARE));
+        let mut w = labels(&[], true, false, false, &bind);
+        replay_words(&mut w, false, true, &bind);
+        assert_eq!(w, labels(&[], true, false, false, &bind));
+        let (b, _) = Bindings::parse("topspin = PadEast
+slice = PadSouth
+");
+        let mut w = labels(&[], true, false, false, &b);
+        replay_words(&mut w, true, false, &b);
+        assert_eq!(w[..2], ["Skip", "Next"]);
+        // every word is baked under the loading screen (B1093)
+        assert!(["Skip", "Camera", "Next"].iter().all(|w| MATCH_WORDS.contains(w)));
+    }
+
     // an iPhone 15 Pro on its side: the Dynamic Island's side and the home indicator kept clear
     const PHONE: [f32; 4] = [59.0, 0.0, 59.0, 21.0];
 
     fn layout() -> Layout {
-        Layout::of(SIZE, PHONE, false, CustomLayout::DEFAULT)
+        Layout::of(SIZE, PHONE, CustomLayout::DEFAULT)
     }
 
     /// B610: with the pad on, the score panel's top Sets/Games strips (either corner, background and text) clear the
-    /// shoulder row, in either layout, with and without safe-area insets.
+    /// shoulder row, with and without safe-area insets.
     #[test]
     fn score_strip_clears_the_shoulders() {
         use super::super::{panel, widescreen};
-        for ((size, safe), classic) in [
-            (Vec2::new(1280.0, 720.0), [0.0; 4]),
-            (SIZE, [59.0, 0.0, 59.0, 21.0]),
-            (Vec2::new(1024.0, 768.0), [0.0; 4]),
-        ]
-        .into_iter()
-        .flat_map(|s| [(s, false), (s, true)])
-        {
+        for (size, safe) in [(Vec2::new(1280.0, 720.0), [0.0; 4]), (SIZE, [59.0, 0.0, 59.0, 21.0]), (Vec2::new(1024.0, 768.0), [0.0; 4])] {
             let [l, t, r, b] = safe;
             let view = Rect::from_corners(Vec2::new(l, t), size - Vec2::new(r, b));
             let aspect = view.width() / view.height();
-            let lay = Layout::of(size, safe, classic, CustomLayout::DEFAULT);
+            let lay = Layout::of(size, safe, CustomLayout::DEFAULT);
             let drop = panel::drop_below(row_bottom(&lay, view), aspect);
             let px = |[x, y, w, h]: [f32; 4]| {
                 let (left, width) = widescreen::pin(x, w, widescreen::share(aspect));
@@ -1250,14 +1392,8 @@ mod tests {
 
     #[test]
     fn layout_follows_the_browser() {
-        let l = Layout::of(SIZE, PHONE, true, CustomLayout::DEFAULT);
+        let l = Layout::of(SIZE, PHONE, CustomLayout::DEFAULT);
         assert_eq!(l.u, (852.0f32 * 0.07).min(393.0 * 0.125));
-        // ✕ at the bottom of the diamond, its right edge 1.4 u in from the safe area's
-        assert!((l.keys[0].max.x - (SIZE.x - 59.0 - 1.4 * l.u)).abs() < 1e-3);
-        assert!((l.keys[0].max.y - (SIZE.y - 21.0 - 0.3 * l.u)).abs() < 1e-3);
-        // △ straight above it, ○ right, □ left
-        assert!((l.keys[3].center().x - l.keys[0].center().x).abs() < 1e-3 && l.keys[3].center().y < l.keys[0].center().y);
-        assert!(l.keys[1].center().x > l.keys[0].center().x && l.keys[2].center().x < l.keys[0].center().x);
         // no two buttons' touch areas overlap, all inside the window
         for i in 0..8 {
             assert!(l.keys[i].min.cmpge(Vec2::ZERO).all() && l.keys[i].max.cmple(SIZE).all(), "{i}");
@@ -1273,27 +1409,25 @@ mod tests {
         assert!(l.corner.x - l.reach() >= 59.0 && l.corner.y + l.reach() <= SIZE.y - 21.0);
     }
 
-    /// B1004: in both layouts, on a phone and a tablet on their sides: the shoulder row along the top over the face
+    /// B1004: on a phone and a tablet on their sides: the shoulder row along the top over the face
     /// buttons, the face buttons in the right half and the stick in the left, all inside the safe area, no two buttons
     /// on one spot; `pad_zones`' boxes are the layout's.
     #[test]
     fn both_layouts_keep_their_parts_apart() {
         for (size, safe) in [(SIZE, PHONE), (Vec2::new(1024.0, 768.0), [0.0; 4])] {
             let inside = Rect::from_corners(Vec2::new(safe[0], safe[1]), size - Vec2::new(safe[2], safe[3]));
-            for classic in [false, true] {
-                let l = Layout::of(size, safe, classic, CustomLayout::DEFAULT);
-                let [row, face, stick] = l.zones();
-                let what = format!("{size} classic {classic}");
-                assert!(row.max.y < face.min.y && row.max.y < stick.min.y, "{what}");
-                assert!(face.min.x >= size.x / 2.0 && stick.max.x <= size.x / 2.0, "{what}");
-                for z in [row, face, stick] {
-                    assert_eq!(z.union(inside), inside, "{what} {z:?}");
-                }
-                for i in 0..8 {
-                    assert_eq!(l.key_at(l.keys[i].center()), Some(i), "{what} {i}");
-                }
-                assert_eq!(l.custom, CustomLayout::DEFAULT, "{what}: nothing to push back");
+            let l = Layout::of(size, safe, CustomLayout::DEFAULT);
+            let [row, face, stick] = l.zones();
+            let what = format!("{size}");
+            assert!(row.max.y < face.min.y && row.max.y < stick.min.y, "{what}");
+            assert!(face.min.x >= size.x / 2.0 && stick.max.x <= size.x / 2.0, "{what}");
+            for z in [row, face, stick] {
+                assert_eq!(z.union(inside), inside, "{what} {z:?}");
             }
+            for i in 0..8 {
+                assert_eq!(l.key_at(l.keys[i].center()), Some(i), "{what} {i}");
+            }
+            assert_eq!(l.custom, CustomLayout::DEFAULT, "{what}: nothing to push back");
         }
         // Standard: ✕ the biggest, Select and Start at the top left, L1 and R1 at the top right
         let l = layout();
@@ -1307,22 +1441,20 @@ mod tests {
     #[test]
     fn moved_too_far_the_pad_stays_on_the_screen() {
         for (size, safe) in [(SIZE, PHONE), (Vec2::new(1024.0, 768.0), [0.0; 4]), (Vec2::new(2400.0, 1080.0), [80.0, 0.0, 80.0, 30.0]), (Vec2::new(800.0, 640.0), [0.0; 4])] {
-            for classic in [false, true] {
-                for d in [Vec2::new(40.0, 40.0), Vec2::new(-40.0, -40.0), Vec2::new(40.0, -40.0), Vec2::new(-40.0, 40.0)] {
-                    let c = CustomLayout { buttons: d.into(), buttons_scale: *SCALES.end(), stick: d.into(), stick_scale: *SCALES.end() };
-                    let l = Layout::of(size, safe, classic, c);
-                    let [row, face, stick] = l.zones();
-                    let what = format!("{size} classic {classic} {d}");
-                    // B1012: moved, they may use the inset's margin, but never leave the screen
-                    let room = Rect::from_corners(Vec2::ZERO, size).inflate(1e-3);
-                    assert!(room.contains(face.min) && room.contains(face.max), "{what} {face:?}");
-                    assert!(room.contains(stick.min) && room.contains(stick.max), "{what} {stick:?}");
-                    assert!(face.min.x >= size.x / 2.0 - 1e-3 && stick.max.x <= size.x / 2.0 + 1e-3, "{what} {face:?} {stick:?}");
-                    assert!(face.min.y > row.max.y && stick.min.y > row.max.y, "{what}");
-                    assert_ne!(l.custom, c, "{what}");
-                    let again = Layout::of(size, safe, classic, l.custom).zones();
-                    assert!(again.iter().zip(l.zones()).all(|(a, b)| a.min.distance(b.min) < 1e-2 && a.max.distance(b.max) < 1e-2), "{what}");
-                }
+            for d in [Vec2::new(40.0, 40.0), Vec2::new(-40.0, -40.0), Vec2::new(40.0, -40.0), Vec2::new(-40.0, 40.0)] {
+                let c = CustomLayout { buttons: d.into(), buttons_scale: *SCALES.end(), stick: d.into(), stick_scale: *SCALES.end() };
+                let l = Layout::of(size, safe, c);
+                let [row, face, stick] = l.zones();
+                let what = format!("{size} {d}");
+                // B1012: moved, they may use the inset's margin, but never leave the screen
+                let room = Rect::from_corners(Vec2::ZERO, size).inflate(1e-3);
+                assert!(room.contains(face.min) && room.contains(face.max), "{what} {face:?}");
+                assert!(room.contains(stick.min) && room.contains(stick.max), "{what} {stick:?}");
+                assert!(face.min.x >= size.x / 2.0 - 1e-3 && stick.max.x <= size.x / 2.0 + 1e-3, "{what} {face:?} {stick:?}");
+                assert!(face.min.y > row.max.y && stick.min.y > row.max.y, "{what}");
+                assert_ne!(l.custom, c, "{what}");
+                let again = Layout::of(size, safe, l.custom).zones();
+                assert!(again.iter().zip(l.zones()).all(|(a, b)| a.min.distance(b.min) < 1e-2 && a.max.distance(b.max) < 1e-2), "{what}");
             }
         }
     }
@@ -1331,18 +1463,16 @@ mod tests {
     /// margin up to the screen's own edge (the inset only sets where they start), never past it.
     #[test]
     fn a_cluster_moves_into_the_inset_up_to_the_edge() {
-        for classic in [false, true] {
-            for (d, right) in [(Vec2::new(40.0, 40.0), true), (Vec2::new(-40.0, 40.0), false)] {
-                let c = CustomLayout { buttons: d.into(), stick: d.into(), ..CustomLayout::DEFAULT };
-                let l = Layout::of(SIZE, PHONE, classic, c);
-                let [_, face, stick] = l.zones();
-                let what = format!("classic {classic} {d}");
-                assert!((face.max.y - SIZE.y).abs() < 1e-3 && (stick.max.y - SIZE.y).abs() < 1e-3, "{what}: bottom {face:?} {stick:?}");
-                if right {
-                    assert!((face.max.x - SIZE.x).abs() < 1e-3, "{what}: right {face:?}");
-                } else {
-                    assert!(stick.min.x.abs() < 1e-3, "{what}: left {stick:?}");
-                }
+        for (d, right) in [(Vec2::new(40.0, 40.0), true), (Vec2::new(-40.0, 40.0), false)] {
+            let c = CustomLayout { buttons: d.into(), stick: d.into(), ..CustomLayout::DEFAULT };
+            let l = Layout::of(SIZE, PHONE, c);
+            let [_, face, stick] = l.zones();
+            let what = format!("{d}");
+            assert!((face.max.y - SIZE.y).abs() < 1e-3 && (stick.max.y - SIZE.y).abs() < 1e-3, "{what}: bottom {face:?} {stick:?}");
+            if right {
+                assert!((face.max.x - SIZE.x).abs() < 1e-3, "{what}: right {face:?}");
+            } else {
+                assert!(stick.min.x.abs() < 1e-3, "{what}: left {stick:?}");
             }
         }
     }
@@ -1523,7 +1653,7 @@ mod tests {
     }
 
     /// `seats::hold_touch` is global: the tests that set it take turns.
-    static HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(super) static HELD: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// B656: the touch pad holding a seat (1P's, from the splash) stays when a controller connects, and both are read.
     #[test]
@@ -1577,6 +1707,8 @@ mod tests {
         app.init_resource::<Drawn>();
         // whether □ was seen off in a rally, and on (then pressed) / off with 0, 1, 2 of the point's replays asked
         let (mut rally, mut asked, mut used) = (false, [false; 2], false);
+        // F133c: a playing replay's ✕ / ○ / △ words seen
+        let mut replay_seen = false;
         for _ in 0..60 * 60 * 6 {
             app.world_mut().run_schedule(FixedUpdate);
             app.world_mut().run_system_once(menu_form).unwrap();
@@ -1585,6 +1717,12 @@ mod tests {
             let i = &g.instant;
             let (on, word) = (!hidden(SQUARE), LABELS.lock().unwrap().1[SQUARE].clone());
             let post = g.phase == Phase::Post && i.shown != 0 && !i.pending;
+            if i.replaying && matches!(g.phase, Phase::Serve | Phase::Rally) {
+                let w = LABELS.lock().unwrap().1.clone();
+                assert_eq!((w[0].as_str(), w[1].as_str()), ("Next", "Skip"), "a playing replay's ✕ / ○");
+                assert_eq!(w[3] == "Camera", super::super::instant_replay::restartable(g, false), "△ says Camera while it starts the replay over");
+                replay_seen = true;
+            }
             if g.phase == Phase::Rally && !i.replaying {
                 assert!(!on, "□ on the pad in a rally");
                 rally = true;
@@ -1601,6 +1739,7 @@ mod tests {
         }
         MENU.store(true, Ordering::Relaxed);
         *LABELS.lock().unwrap() = (false, [const { String::new() }; 8]);
+        assert!(replay_seen, "no replay played");
         assert!(rally && asked == [true; 2] && used, "the match never got there (rally {rally}, asked {asked:?}, used up {used})");
     }
 
@@ -1618,5 +1757,6 @@ mod tests {
         w.run_system_once(menu_form).unwrap();
         assert!(!editing(), "still open after the match ended");
         MENU.store(true, Ordering::Relaxed);
+        FRONT.store(false, Ordering::Relaxed);
     }
 }

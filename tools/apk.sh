@@ -20,22 +20,19 @@ for abi in ${HST_ABIS:-arm64-v8a}; do
     mkdir -p "$out/lib/$abi"
     "$T/llvm-strip" -o "$out/lib/$abi/libhst.so" target/$t/release/examples/libhst.so
 done
-# Launcher icon: the iPhone app's (web/icon.svg, the ball on the court green). Its 512 frame maps onto the 72dp the
-# adaptive mask shows (the ball, 42dp, inside the 66dp safe zone); the legacy icons are the whole frame at 48dp.
-bg='#1d5c3a'; res=$out/res; rm -rf "$res"; mkdir -p "$res/mipmap-anydpi-v26" "$res/values"
-sed '/<rect /d' web/icon.svg | rsvg-convert -w 1024 >"$out/badge.png"
-# Themed (Android 13+) monochrome layer: the launcher tints its alpha, so the ball with its seams cut out.
-sed -e '/<rect /d' -e 's|<circle |<mask id="m"><rect width="512" height="512" fill="#fff"/><path d="M137 160a170 170 0 0 1 0 192M375 160a170 170 0 0 0 0 192" fill="none" stroke="#000" stroke-width="16" stroke-linecap="round"/></mask><circle mask="url(#m)" |' \
-    -e '/<path d=.*stroke="#fff"/d' web/icon.svg | rsvg-convert -w 1024 >"$out/mono.png"
+# Launcher icon: crates/hst/icon/icon.png (full-bleed) fills the whole 108dp adaptive layer; the mask crops its edges, the ball
+# stays in the 66dp safe zone. Legacy icons: the same picture at 48dp, rounded or round.
+bg='#0d3b26'; res=$out/res; rm -rf "$res"; mkdir -p "$res/mipmap-anydpi-v26" "$res/values"
+# Themed (Android 13+) monochrome layer: crates/hst/icon/icon-mono.png, white on clear; the launcher tints its alpha.
 dp() { awk "BEGIN{print int($1*$s+.5)}"; }
 for d in mdpi:1 hdpi:1.5 xhdpi:2 xxhdpi:3 xxxhdpi:4; do
     s=${d#*:}; dir=$res/mipmap-${d%:*}; mkdir -p "$dir"; a=$(dp 108); l=$(dp 48); r=$(awk "BEGIN{print 24*$s}")
-    magick -size ${a}x$a xc:none \( "$out/badge.png" -resize "$(dp 72)x" \) -gravity center -composite "$dir/ic_launcher_foreground.png"
-    magick -size ${a}x$a xc:none \( "$out/mono.png" -resize "$(dp 72)x" \) -gravity center -composite "$dir/ic_launcher_monochrome.png"
-    magick -size ${l}x$l xc:none -fill "$bg" -draw "roundrectangle 0,0 $((l-1)),$((l-1)) $(dp 8),$(dp 8)" \
-        \( "$out/badge.png" -resize "${l}x" \) -gravity center -composite "$dir/ic_launcher.png"
-    magick -size ${l}x$l xc:none -fill "$bg" -draw "circle $r,$r $r,0" \
-        \( "$out/badge.png" -resize "${l}x" \) -gravity center -composite "$dir/ic_launcher_round.png"
+    magick crates/hst/icon/icon.png -resize ${a}x$a "$dir/ic_launcher_foreground.png"
+    magick crates/hst/icon/icon-mono.png -resize ${a}x$a "$dir/ic_launcher_monochrome.png"
+    magick -size ${l}x$l xc:none -fill white -draw "roundrectangle 0,0 $((l-1)),$((l-1)) $(dp 8),$(dp 8)" \
+        \( crates/hst/icon/icon.png -resize ${l}x$l \) -compose src-in -composite "$dir/ic_launcher.png"
+    magick -size ${l}x$l xc:none -fill white -draw "circle $r,$r $r,0" \
+        \( crates/hst/icon/icon.png -resize ${l}x$l \) -compose src-in -composite "$dir/ic_launcher_round.png"
 done
 echo "<resources><color name=\"ic_launcher_background\">$bg</color></resources>" >"$res/values/ic_launcher.xml"
 for n in ic_launcher ic_launcher_round; do
@@ -79,11 +76,15 @@ cat >"$out/AndroidManifest.xml" <<'EOF'
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
   <!-- M140: the in-app update hands the new .apk to the system's installer (HstActivity.install) -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <!-- F145: filed under Games by launchers and frontends (appCategory, API 26+; isGame, the older flag some still read) -->
   <application android:label="OpenTennis" android:icon="@mipmap/ic_launcher"
       android:roundIcon="@mipmap/ic_launcher_round" android:networkSecurityConfig="@xml/network_security_config" android:hasCode="true" android:extractNativeLibs="false"
-      android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+      android:theme="@android:style/Theme.NoTitleBar.Fullscreen" android:appCategory="game" android:isGame="true">
+    <!-- B1152: configChanges lists every change a window resize, a second display or desktop mode brings (size,
+         smallest width, density...), so Android hands them to the running game (winit gets a Resized) instead of
+         destroying and recreating the activity, which the native game can't survive -->
     <activity android:name="io.github.fizl0.hst.HstActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:launchMode="singleTop"
-        android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden|keyboard|navigation|uiMode|fontScale|colorMode|touchscreen|layoutDirection"
         android:resizeableActivity="true">
       <meta-data android:name="android.app.lib_name" android:value="hst"/>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>

@@ -289,13 +289,15 @@ impl super::Device {
         }
     }
 
-    fn create_shader(
+    /// PortMaster: the stage's GLSL (reflection done), compiled by `create_program` unless its linked program is in
+    /// the program binary cache.
+    fn shader_source<'b>(
         gl: &glow::Context,
         naga_stage: naga::ShaderStage,
-        stage: &crate::ProgrammableStage<super::ShaderModule>,
+        stage: &'b crate::ProgrammableStage<super::ShaderModule>,
         context: CompilationContext,
         program: glow::Program,
-    ) -> Result<glow::Shader, crate::PipelineError> {
+    ) -> Result<Cow<'b, str>, crate::PipelineError> {
         let source = 'outer: {
             use naga::back::glsl;
             let pipeline_options = glsl::PipelineOptions {
@@ -309,7 +311,7 @@ impl super::Device {
             let naga = match stage.module.source {
                 super::ShaderModuleSource::Naga(ref naga) => naga,
                 super::ShaderModuleSource::Passthrough { ref source } => {
-                    break 'outer Cow::Borrowed(source);
+                    break 'outer Cow::Borrowed(source.as_str());
                 }
             };
 
@@ -392,7 +394,7 @@ impl super::Device {
             Cow::Owned(output)
         };
 
-        unsafe { Self::compile_shader(gl, &source, naga_stage, stage.module.label.as_deref()) }
+        Ok(source)
     }
 
     unsafe fn create_pipeline<'a>(
@@ -484,7 +486,7 @@ impl super::Device {
         let mut immediates_items = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
         let mut sampler_map = [None; super::MAX_TEXTURE_SLOTS];
         let mut has_stages = wgt::ShaderStages::empty();
-        let mut shaders_to_delete = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
+        let mut sources = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
         let mut clip_distance_count = 0;
 
         for &(naga_stage, stage) in &shaders {
@@ -502,44 +504,76 @@ impl super::Device {
                 clip_distance_count: &mut clip_distance_count,
             };
 
-            let shader = Self::create_shader(gl, naga_stage, stage, context, program)?;
-            shaders_to_delete.push(shader);
+            let source = Self::shader_source(gl, naga_stage, stage, context, program)?;
+            sources.push((naga_stage, source, stage.module.label.as_deref()));
         }
 
         // Create empty fragment shader if only vertex shader is present
         if has_stages == wgt::ShaderStages::VERTEX {
             let shader_src = format!("#version {glsl_version}\n void main(void) {{}}",);
             log::debug!("Only vertex shader is present. Creating an empty fragment shader",);
-            let shader = unsafe {
-                Self::compile_shader(
-                    gl,
-                    &shader_src,
-                    naga::ShaderStage::Fragment,
-                    Some("(wgpu internal) dummy fragment shader"),
-                )
-            }?;
-            shaders_to_delete.push(shader);
+            sources.push((
+                naga::ShaderStage::Fragment,
+                Cow::Owned(shader_src),
+                Some("(wgpu internal) dummy fragment shader"),
+            ));
         }
 
-        for &shader in shaders_to_delete.iter() {
-            unsafe { gl.attach_shader(program, shader) };
-        }
-        unsafe { gl.link_program(program) };
+        // PortMaster: a linked program from an earlier run (glProgramBinary) instead of compiling it again (~1 s a
+        // pipeline on a Mali-G31, whose GL driver keeps no shader cache of its own)
+        #[cfg(native)]
+        let cache = program_cache::path(gl, &glsl_version, sources.iter().map(|s| &*s.1));
+        #[cfg(native)]
+        let started = std::time::Instant::now();
+        #[cfg(native)]
+        let cached = cache.as_deref().is_some_and(|path| unsafe { program_cache::load(gl, program, path) });
+        #[cfg(not(native))]
+        let cached = false;
 
-        for shader in shaders_to_delete {
-            unsafe { gl.delete_shader(shader) };
-        }
+        if !cached {
+            let mut shaders_to_delete = ArrayVec::<_, { crate::MAX_CONCURRENT_SHADER_STAGES }>::new();
+            for (naga_stage, source, label) in &sources {
+                match unsafe { Self::compile_shader(gl, source, *naga_stage, *label) } {
+                    Ok(shader) => shaders_to_delete.push(shader),
+                    Err(e) => {
+                        for shader in shaders_to_delete {
+                            unsafe { gl.delete_shader(shader) };
+                        }
+                        return Err(e);
+                    }
+                }
+            }
 
-        log::debug!("\tLinked program {program:?}");
+            for &shader in shaders_to_delete.iter() {
+                unsafe { gl.attach_shader(program, shader) };
+            }
+            #[cfg(native)]
+            if cache.is_some() {
+                unsafe { gl.program_binary_retrievable_hint(program, true) };
+            }
+            unsafe { gl.link_program(program) };
 
-        let linked_ok = unsafe { gl.get_program_link_status(program) };
-        let msg = unsafe { gl.get_program_info_log(program) };
-        if !linked_ok {
-            return Err(crate::PipelineError::Linkage(has_stages, msg));
+            for shader in shaders_to_delete {
+                unsafe { gl.delete_shader(shader) };
+            }
+
+            log::debug!("\tLinked program {program:?}");
+
+            let linked_ok = unsafe { gl.get_program_link_status(program) };
+            let msg = unsafe { gl.get_program_info_log(program) };
+            if !linked_ok {
+                return Err(crate::PipelineError::Linkage(has_stages, msg));
+            }
+            if !msg.is_empty() {
+                log::debug!("\tLink message: {msg}");
+            }
+            #[cfg(native)]
+            if let Some(path) = &cache {
+                unsafe { program_cache::save(gl, program, path) };
+            }
         }
-        if !msg.is_empty() {
-            log::debug!("\tLink message: {msg}");
-        }
+        #[cfg(native)]
+        program_cache::report(label, cached, started.elapsed());
 
         if !private_caps.contains(PrivateCapabilities::SHADER_BINDING_LAYOUT) {
             // This remapping is only needed if we aren't able to put the binding layout
@@ -1821,3 +1855,92 @@ impl crate::Device for super::Device {
 unsafe impl Sync for super::Device {}
 #[cfg(send_sync)]
 unsafe impl Send for super::Device {}
+
+/// PortMaster: a cache of linked GL programs (`glGetProgramBinary`/`glProgramBinary`) in the folder
+/// `WGPU_GL_PROGRAM_CACHE` names, one file per program: the format (u32 LE) and the driver's binary. A file is named by
+/// a hash of the GLSL of every stage, the GLSL version and the driver (`GL_RENDERER`, `GL_VERSION`), so a new build or
+/// a driver update compiles anew; a binary the driver refuses is deleted and the program compiled.
+/// The game sets the folder by default (B1039, `crates/hst/src/gl_programs.rs`: the data folder's
+/// `cache/gl-programs/<build>/`, other builds' deleted); empty, no cache.
+#[cfg(native)]
+mod program_cache {
+    use glow::HasContext;
+    use std::path::{Path, PathBuf};
+
+    fn dir() -> Option<&'static Path> {
+        static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| std::env::var_os("WGPU_GL_PROGRAM_CACHE").filter(|d| !d.is_empty()).map(PathBuf::from)).as_deref()
+    }
+
+    /// The program's file, `None` with no cache folder or no binary formats in the driver.
+    pub(super) fn path<'s>(gl: &glow::Context, version: &str, sources: impl Iterator<Item = &'s str>) -> Option<PathBuf> {
+        let dir = dir()?;
+        if unsafe { gl.get_parameter_i32(glow::NUM_PROGRAM_BINARY_FORMATS) } <= 0 {
+            return None;
+        }
+        // 64-bit FNV-1a, each chunk length-prefixed
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut chunk = |b: &[u8]| {
+            for &c in (b.len() as u64).to_le_bytes().iter().chain(b) {
+                h = (h ^ c as u64).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        chunk(unsafe { gl.get_parameter_string(glow::RENDERER) }.as_bytes());
+        chunk(unsafe { gl.get_parameter_string(glow::VERSION) }.as_bytes());
+        chunk(version.as_bytes());
+        for s in sources {
+            chunk(s.as_bytes());
+        }
+        Some(dir.join(format!("{h:016x}.bin")))
+    }
+
+    /// The program linked from its cached binary; false (and the file gone if the driver refused it) otherwise.
+    pub(super) unsafe fn load(gl: &glow::Context, program: glow::Program, path: &Path) -> bool {
+        let Ok(bytes) = std::fs::read(path) else { return false };
+        if bytes.len() <= 4 {
+            let _ = std::fs::remove_file(path);
+            return false;
+        }
+        let format = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        let binary = glow::ProgramBinary { buffer: bytes[4..].to_vec(), format };
+        unsafe { gl.program_binary(program, &binary) };
+        let ok = unsafe { gl.get_program_link_status(program) };
+        if !ok {
+            let _ = std::fs::remove_file(path);
+            // B1039: a refused binary leaves its GL error pending (an unknown format's INVALID_ENUM), which made the
+            // program's own binary read after the compile fail, so the file wasn't written again until the next launch
+            for _ in 0..8 {
+                if unsafe { gl.get_error() } == glow::NO_ERROR {
+                    break;
+                }
+            }
+        }
+        ok
+    }
+
+    /// The linked program's binary into its file (written aside and renamed, so a file is whole or not there).
+    pub(super) unsafe fn save(gl: &glow::Context, program: glow::Program, path: &Path) {
+        let Some(binary) = (unsafe { gl.get_program_binary(program) }) else { return };
+        if binary.buffer.is_empty() {
+            return;
+        }
+        let mut bytes = binary.format.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&binary.buffer);
+        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+        let written = path.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+            && std::fs::write(&tmp, &bytes).is_ok()
+            && std::fs::rename(&tmp, path).is_ok();
+        if !written {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+
+    /// `HST_FPS` set (the game's frame log): one line per program, from the cache or compiled, and how long it took.
+    pub(super) fn report(label: Option<&str>, cached: bool, took: core::time::Duration) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ON.get_or_init(|| dir().is_some() && std::env::var_os("HST_FPS").is_some()) {
+            let how = if cached { "from cache" } else { "compiled" };
+            eprintln!("gl program {}: {how} in {:.1} ms", label.unwrap_or("?"), took.as_secs_f64() * 1e3);
+        }
+    }
+}

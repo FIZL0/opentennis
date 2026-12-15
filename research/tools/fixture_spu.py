@@ -12,20 +12,26 @@
 #                                                             the EE driver's voice table (0x30e1c0, 0xec per voice) for
 #                                                             every voice it has keyed on: volume inputs and the volume
 #                                                             it sent last
-# Needs fixtures/xb (xbdump) to name the banks.
-import glob, struct, subprocess, sys
-st, out = sys.argv[1:3]
+# Needs fixtures/xb (xbdump) to name the banks. Another release's state: `--shift HEX --xb DIR` moves the EE
+# addresses (European 0x14d00, Japanese 0x2140: where its boot-program data sits from the US) and names its banks from DIR (xbdump of
+# that disc: `cargo run -p hst-data --bin xbdump ISO DIR`; fixtures/discs/<ID>/ is the raw disc, not an xbdump).
+import glob, os, struct, subprocess, sys
+args = sys.argv[1:]
+opt = lambda k, d: args[args.index(k) + 1] if k in args else d
+SHIFT, XB = int(opt('--shift', '0'), 16), opt('--xb', 'fixtures/xb')
+st, out = [a for k, a in enumerate(args) if not a.startswith('--') and (k == 0 or not args[k - 1].startswith('--'))][:2]
 z = lambda n: subprocess.run(['7z', 'e', '-so', st, n], capture_output=True, check=True).stdout
 ee, spu = z('eeMemory.bin'), z('SPU2.bin')
-RING, HEAD = 0x305000, 0x304fc0              # EE command ring and its write index
+RING, HEAD = 0x305000 + SHIFT, 0x304fc0 + SHIFT             # EE command ring and its write index
 SPURAM = 0x10004                             # SPU2.bin offset of SPU RAM address 0
 VOICE = lambda v: (0x210240 + 0x108 * v) if v < 24 else (0x212200 + 0x108 * (v - 24))  # pitch u16 per voice
 disc = {}
-for f in sorted(glob.glob('fixtures/xb/SND/**/*.hd', recursive=True)):
-    xb, entry = f[len('fixtures/xb/'):].split('.XB', 1)
+SND = lambda f: ('/SND/' not in f, f)        # every bank on the disc (the Japanese keeps voices in PCANI/), SND/'s copy first
+for f in sorted(glob.glob(XB + '/**/*.hd', recursive=True), key=SND):
+    xb, entry = f[len(XB.rstrip('/')) + 1:].split('.XB', 1)
     xb, entry = xb + '.XB' + entry.split('/', 1)[0], entry.split('/', 1)[1]
     disc.setdefault(len(open(f, 'rb').read()), []).append((f, xb, entry))
-rows = []
+rows, spans = [], []                         # spans: SPU byte ranges of the named banks' samples
 i = 0
 while (i := ee.find(b'SShd', i + 1)) >= 0:
     b = i - 0xc
@@ -39,6 +45,7 @@ while (i := ee.find(b'SShd', i + 1)) >= 0:
         a = spu.find(bd, SPURAM, SPURAM + 0x200000)
         if a >= 0:
             rows.append(f'bank,{xb},{entry},{a - SPURAM}')
+            spans.append((a - SPURAM, a - SPURAM + len(bd)))
         break
 head, = struct.unpack_from('<i', ee, HEAD)
 cur, last = {}, {}
@@ -51,6 +58,19 @@ for i, (c, v, w8, wc) in enumerate(ring):
     elif c == 4:
         last[v] = (w8, wc)
         if len(cur.get(v, ())) == 3: rows.append('tone,%d,%d,%d,%d,%d' % (v, *cur.pop(v), w8))
+# A key-on whose sample no named bank holds: its bank's header has left EE RAM (the European start state's menu
+# voices) but its samples are still in SPU RAM. Name it by the disc bank whose whole .bd sits there and covers it.
+for r in [r for r in rows if r.startswith('tone,')]:
+    addr = int(r.split(',')[4])
+    if any(a <= addr < e for a, e in spans): continue
+    for f in sorted(glob.glob(XB + '/**/*.bd', recursive=True), key=SND):
+        bd = open(f, 'rb').read()
+        a = spu.find(bd, SPURAM, SPURAM + 0x200000) - SPURAM if len(bd) > 16 else -1
+        if 0 <= a <= addr < a + len(bd) and os.path.exists(f[:-2] + 'hd'):
+            xb, entry = f[len(XB.rstrip('/')) + 1:].split('.XB', 1)
+            rows.insert(0, f"bank,{xb}.XB{entry.split('/', 1)[0]},{entry.split('/', 1)[1][:-2]}hd,{a}")
+            spans.append((a, a + len(bd)))
+            break
 for v, (w8, wc) in sorted(last.items()):
     rows.append(f'pitch,{v},{w8},{wc},{struct.unpack_from("<H", spu, VOICE(v))[0]}')
 for v in range(48):
@@ -66,7 +86,7 @@ for v in range(48):
     if phase:
         rows.append('spu,' + ','.join(map(str, (v, a1, a2, ssa, lsa, nxa, pitch, phase, level, counter, p1, p2, sp,
                                                 write, read, flags & 0xff, out_x, vol_l, vol_r, *fifo))))
-    w = struct.unpack_from('<59i', ee, 0x30e1c0 + 0xec * v)
+    w = struct.unpack_from('<59i', ee, 0x30e1c0 + SHIFT + 0xec * v)
     if w[0] & 1:
         rows.append('level,' + ','.join(map(str, (v, w[0xe], w[0xf], *w[0x10:0x19], w[0x1d], w[0x1e]))))
 open(out, 'w').write('\n'.join(rows) + '\n')

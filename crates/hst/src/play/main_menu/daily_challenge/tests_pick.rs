@@ -21,7 +21,7 @@ fn pad() -> Dev {
 fn page() -> Menu {
     let net = super::super::online::View { cfg: Some(crate::net::Online::default()), ..Default::default() };
     let mut m = Menu { screen: Screen::Online, seats: [Some(Dev::Keys), None, None, None], net, ..Menu::default() };
-    let _ = m.net.daily.today(&board::today());
+    let _ = m.net.daily.today(&super::page::daily_day());
     m.net.daily.open = true;
     m.sel = m.net.daily.first_row();
     m
@@ -209,10 +209,11 @@ fn daily_tier_two_plays_tier_one_pick() {
     m.step(Dev::Keys, ok());
     assert_eq!(m.screen, Screen::Chars);
     m.put(0, Some(Who::Disc(3)));
-    (m.players[0].costume, m.players[0].swap) = (1, true);
+    let k = costume_clear_of_foes(&m.net.daily.saved.day, 3);
+    (m.players[0].costume, m.players[0].swap) = (k, true);
     assert!(m.step(Dev::Keys, ok()).contains(&Effect::Launch));
     let r = m.net.daily.saved.run.clone().unwrap();
-    assert_eq!((r.you, r.costume, r.swap), (3, 1, true));
+    assert_eq!((r.you, r.costume, r.swap), (3, k, true));
     m.screen = Screen::Main;
     m.daily_record(Some((true, [4, 1], Some(88))));
     assert_eq!(m.sel, 1);
@@ -226,7 +227,7 @@ fn daily_tier_two_plays_tier_one_pick() {
     let s = m.net.daily.setup.clone().unwrap();
     assert_eq!(s.cpus[0].character, tiers(&m.net.daily.saved.day)[1].foe.0 as u8, "tier 2's computer player");
     let r = m.net.daily.saved.run.as_ref().unwrap();
-    assert_eq!((r.you, r.costume, r.swap, r.cleared), (3, 1, true, 1));
+    assert_eq!((r.you, r.costume, r.swap, r.cleared), (3, k, true, 1));
     // a new run (none started): the roster opens to pick again
     let mut m = page();
     m.step(Dev::Keys, ok());
@@ -245,7 +246,8 @@ fn daily_doubles_tier_two_plays_both_picks() {
     m.put(0, Some(Who::Disc(1)));
     m.step(Dev::Keys, ok());
     m.put(1, Some(Who::Disc(5)));
-    (m.players[1].costume, m.players[1].swap) = (2, true);
+    let k = partner_costume_clear_of_foes(&m.net.daily.saved.day, 5);
+    (m.players[1].costume, m.players[1].swap) = (k, true);
     assert!(m.step(pad(), ok()).contains(&Effect::Launch));
     m.screen = Screen::Main;
     m.daily_record(Some((true, [4, 1], Some(88))));
@@ -254,5 +256,21 @@ fn daily_doubles_tier_two_plays_both_picks() {
     assert_eq!((m.screen, m.doubles, m.who(0), m.who(1), m.players[1].swap), (Screen::Playing, true, Who::Disc(1), Who::Disc(5), true));
     assert_eq!(m.seats[1], Some(pad()));
     let r = m.net.daily.saved.doubles.as_ref().unwrap();
-    assert_eq!((r.you, r.partner, r.partner_costume, r.partner_swap, r.cleared), (1, Some(5), 2, true, 1));
+    assert_eq!((r.you, r.partner, r.partner_costume, r.partner_swap, r.cleared), (1, Some(5), k, true, 1));
+}
+
+/// B1166: a costume of character `ch` (from 1 up) that no computer player of `day`'s first two Singles tiers wears
+/// (on 2027-11-11 tier 1's computer player was character 3 in costume 1), as `partner_costume_clear_of_foes` does
+/// for the Doubles daily.
+fn costume_clear_of_foes(day: &str, ch: usize) -> usize {
+    let worn: Vec<_> = tiers(day).iter().take(2).map(|t| t.foe).collect();
+    (1..super::super::COSTUMES).find(|&k| !worn.contains(&(ch, k))).unwrap()
+}
+
+/// B1165: a costume of character `ch` (from 2 up) that no computer player of `day`'s first two Doubles tiers wears:
+/// the launch moves a human off a computer player's look, so a pick on one would not be the pick kept (on
+/// 2026-12-14 tier 1's computer player was character 5 in costume 2).
+fn partner_costume_clear_of_foes(day: &str, ch: u8) -> usize {
+    let worn: Vec<_> = (0..2).filter_map(|t| team_setup_for(day, t, false)).flat_map(|s| s.cpus).map(|c| (c.character, c.costume)).collect();
+    (2..super::super::COSTUMES).find(|&k| !worn.contains(&(ch, Some(k as u8)))).unwrap()
 }

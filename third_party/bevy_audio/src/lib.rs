@@ -78,10 +78,15 @@ pub struct AudioPlugin {
     /// The scale factor applied to the positions of audio sources and listeners for
     /// spatial audio.
     pub default_spatial_scale: SpatialScale,
+    /// HST (T164a): open no output device at all (test windows): nothing plays and no stream shows in the mixer
+    pub no_output: bool,
 }
 
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
+        if self.no_output {
+            app.insert_resource(AudioOutput::closed());
+        }
         app.insert_resource(self.global_volume)
             .insert_resource(DefaultSpatialScale(self.default_spatial_scale))
             .configure_sets(

@@ -20,7 +20,7 @@ fn frames() -> Vec<Frame> {
             jp: vec![KeyCode::Enter],
             t: vec![Typed { code: KeyCode::KeyA, key: Key::Character("a".into()), down: true, text: Some("a".into()), repeat: false }],
             p: vec![
-                PadEvent::On { pad: 0, name: "Pad".into(), vendor: Some(0x54c), product: None },
+                PadEvent::On { pad: 0, name: "Pad".into(), vendor: Some(0x54c), product: None, exact: false },
                 PadEvent::B { pad: 0, b: GamepadButton::South, v: 1.0 },
                 PadEvent::A { pad: 0, a: GamepadAxis::LeftStickX, v: -0.5 },
                 PadEvent::Off { pad: 0 },
@@ -216,7 +216,7 @@ mod pad_match {
     pub fn script(frame: usize) -> Vec<PadEvent> {
         let b = |b, v| PadEvent::B { pad: 0, b, v };
         match frame {
-            0 => vec![PadEvent::On { pad: 0, name: "Pad".into(), vendor: None, product: None }],
+            0 => vec![PadEvent::On { pad: 0, name: "Pad".into(), vendor: None, product: None, exact: false }],
             3 => vec![b(GamepadButton::East, 1.0)],
             4 => vec![b(GamepadButton::East, 0.0)],
             15 => vec![b(GamepadButton::South, 1.0)],
@@ -401,7 +401,7 @@ mod match_toy {
     pub fn script(frame: usize) -> Vec<PadEvent> {
         let b = |b, v| PadEvent::B { pad: 0, b, v };
         match frame {
-            0 => vec![PadEvent::On { pad: 0, name: "Pad".into(), vendor: None, product: None }],
+            0 => vec![PadEvent::On { pad: 0, name: "Pad".into(), vendor: None, product: None, exact: false }],
             3 | 6 => vec![b(GamepadButton::DPadDown, 1.0)],
             4 | 7 => vec![b(GamepadButton::DPadDown, 0.0)],
             10 | 18 => vec![b(GamepadButton::South, 1.0)],
@@ -577,4 +577,109 @@ fn reports_in_a_row_are_each_kept() {
     assert_ne!(a, b, "the second report overwrote the first");
     assert!(a.exists() && b.exists());
     assert_eq!(std::fs::read_dir(d.join(super::report::DIR)).unwrap().count(), 2);
+}
+
+/// B1089: a report's log tail shows the player's home folder as `~`, not their user name.
+#[test]
+fn report_log_hides_the_home_folder() {
+    let Some(home) = std::env::var("HOME").ok().filter(|h| h.len() > 1) else { return };
+    let d = scratch("report-home");
+    std::fs::write(d.join("hst-log.txt"), format!("INFO 81 custom characters in {home}/.local/share/hst/mods\nWARN {home}: odd\n")).unwrap();
+    let path = super::report::save(&d, "0.1 test").unwrap();
+    let files = super::report::unzip(&std::fs::read(&path).unwrap()).unwrap();
+    let log = files.iter().find(|(n, _)| n == "hst-log.txt").map(|(_, b)| String::from_utf8_lossy(b).into_owned()).expect("no log in the report");
+    assert_eq!(log, "INFO 81 custom characters in ~/.local/share/hst/mods\nWARN ~: odd\n");
+}
+
+/// B1089: the home folder shows as `~` only where it is a whole folder name.
+#[test]
+fn home_folder_shows_as_tilde() {
+    let t = |s: &str| String::from_utf8(super::report::tilde(s.as_bytes(), b"/home/al").into_owned()).unwrap();
+    assert_eq!(t("mods in /home/al/.local/share/hst/mods, /home/al: x"), "mods in ~/.local/share/hst/mods, ~: x");
+    // another user's folder that starts the same is left as it is
+    assert_eq!(t("/home/alice/x /home/al.d"), "/home/alice/x /home/al.d");
+    assert_eq!(t("/home/al"), "~");
+}
+
+/// B1136: the phone's on-screen pad sets its `Gamepad` itself (no backend, no raw events) and tells the recording with
+/// `note_pad`. Recorded by `capture`, its connection, presses and stick play back on the same frames and at the same
+/// values: a finger sliding the stick from 0.3 to 0.305 moves it, though the pad settings drop a backend's changes under
+/// 0.01, and 0.04 stays 0.04 inside their dead zone.
+#[test]
+fn on_screen_pad_replays_exactly() {
+    use bevy::input::gamepad::{Gamepad, GamepadConnection, GamepadConnectionEvent, GamepadInput};
+    use bevy::prelude::*;
+    let _one = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    #[derive(Resource)]
+    struct Screen(Entity, usize);
+    // the on-screen pad's way (`touch_pad::drive`): state set directly after the input systems, each change noted
+    fn screen(mut s: ResMut<Screen>, mut connect: MessageWriter<GamepadConnectionEvent>, mut pads: Query<&mut Gamepad>) {
+        let (e, n) = (s.0, s.1);
+        s.1 += 1;
+        if n == 0 {
+            connect.write(GamepadConnectionEvent::new(e, GamepadConnection::Connected { name: "Touch controls (iPhone)".into(), vendor_id: Some(0x54c), product_id: None }));
+            super::note_pad(e, PadEvent::On { pad: 0, name: "Touch controls (iPhone)".into(), vendor: Some(0x54c), product: None, exact: true });
+            return;
+        }
+        let Ok(mut g) = pads.get_mut(e) else { return };
+        let mut events = pad_match::script(n);
+        if n == 30 {
+            events = vec![PadEvent::A { pad: 0, a: GamepadAxis::LeftStickX, v: 0.3 }];
+        }
+        if n == 31 {
+            events.push(PadEvent::A { pad: 0, a: GamepadAxis::LeftStickX, v: 0.305 });
+        }
+        if n == 34 {
+            events.push(PadEvent::A { pad: 0, a: GamepadAxis::LeftStickX, v: 0.04 });
+        }
+        for p in events {
+            match p {
+                PadEvent::B { b, v, .. } => {
+                    if v > 0.5 { g.digital_mut().press(b) } else { g.digital_mut().release(b) }
+                    g.analog_mut().set(GamepadInput::Button(b), v);
+                }
+                PadEvent::A { a, v, .. } => {
+                    g.analog_mut().set(GamepadInput::Axis(a), v);
+                }
+                _ => continue,
+            }
+            super::note_pad(e, p);
+        }
+    }
+    let path = scratch("on-screen-pad").join("rec");
+    *super::RECORDER.lock().unwrap() = Some(super::Recorder { path, lines: String::new(), frames: 0 });
+    let mut live = pad_match::app(20);
+    let e = live.world_mut().spawn_empty().id();
+    live.insert_resource(Screen(e, 0));
+    live.add_systems(PreUpdate, (screen.after(bevy::input::InputSystems).before(super::Keys), super::capture.in_set(super::Keys)));
+    for _ in 0..50 {
+        live.update();
+    }
+    let rec = super::RECORDER.lock().unwrap().take().unwrap();
+    let frames: Vec<Frame> = rec.lines.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(frames.len(), 50);
+    assert!(matches!(&frames[0].p[..], [PadEvent::On { exact: true, .. }]), "{:?}", frames[0].p);
+    let want = std::mem::take(&mut live.world_mut().resource_mut::<pad_match::Toy>().trace);
+    assert!(want.iter().any(|t| t.1) && want.iter().any(|t| t.3 == 0.305) && want.iter().any(|t| t.3 == 0.04), "{want:?}");
+    let mut replay = pad_match::app(8);
+    super::replay::plugin_for_test(&mut replay, frames);
+    for _ in 0..80 {
+        replay.update();
+    }
+    let got = &replay.world().resource::<pad_match::Toy>().trace;
+    let n = want.len();
+    assert!(got.len() >= n, "{} frames played, {n} recorded", got.len());
+    assert_eq!(&got[..n], &want[..]);
+}
+
+/// F146: Share Log hands over the log folder's two logs, this launch's first, only those that are there.
+#[test]
+fn share_log_files() {
+    let d = scratch("f146");
+    assert_eq!(super::report::log_files(&d), (d.clone(), vec![]));
+    std::fs::write(d.join("hst-log-previous.txt"), "before\n").unwrap();
+    assert_eq!(super::report::log_files(&d).1, [d.join("hst-log-previous.txt")]);
+    std::fs::write(d.join("hst-log.txt"), "now\n").unwrap();
+    assert_eq!(super::report::log_files(&d).1, [d.join("hst-log.txt"), d.join("hst-log-previous.txt")]);
+    std::fs::remove_dir_all(&d).unwrap();
 }

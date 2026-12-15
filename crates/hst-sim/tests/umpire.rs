@@ -5,6 +5,8 @@
 //! programs) and the word countdown. The voice's end isn't recorded: a word is taken to have ended on the
 //! tick the game played the next one.
 
+mod discs;
+mod common;
 use hst_data::fixture;
 use hst_sim::flow::PostPoint;
 use hst_sim::judge::Rally;
@@ -116,14 +118,17 @@ fn run(name: &str, mid: bool) {
     use hst_data::exe;
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| format!("{root}/fixtures"));
-    let (Ok(data), Ok(cnf), Ok(bin)) = (
-        fixture::read(format!("{dir}/{name}.bin")),
-        fixture::read(format!("{root}/fixtures/iso/SYSTEM.CNF")),
-        fixture::read(format!("{root}/fixtures/iso/ZZBIN/GAME.BIN")),
-    ) else {
-        return fixture::skip(format_args!("{name}.bin or disc files absent, skipped"));
+    let Ok(data) = fixture::read(format!("{dir}/{name}.bin")) else {
+        return fixture::skip(format_args!("{name}.bin absent, skipped"));
     };
-    let game = exe::Game::new(&cnf, &bin).unwrap();
+    for (d, (cnf, bin)) in common::exes() {
+        eprintln!("on {d}");
+        run_on(name, mid, &data, &exe::Game::new(&cnf, &bin).unwrap());
+    }
+}
+
+/// [`run`] with one disc's program.
+fn run_on(name: &str, mid: bool, data: &[u8], game: &hst_data::exe::Game) {
     let timing = game.scoreboard_timing(0, 4);
     // the last sample of each game tick (a sample taken mid-tick shows the tick half done)
     let mut ss: Vec<S> = data.as_chunks::<N>().0.iter().map(|s| S(s)).collect();
@@ -213,10 +218,11 @@ fn run(name: &str, mid: bool) {
 /// Her chair on court 10 where the recording's game put her (umpire +0xa0, read live from slot 5).
 #[test]
 fn chair_c10() {
-    let Ok(mut iso) = fixture::iso() else {
-        return fixture::skip(format_args!("no ISO, skipped"));
-    };
-    let at = hst_sim::court::umpire_chair(&mut iso, 10).unwrap();
-    let live = [6.515_601, -1.771_156_1, -0.010_923_3];
-    assert!((0..3).all(|k| (at[k] - live[k]).abs() < 1e-5), "{at:?}");
+    for disc in discs::present() {
+        eprintln!("on {}", disc.name());
+        let mut iso = disc.iso();
+        let at = hst_sim::court::umpire_chair(&mut iso, 10).unwrap();
+        let live = [6.515_601, -1.771_156_1, -0.010_923_3];
+        assert!((0..3).all(|k| (at[k] - live[k]).abs() < 1e-5), "{at:?}");
+    }
 }

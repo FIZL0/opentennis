@@ -631,7 +631,7 @@ fn a_com_teammate_on_random_at_king_plays_at_king() {
         let mut m = Menu::default();
         m.sel = m.main_at(home::Row::Gauntlet);
         m.step(Dev::Keys, ok);
-        m.step(Dev::Keys, press(|p| &mut p.right)); // Format: Doubles
+        m.step(Dev::Keys, press(|p| &mut p.page)); // the Doubles tab
         m.step(Dev::Keys, press(|p| &mut p.up));
         m.gauntlet.you = Some(Who::Disc(0));
         m.step(Dev::Keys, ok);

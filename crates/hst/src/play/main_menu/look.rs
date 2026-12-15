@@ -120,6 +120,10 @@ pub(super) fn tab_w(d: &Draw, s: &str) -> f32 {
 
 /// The button art `i` (`legend::page_glyphs`) `h` high at `[x, y]` in the device last used's style; its width.
 pub(super) fn glyph(d: &mut Draw, i: u8, [x, y]: [f32; 2], h: f32) -> f32 {
+    // B1084: none while the touch screen plays (`legend::touch_now`): its own buttons carry their words
+    if touch() {
+        return 0.0;
+    }
     let style = legend::last_style();
     let w = h * legend::glyph_aspect(style, i);
     d.q(Tex::Glyph(style, i), [0.0; 4], [x, y, w, h], WHITE, 128.0);
@@ -128,7 +132,84 @@ pub(super) fn glyph(d: &mut Draw, i: u8, [x, y]: [f32; 2], h: f32) -> f32 {
 
 /// The width [`glyph`] `i` takes `h` high.
 pub(super) fn glyph_w(i: u8, h: f32) -> f32 {
+    if touch() {
+        return 0.0;
+    }
     h * legend::glyph_aspect(legend::last_style(), i)
+}
+
+/// B1072: the baked key art ([`glyph`]'s `i`) of the button legend act `a`, as the legend shows it: ✕, △, □, Select,
+/// L3, ○, Start (the keyboard's N) and Start as Done (Enter); none for an act a pill doesn't stand for.
+pub(super) fn act_glyph(a: legend::Act) -> Option<u8> {
+    use legend::Act as A;
+    Some(match a {
+        A::Ok => 2,
+        A::Card => 3,
+        A::Page => 4,
+        A::Hand => 7,
+        A::Mode => legend::MODE_GLYPH,
+        A::Back => legend::BACK_GLYPH,
+        A::Name => legend::NAME_GLYPH,
+        A::Go => legend::GO_GLYPH,
+        _ => return None,
+    })
+}
+
+/// B1072: the button a pill's tap presses (`k`: △, □, Select, L3, ○ or Start), as its key art's [`act_glyph`]; none
+/// for ✕ and the arrows (a pill chosen with them is the cursor's).
+pub(super) fn press_glyph(k: super::Press) -> Option<u8> {
+    use legend::Act as A;
+    let a = [(k.card, A::Card), (k.page, A::Page), (k.hand, A::Hand), (k.mode, A::Mode), (k.back, A::Back), (k.name, A::Name)].into_iter().find(|x| x.0)?.1;
+    act_glyph(a)
+}
+
+/// [`press_glyph`] of the press a pointer act `a` sends.
+pub(super) fn tap_glyph(a: pointer::Act) -> Option<u8> {
+    match a {
+        pointer::Act::Press(k) | pointer::Act::Row(_, k) | pointer::Act::Lobby(_, k) => press_glyph(k),
+        _ => None,
+    }
+}
+
+/// B1072: the room a key glyph `i` and its gap take before words at `size` ([`keyed_words`]); none: no room.
+pub(super) fn key_room(i: Option<u8>, size: f32) -> f32 {
+    untouched(i).map_or(0.0, |i| glyph_w(i, size * KEY_H) + size * KEY_GAP)
+}
+
+/// A pill's key glyph's height and its gap to the words, in words' sizes.
+const KEY_H: f32 = 1.2;
+const KEY_GAP: f32 = 0.35;
+
+/// B1072: `words` at `size` in pill `b` after the key glyph `i` (none: the words alone) in the device last used's style,
+/// the two centred together as one; the words squeezed across where they'd not fit.
+pub(super) fn keyed_words(d: &mut Draw, b: [f32; 4], i: Option<u8>, words: &str, size: f32, ink: [f32; 3]) {
+    keyed_words_in(d, legend::last_style(), b, untouched(i), words, size, ink);
+}
+
+/// B1084: the device last used's key glyph `i`, none while the touch screen plays (`legend::touch_now`).
+fn untouched(i: Option<u8>) -> Option<u8> {
+    i.filter(|_| !touch())
+}
+
+/// B1072a: the size up to `size` at which key glyph `i` (in `style`), its gap and `words` fit across `w` in
+/// [`keyed_words_in`] without squeezing the words (a wide key, as Options or Enter, takes much of a narrow pill); no
+/// smaller than 60 % of `size`.
+pub(super) fn keyed_fit(d: &Draw, style: legend::Style, w: f32, i: Option<u8>, words: &str, size: f32) -> f32 {
+    let key = i.map_or(0.0, |i| KEY_H * legend::glyph_aspect(style, i) + KEY_GAP);
+    let need = d.width(words, size) + size * (key + 0.3);
+    size * (w / need.max(1.0)).clamp(0.6, 1.0)
+}
+
+/// [`keyed_words`] in `style` (a player's own device's).
+pub(super) fn keyed_words_in(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4], i: Option<u8>, words: &str, size: f32, ink: [f32; 3]) {
+    let gh = (size * KEY_H).min(h * 0.8);
+    let (kw, gap) = i.map_or((0.0, 0.0), |i| (gh * legend::glyph_aspect(style, i), size * KEY_GAP));
+    let ww = d.width(words, size).min((w - size * 0.3 - kw - gap).max(1.0));
+    let x0 = x + (w - kw - gap - ww) / 2.0;
+    if let Some(i) = i {
+        d.q(Tex::Glyph(style, i), [0.0; 4], [x0, y + (h - gh) / 2.0, kw, gh], WHITE, 128.0);
+    }
+    d.label(words, x0 + kw + gap + ww / 2.0, y + (h - size) / 2.0, size, ww, ink);
 }
 
 /// How a row of tab pills draws: the top bar's (grey, the chosen one yellow) or a header strip's (translucent dark,
@@ -145,7 +226,8 @@ pub(super) enum Tabs {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tabs(d: &mut Draw, [x, y, room]: [f32; 3], words: &[String], style: Tabs, on: Option<usize>, cursor: Option<usize>, caps: Option<(u8, u8)>, dim: [bool; 2], act: impl Fn(usize) -> pointer::Act) -> f32 {
     let (h, gh) = (PILL * PY, 20.0 * PY);
-    let caps = caps.filter(|_| words.len() > 1);
+    // B1084: no button art while the touch screen plays
+    let caps = caps.filter(|_| words.len() > 1 && !touch());
     let gap = 6.0 * PX;
     let ws: Vec<f32> = words.iter().map(|s| tab_w(d, s)).collect();
     let cw = caps.map_or(0.0, |(a, b)| glyph_w(a, gh) + glyph_w(b, gh) + 2.0 * gap);
@@ -342,3 +424,34 @@ pub(super) fn wrap(d: &Draw, s: &str, w: f32, size: f32, max: usize) -> Vec<Stri
     }
     lines
 }
+
+/// B1084: [`legend::touch_now`], the touch screen played last (the tests set it per thread with [`with_touch`]).
+fn touch() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TOUCH.get() {
+        return on;
+    }
+    legend::touch_now()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TOUCH: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// B1102: runs `f` with the touch screen played last or not ([`touch`]), whatever the device was: the tests.
+#[cfg(test)]
+pub(super) fn with_touch<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    let was = TOUCH.replace(Some(on));
+    let out = f();
+    TOUCH.set(was);
+    out
+}
+
+#[cfg(test)]
+#[path = "touch_art_tests.rs"]
+mod touch_art_tests;
+
+#[cfg(test)]
+#[path = "pill_keys_tests.rs"]
+mod pill_keys_tests;

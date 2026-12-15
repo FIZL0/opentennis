@@ -127,6 +127,11 @@ pub fn career(name: &str) -> Option<Career> {
     s.get_or_insert_with(read).get(name).cloned()
 }
 
+/// F114: the careers read again from the save at next use (the cloud save wrote a newer copy).
+pub fn reread() {
+    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 fn read() -> Careers {
     super::save_game::career::read().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }

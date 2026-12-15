@@ -79,7 +79,10 @@ pub(in crate::play) fn board(s: &Summary, sets_to_win: i32, games: i32, players:
         saved: true,
         words: [None; 4],
         tab: None,
+        banner: None,
+        length: None,
         by: None,
+        touch_pill: false,
     };
     let rows = board_rows(sets_to_win, players);
     let top = frame_top(rows);

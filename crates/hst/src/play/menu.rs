@@ -23,9 +23,11 @@
 //! on that Settings screen (or the controller assignment), or with `HST_PAUSE_ASK=1` on the Quit the match? confirm.
 //! `HST_PAUSE_FOR=<seconds>` (P148) closes it again after that long, for pause → play frame logs.
 //! M194 (ours): "Save and Quit" (a local match, or the host's online one; the browser too, M198; F2: in the Quit
-//! confirm) saves the match as its point started (`save_game`) and shows "Match saved" in the dialog's style
-//! (`main_menu/pause.rs` `SavedBox`): the score where it picks up and how to go on; OK fades out to the menu.
-//! `HST_PAUSE_SAVE=1` (with `HST_PAUSE`) saves at once, for `--shot`.
+//! confirm) saves the match as its point started (`save_game`). B1069: the save is written off the main thread
+//! while the screen fades to black in a quarter second under an animated "Saving..." (`hst_play::play::saving`),
+//! then straight on to the menu, the indicator on its loading screen too; only a failed save shows a box ("Not
+//! saved", `main_menu/pause.rs` `SavedBox`, OK back to the dialog). `HST_PAUSE_SAVE=1` (with `HST_PAUSE`) saves at
+//! once, for `--shot`; `HST_SAVE_DELAY=<secs>` holds the write that long (a slow phone's storage).
 //! F108 (ours): with more than one person in the match, a tag over the dialog says who paused, and for half a second
 //! only the pauser's presses work the menu (`pauser.rs`); `HST_PAUSE_BY=<1..4>` (with `HST_PAUSE`) pauses as that seat.
 
@@ -73,8 +75,11 @@ enum Tex {
     /// B671: player `p`'s name in the tag's place, and their character's pill (`plate.rs`), each its whole image.
     Name(usize),
     Chara(usize),
-    /// B671a: the Offbeat rules tab (`rules_tab.rs`), its whole image.
+    /// B671a: the Offbeat rules tab (`rules_tab.rs`), its whole image; F125: the match conditions' chips.
     Rules,
+    /// F125: the court banner and the top bar's match length (`rules_tab.rs`), each its whole image.
+    Banner,
+    Length,
     /// F2: the live stats board's picture `i` (`match_stats::pause_board`), its own image, part and colour.
     Live(usize),
 }
@@ -115,11 +120,8 @@ const SAVE_LABEL: &str = "Save and Quit";
 const NOTES: [&str; 3] = ["Keep this match to continue later", "Drop this match and go to the menu", "Back to the pause menu"];
 const NOTE: usize = 19;
 const NOTE_W: usize = 448;
-/// F108: "P1 paused".."P4 paused" ([`pauser::WORDS`]), set as [`LABEL`] after the notes.
+/// F108: "P1 paused".."P4 paused" ([`pauser::WORDS`]), set as [`LABEL`] after the notes (B1068: the top bar's words).
 const PAUSED_BY: usize = NOTE + NOTES.len();
-/// F108: the who-paused tag's pill over the dialog, and its gap to the box.
-const TAG_W: f32 = 176.0;
-const TAG_GAP: f32 = 8.0;
 /// The dialog's colours (ours, B141): rims, its fill, a pill's fill chosen and not.
 const INK: [f32; 3] = [15.0; 3];
 pub(super) const PANEL: [f32; 3] = [52.0, 44.0, 36.0];
@@ -258,7 +260,11 @@ struct Menu {
     save: bool,
     saving: bool,
     saved: Option<bool>,
-    /// F108: who paused, in a match of more than one person: their tag shows, the others' presses wait out its guard.
+    /// B1069: the fade out is Save and Quit's ([`SAVE_FADE`] ticks, "Saving..." over it); its save is still being
+    /// written off the main thread (`SaveJob`): the match isn't left until it's done.
+    save_out: bool,
+    writing: bool,
+    /// F108, B1068: who paused, in a match of more than one person: their colours show, only their presses count.
     by: Option<pauser::Pauser>,
 }
 
@@ -269,9 +275,6 @@ impl Menu {
 
     /// One tick of the open menu with up/down held; returns the system sound to play.
     fn tick(&mut self, up: bool, down: bool) -> Option<usize> {
-        if let Some(p) = &mut self.by {
-            p.tick();
-        }
         if self.quitting.is_some() {
             self.quitting = self.quitting.map(|t| t + 1);
             return None;
@@ -409,10 +412,15 @@ struct View {
     saved: bool,
     /// B671: each player's name and character pill widths (`plate.rs`), once set: drawn in place of the slot tag.
     words: [Option<[f32; 2]>; 4],
-    /// B671a: the rules tab's size (`rules_tab.rs`) while any Offbeat rule is on.
+    /// B671a: the rules tab's size (`rules_tab.rs`) while any Offbeat rule is on; F125: the match conditions' chips'.
     tab: Option<[f32; 2]>,
+    /// F125: the court banner's size, over the dialog, and the top bar's match length's, once made.
+    banner: Option<[f32; 2]>,
+    length: Option<[f32; 2]>,
     /// F108: the seat that paused, in a match of more than one person: its tag over the dialog.
     by: Option<usize>,
+    /// F134a: the touch pad's Start pill ("Resume") sits over the bar's left end, so the bar's "Paused" stays off.
+    touch_pill: bool,
 }
 
 /// B750: the old pause screen's score board (frame, plates, each set's games, the points), which the Continue screen's
@@ -518,6 +526,8 @@ const GAP: f32 = 24.0;
 const HAND_ROOM: f32 = 56.0;
 const HAND_IN: f32 = 12.0;
 const TAB_GAP: f32 = 8.0;
+/// F125: the court banner's gap over the dialog.
+const BANNER_GAP: f32 = 8.0;
 /// The room kept under the top bar (64 high) and over the key legend's strip, and at the sides.
 const BAR_H: f32 = 64.0;
 const MARGIN: [f32; 2] = [6.0, 16.0];
@@ -536,8 +546,8 @@ struct Around {
 }
 
 /// F2: where the left column (the dialog, the rules tab under it) and the board go: the column left of the board, their
-/// middles level, all of it at one scale `k` (no larger than its own size) centred in the room between the top bar and
-/// the legend's strip, so it keeps its shape at any aspect ratio.
+/// tops level (F134a; their middles when the column is the taller), all of it at one scale `k` (no larger than its own
+/// size) centred in the room between the top bar and the legend's strip, so it keeps its shape at any aspect ratio.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
     col: [f32; 2],
@@ -554,7 +564,8 @@ impl Place {
         for &[x, y, w, h] in board {
             b = (b.0.min(x), b.1.min(y), b.2.max(x + w), b.3.max(y + h));
         }
-        let col = if board.is_empty() { [320.0 - cw / 2.0, 224.0 - ch / 2.0] } else { [b.0 - GAP - cw, (b.1 + b.3) / 2.0 - ch / 2.0] };
+        // F134a: the column's top level with the board's (centred on it only when taller)
+        let col = if board.is_empty() { [320.0 - cw / 2.0, 224.0 - ch / 2.0] } else { [b.0 - GAP - cw, b.1.min((b.1 + b.3) / 2.0 - ch / 2.0)] };
         let (l, t) = ((col[0] - HAND_ROOM).min(b.0), col[1].min(b.1));
         let (r, bottom) = ((col[0] + cw).max(b.2), (col[1] + ch).max(b.3));
         let top = 224.0 - vh / 2.0 + BAR_H + MARGIN[0];
@@ -612,22 +623,11 @@ fn dialog(v: &View) -> (Vec<Quad>, f32, Vec<[f32; 4]>) {
         out.push(quad(note_tex(row), [0.0, 0.0, NOTE_W as f32, 32.0], [BOX_W / 2.0 - w / 2.0, end + NOTE_GAP, w, NOTE_H], UNCHOSEN.map(|c| c + 24.0), 128.0));
     }
     if let Some(r) = pills.get(sel) {
-        out.push(quad(HAND, [0.0, 0.0, 64.0, 32.0], [v.hand_x + r[0] - 48.0 - HAND_IN, r[1] + 8.0, 64.0, 32.0], WHITE, 128.0));
+        // B1068: in the pauser's colour
+        let rgb = v.by.map_or(WHITE, |s| pauser::tint(super::main_menu::COLOURS[s]));
+        out.push(quad(HAND, [0.0, 0.0, 64.0, 32.0], [v.hand_x + r[0] - 48.0 - HAND_IN, r[1] + 8.0, 64.0, 32.0], rgb, 128.0));
     }
     (out, h, pills)
-}
-
-/// B671a: the Offbeat rules tab `[w, h]` with its top-left at `x`, `y`: the board frame's corners, rim and fill around
-/// its words (F2: on its own under the dialog, all four sides).
-fn rules_tab_quads(out: &mut Vec<Quad>, [x, y]: [f32; 2], [w, h]: [f32; 2]) {
-    let quad = |src: [i32; 4], dst| Quad { tex: BOARD, src: src.map(|c| c as f32), dst, rgb: WHITE, alpha: 128.0 };
-    out.push(quad([65, 41, 14, 14], [x + 6.0, y + 6.0, w - 12.0, h - 12.0]));
-    for (u, px, pw) in [(0, x, 16.0), (16, x + 16.0, w - 32.0), (40, x + w - 16.0, 16.0)] {
-        out.push(quad([u, 0, 16, 16], [px, y, pw, 16.0]));
-        out.push(quad([u, 16, 16, 8], [px, y + 16.0, pw, h - 32.0]));
-        out.push(quad([u, 24, 16, 16], [px, y + h - 16.0, pw, 16.0]));
-    }
-    out.push(Quad { tex: Tex::Rules, src: [0.0; 4], dst: [x, y, w, h], rgb: WHITE, alpha: 128.0 });
 }
 
 /// The pause screen: the court dimmed, the top bar and the rules, (F2) the live board with the dialog left of it (the
@@ -643,23 +643,33 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
     q(BAR, [0, 0, 16, 64], r(0, 0, 352, 64), WHITE, 128);
     q(BAR, [16, 0, 32, 64], r(352, 0, 32, 64), WHITE, 128);
     q(BAR, [48, 0, 16, 64], r(384, 0, 256, 64), WHITE, 128);
-    q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128);
-    q(TEXT, [(v.sets_to_win * 2 - 2) * 16, 40, 16, 24], r(176, 24, 16, 24), [127.0, 59.0, 59.0], 128);
-    // F115: "1 set", "1 game": the word without its "s"
-    let (set_w, game_w) = (if v.sets_to_win == 1 { SET_W } else { 56 }, if v.games == 1 { GAME_W } else { 104 });
-    q(TEXT, [0, 64, set_w, 24], r(192, 24, set_w, 24), WHITE, 128);
-    q(TEXT, [(v.games - 1) * 16, 40, 16, 24], r(248, 24, 16, 24), [127.0, 97.0, 24.0], 128);
-    q(TEXT, [0, 88, game_w, 24], r(264, 24, game_w, 24), WHITE, 128);
+    match v.by {
+        _ if v.touch_pill => {}
+        // B1068: "P2 paused" in the pauser's colour, 24 px high as the rules, its middle where "Paused" is wide
+        Some(s) => q(Tex::Own(PAUSED_BY + s), [0, 0, 256, 32], TOP_WORDS, super::main_menu::COLOURS[s], 128),
+        None => q(TEXT, [0, 0, 64, 32], r(24, 16, 64, 32), WHITE, 128),
+    }
+    if let Some([w, h]) = v.length {
+        // F125 (K29's T2): "1 Set 4 Games" in the court banner's gold and cyan, where the sheet's digits and words were
+        q(Tex::Length, [0; 4], [176.0, 25.0, w, h], WHITE, 128);
+    } else {
+        q(TEXT, [(v.sets_to_win * 2 - 2) * 16, 40, 16, 24], r(176, 24, 16, 24), [127.0, 59.0, 59.0], 128);
+        // F115: "1 set", "1 game": the word without its "s"
+        let (set_w, game_w) = (if v.sets_to_win == 1 { SET_W } else { 56 }, if v.games == 1 { GAME_W } else { 104 });
+        q(TEXT, [0, 64, set_w, 24], r(192, 24, set_w, 24), WHITE, 128);
+        q(TEXT, [(v.games - 1) * 16, 40, 16, 24], r(248, 24, 16, 24), [127.0, 97.0, 24.0], 128);
+        q(TEXT, [0, 88, game_w, 24], r(264, 24, game_w, 24), WHITE, 128);
+    }
     // B293 (ours): the court in the rules' yellow over the umpire, right of the rules, the court on the bar above its rim, the umpire under it
     q(COURT, [0, 0, 256, 32], r(408, 3, 192, 24), [127.0, 110.0, 40.0], 128);
     q(UMPIRE, [0, 0, 256, 32], r(424, 34, 160, 20), WHITE, 128);
 
     let (dialog, box_h, pills) = dialog(v);
     let tab = v.tab;
-    let cw = tab.map_or(BOX_W, |t| t[0].max(BOX_W));
-    // F108: who paused, a tag over the dialog (in the column, so it scales with it)
-    let top = if v.by.is_some() { PILL_H + TAG_GAP } else { 0.0 };
-    let ch = top + box_h + tab.map_or(0.0, |t| TAB_GAP + t[1]);
+    // F125: the court banner over the dialog, the match conditions' chips under it
+    let cw = [tab, v.banner].iter().flatten().fold(BOX_W, |w, t| w.max(t[0]));
+    let dy = v.banner.map_or(0.0, |b| b[1] + BANNER_GAP);
+    let ch = dy + box_h + tab.map_or(0.0, |t| TAB_GAP + t[1]);
     let place = Place::new(&at.board, [cw, ch], at.vis);
     out.extend(at.board.iter().enumerate().map(|(i, &dst)| Quad { tex: Tex::Live(i), src: [0.0; 4], dst: place.map(dst), rgb: WHITE, alpha: 128.0 }));
     let dim = |out: &mut Vec<Quad>, alpha: i32| out.push(Quad { tex: DIM, src: [0.0, 0.0, 8.0, 8.0], dst: [0.0, 0.0, 640.0, 448.0], rgb: [0.0; 3], alpha: alpha as f32 });
@@ -672,36 +682,22 @@ fn scene(v: &View, at: &Around) -> (Vec<Quad>, Vec<[f32; 4]>) {
         return (out, Vec::new());
     }
     let dx = (cw - BOX_W) / 2.0;
-    if let Some(seat) = v.by {
-        out.extend(tag(seat).into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1], q.dst[2], q.dst[3]]), ..q }));
+    if let Some([w, h]) = v.banner {
+        out.push(Quad { tex: Tex::Banner, src: [0.0; 4], dst: place.col([(cw - w) / 2.0, 0.0, w, h]), rgb: WHITE, alpha: 128.0 });
     }
-    out.extend(dialog.into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1] + top, q.dst[2], q.dst[3]]), ..q }));
-    if let Some(t) = tab {
-        let mut quads = Vec::new();
-        rules_tab_quads(&mut quads, [(cw - t[0]) / 2.0, top + box_h + TAB_GAP], t);
-        out.extend(quads.into_iter().map(|q| Quad { dst: place.col(q.dst), ..q }));
+    out.extend(dialog.into_iter().map(|q| Quad { dst: place.col([q.dst[0] + dx, q.dst[1] + dy, q.dst[2], q.dst[3]]), ..q }));
+    if let Some([w, h]) = tab {
+        out.push(Quad { tex: Tex::Rules, src: [0.0; 4], dst: place.col([(cw - w) / 2.0, dy + box_h + TAB_GAP, w, h]), rgb: WHITE, alpha: 128.0 });
     }
     if let Some(t) = v.fade {
         dim(&mut out, (128 * t / 60).min(128));
     }
-    (out, pills.into_iter().map(|[x, y, w, h]| place.col([x + dx, y + top, w, h])).collect())
+    (out, pills.into_iter().map(|[x, y, w, h]| place.col([x + dx, y + dy, w, h])).collect())
 }
 
-/// F108: the who-paused tag in the dialog's units (its top-left at 0, 0, the box's width): a pill in the seat's
-/// colour with "P2 paused" on it, the menus' hand in that colour pointing at it as at a chosen row.
-fn tag(seat: usize) -> Vec<Quad> {
-    let colour = super::main_menu::COLOURS[seat];
-    let r = [(BOX_W - TAG_W) / 2.0, 0.0, TAG_W, PILL_H];
-    let mut out: Vec<Quad> = [INK, WHITE, colour]
-        .into_iter()
-        .enumerate()
-        .flat_map(|(i, rgb)| super::pill::pill_pieces(i, r).into_iter().map(move |(src, dst)| Quad { tex: PILL, src, dst, rgb, alpha: 128.0 }))
-        .collect();
-    let (w, h) = (256.0 * FIT, 32.0 * FIT);
-    out.push(Quad { tex: Tex::Own(PAUSED_BY + seat), src: [0.0, 0.0, 256.0, 32.0], dst: [r[0] + (r[2] - w) / 2.0, r[1] + (r[3] - h) / 2.0, w, h], rgb: WHITE, alpha: 128.0 });
-    out.push(Quad { tex: HAND, src: [0.0, 0.0, 64.0, 32.0], dst: [r[0] - 48.0, r[1] + 8.0, 64.0, 32.0], rgb: pauser::hand_tint(colour), alpha: 128.0 });
-    out
-}
+/// B1068: where "P1 paused".."P4 paused" go on the top bar (its 256×32 sheet at 24 px high, the words centred), their
+/// left end about where "Paused" starts.
+const TOP_WORDS: [f32; 4] = [-12.0, 20.0, 192.0, 24.0];
 
 /// The match HUD's root nodes, hidden under the pause and result screens. Not B5b's composite node (aimed at its own
 /// output camera): it draws the whole frame, and hiding it leaves the clear colour (the "blue screen").
@@ -774,6 +770,7 @@ pub fn plugin(app: &mut App) {
         // B179: the main menus' 3D hand (`cursor.ani`) points here and on the Settings screens over the match
         .add_systems(Startup, super::main_menu::cursor::setup)
         .add_systems(Update, super::main_menu::cursor::tick.after(draw))
+        .add_systems(Update, hand_camera.after(super::main_menu::cursor::tick))
         .add_systems(Last, super::main_menu::cursor::show);
     super::main_menu::pause::plugin(app);
     super::main_menu::legend::plugin(app);
@@ -835,6 +832,8 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
     if let Some(u) = &umpire_mod {
         umpire = super::main_menu::pause::umpire_caption(&u.0.name);
     }
+    // F125: the court banner's name and surface (`rules_tab.rs`)
+    commands.insert_resource(rules_tab::Venue { name: court.clone(), court: args.stage.map_or(args.court, |s| s as usize) });
     art.push(super::main_menu::pause::label(&mut iso, &mut images, &court));
     art.push(super::main_menu::pause::label(&mut iso, &mut images, &umpire));
     art.push(super::main_menu::pause::label(&mut iso, &mut images, SAVE_LABEL));
@@ -844,6 +843,7 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
     for s in pauser::WORDS {
         art.push(super::main_menu::pause::label(&mut iso, &mut images, s));
     }
+    commands.insert_resource(SavingWords(super::main_menu::pause::label(&mut iso, &mut images, SAVING_WORDS)));
     let bank = SoundBank::load(&mut iso, "SND/SE/SYS/SYS_SE00.XB", "data/sound/SE/sys/sys_se00.hd").map(Arc::new);
     commands.insert_resource(Art(art, bank));
     commands
@@ -892,11 +892,11 @@ fn step(
     bind: Option<Res<super::controls::Bindings>>,
     (hits, mut board, slots, mut pause_by): (Res<Hits>, ResMut<PauseBoard>, Res<super::controls::PadSlots>, ResMut<super::front_end::PausedBy>),
 ) {
-    // F108: each device's seat (the keyboard's, the pointer's with it); while the pauser's guard runs, only theirs count
+    // F108: each device's seat (the keyboard's, the pointer's with it); B1068: while the pause is open, only the pauser's count
     let key_seat = slots.keys();
     let pad_seat = |e: Entity| slots.0.iter().position(|s| *s == Some(e));
-    let guard = menu.by.filter(|_| menu.open);
-    let lets = |seat: Option<usize>| guard.is_none_or(|p| p.lets(seat));
+    let (by, open) = (menu.by, menu.open);
+    let lets = |seat: Option<usize>| pauser::gate(by, open, seat);
     let keys_on = lets(key_seat);
     let readable = || gamepads.iter().filter(|(e, g)| super::controls::readable(g) && lets(pad_seat(*e))).map(|(_, g)| g);
     let any = |b: GamepadButton| readable().any(|g| g.just_pressed(b));
@@ -960,18 +960,16 @@ fn step(
             }
             // ponytail: the fixed clock runs on but never reaches a step; the overstep is thrown away on closing
             fixed.set_timestep(Duration::from_secs(1 << 20));
+            // B1139: the frame it opens is drawn from this pause's state too (board, rows), not a half-set one
+            frame_state(&mut menu, &mut board, settings.open, net.as_deref());
         }
         return;
     }
-    // F2: the live board beside the dialog the whole time it's up, not under its Settings screens
-    board.open = !settings.open;
+    frame_state(&mut menu, &mut board, settings.open, net.as_deref());
     if settings.open {
         spent(&mut pads);
         return;
     }
-    // M124: online too (concept: with any local player), its own seats only
-    menu.local = net.as_ref().is_none_or(|np| !np.lock.mine.is_empty());
-    menu.save = can_save(net.as_deref().map(|np| np.me.as_str()));
     let pill = |p: Vec2| hits.0.iter().position(|&[x, y, w, h]| (x..x + w).contains(&p.x) && (y..y + h).contains(&p.y));
     // B221: the mouse over a pill moves the hand there; a right click is Back (a click or tap off the pills does
     // nothing: a phone's swipe for its control centre unpaused the match)
@@ -1031,7 +1029,7 @@ fn step(
     if std::mem::take(&mut menu.seats) {
         settings.open_seats();
     }
-    if menu.quitting.is_some_and(|t| t >= 60) {
+    if menu.quitting.is_some_and(|t| t >= 60) && !menu.save_out {
         exit.write(AppExit::Success);
     }
     if !menu.open {
@@ -1044,6 +1042,32 @@ fn step(
         let over = fixed.overstep();
         fixed.discard_overstep(over);
     }
+}
+
+/// B1139: what every frame of the open pause screen is drawn from, set before it's drawn (the frame it opens included):
+/// F2 the live board beside the dialog, not under its Settings screens; M124 "Controllers" online too (with any local
+/// player), its own seats only; M194 "Save and Quit" where this machine can save.
+fn frame_state(menu: &mut Menu, board: &mut PauseBoard, settings_open: bool, net: Option<&super::netplay::Netplay>) {
+    board.open = !settings_open;
+    menu.local = net.is_none_or(|np| !np.lock.mine.is_empty());
+    menu.save = can_save(net.map(|np| np.me.as_str()));
+}
+
+/// B1139: the hand's camera on the frame `draw` first shows the hand, before the frame's visibility is worked out:
+/// turned on later (`cursor::show`, in `Last`) it sees nothing that frame and the pause opens without its hand.
+fn hand_camera(cursor: Option<Res<super::main_menu::cursor::Cursor>>, slots: Query<(&ImageNode, &Visibility), With<Slot>>, mut cam: Query<&mut Camera, With<super::main_menu::cursor::CursorCamera>>) {
+    let Some(cursor) = cursor else { return };
+    if let Ok(mut cam) = cam.single_mut()
+        && !cam.is_active
+        && shows(&cursor.image, slots.iter())
+    {
+        cam.is_active = true;
+    }
+}
+
+/// B1139: a slot is set to show `image` this frame (its `Visibility`, not yet propagated).
+fn shows<'a>(image: &Handle<Image>, mut slots: impl Iterator<Item = (&'a ImageNode, &'a Visibility)>) -> bool {
+    slots.any(|(img, vis)| img.image == *image && *vis != Visibility::Hidden)
 }
 
 /// P148: `HST_PAUSE_FOR=<seconds>` (with `HST_PAUSE`) presses Start that long after the timed pause opened, once: a
@@ -1060,59 +1084,94 @@ fn can_save(host: Option<&str>) -> bool {
     host.is_none_or(|me| me == "host")
 }
 
-/// M194: the score where a save picks up, from the left team's side: `who`, each set's games (`past` the sets played,
-/// then the set in play) and the point, as "Carol 6-4 4-2, 30-15.".
-fn score_line(who: &str, past: &[[i32; 2]], s: &super::save_game::Summary) -> String {
-    let games: Vec<String> = past.iter().chain([&s.games]).map(|g| format!("{}-{}", g[0], g[1])).collect();
-    let call = |p: i32| ["0", "15", "30", "40"][p.clamp(0, 3) as usize];
-    let [a, b] = s.points;
-    let point = if s.tiebreak {
-        format!("{a}-{b}")
-    } else if s.deuce {
-        "40-40".into()
-    } else if s.advantage {
-        (if a > b { "Ad-40" } else { "40-Ad" }).into()
-    } else {
-        format!("{}-{}", call(a), call(b))
-    };
-    format!("{who} {}, {point}.", games.join(" "))
+/// B1069: Save and Quit's fade to black, in ticks: short, the save written behind it.
+const SAVE_FADE: i32 = 15;
+/// B1069: the words over Save and Quit's wait, and their sheet (`setup`).
+const SAVING_WORDS: &str = "Saving...";
+#[derive(Resource)]
+struct SavingWords(Handle<Image>);
+
+/// B1069: the save being written off the main thread, with the "Saving..." indicator over the fade.
+#[derive(Resource)]
+struct SaveJob {
+    writing: super::save_game::Writing,
+    indicator: Entity,
 }
 
-/// M194: "Save and Quit" chosen: the match saved as its point started (`save_game`), then the "Match saved" box.
+/// B1069: Save and Quit's fade is through and its save written: time to leave the match.
+fn save_quit_due(m: &Menu) -> bool {
+    m.save_out && !m.writing && m.quitting.is_some_and(|t| t >= SAVE_FADE)
+}
+
+/// M194, B1069: "Save and Quit" chosen: the match captured as its point started (`save_game`), then written off the
+/// main thread while the screen fades to black under "Saving..." and goes straight on to the menu (its loading screen
+/// says "Saving..." too). No point to pick up from yet, or the write failed: the "Not saved" box. Each step's time is
+/// logged ("save and quit: ...").
 fn save_match(w: &mut World) {
     use super::save_game::{self, Mode, Saves};
-    if !w.get_resource::<Menu>().is_some_and(|m| m.saving) {
+    use hst_play::play::saving;
+    let Some(m) = w.get_resource::<Menu>() else { return };
+    if m.save_out {
+        return save_quit_wait(w);
+    }
+    if !m.saving {
         return;
     }
+    let at = std::time::Instant::now();
+    info!("save and quit: picked at {:.2} s", crate::stall::since_start());
     let mode = if w.contains_resource::<super::netplay::Netplay>() { Mode::Online } else { Mode::Local };
     // M198: the flags the match was started with, so Continue can start it again
     let flags = w.get_resource::<save_game::StartFlags>().map_or_else(Vec::new, |f| f.0.clone());
-    let save = save_game::capture(w, mode, flags).ok_or_else(|| "The match has no point to pick up from yet.".to_string());
-    let save = save.and_then(|s| Saves::user().write(&s).map(|_| s));
-    let lines = match &save {
-        Ok(s) => {
-            // the left team by character (a mod by its own name), each set before the one in play
-            let n = w.resource::<Game>().players.len();
-            let args = w.resource::<Args>();
-            let mods = w.get_resource::<crate::mods::MatchMod>();
-            let who: Vec<String> = (0..n).step_by(2).map(|p| plate::character(args, mods, p)).collect();
-            let sc = &w.resource::<Game>().score;
-            let played = (s.head.summary.sets[0] + s.head.summary.sets[1]).clamp(0, sc.set_games[0].len() as i32) as usize;
-            let past: Vec<[i32; 2]> = (0..played).map(|c| [sc.set_games[0][c], sc.set_games[1][c]]).collect();
-            let score = score_line(&who.join(" & "), &past, &s.head.summary);
-            // M199: an online one is hosted again (its lobby offers it to the same players)
-            let how = if mode == Mode::Online { "Host it again from Continue;" } else { "Continue it from the main menu;" };
-            vec!["Match saved".into(), score, how.into(), "it picks up at the start of this point.".into()]
-        }
-        Err(e) => {
-            warn!("pause: the match wasn't saved: {e}");
-            vec!["Not saved".into(), "The match couldn't be saved:".into(), e.clone()]
-        }
+    let Some(save) = save_game::capture(w, mode, flags) else {
+        return not_saved(w, "The match has no point to pick up from yet.");
     };
+    info!("save and quit: match captured in {:.1} ms", at.elapsed().as_secs_f64() * 1000.0);
+    let words = w.get_resource::<SavingWords>().map(|s| s.0.clone()).unwrap_or_default();
+    let indicator = saving::spawn(w, words, None, FADE_Z + 1);
+    let writing = save_game::Writing::start(Saves::user(), save);
+    w.insert_resource(SaveJob { writing, indicator });
     let mut m = w.resource_mut::<Menu>();
-    (m.saving, m.saved, m.hand) = (false, Some(save.is_ok()), Hand::default());
+    (m.saving, m.save_out, m.writing, m.quitting, m.hand) = (false, true, true, Some(0), Hand::default());
+    save_quit_wait(w);
+}
+
+/// B1069: Save and Quit's wait: the write landing (failed: the "Not saved" box), then once the fade's through the way
+/// back to the menu, quick and with "Saving..." on its loading screen.
+fn save_quit_wait(w: &mut World) {
+    use hst_play::play::saving;
+    if w.resource::<Menu>().writing {
+        let Some(r) = w.get_resource_mut::<SaveJob>().and_then(|mut j| j.writing.poll()) else { return };
+        w.resource_mut::<Menu>().writing = false;
+        if let Err(e) = r {
+            let job = w.remove_resource::<SaveJob>().expect("save job");
+            w.despawn(job.indicator);
+            let mut m = w.resource_mut::<Menu>();
+            (m.save_out, m.quitting) = (false, None);
+            return not_saved(w, &e);
+        }
+    }
+    if !save_quit_due(w.resource::<Menu>()) {
+        return;
+    }
+    if let Some(job) = w.remove_resource::<SaveJob>() {
+        info!("save and quit: leaving the match at {:.2} s", crate::stall::since_start());
+        let words = w.get_resource::<SavingWords>().map(|s| s.0.clone()).unwrap_or_default();
+        // the same indicator on the loading screen, its dots going on where they were
+        let since = saving::since(w, job.indicator).unwrap_or_else(|| saving::now(w));
+        hst_play::mode::back_covered(w, move |w, cover| {
+            saving::spawn_since(w, words, Some(cover), 0, since);
+        });
+    }
+    w.write_message(AppExit::Success);
+}
+
+/// M194: the "Not saved" box, with why.
+fn not_saved(w: &mut World, why: &str) {
+    warn!("pause: the match wasn't saved: {why}");
+    let mut m = w.resource_mut::<Menu>();
+    (m.saving, m.saved, m.hand) = (false, Some(false), Hand::default());
     let mut b = w.resource_mut::<SavedBox>();
-    (b.lines, b.tapped) = (lines, false);
+    (b.lines, b.tapped) = (vec!["Not saved".into(), "The match couldn't be saved:".into(), why.into()], false);
 }
 
 fn draw(
@@ -1175,14 +1234,17 @@ fn draw(
             sel: menu.sel,
             // B179: the 3D hand wags in place (`cursor.ani`) as on the main menus; `hsm_yubi` swings
             hand_x: if cursor.is_some() { 0.0 } else { menu.hand.x },
-            fade: menu.quitting,
+            fade: menu.quitting.map(|t| if menu.save_out { t * 60 / SAVE_FADE } else { t }),
             ask: menu.ask,
             local: menu.local,
             save: menu.save,
             saved: menu.saved.is_some(),
             words: std::array::from_fn(|p| if p < n { plates.widths(p) } else { None }),
             tab: rules.size(),
+            banner: rules.banner_size(),
+            length: rules.length_size(),
             by: menu.by.map(|p| p.seat),
+            touch_pill: super::touch_pad::row_drawn(),
         };
         let (quads, pills) = scene(&view, &Around { board: board.quads.iter().map(|q| q.dst).collect(), vis });
         hits.0 = pills;
@@ -1205,6 +1267,8 @@ fn draw(
             (_, Tex::Name(p)) => plates.name[p].as_ref().map_or_else(Handle::default, |w| w.0.clone()),
             (_, Tex::Chara(p)) => plates.chara[p].as_ref().map_or_else(Handle::default, |w| w.0.clone()),
             (_, Tex::Rules) => rules.tab.as_ref().map_or_else(Handle::default, |t| t.0.clone()),
+            (_, Tex::Banner) => rules.banner.as_ref().map_or_else(Handle::default, |t| t.0.clone()),
+            (_, Tex::Length) => rules.length.as_ref().map_or_else(Handle::default, |t| t.0.clone()),
             (_, Tex::Live(k)) => match board.quads.get(k) {
                 Some(b) => b.image.clone(),
                 None => {
@@ -1219,7 +1283,7 @@ fn draw(
         };
         let [u, v, w, h] = quad.src;
         // B160: a face is its whole image (INPANE's 64×64, or a baked one's larger square)
-        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Rules) && three_d.is_none()).then(|| Rect::new(u, v, u + w, v + h));
+        img.rect = (!matches!(quad.tex, Tex::Face(_) | Tex::Name(_) | Tex::Chara(_) | Tex::Rules | Tex::Banner | Tex::Length) && three_d.is_none()).then(|| Rect::new(u, v, u + w, v + h));
         let [r, g, b] = quad.rgb.map(|c| c / 128.0);
         img.color = Color::srgba(r, g, b, quad.alpha / 128.0);
         // F2: the board's pictures as it set them
@@ -1240,7 +1304,7 @@ fn draw(
         }
         // widescreen: the dimmer and the top bar span the window, "Paused" and the rules keep to its left
         // B293: the court and umpire pinned to the window's right, under the bar's right end
-        let anchor = if [DIM, BAR, TEXT].contains(&quad.tex) {
+        let anchor = if [DIM, BAR, TEXT, Tex::Length].contains(&quad.tex) || pauser::top_words(quad.tex, PAUSED_BY) {
             Anchor::Span
         } else if [COURT, UMPIRE].contains(&quad.tex) {
             Anchor::Sides
@@ -1285,7 +1349,10 @@ mod tests {
             saved: false,
             words: [None; 4],
             tab: None,
+            banner: None,
+            length: None,
             by: None,
+            touch_pill: false,
         }
     }
 
@@ -1318,6 +1385,33 @@ mod tests {
         assert_eq!((s.shot, s.serve, s.emote), (None, false, None));
     }
 
+    /// B1139: the frame a pause opens is drawn from this pause's state, as every frame after it: the live board open (not
+    /// last pause's closed one, which drew the old centred dialog without it), "Controllers" and "Save and Quit" set
+    /// (not `Menu::opened`'s defaults); under its Settings screens no board. And the hand's camera goes on for a hand
+    /// set to show this frame, before its visibility is propagated (`cursor::show` is too late for the first frame).
+    #[test]
+    fn first_frame_is_this_pause() {
+        let mut board = PauseBoard::default();
+        let mut m = Menu::opened();
+        frame_state(&mut m, &mut board, false, None);
+        assert!(board.open && m.local && m.save, "board, Controllers and Save and Quit on the first frame");
+        let first = scene(&View { local: m.local, save: m.save, ..view() }, &around(SCREENS[0]));
+        for _ in 0..5 {
+            m.tick(false, false);
+        }
+        frame_state(&mut m, &mut board, false, None);
+        let later = scene(&View { local: m.local, save: m.save, ..view() }, &around(SCREENS[0]));
+        assert_eq!(first.0.iter().map(|q| (q.tex, q.dst)).collect::<Vec<_>>(), later.0.iter().map(|q| (q.tex, q.dst)).collect::<Vec<_>>());
+        assert_eq!(first.1, later.1, "the same pills");
+        frame_state(&mut m, &mut board, true, None);
+        assert!(!board.open, "no board under Settings");
+        let hand: Handle<Image> = Handle::default();
+        let other = ImageNode::new(Handle::Uuid(bevy::asset::uuid::Uuid::from_u128(7), default()));
+        let node = ImageNode::new(hand.clone());
+        assert!(!shows(&hand, [(&node, &Visibility::Hidden), (&other, &Visibility::Inherited)].into_iter()));
+        assert!(shows(&hand, [(&other, &Visibility::Hidden), (&node, &Visibility::Inherited)].into_iter()));
+    }
+
     /// P61: the match crate reaches this screen only through `front_end`; a bare world is never paused.
     #[test]
     fn the_match_pauses_through_the_front_end() {
@@ -1336,10 +1430,11 @@ mod tests {
         assert!(!front_end::paused(&w));
     }
 
-    /// F108: a peer's pause carries who paused: the screen shows their tag, this machine's players wait out the guard
-    /// (its menu ticks count it down), and the next pause without one (a background, a lone player) has none.
+    /// F108, B1068: a peer's pause carries who paused and keeps them in charge the whole pause; the next pause without
+    /// one (a background, a lone player) has none. Drawn: "P2 paused" in 2P's colour in place of "Paused", the one
+    /// hand in it, no tag over the dialog.
     #[test]
-    fn a_peer_pause_names_the_pauser_and_guards() {
+    fn pauser_from_a_peer_and_its_colours() {
         use super::super::front_end;
         let mut w = World::new();
         w.insert_resource(Menu::default());
@@ -1349,20 +1444,64 @@ mod tests {
         front_end::set_paused(&mut w, true);
         let by = w.resource::<Menu>().by.expect("the pauser");
         assert_eq!(by.seat, 1);
-        assert!(by.lets(Some(1)) && !by.lets(Some(0)));
         let mut m = w.resource_mut::<Menu>();
-        for _ in 0..pauser::GUARD {
+        for _ in 0..600 {
             m.tick(false, false);
         }
-        assert!(m.by.unwrap().lets(Some(0)), "free after the guard");
+        assert!(pauser::gate(m.by, m.open, Some(1)) && !pauser::gate(m.by, m.open, Some(0)), "still the pauser's after 10 s");
         front_end::set_paused(&mut w, false);
         front_end::set_paused(&mut w, true);
         assert_eq!(w.resource::<Menu>().by, None);
-        // the pauser's tag over the dialog, the dialog moved down under it
         let (plain, _) = scene(&view(), &around(SCREENS[0]));
-        let (tagged, _) = scene(&View { by: Some(1), ..view() }, &around(SCREENS[0]));
-        assert!(tagged.iter().any(|q| q.tex == Tex::Own(PAUSED_BY + 1)) && !plain.iter().any(|q| matches!(q.tex, Tex::Own(k) if k >= PAUSED_BY)));
-        assert_eq!(tagged.iter().filter(|q| q.tex == HAND).count(), 2);
+        let (by2, _) = scene(&View { by: Some(1), ..view() }, &around(SCREENS[0]));
+        let words = |qs: &[Quad]| qs.iter().filter(|q| matches!(q.tex, Tex::Own(k) if k >= PAUSED_BY)).map(|q| (q.tex, q.dst, q.rgb)).collect::<Vec<_>>();
+        let orange = super::super::main_menu::COLOURS[1];
+        assert_eq!(words(&plain), []);
+        assert_eq!(words(&by2), [(Tex::Own(PAUSED_BY + 1), TOP_WORDS, orange)], "only the top bar's words");
+        let paused = |qs: &[Quad]| qs.iter().any(|q| q.tex == TEXT && q.src == [0.0, 0.0, 64.0, 32.0]);
+        assert!(paused(&plain) && !paused(&by2), "\"P2 paused\" in place of \"Paused\"");
+        // F134a: under the touch pad's Start pill ("Resume") the bar shows neither
+        for v in [View { touch_pill: true, ..view() }, View { touch_pill: true, by: Some(1), ..view() }] {
+            let (qs, _) = scene(&v, &around(SCREENS[0]));
+            assert!(!paused(&qs) && words(&qs).is_empty(), "one word at the top left, the pill's");
+        }
+        let hands = |qs: &[Quad]| qs.iter().filter(|q| q.tex == HAND).map(|q| (q.dst, q.rgb)).collect::<Vec<_>>();
+        let (h_plain, h2) = (hands(&plain), hands(&by2));
+        assert_eq!((h_plain.len(), h2.len()), (1, 1), "one hand");
+        assert_eq!((h_plain[0].0, h_plain[0].1, h2[0].0, h2[0].1), (h_plain[0].0, WHITE, h_plain[0].0, pauser::tint(orange)), "same place, 2P's colour");
+        assert_eq!(by2.iter().filter(|q| q.tex == PILL).count(), plain.iter().filter(|q| q.tex == PILL).count(), "no tag's pill");
+    }
+
+    /// B1068: a second (third, fourth) player's ✕, ○, Start and up/down a second and more into 2P's pause neither move
+    /// the hand nor choose nor resume; 2P's own still do. `step`'s gate drops the press before the menu sees it.
+    #[test]
+    fn pauser_others_cannot_work_the_menu() {
+        let mut m = Menu::opened();
+        m.by = Some(pauser::Pauser::new(1));
+        for _ in 0..60 {
+            m.tick(false, false);
+        }
+        for seat in [0, 2, 3] {
+            let lets = pauser::gate(m.by, m.open, Some(seat));
+            for (up, down) in [(true, false), (false, true)] {
+                for _ in 0..40 {
+                    m.tick(up && lets, down && lets);
+                }
+                assert_eq!(m.sel, 0, "{seat}P's up/down");
+            }
+            m.confirm |= lets;
+            m.cancel |= lets;
+            m.start |= lets;
+            m.tick(false, false);
+            assert!(m.open && m.ask.is_none() && !m.settings && !m.seats, "{seat}P's ✕ / ○ / Start");
+        }
+        let lets = pauser::gate(m.by, m.open, Some(1));
+        m.tick(false, lets);
+        assert_eq!(m.sel, 1, "2P's down moves the hand");
+        m.tick(false, false);
+        m.confirm |= lets;
+        m.tick(false, false);
+        assert!(m.settings || m.seats || m.ask.is_some() || !m.open, "2P's ✕ chooses");
     }
 
     /// Slot 3's pause (doubles, one set to 4 games, 0-0): the rules digits on the top bar, the court and umpire; the old
@@ -1410,18 +1549,19 @@ mod tests {
         assert_eq!((plate::who(4, Some("Ryan")), plate::who(0, Some("Ryan")), plate::who(1, None)), ("COM".into(), "Ryan".into(), "2P".into()));
     }
 
-    /// F2: the dialog left of the board, their middles level, the hand's room inside the screen; all of it at one
+    /// F2: the dialog left of the board, their tops level (F134a), the hand's room inside the screen; all of it at one
     /// scale, no larger than its own size, between the top bar and the legend's strip, at 16:9, 4:3 and 21:9, with
-    /// or without the rules tab (under the dialog, clear of it) or the confirm; the pills' rects are the pills drawn.
+    /// or without the rules tab (under the dialog, clear of it), F125's court banner (over it, clear of it) or the
+    /// confirm; the pills' rects are the pills drawn.
     #[test]
     fn fits_any_screen() {
         for vis in SCREENS {
-            for tab in [None, Some([300.0, 21.0]), Some([420.0, 81.0])] {
+            for (tab, banner) in [(None, None), (Some([300.0, 21.0]), Some([310.0, 48.0])), (Some([420.0, 81.0]), None), (Some([180.0, 23.0]), Some([150.0, 48.0]))] {
                 for (ask, save, local) in [(None, false, false), (None, true, true), (Some(0), true, false), (Some(1), false, true)] {
-                    let v = View { ask, save, local, tab, ..view() };
+                    let v = View { ask, save, local, tab, banner, length: Some([170.0, 23.0]), ..view() };
                     let (qs, pills) = scene(&v, &around(vis));
                     let (l, t) = (320.0 - vis[0] / 2.0, 224.0 - vis[1] / 2.0);
-                    let drawn: Vec<_> = qs.iter().filter(|q| !matches!(q.tex, DIM | BAR | TEXT | COURT | UMPIRE)).map(|q| q.dst).collect();
+                    let drawn: Vec<_> = qs.iter().filter(|q| !matches!(q.tex, DIM | BAR | TEXT | COURT | UMPIRE | Tex::Length)).map(|q| q.dst).collect();
                     for [x, y, w, h] in &drawn {
                         assert!(*x >= l + 7.9 && x + w <= l + vis[0] - 7.9, "{vis:?} {x} {w}");
                         assert!(*y >= t + 64.0 && y + h <= t + vis[1] - 15.9, "{vis:?} {y} {h}");
@@ -1441,6 +1581,16 @@ mod tests {
                         let bottom = pill.iter().map(|d| d[1] + d[3]).fold(0.0, f32::max);
                         assert!(tab[1] >= bottom + TAB_GAP * k - 0.01);
                     }
+                    let b = qs.iter().find(|q| q.tex == Tex::Banner).map(|q| q.dst);
+                    assert_eq!(b.is_some(), banner.is_some());
+                    if let Some(b) = b {
+                        let top = pill.iter().map(|d| d[1]).fold(f32::MAX, f32::min);
+                        assert!(b[1] + b[3] + BANNER_GAP * k <= top + 0.01, "{vis:?} the banner over the box");
+                    }
+                    // F134a: the column's top (banner, else the box) level with the board's
+                    let col_top = b.map_or_else(|| pill.iter().map(|d| d[1]).fold(f32::MAX, f32::min) - FIRST.min(ASK_FIRST) * k, |b| b[1]);
+                    let board_top = live.iter().map(|d| d[1]).fold(f32::MAX, f32::min);
+                    assert!(col_top <= board_top + 0.01, "{vis:?} {col_top} {board_top}");
                 }
             }
         }
@@ -1641,15 +1791,19 @@ mod tests {
         assert_eq!((can_save(None), can_save(Some("host")), can_save(Some("g"))), (!cfg!(target_arch = "wasm32"), !cfg!(target_arch = "wasm32"), false));
     }
 
-    /// M194: the box's score from the left team's side, each set then the point.
+    /// B1069: Save and Quit leaves after its short fade only once the save is written, never through the 60-tick
+    /// fade or the "Match saved" box; the fade it draws still reaches black.
     #[test]
-    fn saved_score_line() {
-        use super::super::save_game::Summary;
-        let s = Summary { games: [4, 2], points: [2, 1], sets: [1, 0], ..default() };
-        assert_eq!(score_line("Carol", &[[6, 4]], &s), "Carol 6-4 4-2, 30-15.");
-        let s = Summary { points: [3, 3], deuce: true, ..default() };
-        assert_eq!(score_line("Carol & Will", &[], &s), "Carol & Will 0-0, 40-40.");
-        assert_eq!(score_line("A", &[], &Summary { points: [3, 4], advantage: true, ..default() }), "A 0-0, 40-Ad.");
-        assert_eq!(score_line("A", &[], &Summary { games: [6, 6], points: [5, 3], tiebreak: true, ..default() }), "A 6-6, 5-3.");
+    fn save_and_quit_leaves_once_written() {
+        let mut m = Menu { save_out: true, writing: true, quitting: Some(0), ..Menu::opened() };
+        for _ in 0..SAVE_FADE {
+            assert_eq!(m.tick(false, false), None);
+        }
+        assert!(!save_quit_due(&m), "still writing");
+        m.writing = false;
+        assert!(save_quit_due(&m) && m.saved.is_none());
+        let fade = |t: i32| t * 60 / SAVE_FADE;
+        assert_eq!((fade(0), fade(SAVE_FADE)), (0, 60));
+        assert!(!save_quit_due(&Menu { quitting: Some(60), ..Menu::opened() }), "Quit without Saving's own exit");
     }
 }

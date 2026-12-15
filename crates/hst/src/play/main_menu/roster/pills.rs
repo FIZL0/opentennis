@@ -7,12 +7,12 @@ use super::*;
 /// their words the long ones ("Costume 2", "Right-handed") where they fit, else the short ones ("2", "Right"), else the
 /// whole pair shrunk to fit.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Seat, p: usize, [x, y, w, h]: [f32; 4], mine: bool) {
+pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usize, [x, y, w, h]: [f32; 4], mine: bool) {
     let pl = m.players[p];
     // a computer player's keys are those of the human picking for it (else 1P's)
     let driver = m.seats.iter().flatten().copied().find(|&d| m.driven(d) == Some(p));
     let dev = match m.seats[p].or(driver).or_else(|| m.lead()) {
-        Some(Dev::Pad(e)) => Some(e),
+        Some(Dev::Pad(e)) => m.art_pad(e),
         _ => None,
     };
     let keys = !pl.ready && (m.seats[p].is_some() || driver.is_some());
@@ -58,7 +58,9 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
     let grey = hex(look::GREY);
     look::outlined_pill(d, cb, grey, 2.0);
     let mut cx = x + pad;
-    shirt(d, [cx, y + (ph - icon * 0.9 * PY / PX) / 2.0, icon, icon * 0.9 * PY / PX], s.ring, grey);
+    // B1077: the costume pill's T-shirt in the seat's colour, as before F132's icon pass
+    let shirt_h = icon * 0.9 * PY / PX;
+    shirt(d, [cx, y + (ph - shirt_h) / 2.0, icon, shirt_h], seat(p).ring, grey);
     cx += icon + gap;
     if chips(d, LeftTrigger, &l1, k) > 0.0 {
         cx += key(d, dev, LeftTrigger, &l1, [cx, y + (ph - gh) / 2.0], gh) + gap;
@@ -79,15 +81,37 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, s: &Se
         key(d, dev, Select, &sel, [cx, y + (ph - gh) / 2.0], gh);
     }
     // F6 / B800: a computer player's pill on Random takes taps too (its difficulty, Random)
-    if mine && !pl.ready && pl.random && m.com_on_random(p) {
+    // F136: on a touch screen the costume's own < and > buttons take these taps (`touch_band`)
+    let halves = !m.costume_arrows(p, mine);
+    if halves && mine && !pl.ready && pl.random && m.com_on_random(p) {
         d.hit([cb[0], cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.prev = true));
         d.hit([cb[0] + cb[2] / 2.0, cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.next = true));
     }
     if mine && !pl.ready && !pl.random {
-        if !one {
+        if !one && halves {
             d.hit([cb[0], cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.prev = true));
             d.hit([cb[0] + cb[2] / 2.0, cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.next = true));
         }
         d.hit(hb, pointer::press(|k| k.hand = true));
+    }
+}
+
+/// B306: a T-shirt drawn from quads in `rgb` with an ink outline, filling `[x, y, w, h]`: the body, two sleeves
+/// tilted out, a neck cut out in the pill's colour `bg`.
+fn shirt(d: &mut Draw, [x, y, w, h]: [f32; 4], rgb: [f32; 3], bg: [f32; 3]) {
+    const INK: [f32; 3] = [15.0; 3];
+    let parts = [
+        ([x + w * 0.24, y + h * 0.1, w * 0.52, h * 0.9], 0.0),
+        ([x + w * 0.02, y + h * 0.14, w * 0.36, h * 0.3], -0.6),
+        ([x + w * 0.62, y + h * 0.14, w * 0.36, h * 0.3], 0.6),
+    ];
+    for (k, rgb) in [(1.5, INK), (0.0, rgb)] {
+        for ([px, py, pw, ph], a) in parts {
+            d.q(Tex::Solid, [0.0; 4], [px - k, py - k, pw + 2.0 * k, ph + 2.0 * k], rgb, 128.0);
+            d.out.last_mut().unwrap().angle = a;
+        }
+    }
+    for (r, rgb) in [(w * 0.14 + 1.5, INK), (w * 0.14, bg)] {
+        d.disc([x + w / 2.0 - r, y + h * 0.1 - r, 2.0 * r, 2.0 * r], rgb);
     }
 }

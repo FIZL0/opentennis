@@ -48,6 +48,7 @@ use snapshot::Const;
 #[cfg(any(target_os = "android", test))]
 pub mod background;
 mod ball_shadow;
+mod mid_match_load;
 mod smooth;
 mod build_rules;
 mod dive_ik;
@@ -78,6 +79,7 @@ mod ai_setup;
 mod flare;
 mod markers;
 pub mod name_tags;
+pub mod conditions_art;
 mod mod_match;
 mod skeleton_reach;
 pub mod hand_swap;
@@ -93,6 +95,7 @@ pub mod match_stats;
 pub mod player_stats;
 pub mod front_end;
 pub mod word_label;
+pub mod saving;
 pub mod glyph_sheet;
 pub mod legend;
 pub mod netplay;
@@ -106,6 +109,10 @@ pub mod menu_art;
 pub mod pill;
 mod popups;
 mod reaction_voices;
+#[cfg(test)]
+mod singles_reactions_tests;
+#[cfg(test)]
+mod doubles_line_up_tests;
 pub mod emote;
 mod replay_camera;
 mod surprise;
@@ -688,6 +695,7 @@ struct BalloonArt([Handle<Image>; 4]);
 
 pub fn plugin(app: &mut App) {
     app.add_plugins(bodyhit::plugin);
+    app.add_plugins(mid_match_load::plugin);
     app.add_plugins(look::plugin);
     app.add_plugins(controls::plugin);
     app.add_plugins(drop_in::plugin);
@@ -799,6 +807,10 @@ pub fn plugin(app: &mut App) {
 fn react_first(mut game: ResMut<Game>, mut held: ResMut<ReactionRoots>) {
     let g = &mut *game;
     let Some(post) = g.post.as_ref().filter(|p| !p.reacted && p.event.is_some()) else { return };
+    // B1051: with the game's own replay coming the live post-point sends no reaction (the replay's does)
+    if instant_replay::own_coming(g) {
+        return;
+    }
     let (mut next, mut score, mut rally) = (post.clone(), g.score.clone(), g.rally);
     next.step_with(&mut score, &mut rally, &g.board, false, false);
     if next.reacted {
@@ -1791,7 +1803,8 @@ fn load_effects(
         images,
         bindposes,
     )
-    .expect("hit effects");
+    .expect("hit effects")
+    .for_build(build_rules::of(iso));
     commands.insert_resource(impacts);
     let sparks = effects::load_sparks(
         iso,
@@ -1833,7 +1846,8 @@ fn load_effects(
         images,
         bindposes,
     )
-    .expect("landing markers");
+    .expect("landing markers")
+    .for_build(build_rules::of(iso));
     commands.insert_resource(marks);
     let bounce = effects::load_bounce(
         iso,
@@ -1845,7 +1859,8 @@ fn load_effects(
         images,
         bindposes,
     )
-    .expect("bounce effects");
+    .expect("bounce effects")
+    .for_build(build_rules::of(iso));
     commands.insert_resource(bounce);
 }
 
@@ -2204,6 +2219,7 @@ fn strike(
         random_bit: branch != branch::SMASH && kind != kind::DROP && !swing::grade::clean(grade) && g.rng.sound.bit(),
         framed: framed.is_some(),
         dull: miss.is_some_and(|m| m.dull) && g.build.dull_flag(),
+        build: g.build,
     };
     g.sounds
         .extend(sound::hit_sounds(&hit).into_iter().map(|p| (p, at)));
@@ -4144,6 +4160,10 @@ fn simulate(mut g: ResMut<Game>, hits: Option<Res<bodyhit::Hits>>, posed: Option
             let idle = post.tick > 0 && g.umpire_voice <= post.calling_match as u64;
             let press = std::mem::take(&mut g.post_press);
             let step = post.step_with(&mut g.score, &mut g.rally, &g.board, idle, press);
+            if instant_replay::own_coming(g) {
+                // B1051: held back for the game's own replay, whose post-point reacts instead
+                post.reacted = reacted;
+            }
             if let Some(event) = post.event {
                 if paused && !post.paused() {
                     g.umpire.call_score(&g.score, Some(event), g.post_winner);
@@ -4339,7 +4359,7 @@ fn reaction_depth(pos: &mut [f32; 3]) {
 }
 
 /// Every player's reaction to the point (`hst_sim::motion::reaction`): winners `gu`, losers `di` (`_set` when the
-/// point ends a game), in doubles sometimes a team reaction instead, each player's own pick.
+/// point ends a game), sometimes a team reaction instead, each player's own pick, in singles too (B1061).
 /// The team pick draws from the shared generator.
 fn react(g: &mut Game, event: Event) {
     doubles_ai::heard(g, msg::REACTION);
@@ -4357,7 +4377,8 @@ fn react(g: &mut Game, event: Event) {
             matches!(event, Event::Game | Event::Set),
             false,
         );
-        let id = if n == 4 {
+        // B1051: on a point the game's own replay shows, every player plays the plain motion, with no team pick or draw
+        let id = if !instant_replay::own_point(g) {
             let draw = |m: u32| g.rng.shared.r15() % m;
             let id = motion::team_reaction(base, g.chars[i], &taken, draw);
             if id >= motion::id::TEAM {

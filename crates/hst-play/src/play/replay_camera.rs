@@ -98,6 +98,29 @@ pub(super) struct ReplayCamera {
     /// B1014: the still shot's eye, the close-up's last view (frame 112).
     #[serde(default)]
     still: M4,
+    /// B1029b: the replay's first drawn tick has come (`hold`); the first shot of an unmarked own replay holds the
+    /// replay (no picks) and the tick it hands over to the shot numbered after it (0 none).
+    #[serde(default)]
+    drawn: bool,
+    #[serde(default)]
+    opened: bool,
+    #[serde(default)]
+    hand_over: i32,
+    /// B1029b: the shot the first shot hands over to; the frames the shot showing has been drawn.
+    #[serde(default)]
+    hand_to: u8,
+    #[serde(default)]
+    drawn_frames: u32,
+    /// B1057: the tracking pair replays show (`cutaway::ReplayPicks::tracking`): the times △ started one over this match.
+    #[serde(default)]
+    changes: i32,
+    /// B1062: how the shot showing was picked, to pick again on a court mod when it can't see the play (`None`: not
+    /// from a list).
+    #[serde(skip)]
+    pick: Option<sight::Pick>,
+    /// B1092: the view easing onto the role frames' new players within a shot.
+    #[serde(default)]
+    ease: role_ease::RoleEase,
 }
 
 impl ReplayCamera {
@@ -133,6 +156,14 @@ impl ReplayCamera {
             spot: IDENTITY,
             snap: None,
             still: IDENTITY,
+            drawn: false,
+            opened: false,
+            hand_over: 0,
+            hand_to: 0,
+            drawn_frames: 0,
+            changes: 0,
+            pick: None,
+            ease: Default::default(),
         }
     }
 
@@ -152,6 +183,11 @@ impl ReplayCamera {
         self.on && self.shot.as_ref().is_some_and(|s| (6..=10).contains(&s.number))
     }
 
+    /// B1085: a replay camera shot is on screen (`net_hide` gives it the cut-away rules).
+    pub(super) fn shot_on(&self) -> bool {
+        self.on && self.shot.is_some()
+    }
+
     /// B1016: the still shot is on screen (`speed_lines` draws over it).
     fn still_on(&self) -> bool {
         self.on && self.shot.as_ref().is_some_and(|s| s.number == cutaway::STILL)
@@ -166,7 +202,16 @@ impl ReplayCamera {
         }
         self.shot = Some(shot);
         self.listed = listed;
+        self.drawn_frames = 0;
         self.snap = None; // taken by `show`
+        self.pick = None;
+    }
+
+    /// B1057: the tracking shot: the pair and the shot in it both follow the match's △ changes (the original: 0x6 on
+    /// every replay with no △; 0x15 from the first △ on, every later replay too, never 0x14; then 0x10, 0x9 as B992 saw).
+    fn tracking(&mut self, players: usize) -> u8 {
+        self.picks.tracking = self.changes as usize;
+        self.picks.tracking(self.changes, players)
     }
 
     /// The coming record's subject and frames (the game's rule for the end record: the one before the last
@@ -278,6 +323,10 @@ pub(super) fn uncull(mut commands: Commands, g: Option<Res<Game>>, mut held: Loc
 /// B995's systems: the replay floor and the replay's cull hold.
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ReplayFloor>().add_systems(Update, (floor, uncull));
+    app.init_resource::<sight::ReplaySight>().add_systems(Update, sight::build);
+    app.add_systems(Update, sight::clears);
+    // after the match camera's rig, which drops the roll
+    app.add_systems(Update, tilt::tilt.after(super::camera).before(crate::character::animate));
     speed_lines::plugin(app);
 }
 
@@ -289,6 +338,8 @@ pub(super) fn step(
     ground: Option<Res<ReplayFloor>>,
     director: Option<ResMut<super::cutaway::Director>>,
     virt: Option<Res<Time<Virtual>>>,
+    pace: Option<Res<super::replay_pace::Pace>>,
+    sight: Option<ResMut<sight::ReplaySight>>,
 ) {
     let rc = &mut *rc;
     let t = g.instant.ticks;
@@ -380,8 +431,14 @@ pub(super) fn step(
     }
     let look = |i: usize| Look { costume: args.outfits.get(i).copied().unwrap_or(0) as i32, character: g.chars[i] };
     // B992: △ started it over: the next replay's cameras from its serve
-    if rc.on && rc.count != g.instant.replays {
+    let restart = rc.on && rc.count != g.instant.replays;
+    if restart {
         (rc.on, rc.shot) = (false, None);
+    }
+    // B1057: replays track on the first pair until △ changes it, then on the next pair, later replays too (the
+    // original's 37 replays over two matches with no △ all showed 0x6; after one △, every later one showed 0x15)
+    if restart {
+        rc.changes += 1;
     }
     if !rc.on {
         rc.on = true;
@@ -394,13 +451,19 @@ pub(super) fn step(
         (rc.recs, rc.end, rc.tail) = (rc.live.clone(), rc.live_end, rc.live_tail);
         rc.spot = rc.recs.first().map_or(IDENTITY, |r| cutaway::facing([0.0; 4], r.pos));
         (rc.next, rc.window, rc.closed) = (0, 0, false);
+        (rc.drawn, rc.opened, rc.hand_over) = (false, false, 0);
         if g.instant.decision.reset_cut {
             rc.reset_cut();
         }
-        let n = rc.picks.tracking(rc.replay, g.players.len());
+        let n = rc.tracking(g.players.len());
         rc.start(n, false);
+        rc.pick = Some(sight::Pick::Tracking);
         rc.pick_at = rc.recs.first().map_or(0, |r| r.tick + rc.picks.lists.windows[0].0 as i32);
     }
+    if let Some(pace) = pace.as_deref() {
+        hold::first_drawn(rc, pace, t);
+    }
+    hold::hand_over(rc, t);
     if g.instant.replaying {
         // the hit just replayed: the next recorded shot's pick is set from its kind and the hitter's swing
         if rc.next < rc.hits as usize {
@@ -441,12 +504,14 @@ pub(super) fn step(
         if let Some(r) = rc.recs.get(rc.next).copied()
             && rc.pick_at != 0
             && t == rc.pick_at
+            && !rc.opened
+            && !pace.as_deref().is_some_and(|p| hold::unseen_unmarked(rc, p))
         {
             rc.window = r.tick + rc.picks.lists.windows[r.kind as usize].1 as i32;
-            let tracking_fixed = rc.shot.as_ref().is_some_and(|s| (0xe..=0x10).contains(&s.number));
-            if (r.ty == 0 || r.kind != 0) && (!tracking_fixed || matches!(r.kind, 3 | 6)) {
+            if rc.pick_starts(&r) {
                 let n = rc.picks.shot(r.ty, look(r.hitter));
                 rc.start(n, true);
+                rc.pick = Some(sight::Pick::Shot(r.ty, look(r.hitter)));
                 // B1014: a close-up from the hitter's swing tilts in by the hit
                 if r.tick > t
                     && let Some(s) = rc.shot.as_mut()
@@ -455,17 +520,23 @@ pub(super) fn step(
                 }
             }
         }
-        if rc.listed && !rc.closed {
+        // B1029b: a tracking shot (unlisted) never holds off the closing shot
+        let last = rc.next >= rc.recs.len();
+        if (rc.listed || last) && !rc.closed {
             let near_end = rc.end - 4;
-            let last = rc.next >= rc.recs.len();
             if last && (t == rc.window || (near_end < rc.window && near_end < t)) {
                 rc.closed = true;
                 let [a, b] = rc.roles;
                 let n = rc.picks.end(look(a), look(b));
                 rc.start(n, true);
-            } else if t == rc.window {
-                let n = rc.picks.tracking(rc.replay, g.players.len());
+                rc.pick = Some(sight::Pick::End(look(a), look(b)));
+            } else if rc.listed && t == rc.window && pace.as_deref().is_some_and(|p| hold::keeps(rc, p, t)) {
+                // B1029b: the shot showing holds half a second, and a tracking shot that would only flash is skipped
+                rc.window = t + 1;
+            } else if rc.listed && t == rc.window {
+                let n = rc.tracking(g.players.len());
                 rc.start(n, false);
+                rc.pick = Some(sight::Pick::Tracking);
             }
         }
     }
@@ -478,7 +549,16 @@ pub(super) fn step(
     {
         s.held_frames(((1.0 / v.relative_speed().max(1.0 / 60.0)).round() as u32).saturating_sub(1));
     }
-    show(&mut g, rc, &q, ground.as_deref().unwrap_or(&ReplayFloor::default()));
+    if let Some(pace) = pace.as_deref() {
+        hold::count(rc, pace, t);
+    }
+    rc.ease.frames = pace.as_deref().map_or(1, |p| p.frames(t));
+    let none = ReplayFloor::default();
+    let ground = ground.as_deref().unwrap_or(&none);
+    match sight {
+        Some(mut sight) => sight::show(&mut g, rc, &q, ground, &mut sight, cut_away),
+        None => show(&mut g, rc, &q, ground),
+    }
 }
 
 /// Steps the shot and shows it, on the game's reference frames: the last hitter and the one before (live and as
@@ -494,52 +574,97 @@ fn show(g: &mut Game, rc: &mut ReplayCamera, q: &Query<(&Figure, &Motion)>, grou
         Snap { roles: rc.roles, subject, at, next, spot: rc.spot }
     });
     rc.snap = Some(snap);
-    let [a, b] = rc.roles.map(|i| live(g, q, i));
-    let [sa, sb] = snap.roles.map(|i| live(g, q, i));
-    let (subject, next) = (live(g, q, snap.subject), live(g, q, snap.next));
-    let (cur, cur_at) = rc.coming(rc.next).unwrap_or((snap.subject, None));
-    let current = cur_at.map(|at| rebuilt(&at, &live(g, q, cur)[0]));
-    let recorded = snap.at.map(|at| rebuilt(&at, &subject[0]));
-    let v = g.flight.ball.vel;
-    let p = g.flight.ball.pos;
-    let ball = cutaway::facing([v[0], v[1], v[2], 0.0], [p[0], p[1], p[2], 1.0]);
-    let side = if a[0][3][2] < 0.0 { -6.4 } else { 6.4 };
-    let still = rc.still;
-    let frame = |i: u8| -> M4 {
-        let row = |f: [M4; 5]| f[(i as usize - 19) / 16];
+    let roles = role_ease::Roles { last: rc.roles[0], before: rc.roles[1], coming: rc.next };
+    let refs = Refs::of(g, rc, q, &snap, roles);
+    // B1092: a hit changes the role frames' players; within a shot the view eases onto them from the old ones' view
+    let (first, holds) = rc.shot.as_ref().map_or((true, false), |s| (s.fov == 0.0, s.holds_frames()));
+    let eased = rc.ease.step(first, holds, roles).map(|(from, t)| match from {
+        role_ease::From::Roles(r) => (Some(Refs::of(g, rc, q, &snap, r)), None, t),
+        role_ease::From::View(v) => (None, Some(v), t),
+    });
+    let shot = rc.shot.as_mut().unwrap();
+    shot.step(|i| refs.frame(i));
+    // B1014: tilted by its roll (the close-ups)
+    g.cam.view = shot.rolled();
+    if let Some((old, held, t)) = eased {
+        let from = match (old, held) {
+            (Some(old), _) => {
+                shot.build(&|i| old.frame(i));
+                let from = shot.rolled();
+                shot.build(&|i| refs.frame(i));
+                from
+            }
+            (None, held) => held.unwrap_or(g.cam.view),
+        };
+        g.cam.view = role_ease::blend(&from, &g.cam.view, t);
+    }
+    rc.ease.drawn(g.cam.view);
+    ground.lift(&mut g.cam.view.eye);
+    if first {
+        g.prev_view = g.cam.view; // a cut doesn't blend
+    }
+}
+
+/// A shot's reference frames this tick, with its changing role frames on the players `roles` names.
+struct Refs {
+    a: [M4; 5],
+    b: [M4; 5],
+    sa: [M4; 5],
+    sb: [M4; 5],
+    current: Option<[M4; 5]>,
+    recorded: Option<[M4; 5]>,
+    subject: [M4; 5],
+    next: [M4; 5],
+    ball: M4,
+    bounce: M4,
+    spot: M4,
+    snap_spot: M4,
+    still: M4,
+    side: f32,
+}
+
+impl Refs {
+    fn of(g: &Game, rc: &ReplayCamera, q: &Query<(&Figure, &Motion)>, snap: &Snap, roles: role_ease::Roles) -> Self {
+        let [a, b] = [roles.last, roles.before].map(|i| live(g, q, i));
+        let [sa, sb] = snap.roles.map(|i| live(g, q, i));
+        let (subject, next) = (live(g, q, snap.subject), live(g, q, snap.next));
+        let (cur, cur_at) = rc.coming(roles.coming).unwrap_or((snap.subject, None));
+        let current = cur_at.map(|at| rebuilt(&at, &live(g, q, cur)[0]));
+        let recorded = snap.at.map(|at| rebuilt(&at, &subject[0]));
+        let v = g.flight.ball.vel;
+        let p = g.flight.ball.pos;
+        let ball = cutaway::facing([v[0], v[1], v[2], 0.0], [p[0], p[1], p[2], 1.0]);
+        let side = if a[0][3][2] < 0.0 { -6.4 } else { 6.4 };
+        Refs { a, b, sa, sb, current, recorded, subject, next, ball, bounce: rc.bounce, spot: rc.spot, snap_spot: snap.spot, still: rc.still, side }
+    }
+
+    /// The game's reference frame `i`.
+    fn frame(&self, i: u8) -> M4 {
+        let row = |f: &[M4; 5]| f[(i as usize - 19) / 16];
         match i {
             // B1014: "no frame", the identity with no spot (w 0, as the original keeps it): the close-ups that read
             // it aim by it
             0 => [IDENTITY[0], IDENTITY[1], IDENTITY[2], [0.0; 4]],
             // the far court half's spot, turned round (frame 4 mirrored)
-            5 => [[-1.0, 0.0, 0.0, 0.0], IDENTITY[1], [0.0, 0.0, -1.0, 0.0], [0.0, 0.0, side, 1.0]],
+            5 => [[-1.0, 0.0, 0.0, 0.0], IDENTITY[1], [0.0, 0.0, -1.0, 0.0], [0.0, 0.0, self.side, 1.0]],
             // the net's top at the court centre
             7 => [IDENTITY[0], IDENTITY[1], IDENTITY[2], [0.0, -0.91, 0.0, 1.0]],
-            8 | 9 | 10 | 12 => ball,
-            11 => rc.bounce,
-            14 => rc.spot,
-            17 => snap.spot,
-            cutaway::STILL_FRAME => still,
-            19 | 35 | 51 | 67 | 83 => row(a),
-            20 | 36 | 52 | 68 | 84 => row(b),
-            21 | 37 | 53 | 69 | 85 => row(sa),
-            22 | 38 | 54 | 70 | 86 => row(sb),
-            23 | 39 | 55 | 71 | 87 => current.map_or(IDENTITY, |f| f[(i as usize - 23) / 16]),
-            24 | 40 | 56 | 72 | 88 => recorded.map_or(IDENTITY, |f| f[(i as usize - 24) / 16]),
-            25 | 41 | 57 | 73 | 89 => subject[(i as usize - 25) / 16],
-            26 | 42 | 58 | 74 | 90 => next[(i as usize - 26) / 16],
+            8 | 9 | 10 | 12 => self.ball,
+            11 => self.bounce,
+            14 => self.spot,
+            17 => self.snap_spot,
+            cutaway::STILL_FRAME => self.still,
+            19 | 35 | 51 | 67 | 83 => row(&self.a),
+            20 | 36 | 52 | 68 | 84 => row(&self.b),
+            21 | 37 | 53 | 69 | 85 => row(&self.sa),
+            22 | 38 | 54 | 70 | 86 => row(&self.sb),
+            23 | 39 | 55 | 71 | 87 => self.current.map_or(IDENTITY, |f| f[(i as usize - 23) / 16]),
+            24 | 40 | 56 | 72 | 88 => self.recorded.map_or(IDENTITY, |f| f[(i as usize - 24) / 16]),
+            25 | 41 | 57 | 73 | 89 => self.subject[(i as usize - 25) / 16],
+            26 | 42 | 58 | 74 | 90 => self.next[(i as usize - 26) / 16],
             // the court centre: 1, 113, 114 and 120 (the original's replays leave them at identity) and the rest
             _ => IDENTITY,
         }
-    };
-    let shot = rc.shot.as_mut().unwrap();
-    let first = shot.fov == 0.0;
-    shot.step(frame);
-    // B1014: tilted by its roll (the close-ups)
-    g.cam.view = shot.rolled();
-    ground.lift(&mut g.cam.view.eye);
-    if first {
-        g.prev_view = g.cam.view; // a cut doesn't blend
     }
 }
 
@@ -547,8 +672,42 @@ impl super::snapshot::Wire for ReplayCamera {}
 
 mod speed_lines;
 
+/// B1062: on a court mod, replay shots that can't see the play give way.
+pub(super) mod sight;
+
+/// B1029b: how long replay shots hold once drawn.
+mod hold;
+
+/// B1092: role frames ease onto a new player within a shot.
+mod role_ease;
+
+pub(super) mod shared;
+
+/// B1142: the replay shots' roll on the picture.
+mod tilt;
+
+/// B1028a: the match camera kept apart from the replay camera's views while a replay re-runs its point.
+pub(super) fn shared_plugin(app: &mut App) {
+    app.init_resource::<shared::MatchCam>().add_systems(
+        FixedUpdate,
+        (shared::put_back.after(super::remember).before(super::control), shared::keep.after(super::simulate).before(super::cutaway::step)),
+    );
+}
+
 #[cfg(test)]
 mod feel;
+
+/// B1092: replay cameras turn smoothly within a shot.
+#[cfg(test)]
+mod smooth_tests;
+
+/// B1029: replay shots' choice and hold.
+#[cfg(test)]
+mod hold_tests;
+
+/// B1057: replays a button asked for, against the original's.
+#[cfg(test)]
+mod asked_tests;
 
 #[cfg(test)]
 mod tests {

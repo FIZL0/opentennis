@@ -37,6 +37,9 @@ fn heard(angle: i32) -> i32 {
 
 /// Output samples per 60 Hz frame.
 const FRAME: usize = 48_000 / 60;
+/// B1052: the envelope's second word an instant replay's cut sets on each sounding voice before its key-off: a linear
+/// release at rate 8 (about 11 ms from full), as the original's replay start sends.
+const CUT_RELEASE: u16 = 0x0008;
 
 /// A sound bank: `.hd` header and `.bd` samples, or a mod's voice takes (`wav`, by program: mono samples and their
 /// rate; empty on disc banks).
@@ -75,10 +78,10 @@ impl Track {
     /// ambience layers together sit at this, about 10 dB under the BGM.
     pub const AMBIENCE_RMS: f32 = 0.02;
 
-    /// A RIFF PCM16 wav looping over frames `at` (`[0, 0]`, or an end past the file: to its end), its gain set so
-    /// its RMS over the loop is `rms` of full scale.
+    /// A RIFF PCM16 wav or an Ogg Vorbis file looping over frames `at` (`[0, 0]`, or an end past the file: to its
+    /// end), its gain set so its RMS over the loop is `rms` of full scale.
     pub fn read(d: &[u8], at: [u64; 2], rms: f32) -> Option<Track> {
-        let (pcm, channels, rate) = pcm_frames(d)?;
+        let (pcm, channels, rate) = pcm_frames(d).or_else(|| vorbis_frames(d))?;
         let len = pcm.len() / channels;
         let end = if at[1] == 0 || at[1] as usize > len { len } else { at[1] as usize };
         let start = if at[0] as usize >= end { 0 } else { at[0] as usize };
@@ -97,6 +100,7 @@ impl Track {
 impl SoundBank {
     /// `hd` names the header inside the disc archive `xb`; the samples sit beside it as `.bd`.
     pub fn load(iso: &mut Iso, xb: &str, hd: &str) -> Option<Self> {
+        crate::mid_match_load::note("sound bank", || xb.to_string());
         let data = iso.read(xb).ok()?;
         let arc = Archive::parse(&data).ok()?;
         let read = |name: &str| arc.read(arc.entries.iter().find(|e| e.name.replace('\\', "/").ends_with(name))?).ok();
@@ -111,6 +115,7 @@ impl SoundBank {
 
     /// A mod's voice (standard §5): `dir/<program>_<key>.wav`, keys in order; `None` if there is none.
     pub fn wavs(dir: &std::path::Path) -> Option<Self> {
+        crate::mid_match_load::note("sound bank", || dir.display().to_string());
         let mut wav: std::collections::HashMap<usize, Vec<(usize, (Arc<[i16]>, u32))>> = Default::default();
         for e in crate::modfs::read_dir(dir) {
             let name = e.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
@@ -173,6 +178,29 @@ fn pcm_frames(d: &[u8]) -> Option<(Vec<i16>, usize, u32)> {
     let ch = ch as usize;
     let whole = data.len() / (2 * ch) * 2 * ch;
     Some((data[..whole].as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes([s[0], s[1]])).collect(), ch, rate))
+}
+
+/// B1054: an Ogg Vorbis file decoded whole to interleaved PCM16, its channel count and rate; `None` if it isn't one
+/// or breaks before any sound.
+fn vorbis_frames(d: &[u8]) -> Option<(Vec<i16>, usize, u32)> {
+    if d.get(0..4)? != b"OggS" {
+        return None;
+    }
+    let mut r = lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(d)).ok()?;
+    let (ch, rate) = (r.ident_hdr.audio_channels as usize, r.ident_hdr.audio_sample_rate);
+    if ch == 0 || rate == 0 {
+        return None;
+    }
+    let mut pcm = Vec::new();
+    // a damaged tail keeps what decoded before it
+    while let Ok(Some(p)) = r.read_dec_packet_itl() {
+        pcm.extend_from_slice(&p);
+    }
+    // the last packet is padded out: the last page's granule position is the true length, so a loop over the
+    // whole file meets itself with no gap
+    let frames = r.get_last_absgp().map_or(usize::MAX, |g| g as usize);
+    pcm.truncate((pcm.len() / ch).min(frames) * ch);
+    (!pcm.is_empty()).then_some((pcm, ch, rate))
 }
 
 /// The tone every disc voice take keys on (all 14 characters' banks): set volume 127, tone volume 127, centred,
@@ -829,6 +857,19 @@ impl Sound {
         playing.retain(|p| tags.held && tags.ids.contains(&p.id));
     }
 
+    /// B1052: the original's cut as an instant replay starts: every match voice still sounding gets the fast release
+    /// (`CUT_RELEASE`) and keys off, every match play still to key on is dropped. Sounds outside the match, the BGM
+    /// and the streamed loops (`play_loop`) play on.
+    pub fn cut_match(&self) {
+        let mut m = self.0.lock().unwrap();
+        let Mix { voices, playing, tags, .. } = &mut *m;
+        playing.retain(|q| !tags.ids.contains(&q.id));
+        for (v, ..) in voices.iter_mut().filter(|v| tags.ids.contains(&v.2)) {
+            v.adsr = (0, CUT_RELEASE);
+            v.key_off();
+        }
+    }
+
     /// Ends the play `id`: no more key-ons, its voices released.
     pub fn stop(&self, id: u64) {
         let mut m = self.0.lock().unwrap();
@@ -945,6 +986,13 @@ fn reopened(mut reopened: MessageReader<bevy::audio::AudioOutputReopened>, sound
     }
 }
 
+/// B1138/T164a: a test run (`--shot`, or an unattended runner's `HST_BG`) plays no sound and opens no audio output, unless
+/// `HST_AUDIO=1` turns its sound back on (as it does for tools/pcsx2-hst.sh's copies)
+pub fn silent_test_run(shot: bool) -> bool {
+    let test_run = shot || std::env::var_os("HST_BG").is_some();
+    test_run && std::env::var("HST_AUDIO").as_deref() != Ok("1")
+}
+
 fn start(mut commands: Commands, args: Res<Args>, mut streams: ResMut<Assets<Stream>>) {
     let Ok(mut iso) = Iso::open(&args.iso) else { return };
     let sound = Sound(Arc::new(Mutex::new(mix(&mut iso))));
@@ -957,7 +1005,11 @@ fn start(mut commands: Commands, args: Res<Args>, mut streams: ResMut<Assets<Str
     crate::voices::choose(crate::voices::parse_setting(&text));
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::spawn(crate::voices::import_waiting);
-    commands.spawn(AudioPlayer(streams.add(Stream(sound.0.clone()))));
+    // B1138: `--shot` and unattended runner windows (HST_BG) open no audio output at all, like a machine with no
+    // sound device (main.rs opens no output device for them either)
+    if !silent_test_run(args.shot.is_some()) {
+        commands.spawn(AudioPlayer(streams.add(Stream(sound.0.clone()))));
+    }
     if let Some((xb, hd, program, key)) = &args.sound {
         let bank = Arc::new(SoundBank::load(&mut iso, xb, hd).expect("sound bank on disc"));
         if let Some(mid) = midi(&mut iso, xb) {
@@ -1033,6 +1085,29 @@ fn mix(iso: &mut Iso) -> Mix {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B1052: an instant replay's cut fast-releases the match's sounding voices and drops its plays still to key on;
+    /// a sound from outside the match plays on.
+    #[test]
+    fn a_replay_cut_silences_the_match_sounds() {
+        let sound = Sound::bare();
+        let outside = sound.endless();
+        sound.begin_match();
+        let (queued, voiced) = (sound.endless(), sound.endless());
+        {
+            let mut m = sound.0.lock().unwrap();
+            m.playing.retain(|q| q.id != voiced);
+            let bank = Arc::new(SoundBank { hd: Vec::new(), bd: Vec::new(), wav: Default::default(), takes: Default::default(), stream: None, language: Default::default() });
+            m.voices.push((Voice::key_on(0, (0x80ff, 0x9fe0), 0x1000, [0x3fff; 2]), bank, voiced, 60, 0, default()));
+        }
+        sound.cut_match();
+        let m = sound.0.lock().unwrap();
+        let v = &m.voices.iter().find(|v| v.2 == voiced).expect("released, still fading").0;
+        assert_eq!((v.phase, v.adsr), (4, (0, CUT_RELEASE)), "the match voice isn't on the cut's fast release");
+        drop(m);
+        assert!(!sound.playing(queued), "a match play still to key on stays queued");
+        assert!(sound.playing(outside), "a sound outside the match was cut");
+    }
 
     /// Every character's voice banks (0..13, singles and doubles, variants a and b, and court 7's c and d) load from
     /// the disc.
@@ -1715,6 +1790,19 @@ mod tests {
         sound.set_volumes(Volumes([10; 5]));
         sound.stop(id);
         assert!(!sound.playing(id) && rms(&render(10)) < 1e-4);
+    }
+
+    /// B1054: a court mod's `sound/bgm.ogg` (Ogg Vorbis) reads as a stream like a wav does: a 0.5 s stereo 440 Hz
+    /// tone at 22.05 kHz, levelled to the disc BGMs' loudness, its loop clamped to the file.
+    #[test]
+    fn a_court_mod_ogg_reads_as_a_stream() {
+        let ogg = include_bytes!("../tests/data/tone.ogg");
+        let track = Track::read(ogg, [0, 0], Track::BGM_RMS).expect("an Ogg Vorbis BGM reads");
+        assert_eq!((track.channels, track.rate), (2, 22_050));
+        assert_eq!(track.at, [0, 11_025], "to the stream's true end, not its padded last packet");
+        let rms = (track.pcm.iter().map(|&x| (x as f32 / 32768.0).powi(2)).sum::<f32>() / track.pcm.len() as f32).sqrt();
+        assert!(rms > 0.04, "the tone sounds (an eighth of full scale): rms {rms}");
+        assert!(Track::read(b"OggS but not really", [0, 0], Track::BGM_RMS).is_none());
     }
 
     /// The loudness `Track::BGM_RMS` levels a court mod's BGM to: each disc court BGM's RMS over its first 20 s at the

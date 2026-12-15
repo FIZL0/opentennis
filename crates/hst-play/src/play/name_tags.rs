@@ -16,6 +16,7 @@ use super::panel::Colours;
 use super::Game;
 
 pub mod fit;
+pub mod phone;
 
 /// The players' names by match slot (empty: no name, the marker shows).
 #[derive(Resource, Clone, Default, Debug, PartialEq)]
@@ -75,6 +76,8 @@ const PAD: f32 = 1.0;
 const HEAD: [f32; 2] = [40.0, 32.0];
 /// F101: a named player's slot tag on a pill, this much its own height, over the name in the rank row.
 const SMALL_TAG: f32 = 0.7;
+/// B1088: the most a phone's small tag grows to (its words' foot stays clear of the name under it).
+const PHONE_SMALL_TAG: f32 = 0.9;
 /// F101: a pill's name lines under the small tag: their box's top and bottom in the label's cell (disc px; the pill
 /// is twice the cell's height), and the tallest a line gets.
 const PILL_NAME: [f32; 2] = [16.0, 46.0];
@@ -106,14 +109,14 @@ pub fn tag_size(name: &str, style: Style) -> ([f32; 2], f32) {
     }
 }
 
-/// `name` set as `style`'s tag at `menu_art::K`× ([`tag_size`]; its words `squeeze` as wide, ≤ 1), white and grey for
+/// `name` set as `style`'s tag at `menu_art::art_k()`× ([`tag_size`]; its words `squeeze` as wide, ≤ 1), white and grey for
 /// a tint to colour as the original's art.
 pub fn tag_image(name: &str, style: Style, squeeze: f32) -> Image {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let font = ab_glyph::FontRef::try_from_slice(menu_art::HEAVY).expect("menu font");
     let ([w, h], above) = tag_size(name, style);
     let w = w * squeeze.min(1.0);
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).expect("tag pixmap");
     let (wh, top) = style.words();
     if style == Style::Head {
@@ -136,7 +139,7 @@ pub fn tag_image(name: &str, style: Style, squeeze: f32) -> Image {
 /// The head tag's pointer under the words, its middle at `cx` (disc px), `above` rows down: as `i_playerinfo`'s, a
 /// white triangle 14 px across at row 22 narrowing to its tip at row 29, in the words' 2-px grey outline.
 fn pointer(out: &mut Pixmap, cx: f32, above: f32) {
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut pb = PathBuilder::new();
     pb.move_to((cx - 7.0) * k, (22.0 + above) * k);
     pb.line_to((cx + 7.0) * k, (22.0 + above) * k);
@@ -160,10 +163,16 @@ pub(super) struct Tag {
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Plates>()
+        .init_resource::<Rehearsal>()
         .add_systems(Update, (setup, draw).chain().after(markers::draw))
         // after every Update draw that fills `Plates`
         .add_systems(PostUpdate, labels.before(bevy::ui::UiSystems::Prepare));
 }
+
+/// B1093: plate sets the score boards can show this match (`popups::rehearse`), filled under the loading screen: their
+/// pictures are made there.
+#[derive(Resource, Default)]
+pub(super) struct Rehearsal(pub Vec<Vec<Plate>>);
 
 /// A named player's slot label on a HUD this frame (640×448 rect, its cell on its sheet, tint and alpha out of 128):
 /// `labels` sets the name there instead.
@@ -182,6 +191,14 @@ pub(super) struct Plate {
     /// F101: the match player it is for, and how it is set.
     player: usize,
     kind: Kind,
+}
+
+impl Plate {
+    /// B1093: its words and how they're set (the boards' rehearsal tests read them).
+    #[cfg(test)]
+    pub(super) fn look(&self) -> (&str, Kind) {
+        (&self.text, self.kind)
+    }
 }
 
 /// F101 (concept K22, option B): how a plate's words are set.
@@ -288,12 +305,14 @@ fn ink(src: [f32; 4]) -> [f32; 3] {
 /// left edge on the screen's left half, to their right edge on the right half (where the face is on the other side).
 /// A name wider than the cell has room for from there (the next column, the set count) is condensed to fit, down to
 /// [`CONDENSE`], then shrinks at that aspect round the words' middle.
-fn place(p: &Plate, size: [f32; 2], above: f32) -> ([f32; 4], f32) {
+fn place(p: &Plate, size: [f32; 2], above: f32, phone: f32) -> ([f32; 4], f32) {
     let ([x, y, w, h], [_, _, sw, sh]) = (p.dst, p.src);
     let (kx, ky) = (w / sw, h / sh);
     let [l, t, r] = ink(p.src);
     // F101: a named player's tag on a pill: smaller, its words' top 3 px into the cell, the name under it
-    let (big, t) = if p.kind == Kind::SmallTag { (SMALL_TAG, 3.0 + (SMALL_TAG - 1.0) * PLATE_H / 2.0) } else { (1.0, t) };
+    // B1088: bigger on a phone (`phone::factor`), up to [`PHONE_SMALL_TAG`]
+    let small = if phone > 1.0 { (SMALL_TAG * phone).min(PHONE_SMALL_TAG) } else { SMALL_TAG };
+    let (big, t) = if p.kind == Kind::SmallTag { (small, 3.0 + (small - 1.0) * PLATE_H / 2.0) } else { (1.0, t) };
     let (size, above) = ([size[0] * big, size[1] * big], above * big);
     let right = x + w / 2.0 > 320.0;
     let room = if right { r + PAD } else { sw - l + PAD + p.extra };
@@ -308,7 +327,7 @@ fn place(p: &Plate, size: [f32; 2], above: f32) -> ([f32; 4], f32) {
 
 /// F101: each name plate's lines on a HUD (ribbons and pill names), every one of a kind the same size
 /// ([`fit::fit_all`]); None for a tag.
-fn fits(plates: &[Plate], character: impl Fn(usize) -> String) -> Vec<Option<(String, fit::Fit, [f32; 4], f32)>> {
+fn fits(plates: &[Plate], character: impl Fn(usize) -> String, phone: f32) -> Vec<Option<(String, fit::Fit, [f32; 4], f32)>> {
     let text = |p: &Plate| if p.text.is_empty() { character(p.player) } else { p.text.clone() };
     let mut out: Vec<Option<(String, fit::Fit, [f32; 4], f32)>> = vec![None; plates.len()];
     for ribbon in [true, false] {
@@ -322,7 +341,8 @@ fn fits(plates: &[Plate], character: impl Fn(usize) -> String) -> Vec<Option<(St
             })
             .collect();
         let rooms: Vec<(&str, [f32; 2])> = of.iter().map(|(_, t, r)| (t.as_str(), [r[2], r[3]])).collect();
-        let cap = if ribbon { RIBBON_LINE } else { PILL_LINE };
+        // B1088: a pill's name bigger on a phone (its box still holds it)
+        let cap = if ribbon { RIBBON_LINE } else { PILL_LINE * phone };
         for ((i, t, r), f) in of.iter().zip(fit::fit_all(&rooms, cap)) {
             // a pill's name from the label's left (the face's side, on either half), a ribbon's centred
             let align = if ribbon { 0.5 } else { 0.0 };
@@ -340,33 +360,44 @@ fn labels(
     mut images: ResMut<Assets<Image>>,
     mut sizes: Local<std::collections::HashMap<String, ([f32; 2], f32)>>,
     mut made: Local<std::collections::HashMap<(String, u8), Handle<Image>>>,
-    mut lines: Local<std::collections::HashMap<(Vec<String>, u32, u8, u8), (Handle<Image>, [f32; 2], f32)>>,
+    mut lines: Local<std::collections::HashMap<LineKey, (Handle<Image>, [f32; 2], f32)>>,
     mut q: Query<(&Label, &mut Node, &mut ImageNode, &mut Visibility)>,
     window: Query<&Window>,
     (args, mods): (Option<Res<crate::Args>>, Option<Res<crate::mods::MatchMod>>),
+    device: Option<Res<hst_base::device::Device>>,
+    (loading, rehearsal): (Query<(), With<crate::mode::Loading>>, Option<Res<Rehearsal>>),
 ) {
     let room = super::panel::Room::of(&window);
+    // B1088: the portraits' names bigger on a phone (the score panel's and the boards'); the result screen as it was
+    let k = phone::of(&window, device.as_deref());
+    let phone = |h: usize| if h == RESULT { 1.0 } else { k };
     let character = |i: usize| args.as_deref().map_or_else(String::new, |a| super::match_stats::plate::character(a, mods.as_deref(), i));
-    let fitted: [Vec<_>; 3] = std::array::from_fn(|h| fits(&plates.0[h], character));
+    if !loading.is_empty() {
+        let boards = rehearsal.as_deref().map_or(&[][..], |r| &r.0[..]);
+        let sets = plates.0.iter().enumerate().map(|(h, p)| (h, &p[..])).chain(boards.iter().map(|p| (BOARDS, &p[..])));
+        premake(sets, &character, &phone, &mut made, &mut lines, &mut images);
+    }
+    let fitted: [Vec<_>; 3] = std::array::from_fn(|h| fits(&plates.0[h], character, phone(h)));
     for (Label(h, k), mut node, mut img, mut vis) in &mut q {
         let Some((p, name)) = plates.0[*h].get(*k).map(|p| (p, p.text.as_str())) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
         let ([x, y, w, hh], handle, rgb) = if let Some((_, f, rect, align)) = fitted[*h][*k].as_ref() {
-            let key = (f.lines.clone(), (f.h * 64.0).round() as u32, (f.squeeze * 20.0).round() as u8, (align * 2.0) as u8);
             let (handle, size, top) = lines
-                .entry(key)
-                .or_insert_with(|| {
-                    let (img, size, top) = fit::image(f, *align);
-                    (images.add(img), size, top)
-                })
+                .entry(line_key(f, *align))
+                .or_insert_with(|| line_image(&mut images, f, *align))
                 .clone();
             (fit::place(f, size, top, *rect, *align), handle, [128.0; 3])
         } else {
             let (size, above) = *sizes.entry(name.to_string()).or_insert_with(|| tag_size(name, Style::Plate));
-            let (at, squeeze) = place(p, size, above);
-            (at, made.entry((name.to_string(), (squeeze * 20.0).round() as u8)).or_insert_with(|| images.add(tag_image(name, Style::Plate, squeeze))).clone(), p.rgb)
+            let (at, squeeze) = place(p, size, above, phone(*h));
+            let made = made.entry((name.to_string(), (squeeze * 20.0).round() as u8)).or_insert_with(|| {
+                let h = images.add(tag_image(name, Style::Plate, squeeze));
+                crate::mid_match_load::label(h.id(), || format!("name tag {name:?} at {squeeze:.2}"));
+                h
+            });
+            (at, made.clone(), p.rgb)
         };
         if *h == PANEL {
             let [left, top, width, height] = room.place([x, y, w, hh]);
@@ -384,6 +415,44 @@ fn labels(
             img.color = colour;
         }
         vis.set_if_neq(Visibility::Inherited);
+    }
+}
+
+/// A name-lines picture's cache key: its lines, line height, squeeze and alignment.
+type LineKey = (Vec<String>, u32, u8, u8);
+
+fn line_key(f: &fit::Fit, align: f32) -> LineKey {
+    (f.lines.clone(), (f.h * 64.0).round() as u32, (f.squeeze * 20.0).round() as u8, (align * 2.0) as u8)
+}
+
+/// A name-lines picture, its size and top, made now.
+fn line_image(images: &mut Assets<Image>, f: &fit::Fit, align: f32) -> (Handle<Image>, [f32; 2], f32) {
+    let (img, size, top) = fit::image(f, align);
+    let h = images.add(img);
+    crate::mid_match_load::label(h.id(), || format!("name lines {:?} at {:.2}", f.lines, f.squeeze));
+    (h, size, top)
+}
+
+/// B1093: under the loading screen, the pictures each HUD's plate set (`sets`: HUD, plates) can need made now: every
+/// tag at each squeeze [`place`] can pick, and ribbons' and pill names' lines as [`labels`] fits them.
+fn premake<'a>(
+    sets: impl Iterator<Item = (usize, &'a [Plate])>,
+    character: &impl Fn(usize) -> String,
+    phone: &impl Fn(usize) -> f32,
+    made: &mut std::collections::HashMap<(String, u8), Handle<Image>>,
+    lines: &mut std::collections::HashMap<LineKey, (Handle<Image>, [f32; 2], f32)>,
+    images: &mut Assets<Image>,
+) {
+    for (h, plates) in sets {
+        for (p, fitted) in plates.iter().zip(fits(plates, character, phone(h))) {
+            if let Some((_, f, _, align)) = fitted {
+                lines.entry(line_key(&f, align)).or_insert_with(|| line_image(images, &f, align));
+            } else if !p.text.is_empty() {
+                for step in (CONDENSE * 20.0).round() as u8..=20 {
+                    made.entry((p.text.clone(), step)).or_insert_with(|| images.add(tag_image(&p.text, Style::Plate, step as f32 / 20.0)));
+                }
+            }
+        }
     }
 }
 
@@ -433,6 +502,7 @@ fn draw(
     mut tags: Query<(Entity, &Tag, &mut Transform, &mut Visibility), Without<Marker>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut second: crate::twin_view::Second,
+    (window, device): (Query<&Window>, Option<Res<hst_base::device::Device>>),
 ) {
     for (_, mut vis) in &mut markers {
         *vis = Visibility::Hidden;
@@ -441,6 +511,8 @@ fn draw(
     let on = markers::shown(&g);
     let a = time.overstep_fraction();
     let t = g.cam.view.fov.tan();
+    // B1088: bigger on a phone, growing up from the anchor
+    let k = phone::of(&window, device.as_deref());
     for (e, tag, mut tr, mut vis) in &mut tags {
         let Some(p) = g.players.get(tag.i).filter(|_| on) else {
             *vis = Visibility::Hidden;
@@ -451,7 +523,7 @@ fn draw(
         let pose = |cam: &Transform| {
             let s = markers::half_width((anchor - cam.translation).dot(*cam.forward()), t);
             // the marker's 40×32 cell is 2s × 1.68s
-            let scale = Vec3::new(2.0 * s * tag.size[0] / HEAD[0], 2.0 * 0.84 * s * tag.size[1] / HEAD[1], 1.0);
+            let scale = Vec3::new(2.0 * s * k * tag.size[0] / HEAD[0], 2.0 * 0.84 * s * k * tag.size[1] / HEAD[1], 1.0);
             Transform { translation: anchor, rotation: cam.rotation, scale }
         };
         *tr = pose(cam);
@@ -471,20 +543,20 @@ fn draw(
 }
 
 /// B671: the pause screen's score panel words (ours, in the menus' font): `words` white in an `ew`-px `edge`
-/// outline, `h` disc px tall with it (a descender's tail inside), as wide as they need. The image (at `menu_art::K`×)
+/// outline, `h` disc px tall with it (a descender's tail inside), as wide as they need. The image (at `menu_art::art_k()`×)
 /// and its width in disc px.
 pub fn panel_words(words: &str, edge: [u8; 3], h: f32, ew: f32) -> (Image, f32) {
     let font = ab_glyph::FontRef::try_from_slice(menu_art::HEAVY).expect("menu font");
     let l = Look { top: [255; 3], bottom: [255; 3], edge, ring: edge, ew, rw: 0.0, slant: 0.0 };
     let w = ink_width(&font, words, h - 2.0 * ew) + 2.0 * (ew + PAD);
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).expect("panel words pixmap");
     menu_art::stamp(&mut out, &font, [PAD, 0.0, w - 2.0 * PAD, h], words, &l);
     (pixmap_image(out), w)
 }
 
 /// B671: `words` white on a `fill` pill `h` disc px tall (the words half its height, as much again either side of
-/// them); the image (at `menu_art::K`×) and its width in disc px.
+/// them); the image (at `menu_art::art_k()`×) and its width in disc px.
 pub fn panel_pill(words: &str, fill: [u8; 3], h: f32) -> (Image, f32) {
     let font = ab_glyph::FontRef::try_from_slice(menu_art::HEAVY).expect("menu font");
     let l = Look { top: [255; 3], bottom: [255; 3], edge: [255; 3], ring: [255; 3], ew: 0.0, rw: 0.0, slant: 0.0 };
@@ -493,7 +565,7 @@ pub fn panel_pill(words: &str, fill: [u8; 3], h: f32) -> (Image, f32) {
     let cell = th * (1.0 + tail(&font, words));
     let tw = ink_width(&font, words, cell);
     let w = tw + 2.0 * side;
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).expect("panel pill pixmap");
     let (pw, ph) = (out.width() as f32, out.height() as f32);
     menu_art::fill_rgb(&mut out, &menu_art::rounded(0.0, 0.0, pw, ph, ph / 2.0), fill, SkTransform::identity());
@@ -547,7 +619,7 @@ pub fn tab_flow(widths: &[f32], max_w: f32) -> (Vec<[f32; 3]>, [f32; 2]) {
 
 /// B671a: the tab's words: "OFFBEAT RULES" in yellow, then an orange, white-ringed chip per rule, wrapping into more
 /// rows as `tab_flow` sets them, on clear ground (the pause screen draws the frame's own rim and fill under them). The
-/// image (at `menu_art::K`×) and its size in disc px.
+/// image (at `menu_art::art_k()`×) and its size in disc px.
 pub fn rules_tab(chips: &[&str], max_w: f32) -> (Image, [f32; 2]) {
     let font = ab_glyph::FontRef::try_from_slice(menu_art::HEAVY).expect("menu font");
     let side = TAB_CHIP_H * 0.5;
@@ -555,7 +627,7 @@ pub fn rules_tab(chips: &[&str], max_w: f32) -> (Image, [f32; 2]) {
     let mut widths = vec![ink_width(&font, TAB_LABEL, TAB_LABEL_H)];
     widths.extend(chips.iter().map(|c| ink_width(&font, c, th * (1.0 + tail(&font, c))) + 2.0 * side));
     let (at, [w, h]) = tab_flow(&widths, max_w);
-    let k = menu_art::K as f32;
+    let k = menu_art::art_k() as f32;
     let mut out = Pixmap::new((w * k).ceil() as u32, (h * k).ceil() as u32).expect("rules tab pixmap");
     let id = SkTransform::identity();
     let look = |c: [u8; 3]| Look { top: c, bottom: c, edge: c, ring: c, ew: 0.0, rw: 0.0, slant: 0.0 };
@@ -643,8 +715,11 @@ mod tests {
         let got = take(&mut quads, Some(&names), &[1], 0.0, |q| q.0, |q| (q.1, [0.0, 0.0, 40.0, 24.0], [128.0; 3], 128.0));
         assert_eq!(got.iter().map(|p| (p.text.as_str(), p.kind)).collect::<Vec<_>>(), [("ANNA", Kind::Tag)]);
         // the small tag's words sit at the cell's top, 0.7 of the tag's height
-        let ([_, t, _, h], _) = place(&got[0].clone().with(Kind::SmallTag), [30.0, PLATE_H], 0.0);
+        let ([_, t, _, h], _) = place(&got[0].clone().with(Kind::SmallTag), [30.0, PLATE_H], 0.0, 1.0);
         assert!((t - 103.0).abs() < 1e-3 && (h - 0.7 * PLATE_H).abs() < 1e-3, "{t} {h}");
+        // B1088: on a phone bigger, up to 0.9, its words' top still 3 px into the cell
+        let ([_, t, _, h], _) = place(&got[0].clone().with(Kind::SmallTag), [30.0, PLATE_H], 0.0, 1.6);
+        assert!((t - 103.0).abs() < 1e-3 && (h - 0.9 * PLATE_H).abs() < 1e-3, "{t} {h}");
     }
 
     /// A plate's name starts where the label's words did (left half) or ends where they did (right half); a long
@@ -654,13 +729,13 @@ mod tests {
         let plate = |x: f32, extra: f32| Plate { text: String::new(), named: true, dst: [x, 100.0, 80.0, 48.0], src: [0.0, 0.0, 40.0, 24.0], rgb: [128.0; 3], alpha: 128.0, extra, player: 0, kind: Kind::Tag };
         let close = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
         // 30 wide in 36 + 40 of room: whole, its middle on the words' middle
-        let (r, squeeze) = place(&plate(100.0, 40.0), [30.0, PLATE_H], 0.0);
+        let (r, squeeze) = place(&plate(100.0, 40.0), [30.0, PLATE_H], 0.0, 1.0);
         assert!(close(r, [108.0, 100.0 + 2.0 * (4.0 + PLATE_H / 2.0) - PLATE_H, 60.0, 2.0 * PLATE_H]) && squeeze == 1.0, "{r:?}");
         // right half: no extra, condensed to 0.9 of 30 into 34... whole at 30 ending where the words did
-        let ([l, _, w, _], squeeze) = place(&plate(400.0, 40.0), [36.0, PLATE_H], 0.0);
+        let ([l, _, w, _], squeeze) = place(&plate(400.0, 40.0), [36.0, PLATE_H], 0.0, 1.0);
         assert!((l + w - (400.0 + 34.0 * 2.0)).abs() < 1e-3 && squeeze == 0.90, "{l} {w} {squeeze}");
         // 72 wide in 36: condensed to 0.85, then shrunk, its middle still the words'
-        let ([_, t, _, h], squeeze) = place(&plate(100.0, 0.0), [72.0, PLATE_H], 0.0);
+        let ([_, t, _, h], squeeze) = place(&plate(100.0, 0.0), [72.0, PLATE_H], 0.0, 1.0);
         assert!(squeeze == 0.85 && (h - 2.0 * PLATE_H * 36.0 / (72.0 * 0.85)).abs() < 1e-3 && (t + h / 2.0 - (100.0 + 2.0 * (4.0 + PLATE_H / 2.0))).abs() < 1e-3, "{t} {h}");
     }
 
@@ -673,7 +748,7 @@ mod tests {
             let (size, above) = tag_size(text, Style::Plate);
             for x in [208.0, 144.0, 392.0, 456.0] {
                 let p = Plate { text: text.into(), named: false, dst: [x, 278.0, 40.0, 24.0], src: [s as f32 * 40.0, 0.0, 40.0, 24.0], rgb: [128.0; 3], alpha: 128.0, extra: 0.0, player: 0, kind: Kind::Tag };
-                let ([l, _, w, _], _) = place(&p, size, above);
+                let ([l, _, w, _], _) = place(&p, size, above, 1.0);
                 assert!(l >= x - 1e-3 && l + w <= x + 40.0 + 1e-3, "{text} at {x}: {l}..{}", l + w);
             }
         }
@@ -701,7 +776,7 @@ mod tests {
         assert!(above > 0.0 && h > 19.0 + above, "{h} {above}");
         for (name, style) in [("1P", Style::Head), ("ANNA", Style::Head), ("WWWWWW", Style::Head), ("Jégy", Style::Head), ("1P", Style::Plate), ("KIM-LI", Style::Plate), ("Jégy", Style::Plate), ("Grass", Style::Plate)] {
             let img = tag_image(name, style, 1.0);
-            let k = menu_art::K as f32;
+            let k = menu_art::art_k() as f32;
             let ([w, h], _) = tag_size(name, style);
             assert_eq!((img.width(), img.height()), ((w * k).ceil() as u32, (h * k).ceil() as u32));
             let px = img.data.as_ref().unwrap();

@@ -32,6 +32,8 @@ mod profile;
 // F113: the Profile pop-up's Account code
 mod account;
 pub(super) use self::account::account_keys;
+// F122: the Account pop-up's clipboard (Copy, Import code)
+pub(super) use self::account::plugin as account_plugin;
 mod reach;
 mod switch;
 #[cfg(test)]
@@ -56,6 +58,8 @@ mod tests_find_kept;
 mod tests_pad_home;
 #[cfg(test)]
 mod tests_reach;
+#[cfg(test)]
+mod tests_icon_size;
 mod tiles;
 
 use self::backdrop::*;
@@ -64,7 +68,7 @@ use self::layout::*;
 pub(super) use self::player_card::{big_card, big_card_named};
 pub(super) use self::switch::{Party, chip};
 use self::tiles::*;
-pub(super) use self::tiles::{chosen_tile, continue_tagline, faces};
+pub(super) use self::tiles::{chosen_tile, continue_tagline, faces, opener_tile};
 
 use super::home::{Row, para};
 use super::{Anchor, Dev, Draw, Effect, Menu, Press, Screen, Tex, Text, WHITE, Who, pointer};

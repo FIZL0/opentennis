@@ -159,14 +159,16 @@ struct Job {
 type Built = (Table, f32);
 static GENERATED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(usize, String, u32, u32), Built>>> = std::sync::LazyLock::new(Default::default);
 
-/// Tables generated so far (tests: none while a match plays).
-static BUILT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Every table generated so far this run, by its cache key, in build order (tests: none of a match's own while it
+/// plays). A log of keys rather than a count, so a test can tell its own match's builds from those of matches other
+/// tests set up at the same time.
+static BUILT: std::sync::Mutex<Vec<(usize, String, u32, u32)>> = std::sync::Mutex::new(Vec::new());
 
 /// `jobs`' tables and spin changes, from the cache or built side by side on threads (the build is pure, so any order
 /// gives the same bits).
 fn generate(jobs: Vec<Job>) -> Vec<Built> {
     let build = |j: &Job| {
-        BUILT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        BUILT.lock().unwrap().push(j.key.clone());
         let (power, arc) = (f32::from_bits(j.key.2), f32::from_bits(j.key.3));
         let change = j.table.arc_spin(&j.bounds, power, arc, |hit, target, d| j.spin.at(hit, target, d));
         (j.table.shaped(&j.bounds, power, |hit, target| j.spin.at(hit, target, 0.0), |hit, target| j.spin.at(hit, target, change)), change)
@@ -400,6 +402,13 @@ mod tests {
         app
     }
 
+    /// The tables built since the log held `from` keys with `m`'s shaping (a power and arc pair of its own): another
+    /// test's match building its tables at the same time doesn't count.
+    fn built_for(m: &Mod, from: usize) -> Vec<String> {
+        let own: Vec<(u32, u32)> = (0..4).filter(|&c| m.build.power[c] != 1.0 || m.build.arc[c] != 1.0).map(|c| (m.build.power[c].to_bits(), m.build.arc[c].to_bits())).collect();
+        BUILT.lock().unwrap()[from..].iter().filter(|k| own.contains(&(k.2, k.3))).map(|k| format!("{} {}", k.0, k.1)).collect()
+    }
+
     /// Plays until a rally of three shots or more in one point with the mod (player 1) striking one of them.
     fn rally(app: &mut App, m: &Mod) {
         let (mut best, mut mod_hit) = (0, false);
@@ -559,7 +568,7 @@ mod tests {
         let m = mods::read(&dir).unwrap();
         std::fs::remove_dir_all(&dir).ok();
         let mut app = bot_match(&m, 7);
-        let built = BUILT.load(std::sync::atomic::Ordering::Relaxed);
+        let built = BUILT.lock().unwrap().len();
         {
             use super::super::*;
             let mut iso = hst_data::fixture::iso().unwrap();
@@ -584,7 +593,7 @@ mod tests {
                     serves.push((speed * 216.0 / 1.609344, g.flight.call));
                     if speed >= fast && g.flight.call == hst_sim::judge::Call::In {
                         // no per-hit cost: every table was built at the match's load
-                        assert_eq!(BUILT.load(std::sync::atomic::Ordering::Relaxed), built, "a table was built during play");
+                        assert_eq!(built_for(&m, built), Vec::<String>::new(), "a table was built during play");
                         return eprintln!("serves (mph, call): {serves:?}");
                     }
                     speed = 0.0;
@@ -613,7 +622,7 @@ mod tests {
         let start = std::time::Instant::now();
         let mut app = bot_match(&m, 7);
         eprintln!("match set up in {:?}", start.elapsed());
-        let built = BUILT.load(std::sync::atomic::Ordering::Relaxed);
+        let built = BUILT.lock().unwrap().len();
         {
             use super::super::*;
             let mut iso = hst_data::fixture::iso().unwrap();
@@ -643,7 +652,7 @@ mod tests {
             }
             let ins = |v: &Vec<hst_sim::judge::Call>| v.iter().filter(|&&c| c == hst_sim::judge::Call::In).count();
             if ins(&serves) >= 2 && ins(&strokes) >= 3 {
-                assert_eq!(BUILT.load(std::sync::atomic::Ordering::Relaxed), built, "a table was built during play");
+                assert_eq!(built_for(&m, built), Vec::<String>::new(), "a table was built during play");
                 return eprintln!("serves {serves:?}, rally shots {strokes:?}");
             }
         }

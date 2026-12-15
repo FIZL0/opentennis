@@ -20,9 +20,14 @@
 // hst-play (P61: the match, `mode`, `preload`), re-exported so `crate::audio`, `crate::play::…` resolve here
 pub use hst_play::*;
 
+// B1037: asset fields written only when they change
+mod asset_write;
 mod challenge_career;
 // B1002: a lost graphics device recovers with lighter graphics
 mod gpu_recover;
+// B1039: GL ES programs kept on disk between launches
+#[cfg(not(target_arch = "wasm32"))]
+mod gl_programs;
 mod loading;
 mod mash;
 mod sandbox;
@@ -420,6 +425,15 @@ fn android_main(app: bevy::android::android_activity::AndroidApp) {
 }
 
 /// The app for `argv` = disc, flags (see the module doc).
+/// T164a: a test window's size in logical pixels: `HST_SIZE`'s "W H" when it gives two numbers, else 640x360.
+fn test_window_size(size: Option<&str>) -> (u32, u32) {
+    let v: Vec<u32> = size.unwrap_or("").split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    match v[..] {
+        [w, h, ..] if w > 0 && h > 0 => (w, h),
+        _ => (640, 360),
+    }
+}
+
 fn start(argv: Vec<String>) {
     // T35: the bug recording from launch (the session's seed and clock, the frames' keys and pads)
     #[cfg(not(target_arch = "wasm32"))]
@@ -432,6 +446,9 @@ fn start(argv: Vec<String>) {
     handshake::set_disc(&args.iso);
     // M166: the other releases' discs beside it: their voices read in, their gameplay data registered
     releases::start(&args.iso, store::path(&args.iso, "voices"));
+    // B1044: the European disc's 60 Hz shot tables kept between runs
+    #[cfg(not(target_arch = "wasm32"))]
+    hst_sim::shot::regen::cache_in(store::path(&args.iso, "cache/traj60"));
     // nothing asked for: the main menu, which starts matches in this app (`mode.rs`) with the flags above
     // a bad archive name would otherwise panic inside `load` and take the renderer down with it
     if !args.archives.is_empty() && let Ok(mut iso) = Iso::open(&args.iso) {
@@ -488,6 +505,12 @@ fn start(argv: Vec<String>) {
     {
         resolution = bevy::window::WindowResolution::new(v[0] as u32, v[1] as u32).with_scale_factor_override(v.get(2).copied().unwrap_or(1.0));
     }
+    // T164a: test windows open small (640x360) so they stay out of the way; `HST_SIZE="1280 720"` asks for another size in
+    // logical pixels (tools/shot.sh passes its window size, so shots keep theirs), `HST_WINDOW` wins over both
+    else if bg {
+        let (w, h) = test_window_size(std::env::var("HST_SIZE").ok().as_deref());
+        resolution = bevy::window::WindowResolution::new(w, h);
+    }
     // B547: the page's size from the start, not Bevy's 1280x720 until the canvas reports its own (on a DPR-3 phone the
     // render targets were made at 3840x2160 for it)
     #[cfg(target_arch = "wasm32")]
@@ -509,6 +532,9 @@ fn start(argv: Vec<String>) {
     render_mode::apply(&mut render, &saved, settings_file.parent().filter(|_| !bg));
     // B1002: the same settings make the device again after a loss
     app.insert_resource(gpu_recover::RenderSettings(render.clone()));
+    // B1039: the GL ES renderer (Mali handhelds, GL-only Androids) reloads its linked programs from the data folder
+    #[cfg(not(target_arch = "wasm32"))]
+    gl_programs::use_data_folder(&store::path(&args.iso, "cache"), BUILD_ID);
     let plugins = DefaultPlugins.set(bevy::render::RenderPlugin {
         render_creation: render.into(),
         // P47: `HST_SYNC_PIPELINES=1` compiles pipelines on the render thread, as the browser and macOS always do; so does
@@ -519,11 +545,8 @@ fn start(argv: Vec<String>) {
     // iOS: the log goes to Documents/hst-log.txt too (`ios.rs`); winit logs every redraw at info there, a line a frame,
     // and warns of each event it hands over while redrawing (P49: 14.5k of a 4-minute log's 15.8k lines)
     #[cfg(target_os = "ios")]
-    // B951: and iroh's net report and relay connection at debug, so a bug report's log shows why the relay isn't up
-    let plugins = plugins.set(bevy::log::LogPlugin { custom_layer: ios::log_layer, filter: format!("{},winit=warn,winit::platform_impl::ios::app_state=error,iroh::net_report=debug,iroh::socket::transports::relay=debug", bevy::log::DEFAULT_FILTER), ..default() });
-    // B515: iOS Safari never picks a home relay; iroh's net report and relay picking at debug show which probe stalls
-    #[cfg(target_arch = "wasm32")]
-    let plugins = plugins.set(bevy::log::LogPlugin { filter: format!("{},iroh::net_report=debug,iroh::socket=debug,iroh_relay=debug", bevy::log::DEFAULT_FILTER), ..default() });
+    // B1089: no iroh net report/socket/relay debug (B951, B515 had it): it logs the player's public IP and endpoint ids
+    let plugins = plugins.set(bevy::log::LogPlugin { custom_layer: ios::log_layer, filter: format!("{},winit=warn,winit::platform_impl::ios::app_state=error", bevy::log::DEFAULT_FILTER), ..default() });
     // Android: into hst-log.txt too (`android.rs`)
     #[cfg(target_os = "android")]
     let plugins = plugins.set(bevy::log::LogPlugin { fmt_layer: android::log_layer, ..default() });
@@ -539,6 +562,8 @@ fn start(argv: Vec<String>) {
     let fbdev = fbdev::wanted();
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     let plugins = if fbdev { plugins.disable::<bevy::winit::WinitPlugin>() } else { plugins };
+    // T164a: test runs open no audio output (no stream in the desktop's mixer) unless `HST_AUDIO=1`
+    let plugins = if audio::silent_test_run(args.shot.is_some()) { plugins.set(bevy::audio::AudioPlugin { no_output: true, ..default() }) } else { plugins };
     app.add_plugins(plugins);
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     if fbdev {
@@ -581,9 +606,6 @@ fn start(argv: Vec<String>) {
     app.add_systems(Update, window_icon);
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Last, (web::shown, web::frame_rate, web::memory_log));
-    if bg {
-        app.insert_resource(GlobalVolume::new(bevy::audio::Volume::SILENT));
-    }
     app.add_plugins((audio::plugin, gs::plugin, shadow::plugin, court_anim::plugin, effects::plugin, textures::plugin, hud_gamma::plugin, weather::plugin, mips::plugin));
     app.add_plugins(asset_use::plugin);
     app.add_plugins(gpu_recover::plugin);
@@ -1679,8 +1701,11 @@ fn clouds(
     mut views: Query<(Entity, &CloudView, &mut Transform, &Children)>,
     parts: Query<&MeshMaterial3d<gs::GsMaterial>>,
     mut materials: ResMut<Assets<gs::GsMaterial>>,
+    graphics: Option<Res<graphics::Graphics>>,
+    mut shown: Query<&mut Visibility, With<CloudView>>,
 ) {
     let (Some(sky), Ok(camera)) = (sky.as_mut(), camera.single()) else { return };
+    let sparse = graphics.as_ref().is_some_and(|g| !g.scenery);
     let today = weather.map(|w| w.today()).unwrap_or_default();
     (sky.degrees, sky.speed) = (today.degrees, today.speed);
     let made = SKY.lock().unwrap().as_mut().and_then(|s| s.draws.take());
@@ -1724,18 +1749,34 @@ fn clouds(
     // game space is Bevy's turned a half-turn about X
     let eye = camera.translation() * Vec3::new(1.0, -1.0, -1.0);
     let tint = hst_sim::weather::cloud_tint(today.weather);
-    for (_, v, mut t, children) in &mut views {
+    for (e, v, mut t, children) in &mut views {
+        // B1038: Court Life off draws every third cloud (all of them still drift, so turning it on mid-match fits)
+        let keep = cloud_kept(v.0, sparse);
+        if let Ok(mut vis) = shown.get_mut(e) {
+            vis.set_if_neq(if keep { Visibility::Inherited } else { Visibility::Hidden });
+        }
+        if !keep {
+            continue;
+        }
         let k = &sky.list[v.0];
         t.translation = Vec3::from(k.pos) + eye;
         let fade = hst_sim::clouds::fade(k);
         for (c, base) in children.iter().zip(&v.1) {
             // VU1 (flag bit 0): A = vc.a·mat.a·fade, highlight 0; the weather tint scales the light colour, the same
             // product (court 10 GS dump, research/journal/2026-10-07-p17-court-rendering/scripts/p17s7_cloud_gs.py)
-            if let Some(mut m) = parts.get(c).ok().and_then(|m| materials.get_mut(&m.0)) {
-                m.uniform.color = (base.truncate() * tint).extend(base.w * fade);
+            // B1037: only a changed colour is written (a written material re-makes its uniforms and bind group)
+            if let Ok(m) = parts.get(c) {
+                let color = (base.truncate() * tint).extend(base.w * fade);
+                asset_write::write_if_changed(&mut materials, &m.0, color, |m| m.uniform.color, |m, c| m.uniform.color = c);
             }
         }
     }
+}
+
+/// Whether cloud `i` of the sky's list is drawn: all of them, or with Court Life off (`sparse`) every third, a third
+/// of the draws spread over the whole list.
+fn cloud_kept(i: usize, sparse: bool) -> bool {
+    !sparse || i.is_multiple_of(3)
 }
 
 /// A model not drawn while the eye is inside its box (model space `lo..hi`, `at` = game space → model space).
@@ -1971,7 +2012,7 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
     let fed = script.strip_prefix('@').map(|f| std::fs::read_to_string(f).unwrap_or_default());
     let script = fed.clone().unwrap_or(script);
     let steps: Vec<_> = script.split_whitespace().filter_map(|s| s.split_once(':')).collect();
-    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10, KeyCode::F6, KeyCode::F7] {
+    for k in [KeyCode::Enter, KeyCode::Space, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyO, KeyCode::KeyN, KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD, KeyCode::Tab, KeyCode::KeyM, KeyCode::KeyQ, KeyCode::KeyE, KeyCode::F10, KeyCode::F6, KeyCode::F7] {
         // held through at least one 60 Hz menu tick (a fast display's frame may fall between two)
         if keys.pressed(k) && !keys.just_pressed(k) && time.elapsed_secs() - *pressed_at >= hold.max(1.0 / 30.0) {
             keys.release(k);
@@ -2013,6 +2054,8 @@ fn scripted_keys(mut commands: Commands, mut window: Query<&mut Window, With<bev
         "KeyD" => KeyCode::KeyD,
         // the select's Singles / Doubles
         "Tab" => KeyCode::Tab,
+        // B1141: the local select's Mode menu
+        "KeyM" => KeyCode::KeyM,
         // Settings' page tabs
         "KeyQ" => KeyCode::KeyQ,
         "KeyE" => KeyCode::KeyE,
@@ -2086,7 +2129,7 @@ fn auto_shot(mut commands: Commands, args: Res<Args>, time: Res<Time>, mut taken
 }
 
 /// The window's icon (taskbar, title bar; Wayland takes it from `hst.desktop` by the window's name instead), set once
-/// the window exists. `icon/hst-128.rgba` is web/icon.svg at 128×128.
+/// the window exists. `icon/hst-128.rgba` is crates/hst/icon/icon.png at 128×128.
 #[cfg(not(target_arch = "wasm32"))]
 fn window_icon(mut done: Local<bool>, _main_thread: bevy::ecs::system::NonSendMarker) {
     if *done {
@@ -2251,5 +2294,22 @@ mod tests {
             // the same copies all along, not new ones each frame
             assert_eq!(first.get_or_insert_with(|| copies.clone()), &copies, "frame {frame}");
         }
+    }
+
+    /// B1038: Court Life off draws a third of the clouds, spread over the whole list; on, all of them.
+    #[test]
+    fn court_life_off_draws_a_third_of_the_clouds() {
+        assert_eq!((0..48).filter(|&i| cloud_kept(i, true)).count(), 16);
+        assert_eq!((0..48).filter(|&i| cloud_kept(i, false)).count(), 48);
+        assert!(cloud_kept(0, true) && cloud_kept(45, true) && !cloud_kept(47, true));
+    }
+
+    /// T164a: test windows are 640x360 unless `HST_SIZE` gives "W H"
+    #[test]
+    fn test_window_size_default_and_override() {
+        assert_eq!(test_window_size(None), (640, 360));
+        assert_eq!(test_window_size(Some("1280 720")), (1280, 720));
+        assert_eq!(test_window_size(Some("bad")), (640, 360));
+        assert_eq!(test_window_size(Some("0 720")), (640, 360));
     }
 }

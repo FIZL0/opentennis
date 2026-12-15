@@ -3,7 +3,7 @@
 Rust/Bevy remaster of Hot Shots Tennis (SCUS-97610). Faithful: same AI, physics, timing; better rendering. PLAN.md
 has the rules and where code lives; this is how to work. How-tos on demand: `agent-runner plan "<section>"` (from
 `plan/GUIDE.md`): *PS2 libraries*, *Research setup*, *Function oracle*, *Tests in detail*, *Waiting on things*,
-*Driving the game*, *Unattended runs*, *Mod versions*, *Concept branches*, *Main checkout in detail*.
+*Driving the game*, *Unattended runs*, *Mod versions*, *Concept branches*, *iOS Simulator*, *Main checkout in detail*.
 
 ## Never
 
@@ -18,6 +18,9 @@ has the rules and where code lives; this is how to work. How-tos on demand: `age
   `context/<task>/runN/` or let the tool overwrite.
 - `pkill pcsx2-qt`, or touch PCSX2 while a capture (`pgrep -f record_p2m2`) runs (*Driving the game*).
 - `git add -A/./-u` or `git commit -a` in the main checkout (below).
+- Test iOS work on the user's own iPhone 15 Pro (go-ios/WDA, `tools/ui-15.sh`) only when the check really needs the device
+  (signing/install, GPU perf, controllers); say why when you use it. Everything else, and by-hand checks you ask the
+  person for, goes on the iOS Simulator on this desktop (`tools/ios-sim.sh`, *iOS Simulator*) (user 2026-12-12).
 
 ## Ports
 
@@ -56,13 +59,19 @@ subjects since the last release and has Claude rewrite them for players. So a co
 (for a player-visible change: what the player sees, not how), and never names a mod or the mod store. A published
 mod's change bumps its `mod.json` `version` (*Mod versions*).
 
+Every release task, before it runs `tools/release.sh`, retakes `docs/screenshots/` with the current build: same file
+names (the README and the site link them, `tools/web.sh` copies them), the promo-shot method (`plan/REFERENCE.md`
+*Promo shots*: `--no-hud`, `HST_SIZE`, `HST_KEYS shot=`; how the set was chosen: journal `2026-10-16-m98-promo-shots`).
+Compare each shot with the old one by eye, swap in any menu-*/HUD shots whose screens changed, and commit them in the
+release. Still only a small curated set of our own renderer's shots (*Never*).
+
 ## Cheap context
 
 - Every turn re-reads the whole conversation: pipe long output through `tail`/`grep`, read files by line range, never
   dump whole logs or big files.
 - Tests: `tools/check.sh -p <crate> <filter>` for what you touched, not bare `cargo test`. `tools/done.sh` in a
-  worktree tests only the crates its diff against main touches (none: no tests), `--blocked` too; the runner's merge
-  gate (`tools/gate.sh`) runs everything. In the main checkout, with no merge gate after it, done.sh runs the gate.
+  worktree runs no tests (rapid mode, user 2026-12-10), `--blocked` too; the runner's merge gate (`tools/gate.sh`)
+  runs the crates changed since the last passed merge and their dependents (`tools/gate.sh --since`, the whole gate daily), so run `tools/check.sh -p <crate>` yourself when unsure. In the main checkout, with no merge gate after it, done.sh runs the gate.
   Tests read the disc only through `hst_data::fixture`, stay under ~10 s, and netplay has its own switch (*Tests in
   detail*).
 - Background commands re-invoke you when they exit: never poll or `sleep; cat` (*Waiting on things*).

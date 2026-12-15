@@ -29,11 +29,33 @@ pub(super) mod hints;
 mod carry;
 /// B1028: the live match comes out of a replay as the replay found it.
 mod resume;
+/// B1052: the sound cut a few ticks into a replay.
+mod cut;
+#[cfg(test)]
+mod cut_tests;
 #[cfg(test)]
 mod resume_tests;
 /// B1035: when the game's own replay starts.
 #[cfg(test)]
 mod delay_tests;
+/// B1036: the post-point's voice lines in a replay.
+#[cfg(test)]
+mod tail_tests;
+/// B1034: the reaction voices around the game's own replay.
+#[cfg(test)]
+mod voice_tests;
+/// B1051: the reactions around the game's own replay.
+#[cfg(test)]
+mod own_reactions_tests;
+/// B1059: the finish banner around the game's own replay.
+#[cfg(test)]
+mod own_banner_tests;
+/// B1064: the won jingle around the game's own replay.
+#[cfg(test)]
+mod jingle_tests;
+/// B1143: no emote voice line from the skipped serve wait as a replay starts.
+#[cfg(test)]
+mod emote_voice_tests;
 
 const CROSS: u16 = hst_sim::replay::Pad::CROSS;
 const CIRCLE: u16 = hst_sim::replay::Pad::CIRCLE;
@@ -80,6 +102,17 @@ pub(super) struct Instant {
     /// B997: what started the pending or playing replay (where it starts showing).
     #[serde(default)]
     pub start: Start,
+    /// B1051: F107's settings let the game's own replay start (as of the last tick's button check).
+    #[serde(default)]
+    pub auto: bool,
+    /// B1058: □ took over the game's own replay as the board's pause ran out: the point stays its own replay's (the
+    /// □ replay's reactions skip the team pick and voice on the instant replay's keys) till the next serve set-up.
+    #[serde(default)]
+    pub own_point: bool,
+    /// B1064: the won jingle (`Game::jingle`'s key) the point's verdict cued with the game's own replay coming, held
+    /// for the replay's end (`release_jingle`).
+    #[serde(default)]
+    pub held_jingle: Option<u8>,
 }
 
 /// B997: what starts a replay, which picks the tick it starts showing from (`replay_pace`).
@@ -109,6 +142,10 @@ pub(super) struct Recorder {
     /// B1028: the live match as the playing replay began (`resume`).
     #[serde(skip)]
     live: Option<Arc<snapshot::Snapshot>>,
+    /// B1051: the live post-point held its reactions back for the game's own replay as the replay began: the point's
+    /// outcome it had (`resume`).
+    #[serde(skip)]
+    held: Option<String>,
     /// The match as the serve set-up that started the last replay left it (the test compares the replay's end).
     #[cfg(test)]
     back: Option<Game>,
@@ -119,6 +156,7 @@ pub(super) struct Recorder {
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Recorder>().add_systems(FixedUpdate, run.after(super::play_sounds));
+    app.add_systems(FixedUpdate, hold_jingle.after(super::simulate).before(super::play_sounds));
 }
 
 /// End of each match tick: log the pads; the buttons; at a serve set-up keep the state, or with a replay pending put
@@ -139,10 +177,12 @@ pub(super) fn run(w: &mut World) {
     let pressed = if w.contains_resource::<super::netplay::Netplay>() && w.resource::<Game>().instant.replaying { pressed & !TRIANGLE } else { pressed };
     every_point(&mut w.resource_mut::<Game>());
     let skip = buttons(&mut w.resource_mut::<Game>(), pressed, ask);
+    hold_banner(&mut w.resource_mut::<Game>());
     if skip > 0
         && let Some(mut t) = w.get_resource_mut::<Time<Fixed>>()
     {
-        // the skipped ticks run before the next frame, without drawing
+        // the skipped ticks run ahead of the picture, as many a frame as the catch-up budget allows (B1101,
+        // `replay_pace::CatchUp`)
         let step = t.timestep();
         t.accumulate_overstep(step * skip as u32);
     }
@@ -156,6 +196,7 @@ pub(super) fn run(w: &mut World) {
     }
     if pending && !first {
         start(w);
+        cut::schedule(w);
     } else if set_up || first {
         // the match's first tick has no set-up through `next_point`: its serve is kept from there
         w.resource_mut::<Game>().instant.replaying = false;
@@ -163,10 +204,11 @@ pub(super) fn run(w: &mut World) {
         // emptied first, so the serve's state doesn't hold the serve before it; a live match no replay put back
         // (B1028) is an older point's and never comes back
         let mut r = w.resource_mut::<Recorder>();
-        (r.serve, r.pads, r.live) = (None, vec![], None);
+        (r.serve, r.pads, r.live, r.held) = (None, vec![], None, None);
         let s = snapshot::save(w);
         w.resource_mut::<Recorder>().serve = Some(Arc::new(s));
     }
+    cut::run(w);
 }
 
 /// This tick's presses (✕ ○ △ □ bits) from the people at the pads: during a replay from the devices' latches (the
@@ -218,6 +260,73 @@ pub(super) fn askable(g: &Game, rules: Option<&replay_choice::Choice>, online: b
     g.phase == Phase::Post && g.instant.decision.allowed && g.instant.shown != 0 && !g.instant.pending && asks(r, online, g.instant.point_asked).1
 }
 
+/// B1034: the game's own replay of this point: `Some(false)` decided and coming (the rules let it start), `Some(true)`
+/// playing (B1058: or a □ replay that took over from it), `None` neither (no replay, or one □/△ asked for). The
+/// original's flag for it changes the reaction voices.
+pub(super) fn own_replay(g: &Game, rules: Option<&replay_choice::Choice>, online: bool) -> Option<bool> {
+    let i = &g.instant;
+    let r = rules.copied().unwrap_or_else(replay_choice::current);
+    if i.replaying {
+        // B1058: a □ replay that took over the game's own keeps its keys
+        (i.start == Start::Highlight || i.own_point).then_some(true)
+    } else {
+        (i.decision.replay && asks(r, online, i.point_asked).0).then_some(false)
+    }
+}
+
+/// B1051: the game's own replay of this point is coming: decided, F107's settings let it start, and not playing yet.
+/// The original's live post-point waits for it doing nothing of its own: no reactions (`react_first`, `simulate`),
+/// no finish banner (`hold_banner`).
+pub(super) fn own_coming(g: &Game) -> bool {
+    let i = &g.instant;
+    !i.replaying && i.decision.replay && i.auto
+}
+
+/// B1051: the point is the game's own replay's: it is coming, or playing. Its reactions (in the replay) skip the
+/// doubles team pick.
+pub(super) fn own_point(g: &Game) -> bool {
+    own_coming(g) || g.instant.replaying && (g.instant.start == Start::Highlight || g.instant.own_point)
+}
+
+/// B1051: with the game's own replay coming, a point won outright gets its finish banner in the replay only, not
+/// in the live post-point (raised there on the point's tick, so it never shows).
+fn hold_banner(g: &mut Game) {
+    if own_coming(g) {
+        g.finish.hold_banner();
+    }
+}
+
+/// B1064: after the sim, before the BGM's director takes the cue (`play_sounds`): the game/set/match-won jingle a
+/// verdict cued with the game's own replay coming waits for the replay's end, and with it the BGM's fade; the same
+/// point's verdict in the replay cues none. The change-ends tune and a point with no own replay keep their timing (a
+/// □ replay, asked once the live jingle had played, hears it again in the replay as before). Presentation only: the
+/// sim never reads the cue.
+fn hold_jingle(mut g: ResMut<Game>) {
+    let g = &mut *g;
+    // a replay that won't come after all (its settings changed before it started) gives its jingle back while the
+    // post-point lasts
+    if g.instant.held_jingle.is_some() && g.phase == Phase::Post && !g.instant.replaying && !g.instant.pending && !own_coming(g) {
+        release_jingle(g);
+    }
+    if g.jingle.is_none_or(|k| k == 0) {
+        return;
+    }
+    if g.instant.replaying {
+        if g.instant.held_jingle.is_some() {
+            g.jingle = None;
+        }
+    } else if own_coming(g) {
+        g.instant.held_jingle = g.jingle.take();
+    }
+}
+
+/// B1064: the replay's pads are spent: the jingle held for it is cued now (the director plays it on the next tick).
+fn release_jingle(g: &mut Game) {
+    if let Some(k) = g.instant.held_jingle.take() {
+        g.jingle = Some(k);
+    }
+}
+
 /// B992: △ would start the playing replay over now ("Change Camera"): its serve or rally, offline. The original
 /// has no cap on it, so Replays per Point doesn't hold it back (it is the same replay, watched again).
 pub(super) fn restartable(g: &Game, online: bool) -> bool {
@@ -246,6 +355,7 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
     // phase), which can come before the delay is up: its replay starts as the pause runs out
     let delay = if g.score.match_over { 0 } else { OWN_DELAY };
     let i = &mut g.instant;
+    i.auto = auto;
     if phase == Phase::Rally && !i.cancelled && i.ticks >= long {
         (i.cancelled, i.decision.allowed, i.decision.recorded) = (true, false, false);
     }
@@ -260,8 +370,12 @@ fn buttons(g: &mut Game, pressed: u16, (auto, ask): (bool, bool)) -> i32 {
         (i.pending, i.start) = (true, Start::Highlight);
     }
     let can = i.decision.allowed && i.shown != 0;
+    // B1058: with the game's own replay coming, □ is taken only on the tick the board's pause runs out
+    let coming = !i.replaying && i.decision.replay && auto;
+    let pressed = if coming && post != Some(true) { pressed & !SQUARE } else { pressed };
     match phase {
         Phase::Post if can && ask && (pressed & SQUARE != 0 || i.replaying && pressed & TRIANGLE != 0) => {
+            i.own_point |= coming;
             (i.pending, i.decision.replay) = (true, false);
             i.start = if pressed & SQUARE != 0 { Start::Toss } else { Start::Serve };
         }
@@ -387,6 +501,7 @@ fn end_queue(w: &mut World) {
         w.resource_mut::<Recorder>().caught_up = Some(g);
     }
     resume::put_back(w);
+    release_jingle(&mut w.resource_mut::<Game>());
     w.remove_resource::<tick_input::Replay>();
     if !outside.is_empty() {
         w.insert_resource(tick_input::Replay(outside));
@@ -401,7 +516,10 @@ pub(super) fn new_point(g: &mut Game) {
     i.decision.allowed = false;
     i.decision.recorded = false;
     i.decision.replay = false;
-    (i.cancelled, i.pending, i.shown, i.point_asked) = (false, false, 0, 0);
+    (i.cancelled, i.pending, i.shown, i.point_asked, i.own_point) = (false, false, 0, 0, false);
+    // B1064: a held jingle whose replay never came doesn't outlive its point (cued now, its BGM hold would last
+    // through the next one)
+    i.held_jingle = None;
     i.shot_ticks.clear();
     i.set_up = true;
 }
@@ -474,6 +592,7 @@ impl snapshot::Wire for Recorder {
     fn local(&mut self, l: &Self) {
         self.serve = l.serve.clone();
         self.live = l.live.clone();
+        self.held = l.held.clone();
     }
 }
 
@@ -590,8 +709,12 @@ pub(super) mod tests {
     }
 
     /// The same match, apart from the replay's own counts and flags, and `rand()` (with the lens flare it draws), which
-    /// runs on through the replay (B989; `carry`'s test checks how far).
-    fn same(mut back: Game, now: &Game) {
+    /// runs on through the replay (B989; `carry`'s test checks how far), and the finish banner the live post-point
+    /// held back for the game's own replay (B1051).
+    pub(in crate::play) fn same(mut back: Game, now: &Game) {
+        if super::own_coming(&back) {
+            back.finish = now.finish.clone();
+        }
         back.instant = now.instant.clone();
         (back.rng.rand, back.rng.flare.bright) = (now.rng.rand, now.rng.flare.bright);
         assert_eq!(format!("{back:?}"), format!("{now:?}"), "the replay left the match elsewhere");
@@ -631,7 +754,7 @@ pub(super) mod tests {
             app.init_resource::<ReactionRoots>().init_resource::<bodyhit::Posed>().init_resource::<bodyhit::Bones>();
             npcs::sim_plugin(&mut app);
             bodyhit::sim_plugin(&mut app);
-            let (mut games, mut replays, mut asked, mut presses, mut played, mut match_point) = (0, 0, None, 0, 0, false);
+            let (mut games, mut replays, mut asked, mut presses, mut played, mut match_point, mut held) = (0, 0, None, 0, 0, false, 0);
             for _ in 0..60 * 60 * 120 {
                 app.world_mut().run_schedule(FixedUpdate);
                 // □ once the board has paused after a won game asks for its replay (if its point allows one: a rally
@@ -660,12 +783,19 @@ pub(super) mod tests {
                     match_point |= last && now.instant.asked == presses;
                     // each □ asks for one replay: the replay's own pads (the press among them) ask for none
                     assert_eq!(now.instant.asked, presses, "a replay asked for itself again");
+                    // B1051: a live post-point that held its reactions back for the replay is left for the replay's,
+                    // which reacts in its place
+                    if super::resume::held(&back) {
+                        held += 1;
+                        continue;
+                    }
                     same(back, &now);
                     if last {
                         break;
                     }
                 }
             }
+            eprintln!("singles {singles}: {replays} replays, {held} after the live post-point held its reactions back");
             assert!(games > 0, "no game-winning point replayed (singles {singles}, {replays} replays)");
             assert!(app.world().resource::<Game>().score.match_over, "the match didn't reach its end (singles {singles})");
             assert!(match_point, "the match point didn't replay by itself (singles {singles})");

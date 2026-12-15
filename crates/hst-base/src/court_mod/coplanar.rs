@@ -1,15 +1,16 @@
 //! B1026: overlapping pieces in one plane. A court mod file can hold two depth-writing pieces lying in the same plane
 //! over the same ground (Get a Grip's Shadows court: its under-floor end walls are in two meshes with two textures).
 //! Both write the same depth there and the GPU picks a winner pixel by pixel, frame by frame: the wall flickered
-//! through the court's see-through floor (iPhone). The earlier piece's fighting triangles are pushed [`PUSH`] back,
-//! away from the match camera's side, so the later piece always shows (which one Get a Grip showed isn't known).
-//! Nothing is cut out: a pushed triangle that overhangs the later piece still shows there, 2 cm back.
+//! through the court's see-through floor (iPhone). One piece's fighting triangles are pushed [`PUSH`] back, away from
+//! the court, so the other always shows (which one Get a Grip showed isn't known). The one that shows (B1033): the piece
+//! with less of itself in that plane (a decal over its floor), else the later one in the file.
+//! Nothing is cut out: a pushed triangle that overhangs the other piece still shows there, 2 cm back.
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-/// How far an earlier fighting triangle goes back (m).
+/// How far a fighting triangle that doesn't show goes back (m).
 pub(super) const PUSH: f32 = 0.02;
 
 /// Two triangles lie in one plane when their normals are this parallel and their corners this close to it (m).
@@ -23,9 +24,19 @@ const OVERLAP: f32 = 0.001;
 /// The side a plane's normal is turned to: a slant no wall, floor or roof lies along.
 const SIDE: Vec3 = Vec3::new(0.267, 0.535, 0.802);
 
-/// Where the match camera looks from (game space, up is −y): behind the near baseline, 5 m up. Off the net's plane, so
-/// a net's two pieces lying in it go back from the side the match is seen from.
+/// The middle of the court's air (game space, up is −y): every camera looks from this side of a wall, floor or roof, so
+/// a piece goes back away from it.
+const MIDDLE: Vec3 = Vec3::new(0.0, -2.0, 0.0);
+
+/// A plane passing this near [`MIDDLE`] (m; the net's) is seen from both ends: it goes back away from [`EYE`].
+const THROUGH: f32 = 1.0;
+
+/// Where the match camera looks from (game space): behind the near baseline, 5 m up.
 const EYE: Vec3 = Vec3::new(0.0, -5.0, 15.0);
+
+/// The planes' buckets: normals snapped to this step, distances from the origin to [`NEAR`] × this.
+const NORMAL_STEP: f32 = 1.0 / 16.0;
+const D_STEP: f32 = 2.0;
 
 /// A depth-writing piece in draw order: its corners in game space and its triangle list.
 pub(super) struct Piece {
@@ -34,11 +45,11 @@ pub(super) struct Piece {
 }
 
 /// For each piece (by its place in `pieces`, draw order), the corners that go back and how far (game space): the
-/// corners of each triangle lying in one plane with a later piece's triangle over part of it, pushed [`PUSH`] along
-/// that plane's normal away from [`EYE`]. A corner shared by pushed triangles of two planes goes back along their
+/// corners of each triangle lying in one plane with a showing piece's triangle over part of it, pushed
+/// [`PUSH`] along that plane's normal away from the court ([`MIDDLE`]). A corner shared by pushed triangles of two planes goes back along their
 /// mean; the piece stays closed.
 pub(super) fn pushes(pieces: &[Piece]) -> HashMap<usize, Vec<(u32, Vec3)>> {
-    // three or more pieces in one plane: the earlier ones meet again 2 cm back, and the earliest goes on back
+    // three or more pieces in one plane: the hidden ones meet again 2 cm back, and the lowest goes on back
     let mut at: Vec<Vec<Vec3>> = pieces.iter().map(|p| p.at.clone()).collect();
     let mut total: HashMap<(usize, u32), Vec3> = HashMap::new();
     for _ in 0..ROUNDS {
@@ -73,33 +84,84 @@ fn once(pieces: &[Piece], at: &[Vec<Vec3>]) -> HashMap<(usize, u32), Vec3> {
         n: Vec3,
         /// distance of its plane from the origin along `n`
         d: f32,
+        /// its box
+        lo: Vec3,
+        hi: Vec3,
+        area: f32,
     }
+    type Key = [i32; 4];
     let mut tris = Vec::new();
     for (k, (p, at)) in pieces.iter().zip(at).enumerate() {
         for c in p.idx.as_chunks::<3>().0 {
             let Some(at) = c.iter().map(|&i| at.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { continue };
             let at = [at[0], at[1], at[2]];
-            let Some(n) = (at[1] - at[0]).cross(at[2] - at[0]).try_normalize() else { continue };
+            let cross = (at[1] - at[0]).cross(at[2] - at[0]);
+            let Some(n) = cross.try_normalize() else { continue };
             // one side for both of two triangles in one plane, whatever their winding
             let n = if n.dot(SIDE) >= 0.0 { n } else { -n };
-            tris.push(Tri { piece: k, corners: [c[0], c[1], c[2]], at, n, d: n.dot(at[0]) });
+            let (lo, hi) = (at[0].min(at[1]).min(at[2]), at[0].max(at[1]).max(at[2]));
+            tris.push(Tri { piece: k, corners: [c[0], c[1], c[2]], at, n, d: n.dot(at[0]), lo, hi, area: cross.length() / 2.0 });
         }
     }
-    // nearby planes next to each other: only a window of `d` is compared
-    tris.sort_by(|a, b| a.d.total_cmp(&b.d));
-    let mut sums: HashMap<(usize, u32), Vec3> = HashMap::new();
+    // triangles bucketed by snapped plane, then by piece: a triangle is only compared with other pieces' triangles in
+    // its own and the neighbouring buckets (a big flat floor's own triangles never with each other)
+    let key = |t: &Tri| -> Key {
+        let s = (t.n / NORMAL_STEP).round();
+        [s.x as i32, s.y as i32, s.z as i32, (t.d / (NEAR * D_STEP)).round() as i32]
+    };
+    let mut buckets: HashMap<Key, HashMap<usize, Vec<usize>>> = HashMap::new();
     for (i, t) in tris.iter().enumerate() {
-        let fights = tris[i + 1..].iter().take_while(|o| o.d - t.d <= NEAR).chain(tris[..i].iter().rev().take_while(|o| t.d - o.d <= NEAR)).any(|o| o.piece > t.piece && same_plane(t.n, &t.at, o.n, &o.at) && overlap(&t.at, &o.at, t.n));
-        if !fights {
-            continue;
+        buckets.entry(key(t)).or_default().entry(t.piece).or_default().push(i);
+    }
+    let mut sums: HashMap<(usize, u32), Vec3> = HashMap::new();
+    for (k, here) in &buckets {
+        // the triangles of each piece in this bucket and the ones round it, and how much of the plane each covers
+        let mut near: Vec<(usize, &Vec<usize>)> = Vec::new();
+        let mut cover: HashMap<usize, f32> = HashMap::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    for dd in -1..=1 {
+                        if let Some(b) = buckets.get(&[k[0] + dx, k[1] + dy, k[2] + dz, k[3] + dd]) {
+                            for (&p, v) in b {
+                                near.push((p, v));
+                                *cover.entry(p).or_default() += v.iter().map(|&i| tris[i].area).sum::<f32>();
+                            }
+                        }
+                    }
+                }
+            }
         }
-        let mid = (t.at[0] + t.at[1] + t.at[2]) / 3.0;
-        let back = if t.n.dot(mid - EYE) >= 0.0 { t.n } else { -t.n };
-        for &c in &t.corners {
-            *sums.entry((t.piece, c)).or_default() += back;
+        for (&piece, mine) in here {
+            // the pieces showing over this one here: less of them in the plane, or as much and later in the file
+            let shows = |q: usize| (cover[&q], std::cmp::Reverse(q)) < (cover[&piece], std::cmp::Reverse(piece));
+            let over: Vec<&Vec<usize>> = near.iter().filter(|&&(q, _)| q != piece && shows(q)).map(|&(_, v)| v).collect();
+            if over.is_empty() {
+                continue;
+            }
+            for &i in mine {
+                let t = &tris[i];
+                let fights = over.iter().flat_map(|v| v.iter()).map(|&j| &tris[j]).any(|o| (o.d - t.d).abs() <= NEAR && boxes_meet(t.lo, t.hi, o.lo, o.hi) && same_plane(t.n, &t.at, o.n, &o.at) && overlap(&t.at, &o.at, t.n));
+                if !fights {
+                    continue;
+                }
+                // away from the court; a plane through its middle (the net's) away from the match camera
+                let side = t.n.dot(MIDDLE) - t.d;
+                let from = if side.abs() >= THROUGH { MIDDLE } else { EYE };
+                let mid = (t.at[0] + t.at[1] + t.at[2]) / 3.0;
+                let back = if t.n.dot(mid - from) >= 0.0 { t.n } else { -t.n };
+                for &c in &t.corners {
+                    *sums.entry((t.piece, c)).or_default() += back;
+                }
+            }
         }
     }
     sums.into_iter().map(|(k, sum)| (k, sum.normalize_or_zero() * PUSH)).collect()
+}
+
+/// Whether two triangles' boxes meet (within [`NEAR`]): the quick test before [`same_plane`] and [`overlap`].
+fn boxes_meet(alo: Vec3, ahi: Vec3, blo: Vec3, bhi: Vec3) -> bool {
+    alo.cmple(bhi + NEAR).all() && blo.cmple(ahi + NEAR).all()
 }
 
 /// Whether two triangles (unit normals `n`, `m`) lie in one plane.
@@ -225,6 +287,54 @@ mod tests {
         assert!(p.contains_key(&0) && !p.contains_key(&1), "{p:?}");
     }
 
+    /// B1033: a court decal (a small logo on the floor) listed before the floor it lies on stays on top: the floor goes
+    /// back, not the decal, even when the decal's piece also holds a wall bigger than the floor.
+    #[test]
+    fn a_decal_listed_before_its_floor_stays_on_top() {
+        let mut decal = square(Vec3::new(2.0, 0.0, 3.0), Vec3::X, Vec3::Z, 1.0);
+        let wall = square(Vec3::new(0.0, -10.0, -30.0), Vec3::X, Vec3::Y, 30.0);
+        decal.idx.extend(wall.idx.iter().map(|i| i + 4));
+        decal.at.extend(wall.at);
+        let floor = square(Vec3::ZERO, Vec3::X, Vec3::Z, 20.0);
+        let p = pushes(&[decal, floor]);
+        assert!(p.contains_key(&1) && !p.contains_key(&0), "{p:?}");
+    }
+
+    /// B1033: a board behind the near baseline in two pieces goes back away from the court, so the far end's camera
+    /// sees the later piece too (not away from the near end's camera, which stands behind it).
+    #[test]
+    fn a_board_behind_the_near_baseline_goes_back_away_from_the_court() {
+        let board = |half| square(Vec3::new(0.0, -1.0, 13.0), Vec3::X, Vec3::Y, half);
+        let p = pushes(&[board(3.0), board(3.0)]);
+        assert!(p[&0].iter().all(|&(_, d)| (d - Vec3::new(0.0, 0.0, PUSH)).length() < 1e-6), "{p:?}");
+    }
+
+    /// B1033: one big flat floor of 80 000 triangles with a small decal on it is sorted out quickly: its own triangles
+    /// aren't compared with each other.
+    #[test]
+    fn a_big_flat_floor_loads_quickly() {
+        let n = 200;
+        let mut at = Vec::new();
+        for i in 0..=n {
+            for j in 0..=n {
+                at.push(Vec3::new(i as f32 * 0.2 - 20.0, 0.0, j as f32 * 0.2 - 20.0));
+            }
+        }
+        let mut idx = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                let c = (i * (n + 1) + j) as u32;
+                idx.extend([c, c + 1, c + n as u32 + 2, c, c + n as u32 + 2, c + n as u32 + 1]);
+            }
+        }
+        let floor = Piece { at, idx };
+        let t = std::time::Instant::now();
+        let p = pushes(&[floor, square(Vec3::new(0.1, 0.0, 0.1), Vec3::X, Vec3::Z, 0.5)]);
+        let took = t.elapsed();
+        assert!(p.contains_key(&0) && !p.contains_key(&1), "{:?}", p.keys());
+        assert!(took.as_secs_f32() < 2.0, "{took:?}");
+    }
+
     /// Every court mod under `$HST_MODS` (the mods repo's `out/mods`): once pushed, no two pieces of its court or
     /// gimmick file fight in one plane any more. Get a Grip's Shadows court (the bug report's) had some.
     #[test]
@@ -232,13 +342,19 @@ mod tests {
         let Ok(root) = std::env::var("HST_MODS") else { return eprintln!("no HST_MODS, skipped") };
         let courts = crate::mods_court::list(std::path::Path::new(&root));
         let mut fought = Vec::new();
+        let mut slowest = None;
         for c in &courts {
             for file in ["court.glb", "gimmick.glb"] {
                 let Ok((doc, blob)) = crate::mods::open(&c.dir.join(file)) else { continue };
                 let worlds = super::super::worlds(&doc);
                 let space = doc.nodes().find(|n| n.name() == Some("game_space")).map_or(Mat4::IDENTITY, |n| worlds[n.index()]);
                 let (_, mut pieces) = pieces_of(&doc, &blob, &worlds, space.inverse(), |_| true);
+                let t = std::time::Instant::now();
                 let first = pushes(&pieces);
+                let tris = pieces.iter().map(|p| p.idx.len() / 3).sum::<usize>();
+                if slowest.as_ref().is_none_or(|(_, took, _)| t.elapsed() > *took) {
+                    slowest = Some((format!("{}/{file}", c.id), t.elapsed(), tris));
+                }
                 if !first.is_empty() {
                     fought.push(format!("{}/{file}", c.id));
                 }
@@ -251,6 +367,7 @@ mod tests {
             }
         }
         eprintln!("{} court mods, fighting pieces pushed in {fought:?}", courts.len());
+        eprintln!("slowest to sort out (file, time, triangles): {slowest:?}");
         if courts.iter().any(|c| c.id == "gag_c17_shadows") {
             assert!(fought.contains(&"gag_c17_shadows/court.glb".to_string()), "{fought:?}");
         }

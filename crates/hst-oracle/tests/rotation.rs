@@ -7,7 +7,7 @@
 
 use std::f32::consts::PI;
 
-use hst_oracle::{Ee, HstEe, addr};
+use hst_oracle::{Ee, F, HstEe, addr, known};
 use hst_sim::contact::{Hit, contact_point, sweep};
 use hst_sim::quat::{self, M4};
 
@@ -37,13 +37,7 @@ fn put(ee: &mut Ee, at: u32, v: &[f32]) {
 fn get<const N: usize>(ee: &Ee, at: u32) -> [f32; N] {
     std::array::from_fn(|i| ee.f32_at(at + 4 * i as u32))
 }
-fn bits<const N: usize>(v: [f32; N]) -> [u32; N] {
-    v.map(f32::to_bits)
-}
-
-fn report(what: &str, n: usize, bad: &[String]) {
-    assert!(bad.is_empty(), "{what}: {} of {n} differ:\n{}", bad.len(), bad[..bad.len().min(8)].join("\n"));
-}
+use hst_oracle::known::bits;
 
 /// A unit normal: axis-aligned (with the signed zeros the ball code passes) or any direction.
 fn normal(s: &mut u64) -> V4 {
@@ -97,48 +91,46 @@ fn sweep_case(s: &mut u64) -> (V4, V4, f32, V4, V4, f32) {
 fn plane_sweep() {
     let Some(mut ee) = Ee::game() else { return };
     let at = addr("plane_sweep");
-    let (mut seed, mut bad, n) = (0x9e37_79b9_7f4a_7c15u64, vec![], 40_000);
+    let (mut seed, mut known, n) = (0x9e37_79b9_7f4a_7c15u64, known("plane_sweep"), 40_000);
     let mut kinds = [0usize; 3]; // miss, t > 0, inside the skin (t = 0, penetration < 0)
     for _ in 0..n {
         let (start, end, r, point, nrm, best) = sweep_case(&mut seed);
         // the hit record: t = the best so far, penetration 0 (as the callers clear it), the rest stale
         let rec: Vec<f32> = [best, 0.0].into_iter().chain((2..17).map(|k| k as f32 * 0.25)).collect();
-        put(&mut ee, A, &rec);
-        put(&mut ee, B, &[start[0], start[1], start[2], start[3], r]);
-        put(&mut ee, C, &end);
-        put(&mut ee, D, &point);
-        put(&mut ee, E, &nrm);
-        ee.call(at, &[A as u64, B as u64, C as u64, D as u64, E as u64], &[], 100_000);
-        let got = sweep(start, end, r, point, nrm, best);
-        let after: [f32; 17] = get(&ee, A);
-        let case = format!("start {start:?} end {end:?} r {r} point {point:?} n {nrm:?} best {best}");
-        match (ee.v0() as u32 != 0, got) {
-            (false, None) => {
-                kinds[0] += 1;
-                if bits(after)[..] != rec.iter().map(|c| c.to_bits()).collect::<Vec<_>>()[..] {
-                    bad.push(format!("{case}: miss wrote the record"));
-                }
-            }
-            (true, Some(h)) => {
-                kinds[if h.t > 0.0 { 1 } else { 2 }] += 1;
-                let want = (after[0], after[1], [after[4], after[5], after[6], after[7]], [after[12], after[13], after[14], after[15]]);
-                if (bits([want.0, want.1]), bits(want.2), bits(want.3)) != (bits([h.t, h.penetration]), bits(h.centre), bits(h.normal)) {
-                    bad.push(format!("{case}: game {want:?} port {h:?}"));
-                }
-            }
-            (g, p) => bad.push(format!("{case}: game hit {g}, port {p:?}")),
-        }
+        // hit or not, and the record: t and penetration, the centre and the normal (none after a miss)
+        type Got = (bool, Option<([F; 2], [F; 4], [F; 4])>);
+        let game = || -> Got {
+            put(&mut ee, A, &rec);
+            put(&mut ee, B, &[start[0], start[1], start[2], start[3], r]);
+            put(&mut ee, C, &end);
+            put(&mut ee, D, &point);
+            put(&mut ee, E, &nrm);
+            ee.call(at, &[A as u64, B as u64, C as u64, D as u64, E as u64], &[], 100_000);
+            let after: [f32; 17] = get(&ee, A);
+            // a miss leaves the record as it was (shown when it doesn't)
+            let hit = ee.v0() as u32 != 0;
+            let written = hit || bits(after)[..] != rec.iter().map(|c| F(*c)).collect::<Vec<_>>()[..];
+            (hit, written.then(|| (bits([after[0], after[1]]), bits([after[4], after[5], after[6], after[7]]), bits([after[12], after[13], after[14], after[15]]))))
+        };
+        let hit = sweep(start, end, r, point, nrm, best);
+        let port: Got = (hit.is_some(), hit.map(|h| (bits([h.t, h.penetration]), bits(h.centre), bits(h.normal))));
+        let case = || format!("start {start:?} end {end:?} r {r} point {point:?} n {nrm:?} best {best}");
+        kinds[match known.check(port, game, case).1 {
+            None => 0,
+            Some(([t, _], ..)) if t.0 > 0.0 => 1,
+            Some(_) => 2,
+        }] += 1;
     }
     eprintln!("miss / t>0 / inside the skin: {kinds:?}");
     assert!(kinds.iter().all(|&k| k > n / 50), "a branch is barely reached: {kinds:?}");
-    report("plane sweep", n, &bad);
+    known.finish();
 }
 
 #[test]
 fn contact_points() {
     let Some(mut ee) = Ee::game() else { return };
     let at = addr("contact_point");
-    let (mut seed, mut bad, n) = (0x2545_f491_4f6c_dd1du64, vec![], 40_000);
+    let (mut seed, mut known, n) = (0x2545_f491_4f6c_dd1du64, known("contact_points"), 40_000);
     let mut kinds = [0usize; 5]; // no hit, pushed out, t == 0, held back to start, lerped
     for _ in 0..n {
         let s = &mut seed;
@@ -168,12 +160,16 @@ fn contact_points() {
                 rec[12..16].copy_from_slice(&h.normal);
             }
         }
-        put(&mut ee, A, &[0.5; 4]);
-        put(&mut ee, B, &rec);
-        put(&mut ee, C, &[start[0], start[1], start[2], start[3], r]);
-        put(&mut ee, D, &end);
-        ee.call(at, &[A as u64, B as u64, C as u64, D as u64], &[], 100_000);
-        let (want, got): (V4, V4) = (get(&ee, A), contact_point(hit.as_ref(), start, end, r));
+        let game = || {
+            put(&mut ee, A, &[0.5; 4]);
+            put(&mut ee, B, &rec);
+            put(&mut ee, C, &[start[0], start[1], start[2], start[3], r]);
+            put(&mut ee, D, &end);
+            ee.call(at, &[A as u64, B as u64, C as u64, D as u64], &[], 100_000);
+            bits(get::<4>(&ee, A))
+        };
+        let got: V4 = contact_point(hit.as_ref(), start, end, r);
+        known.check(bits(got), game, || format!("{hit:?} start {start:?} end {end:?} r {r}"));
         kinds[match &hit {
             None => 0,
             Some(h) if h.penetration < 0.0 => 1,
@@ -181,13 +177,10 @@ fn contact_points() {
             Some(_) if got[..3] == start[..3] => 3,
             _ => 4,
         }] += 1;
-        if bits(want) != bits(got) {
-            bad.push(format!("{hit:?} start {start:?} end {end:?} r {r}: game {want:?} port {got:?}"));
-        }
     }
     eprintln!("no hit / pushed out / t=0 / held to start / lerped: {kinds:?}");
     assert!(kinds.iter().all(|&k| k > n / 200), "a branch is barely reached: {kinds:?}");
-    report("contact point", n, &bad);
+    known.finish();
 }
 
 /// A rotation of `angle` about a random axis (angles near π reach the largest-diagonal branches), random rows,
@@ -228,22 +221,22 @@ fn matrix(s: &mut u64) -> M4 {
 fn matrix_to_quat() {
     let Some(mut ee) = Ee::game() else { return };
     let at = addr("quat_from_matrix");
-    let (mut seed, mut bad, n) = (0x51_7cc1_b727_220au64, vec![], 30_000);
+    let (mut seed, mut known, n) = (0x51_7cc1_b727_220au64, known("matrix_to_quat"), 30_000);
     let mut kinds = [0usize; 4]; // trace ≥ 0, largest m00, m11, m22
     for _ in 0..n {
         let m = matrix(&mut seed);
-        put(&mut ee, B, m.as_flattened());
-        ee.call(at, &[A as u64, B as u64], &[], 100_000);
-        let (want, got): (V4, V4) = (get(&ee, A), quat::from_matrix(&m));
+        let game = || {
+            put(&mut ee, B, m.as_flattened());
+            ee.call(at, &[A as u64, B as u64], &[], 100_000);
+            bits(get::<4>(&ee, A))
+        };
+        known.check(bits(quat::from_matrix(&m)), game, || format!("{m:?}"));
         let (d, tr) = ([m[0][0], m[1][1], m[2][2]], m[0][0] + m[1][1] + m[2][2]);
         kinds[if tr >= 0.0 { 0 } else if d[0] >= d[1] && d[0] >= d[2] { 1 } else if d[1] >= d[2] { 2 } else { 3 }] += 1;
-        if bits(want) != bits(got) {
-            bad.push(format!("{m:?}: game {want:?} port {got:?}"));
-        }
     }
     eprintln!("trace / m00 / m11 / m22: {kinds:?}");
     assert!(kinds.iter().all(|&k| k > n / 50), "a branch is barely reached: {kinds:?}");
-    report("matrix → quat", n, &bad);
+    known.finish();
 }
 
 fn unit_quat(s: &mut u64) -> V4 {
@@ -256,7 +249,7 @@ fn unit_quat(s: &mut u64) -> V4 {
 fn quat_to_matrix() {
     let Some(mut ee) = Ee::game() else { return };
     let at = addr("quat_to_matrix");
-    let (mut seed, mut bad, n) = (0x6a09_e667_f3bc_c908u64, vec![], 30_000);
+    let (mut seed, mut known, n) = (0x6a09_e667_f3bc_c908u64, known("quat_to_matrix"), 30_000);
     for k in 0..n {
         let s = &mut seed;
         let q = match k % 5 {
@@ -265,21 +258,22 @@ fn quat_to_matrix() {
             3 => [0.0, 0.0, 0.0, if k % 2 == 0 { 1.0 } else { -1.0 }].map(|c: f32| c + uni(s, -1e-3, 1e-3)),
             _ => std::array::from_fn(|_| uni(s, -3.0, 3.0)),
         };
-        put(&mut ee, B, &q);
-        ee.call(at, &[A as u64, B as u64], &[], 100_000);
-        let (want, got): ([f32; 16], M4) = (get(&ee, A), quat::to_matrix(q));
-        if bits(want) != bits(*got.as_flattened().first_chunk::<16>().unwrap()) {
-            bad.push(format!("{q:?}: game {want:?} port {got:?}"));
-        }
+        let game = || {
+            put(&mut ee, B, &q);
+            ee.call(at, &[A as u64, B as u64], &[], 100_000);
+            bits(get::<16>(&ee, A))
+        };
+        let got: M4 = quat::to_matrix(q);
+        known.check(bits(*got.as_flattened().first_chunk::<16>().unwrap()), game, || format!("{q:?}"));
     }
-    report("quat → matrix", n, &bad);
+    known.finish();
 }
 
 #[test]
 fn quat_slerp() {
     let Some(mut ee) = Ee::game() else { return };
     let at = addr("quat_slerp");
-    let (mut seed, mut bad, n) = (0xbb67_ae85_84ca_a73bu64, vec![], 30_000);
+    let (mut seed, mut known, mut bad, n) = (0xbb67_ae85_84ca_a73bu64, known("quat_slerp"), vec![], 30_000);
     let mut kinds = [0usize; 4]; // t = 0, t = 1, flipped (dot < 0), as is
     for k in 0..n {
         let s = &mut seed;
@@ -296,22 +290,24 @@ fn quat_slerp() {
             2 => [-0.0, 0.5, f32::from_bits(1), 1.0 - f32::EPSILON][rng(s) as usize % 4],
             _ => uni(s, 0.0, 1.0),
         };
-        put(&mut ee, B, &a);
-        put(&mut ee, C, &b);
-        ee.call(at, &[A as u64, B as u64, C as u64], &[t], 100_000);
-        let (want, got): (V4, V4) = (get(&ee, A), quat::slerp(a, b, t));
+        let game = || {
+            put(&mut ee, B, &a);
+            put(&mut ee, C, &b);
+            ee.call(at, &[A as u64, B as u64, C as u64], &[t], 100_000);
+            bits(get::<4>(&ee, A))
+        };
+        let got: V4 = quat::slerp(a, b, t);
+        known.check(bits(got), game, || format!("{a:?} → {b:?} at {t}"));
         let dot: f32 = (0..4).map(|i| a[i] * b[i]).sum();
         kinds[if t == 0.0 { 0 } else if t == 1.0 { 1 } else if dot < 0.0 { 2 } else { 3 }] += 1;
         if t == 0.0 && bits(got) != bits(a) || t == 1.0 && bits(got) != bits(b) {
             bad.push(format!("{a:?} → {b:?} at {t}: the end shortcut gave {got:?}"));
         }
-        if bits(want) != bits(got) {
-            bad.push(format!("{a:?} → {b:?} at {t}: game {want:?} port {got:?}"));
-        }
     }
     eprintln!("t=0 / t=1 / flipped / as is: {kinds:?}");
     assert!(kinds.iter().all(|&k| k > n / 20), "a branch is barely reached: {kinds:?}");
-    report("slerp", n, &bad);
+    assert!(bad.is_empty(), "{} of {n} end shortcuts wrong:\n{}", bad.len(), bad[..bad.len().min(8)].join("\n"));
+    known.finish();
 }
 
 /// The micro program called bare: its three lerp fallbacks (dot negative — a −0 dot included, the S flag is the
@@ -320,7 +316,7 @@ fn quat_slerp() {
 fn quat_micro_slerp() {
     let Some(mut ee) = Ee::game() else { return };
     let at = addr("quat_micro_slerp");
-    let (mut seed, mut bad, n) = (0x3c6e_f372_fe94_f82bu64, vec![], 30_000);
+    let (mut seed, mut known, n) = (0x3c6e_f372_fe94_f82bu64, known("quat_micro_slerp"), 30_000);
     let mut kinds = [0usize; 3]; // negative dot, nearly equal (dot ≥ 0.999), the polynomial path
     for k in 0..n {
         let s = &mut seed;
@@ -340,17 +336,17 @@ fn quat_micro_slerp() {
             1 => uni(s, -0.5, 1.5),
             _ => uni(s, 0.0, 1.0),
         };
-        put(&mut ee, B, &a);
-        put(&mut ee, C, &b);
-        ee.call(at, &[A as u64, B as u64, C as u64], &[t], 1_000);
-        let (want, got): (V4, V4) = (get(&ee, A), quat::micro_slerp(a, b, t));
+        let game = || {
+            put(&mut ee, B, &a);
+            put(&mut ee, C, &b);
+            ee.call(at, &[A as u64, B as u64, C as u64], &[t], 1_000);
+            bits(get::<4>(&ee, A))
+        };
+        known.check(bits(quat::micro_slerp(a, b, t)), game, || format!("{a:?} → {b:?} at {t}"));
         let dot: f32 = (0..4).map(|i| a[i] * b[i]).sum();
         kinds[if dot < 0.0 { 0 } else if dot >= 0.999 { 1 } else { 2 }] += 1;
-        if bits(want) != bits(got) {
-            bad.push(format!("{a:?} → {b:?} at {t}: game {want:?} port {got:?}"));
-        }
     }
     eprintln!("negative / nearly equal / polynomial: {kinds:?}");
     assert!(kinds.iter().all(|&k| k > n / 20), "a branch is barely reached: {kinds:?}");
-    report("micro slerp", n, &bad);
+    known.finish();
 }

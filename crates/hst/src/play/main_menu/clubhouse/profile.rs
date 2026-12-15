@@ -9,10 +9,12 @@ use super::*;
 
 /// The pop-up's rows.
 const NAME: usize = 0;
-/// F113: Account code (its own pop-up, `account.rs`).
+/// F113: Account (its own pop-up, `account.rs`).
 const ACCOUNT: usize = 1;
 const MORE: usize = 2;
 const ROWS: usize = 3;
+/// F122: the make-an-account ribbon's height in the pop-up while there's no account.
+const RIBBON: f32 = 34.0;
 
 /// The chip's words and whether they're the ask (Set your name, in gold): the name, else (still the default one, or
 /// not read yet) the ask.
@@ -28,6 +30,8 @@ impl Menu {
     pub(in crate::play::main_menu) fn profile_due(&mut self, out: &mut Vec<Effect>) {
         // F113: the account's name kept online
         self.account_code_due(out);
+        // F114: campaign progress and stats kept in the account's cloud save
+        super::super::cloud_save::due(self);
         if on() && self.screen == Screen::Main && self.net.cfg.is_none() {
             out.push(Effect::Online(super::super::online::Fx::Cfg));
         }
@@ -99,20 +103,33 @@ pub(super) fn chip(d: &mut Draw, m: &Menu, rows: &[Row], sel: usize, lay: &Lay) 
     let Some(&(i, rect @ [x, y, w, h])) = lay.pills.iter().find(|p| rows.get(p.0) == Some(&Row::Profile)) else { return };
     let on = i == sel;
     d.pill_at(rect, [INK, if on { GOLD } else { [80.0, 70.0, 90.0] }, if on { GOLD } else { [96.0, 84.0, 108.0] }], if on { 128.0 } else { 110.0 });
-    let r = h - 14.0;
     let lit = m.club.party == Party::Online;
-    d.disc([x + 8.0, y + 7.0, r, r], INK);
-    d.disc([x + 10.0, y + 9.0, r - 4.0, r - 4.0], if lit { [40.0, 118.0, 60.0] } else { [52.0, 50.0, 58.0] });
     let (words, ask) = chip_words(m);
     let ink = match (on, ask) {
         (true, _) => INK,
         (false, true) => GOLD,
         (false, false) => WHITE,
     };
-    let left = x + 8.0 + r + 6.0;
+    // F131: the Profile icon left of the name, green while online (the light it replaced)
+    let left = pill_icon(d, Row::Profile, rect, if lit && !on { [60.0, 128.0, 76.0] } else { ink });
     let room = x + w - 10.0 - left;
     d.label(&words, left + room / 2.0, y + (h - 16.0) / 2.0, 16.0, room, ink);
     d.hit(rect, pointer::Act::Row(i, pointer::OK));
+    make_one_dot(d, rect);
+}
+
+/// F122: a red dot on the chip's top right corner while there's no account (the ask to make one).
+fn make_one_dot(d: &mut Draw, [x, y, w, _]: [f32; 4]) {
+    if crate::net::account::current().is_none() {
+        d.disc([x + w - 9.0, y - 3.0, 12.0, 12.0], INK);
+        d.disc([x + w - 7.0, y - 1.0, 8.0, 8.0], [128.0, 46.0, 38.0]);
+    }
+}
+
+/// F122: the gold ribbon over the Profile pop-up's rows while there's no account.
+fn make_one_ribbon(d: &mut Draw, rect @ [x, y, w, h]: [f32; 4]) {
+    d.box3(rect, 8.0, [Some(INK), Some(INK), Some(GOLD)], 128.0);
+    d.label("Make an account to save your progress on any install", x + w / 2.0, y + (h - 11.0) / 2.0, 11.0, w - 16.0, INK);
 }
 
 /// The Profile pop-up over home: its rows (Name with its value), a line under them, home dimmed.
@@ -124,12 +141,19 @@ pub(super) fn popup(d: &mut Draw, m: &Menu) {
     d.popup(Some(pointer::Act::Press(Press { back: true, ..Press::default() })));
     let cfg = m.net.cfg.clone().unwrap_or_default();
     let name = if default_name(&cfg.name) { "Set your name".to_string() } else { cfg.name.trim().to_string() };
-    let code = if crate::net::account::current().is_some() { "On" } else { "Off" };
-    let rows = [format!("Name: {name}"), format!("Account code: {code}"), "More online settings >".to_string()];
+    // F122: the account's tag, or the ask to make one (with the ribbon over the rows)
+    let tag = crate::net::account::current().map(|a| a.tag());
+    let account = tag.as_ref().map_or_else(|| "Account: make one >".to_string(), |t| format!("Account: {t} >"));
+    let rows = [format!("Name: {name}"), account, "More online settings >".to_string()];
     let (sw, sh) = (300.0, 74.0 + 40.0 * ROWS as f32 + 18.0);
     let [sx, sy] = [320.0 - sw / 2.0, 224.0 - sh / 2.0];
-    d.box3([sx, sy, sw, sh], 14.0, [Some(INK), Some(WHITE), Some(super::super::CREAM)], 128.0);
-    d.label("Profile", sx + sw / 2.0, sy + 14.0, 14.0, sw - 20.0, super::super::BROWN);
+    // the ribbon grows the box upward, so the rows stay where they are
+    let ribbon = if tag.is_none() { RIBBON } else { 0.0 };
+    d.box3([sx, sy - ribbon, sw, sh + ribbon], 14.0, [Some(INK), Some(WHITE), Some(super::super::CREAM)], 128.0);
+    d.label("Profile", sx + sw / 2.0, sy - ribbon + 14.0, 14.0, sw - 20.0, super::super::BROWN);
+    if tag.is_none() {
+        make_one_ribbon(d, [sx + 12.0, sy + 36.0 - ribbon, sw - 24.0, RIBBON - 8.0]);
+    }
     for (i, words) in rows.iter().enumerate() {
         let rect = [sx + 10.0, sy + 40.0 + 40.0 * i as f32, sw - 20.0, 32.0];
         super::super::side_button(d, rect, words, row == i, false);
@@ -138,7 +162,7 @@ pub(super) fn popup(d: &mut Draw, m: &Menu) {
     let help = match row {
         _ if m.online_rows_locked() => "Change these outside a lobby or a match's setup.",
         NAME => "Other players and the Daily leaderboard see this name.",
-        ACCOUNT => "Optional: keep your name and leaderboard ID on any install.",
+        ACCOUNT => "Optional: keep your name, progress and leaderboard ID on any install.",
         _ => "Relay, Chat and Netplay delay in Settings.",
     };
     d.label(help, sx + sw / 2.0, sy + sh - 30.0, 10.0, sw - 20.0, super::super::BROWN);

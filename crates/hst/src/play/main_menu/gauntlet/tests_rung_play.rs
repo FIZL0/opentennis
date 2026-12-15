@@ -45,7 +45,7 @@ fn ladder_play_launches_on_the_picks_without_the_roster() {
 }
 
 /// Select on the Ladder opens the character select on the run's pick, the computer player locked; ○ there goes back
-/// to the Ladder with the run's picks as they were. The legend says so.
+/// to the Ladder with the run's picks as they were. F111: no Characters hint (✕ on your card says it).
 #[test]
 fn select_on_the_ladder_changes_characters() {
     set_ranks(&ranks());
@@ -54,7 +54,7 @@ fn select_on_the_ladder_changes_characters() {
     m.gauntlet.run = Some(Run::new(&l, 3, Some(Char::Disc(0)), 4, 7));
     m.gauntlet_open(&mut Vec::new());
     assert_eq!(m.gauntlet.page, Page::Ladder);
-    assert!(m.gauntlet_legend().iter().any(|&(a, w)| a == super::super::legend::Act::Hand && w == "Characters"));
+    assert!(!m.gauntlet_legend().iter().any(|&(a, _)| a == super::super::legend::Act::Hand));
     let foe = m.gauntlet.run.as_ref().unwrap().foe.0.disc().unwrap();
     m.step(Dev::Keys, press(|p| p.hand = true));
     assert_eq!((m.screen, m.players[0].char(), m.players[1].char(), m.players[1].ready), (Screen::Chars, 0, foe, true));

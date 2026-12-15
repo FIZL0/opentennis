@@ -60,6 +60,16 @@ impl Impacts {
     }
 }
 
+impl Impacts {
+    /// The hit effects as `build` plays them (`Effect::for_build`: faster at 50 Hz).
+    pub fn for_build(mut self, build: hst_sim::build::Build) -> Impacts {
+        for (e, _) in &mut self.models {
+            *e = e.clone().for_build(build);
+        }
+        self
+    }
+}
+
 pub fn load(
     iso: &mut Iso,
     commands: &mut Commands,
@@ -142,8 +152,9 @@ pub fn model<M: EffectMaterial>(
         // culled by bounds that follow its joints (B345, `cull.rs`)
         let part = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), skin.clone(), Transform::default(), crate::cull::Cullable)).id();
         if morphed {
-            // always drawn (when in view), collapsed while hidden (`Collapse`)
-            commands.entity(part).insert((cpu_morph(&mesh, root, meshes), Visibility::Visible));
+            // hidden with its effect like the other parts (B1038): `cpu_morph` takes the targets off the mesh, so
+            // Bevy has no morph descriptor to build late when it shows again (B253's first-frame flash)
+            commands.entity(part).insert(cpu_morph(&mesh, root, meshes));
         }
         commands.entity(holder).add_child(part);
     }
@@ -210,7 +221,8 @@ pub fn morph_on_cpu(mut parts: Query<(&mut CpuMorph, &Mesh3d)>, weights: Query<&
 /// Holds an effect model's joints and parts under its root (the entity here), scaled to nothing while the root is
 /// hidden. Bevy (0.19) draws a morphed mesh unmorphed on the first frame it is drawn again after being hidden (its morph
 /// descriptor is built before the mesh instance it needs), so an impact's disc flashed at full size before shrinking
-/// to its morphed size (B253): morphed parts stay drawn, collapsed to a point while their effect is hidden.
+/// to its morphed size (B253): morphed parts stayed drawn, collapsed to a point while their effect is hidden. Since
+/// `cpu_morph` they hide with their effect (B1038); the holder still collapses with it.
 #[derive(Component)]
 pub struct Collapse(Entity);
 
@@ -872,6 +884,16 @@ pub fn load_bounce(
 }
 
 impl BallBounce {
+    /// The bounce effects as `build` plays them (`Bounce::for_build`: at 50 Hz a mark lasts 1500 frames and the ring,
+    /// crater and spray models play at its rate; `BounceBits::for_build`: the clods fall at its rate).
+    pub fn for_build(mut self, build: hst_sim::build::Build) -> BallBounce {
+        self.bounce = self.bounce.clone().for_build(build);
+        self.bits = self.bits.clone().for_build(build);
+        self
+    }
+}
+
+impl BallBounce {
     /// Before `frame`, each game frame: `serving` the point is in its serve, `wet` it rains, `body_hit` the ball has
     /// struck a player this point. A new serve sets the bounce effect (rain or not) and the debris (the smash burst
     /// stops showing) up.
@@ -1097,6 +1119,16 @@ fn layer(arc: &Archive, s: &str, view: &Shown<Fx>, materials: &mut Assets<Fx>) -
         }
     }
     Ok(())
+}
+
+impl LandingMarks {
+    /// The markers as `build` plays them (`Effect::for_build`: the red pulse wraps every 100 frames at 50 Hz, not 120).
+    pub fn for_build(mut self, build: hst_sim::build::Build) -> LandingMarks {
+        for e in [&mut self.red.0, &mut self.smash.0] {
+            *e = e.clone().for_build(build);
+        }
+        self
+    }
 }
 
 impl LandingMarks {

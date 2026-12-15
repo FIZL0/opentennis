@@ -22,7 +22,9 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 llvm-strip -o "$app/Contents/MacOS/opentennis" target/aarch64-apple-darwin/release/hst
 # the icon: an .icns of PNG entries (ic07 128, ic08 256, ic09 512, ic10 1024 px)
 icons=$stage/icons && mkdir -p "$icons"
-for px in 128 256 512 1024; do magick web/icon-512.png -resize ${px}x$px "$icons/$px.png"; done
+# crates/hst/icon/icon.png as a macOS squircle-ish tile: 824 of 1024 with rounded corners, the rest clear (Apple's icon grid)
+magick -size 1024x1024 xc:none \( -size 824x824 xc:none -fill white -draw "roundrectangle 0,0 823,823 185,185" \( crates/hst/icon/icon.png -resize 824x824 \) -compose src-in -composite \) -gravity center -compose over -composite "$icons/tile.png"
+for px in 128 256 512 1024; do magick "$icons/tile.png" -resize ${px}x$px "$icons/$px.png"; done
 python3 -I - "$icons" "$app/Contents/Resources/AppIcon.icns" <<'PY'
 import struct, sys
 d, out = sys.argv[1:]

@@ -1494,8 +1494,10 @@ pub fn prepare_lights(
         &render_device,
         TextureDescriptor {
             size: Extent3d {
-                width: point_light_shadow_map.size as u32,
-                height: point_light_shadow_map.size as u32,
+                // HST (B1043, from the PortMaster port): a 1x1 cube while no point light casts shadows (the game has none); 1024
+                // makes 24 MiB of depth texture, which is system RAM on the handhelds' Mali GPUs
+                width: if point_light_shadow_maps_count == 0 { 1 } else { point_light_shadow_map.size as u32 },
+                height: if point_light_shadow_maps_count == 0 { 1 } else { point_light_shadow_map.size as u32 },
                 depth_or_array_layers: point_light_shadow_maps_count.max(1) as u32 * 6,
             },
             mip_level_count: 1,
@@ -1545,10 +1547,13 @@ pub fn prepare_lights(
         &render_device,
         TextureDescriptor {
             size: Extent3d {
-                width: (directional_light_shadow_map.size as u32)
-                    .min(render_device.limits().max_texture_dimension_2d),
-                height: (directional_light_shadow_map.size as u32)
-                    .min(render_device.limits().max_texture_dimension_2d),
+                // HST (B1043, from the PortMaster port): 1x1 while no sun cascade or spot light casts (Shadows Off: 32 MiB at 2048)
+                width: if num_directional_cascades_enabled + spot_light_shadow_maps_count == 0 { 1 } else {
+                    (directional_light_shadow_map.size as u32).min(render_device.limits().max_texture_dimension_2d)
+                },
+                height: if num_directional_cascades_enabled + spot_light_shadow_maps_count == 0 { 1 } else {
+                    (directional_light_shadow_map.size as u32).min(render_device.limits().max_texture_dimension_2d)
+                },
                 // HST (M155b): GL ES makes a one-layer texture a plain 2D one, which the D2Array view below can't
                 // bind (wgpu-hal: "assumed that the view dimension will be equal to D2"); two layers keep it an array
                 depth_or_array_layers: (num_directional_cascades_enabled

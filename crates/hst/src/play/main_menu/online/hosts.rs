@@ -139,7 +139,8 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let x = 320.0 - w / 2.0;
     let sel = m.sel.min(HOSTS.len() - 1);
     let hs = [PITCH; HOSTS.len()];
-    let at = super::super::home::scrolled(d, &hs, sel, top, foot - top, x + w + 8.0);
+    // B1113: a finger's drag scrolls it pixel for pixel, the cursor staying put (`pointer::pull`)
+    let at = super::super::home::scrolled_on(d, Some(m.screen), &hs, sel, top, foot - top, x + w + 8.0);
     for (i, h) in HOSTS.iter().enumerate() {
         let Some(y) = at[i] else { continue };
         let r = [x, y, w, ROW_H];

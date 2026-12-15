@@ -34,6 +34,11 @@ pub mod effects;
 // M155: muOS/Knulli handhelds with no display server: the framebuffer instead of winit
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 pub mod fbdev;
+// B1040: KMS/DRM handhelds with no display server (ArkOS, AmberELEC, ...): GBM and page flips (`fbdev.rs` picks it);
+// built for the tests on any Linux (the probe and its refusals)
+#[cfg(all(target_os = "linux", any(target_arch = "aarch64", test)))]
+#[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+pub mod kms;
 pub mod graphics;
 pub mod device;
 pub mod handshake;
@@ -58,6 +63,8 @@ pub mod inspect;
 pub mod lod;
 /// M176: Settings → Gameplay → Match Speed, a match's ticks a second (60, or 50 for the European original).
 pub mod match_speed;
+/// B1093: warnings for anything that loads while a match is on screen.
+pub mod mid_match_load;
 pub mod replay_choice;
 pub mod mips;
 pub mod noise;

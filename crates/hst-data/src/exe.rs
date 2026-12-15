@@ -6,7 +6,7 @@
 //!
 //! Reads are written against the US 1.00 program (SCUS-97610). Another release keeps the same tables in the same
 //! order, shifted: its [`Layout`] says by how much from each US location on, and which tables it doesn't have. A new
-//! read has to be checked on every release (`tests/releases.rs`): a table the other releases moved or lack needs a
+//! read has to be checked on every release (`tests/tables.rs`): a table the other releases moved or lack needs a
 //! line in their layouts.
 
 use crate::xb::Error;
@@ -174,7 +174,7 @@ impl Release {
 
 /// The 50 Hz program's shot records back at 60 Hz: the per-frame amounts (record fields 0 and 1, the launch's
 /// per-frame speeds, 7 the launch spin and 9 the first-bounce spin, every one that isn't zero) are the US values
-/// ×1.2, which ÷1.2 and rounded to six significant digits gives back exactly (all 151 of them, `tests/releases.rs`).
+/// ×1.2, which ÷1.2 and rounded to six significant digits gives back exactly (all 151 of them, `tests/tables.rs`).
 fn sixty_hz(base: &mut [f32]) {
     for (i, v) in base.iter_mut().enumerate() {
         if matches!(i % 13, 0 | 1 | 7 | 9) && *v != 0.0 {

@@ -674,22 +674,42 @@ impl CharacterData {
     /// reaction turns its root in all (its win turns to face the other way), from its first frame, so the turn is done
     /// before the cut-away (picked the tick the reaction starts) is on screen. Those reactions are made for the game's
     /// post-point shots, some of which (the over-the-shoulder ones) only see the face of a player turned that way; a
-    /// mod's own clip holds its root, so it was shot from behind. None for other clips.
+    /// mod's own clip that holds its root was shot from behind, and one that turns on its own (B1146) away from the
+    /// shot, so the clip's own turn is taken off. None for other clips.
     pub fn reaction_turn(&self, id: usize, clip: &Clip) -> Option<Quat> {
         use hst_sim::motion::id::{LOST_GAME, WON};
         if !(WON as usize..=LOST_GAME as usize).contains(&id) || !self.own(clip) {
             return None;
         }
         let donor = self.motions.get(&id)?;
-        let root = self.joint("Bip01")?;
-        let k = donor.tracks.iter().position(|tr| tr.node == root)?;
-        // the root's facing axis on the ground, as an angle about the vertical
-        let yaw = |t: f32| {
-            let [x, y, z, w] = donor.sample_drawn(k, t).0?;
-            let f = Quat::from_xyzw(-x, -y, -z, w) * Vec3::Z;
-            Some(f.x.atan2(f.z))
+        // B1146: the clip's last frame faces where the donor's does (the shots frame the end of the reaction). A clip
+        // that holds its root gets the donor's whole turn, as before; one that turns by itself (Sophie's lost game
+        // turns her round at the hips, root held) only what's left, so it no longer ends with its back to the shot.
+        // the head's facing, unless it is bowed over far enough to point back past the hips
+        let facing = |c: &Clip| {
+            let hips = self.end_facing(c, "Bip01Pelvis");
+            let head = self.end_facing(c, "Bip01Head").filter(|h| hips.is_none_or(|p| (h - p).cos() > 0.0));
+            (head, hips)
         };
-        Some(Quat::from_rotation_y(yaw(donor.length)? - yaw(0.0)?))
+        let (d, o) = (facing(donor), facing(clip));
+        let left = match (d, o) {
+            ((Some(d), _), (Some(o), _)) | ((_, Some(d)), (_, Some(o))) => d - o,
+            _ => return None,
+        };
+        Some(Quat::from_rotation_y(left))
+    }
+
+    /// Where `clip`'s last frame faces, as an angle about the vertical in `reaction_turn`'s sense: `joint`'s facing
+    /// axis on the ground (the head's, as the post-point shots aim by it, `hst_sim::cutaway::subject_frames`; the
+    /// hips' when a head is bowed straight down), `None` when that axis stands upright.
+    fn end_facing(&self, clip: &Clip, joint: &str) -> Option<f32> {
+        let sk = &self.skeleton;
+        let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        let locals = clip.locals(sk, clip.length);
+        let n = sk.names.iter().position(|s| s == joint)?;
+        let m = hst_sim::pose::node_world(sk, &locals, n, &identity);
+        let (x, z) = (-m[2][0], -m[2][2]);
+        (x.hypot(z) > 0.3).then(|| x.atan2(z))
     }
 
     /// The clip a camera frames motion `id` started by the `sets`-th motion set by: the one drawn (its take), but an

@@ -35,41 +35,72 @@ pub(super) fn keep<'a>(
     if look.as_ref().is_some_and(|(open, _)| *open == room.open()) {
         return;
     }
-    let (room, me, mut passed) = (room.clone(), ep.id().to_string(), passed.to_vec());
+    let (room, me, passed) = (room.clone(), ep.id().to_string(), passed.to_vec());
     let ep = ep.clone();
+    // the LAN's listings as heard so far, then with the board slots' and the DHT board's as each answers
+    let boards = move || -> Vec<Board<'a>> {
+        vec![
+            Box::pin(async { Vec::new() }),
+            Box::pin(async { find_slots(&cx.dht).await.0 }),
+            Box::pin(find(&cx.dht)),
+        ]
+    };
+    // only a host that answers is joined, and by the ID it answered on, not a board slot's short code: a code is
+    // looked up again and can lead elsewhere by then (T124: two hosts of one game session share its code)
+    let answers = move |id: String| {
+        let ep = ep.clone();
+        async move {
+            match id.parse::<EndpointId>() {
+                Ok(id) => ping(&ep, id).await.is_some(),
+                Err(_) => false,
+            }
+        }
+    };
     *look = Some((
         room.open(),
-        Box::pin(async move {
-            loop {
-                // the LAN's listings as heard so far, then with the board slots' and the DHT board's as each answers
-                let mut left = n0_future::FuturesUnordered::<
-                    std::pin::Pin<Box<dyn Future<Output = Vec<Listing>> + Send + 'a>>,
-                >::new();
-                left.push(Box::pin(async { Vec::new() }));
-                left.push(Box::pin(async { find_slots(&cx.dht).await.0 }));
-                left.push(Box::pin(find(&cx.dht)));
-                while let Some(dht) = n0_future::StreamExt::next(&mut left).await {
-                    let list: Vec<Listing> = lan_list(&cx.lan)
-                        .into_iter()
-                        .chain(dht)
-                        .filter(|l| l.id != me)
-                        .collect();
-                    while let Some(to) = Listing::merge_target(&list, &me, &room, &passed) {
-                        // a listing lingers after its host left (`STALE`): only a host that answers is joined,
-                        // and by the ID it answered on, not a board slot's short code: a code is looked up again
-                        // and can lead elsewhere by then (T124: two hosts of one game session share its code)
-                        if let Ok(id) = to.id.parse::<EndpointId>()
-                            && ping(&ep, id).await.is_some()
-                        {
-                            return Listing { code: String::new(), ..to };
-                        }
-                        passed.push(to.id);
-                    }
-                }
-                n0_future::time::sleep(LOOK_PAUSE).await;
-            }
-        }),
+        Box::pin(looks(me, room, passed, boards, move || lan_list(&cx.lan), answers)),
     ));
+}
+
+/// One of a look's list sources (a board, or nothing for the LAN's listings alone).
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) type Board<'a> = std::pin::Pin<Box<dyn Future<Output = Vec<Listing>> + Send + 'a>>;
+
+/// Looks, `LOOK_PAUSE` apart, until a lone lobby to merge with answers: each look takes the LAN's listings heard
+/// (`lan`) with each of `boards`' as it comes, and asks the lobby the rule picks whether its host is there
+/// (`answers`, by its ID).
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) async fn looks<'a, B, L, A, F>(
+    me: String,
+    room: Room,
+    passed: Vec<String>,
+    mut boards: B,
+    lan: L,
+    mut answers: A,
+) -> Listing
+where
+    B: FnMut() -> Vec<Board<'a>>,
+    L: Fn() -> Vec<Listing>,
+    A: FnMut(String) -> F,
+    F: Future<Output = bool>,
+{
+    loop {
+        // a listing lingers after its host left (`STALE`), but a host on a slow network can miss a ping too: one
+        // that didn't answer is skipped for the rest of this look only, and asked again on the next (B1048; only a
+        // lobby whose join failed is passed over for good, in `passed`)
+        let mut skipped = passed.clone();
+        let mut left: n0_future::FuturesUnordered<Board<'a>> = boards().into_iter().collect();
+        while let Some(dht) = n0_future::StreamExt::next(&mut left).await {
+            let list: Vec<Listing> = lan().into_iter().chain(dht).filter(|l| l.id != me).collect();
+            while let Some(to) = Listing::merge_target(&list, &me, &room, &skipped) {
+                if answers(to.id.clone()).await {
+                    return Listing { code: String::new(), ..to };
+                }
+                skipped.push(to.id);
+            }
+        }
+        n0_future::time::sleep(LOOK_PAUSE).await;
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

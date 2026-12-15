@@ -10,7 +10,7 @@
 use super::super::match_card::{self, H, W};
 use super::super::osk::{self, DONE, KEYS, SPACE};
 use super::super::pointer::{Act, OK, press};
-use super::super::{Draw, Effect, GOLD, INK, Menu, Press, Screen, Tex, WHITE};
+use super::super::{Draw, Effect, GOLD, INK, Menu, Press, Screen, Tex, WHITE, legend, look};
 use super::View;
 use crate::net::{Cmd, Listing, Online, PEEK_CUT, SHORT, is_short};
 
@@ -189,7 +189,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let g = geo(m);
     // Back (○)
     d.pill_at(g.back, [INK, WHITE, OFF], 128.0);
-    d.label("< Back", g.back[0] + g.back[2] / 2.0, g.back[1] + 5.5, 15.0, g.back[2] - 12.0, WHITE);
+    // B1072: ○'s key (Esc) before the word
+    look::keyed_words(d, g.back, Some(legend::BACK_GLYPH), "Back", 15.0, WHITE);
     d.hit(g.back, press(|k| k.back = true));
     let f = found(m);
     // narrow: a lobby found takes the letter keys' place
@@ -265,10 +266,11 @@ fn keys(d: &mut Draw, m: &Menu, o: [f32; 2], carded: bool) -> Option<[f32; 4]> {
     for (i, word) in ["Paste", "Delete", "Clear", "Join"].iter().enumerate() {
         let k = SPACE + i;
         let rect = wide(o, mobile, i);
-        let ww = rect[2];
         let fill = if k == at { GOLD } else { [70.0, 66.0, 76.0] };
         d.box3(rect, 6.0, [Some(INK), Some(if k == at { WHITE } else { LIGHT }), Some(fill)], 128.0);
-        d.label(word, rect[0] + ww / 2.0, rect[1] + 6.0, 13.0, ww - 8.0, if k == at { INK } else { WHITE });
+        // B1072: Delete's □ (Tab) and Join's Start (Enter) before their words
+        let key = [None, look::act_glyph(legend::Act::Page), None, look::act_glyph(legend::Act::Go)][i];
+        look::keyed_words(d, rect, key, word, 13.0, if k == at { INK } else { WHITE });
         d.hit(rect, Act::Row(k, OK));
         if k == at {
             hand = Some(rect);
@@ -330,7 +332,9 @@ fn join(d: &mut Draw, m: &Menu, f: &Found, r: [f32; 4]) {
     };
     let ink = if ok { INK } else { [140.0; 3] };
     let mx = rect[0] + jw / 2.0;
-    d.label("Join ▶", mx, rect[1] + if small.is_some() { 4.0 } else { 11.0 }, 18.0, jw - 16.0, ink);
+    // B1072: Start's key (Enter) before the word
+    let top = rect[1] + if small.is_some() { 4.0 } else { 11.0 };
+    look::keyed_words(d, [rect[0] + 8.0, top - 3.0, jw - 16.0, 24.0], Some(legend::GO_GLYPH), "Join ▶", 18.0, ink);
     if let Some(small) = small {
         d.label(&small, mx, rect[1] + 24.0, 11.0, jw - 16.0, ink);
     }

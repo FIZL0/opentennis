@@ -36,7 +36,7 @@ const PULSE_GONE: u32 = 1;
 const PULSE_FADE_IN: u32 = 5;
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Now>().add_systems(Startup, setup).add_systems(PostUpdate, (judge, draw, pulse).chain().before(bevy::ui::UiSystems::Layout))
+    app.init_resource::<Now>().init_resource::<AskSpot>().add_systems(Startup, setup).add_systems(PostUpdate, (judge, draw.in_set(Drawn), pulse).chain().before(bevy::ui::UiSystems::Layout))
         .add_systems(Update, tap.after(super::super::read_input));
 }
 
@@ -72,6 +72,12 @@ fn shown(replaying: bool, phase: &Phase, askable: bool, restartable: bool, pause
     Shown { marker: playing, ask: askable, skip: playing, camera: playing && restartable }
 }
 
+/// B1096: played by touch, none of the button chips show (the touch pad's Replay button and Camera pill are the cue);
+/// the gold marker still shows. B1084: `touch` is the device last used, so a controller on a phone gets its chips.
+fn on_build(s: Shown, touch: bool) -> Shown {
+    if touch { Shown { marker: s.marker, ..Shown::default() } } else { s }
+}
+
 /// Decides this frame's (the pause menu needs the whole world).
 fn judge(w: &mut World) {
     let paused = super::super::front_end::paused(w);
@@ -80,7 +86,8 @@ fn judge(w: &mut World) {
     let now = w.get_resource::<Game>().map_or_else(Shown::default, |g| {
         shown(g.instant.replaying, &g.phase, super::askable(g, rules.as_ref(), online), super::restartable(g, online), paused)
     });
-    w.resource_mut::<Now>().set_if_neq(Now(now));
+    let touch = legend::by_touch(w.get_resource::<Last>());
+    w.resource_mut::<Now>().set_if_neq(Now(on_build(now, touch)));
 }
 
 /// A hint's chip for the device last used: `action`'s pad button in the pad's art (the touch pad draws PlayStation
@@ -96,6 +103,22 @@ fn chip(last: Last, bind: &Bindings, action: Action, label: &str) -> Option<(Sty
     // the face button the action is on, as the legend names them (the ✕/○ swap is already in the bindings)
     let act = [(B::South, Act::Ok), (B::East, Act::Back), (B::West, Act::Page), (B::North, Act::Card)].into_iter().find(|(b, _)| bind.pad_action(*b) == Some(action))?.1;
     Some((style, item(act, vec![])))
+}
+
+/// B1030: the hints are laid out (□ Replay's `AskSpot` is this frame's).
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub(in crate::play) struct Drawn;
+
+/// B1030: where □ Replay's row is this frame (percent of the window: left, top, width, height), None while it's
+/// hidden, so another top-right hint (the change-camera hint, `camera_hint`) can sit beside it.
+#[derive(Resource, Clone, Copy, PartialEq, Default, Debug)]
+pub(in crate::play) struct AskSpot(pub Option<[f32; 4]>);
+
+/// B1030: the place of another top-right hint whose chip has `aspect`, in □ Replay's style: just left of □ Replay
+/// when that shows (`ask`), else at □ Replay's own spot (pinned to the right edge, clear of the touch pad's shoulder
+/// row by `drop`).
+pub(in crate::play) fn top_right(aspect: f32, view: Vec2, drop: f32, ask: Option<[f32; 4]>) -> [f32; 4] {
+    ask.map_or_else(|| hint_rect(ASK, aspect, view, Anchor::Sides, drop), |next| left_of(next, aspect, view))
 }
 
 /// The marker's picture, read once from the disc.
@@ -145,6 +168,11 @@ fn left_of(next: [f32; 4], aspect: f32, view: Vec2) -> [f32; 4] {
     [next[0] - gap - bar_w, next[1], bar_w, next[3]]
 }
 
+/// B1093a: the devices a player can switch to mid-match: the keyboard, the touch pad and each pad connected.
+fn devices(pads: impl Iterator<Item = Entity>) -> Vec<Last> {
+    [Last::Keys, Last::Touch].into_iter().chain(pads.map(Last::Pad)).collect()
+}
+
 /// A chip's picture and aspect, drawn once per look.
 fn chip_art(made: &mut Vec<(String, Handle<Image>, f32)>, images: &mut Assets<Image>, style: Style, it: &Item) -> Option<(Handle<Image>, f32)> {
     let k = format!("{style:?} {it:?}");
@@ -168,8 +196,24 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     mut made: Local<Vec<(String, Handle<Image>, f32)>>,
     mut laid: Local<[String; 4]>,
+    mut rects: Local<[[f32; 4]; 4]>,
+    mut spot: ResMut<AskSpot>,
+    loading: Query<(), With<crate::mode::Loading>>,
+    pads: Query<Entity, With<Gamepad>>,
 ) {
     let (Ok(win), Some(bind)) = (window.single(), bind) else { return };
+    // B1093: under the match's loading screen, the chips' pictures made now; B1093a: for every device a player can
+    // switch to mid-match, not only the one in use, so the first replay after a switch makes no picture
+    // B1084: on a touch build only with a controller here (its chips show once it's pressed)
+    if !loading.is_empty() && (*last != Last::Touch || !pads.is_empty()) {
+        for dev in devices(pads.iter()) {
+            for (action, label) in [(Action::Replay, "Replay"), (Action::Cut, "Skip"), (Action::Lob, "Change Camera")] {
+                if let Some((style, it)) = chip(dev, &bind, action, label) {
+                    chip_art(&mut made, &mut images, style, &it);
+                }
+            }
+        }
+    }
     let now = now.0;
     let view = widescreen::view_size(win);
     let win_aspect = widescreen::aspect(win);
@@ -192,14 +236,19 @@ fn draw(
         let skip = (*piece == Piece::Camera).then(|| chip(*last, &bind, Action::Cut, "Skip")).flatten();
         let on = on && (*piece == Piece::Marker || content.is_some()) && (*piece != Piece::Camera || skip.is_some());
         vis.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+        if *piece == Piece::Ask && !on {
+            spot.set_if_neq(AskSpot(None));
+        }
         if !on {
             continue;
         }
         let key = format!("{content:?} {skip:?} {view} {drop}");
         if laid[i] == key {
+            if *piece == Piece::Ask {
+                spot.set_if_neq(AskSpot(Some(rects[i])));
+            }
             continue;
         }
-        laid[i] = key;
         let (rect, child) = match (piece, content) {
             (Piece::Marker, _) => {
                 let [x, y, w, h] = MARKER;
@@ -225,6 +274,11 @@ fn draw(
             _ => continue,
         };
         (node.left, node.top, node.width, node.height) = (Val::Percent(rect[0]), Val::Percent(rect[1]), Val::Percent(rect[2]), Val::Percent(rect[3]));
+        // laid only once it's placed, so a failed chip tries again and □ Replay's spot is never a stale one
+        (laid[i], rects[i]) = (key, rect);
+        if *piece == Piece::Ask {
+            spot.set_if_neq(AskSpot(Some(rect)));
+        }
         commands.entity(e).despawn_related::<Children>();
         let (img, w, h) = child;
         commands.entity(e).with_children(|p| {
@@ -386,6 +440,15 @@ mod tests {
         assert_eq!(shown(false, &Phase::Rally, false, true, false), on(false, false, false), "not in live play");
     }
 
+    /// B1096: a touch build draws no Replay, Skip or Change Camera chip, wherever they'd show; the marker stays.
+    #[test]
+    fn a_touch_build_draws_no_chips() {
+        let all = Shown { marker: true, ask: true, skip: true, camera: true };
+        assert_eq!(on_build(all, true), Shown { marker: true, ..Shown::default() });
+        assert_eq!(on_build(shown(false, &Phase::Post, true, false, false), true), Shown::default(), "□ Replay after the point");
+        assert_eq!(on_build(all, false), all, "desktop unchanged");
+    }
+
     /// B983a1: the marker pulses as the original's: in from nothing over the replay's first ticks, full until tick
     /// 16, out to nothing over 15 ticks, gone two, in over 5, full, every 31 ticks; in slow motion it steps per tick.
     #[test]
@@ -451,3 +514,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hints_devices_tests.rs"]
+mod devices_tests;

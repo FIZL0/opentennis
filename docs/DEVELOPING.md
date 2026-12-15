@@ -154,3 +154,55 @@ Claude Code sessions in this repo auto-compact at 200k tokens of context (`autoC
 change that needs more in view at once, raise it for that session only: `CLAUDE_CODE_AUTO_COMPACT_WINDOW=500000 claude`
 (the variable overrides the setting), or edit the setting and put it back afterwards.
 
+## Desktop setup for unattended runs
+
+Test runs open game windows: `tools/shot.sh`, `tools/bench.sh`, `tools/pcsx2-hst.sh`, and the task runners' unattended
+runs (`HST_BG=1`). On Hyprland, a few window rules keep those windows on a hidden workspace and off your focus. Without
+them everything still runs the same, but the windows show up on your screen and a PCSX2 copy may take focus.
+
+**Which window is which:**
+
+- `--shot` runs and unattended runs (`HST_BG=1`) are titled `Hot Shots Tennis (shot)`. A normal launch is titled
+  `OpenTennis` (app id and class `opentennis`) and opens normally.
+- PCSX2 copies started by `tools/pcsx2-hst.sh` with `HST_PCSX2=N` have class `pcsx2-qt`, the same as your own PCSX2,
+  so class and title can't tell them apart. Under Hyprland the script starts a copy through Hyprland's own exec,
+  `hyprctl dispatch "hl.dsp.exec_cmd([[…]], { tag = '+hsttest', size = '1280 1024' })"`. That tags the window
+  `hsttest` and gives it a fixed 1280×1024 floating size, so PCSX2's window-sized screenshots stay one size. Your own
+  PCSX2 (no `HST_PCSX2`) is started directly and gets no tag.
+- `tools/shot.sh` and `tools/bench.sh` launch the game the same way, with `{ float = true, size = 'W H', no_initial_focus = true }`
+  exec rules: `shot.sh` uses 1280 720 unless `HST_SIZE` is set, `bench.sh` uses 1280 800 unless `HST_WINDOW` is set.
+  Every shot has the same size.
+
+**The rules.** Add these to `~/.config/hypr/hyprland.lua` (Hyprland's Lua config). `o.window` is Omarchy's helper
+around `hl.window_rule`; on plain Hyprland, write `hl.window_rule({ match = { … }, … })` the same way, or the
+equivalent `windowrule` lines in `~/.config/hypr/hyprland.conf`:
+
+```lua
+o.window({ tag = "hsttest" }, { workspace = "special:hsttest silent", float = true, no_initial_focus = true,
+	focus_on_activate = false, suppress_event = "activate activatefocus fullscreen maximize" })
+o.window({ title = "^Hot Shots Tennis \\(shot\\)$" }, { workspace = "special:hsttest silent", float = true, no_initial_focus = true,
+	focus_on_activate = false, suppress_event = "activate activatefocus fullscreen maximize" })
+```
+
+- `workspace = "special:hsttest silent"` puts the window on a hidden special workspace without switching to it, so
+  test windows never appear over your work.
+- `float` keeps them at the exec rule's size instead of a tile.
+- `no_initial_focus` stops a starting test from taking your keyboard (a key you type would go to it: Space pauses PCSX2).
+- `focus_on_activate = false` and `suppress_event` refuse the activation request games send when their window shows,
+  and their fullscreen and maximize requests, which would otherwise pull the hidden workspace up or take focus.
+
+To look at a test window, toggle the special workspace with `hyprctl dispatch 'hl.dsp.workspace.toggle_special("hsttest")'` (hyprlang configs: `togglespecialworkspace hsttest`), or bind
+a key to that command.
+
+**Replaces an older setup.** Some desktops still have a rule sending the shot title to `<workspace> silent`
+with `no_initial_focus`, plus a `window.open` hook that lowered the window under other windows with
+`alter_zorder bottom`. That kept test windows on a visible workspace, under yours. Remove the hook and the old rule,
+and add the two rules above.
+
+**Checked.** A hidden window keeps drawing at full speed: the game held the monitor's refresh rate (about 240 fps on a
+240 Hz screen, normal vsync present mode), and a PCSX2 copy kept 59.94 vsyncs a second. `--shot`, `HST_KEYS shot=`
+PNGs and PCSX2's F8 screenshots (`tools/screenshot.sh`) come out as before. Test runs need no special present mode.
+
+**Other desktops:** match the title `Hot Shots Tennis (shot)` and keep the window off your workspace and out of focus
+the same way. PCSX2 copies can't be told apart there. Without Hyprland (no `hyprctl`), `tools/pcsx2-hst.sh` starts the
+copy directly.

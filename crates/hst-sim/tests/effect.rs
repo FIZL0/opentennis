@@ -1,8 +1,9 @@
-//! The racket-impact effects against a recorded bot match (`fixtures/effects_s05.bin`,
-//! `tools/record_effects.py 5`): from the frame the game starts an impact, every frame it lives the port's clocks,
+//! The racket-impact effects against a recorded bot match on each release (`fixtures/effects_s05.bin`,
+//! `tools/record_effects.py 5`; European and Japanese: `fixtures/b1108/`): from the frame the game starts an impact, every frame it lives the port's clocks,
 //! morph weights and material alphas match the game's bit for bit, it ends the same frame, and its scale follows
 //! from the ball's velocity.
 
+mod discs;
 use hst_data::fixture;
 use hst_data::{ani, mdl, mor, mtl, xb::Archive};
 use hst_sim::effect::{Effect, impact_matrix, impact_scale};
@@ -18,121 +19,153 @@ fn u(b: &[u8], o: usize) -> u32 {
 
 #[test]
 fn impacts_s05() {
+    use hst_data::exe::Release;
+    use hst_sim::build::Build;
     let dir = std::env::var("HST_FIXTURES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures").into());
-    let (Ok(data), Ok(mut iso)) = (fixture::read(format!("{dir}/effects_s05.bin")), fixture::iso()) else {
-        return fixture::skip(format_args!("effects_s05.bin or ISO absent, skipped"));
-    };
-    let arc_data = iso.read("AZUMA/C_EFF/EFFCT.XB0").unwrap();
-    let arc = Archive::parse(&arc_data).unwrap();
-    let get = |name: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&name.to_ascii_lowercase())).map(|e| arc.read(e).unwrap());
+    for disc in discs::present() {
+        // each release's own bot match (European and Japanese: `tools/record_effects.py 8` from
+        // m169/eu-bot-late.p2s and m163a1a/jp-bot-match.p2s)
+        let rec = match disc.release {
+            Release::Us => "effects_s05.bin",
+            Release::Europe => "b1108/effects_eu.bin",
+            Release::Japan => "b1108/effects_jp.bin",
+        };
+        let Ok(data) = fixture::read(format!("{dir}/{rec}")) else {
+            fixture::skip(format_args!("{rec} absent, skipped on {}", disc.name()));
+            continue;
+        };
+        let (mut iso, d) = (disc.iso(), disc.name());
+        // the European disc at its own 50 Hz
+        let build = match disc.release {
+            Release::Us => Build::Us,
+            Release::Europe => Build::Europe,
+            Release::Japan => Build::Japan,
+        };
+        let arc_data = iso.read("AZUMA/C_EFF/EFFCT.XB0").unwrap();
+        let arc = Archive::parse(&arc_data).unwrap();
+        let get = |name: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&name.to_ascii_lowercase())).map(|e| arc.read(e).unwrap());
 
-    // the capture: header {6, per model MOR/MTA entry counts}; per frame vsync, effects 0x100, impact 0x60, ball 0x290,
-    // marker 0x40, per model {model 0x80, mesh 0x60, MOR player 0x30, MTA player 0x30, entries 0x28/0x20, colours 0x10}
-    let counts: Vec<usize> = (0..12).map(|i| u(&data, 4 + 4 * i) as usize).collect();
-    let mut at = vec![];
-    let mut size = 4 + 0x100 + 0x60 + 0x290 + 0x40;
-    for k in 0..6 {
-        at.push(size);
-        size += 0x80 + 0x60 + 0x60 + counts[2 * k] * 0x28 + counts[2 * k + 1] * 0x30;
-    }
-    let frames: Vec<&[u8]> = data[0x34..].chunks_exact(size).collect();
+        // the capture: header {6, per model MOR/MTA entry counts}; per frame vsync, effects 0x100, impact 0x60, ball 0x290,
+        // marker 0x40, per model {model 0x80, mesh 0x60, MOR player 0x30, MTA player 0x30, entries 0x28/0x20, colours 0x10}
+        let counts: Vec<usize> = (0..12).map(|i| u(&data, 4 + 4 * i) as usize).collect();
+        let mut at = vec![];
+        let mut size = 4 + 0x100 + 0x60 + 0x290 + 0x40;
+        for k in 0..6 {
+            at.push(size);
+            size += 0x80 + 0x60 + 0x60 + counts[2 * k] * 0x28 + counts[2 * k + 1] * 0x30;
+        }
+        let frames: Vec<&[u8]> = data[0x34..].chunks_exact(size).collect();
 
-    let mut fx: Vec<(Effect, Vec<usize>, Vec<usize>)> = KINDS
-        .iter()
-        .map(|k| {
-            let s = format!("impact_{k}_a");
-            let m = mdl::parse(&get(&format!("{s}.MDL")).unwrap()).unwrap();
-            let a = ani::parse(&get(&format!("{s}.ANI")).unwrap()).unwrap();
-            let mo = mor::parse(&get(&format!("{s}.MOR")).unwrap(), 1).unwrap();
-            let mt = mor::parse(&get(&format!("{s}.MTA")).unwrap(), 1).unwrap();
-            let mats = mtl::parse(&get(&format!("{s}.MTL")).unwrap(), get(&format!("{s}.MTI")).as_deref()).unwrap().materials;
-            // the game's entries are the bound tracks in file order
-            let wt = mo.tracks.iter().filter_map(|t| m.morph_names.iter().position(|n| *n == t.name)).collect();
-            let at = mt.tracks.iter().filter_map(|t| mats.iter().position(|n| n.name == t.name)).collect();
-            (Effect::new(&m, &a, &mo, &mt, &mats), wt, at)
-        })
-        .collect();
-    for (k, (_, w, a)) in fx.iter().enumerate() {
-        assert_eq!((w.len(), a.len()), (counts[2 * k], counts[2 * k + 1]), "{} binding", KINDS[k]);
-    }
+        let mut fx: Vec<(Effect, Vec<usize>, Vec<usize>)> = KINDS
+            .iter()
+            .map(|k| {
+                let s = format!("impact_{k}_a");
+                let m = mdl::parse(&get(&format!("{s}.MDL")).unwrap()).unwrap();
+                let a = ani::parse(&get(&format!("{s}.ANI")).unwrap()).unwrap();
+                let mo = mor::parse(&get(&format!("{s}.MOR")).unwrap(), 1).unwrap();
+                let mt = mor::parse(&get(&format!("{s}.MTA")).unwrap(), 1).unwrap();
+                let mats = mtl::parse(&get(&format!("{s}.MTL")).unwrap(), get(&format!("{s}.MTI")).as_deref()).unwrap().materials;
+                // the game's entries are the bound tracks in file order
+                let wt = mo.tracks.iter().filter_map(|t| m.morph_names.iter().position(|n| *n == t.name)).collect();
+                let at = mt.tracks.iter().filter_map(|t| mats.iter().position(|n| n.name == t.name)).collect();
+                (Effect::new(&m, &a, &mo, &mt, &mats).for_build(build), wt, at)
+            })
+            .collect();
+        for (k, (_, w, a)) in fx.iter().enumerate() {
+            assert_eq!((w.len(), a.len()), (counts[2 * k], counts[2 * k + 1]), "{d}: {} binding", KINDS[k]);
+        }
 
-    let (mut live, mut seen) = (None::<usize>, [0; 6]);
-    for (i, s) in frames.iter().enumerate() {
-        let (e, imp) = (&s[4..0x104], &s[0x104..0x164]);
-        let model = u(imp, 0x54);
-        let k = (0..6).find(|&k| u(e, 0x84 + 4 * k) == model);
-        let state = u(imp, 0x50);
-        match (live, state, k) {
-            (None, 1, Some(k)) => {
-                fx[k].0.start();
-                live = Some(k);
-                seen[k] += 1;
-                let ball = &s[0x164..];
-                let want = f(&s[at[k]..], 0x80 + 0x40);
-                let kind = u(e, 0xd0) as i32;
-                // the model is the button's shot kind (the smash's for a smash), whatever the stroke: a framed
-                // mis-hit pops up as a kind 3 volley but keeps its button's impact
-                let (class, ball_kind) = (u(ball, 0x58), u(ball, 0x5c) as i32);
-                assert_eq!(k, if class == 3 { 5 } else { kind as usize }, "frame {i} model");
-                assert!(kind == ball_kind || (class == 2 && ball_kind == 3), "frame {i} kind {kind} ball kind {ball_kind}");
-                let m = impact_matrix([f(ball, 0x140), f(ball, 0x144), f(ball, 0x148), f(ball, 0x14c)], [f(ball, 0xe0), f(ball, 0xe4), f(ball, 0xe8)]);
-                let want_m: Vec<u32> = (0..16).map(|j| u(&s[at[k]..], 0x80 + 4 * j)).collect();
-                assert_eq!(m.as_flattened().iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want_m, "frame {i} matrix {m:?}");
-                assert_eq!(impact_scale(kind, [f(ball, 0x140), f(ball, 0x144), f(ball, 0x148)]).to_bits(), want.to_bits(), "frame {i} scale");
+        // the recorder drops a frame it couldn't read whole: the effect still ticked through it, and one whose start
+        // frame was dropped is only waited out. So is one whose start sample was read so late that the next frame
+        // was dropped: the game had already moved the ball on (European vsync 76745: the ball one step past the
+        // impact's spot)
+        let (mut live, mut seen, mut last, mut missed) = (None::<usize>, [0; 6], None::<u32>, false);
+        for (i, s) in frames.iter().enumerate() {
+            let (e, imp) = (&s[4..0x104], &s[0x104..0x164]);
+            let model = u(imp, 0x54);
+            let k = (0..6).find(|&k| u(e, 0x84 + 4 * k) == model);
+            let state = u(imp, 0x50);
+            let gap = last.map_or(1, |v| u(s, 0) - v);
+            last = Some(u(s, 0));
+            let late = frames.get(i + 1).is_some_and(|n| u(n, 0) != u(s, 0) + 1);
+            if missed || (live.is_none() && state == 1 && (gap != 1 || late)) {
+                missed = state == 1;
+                continue;
             }
-            (Some(k), _, _) => fx[k].0.tick(),
-            _ => {}
+            match (live, state, k) {
+                (None, 1, Some(k)) => {
+                    fx[k].0.start();
+                    live = Some(k);
+                    seen[k] += 1;
+                    let ball = &s[0x164..];
+                    let want = f(&s[at[k]..], 0x80 + 0x40);
+                    let kind = u(e, 0xd0) as i32;
+                    // the model is the button's shot kind (the smash's for a smash), whatever the stroke: a framed
+                    // mis-hit pops up as a kind 3 volley but keeps its button's impact
+                    let (class, ball_kind) = (u(ball, 0x58), u(ball, 0x5c) as i32);
+                    assert_eq!(k, if class == 3 { 5 } else { kind as usize }, "{d}: frame {i} model");
+                    assert!(kind == ball_kind || (class == 2 && ball_kind == 3), "{d}: frame {i} kind {kind} ball kind {ball_kind}");
+                    let m = impact_matrix([f(ball, 0x140), f(ball, 0x144), f(ball, 0x148), f(ball, 0x14c)], [f(ball, 0xe0), f(ball, 0xe4), f(ball, 0xe8)]);
+                    let want_m: Vec<u32> = (0..16).map(|j| u(&s[at[k]..], 0x80 + 4 * j)).collect();
+                    assert_eq!(m.as_flattened().iter().map(|v| v.to_bits()).collect::<Vec<_>>(), want_m, "{d}: frame {i} matrix {m:?}");
+                    assert_eq!(impact_scale(kind, [f(ball, 0x140), f(ball, 0x144), f(ball, 0x148)]).to_bits(), want.to_bits(), "{d}: frame {i} scale");
+                }
+                (Some(k), _, _) => (0..gap).for_each(|_| fx[k].0.tick()),
+                _ => {}
+            }
+            let Some(k) = live else { continue };
+            let (eff, wt, al) = &fx[k];
+            let p = &s[at[k]..];
+            let (mor, mta) = (&p[0xe0..0x110], &p[0x110..0x140]);
+            assert_eq!(eff.live, state == 1, "{d}: frame {i} {} live", KINDS[k]);
+            let t = eff.times();
+            assert_eq!([t[0].to_bits(), t[1].to_bits(), t[2].to_bits()], [f(p, 0x38).to_bits(), f(mor, 0x1c).to_bits(), f(mta, 0x1c).to_bits()], "{d}: frame {i} {} times", KINDS[k]);
+            for (j, &tg) in wt.iter().enumerate() {
+                assert_eq!(eff.weights[tg].to_bits(), f(p, 0x140 + 0x28 * j + 0x24).to_bits(), "{d}: frame {i} {} weight {j}", KINDS[k]);
+            }
+            let te = 0x140 + 0x28 * wt.len();
+            for (j, &tg) in al.iter().enumerate() {
+                assert_eq!(eff.alphas[tg].to_bits(), f(p, te + 0x20 * j + 0xc).to_bits(), "{d}: frame {i} {} alpha {j}", KINDS[k]);
+            }
+            if !eff.live {
+                live = None;
+            }
         }
-        let Some(k) = live else { continue };
-        let (eff, wt, al) = &fx[k];
-        let p = &s[at[k]..];
-        let (mor, mta) = (&p[0xe0..0x110], &p[0x110..0x140]);
-        assert_eq!(eff.live, state == 1, "frame {i} {} live", KINDS[k]);
-        let t = eff.times();
-        assert_eq!([t[0].to_bits(), t[1].to_bits(), t[2].to_bits()], [f(p, 0x38).to_bits(), f(mor, 0x1c).to_bits(), f(mta, 0x1c).to_bits()], "frame {i} {} times", KINDS[k]);
-        for (j, &tg) in wt.iter().enumerate() {
-            assert_eq!(eff.weights[tg].to_bits(), f(p, 0x140 + 0x28 * j + 0x24).to_bits(), "frame {i} {} weight {j}", KINDS[k]);
-        }
-        let te = 0x140 + 0x28 * wt.len();
-        for (j, &tg) in al.iter().enumerate() {
-            assert_eq!(eff.alphas[tg].to_bits(), f(p, te + 0x20 * j + 0xc).to_bits(), "frame {i} {} alpha {j}", KINDS[k]);
-        }
-        if !eff.live {
-            live = None;
-        }
+        eprintln!("{d}: impacts per kind {seen:?}");
+        assert!(seen.iter().filter(|&&n| n > 0).count() >= 5, "{d}: kinds seen {seen:?}");
     }
-    eprintln!("impacts per kind {seen:?}");
-    assert!(seen.iter().filter(|&&n| n > 0).count() >= 5, "kinds seen {seen:?}");
 }
 
 /// Every effect model on the disc with key channels builds and plays out to its end. (Not every track binds:
 /// `impact_lob_a.MTA` drives a `Material #25` the model lacks, and the game skips it as the port does.)
 #[test]
 fn every_effect_binds() {
-    let Ok(mut iso) = fixture::iso() else { return };
-    let arc_data = iso.read("AZUMA/C_EFF/EFFCT.XB0").unwrap();
-    let arc = Archive::parse(&arc_data).unwrap();
-    let get = |name: &str| arc.entries.iter().find(|e| e.name.eq_ignore_ascii_case(name)).map(|e| arc.read(e).unwrap());
-    let mut n = 0;
-    for e in arc.entries.iter().filter(|e| e.name.to_ascii_uppercase().ends_with(".MDL")) {
-        let s = &e.name[..e.name.len() - 4];
-        let (Some(a), Some(mo)) = (get(&format!("{s}.ANI")), get(&format!("{s}.MOR"))) else { continue };
-        let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
-        let mo = mor::parse(&mo, 1).unwrap();
-        let mt = get(&format!("{s}.MTA")).map_or(mor::Tracks { ticks_per_frame: 80, tracks: vec![] }, |d| mor::parse(&d, 1).unwrap());
-        let mats = mtl::parse(&get(&format!("{s}.MTL")).unwrap(), get(&format!("{s}.MTI")).as_deref()).unwrap().materials;
-        let mut fx = Effect::new(&m, &ani::parse(&a).unwrap(), &mo, &mt, &mats);
-        fx.start();
-        let frames = (0..1000).take_while(|_| {
-            fx.tick();
-            fx.live
-        });
-        assert!(frames.count() < 999, "{s}: never ends");
-        assert_eq!(fx.locals().len(), m.node_names.len());
-        n += 1;
+    for disc in discs::present() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let arc_data = iso.read("AZUMA/C_EFF/EFFCT.XB0").unwrap();
+        let arc = Archive::parse(&arc_data).unwrap();
+        let get = |name: &str| arc.entries.iter().find(|e| e.name.eq_ignore_ascii_case(name)).map(|e| arc.read(e).unwrap());
+        let mut n = 0;
+        for e in arc.entries.iter().filter(|e| e.name.to_ascii_uppercase().ends_with(".MDL")) {
+            let s = &e.name[..e.name.len() - 4];
+            let (Some(a), Some(mo)) = (get(&format!("{s}.ANI")), get(&format!("{s}.MOR"))) else { continue };
+            let m = mdl::parse(&arc.read(e).unwrap()).unwrap();
+            let mo = mor::parse(&mo, 1).unwrap();
+            let mt = get(&format!("{s}.MTA")).map_or(mor::Tracks { ticks_per_frame: 80, tracks: vec![] }, |d| mor::parse(&d, 1).unwrap());
+            let mats = mtl::parse(&get(&format!("{s}.MTL")).unwrap(), get(&format!("{s}.MTI")).as_deref()).unwrap().materials;
+            let mut fx = Effect::new(&m, &ani::parse(&a).unwrap(), &mo, &mt, &mats);
+            fx.start();
+            let frames = (0..1000).take_while(|_| {
+                fx.tick();
+                fx.live
+            });
+            assert!(frames.count() < 999, "{d}: {s}: never ends");
+            assert_eq!(fx.locals().len(), m.node_names.len(), "{d}");
+            n += 1;
+        }
+        eprintln!("{n} effects");
+        assert!(n >= 6, "{d}");
     }
-    eprintln!("{n} effects");
-    assert!(n >= 6);
 }
 
 /// The yellow smash marker of a △ lob onto P1 (`fixtures/smash_mark_s04.txt`, N4a: slot 4 with the
@@ -161,24 +194,26 @@ fn smash_mark_s04() {
 /// a plain one-shot would cut the blob off at about half alpha.
 #[test]
 fn smash_mark_holds() {
-    let Ok(mut iso) = fixture::iso() else { return };
-    let data = iso.read("PCDATA/PCCG0.XB").unwrap();
-    let arc = Archive::parse(&data).unwrap();
-    let get = |ext: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&format!("taguchi/other/smash_p.{ext}"))).map(|e| arc.read(e).unwrap());
-    let m = mdl::parse(&get("mdl").unwrap()).unwrap();
-    let mats = mtl::parse(&get("mtl").unwrap(), get("mti").as_deref()).unwrap().materials;
-    let mut fx = Effect::new(&m, &ani::Anim { ticks_per_frame: 1, tracks: vec![] }, &mor::parse(&get("mor").unwrap(), 1).unwrap(), &mor::parse(&get("mta").unwrap(), 1).unwrap(), &mats);
-    fx.hold = true;
-    fx.start();
-    let alpha = |fx: &Effect| fx.alphas.iter().cloned().fold(0.0, f32::max);
-    for _ in 0..110 {
-        fx.tick();
+    for disc in discs::present() {
+        let (mut iso, d) = (disc.iso(), disc.name());
+        let data = iso.read("PCDATA/PCCG0.XB").unwrap();
+        let arc = Archive::parse(&data).unwrap();
+        let get = |ext: &str| arc.entries.iter().find(|e| e.name.replace('\\', "/").to_ascii_lowercase().ends_with(&format!("taguchi/other/smash_p.{ext}"))).map(|e| arc.read(e).unwrap());
+        let m = mdl::parse(&get("mdl").unwrap()).unwrap();
+        let mats = mtl::parse(&get("mtl").unwrap(), get("mti").as_deref()).unwrap().materials;
+        let mut fx = Effect::new(&m, &ani::Anim { ticks_per_frame: 1, tracks: vec![] }, &mor::parse(&get("mor").unwrap(), 1).unwrap(), &mor::parse(&get("mta").unwrap(), 1).unwrap(), &mats);
+        fx.hold = true;
+        fx.start();
+        let alpha = |fx: &Effect| fx.alphas.iter().cloned().fold(0.0, f32::max);
+        for _ in 0..110 {
+            fx.tick();
+        }
+        assert!(fx.live && alpha(&fx) > 0.2, "{d}: fading at 110: {:?}", fx.alphas);
+        for _ in 0..200 {
+            fx.tick();
+        }
+        assert!(fx.live && alpha(&fx) == 0.0, "{d}: held, faded out: {:?} {:?}", fx.times(), fx.alphas);
     }
-    assert!(fx.live && alpha(&fx) > 0.2, "fading at 110: {:?}", fx.alphas);
-    for _ in 0..200 {
-        fx.tick();
-    }
-    assert!(fx.live && alpha(&fx) == 0.0, "held, faded out: {:?} {:?}", fx.times(), fx.alphas);
 }
 
 /// The yellow smash marker in the doubles match with one human (Carol, P0) and three CPUs on court 11

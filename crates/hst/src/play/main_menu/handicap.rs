@@ -187,8 +187,9 @@ pub(super) fn stepper(d: &mut Draw, m: &Menu, bind: &super::super::controls::Bin
     let lh = if kind == Foot::Line { h } else { (h - 6.0 * PY) / 2.0 };
     let hc = m.players[p].handicap;
     // the key of the device that opens it: 1P's
+    // B1149: none for the on-screen pad's seat on a phone worked by taps (`art_pad`), nor the keyboard's (B1084)
     let dev = match m.lead() {
-        Some(Dev::Pad(e)) => Some(e),
+        Some(Dev::Pad(e)) => m.art_pad(e),
         _ => None,
     };
     let name = super::legend::button_names(dev, Key::Card, bind).first().cloned().unwrap_or_default();
@@ -214,6 +215,7 @@ pub(super) fn stepper(d: &mut Draw, m: &Menu, bind: &super::super::controls::Bin
     let kw = match dev {
         _ if by_1p => super::roster::chip_w(d, "Set by 1P", gh),
         Some(_) => key_w(d, dev, tri, &name, gh),
+        None if super::title_bar::taps_only() => 0.0,
         None => super::roster::chip_w(d, &name, gh),
     };
     let words = summary(&hc);
@@ -228,6 +230,7 @@ pub(super) fn stepper(d: &mut Draw, m: &Menu, bind: &super::super::controls::Bin
     match dev {
         _ if by_1p => super::roster::chip(d, "Set by 1P", at, gh, hex(0xc9bfd6)),
         Some(_) => key(d, dev, tri, &name, at, gh),
+        None if super::title_bar::taps_only() => 0.0,
         None => super::roster::chip(d, &name, at, gh, hex(0xc9bfd6)),
     };
     d.hit(pill, pointer::Act::Row(CONFIRM_ROWS + p, open()));

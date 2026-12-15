@@ -27,6 +27,8 @@ use super::super::roster::{self, PX, PY, ellipsis, hex, rounded};
 use super::super::{CHAR_NAMES, Draw, Effect, Menu, Press, STYLE_NAMES, Tex, WHITE};
 use super::{Entry, Kind, Mod, Page, RULE, UP_TOP, Up, View, mb, modstore, mods_kind};
 
+pub(super) mod pull;
+
 /// The sorts, in the sort pill's order.
 const SORTS: [&str; 3] = ["Newest", "A-Z", "Uploader"];
 /// The filter pill's groups.
@@ -1837,9 +1839,12 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
     let lines = lines(&secs, l.cols);
     let t0 = v.acts();
     let foot = l.grid[1] + l.grid[3];
-    let (heads, tiles) = l.laid(&lines, v.top);
+    // B1112: as a finger may have left it
+    let (heads, tiles, first, fit) = pull::laid(d, m, l, &lines);
     for (k, rect) in heads {
+        let n0 = d.out.len();
         look::heading(d, &secs[k].name, secs[k].len, rect);
+        pull::cut(d, n0, l.grid);
     }
     let items = v.items();
     let locals = v.locals();
@@ -1849,7 +1854,10 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
         let n0 = d.out.len();
         if v.packs_page() {
             // M5b: a pack's row, with its own taps
-            if let Some(p) = items.get(i).and_then(|e| v.pack_of(e)) {
+            // (a row partly above the list hides: its own taps would land on the footer)
+            if let Some(p) = items.get(i).and_then(|e| v.pack_of(e))
+                && rect[1] >= l.grid[1] - 0.01
+            {
                 super::packs::row(d, v, a, rect, on, p, t0 + i);
                 roster::cut(d, n0, foot);
             }
@@ -1866,8 +1874,8 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
             let pack = (e.meta.kind == Kind::Textures).then_some(e.meta.textures);
             tile(d, m, a, rect, on, &f, loading, &e.meta.name, e.verified, &badges, progress(v, e), pack);
         }
-        roster::cut(d, n0, foot);
-        d.hit(hit, Act::Tile(t0 + i));
+        pull::cut(d, n0, l.grid);
+        d.hit(pull::on_view(hit, l.grid), Act::Tile(t0 + i));
     }
     if lines.is_empty() {
         let none = if v.page == Page::Upload {
@@ -1891,8 +1899,7 @@ fn grid_tiles(d: &mut Draw, m: &Menu, a: [f32; 3], l: &Lay) {
         };
         look::para(d, none, [l.grid[0] + 6.0 * PX, l.grid[1] + 10.0 * PY], l.grid[2] - 12.0 * PX, 15.0 * PY, 20.0 * PY, 4, look::c(look::MUTED));
     }
-    let fit = l.fit(&lines, v.top);
-    look::scroll_bar(d, l.bar, a, fit, lines.len().max(fit), v.top, l.last_top(&lines));
+    look::scroll_bar(d, l.bar, a, fit, lines.len().max(fit), first, l.last_top(&lines));
 }
 
 /// A store tile's badge: Update, Installed or New (none while it downloads or waits its turn).

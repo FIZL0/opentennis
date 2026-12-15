@@ -176,7 +176,8 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, text: &Text) {
     let anchor = d.anchor;
     d.out.retain(|q| q.anchor != anchor || q.dst[0] < px || q.dst[1] < py || q.dst[0] + q.dst[2] > px + pw || q.dst[1] + q.dst[3] > py + ph);
     d.box3(g.panel, 14.0, [Some(INK), Some(WHITE), Some(GROUND)], 128.0);
-    d.outlined(|d| super::left(d, "Choose the court", px + 12.0, py + 5.0, 14.0, pw * 0.6, WHITE));
+    let back = d.panel_back(px + 10.0, py + 4.0);
+    d.outlined(|d| super::left(d, "Choose the court", px + 12.0 + back, py + 5.0, 14.0, pw * 0.6 - back, WHITE));
     let note = if m.online() && !m.court_mods.is_empty() { "Mods every player has" } else { "" };
     if !note.is_empty() {
         let nw = d.width(note, 8.0).min(pw * 0.35);
@@ -218,6 +219,25 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, text: &Text) {
     }
 }
 
+/// A surface's words on a card and on the pause screen's court banner (0 grass, 1 clay, 2 hard).
+const SURFACE_WORDS: [&str; 3] = ["Grass Court", "Clay Court", "Hard Court"];
+/// F125: each surface's ball meters, out of 4: speed, bounce. B40e5 read them off the original's confirm screen over
+/// all 11 courts (bounce/speed: grass 2/4, clay 3/2, hard 4/3; they follow the surface alone).
+const METERS: [[u8; 2]; 3] = [[4, 2], [2, 3], [3, 4]];
+
+/// F125: the court a match plays on (`--court`, 1–11; a court mod sets it to its layout court's) as the pause screen's court
+/// banner says it: its surface's words and ball meters (speed, bounce). None off the disc's courts.
+pub(in crate::play) fn surface(court: usize) -> Option<(&'static str, [u8; 2])> {
+    let s = SURFACE[court.checked_sub(1).filter(|&c| c < COURTS)?];
+    Some((SURFACE_WORDS[s], METERS[s]))
+}
+
+/// F125: a player's handicap in a few words, as the handicap cards' pills say it ("2 grades down"), for the pause
+/// screen's chips.
+pub(in crate::play) fn handicap_words(h: &crate::grades::Handicap) -> String {
+    super::handicap::summary(h)
+}
+
 /// One court's card: its picture, its name, its surface (a mod: its game; Random: how many it picks from); gold-rimmed
 /// while it's the chosen card of the row in use (the other row's chosen card dimly).
 fn card(d: &mut Draw, m: &Menu, text: &Text, c: usize, [x, y, w, h]: [f32; 4], on: bool, live: bool) {
@@ -232,7 +252,7 @@ fn card(d: &mut Draw, m: &Menu, text: &Text, c: usize, [x, y, w, h]: [f32; 4], o
     let ty = pic[1] + pic[3] + 2.0;
     let (name, sub) = match m.court_mod_of(c) {
         Some(_) => (m.court_title(text, c), m.court_lines(text, c)[1].clone()),
-        None if c < COURTS => (m.court_title(text, c), ["Grass Court", "Clay Court", "Hard Court"][SURFACE[c]].to_string()),
+        None if c < COURTS => (m.court_title(text, c), SURFACE_WORDS[SURFACE[c]].to_string()),
         None => ("Random".to_string(), format!("Any of the {} courts", COURTS + super::court_mods::values(m).count())),
     };
     super::left(d, &name, x + 5.0, ty, 10.0, w - 10.0, NAVY);

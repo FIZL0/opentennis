@@ -533,6 +533,15 @@ pub fn touch_menu(on: bool) {
     }
 }
 
+/// F135: no match is on: the page's on-screen pad is put away (its buttons and stick hidden, every touch the menu's,
+/// still a connected pad), as the native one (`touch_pad::tucked`); a match brings it back (`web/touch.js`
+/// `hstTouchTucked`).
+pub fn touch_tucked(on: bool) {
+    if let Some(f) = page_fn("hstTouchTucked") {
+        let _ = f.call1(&JsValue::NULL, &on.into());
+    }
+}
+
 /// B749: the splash was tapped to start (or the game started past it): the page's on-screen pad, hidden and reading
 /// no touches until now, may show (`web/touch.js` `hstTouchStart`). Sent once.
 pub fn touch_start() {

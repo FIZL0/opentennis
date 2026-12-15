@@ -312,5 +312,34 @@ mod tests {
             }
         }
     }
-}
 
+    /// B1095: on the European disc (`fixtures/discs/SCES-54535.iso`, skipped without it) every court's title, which
+    /// the tournament setup's Courts and Final On lists show, is the court's name. Its text table read at the US
+    /// places as it is (before B1094's shift) puts a Challenge help line, "Review the match conditions on the left
+    /// side of the screen.", at the first four courts' entries and the Sets choice's words at the fifth: the user's
+    /// photo.
+    #[test]
+    fn european_disc_courts_read_their_names() {
+        let pal = hst_data::fixture::path("fixtures/discs/SCES-54535.iso");
+        if !pal.exists() {
+            return eprintln!("skipped: no fixtures/discs/SCES-54535.iso");
+        }
+        let mut iso = hst_data::iso::Iso::open(&pal).unwrap();
+        let text = |msg| Text { msg, glyphs: default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() };
+        let m = Menu::default();
+        let data = iso.read("MENU/MENU00B.XB0").unwrap();
+        let arc = hst_data::xb::Archive::parse(&data).unwrap();
+        let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().replace('\\', "/").ends_with("/message0.dat")).unwrap();
+        let unshifted = text(messages(&arc.read(e).unwrap()));
+        // the photo's list under "Random each round": four help lines, then the Sets choice's words
+        let before: Vec<String> = (0..5).map(|c| m.court_title(&unshifted, c)).collect();
+        assert!(before[..4].iter().all(|x| x.starts_with("Review the match conditions on")), "{before:?}");
+        assert!(before[4].starts_with("1 set,"), "{before:?}");
+        let t = text(disc_text::messages(&mut iso));
+        assert_eq!((m.court_title(&t, 0), m.court_title(&t, COURTS - 1)), ("North Academy Grounds".into(), "Miyabi Tennis Grove".into()));
+        for c in 0..COURTS {
+            let title = m.court_title(&t, c);
+            assert!(!title.trim().is_empty() && !title.starts_with("Review") && !title.starts_with("Umpire"), "court {c}: {title}");
+        }
+    }
+}

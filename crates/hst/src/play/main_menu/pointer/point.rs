@@ -5,6 +5,12 @@ use super::*;
 impl Menu {
     /// Row `i` chosen by the pointer on this screen; whether the cursor moved.
     fn choose(&mut self, i: usize) -> bool {
+        self.cursor_swap(i) != Some(i)
+    }
+
+    /// The pointer's cursor on this screen put on row `i`: where it was.
+    #[allow(clippy::let_and_return)]
+    fn cursor_swap(&mut self, i: usize) -> Option<usize> {
         let was = match self.screen {
             _ if self.add.ask.is_some() => self.add.ask.replace(i),
             Screen::Main if self.stale.0.is_some() => self.stale.0.replace(i),
@@ -39,7 +45,55 @@ impl Menu {
             }
             _ => Some(std::mem::replace(&mut self.sel, i)),
         };
-        was != Some(i)
+        was
+    }
+
+    /// B1078: the pointer's cursor on this screen (`cursor_swap` on a copy).
+    fn cursor_now(&self) -> Option<usize> {
+        self.clone().cursor_swap(0)
+    }
+
+    /// B1078: a drag's or flick's row step `k` from `dev`: the arrow's move, undone where it would go round the list's
+    /// end to its other one, leave the screen or do more than move (a phone's list holds at its ends).
+    fn drag_step(&mut self, dev: Dev, k: Press) -> Vec<Effect> {
+        let before = self.clone();
+        let was = self.cursor_now();
+        let out = self.step(dev, k);
+        let now = self.cursor_now();
+        let back = k.up || k.left;
+        let wrapped = matches!((was, now), (Some(a), Some(b)) if if back { b > a } else { b < a });
+        if wrapped || self.screen != before.screen || out.iter().any(|e| !matches!(e, Effect::Sound(_))) {
+            *self = before;
+            return Vec::new();
+        }
+        out
+    }
+
+    /// B1091: a finger's pull on a list: kept for a list with a scroll position of its own to follow, else the cursor
+    /// a step for each whole row it went.
+    fn pull_step(&mut self, dev: Dev, p: super::pull::Pull) -> Vec<Effect> {
+        // B1112: the Mods pages' grids keep their own scroll position too
+        if super::super::mods_screen::grid_pulls(self) {
+            super::pull::pulled(self.screen, p);
+            return Vec::new();
+        }
+        // (the Main screen's list: not the Clubhouse's tiles or the Continue screen over it)
+        let home_list = self.screen != Screen::Main || !self.saved.open && !super::super::clubhouse::on();
+        // B1113: and the online lobby's rows area (its own scroll), or any list drawn as one that keeps its own
+        if super::pull::lobby(self, &p) {
+            return Vec::new();
+        }
+        if (super::pull::own_scroll(self.screen) && home_list && !p.across) || super::pull::takes(self.screen, &p) {
+            super::pull::pulled(self.screen, p);
+            return Vec::new();
+        }
+        let (v, h) = if p.across { (0, p.rows) } else { (p.rows, 0) };
+        let k = Press { up: v < 0, down: v > 0, left: h < 0, right: h > 0, ..Press::default() };
+        let mut out = Vec::new();
+        for _ in 0..p.rows.unsigned_abs() {
+            out.extend(self.drag_step(dev, k));
+        }
+        out
     }
 
     /// A pointer act from `dev`: hovered (`tap` false) or tapped / clicked.
@@ -105,6 +159,10 @@ impl Menu {
                 }
                 let Some((s, j)) = super::super::tabs::unflat(&secs, i) else { return out };
                 let c = secs[s].cells[j];
+                // F144: tapped while the card's band is folded: it unfolds, and the tap picks without confirming
+                // F147: a card that picks by tapping only shows the face; its Confirm button picks
+                let first = tap && self.tap_first(p);
+                let unfolded = first || tap && (self.cell(p) == c || !self.full(p, c)) && self.unfold_band(p);
                 if self.cell(p) != c {
                     // B66: a face with every costume taken can't be picked
                     if self.full(p, c) {
@@ -118,13 +176,23 @@ impl Menu {
                     out.push(Effect::Sound(0));
                 } else {
                     self.players[p].tab = secs[s].id;
+                    if unfolded {
+                        out.push(Effect::Sound(0));
+                    }
                 }
-                if tap {
+                if first {
+                    self.show_face(p);
+                }
+                if tap && !unfolded {
                     out.extend(self.step(dev, OK));
                 }
             }
             // B368: a column scrolls for its own player's device
             Act::Scroll(p, d) => {
+                // F144: and folds a tapped-open band back into the slim strip
+                if self.driven(dev) == Some(p) {
+                    self.fold_band(p);
+                }
                 if self.driven(dev) == Some(p) && self.scroll_by(p, d) {
                     out.push(Effect::Sound(0));
                 }
@@ -228,6 +296,8 @@ impl Menu {
             Act::Wipe(i) => self.add.wipe_to(i),
             Act::Carry(p, grab, at) => self.carry(p, grab, at, &mut out),
             Act::Land(p, at) => self.land(p, at, &mut out),
+            Act::Drag(k) => out = self.drag_step(dev, k),
+            Act::Pull(p) => out = self.pull_step(dev, p),
             Act::Reload if tap && super::super::mods_screen::reload_shown(self) => self.reload_mods(&mut out),
             Act::Reload => {}
         }
@@ -243,6 +313,9 @@ impl Menu {
         let Some(lead) = self.lead().filter(|_| seat.is_none_or(|q| q == self.first_seat())) else { return };
         if self.select_cards(lead) && self.carry.is_none() && self.add_com_slot(p) {
             self.add_com_at(p, lead, out);
+        } else if self.select_cards(lead) && self.carry.is_none() {
+            // F124: on a player card it opens that player's pick
+            self.card_repick(lead, p, out);
         }
     }
 }

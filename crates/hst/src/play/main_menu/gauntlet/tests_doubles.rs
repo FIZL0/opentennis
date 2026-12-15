@@ -60,7 +60,7 @@ fn doubles_picks_wear_free_costumes() {
     assert_eq!(r.doubles_picks(), [d(0, 1), d(1, 1), d(0, 0), d(1, 0)]);
 }
 
-/// The main menu to a doubles run: Format to Doubles, 1P's pick then its computer partner's on the select, the run's
+/// The main menu to a doubles run: the Doubles tab, 1P's pick then its computer partner's on the select, the run's
 /// rung a computer pair of its rank; Play launches a doubles match of the four; the run is kept as the doubles run
 /// (the singles run untouched) and reads back; a win is a rank up, the pair drawn again.
 #[test]
@@ -71,7 +71,7 @@ fn main_menu_to_a_doubles_run_and_its_save() {
     m.sel = m.main_at(home::Row::Gauntlet);
     m.step(Dev::Keys, ok());
     assert_eq!((m.screen, m.gauntlet.page, m.sel), (Screen::Gauntlet, Page::Setup, 0));
-    m.step(Dev::Keys, press(|p| p.right = true)); // Format: Doubles
+    m.step(Dev::Keys, press(|p| p.page = true)); // F111: □, the Doubles tab
     assert!(m.gauntlet.doubles);
     assert_eq!(m.gauntlet_strip_rows()[0].1, "Doubles ladder");
     m.step(Dev::Keys, press(|p| p.up = true)); // wraps to Choose your player
@@ -145,13 +145,12 @@ fn a_second_human_partners_on_its_own_device() {
     assert_eq!((m.seats[1], m.gauntlet.partner_dev), (None, None));
 }
 
-/// □ / Tab on the Ladder and Format on Setup switch the pages between the formats; a team-up run's Setup has no
-/// Format row.
+/// A local run's Setup rows (F111: Singles / Doubles are the tabs, not a row) and a team-up run's.
 #[test]
 fn format_rows_and_the_team_setup() {
     let mut m = Menu::default();
     // F28: a local run's strip (Sets, Games, Offbeat Rules; B858: no handicaps) between Start rank and Start
-    assert_eq!(m.gauntlet_setup_rows().iter().map(|r| r.1).collect::<Vec<_>>(), [FORMAT, "Start rank", "Sets", "Games", "Offbeat Rules", "Start"]);
+    assert_eq!(m.gauntlet_setup_rows().iter().map(|r| r.1).collect::<Vec<_>>(), ["Start rank", "Sets", "Games", "Offbeat Rules", "Start"]);
     m.gauntlet.team = true;
     assert_eq!(m.gauntlet_setup_rows().len(), SETUP_ROWS.len());
     m.sel = 0;

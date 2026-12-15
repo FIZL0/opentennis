@@ -20,7 +20,7 @@
 //!
 //! Characters load on a worker thread (each one decodes its texture replacements and motions, ~130 ms; a disc
 //! character only the preview's motions, B102: ~8 ms, ~10 ms in the browser, where a load runs inside a frame), the newest ask
-//! first; at most [`KEEP_MODELS`] stay loaded and [`KEEP_PNGS`] PNGs (M1m's budget), least recently used dropped, so
+//! first; at most [`KEEP_MODELS`] stay loaded and [`KEEP_PNGS`] PNGs (M1m's budget; fewer where memory is short, [`kept`]), least recently used dropped, so
 //! scrolling a big mods folder can't run the GPU out of memory.
 //!
 //! The cards stack by quad order: every slot's `ZIndex` is its index in the layout, the preview's its `Tex::Preview`'s.
@@ -84,8 +84,15 @@ const SETTLE_TICKS: u32 = 6;
 /// The baker's render layer (the cards use 1–4).
 const BAKE_LAYER: usize = 6;
 /// Loaded characters kept (four live cards, the baker's, one spare) and PNGs kept.
+/// ([`kept`]: a low-memory device keeps 3, so off-screen cards reload; cards in use are never dropped.)
 const KEEP_MODELS: usize = 6;
 const KEEP_PNGS: usize = 48;
+
+/// B1041: [`KEEP_MODELS`] and [`KEEP_PNGS`], or 3 and 12 on a low-memory device (`textures::low_memory`: ~35 MB less
+/// on a 1 GB handheld; a card coming back into view loads again).
+fn kept() -> (usize, usize) {
+    if crate::textures::low_memory() { (3, 12) } else { (KEEP_MODELS, KEEP_PNGS) }
+}
 /// Seconds a card's hover holds before its live model replaces the PNG.
 const SETTLE: f32 = 0.3;
 /// B402: a menu unit's width over its height on screen (the 640×448 screen shown 4:3: 448 / 480).
@@ -112,7 +119,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(PostStartup, (hover_all, start_baker))
         .add_systems(FixedUpdate, character::tick)
         // B140: before `inspect::place` (its clear and crop), so a camera spawned this frame renders cleared, not black
-        .add_systems(Update, ((receive, sync, fit_live, follow, bake, buttons, picked).chain().after(super::draw).before(inspect::place), character::animate, icons))
+        .add_systems(Update, ((receive, sync, fit_live, follow, bake, buttons, picked).chain().after(super::draw).before(inspect::place), character::animate, icons, worn_icons))
         .add_systems(Last, despawn);
     if let Some(secs) = std::env::var("HST_STRESS").ok().and_then(|s| s.parse::<f32>().ok()) {
         app.add_systems(Update, stress(secs).before(super::step));
@@ -216,7 +223,7 @@ impl Loader {
         let handle = image.map(|i| images.add(i));
         self.pngs.insert(key, handle.clone());
         self.png_order.push_back(key);
-        while self.png_order.len() > KEEP_PNGS {
+        while self.png_order.len() > kept().1 {
             let old = self.png_order.pop_front().unwrap();
             self.pngs.remove(&old);
         }
@@ -265,7 +272,8 @@ impl Loader {
     /// Drop the least recently used characters over the budget, except `keep`'s.
     fn trim(&mut self, keep: &[Key]) {
         let mut i = 0;
-        while self.models.len() > KEEP_MODELS && i < self.model_order.len() {
+        let most = kept().0;
+        while self.models.len() > most && i < self.model_order.len() {
             let k = self.model_order[i];
             if keep.contains(&k) {
                 i += 1;
@@ -434,6 +442,46 @@ fn icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::I
                     b.failed.remove(&(w, 0));
                     b.queue.push((w, 0));
                 }
+            }
+        }
+    }
+}
+
+/// B1070: the faces the screen up shows in a costume other than the first (the Continue screen's saves' players' picks),
+/// baked as the main screen's faces are and read into [`Icons`]' worn faces by [`worn_icons`].
+pub(super) fn worn_keys(menu: &Menu) -> Vec<Key> {
+    let mut v: Vec<Key> = match menu.screen {
+        Screen::Main => menu.save_picks().into_iter().filter(|k| k.1 > 0).collect(),
+        _ => Vec::new(),
+    };
+    let mut seen = HashSet::new();
+    v.retain(|k| seen.insert(*k));
+    v
+}
+
+/// B1070: [`worn_keys`]' faces read from their close-ups as they're baked, [`ICON_READS`] new ones a frame (`icons`
+/// reads the plain ones).
+fn worn_icons(menu: Res<Menu>, mut loader: ResMut<Loader>, mut icons: ResMut<super::Icons>, mut images: ResMut<Assets<Image>>, mut failed: Local<HashSet<Key>>, card: Res<ModCard>, mut baked: Local<u32>) {
+    if card.baked != *baked {
+        *baked = card.baked;
+        failed.clear();
+    }
+    let mut reads = 0;
+    for k in worn_keys(&menu) {
+        if reads == ICON_READS || icons.1.contains_key(&k) || failed.contains(&k) {
+            continue;
+        }
+        let Some(path) = loader.path(k, &menu) else { continue };
+        if !cached(&face_path(&path)) {
+            continue;
+        }
+        reads += 1;
+        match face_from(&path, 64) {
+            Some(img) => {
+                icons.1.insert(k, images.add(img));
+            }
+            None => {
+                failed.insert(k);
             }
         }
     }
@@ -1144,6 +1192,8 @@ fn bake(
     }
     .into_iter()
     .map(|w| (w, 0))
+    // B1070: the saves' cards' faces in their costumes
+    .chain(worn_keys(&menu))
     .collect();
     // B484: in the lobby and on the confirm, every pick (the other side's mods whose looks came here, a Random draw
     // hidden under its ? card): its costume's drawing (its face close-up is the match HUD's), before the match needs it

@@ -12,8 +12,9 @@ Challenge mode is a list of 66 numbered matches in 7 ranks (0–6). The player s
 once the player's rank has reached the match's rank and the matches it needs have been won. Winning a match for the
 first time may unlock things (a character, costumes, an umpire, a court) and counts towards the rank: win enough of
 a rank's matches and the player's rank goes up by one. Rank 6 is reached by clearing rank 5 and holds 28 extra
-matches that only unlock costumes and never change the rank. Losing a match counts a loss against it; two losses make
-it easier (restrictions lifted, then a weaker computer player), three show a loading hint. Nothing in Challenge mode
+matches that only unlock costumes and never change the rank. Losing a match counts a loss against it; one loss
+lifts the match's rules (the player's own settings apply, changeable as usual), a second loss also swaps in the
+weaker computer player, and a third shows a loading hint. Nothing in Challenge mode
 ends: matches can be replayed, but only a first win pays.
 
 ## 2. The match table

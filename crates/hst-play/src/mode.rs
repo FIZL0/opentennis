@@ -21,6 +21,14 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+mod memory;
+#[cfg(test)]
+#[path = "mode/loading_tests.rs"]
+mod loading_tests;
+#[cfg(test)]
+#[path = "mode/await_tests.rs"]
+mod await_tests;
+
 type Build = Box<dyn FnOnce(&mut App) + Send + Sync>;
 type Cover = Box<dyn FnOnce(&mut World, Entity) + Send + Sync>;
 
@@ -125,6 +133,7 @@ pub struct Loading {
     pub(crate) built: bool,
     after: u32,
     idle: u32,
+    since: Option<bevy::platform::time::Instant>,
 }
 
 /// The running mode's last frame asked for (a screenshot), `waited` frames ago, at `at`.
@@ -239,6 +248,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(First, (crate::jobs::run, crate::play::menu_art::land, switch, |w: &mut World| run(w, First), loaded).chain())
         .add_systems(Update, zoom)
         .add_systems(Update, quick_fade)
+        .add_systems(Update, crate::play::saving::animate)
         .add_systems(Last, warm_up)
         .add_systems(First, unwarm.before(switch))
         .add_systems(PostUpdate, warm.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
@@ -257,7 +267,9 @@ pub fn plugin(app: &mut App) {
         // after the base's `orbit`, or its rig transform could land over the intro's and the ceremony's camera (B288);
         // B579: before the base's spring hair, or the mode's `animate` (match, select cards) poses over its swing
         .add_systems(Update, (|w: &mut World| run(w, Update)).before(crate::character::texture_faces).after(crate::orbit).before(crate::spring::swing))
-        .add_systems(PostUpdate, (|w: &mut World| run(w, PostUpdate)).before(bevy::ui::UiSystems::Layout).before(warm))
+        // B1140: and before the UI's draw order is worked out, or what a mode spawns in its PostUpdate (the key legend's
+        // keys) sits a frame at the bottom of it, under the screens it should cover
+        .add_systems(PostUpdate, (|w: &mut World| run(w, PostUpdate)).before(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::Stack).before(warm))
         // before winit drops the windows on an `AppExit`
         .add_systems(Last, ((|w: &mut World| run(w, Last)), back).chain().before(bevy::window::ExitSystems));
     // B850b: the match debug report, after the exit checks (an `AppExit` still there then is the game closing)
@@ -384,6 +396,7 @@ fn switch(world: &mut World) {
         world.resource_mut::<Base>().resources.insert(id);
     }
     teardown(world);
+    memory::trim();
     // the plugins build into the real world with empty schedules, as Bevy's own `SubApp::run_as_app`
     let schedules = world.remove_resource::<Schedules>().expect("schedules");
     world.insert_resource(Schedules::new());
@@ -473,7 +486,7 @@ impl bevy::ecs::schedule::SystemExecutor for Sliced {
         let until = self.slice.until.lock().unwrap().unwrap_or_else(bevy::platform::time::Instant::now);
         while self.next < n {
             // P50: loads started early still under way: the next system may need them
-            if crate::preload::busy() {
+            if crate::preload::busy() || awaiting(world) {
                 break;
             }
             // the others skipped (Bevy's stepping): conditions, deferred buffers and errors as the executor has them
@@ -483,8 +496,11 @@ impl bevy::ecs::schedule::SystemExecutor for Sliced {
             let t = bevy::platform::time::Instant::now();
             #[cfg(target_arch = "wasm32")]
             let before = crate::web::span();
+            let mem = memory::Step::before();
             self.inner.run(schedule, world, Some(&skip), handler);
             let ms = t.elapsed().as_secs_f32() * 1e3;
+            // SAFETY: as above
+            mem.after(|| unsafe { schedule.systems_mut() }[self.next].system().name().to_string());
             if ms > SLOW {
                 // SAFETY: as above
                 info!("start: {} {ms:.1} ms", unsafe { schedule.systems_mut() }[self.next].system().name());
@@ -503,6 +519,26 @@ impl bevy::ecs::schedule::SystemExecutor for Sliced {
     fn set_apply_final_deferred(&mut self, value: bool) {
         self.inner.set_apply_final_deferred(value);
     }
+}
+
+/// B1074: work start systems handed to the async pool ([`await_job`]): the start's next systems wait for it, as for
+/// [`crate::preload::busy`], and the frames go on drawing meanwhile.
+#[derive(Resource, Default)]
+struct Awaited(std::sync::Mutex<Vec<crate::jobs::Job<()>>>);
+
+/// B1074: the start under way runs its next system only once `job` is through (a start system's long work moved off
+/// the main thread, so no frame waits on it).
+pub fn await_job(commands: &mut Commands, job: crate::jobs::Job<()>) {
+    commands.queue(move |world: &mut World| world.get_resource_or_init::<Awaited>().0.lock().unwrap().push(job));
+}
+
+/// Whether a job handed to [`await_job`] is still running (the finished ones are let go).
+fn awaiting(world: &World) -> bool {
+    world.get_resource::<Awaited>().is_some_and(|a| {
+        let mut jobs = a.0.lock().unwrap();
+        jobs.retain(|j| !j.is_finished());
+        !jobs.is_empty()
+    })
 }
 
 /// B645: a start system that held 4 MB more at its peak than before it, in the browser's log: what it peaked at and
@@ -550,6 +586,7 @@ fn start(world: &mut World) {
             }
         }
     }
+    memory::trim();
     info!("started in {} frames, {:.0} ms at {:.2} s", st.frames, st.at.elapsed().as_secs_f32() * 1e3, crate::stall::since_start());
     world.insert_resource(st.running);
     for mut l in world.query::<&mut Loading>().iter_mut(world) {
@@ -655,7 +692,9 @@ fn loaded(world: &mut World) {
     let Some((e, mut l)) = q.iter_mut(world).next().filter(|(_, l)| l.built) else { return };
     l.after += 1;
     l.idle = if compiling == 0 && !unsettled { l.idle + 1 } else { 0 };
-    if (l.after < 5 || l.idle < 3) && l.after < 600 {
+    // the 600-frame cap is 10 s at 60 fps; at 7 fps (RK3326) it was 90 s: cap at 10 s of real time too
+    let since = *l.since.get_or_insert_with(bevy::platform::time::Instant::now);
+    if (l.after < 5 || l.idle < 3) && l.after < 600 && since.elapsed().as_secs() < 10 {
         return;
     }
     info!("loading screen down after {} frames at {:.2} s", l.after, crate::stall::since_start());
@@ -819,6 +858,15 @@ pub fn running(world: &World) -> bool {
     world.contains_resource::<Running>()
 }
 
+/// B1069: the running mode's way back goes as a quick switch with `cover` on its loading screen (the pause menu's Save
+/// and Quit, its screen already faded to black: no last frame to zoom, a "Saving..." indicator over the wait).
+pub fn back_covered(world: &mut World, cover: impl FnOnce(&mut World, Entity) + Send + Sync + 'static) {
+    if let Some(back) = world.get_resource_mut::<Running>().as_mut().and_then(|r| r.back.as_mut()) {
+        back.quick = true;
+        back.cover = Some(Box::new(cover));
+    }
+}
+
 /// The running mode's `AppExit` → its way back, while the primary window is open (closing it still quits).
 fn back(world: &mut World) {
     if world.get_resource::<Running>().is_none_or(|r| r.back.is_none() && !r.leaving) || world.resource::<Messages<AppExit>>().is_empty() || world.contains_resource::<Quit>() {
@@ -850,6 +898,22 @@ mod tests {
         let names: Vec<String> = s.systems().unwrap().map(|(_, s)| s.name().to_string()).collect();
         let at = |n: &str| names.iter().position(|s| s.contains(n)).unwrap_or_else(|| panic!("no {n} in {names:?}"));
         assert!(at("mode::plugin::{{closure}}") < at("spring::swing"), "{names:?}");
+    }
+
+    fn stand_in_stack() {}
+
+    /// B1140: the mode's `PostUpdate` (the key legend's `draw`, which makes the strip's keys) runs before the UI works
+    /// out its draw order, or what it spawns is drawn a frame at the bottom of that order (faded under the pause's shade).
+    #[test]
+    fn the_mode_spawns_before_the_ui_stacks() {
+        let mut app = App::new();
+        // added first, so only an ordering puts it after the mode's
+        app.add_systems(PostUpdate, stand_in_stack.in_set(bevy::ui::UiSystems::Stack)).add_plugins(plugin);
+        let mut s = app.world_mut().resource_mut::<Schedules>().remove(PostUpdate).unwrap();
+        s.initialize(app.world_mut()).unwrap();
+        let names: Vec<String> = s.systems().unwrap().map(|(_, s)| s.name().to_string()).collect();
+        let at = |n: &str| names.iter().position(|s| s.contains(n)).unwrap_or_else(|| panic!("no {n} in {names:?}"));
+        assert!(at("mode::plugin::{{closure}}") < at("stand_in_stack"), "{names:?}");
     }
 
     #[derive(Resource, Default)]

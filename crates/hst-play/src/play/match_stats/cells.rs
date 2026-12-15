@@ -54,21 +54,35 @@ const RANK_INK: [[f32; 3]; 21] = [
     [36.0, 3.0, 11.0],
     [32.0, 4.0, 12.0],
 ];
-/// The "Lv" labels' capitals' height (sheet px).
-const LV_CAP: f32 = 10.0;
 /// How much of a cell's height a label's ink (its outline's descenders too) takes.
 const RANK_ROWS: f32 = 16.0;
 
-/// Rank label `r` in `room` (from, to; 640 px), its baseline at `baseline`, its left at `x` where it fits: its sheet
-/// part and its rect. Every label's capitals as tall as an "Lv" label's with its cell across the room (the size it had
-/// before), shrunk only to fit the room.
-pub(super) fn rank(r: usize, room: [f32; 2], x: f32, baseline: f32) -> ([f32; 4], [f32; 4]) {
+/// F134b: the header's room for player `p`'s tag and rank beside the face (from, to; 640 px): from just past the
+/// face's ring to the column's inner end (singles' wide columns give the words the whole rest of it).
+pub(super) fn tag_room(singles: bool, p: usize) -> [f32; 2] {
+    let (x, w) = head(singles, p);
+    let (x, w) = (x as f32, w as f32);
+    if p & 1 == 0 { [x + TAG_FACE, x + w - TAG_END] } else { [x + TAG_END, x + w - TAG_FACE] }
+}
+/// The tag room's ends: past the face's ring (in 3, 38 wide, and a gap), and in from the column's other end.
+const TAG_FACE: f32 = 45.0;
+const TAG_END: f32 = 4.0;
+
+/// F134b: `size` (its own aspect) `h` tall, shrunk to fit `room` (from, to) if wider, centred across it, its middle at
+/// `y`: the header's tag and handicap mark.
+pub(super) fn centred(room: [f32; 2], y: f32, [w, h0]: [f32; 2], h: f32) -> [f32; 4] {
+    let k = (h / h0).min((room[1] - room[0]) / w);
+    let (w, h) = (w * k, h0 * k);
+    [(room[0] + room[1] - w) / 2.0, y - h / 2.0, w, h]
+}
+
+/// F134b: rank label `r` with its capitals `cap` tall, shrunk only to fit `room` (from, to), centred across it, its
+/// baseline at `baseline`: its sheet part and its rect.
+pub(super) fn rank_label(r: usize, room: [f32; 2], cap: f32, baseline: f32) -> ([f32; 4], [f32; 4]) {
     let [ink, top, base] = RANK_INK[r.min(RANK_INK.len() - 1)];
-    let room_w = room[1] - room[0];
-    let k = (room_w / 64.0 * LV_CAP / (base - top)).min(room_w / ink);
+    let k = (cap / (base - top)).min((room[1] - room[0]) / ink);
     let (w, h) = (ink * k, RANK_ROWS * k);
-    let x = x.min(room[1] - w).max(room[0]);
-    ([0.0, r as f32 * 24.0, ink, RANK_ROWS], [x, baseline - base * k, w, h])
+    ([0.0, r as f32 * 24.0, ink, RANK_ROWS], [(room[0] + room[1] - w) / 2.0, baseline - base * k, w, h])
 }
 
 #[cfg(test)]
@@ -92,20 +106,26 @@ mod tests {
         assert_eq!(cell(false, 3), (506.0, 600.0));
     }
 
-    /// "Hopeful" (a named rank) as tall in its capitals as "Lv 5", on the same baseline; a label wider than the room
-    /// shrinks into it.
+    /// F134b: the tag room clear of the face's ring and inside the column; a rank label at the asked capitals'
+    /// height when it fits, centred, shrunk into a narrow room.
     #[test]
-    fn ranks_one_size() {
-        let room = [100.0, 142.0];
-        let (_, lv) = rank(4, room, 100.0, 120.0);
-        let (src, named) = rank(5, room, 100.0, 120.0);
-        let cap = |r: usize, d: [f32; 4]| d[3] / RANK_ROWS * (RANK_INK[r][2] - RANK_INK[r][1]);
-        assert!((cap(4, lv) - cap(5, named)).abs() < 1e-3, "{lv:?} {named:?}");
-        assert!((lv[1] + 13.0 * lv[3] / RANK_ROWS - 120.0).abs() < 1e-3 && (named[1] + 11.0 * named[3] / RANK_ROWS - 120.0).abs() < 1e-3);
-        assert_eq!(src, [0.0, 120.0, 35.0, RANK_ROWS]);
-        for r in 0..RANK_INK.len() {
-            let (_, d) = rank(r, room, 130.0, 120.0);
-            assert!(d[0] >= room[0] && d[0] + d[2] <= room[1] + 1e-3, "{r}: {d:?}");
+    fn tag_room_and_rank_label() {
+        for singles in [true, false] {
+            for p in 0..if singles { 2 } else { 4 } {
+                let (x, w) = head(singles, p);
+                let [a, b] = tag_room(singles, p);
+                assert!(a >= x as f32 + 41.0 && b <= (x + w) as f32 || a >= x as f32 && b <= (x + w) as f32 - 41.0, "{singles} {p}");
+                assert!(b - a >= 46.0);
+            }
         }
+        let room = tag_room(true, 0);
+        let (_, d) = rank_label(5, room, 10.0, 114.0);
+        assert!((d[3] / RANK_ROWS * (RANK_INK[5][2] - RANK_INK[5][1]) - 10.0).abs() < 1e-3, "{d:?}");
+        assert!((d[0] + d[2] / 2.0 - (room[0] + room[1]) / 2.0).abs() < 1e-3);
+        let (_, d) = rank_label(5, [100.0, 130.0], 10.0, 114.0);
+        assert!(d[0] >= 100.0 - 1e-3 && d[0] + d[2] <= 130.0 + 1e-3, "{d:?}");
+        assert_eq!(centred([100.0, 200.0], 50.0, [40.0, 20.0], 24.0), [126.0, 38.0, 48.0, 24.0]);
+        let c = centred([100.0, 120.0], 50.0, [40.0, 20.0], 24.0);
+        assert!(c[0] == 100.0 && c[2] == 20.0 && c[3] == 10.0);
     }
 }

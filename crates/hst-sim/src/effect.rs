@@ -51,6 +51,14 @@ impl Channel {
         Channel { tracks, ticks_per_frame: t.ticks_per_frame as f32, length, clock: Clock::start(1.0, false, None) }
     }
 
+    /// The channel played at `build`'s rate: its keys keep their ticks, so at 50 Hz it takes fewer frames.
+    fn retime(&mut self, build: crate::build::Build) {
+        let rate = build.motion_rate(self.ticks_per_frame as i32, None);
+        let last = self.tracks.iter().filter_map(|t| t.ticks.last().copied()).fold(0, i32::max);
+        self.ticks_per_frame = rate as f32;
+        self.length = build.clip_length(last as f32, self.ticks_per_frame);
+    }
+
     /// Sample every track at the clock's sampled time into `out[target]` (`empty` for a track without keys).
     pub(crate) fn apply(&mut self, out: &mut [f32], empty: f32) {
         let t = (F(self.clock.sampled) * self.ticks_per_frame).0;
@@ -102,6 +110,26 @@ impl Effect {
         }
     }
 
+    /// The effect as `build` plays it. The European program plays an effect's animation, morph and alpha keys at
+    /// 60/50 as many ticks a frame (80 → 96, as a motion: `Build::motion_rate`), so it keeps its real-time speed and
+    /// ends in fewer frames; its clocks still count whole frames. Nothing changes at 60 Hz.
+    pub fn for_build(mut self, build: crate::build::Build) -> Effect {
+        if !build.fifty() {
+            return self;
+        }
+        self.morph.retime(build);
+        self.alpha.retime(build);
+        let clip = &*self.clip;
+        let rate = build.motion_rate(clip.ticks_per_frame as i32, None) as f32;
+        if rate != clip.ticks_per_frame {
+            // the clip's last key tick, a whole number: its length is that over its ticks per frame
+            let last = (F(clip.length) * clip.ticks_per_frame).0.round();
+            self.clip = Clip { ticks_per_frame: rate, length: build.clip_length(last, rate), tracks: clip.tracks.clone() }.into();
+        }
+        self.set_zero();
+        self
+    }
+
     /// Start (or restart) the effect: its first frame, sampled at time 0.
     pub fn start(&mut self) {
         self.live = true;
@@ -118,7 +146,8 @@ impl Effect {
         self.alpha.apply(&mut self.alphas, 1.0);
     }
 
-    /// One frame: advance every channel; past the morph length the effect resets to 0 and ends (unless held).
+    /// One frame: advance every channel; once both the morph and the alpha track are past their ends the effect resets
+    /// to 0 and ends (unless held): a fade longer than the morph keeps it drawn (the spray's, B1126).
     pub fn tick(&mut self) {
         if !self.live {
             return;
@@ -128,7 +157,7 @@ impl Effect {
         self.morph.apply(&mut self.weights, 0.0);
         self.alpha.clock.tick(self.alpha.length);
         self.alpha.apply(&mut self.alphas, 1.0);
-        if !self.looping && !self.hold && self.morph.clock.done(self.morph.length) {
+        if !self.looping && !self.hold && self.morph.clock.done(self.morph.length) && self.alpha.clock.done(self.alpha.length) {
             self.live = false;
             self.set_zero();
         }
@@ -744,12 +773,14 @@ pub struct Contact {
 
 /// Ball marks kept at once (the oldest goes) and the frames one stays.
 pub const MARKS: usize = 20;
+/// A mark's life in frames at 60 Hz ([`Bounce::for_build`]: 1500 at 50).
 pub const MARK_LIFE: i32 = 1800;
 const PUFFS: usize = 2;
 const PUFF_LIFE: i32 = 20;
-/// A wet court's first-bounce puff starts this big (a dry one 0.15) and every puff rises 0.01 a frame (Y-down).
+/// A wet court's first-bounce puff starts this big (a dry one 0.15) and every puff moves 0.01 a frame along +y (the
+/// game's y points down, so toward and into the court: recorded on the European disc, B1126).
 const WET_PUFF: f32 = 0.25;
-const WET_RISE: f32 = -0.01;
+const WET_RISE: f32 = 0.01;
 
 /// A ball mark on the court: a ground quad stretched along the bounce by the ball's level speed.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -836,18 +867,37 @@ pub struct Bounce {
     pub spray: Option<Effect>,
     #[serde(default)]
     pub spraying: bool,
+    /// The build it plays by ([`Bounce::for_build`]): a mark's life in frames.
+    #[serde(default)]
+    pub build: crate::build::Build,
 }
 
 impl Bounce {
     pub fn new(ring: Effect, crater: Effect, puffing: bool) -> Bounce {
         let z = [[0.0; 4]; 4];
-        Bounce { marks: vec![], puffs: vec![], dust: None, ring, ring_at: z, crater, crater_at: z, fading: false, puffing, seen: 0, wet: false, body_hit: false, spray: None, spraying: false }
+        Bounce { marks: vec![], puffs: vec![], dust: None, ring, ring_at: z, crater, crater_at: z, fading: false, puffing, seen: 0, wet: false, body_hit: false, spray: None, spraying: false, build: crate::build::Build::Us }
     }
 
     /// The `run/spray` model a wet court's bounce shows instead of the ring.
     pub fn with_spray(mut self, spray: Effect) -> Bounce {
         self.spray = Some(spray);
         self
+    }
+
+    /// The bounce effects as `build` plays them. The European program gives a mark 1500 frames (30 s at 50 Hz, as
+    /// the US 1800 at 60) and plays the ring, crater and spray models at its rate (`Effect::for_build`); the puffs
+    /// keep their 20 frames. Call after [`Bounce::with_spray`].
+    pub fn for_build(mut self, build: crate::build::Build) -> Bounce {
+        self.build = build;
+        self.ring = self.ring.for_build(build);
+        self.crater = self.crater.for_build(build);
+        self.spray = self.spray.map(|s| s.for_build(build));
+        self
+    }
+
+    /// A mark's life in frames.
+    fn mark_life(&self) -> i32 {
+        self.build.frames(MARK_LIFE)
     }
 
     /// A point is set up: `wet` whether it rains now (the weather's two rain states).
@@ -903,7 +953,7 @@ impl Bounce {
                 let len = (F(c.vel[0]) * c.vel[0] + F(c.vel[2]) * c.vel[2]).sqrt().0;
                 self.marks.push(Mark {
                     m: [side, up, fwd, [p[0], -0.01, p[2], p[3]]],
-                    life: MARK_LIFE,
+                    life: self.mark_life(),
                     len,
                     alpha: 0.0,
                 });
@@ -932,11 +982,11 @@ impl Bounce {
             self.puff(Puff::new(c.point, if self.wet { 0.2 } else { 0.1 }, 0.2));
         }
 
-        let fading = self.fading;
+        let (fading, life) = (self.fading, self.mark_life() as f32);
         self.marks.retain_mut(|m| {
             let before = m.life;
             m.life -= fading as i32;
-            m.alpha = (F((before << 7) as f32) / MARK_LIFE as f32).0;
+            m.alpha = (F((before << 7) as f32) / life).0;
             m.life >= 0
         });
         if self.puffs_show() {
@@ -1004,6 +1054,8 @@ fn sin_table() -> [f32; 258] {
 pub const BOUNCE_BITS: usize = 30;
 /// A clod's fall a frame: 9.8 m/s² over 60² frames², times its row's `fall`.
 const CLOD_GRAVITY: f32 = 0.002_722_222_4;
+/// The European program's (50 Hz): 9.8 m/s² over 50² frames² (B1130).
+const CLOD_GRAVITY_FIFTY: f32 = 0.003_92;
 
 /// What the ball's bounce debris knows of the court: its flags (`FootCourt` grass, clay) and its disc number.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -1037,6 +1089,9 @@ pub struct BounceBits {
     /// This frame's replay, set before each `tick`.
     #[serde(skip)]
     pub replay: Replayed,
+    /// The build it plays by ([`BounceBits::for_build`]): how fast a clod falls a frame.
+    #[serde(default)]
+    pub build: crate::build::Build,
 }
 
 /// What a frame tells the bounce debris of an instant replay (all off in live play).
@@ -1057,6 +1112,18 @@ pub struct Replayed {
 }
 
 impl BounceBits {
+    /// The debris as `build` throws it: the European program pulls its clods down at 9.8 m/s² over its own 50²
+    /// frames², so they fall as fast in real time and land in fewer frames; their other steps stay per frame.
+    pub fn for_build(mut self, build: crate::build::Build) -> BounceBits {
+        self.build = build;
+        self
+    }
+
+    /// A clod's fall a frame, before its row's `fall`.
+    fn gravity(&self) -> f32 {
+        if self.build.fifty() { CLOD_GRAVITY_FIFTY } else { CLOD_GRAVITY }
+    }
+
     /// A point is set up: the smash burst stops showing (its clods stay as they were).
     pub fn set_up(&mut self) {
         self.smash_live = false;
@@ -1147,6 +1214,7 @@ impl BounceBits {
         let blades = self.kind == 1;
         let row = t.rows[blades as usize];
         let wind = self.replay.wind;
+        let gravity = self.gravity();
         let mut any = false;
         for s in self.bits.iter_mut().filter(|s| s.alive) {
             any = true;
@@ -1161,7 +1229,7 @@ impl BounceBits {
                 s.m[3] = std::array::from_fn(|k| (F(s.m[3][k]) + s.vel[k]).0);
                 s.alive = s.m[3][1] < 0.0;
                 s.vel = s.vel.map(|v| (F(v) * row.decay).0);
-                s.vel[1] = (F(s.vel[1]) + F(row.fall) * CLOD_GRAVITY).0;
+                s.vel[1] = (F(s.vel[1]) + F(row.fall) * gravity).0;
                 s.size = (F(s.size) * row.shrink).0;
             }
         }
@@ -1229,13 +1297,14 @@ impl BounceBits {
             return;
         }
         let row = t.rows[0];
+        let gravity = self.gravity();
         let mut any = false;
         for s in self.smash.iter_mut().filter(|s| s.alive) {
             any = true;
             s.m[3] = std::array::from_fn(|k| (F(s.m[3][k]) + s.vel[k]).0);
             s.alive = s.m[3][1] < 0.0;
             s.vel = s.vel.map(|v| (F(v) * row.decay).0);
-            s.vel[1] = (F(s.vel[1]) + F(row.fall) * CLOD_GRAVITY).0;
+            s.vel[1] = (F(s.vel[1]) + F(row.fall) * gravity).0;
             s.size = (F(s.size) * row.shrink).0;
         }
         self.smash_live = any;

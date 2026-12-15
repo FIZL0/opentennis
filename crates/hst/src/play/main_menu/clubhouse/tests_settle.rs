@@ -65,8 +65,9 @@ fn deeper_mode_pages_wear_the_chip() {
         m.screen = screen;
         assert_eq!(m.page_chip(None), Some("Local"), "{screen:?}");
     }
+    // B1158: Friends here (Challenge's toggle) never reaches the chip
     m.club.party = Party::Friends;
-    assert_eq!(m.page_chip(None), Some("Friends here"));
+    assert_eq!(m.page_chip(None), Some("Local"));
     m.net.go = Some(Go::Quick);
     m.screen = Screen::Lobby;
     assert_eq!(m.page_chip(None), Some("Online"), "a lobby's up");

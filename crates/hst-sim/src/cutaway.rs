@@ -411,6 +411,11 @@ impl Shot {
         self.steps += n;
     }
 
+    /// B1092: the shot keeps its reference frames as they were at its first frame (the closing shots).
+    pub fn holds_frames(&self) -> bool {
+        self.byte(rec::HOLD_FRAMES) != 0
+    }
+
     /// B1014: a replay close-up that hands over to the [`STILL`] shot at its hit (the original's 0x37 and 0x4d).
     pub fn hands_to_still(&self) -> bool {
         self.record.get(HANDS_TO_STILL).is_some_and(|&b| b != 0)
@@ -946,6 +951,17 @@ pub fn replay_mirror(n: u8, side: bool) -> bool {
     }
 }
 
+/// B1086: the tracking cameras that stand still (bug reports 20261210-153355 and -153449: a replay held one for ~7 s,
+/// missing the play); replays track on another camera instead ([`ReplayPicks::tracking`]).
+pub const FIXED_TRACKING: std::ops::RangeInclusive<u8> = 0xe..=0x10;
+
+/// The moving tracking camera (the next shot, 0x9, with more than two players on court).
+pub const MOVING_TRACKING: u8 = 8;
+
+/// B1029b: ticks the fast-forwarded replay's first shot holds before it hands over to the shot numbered after it
+/// (seen on the original: 0x5f → 0x60 and 0x5d → 0x5e, 18 ticks apart).
+pub const FIRST_SHOT_HOLD: i32 = 18;
+
 /// What a replay pick knows of a player: the costume (0..9) and the character.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Look {
@@ -1020,13 +1036,27 @@ impl ReplayPicks {
         n
     }
 
+    /// B1029b: the shot a fast-forwarded replay opens on (the game's own replay of a point with no marked shot), the
+    /// first-shot list's in turn. It hands over to the shot numbered after it (`FIRST_SHOT_HOLD` ticks on).
+    pub fn first_shot(&mut self) -> u8 {
+        let list = self.lists.serve;
+        let n = list[self.serve % list.len()];
+        self.serve += 1;
+        n
+    }
+
     /// The tracking camera between shots on the match's `replay`-th replay (from 0), with `players` on court.
+    /// B1086: never a fixed camera ([`FIXED_TRACKING`]): the pair's other camera stands in, or the moving tracking
+    /// camera when the pair has no other (a deliberate change from the original, whose fixed shots miss the play).
     pub fn tracking(&mut self, replay: i32, players: usize) -> u8 {
         let pair = self.lists.tracking[replay.rem_euclid(5) as usize];
         let count = pair.iter().filter(|&&n| n != 0).count().max(1);
-        let n = pair[self.tracking % count];
+        let mut n = pair[self.tracking % count];
         self.tracking += 1;
-        if n == 8 && players > 2 { 9 } else { n }
+        if FIXED_TRACKING.contains(&n) {
+            n = pair.into_iter().find(|&m| m != 0 && !FIXED_TRACKING.contains(&m)).unwrap_or(MOVING_TRACKING);
+        }
+        if n == MOVING_TRACKING && players > 2 { MOVING_TRACKING + 1 } else { n }
     }
 
     /// The closing shot once the last shot's window is over: after a close-up of the hitter its own list, else the

@@ -17,6 +17,9 @@ use hst_sim::pose::{Clip, Skeleton};
 use crate::character::{self, CharacterData, Face, Joint, Motions, Store};
 
 pub mod umpire;
+mod motion_rest;
+#[cfg(test)]
+mod motion_rest_tests;
 
 /// The skeleton every mod is rigged to (names, parents, HST pc00's bind frames).
 const SKELETON: &str = include_str!("../../hst/hst_skeleton.json");
@@ -1852,6 +1855,7 @@ fn own_motions(path: &Path, skeleton: &Skeleton, donor: &HashMap<usize, Clip>, o
     use hst_data::ani::{Anim, MOTIONS, Track};
     use gltf::animation::util::ReadOutputs;
     let (doc, blob) = open(path)?;
+    let file_rests = motion_rest::FileRests::of(&doc);
     let ctx = |e: String| format!("{}: {e}", path.display());
     let mut out = HashMap::new();
     let mut more: HashMap<usize, Vec<(u32, Clip)>> = HashMap::new();
@@ -1903,13 +1907,13 @@ fn own_motions(path: &Path, skeleton: &Skeleton, donor: &HashMap<usize, Clip>, o
             let joint = c.target().node().name().unwrap_or("").replace(' ', "");
             // one motions file serves every costume, and costumes' extra joints differ: a joint this one lacks is skipped
             // (B99: costumes 4+ of many Fore! mods failed to load over it)
-            if !skeleton.names.contains(&joint) {
-                continue;
-            }
+            let Some(i) = skeleton.names.iter().position(|n| *n == joint) else { continue };
+            // keyed from the motions file's rest, played from this costume's (B1087)
+            let Some(onto) = file_rests.onto(&joint, skeleton, i) else { continue };
             let values: Vec<[f32; 4]> = match c.reader(|_| Some(&blob[..])).read_outputs() {
                 // a rotation key is the conjugate of the local rotation (`ani`)
-                Some(ReadOutputs::Rotations(r)) => r.into_f32().map(|[x, y, z, w]| [-x, -y, -z, w]).collect(),
-                Some(ReadOutputs::Translations(t)) => t.map(|[x, y, z]| [x, y, z, 1.0]).collect(),
+                Some(ReadOutputs::Rotations(r)) => r.into_f32().map(|q| onto.rotation(q)).map(|[x, y, z, w]| [-x, -y, -z, w]).collect(),
+                Some(ReadOutputs::Translations(t)) => t.map(|t| onto.translation(t)).map(|[x, y, z]| [x, y, z, 1.0]).collect(),
                 _ => continue,
             };
             // hostile input (M16): the game's squad and sinf take unit quaternions, ticks fit an i32

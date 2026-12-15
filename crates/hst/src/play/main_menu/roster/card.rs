@@ -6,12 +6,18 @@ use super::*;
 /// B434: an open seat's card `[x, y, w, h]`: empty, dashed and dimmer than a computer player's, seat `p`'s number in
 /// the middle over "Press ✕ to join" (`join`: a device here can take it; the keyboard's Enter works but isn't shown,
 /// the keyboard being 1P's if anyone's), else "Waiting for a player".
-pub(super) fn open_seat(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize, join: bool) {
-    open_seat_saying(d, s, card, p, join, "Waiting for a player");
+pub(super) fn open_seat(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize, join: bool) {
+    open_seat_saying(d, m, s, card, p, join, "Waiting for a player");
 }
 
 /// [`open_seat`] with its own words for "Waiting for a player" (wrapped to the card).
-pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize, join: bool, wait: &str) {
+pub(super) fn open_seat_saying(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize, join: bool, wait: &str) {
+    open_seat_words(d, m, s, card, p, join, wait, false);
+}
+
+/// [`open_seat_saying`]; `adds`: a tap on the card adds a computer player (the "Add CPU" card).
+#[allow(clippy::too_many_arguments)]
+fn open_seat_words(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize, join: bool, wait: &str, adds: bool) {
     let [x, _, w, _] = card;
     rounded(d, card, 14.0, s.tile, 100.0);
     dashed(d, card, 14.0, 2.0, s.soft, s.tile);
@@ -25,7 +31,14 @@ pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize,
     d.centred(&format!("{}P", p + 1), x + w / 2.0, place.big_y, place.big, s.ring);
     d.out[start..].iter_mut().for_each(|q| q.alpha = 45.0);
     let start = d.out.len();
-    if join {
+    if join && tap_joins(m) {
+        // F135: on touch the face buttons are put away: a tap on the card is the screen's ✕
+        d.label("Tap to join", x + w / 2.0, place.words_y, place.size, max, hex(look::INK));
+        d.hit(card, pointer::Act::Press(pointer::OK));
+    } else if join && let Some(words) = touch_join_words(m, adds) {
+        // F135b: the screen already sits, so no tap can seat another player from it: the words say how one joins
+        d.label(words, x + w / 2.0, place.words_y, place.size, max, hex(look::INK));
+    } else if join {
         home::press_hint(d, " to join", x + w / 2.0, place.words_y, place.size, max, hex(look::INK));
     } else {
         for (i, l) in lines.iter().enumerate() {
@@ -33,6 +46,27 @@ pub(super) fn open_seat_saying(d: &mut Draw, s: &Seat, card: [f32; 4], p: usize,
         }
     }
     d.out[start..].iter_mut().for_each(|q| q.alpha = 110.0);
+}
+
+/// F135: whether a tap on an open seat's card joins it: the menus work by taps alone (`title_bar::taps_only`) and the
+/// screen has no seat yet (no keyboard or pad seated: on a phone the screen's taps are the keyboard's seat, the
+/// on-screen pad its other name), so the tap is the screen's ✕ taking it. With the screen seated, the card keeps the
+/// controllers' "Press ✕ to join".
+pub(super) fn tap_joins(m: &Menu) -> bool {
+    super::super::title_bar::taps_only() && !m.seats.iter().any(|s| matches!(s, Some(Dev::Keys | Dev::Pad(_))))
+}
+
+/// F135b: whether the menus work by taps alone and the screen already holds a seat (the keyboard's, or a pad's): then
+/// the open cards' ✕ hints have no button on screen to point at.
+pub(super) fn touch_seated(m: &Menu) -> bool {
+    super::super::title_bar::taps_only() && !tap_joins(m)
+}
+
+/// F135b: an open card's words on touch once the screen sits (`touch_seated`), in place of "Press ✕ to join": "Tap to
+/// add CPU" where a tap adds a computer player (`adds`), else "Connect a controller to join" (one screen is one seat:
+/// another player needs a controller of their own). None when not on touch or the screen has no seat yet.
+pub(super) fn touch_join_words(m: &Menu, adds: bool) -> Option<&'static str> {
+    touch_seated(m).then_some(if adds { "Tap to add CPU" } else { "Connect a controller to join" })
 }
 
 /// B975: where an open seat's card puts its number and its words.
@@ -152,7 +186,15 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
     };
     // concept: the host's △ on the focused card: a computer's Remove, a guest's Kick; F33: locally 1P's □ Remove
     let (side, glyph) = super::super::card_remove::hint(m, p, com).unwrap_or(("", None));
-    let dev_end = band(d, s, [x, y, w, BAND * PY], !com, p, m.player_name(p).as_deref(), &f.owner, &sub, side, glyph, false, None);
+    // F135a: this machine's seat names itself here too, as on the full card (a tap on Rename, or its Start / N)
+    let naming = match m.seats[p] {
+        _ if !mine || !m.name_hint() => None,
+        Some(Dev::Keys) => Some((None, "N")),
+        // B1149: no Start key for the on-screen pad's seat on a phone worked by taps (`art_pad`)
+        Some(Dev::Pad(e)) => Some((m.art_pad(e), "Start")),
+        _ => None,
+    };
+    let dev_end = band(d, s, [x, y, w, BAND * PY], !com, p, m.player_name(p).as_deref(), &f.owner, &sub, side, glyph, false, naming);
     let (ix, iw) = (x + PAD * PX, w - 2.0 * PAD * PX);
     let mut cy = y + (BAND + PAD) * PY;
     let foot_h = 30.0 * PY;
@@ -261,7 +303,8 @@ pub(super) fn join_glyph(m: &Menu, p: usize) -> Option<legend::Style> {
 }
 
 /// B481: a translucent dark bar across `[x, y, w, h]` (a computer card's preview and stats) with thin gold edges,
-/// "<✕> to join" in `style`'s art in the middle, its opacity pulsing slowly.
+/// "<✕> to join" in `style`'s art in the middle (F135b: on touch "A controller can join here", no button), its opacity
+/// pulsing slowly.
 pub(super) fn join_bar(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4]) {
     static START: std::sync::OnceLock<bevy::platform::time::Instant> = std::sync::OnceLock::new();
     let t = START.get_or_init(bevy::platform::time::Instant::now).elapsed().as_secs_f32();
@@ -274,6 +317,16 @@ pub(super) fn join_bar(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4
     let edge = 1.5 * PY;
     d.q(Tex::Solid, [0.0; 4], [x, by, w, edge], GOLD, 128.0);
     d.q(Tex::Solid, [0.0; 4], [x, by + bh - edge, w, edge], GOLD, 128.0);
+    // F135b: on touch no button art: words alone (a tap here can't seat a second player from the same screen)
+    if super::super::title_bar::taps_only() {
+        let size = (bh * 0.42).min(26.0 * PY);
+        let words = "A controller can join here";
+        let size = size * ((w - 16.0 * PX) / d.width(words, size).max(1.0)).min(1.0);
+        let tx = x + (w - d.width(words, size)) / 2.0;
+        d.outlined(|d| d.text(words, tx, by + (bh - size) / 2.0, size, WHITE));
+        d.out[start..].iter_mut().for_each(|q| q.alpha *= k);
+        return;
+    }
     // the button, a little taller than the words, then " to join", the pair centred and shrunk to fit
     let mut size = (bh * 0.42).min(26.0 * PY);
     let tail = " to join";
@@ -293,9 +346,14 @@ pub(super) fn join_bar(d: &mut Draw, style: legend::Style, [x, y, w, h]: [f32; 4
 /// B828a: open slot `p`'s card on the local select: the open seat (its number, how a controller joins) with
 /// "<✕> Add CPU" under it in 1P's button art, the press that adds a computer player there once 1P is up on the cards.
 pub(super) fn add_com_card(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: usize) {
-    open_seat(d, s, card, p, true);
+    open_seat_words(d, m, s, card, p, true, "Waiting for a player", true);
     // B828b: a click or tap on the open card adds the computer (`Menu::add_com_tap`)
     d.hit(card, pointer::Act::Grid(p));
+    // F135b: on touch the card's own words say "Tap to add CPU" (or "Tap to join" while the screen has no seat): no
+    // button line under them
+    if super::super::title_bar::taps_only() {
+        return;
+    }
     let [x, y, w, h] = card;
     let style = legend::dev_style(if let Some(Dev::Pad(e)) = m.lead() { Some(e) } else { None });
     let size = 22.0 * PY;
@@ -315,3 +373,7 @@ pub(super) fn add_com_card(d: &mut Draw, m: &Menu, s: &Seat, card: [f32; 4], p: 
 #[cfg(test)]
 #[path = "card_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "touch_join_tests.rs"]
+mod touch_join_tests;

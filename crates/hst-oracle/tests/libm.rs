@@ -1,6 +1,6 @@
 //! The game's libm against `hst_sim::libm`, through the oracle. Needs `fixtures/iso/` (skips without it).
 
-use hst_oracle::{Ee, HstEe, addr};
+use hst_oracle::{Ee, F, HstEe, addr, known};
 use hst_sim::libm;
 
 /// xorshift: deterministic inputs without a dependency.
@@ -24,16 +24,16 @@ fn input(seed: &mut u64) -> f32 {
 
 fn check(name: &str, n: usize, args: impl Fn(&mut u64) -> Vec<f32>, port: impl Fn(&[f32]) -> f32) {
     let Some(mut ee) = Ee::game() else { return };
-    let (at, mut seed, mut bad) = (addr(name), 0x9e37_79b9_7f4a_7c15u64, vec![]);
+    let (at, mut seed, mut k) = (addr(name), 0x9e37_79b9_7f4a_7c15u64, known(name));
     for _ in 0..n {
         let a = args(&mut seed);
-        ee.call(at, &[], &a, 100_000);
-        let (want, got) = (ee.f0(), port(&a));
-        if want.to_bits() != got.to_bits() {
-            bad.push(format!("{name}{a:?}: game {want:e} ({:08x}) port {got:e} ({:08x})", want.to_bits(), got.to_bits()));
-        }
+        let game = || {
+            ee.call(at, &[], &a, 100_000);
+            F(ee.f0())
+        };
+        k.check(F(port(&a)), game, || format!("{name}{a:?}"));
     }
-    assert!(bad.is_empty(), "{} of {n} differ:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
+    k.finish();
 }
 
 #[test]
@@ -118,8 +118,12 @@ fn rest_slope() {
         ee.call(at, &[], &[x], 100_000);
         ee.f0() > q
     };
+    let mut k = known("rest_slope");
+    let mut one = |x: f32| {
+        k.check(gentle(x), || game(x), || format!("{x:e}"));
+    };
     let t = 0x3f35_04f5u32;
-    let mut bad: Vec<String> = (t - 300_000..t + 300_000).map(f32::from_bits).filter(|&x| game(x) != gentle(x)).map(|x| format!("{x:e}")).collect();
+    (t - 300_000..t + 300_000).map(f32::from_bits).for_each(&mut one);
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
     for _ in 0..20_000 {
         let x = input(&mut seed);
@@ -129,9 +133,8 @@ fn rest_slope() {
             2 => f32::from_bits(0x3f80_0000 + rng(&mut seed) % 64 - 32).copysign(x),
             _ => -x / 8.0 % 1.0,
         };
-        if game(x) != gentle(x) {
-            bad.push(format!("{x:e}"));
-        }
+        one(x);
     }
-    assert!(bad.is_empty(), "{} differ: {:?}", bad.len(), &bad[..bad.len().min(20)]);
+    drop(one);
+    k.finish();
 }

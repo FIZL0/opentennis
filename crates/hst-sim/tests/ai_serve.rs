@@ -9,7 +9,9 @@
 //! costume 0: rows 84, 86 / 85, 89, level 3 (P11a). Doubles has no kind lock and its serve aim has no net dash.
 //! The `_dash` and `_second` fixtures (P116) reach second serves and the singles serve-and-dash; see their tests.
 
-use hst_data::fixture;
+mod discs;
+use hst_data::exe::Release;
+use hst_data::fixture::{self, Disc};
 use hst_data::{exe, xb::Archive};
 use hst_sim::ai::AiParams;
 use hst_sim::aim::button;
@@ -38,12 +40,12 @@ fn root() -> &'static str {
 }
 
 /// The AIParam table and the characters' second-serve strong-toss chances, from the disc.
-fn disc() -> Option<(Vec<AiParams>, [i32; 14])> {
-    let mut iso = fixture::iso().ok()?;
+fn disc(disc: &Disc) -> Option<(Vec<AiParams>, [i32; 14])> {
+    let mut iso = disc.iso();
     let data = iso.read("PCDATA/PCDATA.XB").ok()?;
     let arc = Archive::parse(&data).ok()?;
     let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv"))?;
-    let table = AiParams::table(&arc.read(e).ok()?);
+    let table = AiParams::table(&hst_data::columns::us_layout(&e.name, arc.read(e).ok()?));
     let (cnf, bin) = (iso.read("SYSTEM.CNF").ok()?, iso.read("ZZBIN/GAME.BIN").ok()?);
     Some((table, exe::Game::new(&cnf, &bin).ok()?.second_toss()))
 }
@@ -94,8 +96,11 @@ impl Call<'_> {
     fn ai(&self, o: usize) -> u8 {
         self.e[AI + o]
     }
-    fn row<'t>(&self, table: &'t [AiParams]) -> &'t AiParams {
-        &table[((u32_at(self.e, AI + 0xc) - TABLE) / RECORD) as usize]
+    /// The AI's AIParam row, from its pointer into the game's table; `japanese`: recorded on the Japanese game, whose
+    /// table sits elsewhere and whose records lack two reaction words.
+    fn row<'t>(&self, table: &'t [AiParams], japanese: bool) -> &'t AiParams {
+        let (base, record) = if japanese { (0x319600, RECORD - 8) } else { (TABLE, RECORD) };
+        &table[((u32_at(self.e, AI + 0xc) - base) / record) as usize]
     }
 }
 
@@ -124,9 +129,9 @@ fn calls(d: &[u8]) -> (Mt, Vec<Call<'_>>) {
 
 /// Replays every call of a fixture through the port; returns how many of each kind were checked: button locks,
 /// stick locks, tosses, swings, aims, then second-serve tosses and serve aims that dash.
-fn replay(name: &str) -> Option<[usize; 7]> {
+fn replay(on: &Disc, name: &str) -> Option<[usize; 7]> {
     let d = fixture::read(format!("{}/fixtures/{name}", root())).ok()?;
-    let (table, second) = disc()?;
+    let (table, second) = disc(on)?;
     let (mt0, calls) = calls(&d);
     let mut n = [0; 7];
     for c in &calls {
@@ -137,8 +142,8 @@ fn replay(name: &str) -> Option<[usize; 7]> {
             used += 1;
             mt.next()
         };
-        let row = c.row(&table);
-        let at = format!("{name} v{} tag {}", c.vsync, c.tag);
+        let row = c.row(&table, name.contains("/jp-"));
+        let at = format!("{}: {name} v{} tag {}", on.name(), c.vsync, c.tag);
         let going = u32_at(c.e, GOING) == 1;
         let side = f32_at(c.e, SIDE);
         let mut checked = true;
@@ -219,36 +224,54 @@ fn replay(name: &str) -> Option<[usize; 7]> {
     Some(n)
 }
 
+/// The Japanese disc: its bot match (Eleanor and Jun, `fixtures/m163a1a/jp-bot-intro.p2s`), recorded the same way with
+/// `tools/record_jp_serve.py 8 7000`.
 #[test]
 fn singles_serves_and_kind_lock() {
-    let Some(n) = replay("ai_serve_singles.bin") else { return };
-    eprintln!("button locks, stick locks, tosses, swings, aims: {n:?}");
-    assert!(n[..5].iter().all(|&k| k > 0), "{n:?}");
+    for disc in discs::present() {
+        let file = if disc.release == Release::Japan { "b1106/jp-serve-singles.bin" } else { "ai_serve_singles.bin" };
+        let Some(n) = replay(&disc, file) else { return };
+        eprintln!("{}: button locks, stick locks, tosses, swings, aims: {n:?}", disc.name());
+        assert!(n[..5].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
+    }
 }
 
 /// P116: `ai_serve_singles_dash.bin`, the same singles match with P0 on row 49 (an ALL row with a 70 % net dash)
 /// and every CPU row's serve timing error poked to 25 frames so serves fault (`HST_AI=0:49:3 HST_SERVE_ERROR=25
 /// tools/record_ai_serve.py 8 9000`; the hooked calls don't read that cell): second-serve tosses and serve aims
-/// that dash in, checked against the disc's rows.
+/// that dash in, checked against the disc's rows. The Japanese disc: its bot match the same way (row 49 of its own
+/// table), `HST_AI=0:49:3 HST_SERVE_ERROR=25 tools/record_jp_serve.py 8 9000`.
 #[test]
 fn singles_second_serves_and_net_dash() {
-    let Some(n) = replay("ai_serve_singles_dash.bin") else { return };
-    eprintln!("button locks, stick locks, tosses, swings, aims, second tosses, dashes: {n:?}");
-    assert!(n.iter().all(|&k| k > 0), "{n:?}");
+    for disc in discs::present() {
+        let file = if disc.release == Release::Japan { "b1106/jp-serve-singles-dash.bin" } else { "ai_serve_singles_dash.bin" };
+        let Some(n) = replay(&disc, file) else { return };
+        eprintln!("{}: button locks, stick locks, tosses, swings, aims, second tosses, dashes: {n:?}", disc.name());
+        assert!(n.iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
+    }
 }
 
+/// The Japanese disc: its doubles bot match (Eleanor and Jun against Yuki and Eleanor, all computers,
+/// `fixtures/b1122/jp-bot-doubles.p2s`), `tools/record_jp_serve.py 9 9000`.
 #[test]
 fn doubles_serves() {
-    let Some(n) = replay("ai_serve_s05.bin") else { return };
-    eprintln!("tosses, swings, aims: {:?}", &n[2..5]);
-    assert!(n[2..5].iter().all(|&k| k > 0), "{n:?}");
+    for disc in discs::present() {
+        let file = if disc.release == Release::Japan { "b1122/jp-serve-doubles.bin" } else { "ai_serve_s05.bin" };
+        let Some(n) = replay(&disc, file) else { return };
+        eprintln!("{}: tosses, swings, aims: {:?}", disc.name(), &n[2..5]);
+        assert!(n[2..5].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
+    }
 }
 
 /// P116: `ai_serve_s05_second.bin`, slot 5 with every CPU row's serve timing error poked to 25 frames
-/// (`HST_SERVE_ERROR=25 tools/record_ai_serve.py 5 9000`): a doubles bot's second serve.
+/// (`HST_SERVE_ERROR=25 tools/record_ai_serve.py 5 9000`): a doubles bot's second serve. The Japanese disc: its
+/// doubles bot match the same way, `HST_SERVE_ERROR=25 tools/record_jp_serve.py 9 9000`.
 #[test]
 fn doubles_second_serves() {
-    let Some(n) = replay("ai_serve_s05_second.bin") else { return };
-    eprintln!("tosses, swings, aims, second tosses: {:?}", &n[2..6]);
-    assert!(n[2..6].iter().all(|&k| k > 0), "{n:?}");
+    for disc in discs::present() {
+        let file = if disc.release == Release::Japan { "b1122/jp-serve-doubles-second.bin" } else { "ai_serve_s05_second.bin" };
+        let Some(n) = replay(&disc, file) else { return };
+        eprintln!("{}: tosses, swings, aims, second tosses: {:?}", disc.name(), &n[2..6]);
+        assert!(n[2..6].iter().all(|&k| k > 0), "{}: {n:?}", disc.name());
+    }
 }

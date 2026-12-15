@@ -19,6 +19,7 @@ mod card_remove;
 mod remove_square;
 mod com_join;
 mod carry_picks;
+mod release_setup;
 
 fn press(f: impl FnOnce(&mut Press) -> &mut bool) -> Press {
     let mut p = Press::default();

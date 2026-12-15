@@ -37,8 +37,11 @@ mod packs;
 mod transfers;
 #[cfg(test)]
 mod osk_done;
+#[cfg(test)]
+mod grid_pull_tests;
 
 pub(super) use daily_store::{store_job, store_job_words, store_list, store_reading, store_reloading};
+pub(super) use grid::pull::pulls as grid_pulls;
 pub(super) use transfers::{button as reload_shown, layout as transfers_layout, play_ask, sample as transfers_sample};
 
 /// B471: which of L1 / R1 (the Show tabs) do nothing on `v`: the legend dims their hint.
@@ -217,6 +220,15 @@ impl View {
         self.umpires = crate::mods::list_kind(root(), &crate::mods::Kind::Umpire);
         self.textures = crate::mods::list_kind(root(), &crate::mods::Kind::Textures);
         self.packs = packs::read(root());
+        self.have = self.list.iter().chain(&self.courts).chain(&self.umpires).chain(&self.textures).filter_map(|m| modstore::stamp(&m.dir).map(|s| (format!("{}/{}", s.author, m.id), (s.sha256, m.dir.clone())))).collect();
+        self.vers = self.have.values().map(|(_, dir)| (dir.clone(), modstore::version(dir))).collect();
+        self.child = None;
+        self.relist();
+    }
+
+    /// B1074: [`Self::refresh`] with the mods folder already read ([`Listing`]).
+    fn refresh_with(&mut self, Listing(list, courts, umpires, textures, packs): Listing) {
+        (self.list, self.courts, self.umpires, self.textures, self.packs) = (list, courts, umpires, textures, packs);
         self.have = self.list.iter().chain(&self.courts).chain(&self.umpires).chain(&self.textures).filter_map(|m| modstore::stamp(&m.dir).map(|s| (format!("{}/{}", s.author, m.id), (s.sha256, m.dir.clone())))).collect();
         self.vers = self.have.values().map(|(_, dir)| (dir.clone(), modstore::version(dir))).collect();
         self.child = None;
@@ -1318,6 +1330,31 @@ pub(super) fn prime(m: &mut Menu) {
     }
 }
 
+/// B1074: what a refresh reads from the mods folder (character, court, umpire and texture mods, the packs' rows), read
+/// off the main thread at a menu start and handed to [`prime_with`].
+pub(super) struct Listing(Vec<Mod>, Vec<Mod>, Vec<Mod>, Vec<Mod>, Vec<packs::Row>);
+
+impl Listing {
+    /// The mods folder `root` read as a refresh reads it.
+    pub(super) fn read(root: &Path) -> Self {
+        use crate::mods::Kind as K;
+        let kind = |k: K| crate::mods::list_kind(root, &k);
+        Listing(crate::mods::list(root), kind(K::Court), kind(K::Umpire), kind(K::Textures), packs::read(root))
+    }
+
+    /// The character mods in it.
+    pub(super) fn characters(&self) -> &[Mod] {
+        &self.0
+    }
+}
+
+/// B1074: [`prime`] with the mods folder already read.
+pub(super) fn prime_with(m: &mut Menu, listing: Listing) {
+    if m.add.have.is_empty() {
+        m.add.refresh_with(listing);
+    }
+}
+
 /// The installed mods' folders the store has an update for, once it's listed.
 pub(super) fn updates(m: &Menu) -> Option<Vec<&Path>> {
     m.add.store.as_ref()?;
@@ -2151,6 +2188,7 @@ fn browse_pictures(menu: &mut Menu, shelf: &mut Shelf, images: &mut Assets<Image
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Shelf>().add_systems(Update, (page.before(super::draw), grid::typing.before(super::step), grid::roll_time.before(super::draw)));
     app.add_systems(Update, live::run.after(super::step).before(super::draw));
+    app.add_systems(Update, grid::pull::follow.after(super::draw));
 }
 
 #[cfg(test)]
@@ -2175,7 +2213,7 @@ mod tests {
     }
 
     /// Held by the tests that draw the grid and read where Add mod was last drawn (`grid::ADD_AT`) or draw a lot.
-    static DRAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(super) static DRAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Held by the tests that run `page`: it takes every store event, one test's outcomes included.
     static PAGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -2214,7 +2252,7 @@ mod tests {
         assert_eq!((m.sel, m.add.store.as_ref().map(Vec::len)), (0, Some(2)));
     }
 
-    fn a_mod(id: &str, name: &str) -> Mod {
+    pub(super) fn a_mod(id: &str, name: &str) -> Mod {
         Mod {
             dir: root().join(id),
             id: id.into(),
@@ -3603,6 +3641,9 @@ mod tests {
         assert_eq!(updating(&m), (1, 1));
     }
 }
+
+#[cfg(test)]
+mod listing_tests;
 
 #[cfg(test)]
 mod kind_tabs_nav {

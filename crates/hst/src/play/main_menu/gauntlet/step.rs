@@ -51,12 +51,34 @@ impl Menu {
         if k.card && !self.gauntlet.team && self.gauntlet.page != Page::Over {
             return self.open_to_online(crate::net::TEAM_GAUNTLET, out);
         }
+        // F111: the Singles / Doubles tabs over a local run's Setup and Ladder: □ / Tab the other, L1 / R1 Singles /
+        // Doubles
+        if !self.gauntlet.team && self.gauntlet.page != Page::Over && (k.page || k.prev || k.next) {
+            let doubles = if k.page { !self.gauntlet.doubles } else { k.next };
+            if doubles != self.gauntlet.doubles {
+                self.gauntlet_format(doubles, out);
+            }
+            return;
+        }
         match self.gauntlet.page {
             Page::Setup => self.gauntlet_setup_step(k, out),
-            // F37: □ / Tab on the Ladder: the other format's run (or its Setup page)
-            Page::Ladder if k.page && !self.gauntlet.team => self.gauntlet_format(!self.gauntlet.doubles, out),
-            // B832c: Select / C on the Ladder: the character select again, to change your picks for the run
+            // B832c: Select / C on the Ladder: the character select again, to change your picks for the run (F111: as
+            // ✕ on your card, its hint gone)
             Page::Ladder if k.hand && !self.gauntlet.team => self.gauntlet_rung_pick(out),
+            // F111: a local run's Ladder: ↑ from the buttons to your card, ✕ there the character select
+            Page::Ladder if !self.gauntlet.team && (self.sel == 2 || k.up) => {
+                if k.back {
+                    self.gauntlet_quit_open(out);
+                } else if self.sel != 2 && k.up {
+                    self.sel = 2;
+                    out.push(Effect::Sound(0));
+                } else if k.down {
+                    self.sel = 0;
+                    out.push(Effect::Sound(0));
+                } else if k.ok {
+                    self.gauntlet_rung_pick(out);
+                }
+            }
             Page::Ladder => {
                 super::super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
                 if k.back {
@@ -96,11 +118,8 @@ impl Menu {
             return self.gauntlet_home(out, 1);
         }
         let row = self.gauntlet_setup_row();
-        // ←→ (✕ or a tap: the next) change a row's value; ✕ on Start starts; □ / Tab: Singles / Doubles (F37)
+        // ←→ (✕ or a tap: the next) change a row's value; ✕ on Start starts
         let step = if k.left { -1 } else if k.right || k.ok && row != SetupRow::Go { 1 } else { 0 };
-        if !self.gauntlet.team && (k.page || step != 0 && row == SetupRow::Format) {
-            return self.gauntlet_format(!self.gauntlet.doubles, out);
-        }
         let n = self.gauntlet_ladder().len().max(1);
         let g = &mut self.gauntlet;
         if step != 0 && row != SetupRow::Go {
@@ -116,9 +135,9 @@ impl Menu {
         }
     }
 
-    /// F28: a local run's Setup page: ↑↓ go between Format, Start rank, the strip and Start; in the strip ←→ go
-    /// between its cells and ✕ (or a tap) steps the chosen one (Offbeat Rules: opens its box, as Select / C does
-    /// anywhere on the page); on Format and Start rank ←→ (or ✕) change it; ✕ on Start picks your player.
+    /// F28: a local run's Setup page (F111: its card's rows, then Start run): ↑↓ go between them (round from the last
+    /// to the first); on Start rank and the strip's settings ←→ (or ✕, a tap: the next) change it, on Offbeat Rules ✕
+    /// (or →) opens its box, as Select / C does anywhere on the page; ✕ on Start run picks your player.
     fn gauntlet_local_setup_step(&mut self, k: Press, out: &mut Vec<Effect>) {
         if k.back {
             return self.gauntlet_home(out, 1);
@@ -129,72 +148,24 @@ impl Menu {
         if k.name {
             return self.gauntlet_play(out);
         }
-        let row = self.gauntlet_setup_row();
-        let along = row.in_strip() || row == SetupRow::Go;
-        if (k.up || k.down) || along && (k.left || k.right) {
-            // B858: the focus follows the page as drawn at this width
-            if let Some(to) = self.gauntlet_setup_focus(k).filter(|&t| t != self.sel) {
-                self.sel = to;
-                out.push(Effect::Sound(0));
-            }
-            return;
+        if k.up || k.down {
+            return super::super::step_rows(k, self.gauntlet_setup_rows().len(), &mut self.sel, out);
         }
-        match row {
-            SetupRow::Rules if k.ok => self.gauntlet_rules_open(out),
+        match self.gauntlet_setup_row() {
+            SetupRow::Rules if k.ok || k.right => self.gauntlet_rules_open(out),
             SetupRow::Go if k.ok => self.contest_gauntlet(out),
-            SetupRow::Format if k.ok || k.left || k.right || k.page => self.gauntlet_format(!self.gauntlet.doubles, out),
-            _ if k.page => self.gauntlet_format(!self.gauntlet.doubles, out),
             SetupRow::Start if k.ok || k.left || k.right => {
                 let n = self.gauntlet_ladder().len().max(1);
                 let g = &mut self.gauntlet;
                 g.start = ((g.start.min(n - 1) + n) as i64 + if k.left { -1 } else { 1 }).rem_euclid(n as i64) as usize;
                 out.push(Effect::Sound(0));
             }
-            r if r.in_strip() && k.ok => {
-                self.gauntlet_rule_step(r, false);
+            r if r.in_strip() && (k.ok || k.left || k.right) => {
+                self.gauntlet_rule_step(r, k.left);
                 out.push(Effect::Sound(0));
             }
             _ => {}
         }
-    }
-
-    /// B858: where ←→↑↓ take the local Setup page's focus, by its lines as drawn (`draw::setup_geo`): ←→ along a line
-    /// (the strip's, Play's at its end where it stands beside it), stopping at its ends; ↑↓ to the line above or below
-    /// (round from the last to the first, or from the top to Play), onto the cell nearest across, or the strip's first
-    /// cell from the list's rows above it. `None`: no move.
-    pub(super) fn gauntlet_setup_focus(&self, k: Press) -> Option<usize> {
-        let geo = self.gauntlet_setup_geo();
-        let sel = self.sel.min(geo.rects.len().checked_sub(1)?);
-        let at = geo.lines.iter().position(|l| l.contains(&sel))?;
-        let line = &geo.lines[at];
-        let col = line.iter().position(|&i| i == sel)?;
-        if k.left || k.right {
-            let to = if k.left { col.checked_sub(1)? } else { col + 1 };
-            return line.get(to).copied();
-        }
-        if !(k.up || k.down) {
-            return None;
-        }
-        let rows = self.gauntlet_setup_rows();
-        let go = rows.iter().position(|r| r.0 == SetupRow::Go);
-        if k.down && sel != go? && line.contains(&go?) {
-            // the strip's last line with Play beside it: ↓ goes on to Play, the page's last stop
-            return go;
-        }
-        let n = geo.lines.len();
-        let next = &geo.lines[if k.up { (at + n - 1) % n } else { (at + 1) % n }];
-        let listed = rows.get(sel).is_some_and(|r| !r.0.in_strip() && r.0 != SetupRow::Go);
-        if listed && k.down {
-            // down from the list's rows: onto the strip's first cell
-            return next.first().copied();
-        }
-        if at == 0 && k.up {
-            // up from the top: round to the bottom right, Play
-            return next.last().copied();
-        }
-        let mid = |i: usize| geo.rects[i][0] + geo.rects[i][2] / 2.0;
-        let from = mid(sel);
-        next.iter().copied().min_by(|&a, &b| (mid(a) - from).abs().total_cmp(&(mid(b) - from).abs()))
     }
 
     /// B832b: the Setup page's Play button pressed (✕ on it, a tap, or Start anywhere on the page): on to the
@@ -222,7 +193,9 @@ impl Menu {
         self.gauntlet_heal();
         let g = &mut self.gauntlet;
         g.page = if g.run.is_some() { Page::Ladder } else { Page::Setup };
-        if g.page != page {
+        // F111: the same row where the page stays (the format's settings are the same rows), else the first
+        let n = if g.page == Page::Setup { self.gauntlet_setup_rows().len() } else { 3 };
+        if page != self.gauntlet.page || self.sel >= n {
             self.sel = 0;
         }
         out.push(Effect::Sound(0));
@@ -531,16 +504,16 @@ impl Menu {
             Page::Setup if self.gauntlet.team => vec![(L::UpDown, "Move"), (L::Ok, "Start"), (L::Back, "Back")],
             // F28: the rules box up
             Page::Setup if self.rules.is_some() => vec![(L::UpDown, "Move"), (L::Ok, "Change"), (L::Back, "Close")],
-            Page::Setup if self.gauntlet_setup_row().in_strip() => {
-                let ok = if self.gauntlet_setup_row() == SetupRow::Rules { "Open" } else { "Change" };
-                vec![(L::Move, "Move"), (L::Ok, ok), (L::Hand, "Rules"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")]
-            }
-            Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
-            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Play"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
+            // F111: Singles / Doubles (the tabs) on □; the Offbeat Rules row opens its box
+            Page::Setup if self.gauntlet_setup_row() == SetupRow::Rules => vec![(L::UpDown, "Move"), (L::Ok, "Open"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
+            Page::Setup if self.gauntlet_setup_row() != SetupRow::Go => vec![(L::UpDown, "Move"), (L::LeftRight, "Change"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
+            Page::Setup => vec![(L::UpDown, "Move"), (L::Ok, "Start run"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Back")],
             Page::Ladder if self.gauntlet.team && self.net.team.own => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
             Page::Ladder if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Give up")],
             Page::Over if self.gauntlet.team => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Lobby")],
-            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Hand, "Characters"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Quit")],
+            // F111: no Characters hint (✕ on your card, or a tap on it); Singles / Doubles the tabs
+            Page::Ladder if self.sel == 2 => vec![(L::Move, "Move"), (L::Ok, "Change characters"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Quit")],
+            Page::Ladder => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Page, "Singles / Doubles"), (L::Card, OPEN_TO_ONLINE), (L::Back, "Quit")],
             Page::Over => vec![(L::Move, "Move"), (L::Ok, "Choose"), (L::Back, "Main menu")],
         }
     }

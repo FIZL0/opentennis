@@ -14,10 +14,14 @@ use super::super::frame::{self, Cell, Thumb};
 use super::super::Press;
 use super::super::roster::{self, PX, PY};
 use super::super::settings_pill;
+use super::super::ui_icons::UiIcon;
 use super::super::{Draw, Menu, Screen, WHITE};
 use super::{Act, Item, OK, SETTINGS, long_code, shared};
 use crate::net::Room;
 use bevy::prelude::default;
+
+#[path = "pill_lift.rs"]
+mod pill_lift;
 
 #[path = "lobby_scale.rs"]
 pub(in super::super) mod scale;
@@ -67,16 +71,22 @@ const TITLE_W: f32 = 180.0;
 const BAR_H: f32 = 30.0;
 
 /// The top bar's buttons' top on a view whose top is `t`: under the shared title band, centred in the rest of the top
-/// bar (B911).
-fn bar_top(t: f32) -> f32 {
+/// bar (B911); B1098: `h` high (a phone's taller ones, `settings_pill::phone_scale`).
+fn bar_top(t: f32, h: f32) -> f32 {
     use super::super::look::{BAND, TOP_BAR};
-    t + BAND + (TOP_BAR * PY - BAND - BAR_H * PY) / 2.0
+    t + BAND + (TOP_BAR * PY - BAND - h) / 2.0
 }
 
 /// The code pill's narrowest and widest place (mockup px): on a narrow view it gives way to the title tab first.
 const CODE_W: [f32; 2] = [100.0, 330.0];
 /// B1007: its narrowest beside the Settings pill on a touch screen (a 4:3 tablet): the code alone, no caption or chip.
 const CODE_W_TOUCH: f32 = 56.0;
+
+/// B1098: the code pill's narrowest place (mockup px) beside the Settings pill for a top bar `h` high: room for the
+/// code alone at that height (`online::corner_fit`'s least, two heights, and a little over).
+fn code_least(h: f32) -> f32 {
+    CODE_W_TOUCH.max(2.0 * h / PX + 4.0)
+}
 
 impl Menu {
     /// M121: the lobby's rows under the select's columns (the strip; Leave, Start), across the columns'
@@ -108,7 +118,7 @@ impl Menu {
         let (left, right) = (l + roster::MARGIN * PX, r - roster::MARGIN * PX);
         let reach = &self.grid.reach;
         match (reach.stick, reach.face) {
-            (Some(stick), Some(face)) if self.online() && reach.row.is_some() => [left.max(stick[2] + 4.0), right.min(face[0] - 4.0)],
+            (Some(stick), Some(face)) if self.online() => [left.max(stick[2] + 4.0), right.min(face[0] - 4.0)],
             _ => [left, right],
         }
     }
@@ -134,14 +144,16 @@ impl Menu {
     pub(in super::super) fn lobby_bar(&self) -> [[f32; 4]; 4] {
         let [_, t, r, _] = self.grid.view;
         // B911: under the shared title band, right of its tab (`online::top`; the relay's notice band under them)
-        let h = BAR_H * PY;
-        let y = bar_top(t);
+        // B1098: on a phone each button as tall as the select's Back pill, `s` wider (as far as the row has room)
+        let s = self.lobby_bar_scale();
+        let h = BAR_H * PY * settings_pill::phone_scale(self);
+        let y = bar_top(t, h);
         let tab = self.lobby_tab_end();
         let y = y + self.pad_drop();
-        let mode = [r - roster::MARGIN * PX - 140.0 * PX, y, 140.0 * PX, h];
-        let (copy_w, public_w) = (104.0 * PX, if self.net.hosting { 96.0 * PX } else { 0.0 });
+        let mode = [r - roster::MARGIN * PX - 140.0 * PX * s, y, 140.0 * PX * s, h];
+        let (copy_w, public_w) = (104.0 * PX * s, if self.net.hosting { 96.0 * PX * s } else { 0.0 });
         // B1007: on a touch screen room for the Settings pill left of Copy link, the code pill giving way first
-        let (gear, least) = if self.settings_pill_room() { ((settings_pill::LOBBY_W + 8.0) * PX, CODE_W_TOUCH) } else { (0.0, CODE_W[0]) };
+        let (gear, least) = if self.settings_pill_room() { (settings_pill::LOBBY_W * PX * s + 8.0 * PX, code_least(h)) } else { (0.0, CODE_W[0]) };
         let room = mode[0] - 12.0 * PX - tab - copy_w - public_w - gear - 16.0 * PX;
         let code_w = room.clamp(least * PX, CODE_W[1] * PX);
         let code = [mode[0] - 12.0 * PX - code_w, y, code_w, h];
@@ -152,14 +164,37 @@ impl Menu {
 
     /// B1007: where the title tab ends in the top bar's row (the room right of it is the buttons').
     pub(in super::super) fn lobby_tab_end(&self) -> f32 {
+        self.tab_end_at(BAR_H * PY * settings_pill::phone_scale(self))
+    }
+
+    /// Where the title tab ends in the row of top bar buttons `h` high.
+    fn tab_end_at(&self, h: f32) -> f32 {
         let [l, t, _, _] = self.grid.view;
-        l + super::super::title_bar::Trap::tab(TITLE_W).sides(bar_top(t) - t).1 + 12.0 * PX
+        l + super::super::title_bar::Trap::tab(TITLE_W).sides(bar_top(t, h) - t).1 + 12.0 * PX
+    }
+
+    /// B1098: how much wider than the mockup the top bar's buttons are drawn (their words as much bigger): a phone's
+    /// growth (`settings_pill::phone_scale`, which their height always takes), less where a big Menu Size leaves the
+    /// row too little room for them all at the code pill's narrowest; never narrower than the mockup's.
+    fn lobby_bar_scale(&self) -> f32 {
+        let most = settings_pill::phone_scale(self);
+        if most <= 1.0 {
+            return most;
+        }
+        let r = self.grid.view[2] - roster::MARGIN * PX;
+        let room = r - self.lobby_tab_end();
+        let public = if self.net.hosting { 96.0 + 8.0 } else { 0.0 };
+        let gear = if self.settings_pill_room() { settings_pill::LOBBY_W + 8.0 } else { 0.0 };
+        // what grows (mode, copy, public, gear) and what doesn't (the gaps, the code at its narrowest)
+        let grows = (140.0 + 104.0 + public + gear) * PX;
+        let gaps = (12.0 + 16.0) * PX + code_least(BAR_H * PY * most) * PX;
+        ((room - gaps) / grows).clamp(1.0, most)
     }
 
     /// B1007: the Settings pill's place on a touch screen: left of Copy link (`lobby_bar` leaves it room).
     pub(in super::super) fn lobby_settings(&self) -> [f32; 4] {
         let [_, copy, _, _] = self.lobby_bar();
-        let w = settings_pill::LOBBY_W * PX;
+        let w = settings_pill::LOBBY_W * PX * self.lobby_bar_scale();
         [copy[0] - 8.0 * PX - w, copy[1], w, copy[3]]
     }
 
@@ -256,6 +291,7 @@ pub(in super::super) fn over(d: &mut Draw, m: &Menu) {
     }
     // B611: a host's tap on a card's handicap pill steps it, not the card under it
     super::super::handicap::lift(d, m);
+    pill_lift::lift(d, m);
     strip(d, m, rm, &g, &on, &hit);
     start_button(d, m, rm, &g, &items, &on);
     if let Some(r) = rm {
@@ -411,8 +447,10 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
     let dim = shared(&m.net).is_none() && !long_code(&m.net);
     let copy = if long_code(&m.net) { "Copy long code" } else { "Copy link" };
     let side = if m.lan_host() { (Item::Button("Paste"), "Paste", frame::BUTTON) } else { (Item::Button("Public"), if r.private { "Private" } else { "Public" }, if r.private { frame::BUTTON } else { frame::GREEN }) };
-    for (it, rect, words, fill) in [(Item::Button("Copy Link"), g.copy, copy, frame::BUTTON), (side.0, g.public, side.1, side.2)] {
-        let [bx, by, bw, bh] = rect;
+    // F132: each wears its icon: the link, a lock while Private, a globe while Public (Paste: the link too)
+    let side_icon = if m.lan_host() { UiIcon::CopyLink } else if r.private { UiIcon::Lock } else { UiIcon::Globe };
+    for (it, rect, words, fill, icon) in [(Item::Button("Copy Link"), g.copy, copy, frame::BUTTON, UiIcon::CopyLink), (side.0, g.public, side.1, side.2, side_icon)] {
+        let [_, _, bw, bh] = rect;
         if bw <= 0.0 || !at(it) && !(it == Item::Button("Copy Link") && m.online()) {
             continue;
         }
@@ -420,9 +458,10 @@ fn top_bar(d: &mut Draw, m: &Menu, r: &Room, g: &frame::Geo, on: &dyn Fn(Item) -
         if on(it) {
             frame::focus(d, rect, bh / 2.0, 3.0 * PX, 3.0 * PX);
         }
-        let size = 14.0 * PY;
+        // B1098: the words grow with a phone's wider pill
+        let size = 14.0 * PY * m.lobby_bar_scale();
         let rgb = if dim && it == Item::Button("Copy Link") { [70.0; 3] } else { WHITE };
-        d.label(words, bx + bw / 2.0, by + (bh - size) / 2.0, size, bw - 12.0 * PX, rgb);
+        d.icon_label(icon, words, rect, size, 6.0 * PX, rgb);
         hit(d, it, rect, OK);
     }
     settings_pill(d, m);
@@ -555,6 +594,10 @@ fn start_button(d: &mut Draw, m: &Menu, r: Option<&Room>, g: &frame::Geo, items:
         d.hit(g.start, Act::Row(k, OK));
     }
 }
+
+#[cfg(test)]
+#[path = "lobby_phone_tests.rs"]
+mod phone_tests;
 
 #[cfg(test)]
 mod tests {

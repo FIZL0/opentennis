@@ -10,6 +10,9 @@
 //! Hint 0 (the welcome) comes first; then the mode's first list in order while any of it is unseen; then a random
 //! unseen one of its second list; once all are seen, a random one of both. Challenge puts its own hints over that pick:
 //! court sizes and teamwork in an unseen doubles match, "don't give up" after a third loss, announcers past rank 5.
+//! F121 (ours, not the original's): Fun Time's and Challenge's second lists hold every hint not in their first list,
+//! but the Challenge-only overrides (28/29 doubles, 32 announcers, 33 don't give up, 34 Training), so every hint can
+//! show; Fun Time keeps 28/29, which its original list had. Training is unchanged.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
@@ -46,10 +49,16 @@ impl HintMode {
     /// the mode's seen bit.
     fn lists(self) -> (&'static [usize], &'static [usize], u8) {
         match self {
-            Self::FunTime => (&[1, 2, 3, 7], &[4, 5, 6, 11, 12, 13, 15, 28, 29, 30, 31, 35, 37], 4),
+            // F121: each second list is every hint not in its first, but the Challenge-only overrides; Fun Time keeps
+            // the doubles pair (28, 29) its original list had
+            Self::FunTime => (
+                &[1, 2, 3, 7],
+                &[4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 35, 36, 37],
+                4,
+            ),
             Self::Challenge { .. } => (
                 &[1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 7],
-                &[13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 37],
+                &[13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 36, 37],
                 2,
             ),
             Self::Training => (&[34], &[1, 2, 3, 13, 17, 19, 20, 24], 2),
@@ -57,9 +66,24 @@ impl HintMode {
     }
 }
 
-/// Picks a hint for `mode` and marks it seen; `rand` is the original's random number (bits 16..30 taken, mod the list).
+/// B1084: the hints that name a PS2 button or show the controller (the stick and its pad, ✕ / ○ / △ / □ shots and
+/// serves, □ replays, START at the umpire select): none of them shows while the touch screen plays.
+const BUTTON_HINTS: [usize; 8] = [1, 2, 7, 11, 12, 20, 26, ANNOUNCERS];
+
+/// [`pick_on`] with a controller or the keyboard playing.
+#[cfg(test)]
 fn pick(mode: HintMode, seen: &mut [u8; HINTS], rand: u32) -> usize {
+    pick_on(mode, seen, rand, false)
+}
+
+/// Picks a hint for `mode` and marks it seen; `rand` is the original's random number (bits 16..30 taken, mod the list).
+/// B1084: `touch`: the touch screen plays, so the hints that name a PS2 button ([`BUTTON_HINTS`]) are left out, as if
+/// the mode's lists hadn't them.
+fn pick_on(mode: HintMode, seen: &mut [u8; HINTS], rand: u32, touch: bool) -> usize {
     let (first, second, bit) = mode.lists();
+    let keep = |l: &[usize]| l.iter().copied().filter(|h| !touch || !BUTTON_HINTS.contains(h)).collect::<Vec<_>>();
+    let (first, second) = (keep(first), keep(second));
+    let (first, second) = (&first[..], &second[..]);
     let unseen_in = |h: usize| seen[h] & bit == 0;
     let unseen = |l: &[usize]| l.iter().copied().filter(|&h| unseen_in(h)).collect::<Vec<_>>();
     let all: Vec<usize> = first.iter().chain(second).copied().collect();
@@ -82,7 +106,7 @@ fn pick(mode: HintMode, seen: &mut [u8; HINTS], rand: u32) -> usize {
         if third_loss {
             h = DONT_GIVE_UP;
         }
-        if rank > ANNOUNCER_RANK && unseen_in(ANNOUNCERS) {
+        if rank > ANNOUNCER_RANK && unseen_in(ANNOUNCERS) && !touch {
             h = ANNOUNCERS;
         }
     }
@@ -110,7 +134,7 @@ fn next_hint(iso: &str, mode: HintMode) -> usize {
     }
     // the bug recording's dice (front end, not the sim's RNG)
     let rand = crate::bug_record::dice() as u32;
-    let h = pick(mode, &mut seen, rand);
+    let h = pick_on(mode, &mut seen, rand, crate::play::legend::touch_now());
     let text: String = seen.iter().map(|b| format!("{b:02x}")).collect();
     if let Err(e) = crate::store::write(path(iso), text) {
         warn!("hints.txt: {e}");
@@ -299,6 +323,63 @@ pub fn cover_in(iso: String, court: usize, picture: Option<std::path::PathBuf>, 
     })
 }
 
+/// F123: how many loading hints the disc has.
+pub const HINT_COUNT: usize = HINTS;
+
+/// F123: hint `hint`'s picture (0-based), read from the disc and replaced as the loading screen's is (the texture
+/// pack's upscale where it has one); nothing is marked seen.
+pub fn hint_picture(disc: &mut Iso, images: &mut Assets<Image>, hint: usize) -> Option<Handle<Image>> {
+    let d = entry(disc, &format!("MENU/WALL/WALL{:02}.XB0", hint + 1), &format!("/l_txt{hint:02}.tm2"))?;
+    let h = sheet(images, &d)?;
+    crate::asset_use::source(h.id(), &d, "loading");
+    Some(h)
+}
+
+/// F123: disc court `court`'s loading picture (1-based, as [`cover`]'s), replaced as the loading screen's is.
+pub fn court_picture(disc: &mut Iso, images: &mut Assets<Image>, court: usize) -> Option<Handle<Image>> {
+    let c = court.checked_sub(1)?;
+    let d = entry(disc, &format!("MENU/WALL/SUB{court:02}.XB"), &format!("/l_bg{c:02}.bmp"))?;
+    let h = bmp(images, &d)?;
+    crate::asset_use::source(h.id(), &d, "loading");
+    Some(h)
+}
+
+/// F123: the loading screen's pane art (`Loading.tm2`), for [`pane_nodes`].
+pub fn pane_art(disc: &mut Iso, images: &mut Assets<Image>) -> Option<Handle<Image>> {
+    entry(disc, "MENU/MENU00B.XB0", "/loading.tm2").map(|d| crate::play::menu_art::image(images, &d, "loading"))
+}
+
+/// F123: the loading screen's 640×448 screen, the largest centred 4:3 box in the window.
+pub fn screen_node() -> Node {
+    screen_43()
+}
+
+/// F123: a rect on the 640×448 screen as a node of [`screen_node`].
+pub fn screen_rect([x, y, w, h]: [f32; 4]) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Percent(x / 6.4),
+        top: Val::Percent(y / 4.48),
+        width: Val::Percent(w / 6.4),
+        height: Val::Percent(h / 4.48),
+        ..default()
+    }
+}
+
+/// F123: the pane and logo panel as the loading screen draws them, back to front, then the hint `wall` on the pane;
+/// not "Now Loading...". Children of a [`screen_node`].
+pub fn pane_nodes(art: &Handle<Image>, wall: Option<Handle<Image>>) -> Vec<(ImageNode, Node)> {
+    let mut out: Vec<_> = pieces()
+        .into_iter()
+        .map(|(src, dst, a)| {
+            let img = ImageNode { image: art.clone(), rect: Some(Rect::new(src[0], src[1], src[0] + src[2], src[1] + src[3])), color: Color::WHITE.with_alpha(a), image_mode: NodeImageMode::Stretch, ..default() };
+            (img, screen_rect(dst))
+        })
+        .collect();
+    out.extend(wall.map(|w| (ImageNode::new(w), screen_rect(HINT))));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,7 +435,7 @@ mod tests {
         }
         let (first, second, _) = CH.lists();
         assert_eq!(first, [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 7]);
-        assert_eq!(second, [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 37]);
+        assert_eq!(second, [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 30, 31, 35, 36, 37]);
         // a hint seen in Training counts as seen in Challenge, not in Fun Time
         let mut seen = welcomed();
         assert_eq!(pick(HintMode::Training, &mut seen, 0), 34);
@@ -411,5 +492,52 @@ mod tests {
         // the welcome still comes first
         let mut seen = [0u8; HINTS];
         assert_eq!(pick(top, &mut seen, 0), WELCOME);
+    }
+
+    /// F121: every hint but the Challenge-only overrides is reachable in Fun Time; Challenge reaches all but those.
+    #[test]
+    fn every_hint_reachable() {
+        let overrides = [COURT_SIZES, TEAMWORK, ANNOUNCERS, DONT_GIVE_UP, 34];
+        let reach = |mode: HintMode| {
+            let mut seen = [0u8; HINTS];
+            let mut shown = std::collections::BTreeSet::new();
+            for k in 0..2000u32 {
+                shown.insert(pick(mode, &mut seen, k.wrapping_mul(2_654_435_761)));
+            }
+            shown
+        };
+        let ft = reach(FT);
+        for h in (1..HINTS).filter(|h| !overrides.contains(h)) {
+            assert!(ft.contains(&h), "hint {h} never shows in Fun Time");
+        }
+        let ch = reach(CH);
+        for h in 0..HINTS {
+            assert_eq!(ch.contains(&h), !overrides.contains(&h), "hint {h} in Challenge");
+        }
+        // Fun Time's second list: all not in its first, but the overrides other than its own doubles pair
+        let (first, second, _) = FT.lists();
+        let want: Vec<usize> =
+            (1..HINTS).filter(|h| !first.contains(h) && ![ANNOUNCERS, DONT_GIVE_UP, 34].contains(h)).collect();
+        assert_eq!(second, want);
+    }
+
+    /// B1084: played by touch, no hint that names a PS2 button shows, in any mode, seen or not (Challenge's announcer
+    /// hint neither, past its rank); with a controller they all still can.
+    #[test]
+    fn no_button_hints_on_touch() {
+        let top = HintMode::Challenge { doubles: true, third_loss: false, rank: 9 };
+        for mode in [FT, CH, HintMode::Training, top] {
+            let mut seen = [0u8; HINTS];
+            for k in 0..400u32 {
+                let h = pick_on(mode, &mut seen, k.wrapping_mul(2_654_435_761), true);
+                assert!(!BUTTON_HINTS.contains(&h), "hint {h} on touch in {mode:?}");
+            }
+        }
+        let mut seen = welcomed();
+        assert_eq!(pick_on(FT, &mut seen, 0, false), 1, "the stick's hint first with a controller");
+        let mut seen = welcomed();
+        assert_eq!(pick_on(FT, &mut seen, 0, true), 3, "on touch Fun Time's first list starts at the timing icons");
+        let mut seen = welcomed();
+        assert_eq!(pick_on(top, &mut seen, 0, true), COURT_SIZES, "no announcer hint on touch");
     }
 }

@@ -91,7 +91,7 @@ mod tests {
         let (Some(mut back), Some(now), Some(ticks)) = (r.back.clone(), r.caught_up.clone(), replayed) else { panic!("no replay ran") };
         assert!(ticks > 100, "the replay ran {ticks} ticks");
         assert_eq!(draws_between(back.rng.rand, now.rng.rand), ticks, "rand() after the replay vs the point's end ({ticks} ticks replayed)");
-        (back.instant, back.rng.rand) = (now.instant.clone(), now.rng.rand);
-        assert_eq!(format!("{back:?}"), format!("{now:?}"), "the replay left the match elsewhere");
+        back.rng.rand = now.rng.rand;
+        super::super::tests::same(back, &now);
     }
 }

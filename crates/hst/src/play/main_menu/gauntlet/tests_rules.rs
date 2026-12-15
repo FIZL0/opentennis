@@ -33,28 +33,25 @@ fn play_rung(m: &mut Menu) -> Vec<String> {
 #[test]
 fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     let mut m = menu_with_mods();
-    // B858: a wide view, the strip on one line (on two, → stops at a line's end)
     m.grid = super::super::Grid::fit(16.0 / 9.0);
     m.first_serve = 0;
     m.sel = m.main_at(home::Row::Gauntlet);
     m.step(Dev::Keys, press(|p| p.ok = true));
     assert_eq!((m.screen, m.gauntlet.page), (Screen::Gauntlet, Page::Setup));
     m.step(Dev::Keys, press(|p| p.down = true));
-    m.step(Dev::Keys, press(|p| p.down = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Sets);
     m.step(Dev::Keys, press(|p| p.ok = true));
-    m.step(Dev::Keys, press(|p| p.right = true));
+    m.step(Dev::Keys, press(|p| p.down = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Games);
-    m.step(Dev::Keys, press(|p| p.right = true));
+    m.step(Dev::Keys, press(|p| p.down = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Rules);
-    // F29: → Mod opponents (a mod character installed); B858: → Play beside the strip's line, the line's end: stays; ←← back
-    m.step(Dev::Keys, press(|p| p.right = true));
+    // F29: ↓ Mod opponents (a mod character installed), ↓ Start run (F111: the card's rows, one column); ↑↑ back
+    m.step(Dev::Keys, press(|p| p.down = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Mods);
-    m.step(Dev::Keys, press(|p| p.right = true));
-    m.step(Dev::Keys, press(|p| p.right = true));
+    m.step(Dev::Keys, press(|p| p.down = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Go);
-    m.step(Dev::Keys, press(|p| p.left = true));
-    m.step(Dev::Keys, press(|p| p.left = true));
+    m.step(Dev::Keys, press(|p| p.up = true));
+    m.step(Dev::Keys, press(|p| p.up = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Rules);
     m.step(Dev::Keys, press(|p| p.ok = true));
     assert_eq!(m.rules, Some(0));
@@ -70,7 +67,8 @@ fn a_runs_rules_reach_every_rung_and_a_resumed_run() {
     assert_eq!(m.gauntlet.rules, want);
     assert_eq!((m.offbeat, m.first_serve), (Offbeat::default(), 0), "Play's own rules untouched");
     assert_eq!(m.gauntlet_strip_rows()[2..], [("SETS", "3".to_string()), ("GAMES", "4".into()), ("OFFBEAT RULES", "2P serves, Bounce".into()), ("RULES", "Shot markers off".into())]);
-    // ↓ to Start, ✕: the select; 1P on the mod character, ready: the run starts with the rules
+    // ↓↓ to Start run, ✕: the select; 1P on the mod character, ready: the run starts with the rules
+    m.step(Dev::Keys, press(|p| p.down = true));
     m.step(Dev::Keys, press(|p| p.down = true));
     assert_eq!(m.gauntlet_setup_row(), SetupRow::Go);
     m.step(Dev::Keys, press(|p| p.ok = true));

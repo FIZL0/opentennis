@@ -7,7 +7,7 @@
 //! uniformly at any aspect ratio.
 
 use super::{
-    CARD_FILL, COURTS, Dev, Draw, Effect, Press, GOLD, INK, Menu, Tex, Text, WHITE, Who, legend, mods_screen, options, pointer,
+    CARD_FILL, COURTS, Dev, Draw, Effect, Press, GOLD, INK, Menu, Screen, Tex, Text, WHITE, Who, legend, mods_screen, options, pointer,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,7 +78,9 @@ pub(super) fn span(g: &super::Grid) -> (f32, f32) {
 /// B695: a list's rows `hs` tall (each with the gap under it) down from `top`, in `room`: each row's top, `None` for
 /// one scrolled out of it. All fit: as they come; else scrolled a whole row at a time to keep row `sel` centred
 /// (B840, [`list_shift`]), with a thumb at x `bar` for where the shown part is in the list.
-pub(super) fn scrolled(d: &mut Draw, hs: &[f32], sel: usize, top: f32, room: f32, bar: f32) -> Vec<Option<f32>> {
+/// On screen `screen`: B1091, where a list there has a scroll position of its own, a finger's drag moves
+/// it pixel for pixel and leaves it there (`pointer::pull`), the cursor's row kept in view as the cursor moves.
+pub(super) fn scrolled_on(d: &mut Draw, screen: Option<Screen>, hs: &[f32], sel: usize, top: f32, room: f32, bar: f32) -> Vec<Option<f32>> {
     let total: f32 = hs.iter().sum();
     let starts: Vec<f32> = hs
         .iter()
@@ -99,6 +101,8 @@ pub(super) fn scrolled(d: &mut Draw, hs: &[f32], sel: usize, top: f32, room: f32
     let mut last = SHIFTS.lock().unwrap_or_else(|e| e.into_inner());
     let from = if pointing { last.iter().find(|l| l.0 == key).map(|l| l.1) } else { None };
     let shift = list_shift(hs, sel, room, from);
+    let l = super::pointer::pull::List { band, anchor: d.anchor, per: 1.0, end: total - room, room, sel: (sel, starts[sel], starts[sel] + hs[sel]) };
+    let shift = super::pointer::pull::shift(screen, &l, shift);
     last.retain(|l| l.0 != key);
     last.push((key, shift));
     if last.len() > 16 {
@@ -290,7 +294,7 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, pads: usize, hand_x: f
             _ => pitch,
         })
         .collect();
-    let at = scrolled(d, &hs, sel, top, foot - 36.0 - top + 4.0, x + LIST_W + 5.0);
+    let at = scrolled_on(d, Some(m.screen), &hs, sel, top, foot - 36.0 - top + 4.0, x + LIST_W + 5.0);
     for (i, &r) in rows.iter().enumerate() {
         let on = i == sel;
         let y = match at.get(i) {
@@ -808,7 +812,12 @@ fn device_tiles(d: &mut Draw, seats: &[(&str, String)], [x, y, w, _]: [f32; 4]) 
                 d.centred(&p, cx, r[1] + 22.0, 16.0, WHITE);
                 // B362: "Press ✕" in the pads' button art; B434: Enter still joins but isn't shown (the keyboard is 1P's
                 // if anyone's)
-                press_hint(d, "", cx, r[1] + 49.0, 8.5, tw - 8.0, WHITE);
+                if super::title_bar::taps_only() {
+                    // F135b: on touch no button art: the screen is 1P's tile, the next seat a controller's
+                    d.label("Connect a controller", cx, r[1] + 49.0, 8.5, tw - 8.0, WHITE);
+                } else {
+                    press_hint(d, "", cx, r[1] + 49.0, 8.5, tw - 8.0, WHITE);
+                }
                 d.centred("to join", cx, r[1] + 62.0, 8.5, WHITE);
             }
         }

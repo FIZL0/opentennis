@@ -49,6 +49,8 @@ pub(super) enum Opt {
     AddVoices,
     /// T35: ✕ writes a bug report (the last sessions' recordings, settings, mods, build) and shows where it went.
     SaveBugReport,
+    /// F146: ✕ hands the game's log over as plain text: the share sheet on a phone, its folder on a computer.
+    ShareLog,
     Downloads,
     /// B339: how many store downloads run at once.
     AtOnce,
@@ -63,8 +65,6 @@ pub(super) enum Opt {
     Rendering,
     /// B118: the on-screen pad buzzes on each press.
     Vibration,
-    /// B1004: the on-screen pad's layout, Standard or Classic.
-    TouchLayout,
     /// B1004: the on-screen stick keeps its circle in a match too.
     TouchFixedStick,
     /// B1004: drag and size the on-screen pad, over the court from the pause or over the menu's backdrop (F110); locked
@@ -98,6 +98,8 @@ pub(super) enum Opt {
     Name,
     /// F55: the relay online play falls back on (`online.txt`'s): n0's, none, or the player's own (✕ lists them).
     Relay,
+    /// F123: ✕ opens the Hint Viewer, the disc's loading hints one at a time (`hints_page`).
+    LoadingHints,
 }
 use Opt::*;
 
@@ -114,9 +116,14 @@ pub(super) const TABS: [(&str, Screen); 7] = [
 ];
 /// The tabs on show, a front part of `TABS` (a tab's tap finds its page by place): Touch Controls (F109) only on a
 /// touch screen, Gameplay only where it has a row to show (it always has Rules, so never with Touch Controls hidden
-/// behind it).
+/// behind it). B1144: not over a match either: the pause's Settings leave the touch rows to the main menu's.
 pub(super) fn tabs_shown() -> &'static [(&'static str, Screen)] {
-    tabs_on(super::touch_page())
+    tabs_on(touch_tab(super::touch_page(), super::super::touch_pad::in_match()))
+}
+/// B1144: whether Settings has its Touch Controls tab: on a screen played by touch (`touch`), and only from the main
+/// menu, not the pause's Settings over a match (`in_match`).
+fn touch_tab(touch: bool, in_match: bool) -> bool {
+    touch && !in_match
 }
 /// [`tabs_shown`] on a screen played by touch (`touch`) or not.
 fn tabs_on(touch: bool) -> &'static [(&'static str, Screen)] {
@@ -131,6 +138,23 @@ pub(super) fn tab(page: Screen) -> usize {
 /// The browser build stays in its page (`graphics::KEEP_WINDOWED`), so it has no Display mode row; it has a
 /// Renderer instead (B273); phones are always fullscreen, so they have neither.
 const DISPLAY: &[Opt] = if cfg!(any(target_os = "ios", target_os = "android")) { &[Aspect, MenuSize, SafeArea, ShowFps, KeyHints, ButtonIcons, SplitScreen] } else if cfg!(target_arch = "wasm32") { &[Renderer, Aspect, MenuSize, SafeArea, ShowFps, KeyHints, ButtonIcons, SplitScreen] } else { &[Display, Aspect, MenuSize, SafeArea, ShowFps, KeyHints, ButtonIcons, SplitScreen] };
+/// B1084: the Display page's rows on this device: played by touch, no Key Hints (the keyboard's bar never shows there)
+/// and, until a controller is pressed, no Button Icons (no button art shows while the touch screen plays).
+fn display() -> &'static [Opt] {
+    display_rows(super::touch_page(), super::legend::touch_now())
+}
+/// [`display`] on a screen played by touch (`touch`) or not, the touch screen the device last used (`by_touch`) or not.
+fn display_rows(touch: bool, by_touch: bool) -> &'static [Opt] {
+    static ROWS: std::sync::LazyLock<[Vec<Opt>; 2]> = std::sync::LazyLock::new(|| {
+        let without = |gone: &[Opt]| DISPLAY.iter().copied().filter(|o| !gone.contains(o)).collect();
+        [without(&[KeyHints]), without(&[KeyHints, ButtonIcons])]
+    });
+    match (touch, by_touch) {
+        (false, _) => DISPLAY,
+        (true, false) => &ROWS[0],
+        (true, true) => &ROWS[1],
+    }
+}
 /// B707: the Rendering row's place on the Graphics page (every build).
 pub(super) fn rendering_row() -> usize {
     GRAPHICS.iter().position(|&o| o == Rendering).unwrap_or(0)
@@ -148,14 +172,14 @@ const MODS: &[Opt] = if cfg!(target_arch = "wasm32") { &[Name, Relay, Downloads,
 /// pad's Vibration (B118, was the Mobile tab's), last since only a touch screen shows it (`gameplay`).
 /// M176: Match Speed after Rules, shown only where a match can run at 50 Hz (`gameplay`).
 /// M165: Add Disc (the AddVoices row) first, but in the browser (it can't keep another disc).
-/// T35: Save Bug Report before Vibration, but in the browser (it records nothing).
-const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport] };
+/// T35: Save Bug Report before Vibration, but in the browser (it records nothing); F146: Share Log after it.
+const GAMEPLAY: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints] } else { &[AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport, ShareLog] };
 /// M176: Gameplay's rows where 60 Hz is the only speed.
-const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport] };
+const GAMEPLAY_60: &[Opt] = if cfg!(target_arch = "wasm32") { &[Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints] } else { &[AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport, ShareLog] };
 /// M180: [`GAMEPLAY`] and [`GAMEPLAY_60`] with Base Disc first, where 2+ releases' discs are here (`disc::bases`:
 /// never in the browser).
-const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport];
-const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, SaveBugReport];
+const GAMEPLAY_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchSpeed, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport, ShareLog];
+const GAMEPLAY_60_BASE: &[Opt] = &[BaseDisc, AddVoices, Rules, MatchRumble, InstantReplays, ReplaysPerPoint, LoadingHints, SaveBugReport, ShareLog];
 /// Gameplay's rows on this device: Base Disc only with another release's disc here (M180), Match Speed only with a
 /// choice to make (F109: the touch rows have a page of their own, `TOUCH`).
 fn gameplay() -> &'static [Opt] {
@@ -168,10 +192,10 @@ fn gameplay() -> &'static [Opt] {
 }
 /// F109: the Touch Controls page, shown only on a touch screen (`tabs_shown`): the on-screen pad's layout, its stick,
 /// the way into editing it, then Vibration (B118); in the browser only Vibration (`web/touch.js` draws its own pad).
-const TOUCH: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchLayout, TouchFixedStick, TouchEdit, Vibration] };
+const TOUCH: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchFixedStick, TouchEdit, Vibration] };
 /// The Touch Controls page's rows on this device: none where the pad isn't on.
 fn touch() -> &'static [Opt] {
-    touch_rows(super::touch_page())
+    touch_rows(touch_tab(super::touch_page(), super::super::touch_pad::in_match()))
 }
 /// [`touch`] on a screen played by touch (`touch`) or not.
 fn touch_rows(touch: bool) -> &'static [Opt] {
@@ -183,7 +207,7 @@ const ASK_VALUES: [(Ask, &str); 3] = [(Ask::Each, "Ask"), (Ask::Always, "Always"
 /// Page `s`'s options (none on a screen that isn't an options page).
 pub(super) fn page(s: Screen) -> &'static [Opt] {
     match s {
-        Screen::Display => DISPLAY,
+        Screen::Display => display(),
         Screen::Graphics => GRAPHICS,
         Screen::Advanced => ADVANCED,
         Screen::Sound => SOUND,
@@ -224,7 +248,7 @@ fn label(o: Opt) -> &'static str {
         Vsync => "VSync",
         Original => "Original Mode",
         Upscaled => "Texture Replacements",
-        Cull => "Skip Off-Screen",
+        Cull => "Off-Screen Things",
         Volume(i) => ["Master", "Music", "Sound Effects", "Voices", "Ambience"][i],
         MenuMusic => "Menu Music",
         MatchMusic => "Match Music",
@@ -232,6 +256,7 @@ fn label(o: Opt) -> &'static str {
         VoiceLanguage => "Voice Language",
         AddVoices => "Add Disc",
         SaveBugReport => "Save Bug Report",
+        ShareLog => "Share Log",
         Downloads => "Upscaled Downloads",
         AtOnce => "Downloads at Once",
         OnlineMods => "Online Mod Downloads",
@@ -242,9 +267,9 @@ fn label(o: Opt) -> &'static str {
         Renderer => "Renderer",
         Rendering => "Rendering",
         Vibration => "Vibration",
-        TouchLayout => "Touch Layout",
         TouchFixedStick => "Fixed Stick",
         TouchEdit => "Edit Touch Layout",
+        LoadingHints => "Loading Hints",
         MatchRumble => "Match Rumble",
         Rules => "Rules",
         MatchSpeed => "Match Speed",
@@ -252,7 +277,7 @@ fn label(o: Opt) -> &'static str {
         ReplaysPerPoint => "Replays per Point",
         BaseDisc => "Base Disc",
         UpdateCheck => "Updates",
-        FewerShadows => "Fewer Shadows",
+        FewerShadows => "Low Shadows From",
         Mesh => "Mesh",
         Shading => "Character Shading",
         CourtLife => "Court Life",
@@ -270,21 +295,21 @@ fn about(o: Opt) -> &'static str {
         KeyHints => "Show the keyboard's keys at the bottom during a match while you play on the keyboard.",
         SplitScreen => "How split screen divides the window when players on both teams share this device: Vertical puts the halves side by side, Horizontal stacks them. A tall window always stacks them.",
         ButtonIcons => "The controller buttons the hints show. Auto: each controller's own (PlayStation, Switch, Steam Deck, else Xbox); or the same set for every controller.",
-        Preset => "High draws at full quality with every speed-up off; Default looks the same with Fewer Shadows and Skip Off-Screen on; Low and Phone trade detail for frame rate; Lowest is the cheapest that keeps everything (half resolution, no shadows, simpler characters) for the weakest devices; Potato is Lowest without Court Life (no crowd, small props or costume sway) for handhelds. Auto picks one for this device, then times the first seconds of each match and lowers the resolution and shadows until it holds 60 fps.",
+        Preset => "High: full quality, every speed-up off. Medium: looks the same as High, with Low Shadows From on Players & Court and Off-Screen Things on Skip. Low and Phone trade detail for frame rate. Lowest: the cheapest that keeps everything (half resolution, no shadows, simpler characters), for the weakest devices. Potato: Lowest with Court Life on Hide (no crowd, small props or costume sway), for handhelds. Auto picks one for this device, then times the first seconds of each match and lowers the resolution and shadows until it holds 60 fps.",
         Scale => "Draw the 3D scene (court, players, ball) at this share of the window's resolution, scaled up to fill it; menus and the HUD stay sharp. Lower runs faster. Above 100 % draws it larger and scales it down: smoother edges, more work for the graphics card.",
-        Shadows => "Off, or the shadow map's detail (Low: one cascade, and only what shades the court casts). Original: the trees' and buildings' shadows soft as on the PS2 (Original Mode always draws them so).",
+        Shadows => "Off, or the shadow map's detail (Low: one cascade; Advanced's Low Shadows From picks what casts one). Original: the trees' and buildings' shadows soft as on the PS2 (Original Mode always draws them so).",
         Msaa if locked(o) => "Off on WebGL2: anti-aliasing makes the browser build every drawing setup a second time, which stalls the first match for seconds. WebGPU (Display → Renderer) or the desktop app has it.",
         Msaa => "Smooth the court's jagged edges (MSAA): off, 2x or 4x samples per pixel.",
         Fps => "The most frames drawn a second (the game itself always runs at 60 Hz).",
         Vsync => "Wait for the display between frames: no tearing, at most its refresh rate.",
-        Mesh => "Draw the players, their rackets and the court's figures (umpire, ball kids, crowd) with this share of their triangles: lower runs faster on a weak GPU, most of all with detailed mod characters. Faces and the edges between parts keep their shape. Applies to characters loaded after a change (the next match).",
-        Shading => "Soft shade in the players' and figures' creases (under the chin, skirt and arms), worked out once as each loads. Off in Original Mode. Applies to characters loaded after a change (the next match).",
+        Mesh => "How detailed the players, their rackets and the court's figures (umpire, ball kids, crowd) are: the highest share draws every triangle, a lower one only that share of them and runs faster on a weak GPU, most of all with detailed mod characters. Faces and the edges between parts keep their shape. Applies from the next match.",
+        Shading => "On: soft shade in the players' and figures' creases (under the chin, skirt and arms). Off: no shade there. Worked out as each character loads, so a change shows from the next match. Always off in Original Mode.",
         Original => "Draw at the PS2's 640x448, 4:3, with the disc's textures, scaled up unfiltered.",
         Downloads if locked(o) => "Upscaled textures aren't available in the browser.",
         Upscaled if cfg!(target_arch = "wasm32") => "Draw the installed texture packs' textures in place of the disc's.",
         Upscaled => "Draw the installed texture packs' textures and the ones in mods/texture-replacements in place of the disc's, and mods' upscaled textures (those from the next match).",
-        CourtLife => "Draw the crowd, the other figures around the court, the small props and the costumes' sway. Off runs faster on a weak device; the match plays the same.",
-        Cull => "Don't draw players, figures and effects that are out of view (or their shadows out of the light's). Looks the same; turn it off if it makes this device slower.",
+        CourtLife => "Show: the crowd, the other figures around the court, the small props and the costumes' sway are drawn. Hide: they're left out, which runs faster on a weak device. The match plays the same either way.",
+        Cull => "The picture looks the same either way. Skip: players, figures and effects out of view aren't drawn (nor shadows from outside the light's view), which is usually faster. Draw: everything is drawn each frame; pick it if Skip makes this device slower.",
         Volume(0) => "The volume of everything.",
         Volume(1) => "The menu and match music and the jingles.",
         Volume(2) => "The ball, the crowd, the weather and the menu sounds.",
@@ -297,6 +322,8 @@ fn about(o: Opt) -> &'static str {
         VoiceLanguage => "The players', the umpire's and the crowd's voices in another release's language, heard at once. Gameplay → Add Disc brings the languages in. Only you hear it: the match plays exactly the same, online too.",
         AddVoices if cfg!(target_os = "ios") => "Copies another release's voices into the game, then they're on Voice Language. In the Files app, put the European (Everybody's Tennis: English, French, Italian, German, Spanish, Japanese) or Japanese (Minna no Tennis) disc image in Hot Shots Tennis → voices, then choose Add Voices here. It takes a few seconds; afterwards the image can go.",
         SaveBugReport => "Saves one file to send in with a bug report: the last few sessions' button presses (the game records them as you play, nothing else), your settings, your mods and their versions, and the game's version. With it the bug can be played back exactly as it happened.",
+        ShareLog if cfg!(any(target_os = "ios", target_os = "android")) => "Sends the game's log as plain text files through the share sheet (mail, a messenger, a drive): this launch's and the one before's, so a crash's log is in it too. It may name your device's folders.",
+        ShareLog => "Opens the folder holding the game's log, hst-log.txt (this launch's) and hst-log-previous.txt (the one before's), to attach to a message or a bug report. A launch from a terminal logs there instead. It may name your folders.",
         AddVoices => "Choose the European (Everybody's Tennis: English, French, Italian, German, Spanish, Japanese) or Japanese (Minna no Tennis) disc image: the game copies its voices (about 25 MB a language) and they're on Voice Language. It takes a few seconds; afterwards the image can go.",
         Downloads => "Download mods' upscaled textures from the mod store (most of a mod's size).",
         AtOnce => "How many mods the mod store downloads side by side (Download all, or several installs). Auto: 3 on a computer, 2 in a browser, 1 on a phone; a browser keeps each one in memory until it's saved, so it allows fewer.",
@@ -306,9 +333,9 @@ fn about(o: Opt) -> &'static str {
         Renderer => "Auto: WebGPU when the browser has it, else WebGL2; the one in use shows in brackets, with Hardware (drawn by the graphics card) or Software (drawn by the CPU, much slower: turn on the browser's hardware acceleration). A change asks first: the page reloads into it.",
         Rendering => rendering_about(),
         Vibration => vibration_about(),
-        TouchLayout => "The on-screen buttons. Standard: Topspin, Slice and Lob in a curve under the right thumb, Pause and Camera at the top left, the emotes at the top right. Classic: the four buttons in a diamond, the small ones along the top.",
         TouchFixedStick => "On: the stick stays in its circle at the bottom left during a match too. Off: it comes to wherever your left thumb lands.",
         TouchEdit => "Drag the stick and the buttons where your thumbs want them, and size them. Tap one, then - or + to size it; Reset puts them back; Done saves, Back leaves them as they were.",
+        LoadingHints => "Look through all of the loading screen's hints, one at a time, whether you've seen them before a match or not. Left and right turn the page (or swipe, or tap the arrows); Back returns here.",
         MatchRumble => "Controllers rumble in a match: hard on a mistimed or framed hit, a short crisp tick on a sweet-spot hit, a thump when a hard serve lands (the receiver's, and softer the server's) and when the ball hits you. Your own controller only; never in replays.",
         MatchSpeed => "How many times a second the match moves on. 60 Hz is the US and Japanese game. 50 Hz is the European original (Everybody's Tennis), retimed by its makers for 50 Hz television: the same game at its own timing, from the European disc's data, so it shows once that disc is here (the game's own, or beside it). Online, the lobby always plays its host's speed.",
         InstantReplays => "On: the game shows its own instant replays of great points, and you can ask for the last point's replay after it ends. Asked Only: only the replays you ask for. Off: no replays at all. Online, the lobby plays its host's choice.",
@@ -316,8 +343,8 @@ fn about(o: Opt) -> &'static str {
         BaseDisc => "Which release's disc the game runs from: its menus and their text, its pictures, and the game Rules plays by default. The other releases' discs stay beside it, so Rules and Voice Language still offer them. A change asks first, then the game restarts on that disc (a disc image is copied in first, which takes a few seconds).",
         Rules => "Which release's game a match plays: the US one (Hot Shots Tennis) or the Japanese one (Minna no Tennis), an earlier build with a few rules of its own (no counters or special serves, a mistimed hard toss never strays, a different aim on lobs and smashes). A release shows once its disc is here: the game's own, or another release's disc in the same folder. Online, the lobby always plays its host's rules.",
         UpdateCheck => "Look for a newer version while the game runs. Ask: the main menu asks Update? the first time it finds one. Always: it installs by itself where it can (a phone's installer still asks you to confirm). Never: no looking.",
-        FewerShadows => "At Low shadows, only the players, the umpire and what shades the court cast: fewer draws. Off: Low casts as many as High.",
-        Advanced => "Switches that trade a little detail for speed on a slow device: the characters' mesh detail, fewer shadows, skipping what's off-screen.",
+        FewerShadows => "Which things cast a shadow at Low shadows. Players & Court: only the players, the umpire and what shades the court, which is faster. Everything: every figure and prop too, as at High. Works only when Shadows is Low; at any other setting it changes nothing.",
+        Advanced => "Switches that trade a little detail for speed on a slow device: how detailed the characters are, what casts Low shadows, whether off-screen things are drawn, and the life around the court.",
         Name => "Your name on your seats in an online lobby; a lobby you host is listed under it.",
         Relay => if cfg!(target_arch = "wasm32") {
             "The relay carries an online match when players can't connect directly: n0's public relays or your own for the internet; Off for this network only (no internet needed): codes go by copied link both ways. Every player in a lobby needs the same one."
@@ -534,6 +561,82 @@ fn bug_report_note() -> Option<String> {
     }
 }
 
+/// F146: the last Share Log press's outcome: the log's folder and its files, or why there's none.
+static SHARE_LOG: std::sync::Mutex<Option<Result<(std::path::PathBuf, Vec<std::path::PathBuf>), String>>> = std::sync::Mutex::new(None);
+
+/// F146: whether the last Share Log press opened Android's share sheet (iOS says so itself: [`ios_shared`]).
+static LOG_SHARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// F146: a Share Log press: the log files as they are, to the share sheet on a phone, else their folder opened.
+fn share_log() {
+    #[cfg(test)]
+    if let Some(data) = tests::BUG_REPORT_DATA.lock().unwrap().clone() {
+        return share_log_with(Ok(crate::bug_record::report::log_files(&data)));
+    }
+    share_log_with(crate::bug_record::log_files());
+}
+
+/// F146: shares (or on a computer shows) the log files `found` names; none there is a "Not shared" with the reason.
+fn share_log_with(found: Result<(std::path::PathBuf, Vec<std::path::PathBuf>), String>) {
+    let r = found.and_then(|(dir, files)| if files.is_empty() { Err(format!("there's no log in {} yet", home_tilde(&dir))) } else { Ok((dir, files)) });
+    match &r {
+        Ok((dir, files)) => {
+            bevy::log::info!("share log: {} file(s) in {}", files.len(), dir.display());
+            #[cfg(not(any(test, target_os = "ios", target_os = "android")))]
+            crate::modstore::open(&dir.to_string_lossy());
+            #[cfg(target_os = "android")]
+            LOG_SHARED.store(crate::android::share_all(files, "text/plain"), std::sync::atomic::Ordering::Relaxed);
+            #[cfg(target_os = "ios")]
+            crate::ios::share_all(files);
+            let _ = (dir, files);
+        }
+        Err(e) => bevy::log::warn!("share log: {e}"),
+    }
+    *SHARE_LOG.lock().unwrap() = Some(r);
+}
+
+/// F146: `dir` with the home folder as ~ (as the bug report's note shows it).
+fn home_tilde(dir: &std::path::Path) -> String {
+    let dir = dir.display().to_string();
+    match std::env::var("HOME").ok().filter(|h| h.len() > 1 && dir.starts_with(h.as_str())) {
+        Some(h) => format!("~{}", &dir[h.len()..]),
+        None => dir,
+    }
+}
+
+/// F146: the Share Log row's value: what ✕ does, or how the last press went.
+fn share_log_value() -> String {
+    let phone = cfg!(any(target_os = "ios", target_os = "android"));
+    match &*SHARE_LOG.lock().unwrap() {
+        None if phone => "Share".into(),
+        None => "Open folder".into(),
+        // (Android: only once its share sheet took the files; else the note says where they are)
+        Some(Ok(_)) if cfg!(target_os = "android") && !LOG_SHARED.load(std::sync::atomic::Ordering::Relaxed) => "Not shared".into(),
+        Some(Ok(_)) if phone => "Shared".into(),
+        Some(Ok(_)) => "Opened".into(),
+        Some(Err(_)) => "No log".into(),
+    }
+}
+
+/// F146: the side panel's line under Share Log: which files went where, or why none did.
+fn share_log_note() -> Option<String> {
+    match &*SHARE_LOG.lock().unwrap() {
+        None => None,
+        Some(Ok((dir, files))) => {
+            let names = files.iter().map(|f| f.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect::<Vec<_>>().join(" and ");
+            let dir = home_tilde(dir);
+            Some(if !cfg!(any(target_os = "ios", target_os = "android")) {
+                format!("{names} in {dir} (its folder is open). Attach them to your message.")
+            } else if LOG_SHARED.load(std::sync::atomic::Ordering::Relaxed) || cfg!(target_os = "ios") && ios_shared() {
+                format!("The share sheet opened with {names}.")
+            } else {
+                format!("Couldn't open the share sheet: the log is {names} in {dir}.")
+            })
+        }
+        Some(Err(e)) => Some(format!("Couldn't share it: {e}")),
+    }
+}
+
 /// A Menu Size value's word (`MENU_SIZES`: 0 Auto, else tenths).
 fn menu_size_name(t: u8) -> String {
     if t == 0 { "Auto".into() } else { format!("{}%", t as u32 * 10) }
@@ -560,7 +663,6 @@ fn choices(o: Opt) -> Vec<String> {
         _ if locked(o) => words(&["Off"]),
         Display => words(&["Fullscreen", "Window"]),
         SplitScreen => words(&["Vertical", "Horizontal"]),
-        TouchLayout => words(&["Standard", "Classic"]),
         Aspect => words(&ASPECTS[..aspect_choices()]),
         MenuSize => MENU_SIZES.iter().map(|&t| menu_size_name(t)).collect(),
         SafeArea => SAFE_AREAS.iter().map(|&m| safe_area_name(m)).collect(),
@@ -585,7 +687,11 @@ fn choices(o: Opt) -> Vec<String> {
         ReplaysPerPoint => crate::replay_choice::PER_POINT.into_iter().map(crate::replay_choice::per_point_name).collect(),
         BaseDisc => base_disc::bases().into_iter().map(|e| base_name(e).to_string()).collect(),
         Relay => super::online::RELAY_CHOICES.iter().map(|c| c.to_string()).collect(),
-        Advanced | AddVoices | SaveBugReport | Name | TouchEdit => Vec::new(),
+        Advanced | AddVoices | SaveBugReport | ShareLog | Name | TouchEdit | LoadingHints => Vec::new(),
+        // B1162: what each value does, not On/Off (off first, as On/Off)
+        FewerShadows => words(&["Everything", "Players & Court"]),
+        Cull => words(&["Draw", "Skip"]),
+        CourtLife => words(&["Hide", "Show"]),
         _ => words(&["Off", "On"]),
     }
 }
@@ -596,7 +702,7 @@ const LIST: usize = 3;
 
 /// B498: whether `o` opens a dropdown (a slider or a way in never does).
 pub(super) fn listed(o: Opt) -> bool {
-    !locked(o) && !matches!(o, Volume(_) | Advanced | AddVoices | SaveBugReport) && choices(o).len() >= LIST
+    !locked(o) && !matches!(o, Volume(_) | Advanced | AddVoices | SaveBugReport | ShareLog | LoadingHints) && choices(o).len() >= LIST
 }
 
 /// B498: a dropdown choice's short hint (the presets'), so Low and Phone tell apart without the side panel.
@@ -631,6 +737,11 @@ pub(super) fn net_delay_name(n: usize) -> String {
 /// B339: a Downloads at Once value's word (0 Auto).
 fn at_once_name(n: usize) -> String {
     if n == 0 { "Auto".into() } else { n.to_string() }
+}
+
+/// B1162: whether row `o` changes nothing at graphics `g` (Low Shadows From away from Low shadows): drawn greyed out.
+fn no_effect(g: &Graphics, o: Opt) -> bool {
+    o == FewerShadows && g.shadows != crate::graphics::Shadows::Low
 }
 
 fn on_off(on: bool) -> String {
@@ -720,7 +831,6 @@ impl Settings {
             Renderer => self.renderer = (self.renderer as isize + d).rem_euclid(RENDERERS.len() as isize) as u8,
             Rendering => self.software = !self.software,
             Vibration => self.vibration = !self.vibration,
-            TouchLayout => self.touch_classic = !self.touch_classic,
             TouchFixedStick => self.touch_fixed_stick = !self.touch_fixed_stick,
             MatchRumble => {
                 self.match_rumble = !self.match_rumble;
@@ -756,7 +866,7 @@ impl Settings {
             Mesh => g.mesh = cycle(&MESHES, g.mesh, d),
             // M180: changes only through its confirm popup (`Menu::switch_step`): the game restarts on the disc
             // F55: Name and Relay are `online.txt`'s (`Menu::online_row_step`)
-            Advanced | AddVoices | SaveBugReport | BaseDisc | Name | Relay | TouchEdit => {}
+            Advanced | AddVoices | SaveBugReport | ShareLog | BaseDisc | Name | Relay | TouchEdit | LoadingHints => {}
         }
     }
 
@@ -795,6 +905,7 @@ impl Settings {
         let g = &self.graphics;
         match o {
             TouchEdit => if locked(o) { "Off" } else { "Edit" }.into(),
+            LoadingHints => "View".into(),
             _ if locked(o) => "Off".into(),
             Display => if g.windowed { "Window" } else { "Fullscreen" }.into(),
             Aspect => ASPECTS[self.aspect as usize].into(),
@@ -812,8 +923,8 @@ impl Settings {
             Fps => fps_name(g.fps),
             Vsync => on_off(g.vsync),
             Original => on_off(g.original),
-            Cull => on_off(g.cull),
-            CourtLife => on_off(g.scenery),
+            Cull => if g.cull { "Skip" } else { "Draw" }.into(),
+            CourtLife => if g.scenery { "Show" } else { "Hide" }.into(),
             Mesh => format!("{} %", g.mesh),
             Shading => on_off(g.shading),
             Upscaled => on_off(self.upscaled_textures),
@@ -830,7 +941,6 @@ impl Settings {
             Renderer => RENDERERS[self.renderer as usize].1.into(),
             Rendering => crate::render_mode::MODES[self.software as usize].1.into(),
             Vibration => on_off(self.vibration),
-            TouchLayout => if self.touch_classic { "Classic" } else { "Standard" }.into(),
             TouchFixedStick => on_off(self.touch_fixed_stick),
             MatchRumble => on_off(self.match_rumble),
             Rules => crate::rules_choice::name(crate::rules_choice::chosen()).into(),
@@ -839,12 +949,13 @@ impl Settings {
             ReplaysPerPoint => crate::replay_choice::per_point_name(self.replays.per_point),
             BaseDisc => base_value(),
             UpdateCheck => ASK_VALUES.iter().find(|(a, _)| *a == self.updates()).unwrap().1.into(),
-            FewerShadows => on_off(g.fewer_shadows),
+            FewerShadows => if g.fewer_shadows { "Players & Court" } else { "Everything" }.into(),
             Advanced => ">".into(),
             // F55: `online.txt`'s, shown by `Menu::row_value`
             Name | Relay => String::new(),
             AddVoices => add_voices_value(),
             SaveBugReport => bug_report_value(),
+            ShareLog => share_log_value(),
         }
     }
 }
@@ -858,7 +969,7 @@ impl Menu {
     pub(super) fn step_page(&mut self, k: Press, out: &mut Vec<Effect>) {
         let o = page(self.screen).get(self.sel).copied().filter(|&o| !locked(o));
         // B411: Advanced is never picked (it opens its page); M165: nor Add Voices (it opens the file picker)
-        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | BaseDisc | TouchEdit)) {
+        if matches!(o, Some(Advanced | AddVoices | SaveBugReport | ShareLog | BaseDisc | TouchEdit | LoadingHints)) {
             self.editing = None;
         }
         // F55: Name and Relay are `online.txt`'s, not `Settings`' (`online::settings`)
@@ -924,8 +1035,20 @@ impl Menu {
             out.push(Effect::Sound(2));
             return;
         }
+        // F146: Share Log hands the log over at once
+        if k.ok && o == Some(ShareLog) {
+            share_log();
+            out.push(Effect::Sound(2));
+            return;
+        }
         if k.ok && o == Some(TouchEdit) {
             super::super::touch_pad::EDITING.store(true, std::sync::atomic::Ordering::Relaxed);
+            out.push(Effect::Sound(2));
+            return;
+        }
+        // F123: Loading Hints opens the Hint Viewer over the page, on its first hint
+        if k.ok && o == Some(LoadingHints) {
+            super::hints_page::open();
             out.push(Effect::Sound(2));
             return;
         }
@@ -1221,10 +1344,42 @@ fn scrolled(s: Screen, list: [f32; 4], n: usize, top: usize) -> f32 {
 }
 
 /// Row `i` of page `s`'s `n` in the list `list`, the rows scrolled to `top` ([`page_top`]); `None` off view.
+/// (B1091: the page draws [`row_at`], scrolled where a finger may have left it.)
+#[cfg(test)]
 pub(super) fn page_row(s: Screen, list: [f32; 4], n: usize, i: usize, top: usize) -> Option<[f32; 4]> {
+    row_at(s, list, n, i, scrolled(s, list, n, top))
+}
+
+/// B1091: how far (rows) page `m.screen`'s `n` rows in the list `list` stand scrolled up: where a finger's drag left
+/// them (`pointer::pull`), moved only to keep the chosen row in view; else as the cursor puts them ([`page_view`]).
+fn rows_up(d: &Draw, m: &Menu, list: [f32; 4], n: usize) -> f32 {
+    let s = m.screen;
+    let normal = scrolled(s, list, n, page_view(m));
     let more = if pinned(s) { 1.0 } else { 0.0 };
-    let at = place(s, i) - scrolled(s, list, n, top);
-    (at >= 0.0 && at + 1.0 <= rows_shown(list, n, more).0 + 1e-3).then(|| slot(list, n, more, at).0)
+    let (shown, pitch) = rows_shown(list, n, more);
+    if n == 0 || shown >= n as f32 + more {
+        return normal;
+    }
+    let (y, h) = room(list, n);
+    let sel = m.sel.min(n - 1);
+    let l = pointer::pull::List {
+        band: [list[0], y, list[2], h],
+        anchor: d.anchor,
+        per: 1.0 / pitch,
+        end: n as f32 + more - shown,
+        room: shown,
+        sel: (sel, place(s, sel), place(s, sel) + 1.0),
+    };
+    // (B1113: on a portrait view the page is drawn zoomed)
+    let z = zoom(&m.grid).1;
+    pointer::pull::zoomed(z.c, z.z, || pointer::pull::shift(Some(s), &l, normal))
+}
+
+/// B1091: row `i` of page `s`'s `n` in the list `list`, the rows scrolled up `up` rows; `None` unless all of it shows.
+fn row_at(s: Screen, list: [f32; 4], n: usize, i: usize, up: f32) -> Option<[f32; 4]> {
+    let more = if pinned(s) { 1.0 } else { 0.0 };
+    let at = place(s, i) - up;
+    (at >= -1e-3 && at + 1.0 <= rows_shown(list, n, more).0 + 1e-3).then(|| slot(list, n, more, at).0)
 }
 
 /// B840: the Settings page's first row on view after the cursor moves: the chosen row centred, held at the first and
@@ -1271,8 +1426,9 @@ fn view_from(m: &Menu, from: usize) -> usize {
 }
 
 /// B498: a pinned first row's "START HERE" label over it and the dashed divider under it.
-fn pin_marks(d: &mut Draw, list: [f32; 4], n: usize) {
-    let ([x, y, w, h], pitch) = slot(list, n, 1.0, 0.5);
+/// (B1091: the rows scrolled up `up` rows, half a row at most.)
+fn pin_marks(d: &mut Draw, list: [f32; 4], n: usize, up: f32) {
+    let ([x, y, w, h], pitch) = slot(list, n, 1.0, 0.5 - up);
     let soft = look::c(look::MUTED);
     let hs = (11.0 * PY).min(pitch * 0.4);
     d.text("START HERE", x + 16.0 * PX, y - pitch * 0.25 - hs / 2.0 - 1.0 * PY, hs, soft);
@@ -1320,7 +1476,7 @@ fn settings_bar(d: &mut Draw, m: &Menu, right: f32, reserve: f32) {
     let on = tabs.iter().position(|t| t.1 == TABS[tab(m.screen)].1);
     let x = if portrait { view[0] + look::MARGIN * PX } else { tab_end };
     let ty = if portrait { view[1] + look::TOP_BAR * PY } else { look::bar_y(view[1]) };
-    look::tabs(d, [x, ty, right - reserve * PX - x], &words, look::Tabs::Bar, on, None, Some((5, 6)), [false; 2], pointer::Act::Tab);
+    look::tabs(d, [x, ty, right - reserve * PX - x], &words, look::Tabs::Bar, on, None, (!super::title_bar::taps_only()).then_some((5, 6)), [false; 2], pointer::Act::Tab);
 }
 
 /// A panel `list`'s footnote under its rows, over a light rule (B558: over the select or the lobby, the host's
@@ -1399,11 +1555,23 @@ fn row_pill(d: &mut Draw, r @ [x, y, _, h]: [f32; 4], on: bool, label: &str, roo
 pub(super) fn drop_row(d: &mut Draw, r @ [x, y, w, h]: [f32; 4], i: usize, on: bool, label: &str, value: &str, open: bool) -> [f32; 4] {
     let vh = (h - 10.0 * PY).min(26.0 * PY);
     let vw = if value.chars().count() > 12 { 200.0f32 } else { 130.0 }.min(w * 0.4);
-    let vb = [x + w - vw - 5.0 * PX, y + (h - vh) / 2.0, vw, vh];
+    let vb = fit_value(d, r, [x + w - vw - 5.0 * PX, y + (h - vh) / 2.0, vw, vh], label, value, (h * 0.42).min(15.0 * PY));
     let size = row_pill(d, r, on, label, vb[0] - x - 30.0 * PX, false);
     drop_pill(d, vb, value, size, open, false);
     d.hit(r, pointer::Act::Row(i, pointer::OK));
     r
+}
+
+/// B1090a: a dropdown row's value pill `vb` widened leftwards to fit `value` whole at `size` ([`drop_pill`]'s words
+/// beside its ▼), as far as row `r`'s `label` stays whole beside it ([`row_pill`]'s room); never narrower than it was.
+fn fit_value(d: &Draw, [x, _, w, _]: [f32; 4], vb @ [_, y, vw, vh]: [f32; 4], label: &str, value: &str, size: f32) -> [f32; 4] {
+    let need = d.width(value, size) + size * 0.7 + 36.0 * PX;
+    let most = w - 35.0 * PX - d.width(label, size);
+    if need <= vw || most <= vw {
+        return vb;
+    }
+    let vw = need.min(most);
+    [x + w - vw - 5.0 * PX, y, vw, vh]
 }
 
 /// A page's name as its header says it (B411: Advanced's under Graphics).
@@ -1424,28 +1592,30 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     }
     let n0 = d.out.len();
     let (list, side) = chrome(d, m, opts.len(), page_name(m.screen), "Changes apply right away");
-    let top = page_view(m);
-    if pinned(m.screen) && top == 0 {
-        pin_marks(d, list, opts.len());
+    // B1091: the rows where a finger left them (in rows from the top), else as the cursor puts them
+    let up = rows_up(d, m, list, opts.len());
+    if pinned(m.screen) && up <= 0.5 {
+        pin_marks(d, list, opts.len(), up);
     }
     let more = if pinned(m.screen) { 1.0 } else { 0.0 };
     if rows_shown(list, opts.len(), more).0 < opts.len() as f32 + more {
         // the scroll bar beside the rows, as Controls'
         let (y, h) = room(list, opts.len());
         let x = list[0] + list[2] - (look::RIM + look::PAD + look::BAR) * PX;
-        let on_view = (0..opts.len()).filter(|&i| page_row(m.screen, list, opts.len(), i, top).is_some()).count();
-        look::scroll_bar(d, [x, y, look::BAR * PX, h], look::c(look::BLUE), on_view, opts.len(), top, opts.len() - on_view);
+        let on_view = (0..opts.len()).filter(|&i| row_at(m.screen, list, opts.len(), i, up).is_some()).count();
+        let first = (0..opts.len()).find(|&i| row_at(m.screen, list, opts.len(), i, up).is_some()).unwrap_or(0);
+        look::scroll_bar(d, [x, y, look::BAR * PX, h], look::c(look::BLUE), on_view, opts.len(), first, opts.len() - on_view);
     }
     let mut edit = None;
     let mut open = None;
     for (i, &o) in opts.iter().enumerate() {
-        let Some(r @ [x, y, w, h]) = page_row(m.screen, list, opts.len(), i, top) else { continue };
+        let Some(r @ [x, y, w, h]) = row_at(m.screen, list, opts.len(), i, up) else { continue };
         let on = i == m.sel;
         let vh = (h - 10.0 * PY).min(26.0 * PY);
         // (the Renderer's value carries the renderer running and Hardware/Software: room for "Auto (WebGPU, Hardware)")
         let vw = if o == Renderer || o == Rendering && rendering_running(m).is_some() { 200.0 } else { 130.0f32 }.min(w * 0.4);
         let vb = [x + w - vw - 5.0 * PX, y + (h - vh) / 2.0, vw, vh];
-        let size = row_pill(d, r, on, label(o), vb[0] - x - 30.0 * PX, locked(o));
+        let size = row_pill(d, r, on, label(o), vb[0] - x - 30.0 * PX, locked(o) || no_effect(&m.settings.graphics, o));
         if m.editing.is_none() {
             d.hit(r, pointer::Act::Row(i, pointer::OK));
         }
@@ -1471,18 +1641,20 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             value = format!("{value} ({running})");
         }
         let editing = on && m.editing.is_some() && !locked(o);
-        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | Name | TouchEdit) || o == BaseDisc && !listed(o) {
+        if matches!(o, Advanced | Rendering | AddVoices | SaveBugReport | ShareLog | Name | TouchEdit | LoadingHints) || o == BaseDisc && !listed(o) {
             // (a way in, not a value: no arrows; B707: Rendering's ✕ asks, ◀ ▶ do nothing)
             look::steps(d, vb, false, &value, size, locked(o), [false; 2]);
         } else if listed(o) {
-            // B498: a dropdown's pill: its value and a ▼ (▲ blue while its list is open)
+            // B498: a dropdown's pill: its value and a ▼ (▲ blue while its list is open); B1090a: as wide as its value
+            // needs where the row has room
             let shown = on && m.listing.is_some();
+            let vb = fit_value(d, r, vb, label(o), &value, size);
             drop_pill(d, vb, &value, size, shown, false);
             if shown {
                 open = Some((o, r));
             }
         } else if !editing {
-            look::steps(d, vb, false, &value, size, value == "Off" || locked(o), [true; 2]);
+            look::steps(d, vb, false, &value, size, value == "Off" || locked(o) || no_effect(&m.settings.graphics, o), [true; 2]);
         }
         if let Volume(k) = o {
             // B471: a white track in a dark outline, filled blue
@@ -1501,7 +1673,9 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     }
     if let Some(&o) = opts.get(m.sel) {
         let preset = matches!(o, Scale | Shadows | Msaa | Fps | Vsync | Original | Mesh | FewerShadows | Cull | Shading | CourtLife);
-        let note = if preset {
+        let note = if no_effect(&m.settings.graphics, o) {
+            "Changes nothing now: Shadows isn't Low. Set by Preset; changing it switches Preset to Custom."
+        } else if preset {
             "Set by Preset. Changing it switches Preset to Custom."
         } else if o == MenuSize {
             if super::touch_page() { "Auto picks a size that reads well at this screen's size. The match HUD keeps its size." } else { "Auto is 100%, 80% on screens taller than 1440 px. The match HUD keeps its size." }
@@ -1525,6 +1699,9 @@ pub(super) fn page_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         // T35: where the bug report went, or why it didn't
         let report = if o == SaveBugReport { bug_report_note() } else { None };
         let note = report.as_deref().unwrap_or(note);
+        // F146: where the log went, or why it didn't
+        let log = if o == ShareLog { share_log_note() } else { None };
+        let note = log.as_deref().unwrap_or(note);
         // the other discs' languages, where they aren't all here yet (not the browser: it can't add one)
         let more = !cfg!(target_arch = "wasm32") && o == VoiceLanguage && crate::voices::available().len() < crate::voices::LANGS.len();
         let note = if more { "More languages: add the European or Japanese disc under Gameplay → Add Disc." } else { note };
@@ -1842,6 +2019,29 @@ pub(super) fn controls_top(m: &Menu) -> usize {
     if m.sel < n { top.min(m.sel).max((m.sel + 1).saturating_sub(shown)) } else { top }
 }
 
+/// B1113: how far (rows) the Controls table's `n` rows stand scrolled up: where a finger's drag left them
+/// (`pointer::pull`), moved only to keep the chosen row in view; else as the cursor puts them ([`controls_top`]).
+fn controls_up(d: &Draw, m: &Menu, t: &Table, n: usize) -> f32 {
+    let normal = controls_top(m) as f32;
+    let shown = t.shown.min(n);
+    if shown >= n {
+        return normal;
+    }
+    // (Reset and Swap: no row of the table to show)
+    let sel = if m.sel < n { (m.sel, m.sel as f32, m.sel as f32 + 1.0) } else { (m.sel, f32::INFINITY, f32::NEG_INFINITY) };
+    let l = pointer::pull::List { band: [t.rows[0], t.rows[1], t.rows[2], t.pitch * shown as f32], anchor: d.anchor, per: 1.0 / t.pitch, end: (n - shown) as f32, room: shown as f32, sel };
+    // (on a portrait view the page is drawn zoomed)
+    let z = zoom(&m.grid).1;
+    pointer::pull::zoomed(z.c, z.z, || pointer::pull::shift(Some(m.screen), &l, normal))
+}
+
+/// B1113: the Controls table's row for action `i` of `n`, the rows scrolled up `up` rows; `None` unless all of it shows.
+fn controls_row(t: &Table, n: usize, i: usize, up: f32) -> Option<[f32; 4]> {
+    let at = i as f32 - up;
+    let [x, y, w, _] = t.rows;
+    (at >= -1e-3 && at + 1.0 <= t.shown.min(n) as f32 + 1e-3).then_some([x, y + t.pitch * at, w, t.pitch - look::ROW_GAP * PY])
+}
+
 /// B609: the pointer's row index of the Controls table's cell: action `a`'s Controller (`keys` false) or Keyboard &
 /// mouse cell; past every action, the Reset button.
 pub(super) fn controls_cell(a: usize, keys: bool) -> usize {
@@ -1917,16 +2117,18 @@ pub(super) fn controls_layout(d: &mut Draw, m: &Menu, bind: &controls::Bindings,
     }
     let waiting = m.rebinding.is_some();
     let style = legend::pad_style_shown();
-    let top = controls_top(m);
     let shown = t.shown.min(n);
-    for (j, i) in (top..top + shown).enumerate() {
-        let r @ [x, y, _, h] = t.row(j);
+    // B1113: the rows where a finger's drag left them (pixel for pixel), else as the cursor puts them
+    let up = controls_up(d, m, &t, n);
+    let top = up.ceil() as usize;
+    for (i, name) in names.iter().enumerate() {
+        let Some(r @ [x, y, _, h]) = controls_row(&t, n, i, up) else { continue };
         let on = i == m.sel;
         look::button(d, r, on);
         let (label, cells) = t.cells(r);
         let size = (h * 0.4).min(16.0 * PY);
         let ink = if on { look::c(look::INK) } else { WHITE };
-        d.text(&roster::ellipsis(d, &names[i], size, label - 20.0 * PX), x + 16.0 * PX, y + (h - size) / 2.0, size, ink);
+        d.text(&roster::ellipsis(d, name, size, label - 20.0 * PX), x + 16.0 * PX, y + (h - size) / 2.0, size, ink);
         for (k, b) in cells.into_iter().enumerate() {
             let keys = k == 1;
             let chosen = on && m.keys_tab == keys;
@@ -1954,7 +2156,8 @@ pub(super) fn controls_layout(d: &mut Draw, m: &Menu, bind: &controls::Bindings,
         d.hit([x, y, label, h], pointer::Act::Row(controls_cell(i, m.keys_tab), pointer::OK));
     }
     if n > shown {
-        look::scroll_bar(d, t.bar, look::c(look::BLUE), shown, n, top, n - shown);
+        let on_view = (0..n).filter(|&i| controls_row(&t, n, i, up).is_some()).count();
+        look::scroll_bar(d, t.bar, look::c(look::BLUE), on_view, n, top.min(n - on_view), n - on_view);
     }
     let foot = if m.sel == n + 1 {
         "Swaps every controller's Cross and Circle (A and B): OK / Back in the menus, Topspin / Slice in a match. Saved to controls.txt."
@@ -2197,7 +2400,7 @@ mod tests {
             }
             // (B707: Rendering asks first: `rendering_asks_first`; M165: Add Voices opens the picker: `add_voices_row`;
             // F55: Name and Relay are online.txt's: `online::settings`' tests)
-            if matches!(o, Rendering | AddVoices | SaveBugReport | Name | Relay) {
+            if matches!(o, Rendering | AddVoices | SaveBugReport | ShareLog | Name | Relay | LoadingHints) {
                 continue;
             }
             // (added3: Voice Language with only the disc's voices has nothing to change to: `voice_language_row`)
@@ -2506,7 +2709,7 @@ mod tests {
     #[test]
     fn choices_are_each_rows_own_values() {
         let all = [DISPLAY, &[Display, Renderer], GRAPHICS, ADVANCED, SOUND, MODS, GAMEPLAY].concat();
-        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | Name | Relay | TouchEdit)) {
+        for o in all.into_iter().filter(|o| !matches!(o, Volume(_) | Preset | Advanced | AddVoices | SaveBugReport | ShareLog | Name | Relay | TouchEdit | LoadingHints)) {
             let mut s = Settings::default();
             let want = choices(o);
             let seen: Vec<_> = (0..want.len()).map(|_| (s.value(o), s.step(o, 1)).0).collect();
@@ -2630,7 +2833,7 @@ mod tests {
         let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         *BUG_REPORT.lock().unwrap() = None;
         let rows = [GAMEPLAY, GAMEPLAY_60, GAMEPLAY_BASE, GAMEPLAY_60_BASE];
-        assert!(rows.iter().all(|r| r.last() == Some(&SaveBugReport)));
+        assert!(rows.iter().all(|r| r[r.len() - 2..] == [SaveBugReport, ShareLog]), "F146: Share Log right after it");
         assert!(choices(SaveBugReport).is_empty() && !listed(SaveBugReport) && !fixed(SaveBugReport));
         let i = page(Screen::Gameplay).iter().position(|&o| o == SaveBugReport).unwrap();
         let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
@@ -2643,6 +2846,43 @@ mod tests {
         assert!(m.editing.is_none() && m.settings == was && fx.contains(&Effect::Sound(2)), "{fx:?}");
         assert_eq!(m.settings.value(SaveBugReport), "Not saved");
         assert!(bug_report_note().is_some_and(|n| n.contains("no data folder")));
+    }
+
+    /// F146: Gameplay's Share Log row, right after Save Bug Report (neither in the browser): a button like it, never picked
+    /// or changed with ◀ ▶; ✕ hands over the log files that are there, this launch's first, or says there's none.
+    #[test]
+    fn share_log_row() {
+        let _turn = BUG_REPORT_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        *SHARE_LOG.lock().unwrap() = None;
+        assert!(choices(ShareLog).is_empty() && !listed(ShareLog) && !fixed(ShareLog));
+        let data = std::env::temp_dir().join(format!("hst-f146-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        *BUG_REPORT_DATA.lock().unwrap() = Some(data.clone());
+        let i = page(Screen::Gameplay).iter().position(|&o| o == ShareLog).unwrap();
+        let mut m = Menu { screen: Screen::Gameplay, sel: i, ..default() };
+        let was = m.settings;
+        let phone = cfg!(any(target_os = "ios", target_os = "android"));
+        assert_eq!(m.settings.value(ShareLog), if phone { "Share" } else { "Open folder" });
+        assert!(share_log_note().is_none());
+        for k in [Press { right: true, ..default() }, Press { left: true, ..default() }] {
+            assert!(m.step(Dev::Keys, k).is_empty() && m.settings == was);
+        }
+        // no log yet: nothing to share, and the note says so
+        let fx = m.step(Dev::Keys, press(|k| &mut k.ok));
+        assert!(m.editing.is_none() && m.settings == was && fx.contains(&Effect::Sound(2)), "{fx:?}");
+        assert_eq!(m.settings.value(ShareLog), "No log");
+        assert!(share_log_note().is_some_and(|n| n.contains("no log")), "{:?}", share_log_note());
+        // both logs: both go, as plain .txt files
+        std::fs::write(data.join("hst-log.txt"), "now\n").unwrap();
+        std::fs::write(data.join("hst-log-previous.txt"), "before\n").unwrap();
+        m.step(Dev::Keys, press(|k| &mut k.ok));
+        assert_eq!(m.settings.value(ShareLog), if phone { "Shared" } else { "Opened" });
+        let note = share_log_note().unwrap();
+        assert!(note.contains("hst-log.txt and hst-log-previous.txt"), "{note}");
+        assert!(matches!(&*SHARE_LOG.lock().unwrap(), Some(Ok((d, f))) if *d == data && *f == [data.join("hst-log.txt"), data.join("hst-log-previous.txt")]));
+        *BUG_REPORT_DATA.lock().unwrap() = None;
+        std::fs::remove_dir_all(&data).unwrap();
     }
 
     /// B962: two Save Bug Report presses in a row each write a report of their own, and the row shows the second.
@@ -2963,11 +3203,42 @@ mod tests {
         crate::replay_choice::choose(Default::default());
     }
 
+    /// B1090a: a dropdown's value pill grows leftwards to fit its value whole, as far as the row's label stays whole
+    /// beside it, and never shrinks below the width it was given.
+    #[test]
+    fn a_dropdown_pill_fits_its_value_where_the_row_has_room() {
+        let text = pointer::tests::text_with_mods(0);
+        let d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Default::default(), hits: Vec::new(), outside: None, clock: 0.0 };
+        let size = 12.0;
+        let room = |vb: [f32; 4]| vb[2] - size * 0.7 - 34.0 * PX;
+        let given = |w: f32| [w - 130.0 - 5.0 * PX, 2.0, 130.0, 20.0];
+        for (w, value) in [(400.0, "Random each round"), (400.0, "a court with a very long name"), (300.0, "a court with a very long name"), (200.0, "Short")] {
+            let vb = fit_value(&d, [0.0, 0.0, w, 30.0], given(w), "Courts", value, size);
+            assert!(vb[2] >= 130.0, "{w} {value}");
+            assert!((vb[0] + vb[2] - (w - 5.0 * PX)).abs() < 1e-3, "right edge kept: {w} {value}");
+            // the label whole in row_pill's room
+            assert!(d.width("Courts", size) <= vb[0] - 30.0 * PX + 1e-3, "{w} {value}");
+            let fits = d.width(value, size) <= room(vb);
+            let wanted = d.width(value, size) + size * 0.7 + 36.0 * PX;
+            assert!(fits || wanted > w - 35.0 * PX - d.width("Courts", size), "{w} {value}: cut with room to spare");
+        }
+        assert_eq!(fit_value(&d, [0.0, 0.0, 400.0, 30.0], given(400.0), "Courts", "Short", size), given(400.0));
+    }
+
+    /// F137: the Classic touch layout is gone: an old `touch_layout = classic` line loads as the default pad and is
+    /// never written back.
+    #[test]
+    fn touch_layout_classic_line_is_ignored() {
+        let old = Settings::parse("touch_layout = classic\n");
+        assert_eq!(old, Settings::parse(""));
+        assert!(!old.text().contains("touch_layout"));
+    }
+
     /// F109: on a touch screen Settings ends with a Touch Controls tab holding the pad's rows (Vibration last; only
     /// Vibration in the browser), and Gameplay keeps none of them; without touch there's no such tab or page.
     #[test]
     fn touch_controls_page() {
-        let want: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchLayout, TouchFixedStick, TouchEdit, Vibration] };
+        let want: &[Opt] = if cfg!(target_arch = "wasm32") { &[Vibration] } else { &[TouchFixedStick, TouchEdit, Vibration] };
         assert_eq!(touch_rows(true), want);
         assert!(touch_rows(false).is_empty());
         let on = tabs_on(true);
@@ -2978,7 +3249,28 @@ mod tests {
             assert!(rows.iter().all(|o| !want.contains(o)), "{rows:?}");
         }
         assert_eq!(page(Screen::TouchControls), touch_rows(super::super::touch_page()));
+        // B1084: played by touch, no Key Hints; no Button Icons either until a controller is pressed
+        assert_eq!(display_rows(false, false), DISPLAY);
+        assert_eq!(display_rows(false, true), DISPLAY);
+        let rows = |o| [display_rows(true, false).contains(&o), display_rows(true, true).contains(&o)];
+        assert_eq!(rows(KeyHints), [false, false]);
+        assert_eq!(rows(ButtonIcons), [true, false]);
+        assert_eq!(display_rows(true, true).len() + 2, DISPLAY.len());
         assert_eq!(page_name(Screen::TouchControls), "Touch Controls");
+    }
+
+    /// B1144: the pause's Settings (a match on) have no Touch Controls tab or rows, even on a touch screen; the main
+    /// menu's Settings keep them there.
+    #[test]
+    fn no_touch_controls_over_a_match() {
+        assert!(touch_tab(true, false));
+        assert!(!touch_tab(true, true));
+        assert!(!touch_tab(false, false));
+        let paused = tabs_on(touch_tab(true, true));
+        assert!(paused.iter().all(|t| t.1 != Screen::TouchControls));
+        assert!(paused.iter().any(|t| t.1 == Screen::Gameplay));
+        assert!(touch_rows(touch_tab(true, true)).is_empty());
+        assert!(tabs_on(touch_tab(true, false)).iter().any(|t| t.1 == Screen::TouchControls));
     }
 
     /// F110: Edit Touch Layout isn't locked on a touch screen (the pad on show) with no match on (none runs in a
@@ -2990,5 +3282,49 @@ mod tests {
         assert!(locked_with(TouchEdit, false));
         assert_eq!(locked(TouchEdit), !super::super::super::touch_pad::shown());
         assert!(!about(TouchEdit).contains("pause"));
+    }
+}
+
+/// B1162: the Advanced switches read as what they do, not On/Off; Fewer Shadows only matters at Low shadows.
+#[cfg(test)]
+mod advanced_words_tests {
+    use super::super::Graphics;
+    use super::*;
+    use crate::graphics::Shadows;
+
+    #[test]
+    fn advanced_switches_say_what_they_do() {
+        assert_eq!(label(FewerShadows), "Low Shadows From");
+        assert_eq!(label(Cull), "Off-Screen Things");
+        for o in [FewerShadows, Cull, CourtLife] {
+            let c = choices(o);
+            assert!(!c.iter().any(|c| c == "On" || c == "Off"), "{o:?}: {c:?}");
+        }
+        assert_eq!(choices(FewerShadows), ["Everything", "Players & Court"]);
+        assert_eq!(choices(Cull), ["Draw", "Skip"]);
+        assert_eq!(choices(CourtLife), ["Hide", "Show"]);
+        let mut s = Settings { graphics: Graphics::HIGH, ..Default::default() };
+        assert_eq!((s.value(FewerShadows).as_str(), s.value(Cull).as_str()), ("Everything", "Draw"));
+        s.graphics = Graphics::DEFAULT;
+        assert_eq!((s.value(FewerShadows).as_str(), s.value(Cull).as_str()), ("Players & Court", "Skip"));
+        // every About names the setting's values and says what each gives
+        for o in [FewerShadows, Cull, CourtLife] {
+            assert!(choices(o).iter().all(|c| about(o).contains(c)), "{o:?}: {}", about(o));
+        }
+        // the Preset's text names the presets and the rows as the page shows them
+        for n in Graphics::PRESETS.iter().map(|p| p.0).chain([label(FewerShadows), label(Cull), label(CourtLife)]) {
+            assert!(about(Preset).contains(n), "{n}: {}", about(Preset));
+        }
+    }
+
+    #[test]
+    fn fewer_shadows_greys_out_off_low() {
+        let mut g = Graphics::HIGH;
+        for (sh, dim) in [(Shadows::Off, true), (Shadows::Low, false), (Shadows::High, true), (Shadows::Original, true)] {
+            g.shadows = sh;
+            assert_eq!(no_effect(&g, FewerShadows), dim, "{sh:?}");
+            assert!(!no_effect(&g, Cull));
+        }
+        assert!(about(FewerShadows).contains("only when Shadows is Low"), "{}", about(FewerShadows));
     }
 }

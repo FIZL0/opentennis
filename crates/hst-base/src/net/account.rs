@@ -6,8 +6,8 @@
 //!
 //! The code is kept in `account.txt` (the per-user folder; the browser's storage). The profile's name also goes on a
 //! record of the account's own on the pkarr relay (the same relays the boards use), written with the account's key:
-//! a second install that enters the code takes the name from there. Campaign progress and stats stay in their own
-//! files on each install (the cloud save is a separate step). Without a code nothing changes: the boards key a
+//! a second install that enters the code takes the name from there. Campaign progress and stats go in the account's
+//! cloud save (`cloud_save`), locked with a key from the code. Without a code nothing changes: the boards key a
 //! player's entries by the random id the Daily keeps, unsigned, as before.
 
 use data_encoding::BASE64URL_NOPAD;
@@ -93,6 +93,11 @@ impl Account {
     /// The ID's tag, as the boards show it beside the name.
     pub fn tag(&self) -> String {
         tag(&self.id())
+    }
+
+    /// F114: the key's secret and public halves, for the cloud save's box and its lock (`cloud_save`).
+    pub(super) fn halves(&self) -> ([u8; 32], [u8; 32]) {
+        (self.key.to_bytes(), *self.key.public().as_bytes())
     }
 }
 

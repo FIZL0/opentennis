@@ -190,7 +190,9 @@ pub(super) fn draw(d: &mut Draw, text: &str, at: usize, hand_x: f32, look: Look)
         let k = SPACE + i;
         let rect = [x + 12.0 + i as f32 * (ww + g), wy, ww, kh];
         d.box3(rect, 6.0, [Some(INK), Some(if k == at { WHITE } else { LIGHT }), Some(if k == at { GOLD } else { [70.0, 66.0, 76.0] })], 128.0);
-        d.label(word, rect[0] + ww / 2.0, rect[1] + 7.0, 13.0, ww - 8.0, if k == at { INK } else { WHITE });
+        // B1072: Delete's □ (Tab) and Done's Start (Enter) before their words
+        let key = [None, super::look::act_glyph(super::legend::Act::Page), None, super::look::act_glyph(super::legend::Act::Go)][i];
+        super::look::keyed_words(d, rect, key, word, 13.0, if k == at { INK } else { WHITE });
         d.hit(rect, Act::Row(k, OK));
         if k == at {
             hand = Some(rect);

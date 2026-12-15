@@ -33,6 +33,25 @@ pub(crate) struct AudioOutput {
     // HST (B677): where the opener thread leaves the next sink; `None` while no opener runs
     #[cfg(not(target_arch = "wasm32"))]
     reopening: Option<Arc<Mutex<Option<Opened>>>>,
+    // HST (T164a): opened with `AudioPlugin::no_output`: stays without a device, never reopened
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    closed: bool,
+}
+
+impl AudioOutput {
+    /// HST (T164a): no device, and none opened later (`AudioPlugin::no_output`)
+    pub(crate) fn closed() -> Self {
+        Self {
+            stream: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            lost: Arc::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pulled: (Arc::default(), 0, std::time::Instant::now()),
+            #[cfg(not(target_arch = "wasm32"))]
+            reopening: None,
+            closed: true,
+        }
+    }
 }
 
 impl Default for AudioOutput {
@@ -54,6 +73,7 @@ impl Default for AudioOutput {
             pulled: (pulls, 0, std::time::Instant::now()),
             #[cfg(not(target_arch = "wasm32"))]
             reopening: None,
+            closed: false,
         }
     }
 }
@@ -121,7 +141,10 @@ fn open_default_sink(fallback: bool) -> Option<Opened> {
     // ponytail: fixed 512; make it a setting if a device crackles at this size
     let default = DeviceSinkBuilder::from_default_device()
         .and_then(|b| {
-            b.with_buffer_size(rodio::cpal::BufferSize::Fixed(512))
+            // HST (PortMaster): AUDIO_FRAMES sets the period; slow handhelds' ALSA (AmberELEC) can't recover
+            // from the underruns 512 frames give and the stream dies
+            let frames = std::env::var("AUDIO_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(512);
+            b.with_buffer_size(rodio::cpal::BufferSize::Fixed(frames))
                 .with_error_callback(callback.clone())
                 .open_stream()
         })
@@ -182,6 +205,9 @@ pub(crate) fn reopen_audio_output(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let output = &mut *audio_output;
+        if output.closed {
+            return;
+        }
         if output.stream.is_some() {
             let (pulls, seen, at) = &mut output.pulled;
             let now = pulls.load(Ordering::Relaxed);

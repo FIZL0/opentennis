@@ -67,3 +67,27 @@ fn continue_opens_the_list_first() {
     assert_eq!(m.saved.list[0].refusal.as_deref(), Some("Can't read it"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn text() -> Text {
+    Text { msg: Vec::new(), glyphs: Default::default(), grades: [[0; 5]; 14], style: [0; 14], hands: [1.0; 14], ranks: Vec::new(), mods: Vec::new() }
+}
+
+/// B1070: a save's card wears the costumes its players picked: a save with outfits [2, 1] draws those costumes' faces
+/// and asks `previews.rs` to bake and read them, not each character's first.
+#[test]
+fn faces_wear_the_saved_outfits() {
+    let mut m = with_saves(1);
+    m.saved.open = true;
+    let plain = super::match_card::of_save(&m, &text(), &m.saved.list[0]);
+    m.saved.list[0].head.setup.outfits = vec![2, 1];
+    let worn = super::match_card::of_save(&m, &text(), &m.saved.list[0]);
+    assert_ne!(plain.score, worn.score, "the card's faces follow the saved outfits");
+    let faces: Vec<(Who, usize)> = worn.score.unwrap().players.into_iter().map(|p| p.0).collect();
+    assert_eq!(faces, [(Who::Disc(6), 2), (Who::Disc(11), 1)]);
+    assert_eq!(m.save_picks(), [(Who::Disc(6), 2), (Who::Disc(11), 1)]);
+    // previews bakes and reads those costumes while the screen is up
+    assert_eq!(crate::play::main_menu::previews::worn_keys(&m), [(Who::Disc(6), 2), (Who::Disc(11), 1)]);
+    // costume 0 is the plain face, read as before
+    m.saved.list[0].head.setup.outfits = vec![0, 1];
+    assert_eq!(crate::play::main_menu::previews::worn_keys(&m), [(Who::Disc(11), 1)]);
+}

@@ -1,4 +1,5 @@
 use super::*;
+use super::super::{legend, look};
 
 pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let _room = UnderHeader::set(m);
@@ -49,7 +50,9 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
                 let dim = i == 2 && crate::net::relay_url(&m.net.entry).is_err();
                 d.pill_at([x, y, w, kh], [[30.0; 3], WHITE, if on { ON } else { OFF }], 128.0);
                 d.hit([x, y, w, kh], Act::Row(keys.len() + i, OK));
-                d.centred(l, x + w / 2.0, y + (kh - 24.0) / 2.0, 24.0, if on && !dim { WHITE } else if dim { [60.0; 3] } else { [100.0; 3] });
+                // B1072: Delete's □ (Tab) and Back's ○ (Esc) before their words
+                let key = [look::act_glyph(legend::Act::Page), None, None, look::act_glyph(legend::Act::Back)][i];
+                look::keyed_words(d, [x, y, w, kh], key, l, 24.0, if on && !dim { WHITE } else if dim { [60.0; 3] } else { [100.0; 3] });
             }
             d.scale_since(mark, [320.0, 72.0 + dy], s);
             let info = match () {
@@ -119,7 +122,8 @@ pub(in crate::play::main_menu) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
             if let Some(k) = m.items().iter().position(|it| *it == Item::Button("Leave")) {
                 let r = [250.0, 330.0, 140.0, 30.0];
                 d.pill_at(r, [super::super::INK, if m.sel == k { super::super::GOLD } else { WHITE }, [90.0, 104.0, 80.0]], 128.0);
-                d.label("Leave lobby", 320.0, r[1] + 6.0, 16.0, 120.0, super::super::INK);
+                // B1072: ○ (Esc) leaves too: its key before the words
+                look::keyed_words(d, r, look::act_glyph(legend::Act::Back), "Leave lobby", 16.0, super::super::INK);
                 d.hit(r, Act::Row(k, OK));
             }
         }

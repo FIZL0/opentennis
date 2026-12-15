@@ -143,6 +143,37 @@ impl Last {
     pub fn dev(self) -> Option<Entity> {
         if let Last::Pad(e) = self { Some(e) } else { None }
     }
+
+    /// B1096: the device before anything is pressed: a touch build's finger, else the keyboard.
+    pub fn start(touch: bool) -> Last {
+        if touch { Last::Touch } else { Last::Keys }
+    }
+}
+
+/// B1096: a touch build (the phone apps, a browser played by touch, or touch controls forced on with HST_TOUCH): its
+/// touch pad's own buttons are the cue, so it starts as Touch and a match draws no button hints.
+pub fn touch_build() -> bool {
+    super::touch_pad::on() || mobile()
+}
+
+/// B1084: the device last used was the touch screen (a touch build starts so, `Last::start`), as [`note_touch`] last
+/// saw it: then the screens draw no button art, since the touch buttons carry their own labels; a controller pressed
+/// since (or the keyboard, where it counts) brings the art back. `HST_LEGEND` (shots) keeps the art.
+pub fn touch_now() -> bool {
+    TOUCH_NOW.load(Ordering::Relaxed) && forced().is_none()
+}
+
+/// B1084: whether a match's button hints (the camera hint, the replay chips) stand down for the touch pad's own
+/// buttons: the device last used is the touch screen; with no device known yet, a touch build.
+pub fn by_touch(last: Option<&Last>) -> bool {
+    last.map_or_else(touch_build, |l| *l == Last::Touch)
+}
+
+static TOUCH_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// B1084: keeps [`touch_now`] up with the device last used.
+fn note_touch(last: Res<Last>) {
+    TOUCH_NOW.store(*last == Last::Touch, Ordering::Relaxed);
 }
 
 impl Legend {
@@ -281,7 +312,8 @@ pub fn last_style() -> Style {
 /// B383: the Mods page's button art, as the legend draws it in `style`: 0 / 1 the kind switch (L2 / R2, ZL / ZR,
 /// LT / RT; the keyboard's 1 / 3), 2 ✕ (Enter), 3 △ and 4 □ (their keys) for the detail panel's buttons; B448: 5 / 6
 /// L1 / R1 (Q / E) round the Settings tabs and a stepped pill, 7 Select (C) on the Mods filter pill; F81: 8 L3 (M) on
-/// the Mode button ([`MODE_GLYPH`]).
+/// the Mode button ([`MODE_GLYPH`]); B1072: 9 ○ (Esc), 10 Start (N) and 11 Start (Enter) for the menus' button pills
+/// ([`BACK_GLYPH`], [`NAME_GLYPH`], [`GO_GLYPH`]).
 fn page_glyphs(style: Style) -> Vec<Glyph> {
     let it = |a: Act| Item { keys: menu_keys(a, &Bindings::default(), false), ..item(a, "", &[]) };
     let mut v = glyphs(style, &it(Act::Kind));
@@ -294,14 +326,23 @@ fn page_glyphs(style: Style) -> Vec<Glyph> {
     v.extend(lr);
     v.extend(glyphs(style, &it(Act::Hand)).into_iter().take(1));
     v.extend(glyphs(style, &it(Act::Mode)).into_iter().take(1));
+    for a in [Act::Back, Act::Name, Act::Go] {
+        v.extend(glyphs(style, &it(a)).into_iter().take(1));
+    }
     v
 }
 
 /// The number of [`page_glyphs`] (`Tex::Glyph(style, i)` for `i` below it).
-pub const PAGE_GLYPHS: usize = 9;
+pub const PAGE_GLYPHS: usize = 12;
 
 /// F81: the Mode button's L3 / M art (`Tex::Glyph(style, MODE_GLYPH)`).
 pub const MODE_GLYPH: u8 = 8;
+
+/// B1072: ○ / Esc's art (`Tex::Glyph(style, BACK_GLYPH)`), Start / N's ([`NAME_GLYPH`]) and Start / Enter's
+/// ([`GO_GLYPH`]).
+pub const BACK_GLYPH: u8 = 9;
+pub const NAME_GLYPH: u8 = 10;
+pub const GO_GLYPH: u8 = 11;
 
 /// B291: pad button `b`'s icon in `style` (the Controls page's Controller tab): its face button, shoulder, d-pad arm,
 /// stick click or Select / Start / home, named as the legend names them.
@@ -947,9 +988,10 @@ pub fn plugin(app: &mut App) {
         .init_resource::<Drawn>()
         .init_resource::<Chips>()
         .init_resource::<Buttons>()
-        .insert_resource(Last::Keys)
+        .insert_resource(Last::start(touch_build()))
         .add_systems(Startup, (setup, bake_buttons))
         .add_systems(PreUpdate, (track, note_pads).after(bevy::input::InputSystems))
+        .add_systems(PreUpdate, note_touch.after(track))
         .add_systems(PostUpdate, draw.before(bevy::ui::UiSystems::Layout))
         .add_systems(Update, bake_buttons.run_if(swap_changed));
 }
@@ -957,6 +999,16 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B1084: a match's button hints follow the device last used: off after a touch, back for a controller or the
+    /// keyboard pressed since, even on a touch build.
+    #[test]
+    fn match_hints_follow_the_last_device() {
+        assert!(by_touch(Some(&Last::Touch)));
+        assert!(!by_touch(Some(&Last::Pad(Entity::PLACEHOLDER))), "a controller on a phone gets its hints");
+        assert!(!by_touch(Some(&Last::Keys)));
+        assert_eq!(by_touch(None), touch_build());
+    }
 
     /// B291: every bindable pad button and each stick direction has its own baked icon, past the page glyphs, in every
     /// style; PlayStation's face buttons say their shapes.

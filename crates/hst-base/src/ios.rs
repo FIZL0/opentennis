@@ -475,8 +475,15 @@ extern "C" fn open_on_main(ctx: *mut std::ffi::c_void) {
 /// B873: opens the share sheet (`UIActivityViewController`) with `file`, one of the game's files (Settings → Save Bug
 /// Report's zip): Mail, Messages, AirDrop, Save to Files. On the main thread, over whatever the game's window shows.
 pub fn share(file: &std::path::Path) {
+    share_all(&[file.to_path_buf()]);
+}
+
+/// F146: the share sheet with several of the game's files at once (Settings → Share Log: `hst-log.txt` and
+/// `hst-log-previous.txt`), as [`share`].
+pub fn share_all(files: &[std::path::PathBuf]) {
     SHARED.store(false, std::sync::atomic::Ordering::Relaxed);
-    let ctx = Box::into_raw(Box::new(file.to_string_lossy().into_owned())).cast();
+    let paths: Vec<String> = files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
+    let ctx = Box::into_raw(Box::new(paths)).cast();
     // SAFETY: the main queue lives for the process; `share_on_main` takes the box back
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, ctx, share_on_main) };
 }
@@ -500,10 +507,11 @@ struct Rect {
 
 extern "C" fn share_on_main(ctx: *mut std::ffi::c_void) {
     type Id = *mut std::ffi::c_void;
-    // SAFETY: `ctx` is the `Box<String>` `share` leaked; on the main thread (dispatched there); objc_msgSend cast to
-    // each message's signature as UIKit/Foundation declare them (arm64: no _stret for the CGRect return)
+    // SAFETY: `ctx` is the `Box<Vec<String>>` `share_all` leaked; on the main thread (dispatched there); objc_msgSend
+    // cast to each message's signature as UIKit/Foundation declare them (arm64: no _stret for the CGRect return)
     unsafe {
-        let path = Box::from_raw(ctx.cast::<String>());
+        let paths = Box::from_raw(ctx.cast::<Vec<String>>());
+        let path = paths.join(", ");
         let obj: extern "C" fn(Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
         let with: extern "C" fn(Id, Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
         let with2: extern "C" fn(Id, Id, Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
@@ -540,9 +548,12 @@ extern "C" fn share_on_main(ctx: *mut std::ffi::c_void) {
             SHARED.store(true, std::sync::atomic::Ordering::Relaxed);
             return;
         }
-        let s = objc2_foundation::NSString::from_str(&path);
-        let url = with(class(c"NSURL"), sel(c"fileURLWithPath:"), objc2::rc::Retained::as_ptr(&s) as Id);
-        let items = with(class(c"NSArray"), sel(c"arrayWithObject:"), url);
+        let items = obj(class(c"NSMutableArray"), sel(c"array"));
+        for p in paths.iter() {
+            let s = objc2_foundation::NSString::from_str(p);
+            let url = with(class(c"NSURL"), sel(c"fileURLWithPath:"), objc2::rc::Retained::as_ptr(&s) as Id);
+            set(items, sel(c"addObject:"), url);
+        }
         let sheet = obj(class(c"UIActivityViewController"), sel(c"alloc"));
         let sheet = with2(sheet, sel(c"initWithActivityItems:applicationActivities:"), items, std::ptr::null_mut());
         if sheet.is_null() {
@@ -822,4 +833,33 @@ extern "C" fn apply_awake(_: *mut std::ffi::c_void) {
         }
     }
     set_idle_timer_disabled(AWAKE.load(Ordering::Relaxed));
+}
+
+/// F122: `text` onto the system clipboard (UIPasteboard's general pasteboard), for the Account pop-up's Copy.
+pub fn clip_set(text: &str) -> bool {
+    use objc2::runtime::AnyObject;
+    let s = objc2_foundation::NSString::from_str(text);
+    // SAFETY: UIPasteboard's shared general pasteboard and its string property (iOS 3+)
+    unsafe {
+        let pb: *mut AnyObject = objc2::msg_send![objc2::class!(UIPasteboard), generalPasteboard];
+        if pb.is_null() {
+            return false;
+        }
+        let _: () = objc2::msg_send![pb, setString: &*s];
+    }
+    true
+}
+
+/// F122: the system clipboard's text, if it holds any (iOS asks the player to allow the paste), for Import code.
+pub fn clip_get() -> Option<String> {
+    use objc2::runtime::AnyObject;
+    // SAFETY: as `clip_set`; the string is autoreleased and copied out at once
+    unsafe {
+        let pb: *mut AnyObject = objc2::msg_send![objc2::class!(UIPasteboard), generalPasteboard];
+        if pb.is_null() {
+            return None;
+        }
+        let s: *mut objc2_foundation::NSString = objc2::msg_send![pb, string];
+        s.as_ref().map(|s| s.to_string())
+    }
 }

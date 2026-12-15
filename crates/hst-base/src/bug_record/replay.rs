@@ -208,11 +208,16 @@ struct Replay {
     keys_due: bool,
     held: Vec<KeyCode>,
     pads: Vec<Option<Entity>>,
+    /// B1136: the recorded pads that set their own state (`On`'s `exact`), by recorded number.
+    exact: Vec<bool>,
+    /// B1136: those pads' button and stick values this frame, set straight into their state after the input systems
+    /// (whether the frame was a skipped one).
+    sets: Vec<(Entity, file::PadEvent, bool)>,
 }
 
 pub(super) fn plugin(app: &mut App) {
     let Some((_, frames)) = LOADED.lock().unwrap().take() else { return };
-    app.insert_resource(Replay { frames: episodes(frames), episode: 0, was_covered: false, waited: 0, last_covered: None, pending: Vec::new(), skipped: 0, hushed: Vec::new(), own: Vec::new(), keys_due: false, held: Vec::new(), pads: Vec::new() });
+    app.insert_resource(Replay { frames: episodes(frames), episode: 0, was_covered: false, waited: 0, last_covered: None, pending: Vec::new(), skipped: 0, hushed: Vec::new(), own: Vec::new(), keys_due: false, held: Vec::new(), pads: Vec::new(), exact: Vec::new(), sets: Vec::new() });
     crate::seats::drop_real_keys(app);
     app.add_systems(First, step.before(bevy::time::TimeSystems))
         .add_systems(PreUpdate, events.after(crate::seats::DropKeys).before(bevy::input::InputSystems))
@@ -294,7 +299,7 @@ fn cover_end(r: &Replay, now: u32) -> Option<u64> {
 fn events(world: &mut World) {
     let pending = std::mem::take(&mut world.resource_mut::<Replay>().pending);
     let skipped = world.resource::<Replay>().skipped;
-    let (mut hushed, mut own) = (Vec::new(), Vec::new());
+    let (mut hushed, mut own, mut sets) = (Vec::new(), Vec::new(), Vec::new());
     let window = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next();
     for (n, f) in pending.iter().enumerate() {
         if let Some(w) = window {
@@ -318,6 +323,17 @@ fn events(world: &mut World) {
             }
             let e = *pads[i].get_or_insert_with(|| world.spawn(Name::new("replayed pad")).id());
             world.resource_mut::<Replay>().pads = pads;
+            let mut r = world.resource_mut::<Replay>();
+            if let file::PadEvent::On { exact, .. } = p {
+                if r.exact.len() <= i {
+                    r.exact.resize(i + 1, false);
+                }
+                r.exact[i] = *exact;
+            }
+            if matches!(p, file::PadEvent::B { .. } | file::PadEvent::A { .. }) && r.exact.get(i).copied().unwrap_or(false) {
+                sets.push((e, p.clone(), n < skipped));
+                continue;
+            }
             super::write_pad(world, e, p);
             if let file::PadEvent::B { b, v, .. } = p {
                 if n < skipped {
@@ -332,12 +348,14 @@ fn events(world: &mut World) {
     r.pending = pending;
     r.hushed = hushed;
     r.own = own;
+    r.sets = sets;
 }
 
 /// The keys held, pressed and released as recorded (the scripted-key path's: straight into `ButtonInput`).
 /// And the fixed clock's part-tick set as recorded after a loading screen, so the ticks fall on the same frames.
 fn keys(mut r: ResMut<Replay>, mut keys: ResMut<ButtonInput<KeyCode>>, mut fixed: ResMut<Time<Fixed>>, mut gamepads: Query<(&mut Gamepad, Option<&GamepadSettings>)>) {
     hush_skipped(&mut r, &mut gamepads);
+    set_exact(&mut r, &mut gamepads);
     if !r.keys_due {
         return;
     }
@@ -354,6 +372,19 @@ fn keys(mut r: ResMut<Replay>, mut keys: ResMut<ButtonInput<KeyCode>>, mut fixed
     }
     let last = r.pending.last().expect("keys_due");
     force(&mut keys, &r.held, &last.jp, &last.jr);
+}
+
+/// B1136: the on-screen pad's values as it set them; a skipped frame's press or release goes in as held or not only
+/// (the recording's loading screen hushed it), unless the frame it plays as made it.
+fn set_exact(r: &mut Replay, gamepads: &mut Query<(&mut Gamepad, Option<&GamepadSettings>)>) {
+    for (e, p, skipped) in std::mem::take(&mut r.sets) {
+        let Ok((mut g, _)) = gamepads.get_mut(e) else { continue };
+        super::set_pad(&mut g, &p);
+        if let (true, file::PadEvent::B { b, .. }) = (skipped, &p) {
+            g.digital_mut().clear_just_pressed(*b);
+            g.digital_mut().clear_just_released(*b);
+        }
+    }
 }
 
 /// The skipped frames' button presses and releases taken back (the recording's loading screen dropped them), but

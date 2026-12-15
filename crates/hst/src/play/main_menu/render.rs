@@ -29,7 +29,7 @@ pub(super) fn draw(
     mut hits: ResMut<pointer::Hits>,
     images: Res<Assets<Image>>,
     (buttons, umpire_pics, court_pics, logo, name_art, grade_art): (Option<Res<legend::Buttons>>, Option<Res<umpire_mods::Pics>>, Option<Res<court_mods::Pics>>, Option<Res<splash::Logo>>, Option<Res<names::NameArt>>, Option<Res<roster::GradeArt>>),
-    (mut commands, parents, backdrops, soft): (Commands, Query<&ChildOf, With<Slot>>, Option<Res<backdrop::Backdrops>>, Option<Res<soft_backdrop::SoftCourts>>),
+    (mut commands, parents, backdrops, soft, ui_icon_art): (Commands, Query<&ChildOf, With<Slot>>, Option<Res<backdrop::Backdrops>>, Option<Res<soft_backdrop::SoftCourts>>, Option<Res<ui_icons::UiIconArt>>),
 ) {
     let Some(art) = art else { return };
     let mut pads: Vec<_> = gamepads.iter().filter(|(_, g, _)| controls::readable(g)).map(|(e, _, _)| e).collect();
@@ -40,6 +40,8 @@ pub(super) fn draw(
     let hand_x = 0.0;
     // the description ticker counts the original's 60 Hz frames from its text's change
     ticker.1 += time.delta_secs() * 60.0;
+    // B1115: the row a tap (or ✕) left home by, which the zoom and title tab come out of
+    slide.chose(clubhouse::opener_tile(&menu));
     // B813: a page opened from a Clubhouse tile reads the tile's name on its title tab
     let label = slide.label(slide::Page::of(&menu));
     // F53: a page a Clubhouse mode tile opened says who's playing on its title band (F56: the pages after it too)
@@ -97,6 +99,13 @@ pub(super) fn draw(
                     continue;
                 }
             },
+            Tex::UiIcons => match &ui_icon_art {
+                Some(a) => a.0.clone(),
+                None => {
+                    *vis = Visibility::Hidden;
+                    continue;
+                }
+            },
             Tex::Backdrop(b) => match backdrops.as_ref().and_then(|s| s.get(b)) {
                 Some(h) => h,
                 None => {
@@ -125,6 +134,14 @@ pub(super) fn draw(
                 *vis = Visibility::Hidden;
                 continue;
             }
+            // B1070: a face in its costume
+            Tex::Worn(w, k) => match if k == 0 { icons.0.get(&w) } else { icons.1.get(&(w, k)) } {
+                Some(h) => h.clone(),
+                None => {
+                    *vis = Visibility::Hidden;
+                    continue;
+                }
+            },
             Tex::Face(w) => match icons.0.get(&w) {
                 Some(h) => h.clone(),
                 None => {
@@ -183,7 +200,7 @@ pub(super) fn draw(
             },
         };
         let [u, v, w, h] = quad.src;
-        img.rect = (quad.tex != Tex::Solid && quad.tex != Tex::Shelf && !matches!(quad.tex, Tex::Button(_) | Tex::Glyph(..) | Tex::Thumb(_) | Tex::Name(_)) && !matches!(quad.tex, Tex::Icon(w) if icons.0.contains_key(&w)) && !matches!(quad.tex, Tex::Face(_) | Tex::Cover(_)) && (quad.tex != Tex::Cursor || cursor.is_none())).then(|| Rect::new(u, v, u + w, v + h));
+        img.rect = (quad.tex != Tex::Solid && quad.tex != Tex::Shelf && !matches!(quad.tex, Tex::Button(_) | Tex::Glyph(..) | Tex::Thumb(_) | Tex::Name(_)) && !matches!(quad.tex, Tex::Icon(w) if icons.0.contains_key(&w)) && !matches!(quad.tex, Tex::Face(_) | Tex::Worn(..) | Tex::Cover(_)) && (quad.tex != Tex::Cursor || cursor.is_none())).then(|| Rect::new(u, v, u + w, v + h));
         // a face's source is out of 64 whatever the icon's size (a part of it: the Mods tiles' square crop)
         if matches!(quad.tex, Tex::Face(_)) && [u, v, w, h] != [0.0, 0.0, 64.0, 64.0] {
             let k = images.get(&img.image).map_or(1.0, |i| i.width() as f32 / 64.0);
@@ -232,7 +249,7 @@ pub(super) fn draw(
         // B623: a wall, bar or backdrop on the view's edge carries on to the picture's, under the notch and the home
         // indicator (not text or icons, which would stretch)
         // B924: or a backdrop drawn past the view out to the window's edges (`safe_reach`), copied there as it is
-        let wall = (quad.anchor == Anchor::Span || safe_reach::past_view(quad.dst, menu.grid.view, menu.grid.reach.window)) && quad.angle == 0.0 && quad.rim == 0.0 && quad.round == [0.0; 4] && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_) | Tex::Soft(_));
+        let wall = (quad.anchor == Anchor::Span || safe_reach::past_view(quad.dst, menu.grid.view, menu.grid.reach.window)) && quad.angle == 0.0 && quad.rim == 0.0 && quad.round == [0.0; 4] && matches!(quad.tex, Tex::Solid | Tex::Sheet(_) | Tex::CourtMod(_) | Tex::Soft(_) | Tex::Backdrop(_));
         let [left, top, width, height] = if wall { super::super::widescreen::bleed_out([left, top, width, height], window_size) } else { [left, top, width, height] };
         if bleed.on != wall {
             bleed.on = wall;

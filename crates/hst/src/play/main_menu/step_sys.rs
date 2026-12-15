@@ -69,8 +69,7 @@ pub(super) fn step(
     crate::web::touch_buzz(menu.settings.vibration);
     #[cfg(not(target_arch = "wasm32"))]
     super::super::touch_pad::BUZZ.store(menu.settings.vibration, std::sync::atomic::Ordering::Relaxed);
-    // B1004: Touch Layout and Fixed Stick, live as they're changed
-    super::super::touch_pad::CLASSIC.store(menu.settings.touch_classic, std::sync::atomic::Ordering::Relaxed);
+    // B1004: Fixed Stick, live as it's changed
     super::super::touch_pad::FIXED_STICK.store(menu.settings.touch_fixed_stick, std::sync::atomic::Ordering::Relaxed);
     let dt = time.delta_secs();
     // B221: the pointer's acts (`pointer.rs`), as its device's
@@ -80,7 +79,9 @@ pub(super) fn step(
     }
     // B1004: Edit Touch Layout over the court has every touch; the pause under it (hidden) takes nothing
     let editing = super::super::touch_pad::editing();
-    if editing {
+    // F123: the Hint Viewer over the page takes its own presses (`hints_page::drive`)
+    let viewing = super::hints_page::is_open();
+    if editing || viewing {
         acts.clear();
     }
     let pointed = pointer::device(&menu, &pads);
@@ -165,7 +166,7 @@ pub(super) fn step(
             play(1);
         }
         // B795: online, a controller drives only the window in front (`pad_heard`)
-        if editing || !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
+        if editing || viewing || !pad_heard(id.is_some(), menu.online(), WINDOW_FOCUSED.load(std::sync::atomic::Ordering::Relaxed)) {
             k = Press::default();
         }
         // B752: the on-screen pad is the screen's own: it takes what a tap took
@@ -230,8 +231,14 @@ pub(super) fn step(
             continue;
         }
         if k != Press::default() {
+            // F147: a real key on the touch screen's card picks as off touch: the face shows
+            if dev == Dev::Keys {
+                menu.keys_show_face();
+            }
             fx.extend(menu.step(dev, k));
         }
+        // F126: a save's controllers step just opened: its seats on today's guess
+        continue_screen::resume_prefill(&mut menu, &pads);
         // B815: back home from a tile's page, on that tile from this frame on
         menu.club_return();
         for e in fx {

@@ -49,6 +49,16 @@ fi
 # them, user 2026-11-22); HST_PCSX2_BIN overrides
 OLD=$HOME/.local/opt/pcsx2-v2.9.52/squashfs-root/usr/bin/pcsx2-qt
 BIN=${HST_PCSX2_BIN:-$([ -x "$OLD" ] && echo "$OLD" || echo pcsx2-qt)}
-setsid "$BIN" "$@" -- "$ISO" >/dev/null 2>&1 </dev/null & echo $! >"$PID"
-setsid bash -c 'while kill -0 '$!' 2>/dev/null; do sleep 2; done; fuser -k -TERM "$1" >/dev/null 2>&1' _ "$PAD" \
+# T164b: under Hyprland a copy starts through its exec with the tag hsttest, which the desktop's rules send to the hidden
+# special workspace hsttest, floating and unfocused (docs/DEVELOPING.md, *Desktop setup for unattended runs*); exec
+# drops the environment, so the copy's own variables go on the command line. No Hyprland: started here, on screen.
+: >"$PID"
+envs=$(for v in XDG_CONFIG_HOME SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT PULSE_SINK; do [ -n "${!v:-}" ] && printf '%q ' "$v=${!v}"; done; true)
+cmd="echo \$\$ >$(printf %q "$PID") && exec env $envs$(printf '%q ' "$BIN" "$@" -- "$ISO")>/dev/null 2>&1 </dev/null"
+if [[ $cmd != *']]'* ]] && hyprctl dispatch "hl.dsp.exec_cmd([[$cmd]], { tag = '+hsttest', size = '1280 1024' })" 2>/dev/null | grep -qx ok; then
+    for _ in $(seq 50); do [ -s "$PID" ] && break; sleep 0.1; done
+else
+    setsid "$BIN" "$@" -- "$ISO" >/dev/null 2>&1 </dev/null & echo $! >"$PID"
+fi
+setsid bash -c 'while kill -0 '"$(cat "$PID")"' 2>/dev/null; do sleep 2; done; fuser -k -TERM "$1" >/dev/null 2>&1' _ "$PAD" \
     >/dev/null 2>&1 </dev/null &

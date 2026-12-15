@@ -17,9 +17,16 @@ byte; FOOT_FROM=vsync skips the samples before it. It appends: the debris slots 
 rand() state (8) and per player (4) the motion object's +0x84 matrix 0x40."""
 import os, struct, sys, time
 from pine import Pine
+import rec
 
-VSYNC, GM_PTR, CE_PTR, COURT, NPL = 0x1d5780, 0x422f80, 0x43b1d0, 0x422f90, 0x422fa4
 p, want, out = Pine(step=True), int(sys.argv[2]), open(sys.argv[3], "wb")
+d = rec.disc(p)  # any release: the same pointers at the same offsets from the globals
+G = d["globals"]
+VSYNC, GM_PTR, CE_PTR, COURT, NPL = d["vsync"], G, G + 0x18250, G + 0x10, G + 0x24
+# the C library's reent pointer (its rand() state at +0xa8; the European one 0x300 up, found live by the reent block's
+# own pointers) and the court table (with the match globals, 0x14e80 up there: court 6's row is the US one) (B1131)
+REENT = {"SCUS-97610": 0x1b80f0, "SCES-54535": 0x1b83f0}.get(p.game_id())
+COURTS = 0x415080 + G - 0x422f80
 p.load_state(int(sys.argv[1]))
 time.sleep(2)  # the load lands asynchronously; pointers read before it are stale
 last = p.next_frame(p.read32(VSYNC))  # one update sets the toe-bone pointers
@@ -46,10 +53,11 @@ if len(sys.argv) > 4:
         r += [(pl + 0x3f80, 0x10), (pl + 0x3ec0, 0x10), (p.read32(pl + 0x17f0 + 4 * 6), 0x40), (p.read32(pl + 0x17f0 + 4 * 4), 0x40), (head, 0x40)]
 DEBRIS = os.environ.get("FOOT_DEBRIS")
 if DEBRIS and len(sys.argv) > 4:
-    r += [(run + 0x71c0, 0x2d00), (p.read32(0x1b80f0) + 0xa8, 8)]
+    if REENT is None: raise SystemExit(f"FOOT_DEBRIS: no rand() address for {p.game_id()}")
+    r += [(run + 0x71c0, 0x2d00), (p.read32(REENT) + 0xa8, 8)]
     r += [(p.read32(p.read32(p.read32(gm + 0xa8 + 4 * i) + 0x54) + 0x84), 0x40) for i in range(4)]
     if DEBRIS == "dirt":  # the court's grass byte off, clay byte on
-        ct = 0x415080 + 0x90 * p.read32(COURT)
+        ct = COURTS + 0x90 * p.read32(COURT)
         p.write32(ct, p.read32(ct) & 0xff0000ff | 0x10000)
 out.write(struct.pack("<II", p.read32(COURT), p.read32(NPL)))
 n, armed = 0, True

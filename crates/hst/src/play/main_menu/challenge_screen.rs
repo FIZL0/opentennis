@@ -23,6 +23,10 @@ use crate::play::tournament::Dice;
 mod next;
 #[cfg(test)]
 mod team_next_tests;
+#[cfg(test)]
+mod next_time_tests;
+#[cfg(test)]
+mod team_next_time_tests;
 
 /// The class the ladder ends on (its matches only unlock costumes).
 const LAST_CLASS: u8 = 6;
@@ -47,6 +51,15 @@ static SAVED: Mutex<Option<Progress>> = Mutex::new(None);
 pub(super) fn saved(t: &[Match]) -> Progress {
     let mut s = SAVED.lock().unwrap_or_else(|e| e.into_inner());
     s.get_or_insert_with(|| challenge::load(t)).clone()
+}
+
+/// F114: the progress read again from the save (the cloud save wrote a newer copy); a challenge screen that's up
+/// shows it.
+pub(super) fn reread(m: &mut Menu) {
+    *SAVED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    if m.challenge.progress.is_some() {
+        m.challenge.progress = Some(saved(&table()));
+    }
 }
 
 /// `Effect::ChallengeSave`: the progress written.
@@ -101,6 +114,9 @@ pub(super) struct Done {
     pub counts_losses: bool,
     /// F34: a team-up guest's match left its own save alone (a loss, or a match not open there yet).
     pub uncounted: bool,
+    /// F142: a counted loss Make it easier would change: the page asks Next time (Make it easier / Keep it as set)
+    /// before its usual buttons.
+    pub ask: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -132,6 +148,8 @@ pub(super) struct Challenge {
     /// F27: the team-up lobby was opened to online from these pages: the host's own progress, its singles matches too
     /// (played as doubles), a guest's save left alone.
     pub own: bool,
+    /// F142: the end-of-match menu's pick held while the result page asks Next time, done once it is answered.
+    pub after_ask: Option<crate::play::match_stats::next::Next>,
 }
 
 impl Challenge {
@@ -308,6 +326,7 @@ impl Menu {
             Page::List => self.challenge_list_step(k, out),
             Page::Pick => self.challenge_pick_step(k, out),
             Page::Choice => self.challenge_choice_step(k, out),
+            Page::Result if self.challenge.done.as_ref().is_some_and(|d| d.ask) => self.challenge_next_time_step(k, out),
             Page::Result => {
                 super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
                 if k.back || k.ok && self.sel == 1 {
@@ -506,9 +525,47 @@ impl Menu {
             (r.winner, (0..played).map(|i| [r.games[0][i], r.games[1][i]]).collect())
         });
         self.challenge_record(r, out);
+        // F142: a loss that asks Next time does the pick once it is answered
+        if self.challenge.done.as_ref().is_some_and(|d| d.ask) {
+            self.challenge.after_ask = pick;
+            return true;
+        }
         // B837: the end-of-match menu's Next Match, Try Again or Return to the Menu
         self.challenge_after_menu(pick, out);
         true
+    }
+
+    /// F142: the loss screen's Next time: Make it easier (row 0) or Keep it as set (row 1, where the hand starts),
+    /// saved for the match; then the page's usual buttons, or the end-of-match menu's pick held for it. Back leaves
+    /// the match's choice as it was: the held pick done, else the list.
+    fn challenge_next_time_step(&mut self, k: Press, out: &mut Vec<Effect>) {
+        super::step_rows(Press { up: k.up || k.left, down: k.down || k.right, ..default() }, 2, &mut self.sel, out);
+        let c = &mut self.challenge;
+        if k.back && let Some(pick) = c.after_ask.take() {
+            if let Some(d) = c.done.as_mut() {
+                d.ask = false;
+            }
+            self.challenge_after_menu(Some(pick), out);
+            return;
+        }
+        if k.back {
+            c.done = None;
+            self.challenge_show_list(out);
+            self.sel = self.challenge_row();
+            out.push(Effect::Sound(1));
+            return;
+        }
+        if !k.ok {
+            return;
+        }
+        let (Some(d), Some(p)) = (c.done.as_mut(), c.progress.as_mut()) else { return };
+        p.choose_kept(d.id, self.sel == 1);
+        d.ask = false;
+        self.sel = 0;
+        out.extend([Effect::Sound(2), Effect::ChallengeSave]);
+        if let Some(pick) = self.challenge.after_ask.take() {
+            self.challenge_after_menu(Some(pick), out);
+        }
     }
 
     /// B814: the list page's highlighted match (its conditions panel, its 3D card) follows the highlighted row, whatever
@@ -549,11 +606,15 @@ impl Menu {
             Outcome::default()
         };
         p.refresh(&c.table, false);
-        c.done = Some(Done { id: e.id, won, sets, outcome, losses: p.losses[e.id], counts_losses: e.rank < LAST_CLASS, uncounted });
+        // F142: a counted loss that Make it easier would change asks Next time, on Keep it as set; F143: a team-up's
+        // host too (its own save sets the team's next try), never a guest
+        let ask = !uncounted && !won && !(c.team && c.guest) && c.table.get(e.id).is_some_and(|t| p.could_ease(t, e.id));
+        c.done = Some(Done { id: e.id, won, sets, outcome, losses: p.losses[e.id], counts_losses: e.rank < LAST_CLASS, uncounted, ask });
         if let Some(Done { outcome: Outcome { rank_up: Some(r), .. }, .. }) = c.done {
             c.class = r.min(LAST_CLASS);
         }
-        (c.page, self.sel) = (Page::Result, 0);
+        c.after_ask = None;
+        (c.page, self.sel) = (Page::Result, ask as usize);
         out.extend([Effect::Sound(2), Effect::ChallengeSave]);
     }
 
@@ -769,7 +830,8 @@ pub(super) const DONE_FILL: [f32; 3] = [70.0, 100.0, 70.0];
 pub(super) const LOCKED: [f32; 3] = [36.0, 36.0, 42.0];
 
 pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
-    super::arena::over_wall(d, m.grid.view, 0.0, &super::arena::ORBIT, |d| d.frame(13, super::WALL));
+    // B1049: the stage and its photo out to the window's edges (past the safe area and margin), the page inside the view
+    super::arena::over_wall(d, m.grid.reach.out_to_window(m.grid.view), 0.0, &super::arena::ORBIT, |d| d.frame(13, super::WALL));
     let (top, foot) = home::span(&m.grid);
     let mut area = [m.grid.view[0] + 20.0, top, m.grid.view[2] - m.grid.view[0] - 40.0, foot - top];
     // F25: the classes as medals up the right edge under the trophy, as the original stacks them
@@ -814,7 +876,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, hand_x: f32) {
     let zoom = look::Zoom { c: [x + w / 2.0, y], z };
     let inner = [x + w / 2.0 - w / z / 2.0, y, w / z, h / z];
     let (n0, h0) = (d.out.len(), d.hits.len());
-    column(d, m, page, inner, true, hand_x);
+    // (B1113: a list scrolled by a finger knows where it lands on the screen)
+    pointer::pull::zoomed(zoom.c, zoom.z, || column(d, m, page, inner, true, hand_x));
     for q in d.out[n0..].iter_mut().filter(|q| q.anchor == Anchor::Centre) {
         q.dst = zoom.at(q.dst);
         q.round = q.round.map(|r| r * zoom.z);
@@ -940,9 +1003,20 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
     let (ly, lh) = (y + 110.0, h - 110.0 - 44.0);
     let pitch = 30.0;
     let shown = ((lh / pitch).floor() as usize).max(1);
-    let first = m.sel.saturating_sub(shown / 2).min(ids.len().saturating_sub(shown));
-    for (k, &id) in ids.iter().enumerate().skip(first).take(shown) {
-        let ry = ly + pitch * (k - first) as f32;
+    // B1113: the rows where a finger's drag left them (pixel for pixel, `pointer::pull`), else the cursor's centred
+    let centred = m.sel.saturating_sub(shown / 2).min(ids.len().saturating_sub(shown));
+    let up = if ids.len() > shown {
+        let sel = m.sel.min(ids.len() - 1);
+        let l = pointer::pull::List { band: [lx, ly, lw, pitch * shown as f32], anchor: d.anchor, per: 1.0 / pitch, end: (ids.len() - shown) as f32, room: shown as f32, sel: (sel, sel as f32, sel as f32 + 1.0) };
+        pointer::pull::shift(Some(m.screen), &l, centred as f32)
+    } else {
+        0.0
+    };
+    // (a row only partly in the list's room is hidden: the menus draw with no clipping)
+    let on_view = |k: usize| k as f32 - up >= -1e-3 && k as f32 - up + 1.0 <= shown as f32 + 1e-3;
+    let first = (0..ids.len()).find(|&k| on_view(k)).unwrap_or(0);
+    for (k, &id) in ids.iter().enumerate().filter(|&(k, _)| on_view(k)) {
+        let ry = ly + pitch * (k as f32 - up);
         let rect = [lx, ry, lw, pitch - 4.0];
         let on = k == m.sel;
         let Some(t) = c.table.get(id) else { continue };
@@ -984,10 +1058,12 @@ fn list_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], wide: bool, hand_x:
         d.label("more above", lx + lw / 2.0, ly - 12.0 + 2.0, 10.0, lw, MUTED.map(|v| v * 2.5));
         d.hit([lx, ly - 14.0, lw, 12.0], pointer::Act::Row(first.saturating_sub(shown), Press::default()));
     }
-    if first + shown < ids.len() {
-        let by = ly + pitch * shown as f32;
+    // (the rows on view now: fewer than a page while a drag leaves one half out; a tap still moves a whole page)
+    let seen = (first..ids.len()).take_while(|&k| on_view(k)).count();
+    if first + seen < ids.len() {
+        let by = ly + pitch * ((first + seen) as f32 - up);
         d.label("more below", lx + lw / 2.0, by, 10.0, lw, MUTED.map(|v| v * 2.5));
-        d.hit([lx, by - 2.0, lw, 14.0], pointer::Act::Row((first + 2 * shown - 1).min(ids.len() - 1), Press::default()));
+        d.hit([lx, by - 2.0, lw, 14.0], pointer::Act::Row((first + seen - 1 + shown).min(ids.len() - 1), Press::default()));
     }
     if let Some(p) = c.prog() {
         d.outlined(|d| {
@@ -1068,6 +1144,7 @@ pub(super) fn conditions(d: &mut Draw, m: &Menu, id: usize, [x, y, w, h]: [f32; 
     let st = p.states[id];
     let note = match (st, help) {
         (State::Cleared, _) => "Cleared: a replay wins nothing new".to_string(),
+        (_, 0) if p.kept(id) && p.could_ease(t, id) => "Kept as set after a loss: full strength".into(),
         (_, 2) if t.opponents.iter().any(|o| o.weak_row.is_some_and(|r| r != o.ai_row)) => "Lost twice: a weaker opponent, no rules".into(),
         (_, 1..) if rules(t, false) != ["None"] => format!("Lost {}: the rules are lifted", if help == 1 { "once" } else { "twice" }),
         _ => String::new(),
@@ -1155,13 +1232,8 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     // room left of the box for the hand by its first pill on a narrow view
     let bw = (w - 48.0).min(460.0);
     let bx = x + (w - bw) / 2.0;
-    let bh = h.min(340.0);
-    let by = y + (h - bh) / 2.0;
-    d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
     let mid = x + w / 2.0;
-    d.label(if r.won { "You won!" } else { "You lost" }, mid, by + 12.0, 32.0, bw - 30.0, INK);
     let score = r.sets.iter().map(|s| format!("{}-{}", s[0], s[1])).collect::<Vec<_>>().join("  ");
-    d.label(&format!("No. {} vs {}   {score}", r.id + 1, opponents(t)), mid, by + 54.0, 15.0, bw - 30.0, INK);
     let mut lines: Vec<(String, f32, [f32; 3])> = Vec::new();
     let o = &r.outcome;
     if r.uncounted {
@@ -1180,6 +1252,18 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         }
     } else if !r.counts_losses || c.prog().is_some_and(|p| p.states[r.id] == State::Cleared) {
         lines.push(("Try it again whenever you like.".into(), 13.0, MUTED));
+    } else if let Some(easier) = c.prog().filter(|p| p.could_ease(t, r.id)).map(|_| easier_words(t, r.losses)) {
+        // F142: Next time asked (the pills below), or its answer
+        lines.push((format!("Lost {} time{}.", r.losses, if r.losses == 1 { "" } else { "s" }), 15.0, INK));
+        if r.ask {
+            lines.push((format!("Make it easier: {easier}."), 13.0, MUTED));
+            lines.push(("Keep it as set: the match as it is, the opponent at full strength.".into(), 13.0, MUTED));
+            lines.push(("Next time".into(), 16.0, INK));
+        } else if c.prog().is_some_and(|p| p.kept(r.id)) {
+            lines.push(("Next time it plays as set.".into(), 13.0, MUTED));
+        } else {
+            lines.push((format!("Next time {easier}."), 13.0, MUTED));
+        }
     } else {
         let eased = match r.losses {
             1 if rules(t, false) != ["None"] => "Next time the match's rules are lifted.",
@@ -1190,6 +1274,12 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
         lines.push((format!("Lost {} time{}.", r.losses, if r.losses == 1 { "" } else { "s" }), 15.0, INK));
         lines.push((eased.into(), 13.0, MUTED));
     }
+    // the box fits its lines and buttons (no empty band at 4:3), up to the area's height
+    let bh = h.min(86.0 + lines.iter().map(|l| l.1 + 8.0).sum::<f32>() + 66.0).max(h.min(200.0));
+    let by = y + (h - bh) / 2.0;
+    d.box3([bx, by, bw, bh], 16.0, [Some(INK), Some(GOLD), Some(PAPER)], 122.0);
+    d.label(if r.won { "You won!" } else { "You lost" }, mid, by + 12.0, 32.0, bw - 30.0, INK);
+    d.label(&format!("No. {} vs {}   {score}", r.id + 1, opponents(t)), mid, by + 54.0, 15.0, bw - 30.0, INK);
     let mut ly = by + 86.0;
     for (s, size, rgb) in &lines {
         if *size >= 22.0 {
@@ -1202,9 +1292,23 @@ fn result_page(d: &mut Draw, m: &Menu, [x, y, w, h]: [f32; 4], hand_x: f32) {
     let pw = (bw - 48.0) / 2.0;
     // F34: a team-up guest goes back to the lobby; B837: everyone else plays on (Next Match / Try Again) or picks
     // another match
-    let rows: &[&str] = if c.team && c.guest { &["Lobby"] } else { result_rows(r.won) };
+    let rows: &[&str] = if c.team && c.guest { &["Lobby"] } else if r.ask { &NEXT_TIME } else { result_rows(r.won) };
     for (i, &words) in rows.iter().enumerate() {
         pill(d, [bx + 16.0 + (pw + 16.0) * i as f32, by + bh - 50.0, pw, 32.0], words, i == m.sel, i, hand_x);
+    }
+}
+
+/// F142: the loss screen's Next time buttons; the hand starts on Keep it as set.
+pub(super) const NEXT_TIME: [&str; 2] = ["Make it easier", "Keep it as set"];
+
+/// F142: what Make it easier does to match `t` after `losses`: the second loss on a weaker opponent (no rules too),
+/// else the rules lifted.
+fn easier_words(t: &Match, losses: u8) -> &'static str {
+    let weaker = losses >= 2 && t.opponents.iter().any(|o| o.weak_row.is_some_and(|w| w != o.ai_row));
+    match (weaker, rules(t, false) != ["None"]) {
+        (true, true) => "a weaker opponent, no rules",
+        (true, false) => "a weaker opponent",
+        _ => "the match's rules are lifted",
     }
 }
 

@@ -2,6 +2,7 @@
 //! window's edges, past the view by the device's safe area and the Safe Area setting's margin (a backdrop fills it, so
 //! only the UI moves in), and on a touch screen where the on-screen pad's shoulder row ends and its face buttons start
 //! (the Clubhouse's toggle, pills and header keep clear of them, so nothing shows twice or overlaps).
+//! F135: the menus with no match on put the pad away (`touch_pad::tucked`), so there it keeps no room for it.
 
 use bevy::prelude::*;
 
@@ -11,7 +12,8 @@ use bevy::prelude::*;
 pub(super) struct Reach {
     /// The window's left, top, right and bottom edges.
     pub(super) window: Option<[f32; 4]>,
-    /// The bottom of the touch pad's shoulder row along the top (the pad is landscape only, B1004).
+    /// The bottom of the touch pad's shoulder row along the top (the pad is landscape only, B1004); None while the row
+    /// isn't drawn (B1031: never on the main menus, which take taps), so nothing moves down for it.
     pub(super) row: Option<f32>,
     /// The face buttons' left edge.
     pub(super) face_left: Option<f32>,

@@ -31,6 +31,15 @@ recording it (names → addresses in `research/oracle.txt`; examples in its `tes
 two). An unknown op panics with its address: add it to the interpreter (ps2-oracle, *PS2 libraries*). Timing, frame
 flow, VU0 and rendering still need PCSX2 recordings.
 
+Normal runs (merge gate, done.sh, check.sh) don't call the original: each test runs only our port and compares a 64-bit
+FNV hash of its results with the known-good hash in `crates/hst-oracle/tests/known/<test>.hash` (our own output, no game
+data, in git). Tests use `hst_oracle::known(name)` → `Known`; per input `k.check(port_result, || game_result,
+|| case_text)`, then `k.finish()`; `F(f32)` and `known::bits` compare floats by bits. `HST_FULL_TESTS=1` runs the full
+comparison against the original (release.sh sets it). A hash mismatch means the port's results changed: run with
+`HST_FULL_TESTS=1` to compare with the original, then refresh with `HST_UPDATE_HASHES=1 tools/check.sh -p hst-oracle <test>`
+(it stores new hashes only when the full comparison passes). New ports prove themselves with `HST_FULL_TESTS=1` in
+their own task, then store the hash.
+
 ## Tests in detail
 
 `tools/check.sh [-p crate --test name]`, not bare `cargo test`; full log in `context/notes/check.log` in the main checkout and `context/notes/check.<worktree dir>.log` in a worktree (e.g. `check.s2.log`), since `context/` is shared by all checkouts. Three check
@@ -102,6 +111,41 @@ in a control session, builds each option as a rough version on its own `concept/
 screenshots of it with `hst --shot` and `HST_MENU=<screen>` (*Driving the game*). Per option: a before and an after,
 each at 4:3 and at a wide window size. The page uses a dark theme. Never draw a game screen as a hand-made HTML
 mock-up: if an option can't be built rough enough to screenshot, say so on the page instead of faking it.
+
+## iOS Simulator
+
+The iOS Simulator runs on this desktop: simbox (`~/.local/bin/simbox`) over x86sim, which runs Apple's own iOS 27.2
+simulator runtime on x86-64 Linux, with graphics on the GPU through Vulkan. No Mac and no VM. Setup and notes:
+`~/repos/iFizBox/docs/simulator.md` (*Setup*). The iFizBox tools (`tools/ui-sim.sh`) use the same simulator.
+
+- The build is cross-compiled here for `aarch64-apple-ios-sim` (`tools/ios-build.sh` with `HST_IOS_SIM=1`, against
+  `~/.local/share/hst-ios/iPhoneSimulator.sdk`).
+- One-time: `tools/ios-sim.sh sdk` copies that SDK from a Mac's Xcode (`HST_MAC`, default `mba`). It is already done on
+  this desktop; repeat only after an Xcode update. Nothing else needs a Mac.
+- End to end: `tools/ios-sim.sh all [OUT.png]` = build, install, iso, run, wait `HST_SIM_WAIT` s (default 30), shot
+  (default `context/ios-sim.png`), then the app's last log lines. It takes about 8 min, most of it the build.
+- Steps one by one:
+  - `build`: writes `target/opentennis-ios-sim.ipa`.
+  - `install`: boots the simulator (`HST_SIM_DEVICE`, default `hst`, an iPhone 18 Pro preset; created the first time)
+    and installs the unsigned ipa. A cold boot takes about 40 s, a warm one about 16 s, and uses about 4 GB of RAM.
+  - `iso [ISO]`: a reflink copy of the disc image into the app's Documents folder, where the game reads its ISO,
+    `settings.txt` and `mods/` on iOS.
+  - `run [ARGS…]`: restarts the app. It passes the caller's `HST_*` variables to the app (not `HST_SIM_*` or `HST_ISO`)
+    and sets `HST_BG=1` (no audio) unless `HST_AUDIO=1`. If the launch gets no answer, the device restarts once.
+  - `shot OUT.png` (1206x2622 PNG), `log [N]` (the game's `Documents/hst-log.txt`), `stop`.
+- Lock: one agent at a time, across projects. Every command but `build` and `sdk` takes the desktop's simulator lock,
+  the same one iFizBox's `tools/ui-sim.sh` uses, as `opentennis-<task>`. When it is busy the script exits 75: do
+  another task, don't poll. A lock untouched for 30 minutes is stale. Run `tools/ios-sim.sh stop` when done: it shuts
+  the simulator down (frees the RAM) and releases the lock.
+- Known problem: the game's own screen is not verified on the simulator yet. The game starts and reaches the main
+  menu setup, but the simulator's Metal host (`com.x86sim.metalhostd`) traps while the render pipelines compile. The app
+  then aborts ("Connection to SimMetalHost … XPC service was lost") and the screenshot is black. `all` exits 1 when the
+  log shows this. The device answers nothing until it restarts. Follow-up task B1153 (`agent-runner plan B1153`) tracks
+  it; until it lands, a black `shot` is this crash, not a game bug to chase.
+- Screenshots go in `context/`, not the journal.
+- The simulator can't stand in for signing or installing the real IPA (the unsigned ipa is what it takes), GPU
+  performance or frame rate, or game controllers. Use the iPhone 15 Pro (`tools/ui-15.sh`, `docs/iphone15.md`) for those
+  only, and say why.
 
 ## Main checkout in detail
 

@@ -12,6 +12,12 @@ mod tests_splash;
 mod tests_cursor;
 #[cfg(test)]
 mod tests_continue;
+#[cfg(test)]
+mod tests_entry;
+#[cfg(test)]
+mod tests_submenu;
+// B1127: the touch Back button stays put through a slide between two pages that both show it
+mod back_still;
 
 use bevy::prelude::*;
 
@@ -77,11 +83,13 @@ pub(super) struct Slide {
     /// top left on the centred screen this frame (`set_view`).
     left: Option<Page>,
     origin: [f32; 2],
+    /// B1115: the tile the menu left home by this frame, as the menu has it (`chose`): `Some(None)` for a pill.
+    chose: Option<Option<Tile>>,
 }
 
 impl Default for Slide {
     fn default() -> Self {
-        Slide { on: None, last: Vec::new(), old: Vec::new(), t: 2.0 * HALF, dir: 1.0, zoom: None, tile: None, opened: None, cards: Vec::new(), left: None, origin: [0.0; 2] }
+        Slide { on: None, last: Vec::new(), old: Vec::new(), t: 2.0 * HALF, dir: 1.0, zoom: None, tile: None, opened: None, cards: Vec::new(), left: None, origin: [0.0; 2], chose: None }
     }
 }
 
@@ -112,7 +120,7 @@ impl Slide {
             self.old = std::mem::take(&mut self.last);
             self.zoom = None;
             if !still && !splash_trip(from, page) {
-                if let Some(t) = self.tile.filter(|_| from.home()) {
+                if let Some(t) = self.out_of().filter(|_| from.home()) {
                     // out of the chosen tile
                     self.zoom = Some(Zoom::new(t, false));
                     self.opened = Some((page, t));
@@ -124,6 +132,11 @@ impl Slide {
                 } else if let Some((_, t)) = self.opened.filter(|(p, _)| p.saved && p.same(from) && page.screen == Screen::Lobby) {
                     // B933: the lobby a saved online match hosts from Continue's page is the Continue tile's page too
                     // (its colour and name; Back from it zooms into the tile)
+                    self.opened = Some((page, t));
+                    zoom::recolour(&mut quads, t.hue);
+                } else if let Some(t) = self.chose.flatten().filter(|_| submenu(from, page)) {
+                    // B1116: a tile's page and the select it leads to (and back) are one screen's submenus: the page
+                    // coming wears the tile's name and colour too, so the band and tab don't change under the slide
                     self.opened = Some((page, t));
                     zoom::recolour(&mut quads, t.hue);
                 }
@@ -156,10 +169,10 @@ impl Slide {
             self.t = self.t.max(2.0 * HALF);
         }
         match self.incoming() {
-            Some((dx, a)) => shift(quads, dx, a),
+            Some((dx, a)) => back_still::shift(quads, &self.old, dx, a),
             None => {
                 let e = ease(self.t / HALF);
-                shift(self.old.clone(), -self.dir * TRAVEL * e, 1.0 - e)
+                back_still::shift(self.old.clone(), &self.last, -self.dir * TRAVEL * e, 1.0 - e)
             }
         }
     }
@@ -192,8 +205,21 @@ impl Slide {
         }
         match self.opened {
             Some((p, t)) if p.same(page) => Some(t.label),
-            _ => self.on.filter(|on| on.home() && *on != page).and(self.tile).map(|t| t.label),
+            _ => self.on.filter(|on| on.home() && *on != page).and(self.out_of()).map(|t| t.label),
         }
+    }
+
+    /// B1115: the home row the menu left home by, as `clubhouse::opener_tile` has it this frame (before `label` and
+    /// `flow`): a tap opens the row it touched, wherever the cursor was, so the zoom (and the page's title tab) comes
+    /// out of that tile, and a pill's page slides in plainly under its own title.
+    pub(super) fn chose(&mut self, tile: Option<Option<Tile>>) {
+        self.chose = tile;
+    }
+
+    /// B1115: the tile a page left home by comes out of: the one the menu chose (`chose`), else home's chosen tile as
+    /// last shown.
+    fn out_of(&self) -> Option<Tile> {
+        self.chose.unwrap_or(self.tile)
     }
 
     /// B809: the menu's view's top left on the centred screen this frame (`Grid::view`'s): where the zoom's title band
@@ -228,6 +254,13 @@ impl Slide {
     }
 }
 
+/// B1116: a step between a Clubhouse tile's page (Match's Singles / Doubles, Gauntlet, Challenge, the Tournament,
+/// the Daily challenge's online page) and the character select it leads to, either way: submenus of one screen.
+fn submenu(from: Page, to: Page) -> bool {
+    let parent = |p: Page| !p.saved && matches!(p.screen, Screen::Mode | Screen::Gauntlet | Screen::Challenge | Screen::Tournament | Screen::Online);
+    (parent(from) && to.screen == Screen::Chars) || (from.screen == Screen::Chars && parent(to))
+}
+
 /// B843: to or from the title screen (the splash) the menus slide, no zoom: the splash has no title tab for the
 /// chosen tile to morph into (or out of), so the zoom would take the tile off the main menu while it moves.
 fn splash_trip(from: Page, to: Page) -> bool {
@@ -241,7 +274,7 @@ fn slow() -> f32 {
 }
 
 /// The Settings tabs' pages (`Display..=Gameplay`).
-fn settings(s: Screen) -> bool {
+pub(super) fn settings(s: Screen) -> bool {
     (Screen::Display as u8..=Screen::Gameplay as u8).contains(&(s as u8))
 }
 

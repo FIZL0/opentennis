@@ -143,12 +143,15 @@ fn header(d: &mut Draw, m: &Menu) -> (f32, Option<[f32; 4]>) {
 /// `h` tall), if it fits right of `left`: a tap is the pad's Start. Where the row's room now ends.
 fn start_pill(d: &mut Draw, m: &Menu, [left, right, y, h]: [f32; 4], size: f32) -> f32 {
     let words = if m.paused { "Done" } else { "Start" };
-    let w = super::pad_pills::width(d, words, size) + 12.0 * PX;
+    // B1072: the legend's Go key (Start / Enter) before the words
+    let key = Some(legend::GO_GLYPH);
+    let w = d.width(words, size) + size * 1.6 + look::key_room(key, size) + 12.0 * PX;
     if m.keep.is_some() || right - w < left {
         return right;
     }
     let r = [right - w, y, w, h];
-    look::word_pill(d, r, true, words, size);
+    look::button(d, r, true);
+    look::keyed_words(d, r, key, words, size, look::c(look::INK));
     d.hit(r, pointer::press(|k| k.name = true));
     r[0]
 }
@@ -253,9 +256,10 @@ fn seat_card(d: &mut Draw, m: &Menu, text: &Text, pads: &[Entity], card: [f32; 4
     // B1008: △'s Add COM as a pill at the chip's right end (a tap focuses the card and presses △)
     if let Some(words) = card_com(m, p) {
         let (size, ph) = (12.0 * PY, (FOOT - 12.0) * PY);
-        let pw = super::pad_pills::width(d, words, size);
+        let act = pointer::Act::Row(p, Press { card: true, ..default() });
+        let pw = super::pad_pills::width(d, words, size, act);
         let r = [ix + iw - 6.0 * PX - pw, foot_y + (FOOT * PY - ph) / 2.0, pw, ph];
-        super::pad_pills::pill(d, r, words, size, pointer::Act::Row(p, Press { card: true, ..default() }));
+        super::pad_pills::pill(d, r, words, size, act);
     }
     // a controller that just changed seats slides in from the one it left, over the other cards
     let [dx, dy] = m.slide[p];
@@ -443,7 +447,10 @@ fn foot(d: &mut Draw, m: &Menu, pads: &[Entity], s: &Seat, [x, y, w, h]: [f32; 4
     let ty = y + (h - ds - rs - 1.0 * PY) / 2.0;
     d.text(&ellipsis(d, &device, ds, tw), tx, ty, ds, ink);
     let mut rx = tx;
-    if matches!(kind, Kind::Free) && can_join(m, p) {
+    if matches!(kind, Kind::Free) && can_join(m, p) && let Some(words) = touch_join_role(m, p) {
+        // F135b: on touch no button art: the words alone
+        role = words.into();
+    } else if matches!(kind, Kind::Free) && can_join(m, p) {
         // the button that joins, in its device's own art: an unseated pad's ✕, else the keyboard's Enter
         let seated: Vec<Entity> = m.seats.iter().filter_map(|s| if let Some(Dev::Pad(e)) = s { Some(*e) } else { None }).collect();
         let style = legend::unseated_styles(&seated).first().copied().or((!m.seats.contains(&Some(Dev::Keys))).then_some(legend::Style::Keys));
@@ -459,6 +466,21 @@ fn foot(d: &mut Draw, m: &Menu, pads: &[Entity], s: &Seat, [x, y, w, h]: [f32; 4
     let start = d.out.len();
     d.text(&ellipsis(d, &role, rs, tx + tw - rx), rx, ty + ds + 1.0 * PY, rs, ink);
     d.out[start..].iter_mut().for_each(|q| q.alpha = 100.0);
+}
+
+/// F135b: a free seat's role on touch (the menus worked by taps alone), in place of "<✕> to join": "Tap to join" where a
+/// tap on the card seats the screen (1P's device, the keyboard, has no seat: `seat_card`'s tap is its ✕ there), else
+/// "Controller joins" (the screen sits already: one screen is one seat). None off touch.
+pub(super) fn touch_join_role(m: &Menu, p: usize) -> Option<&'static str> {
+    if !super::title_bar::taps_only() {
+        return None;
+    }
+    Some(if tap_takes_seat(m, p) { "Tap to join" } else { "Controller joins" })
+}
+
+/// Whether a tap on free seat `p`'s card seats 1P's device: it has no seat (`seat_card`'s tap is its ✕ on the card).
+fn tap_takes_seat(m: &Menu, p: usize) -> bool {
+    !m.held && m.open(p) && m.lead().is_some_and(|l| !m.seats.contains(&Some(l)))
 }
 
 /// Whether a device not seated could take seat `p` with ✕ (it takes the first free one).

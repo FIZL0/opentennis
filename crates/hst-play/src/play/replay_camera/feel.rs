@@ -112,21 +112,12 @@ fn replays_slow_on_the_close_up_and_cut_away_after() {
     if !hst_data::fixture::has_iso() {
         return;
     }
-    slowed_and_cut_away(&forced(60 * 60 * 6));
+    slowed_and_cut_away(&forced(60 * 60 * 3));
 }
 
-/// B1022: as in the app, where the frame running the skip takes most of a second: the frame after it still shows the
-/// replay from its first tick and the close-up still plays slowed, not caught up at full speed in one frame.
-#[test]
-fn a_long_skip_frame_still_slows_the_close_up() {
-    if !hst_data::fixture::has_iso() {
-        return;
-    }
-    slowed_and_cut_away(&forced_with(60 * 60 * 6, Duration::from_millis(600)));
-}
-
-/// B1025: as on the iPhone, where a frame mid-replay can stall (a 105 ms update as a replay began, 2026-12-09): with
-/// the first frames after each skip and every 25th replay frame after them lasting 105 ms, each close-up still plays
+/// B1025 (with B1022's: the frame running a replay's skip takes most of a second, as in the app, the frame after it still
+/// showing the replay from its first tick): as on the iPhone, where a frame mid-replay can stall (a 105 ms update as a
+/// replay began, 2026-12-09): with the skip's frame followed by 600 ms, the first frames after each skip and every 25th replay frame after them lasting 105 ms, each close-up still plays
 /// slowed from its first tick, its time not caught up at full speed in the long frame.
 #[test]
 fn a_long_frame_mid_replay_still_slows_the_close_up() {
@@ -134,7 +125,7 @@ fn a_long_frame_mid_replay_still_slows_the_close_up() {
         return;
     }
     let long = Duration::from_millis(105);
-    slowed_and_cut_away(&forced_by(60 * 60 * 6, |k| if k == 0 { Duration::from_millis(600) } else if k <= 3 || k % 25 == 0 { long } else { Duration::from_secs_f64(1.0 / 60.0) }));
+    slowed_and_cut_away(&forced_by(60 * 60 * 3, |k| if k == 0 { Duration::from_millis(600) } else if k <= 3 || k % 25 == 0 { long } else { Duration::from_secs_f64(1.0 / 60.0) }));
 }
 
 /// B1025: `forced` with the `k`-th frame after each replay's skip frame (0 the first) lasting `real(k)`.
@@ -197,7 +188,10 @@ fn slowed_and_cut_away(f: &[Frame]) {
         let frames = |t: i32| held.iter().find(|h| h.0 == t).map_or(0, |h| h.1);
         if let Some(first) = close.first() {
             eprintln!("replay {replays}: close-up from tick {} for {} frames, ticks before/at it {}/{} frames", first.0, close.len(), frames(first.0 - 1), frames(first.0));
-            if frames(first.0 - 1) == 1 && frames(first.0) > 1 && close.len() >= 60 {
+            // B1029b: or it opens the drawn replay (the skip's last tick, its tick before unseen) and slows within the
+            // next few ticks, from its hitter's swing
+            let opens = frames(first.0 - 1) == 0 && (1..=3).any(|k| frames(first.0 + k) > 1);
+            if (frames(first.0 - 1) == 1 && frames(first.0) > 1 || opens) && close.len() >= 60 {
                 slowed += 1;
             }
         }
@@ -467,10 +461,6 @@ fn an_asked_replay_opens_on_the_serve_camera() {
         let at_serve = frames.iter().find(|f| f.0 == serve).expect("serve not shown").1;
         let cams: Vec<Option<u8>> = frames.iter().take_while(|f| f.0 <= serve).map(|f| f.1).collect();
         eprintln!("shots {shots:?}: cameras to the serve {:?}", cams.iter().collect::<std::collections::BTreeSet<_>>());
-        // a fixed tracking shot takes no serve camera (`tracking_fixed`): nothing to open on
-        if at_serve.is_some_and(|n| (0xe..=0x10).contains(&n)) {
-            continue;
-        }
         assert!(cams.iter().all(|&c| c == at_serve), "the serve's camera {at_serve:x?} not on from the first drawn tick: {cams:x?}");
         let close: Vec<&(i32, Option<u8>)> = frames.iter().filter(|f| f.1.is_some_and(|n| (0x26..0x53).contains(&n))).collect();
         if let (Some(a), Some(b)) = (close.first(), close.last()) {

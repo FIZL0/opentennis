@@ -9,6 +9,7 @@
 //! 5 level 0, both BASE); the AI fields 0x234..0x260 sit 0x10 lower there. `ai_rally_s05_weak.bin`: slot 5 with level-0
 //! doubles rows (`HST_AI=0:89:0,1:84:0,2:86:0,3:97:0`).
 
+mod discs;
 use hst_data::fixture;
 use hst_data::xb::Archive;
 use hst_sim::ai::{AiParams, Mind, Play};
@@ -25,12 +26,59 @@ fn root() -> &'static str {
     concat!(env!("CARGO_MANIFEST_DIR"), "/../..")
 }
 
+/// The AI parameter table (AIParam.csv) of each disc present that plays the recordings, by disc: the US and
+/// European discs. Not the Japanese disc: these recordings are of the US game, and its AI/shot tuning differs (its
+/// own recording plays in [`jp_singles_rally_matches_the_game`]).
+fn tables() -> Vec<(&'static str, Vec<AiParams>)> {
+    let mut all = Vec::new();
+    for disc in discs::present() {
+        if disc.release == hst_data::exe::Release::Japan {
+            eprintln!("skipped on {}: US recordings; its own plays in jp_singles_rally_matches_the_game", disc.name());
+            continue;
+        }
+        let data = disc.iso().read("PCDATA/PCDATA.XB").unwrap();
+        let arc = Archive::parse(&data).unwrap();
+        let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).unwrap();
+        all.push((disc.name(), AiParams::table(&arc.read(e).unwrap())));
+    }
+    all
+}
+
+thread_local! {
+    /// The AI table [`table`] gives while [`per_disc`] runs a test on a disc.
+    static DISC_TABLE: std::cell::RefCell<Option<Vec<AiParams>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `test` once on each disc of [`tables`], [`table`] giving that disc's AI table.
+fn per_disc(test: fn()) {
+    for (d, t) in tables() {
+        eprintln!("on {d}");
+        DISC_TABLE.with(|c| *c.borrow_mut() = Some(t));
+        test();
+    }
+    DISC_TABLE.with(|c| *c.borrow_mut() = None);
+}
+
+/// The AI table the recordings ran on: the disc's [`per_disc`] is running the test on, else the first disc's of
+/// [`tables`] (the probes); None without the disc.
 fn table() -> Option<Vec<AiParams>> {
-    let mut iso = fixture::iso().ok()?;
-    let data = iso.read("PCDATA/PCDATA.XB").ok()?;
-    let arc = Archive::parse(&data).ok()?;
-    let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv"))?;
-    Some(AiParams::table(&arc.read(e).ok()?))
+    DISC_TABLE.with(|c| c.borrow().clone()).or_else(|| tables().into_iter().next().map(|(_, t)| t))
+}
+
+/// Where the AIParam table a recording ran on sits in its game's RAM, and how long its records are: the Japanese
+/// recordings (`jp-` in the name, `tools/record_jp_rally.py`) 0x319600 with 0x110-byte records, the rest the US
+/// table.
+fn layout(name: &str) -> (u32, u32) {
+    if name.contains("jp-") { (0x319600, 0x110) } else { (TABLE, RECORD) }
+}
+
+/// The Japanese disc's AI parameter table, in the US columns; None without that disc.
+fn jp_table() -> Option<Vec<AiParams>> {
+    let disc = discs::present().into_iter().find(|d| d.release == hst_data::exe::Release::Japan)?;
+    let data = disc.iso().read("PCDATA/PCDATA.XB").unwrap();
+    let arc = Archive::parse(&data).unwrap();
+    let e = arc.entries.iter().find(|e| e.name.to_ascii_lowercase().ends_with("aiparam.csv")).unwrap();
+    Some(AiParams::table(&hst_data::columns::us_layout(&e.name, arc.read(e).unwrap())))
 }
 
 fn u32_at(b: &[u8], o: usize) -> u32 {
@@ -349,6 +397,10 @@ fn call(name: &str, e: &[u8], x: &[u8], mt0: &Mt, row: &AiParams, tag: u32, sing
         r.stash = [0.0; 4];
     }
     let mut b = body(e);
+    if name.contains("jp-") {
+        // the Japanese game's rules (its smash search takes a stand spot behind the baseline too)
+        b.build = hst_sim::build::Build::Japan;
+    }
     let mut w = world(e);
     // The copy's entries aren't recorded on entry: taken this frame they are the path's first `count`; an older
     // copy is only ever replaced, so its count is all that shows.
@@ -492,7 +544,8 @@ fn replay(name: &str, tag: u32) -> Option<(usize, [usize; 4])> {
         }
         n += 1;
         let at = format!("{name} v{} #{n}", u32_at(e, 8));
-        let row = &table[((u32_at(e, A + 0xc) - TABLE) / RECORD) as usize];
+        let (base, record) = layout(name);
+        let row = &table[((u32_at(e, A + 0xc) - base) / record) as usize];
         // the dispatcher: receive in state 2, NET/BASE by style in state 3
         let want = match e[A + 0x54] {
             _ if tag == 4 => 4,
@@ -523,6 +576,11 @@ fn replay(name: &str, tag: u32) -> Option<(usize, [usize; 4])> {
 
 #[test]
 fn receive_matches_the_game() {
+    per_disc(receive_matches_the_game_on);
+}
+
+/// [`receive_matches_the_game`] on one disc's AI table ([`per_disc`]).
+fn receive_matches_the_game_on() {
     let Some(n) = replay("ai_rally_s05.bin", 1) else { return };
     eprintln!("calls, per substate: {n:?}");
     assert!(n.1.iter().all(|&k| k > 0), "{n:?}");
@@ -530,6 +588,11 @@ fn receive_matches_the_game() {
 
 #[test]
 fn receive_matches_the_game_long() {
+    per_disc(receive_matches_the_game_long_on);
+}
+
+/// [`receive_matches_the_game_long`] on one disc's AI table ([`per_disc`]).
+fn receive_matches_the_game_long_on() {
     for name in ["ai_rally_s05_fix.bin", "ai_rally_s05_all.bin", "ai_rally_s05_long.bin", "ai_rally_s05_slow.bin", "ai_rally_s05_slow2.bin", "ai_rally_s05_weak.bin"] {
         let Some(n) = replay(name, 1) else { return };
         eprintln!("{name}: calls, per substate {n:?}");
@@ -548,6 +611,11 @@ fn receive_matches_the_game_long() {
 /// which the records carry, as no serve kicks up to the real 1.9 m).
 #[test]
 fn vpad_serves_receive_matches_the_game() {
+    per_disc(vpad_serves_receive_matches_the_game_on);
+}
+
+/// [`vpad_serves_receive_matches_the_game`] on one disc's AI table ([`per_disc`]).
+fn vpad_serves_receive_matches_the_game_on() {
     let (mut plans, mut short, mut smash) = ([0; 2], 0, 0);
     for name in ["ai_rally_vpad_wide.bin", "ai_rally_vpad_wide_b.bin", "ai_rally_vpad_last.bin", "ai_rally_vpad_smash.bin"] {
         let Some(n) = replay(name, 1) else { return };
@@ -692,6 +760,11 @@ fn give_way_test(b: &Body, mine: &Shot, theirs: &Shot) -> usize {
 /// grows 15 entries a frame and reaches the second bounce before any reaction ends).
 #[test]
 fn vpad_rallies_net_and_base_match_the_game() {
+    per_disc(vpad_rallies_net_and_base_match_the_game_on);
+}
+
+/// [`vpad_rallies_net_and_base_match_the_game`] on one disc's AI table ([`per_disc`]).
+fn vpad_rallies_net_and_base_match_the_game_on() {
     let new = ["ai_rally_vpad_lob.bin", "ai_rally_vpad_fast.bin", "ai_rally_vpad_base_lob.bin", "ai_rally_vpad_slice.bin", "ai_rally_vpad_window10.bin", "ai_rally_vpad_window14.bin"];
     for name in new {
         for (tag, what) in [(1, "receive"), (2, "NET"), (3, "BASE")] {
@@ -730,6 +803,11 @@ fn vpad_rallies_net_and_base_match_the_game() {
 /// `HST_CHAR=1:0xe0:0.01,1:0xe8:1.8,1:0xec:1.2,1:0xf0:0.8` with `HST_SERVE=cross,circle`).
 #[test]
 fn singles_vpad_serves_receive_matches_the_game() {
+    per_disc(singles_vpad_serves_receive_matches_the_game_on);
+}
+
+/// [`singles_vpad_serves_receive_matches_the_game`] on one disc's AI table ([`per_disc`]).
+fn singles_vpad_serves_receive_matches_the_game_on() {
     let table = table();
     let (mut out, mut upgrade, mut short, mut smash) = ([0; 2], 0, 0, 0);
     for name in ["ai_rally_singles_vpad_wide.bin", "ai_rally_singles_vpad_wide_b.bin", "ai_rally_singles_vpad_upgrade.bin", "ai_rally_singles_vpad_last.bin", "ai_rally_singles_vpad_smash.bin"] {
@@ -760,6 +838,11 @@ fn singles_vpad_serves_receive_matches_the_game() {
 
 #[test]
 fn net_and_base_match_the_game() {
+    per_disc(net_and_base_match_the_game_on);
+}
+
+/// [`net_and_base_match_the_game`] on one disc's AI table ([`per_disc`]).
+fn net_and_base_match_the_game_on() {
     for (tag, what) in [(2, "NET"), (3, "BASE")] {
         for name in ["ai_net_s05.bin", "ai_rally_s05_weak.bin"] {
             let Some(n) = replay(name, tag) else { return };
@@ -773,6 +856,11 @@ fn net_and_base_match_the_game() {
 /// CPU partner beside it (tags 1-3).
 #[test]
 fn human_record_matches_the_game() {
+    per_disc(human_record_matches_the_game_on);
+}
+
+/// [`human_record_matches_the_game`] on one disc's AI table ([`per_disc`]).
+fn human_record_matches_the_game_on() {
     // P11k7: ai_human_vpad.bin is slot 3 with P1 driven by the pad (`fixtures/p11k7/drive.sh 3 1800`; _b slot 4, 3000; _c the timed pad script `fixtures/p11k7/run.sh 1800 out fixtures/p11k7/c_pad.txt`)
     for name in ["ai_human_1p.bin", "ai_human_1p_b.bin", "ai_human_1p_c.bin", "ai_human_vpad.bin", "ai_human_vpad_b.bin", "ai_human_vpad_c.bin"] {
         for (tag, what) in [(4, "human"), (1, "receive"), (2, "NET"), (3, "BASE")] {
@@ -784,14 +872,45 @@ fn human_record_matches_the_game() {
 
 #[test]
 fn singles_receive_matches_the_game() {
+    per_disc(singles_receive_matches_the_game_on);
+}
+
+/// [`singles_receive_matches_the_game`] on one disc's AI table ([`per_disc`]).
+fn singles_receive_matches_the_game_on() {
     for name in ["ai_rally_singles.bin", "ai_rally_singles_long.bin", "ai_rally_singles_rows.bin", "ai_rally_singles_spec.bin", "ai_rally_singles_base.bin"] {
         let Some(n) = replay(name, 1) else { return };
         eprintln!("{name}: calls, per substate {n:?}");
     }
 }
 
+/// B1123: the singles receive, NET and BASE routines of the Japanese game (SCPS-15113) call by call, against its
+/// bot-only singles match (`fixtures/m163a1a/jp-bot-intro.p2s`, Eleanor vs Jun, both CPUs) recorded with
+/// `tools/record_jp_rally.py 8 6000 fixtures/b1123/jp-rally-singles.bin`: the Japanese regions copied into the US
+/// record layout, the rows from the Japanese table. Runs on the Japanese disc only.
+#[test]
+fn jp_singles_rally_matches_the_game() {
+    let name = "b1123/jp-rally-singles.bin";
+    // discs::present says why when the Japanese disc isn't in this run (missing, or a normal run)
+    let Some(table) = jp_table() else { return };
+    DISC_TABLE.with(|c| *c.borrow_mut() = Some(table));
+    for (tag, what) in [(1, "receive"), (2, "NET"), (3, "BASE")] {
+        let Some(n) = replay(name, tag) else {
+            DISC_TABLE.with(|c| *c.borrow_mut() = None);
+            return fixture::skip(format_args!("skip: fixtures/{name} missing"));
+        };
+        eprintln!("{name} {what}: calls, per substate {n:?}");
+        assert!(n.0 > 0, "{name}: no {what} calls");
+    }
+    DISC_TABLE.with(|c| *c.borrow_mut() = None);
+}
+
 #[test]
 fn singles_net_and_base_match_the_game() {
+    per_disc(singles_net_and_base_match_the_game_on);
+}
+
+/// [`singles_net_and_base_match_the_game`] on one disc's AI table ([`per_disc`]).
+fn singles_net_and_base_match_the_game_on() {
     for name in ["ai_rally_singles_net.bin", "ai_rally_singles_rows.bin", "ai_rally_singles_spec.bin", "ai_rally_singles_base.bin"] {
         for (tag, what) in [(2, "NET"), (3, "BASE")] {
             let Some(n) = replay(name, tag) else { return };
@@ -819,6 +938,11 @@ fn singles_net_and_base_match_the_game() {
 /// picks the lob (plan 10, △).
 #[test]
 fn net_rush_matches_the_game() {
+    per_disc(net_rush_matches_the_game_on);
+}
+
+/// [`net_rush_matches_the_game`] on one disc's AI table ([`per_disc`]).
+fn net_rush_matches_the_game_on() {
     let mut lobs = 0;
     for name in ["ai_rally_singles_rush.bin", "ai_rally_singles_rush25.bin", "ai_rally_rush.bin", "ai_rally_rush25.bin"] {
         for (tag, what) in [(1, "receive"), (2, "NET"), (3, "BASE")] {
@@ -840,6 +964,11 @@ fn net_rush_matches_the_game() {
 
 #[test]
 fn singles_vpad_net_and_base_match_the_game() {
+    per_disc(singles_vpad_net_and_base_match_the_game_on);
+}
+
+/// [`singles_vpad_net_and_base_match_the_game`] on one disc's AI table ([`per_disc`]).
+fn singles_vpad_net_and_base_match_the_game_on() {
     let (mut redraw, mut arrive, mut hold) = (0, 0, 0);
     for name in ["ai_rally_singles_vpad_redraw.bin", "ai_rally_singles_vpad_chase.bin", "ai_rally_singles_vpad_let_go.bin"] {
         for (tag, what) in [(2, "NET"), (3, "BASE")] {
@@ -864,6 +993,11 @@ fn singles_vpad_net_and_base_match_the_game() {
 /// CPU in substate 2 sets its hold and stands, as the game did.
 #[test]
 fn cpus_let_out_balls_go() {
+    per_disc(cpus_let_out_balls_go_on);
+}
+
+/// [`cpus_let_out_balls_go`] on one disc's AI table ([`per_disc`]).
+fn cpus_let_out_balls_go_on() {
     let name = "ai_let_go_s05.bin";
     for tag in [1, 2, 3] {
         let Some(n) = replay(name, tag) else { return };
@@ -925,6 +1059,11 @@ fn calls<'a>(d: &'a [u8], tags: &[u32]) -> Vec<(u32, usize, &'a [u8], &'a [u8])>
 /// four players' positions it read equal a sample of that tick bit for bit.
 #[test]
 fn rally_state_tick_by_tick_on_match_s05() {
+    per_disc(rally_state_tick_by_tick_on_match_s05_on);
+}
+
+/// [`rally_state_tick_by_tick_on_match_s05`] on one disc's AI table ([`per_disc`]).
+fn rally_state_tick_by_tick_on_match_s05_on() {
     let dir = format!("{}/fixtures", root());
     let read = |f: &str| fixture::read(format!("{dir}/{f}")).ok();
     let (Some(rd), Some(nd), Some(md), Some(table)) = (read("ai_rally_s05_all.bin"), read("ai_net_s05.bin"), read("match_s05.bin"), table()) else {
@@ -1248,6 +1387,11 @@ fn glue_call(e: &[u8], x: &[u8], mt: &mut Mt, row: &AiParams, winner: i32, stash
 /// are skipped, but for its hand-over to the rally.
 #[test]
 fn glue_matches_the_game() {
+    per_disc(glue_matches_the_game_on);
+}
+
+/// [`glue_matches_the_game`] on one disc's AI table ([`per_disc`]).
+fn glue_matches_the_game_on() {
     let Some((n, msgs, handovers)) = glue_replay("ai_glue_s05.bin") else { return };
     assert!(n[0] > 5000 && msgs.get(&0x15).is_some_and(|&k| k > 40), "{n:?} {msgs:?}");
     // P131: both points' servers hand over to the rally, each on the frame recovery + 1 after its serve's hit
@@ -1338,6 +1482,11 @@ fn glue_replay(file: &str) -> Option<([usize; 2], std::collections::BTreeMap<u32
 /// first), as in doubles. Every receive-state update call bit-exact, and at least six of them going over.
 #[test]
 fn singles_receive_goes_over_in_its_frame() {
+    per_disc(singles_receive_goes_over_in_its_frame_on);
+}
+
+/// [`singles_receive_goes_over_in_its_frame`] on one disc's AI table ([`per_disc`]).
+fn singles_receive_goes_over_in_its_frame_on() {
     let Some(d) = fixture::read(format!("{}/fixtures/ai_glue_singles.bin", root())).ok() else { return };
     let Some(table) = table() else { return };
     assert_eq!(&d[..4], b"AIRL");
@@ -1379,6 +1528,11 @@ fn singles_receive_goes_over_in_its_frame() {
 /// strikes it, at shot counts 1 to 4 (AIs receiving, rallying, and swinging: those keep their swing).
 #[test]
 fn strike_and_new_path_match_the_game() {
+    per_disc(strike_and_new_path_match_the_game_on);
+}
+
+/// [`strike_and_new_path_match_the_game`] on one disc's AI table ([`per_disc`]).
+fn strike_and_new_path_match_the_game_on() {
     let Some((_, net, _)) = glue_replay("ai_netcord_s05.bin") else { return };
     assert!(net.get(&0x16).is_some_and(|&k| k >= 20), "{net:?}");
     let Some((_, strike, _)) = glue_replay("ai_strike_s05.bin") else { return };

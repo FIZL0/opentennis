@@ -98,6 +98,12 @@ impl Menu {
         self.takeover.touch
     }
 
+    /// B1147: the tests' on-screen pad, as `watch` finds it connected on a phone.
+    #[cfg(test)]
+    pub(super) fn set_touch_pad(&mut self, pad: Option<Entity>) {
+        self.takeover.touch = pad;
+    }
+
     /// Whether the prompt is up.
     pub(super) fn takeover_asking(&self) -> bool {
         self.takeover.ask.is_some()

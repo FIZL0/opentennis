@@ -1,6 +1,6 @@
 //! F101 (concept K22, option B): the stats board's numbers set tight and lined up. Every digit one width, closer than
-//! the sheet's 16-px cells; each value's right end on one line down its column; mph, % and pts small in a narrow
-//! column of their own past it (their baseline the digits'). Drawing only.
+//! the sheet's 16-px cells; mph, % and pts small after the digits (their baseline the digits'); F134b: each value and
+//! its unit centred in its cell. Drawing only.
 
 use super::{Quad, Tex, WHITE};
 
@@ -12,10 +12,6 @@ const POINT: f32 = 7.0;
 const UNIT: f32 = 0.6;
 /// The digits' ink bottom in their 24-px cells (the units' baseline).
 const BASE: f32 = 23.0;
-/// A value column's unit column: its left this far in from the column's right end; the values end a px before it.
-/// F115: as wide as the widest unit (mph, 23.4 px) and a little room, the same in every row, so 0, 0.0 and 100.0 end
-/// on one edge and the longest still fits its cell.
-pub(super) const UNIT_COL: f32 = 26.0;
 
 /// The units after a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,12 +80,6 @@ pub(super) fn right(out: &mut Vec<Quad>, s: &str, right: f32, y: f32) {
     left(out, s, right - width(s), y);
 }
 
-/// `value` in a column ending at `end` (640 px), its cells' top at `y`: the number ending a px before the unit column,
-/// its unit (if any) in it.
-pub(super) fn value(out: &mut Vec<Quad>, s: &str, unit: Option<Unit>, end: f32, y: f32) {
-    with_unit(out, s, unit, end - UNIT_COL, y);
-}
-
 /// `s` ending a px before `ux`, its unit's ink from `ux`.
 fn with_unit(out: &mut Vec<Quad>, s: &str, unit: Option<Unit>, ux: f32, y: f32) {
     right(out, s, ux - 1.0, y);
@@ -103,6 +93,12 @@ fn with_unit(out: &mut Vec<Quad>, s: &str, unit: Option<Unit>, ux: f32, y: f32) 
 pub(super) fn centred(out: &mut Vec<Quad>, s: &str, unit: Unit, (from, to): (f32, f32), y: f32) {
     let w = width(s) + 1.0 + unit.ink() * UNIT;
     with_unit(out, s, Some(unit), (from + to - w) / 2.0 + width(s) + 1.0, y);
+}
+
+/// F134b: `s` and its unit (if any) centred together in its cell `from`..`to`.
+pub(super) fn centre(out: &mut Vec<Quad>, s: &str, unit: Option<Unit>, (from, to): (f32, f32), y: f32) {
+    let w = width(s) + unit.map_or(0.0, |u| 1.0 + u.ink() * UNIT);
+    with_unit(out, s, unit, (from + to - w) / 2.0 + width(s) + 1.0, y);
 }
 
 /// A rate with one decimal ("80.0").
@@ -119,39 +115,47 @@ mod tests {
     #[test]
     fn tight_and_aligned() {
         let mut out = Vec::new();
-        value(&mut out, "80.0", Some(Unit::Percent), 232.0, 100.0);
+        with_unit(&mut out, "80.0", Some(Unit::Percent), 206.0, 100.0);
         let lefts: Vec<f32> = out[..4].iter().map(|q| q.dst[0]).collect();
         assert_eq!([lefts[1] - lefts[0], lefts[2] - lefts[1], lefts[3] - lefts[2]], [DIGIT, DIGIT, POINT]);
-        assert_eq!(out[3].dst[0] + 15.0, 232.0 - UNIT_COL - 1.0);
+        assert_eq!(out[3].dst[0] + 15.0, 205.0);
         let u = out[4];
         assert!((u.dst[1] + 21.0 * UNIT - (100.0 + BASE)).abs() < 1e-4 && u.dst[3] < 24.0, "{u:?}");
         // the same right end with no unit
         let mut out = Vec::new();
-        value(&mut out, "4", None, 232.0, 100.0);
+        with_unit(&mut out, "4", None, 206.0, 100.0);
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].dst[0] + 15.0, 232.0 - UNIT_COL - 1.0);
+        assert_eq!(out[0].dst[0] + 15.0, 205.0);
         assert_eq!((rate(80.0), rate(0.0), rate(100.0)), ("80.0".to_string(), "0.0".to_string(), "100.0".to_string()));
         assert_eq!(width("00:00:49"), 5.0 * DIGIT + 2.0 * POINT + 15.0);
     }
 
-    /// F115: 0, 0.0 % and 100.0 % on one edge, the longest inside a 94-px cell with room to spare; a centred value
-    /// and its unit about the cell's middle.
+    /// F134b: the longest values centred inside a 94-px cell with room to spare; a centred value and its unit about
+    /// the cell's middle.
     #[test]
     fn longest_fits() {
-        let ends = |s: &str, u| {
+        for (s, u) in [("100.0", Some(Unit::Percent)), ("999", Some(Unit::Mph)), ("9999", None)] {
             let mut out = Vec::new();
-            value(&mut out, s, u, 232.0, 0.0);
-            let digits: Vec<_> = out.iter().filter(|q| q.dst[3] == 24.0).collect();
-            (digits[0].dst[0], digits.last().unwrap().dst[0] + 15.0)
-        };
-        let (a, b, c) = (ends("0", None), ends("0.0", Some(Unit::Percent)), ends("100.0", Some(Unit::Percent)));
-        assert!(a.1 == b.1 && b.1 == c.1);
-        assert!(c.0 >= 232.0 - 94.0 + 2.0, "{c:?}");
-        assert!(ends("999", Some(Unit::Mph)).0 >= 232.0 - 94.0);
+            centre(&mut out, s, u, (138.0, 232.0), 0.0);
+            let l = out[0].dst[0];
+            let r = l + width(s) + u.map_or(0.0, |u| 1.0 + u.ink() * UNIT);
+            assert!(l >= 140.0 && r <= 230.0, "{s}: {l} {r}");
+        }
         let mut out = Vec::new();
         centred(&mut out, "51", Unit::Pts, (40.0, 232.0), 0.0);
         let (l, u) = (out[0].dst[0], out[2]);
         let r = u.dst[0] + (1.0 + Unit::Pts.ink()) * UNIT;
         assert!(((l + r) / 2.0 - 136.0).abs() < 1e-3, "{l} {r}");
+        // F134b: a stat's value centred in its cell, with or without a unit
+        for (s, u) in [("4", None), ("100.0", Some(Unit::Percent)), ("115", Some(Unit::Mph))] {
+            let mut out = Vec::new();
+            centre(&mut out, s, u, (40.0, 232.0), 0.0);
+            let l = out[0].dst[0];
+            let r = l + width(s) + u.map_or(0.0, |u| 1.0 + u.ink() * UNIT);
+            if let Some(u) = u {
+                assert!((out.last().unwrap().dst[0] + u.cell().1[0] * UNIT - (l + width(s) + 1.0)).abs() < 1e-3);
+            }
+            assert!(((l + r) / 2.0 - 136.0).abs() < 1e-3, "{s}: {l} {r}");
+        }
     }
 }

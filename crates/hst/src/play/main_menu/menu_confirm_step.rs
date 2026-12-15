@@ -80,8 +80,8 @@ impl Menu {
         if self.confirm_add_com(dev, k, out) {
             return;
         }
-        // F31: 1P picks up a player card and carries it to another slot
-        if self.card_carry_step(dev, k, out) {
+        // F31 / F124: a player card the pointer drags holds the keys up until it lands
+        if self.card_carry_step() {
             return;
         }
         // B449: the arrows go about the screen as its parts lie; ✕ on Start starts once every card is ready

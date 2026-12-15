@@ -146,6 +146,9 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
                         Some(&options::Opt::AddVoices) => "Add disc",
                         // T35: Save Bug Report writes the file
                         Some(&options::Opt::SaveBugReport) => "Save",
+                        // F146: Share Log shares the log (a computer opens its folder)
+                        Some(&options::Opt::ShareLog) if cfg!(any(target_os = "ios", target_os = "android")) => "Share",
+                        Some(&options::Opt::ShareLog) => "Open",
                         _ => "Change",
                     }));
                 }
@@ -214,18 +217,17 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             let at = m.card_hover.unwrap_or(0);
             v.push((Act::Move, "Move"));
             match m.carry {
-                Some(from) if from == at => v.push((Act::Ok, "Put down")),
-                Some(from) if m.card_swaps(from, at) => v.push((Act::Ok, "Swap")),
                 // B828a: an open card takes a computer player
                 None if m.add_com_slot(at) => v.push((Act::Ok, "Add CPU")),
-                None if m.card_carriable(at) => v.push((Act::Ok, "Pick up")),
+                // F124: ✕ on a card opens that player's pick
+                None if m.card_repicks(dev, at) => v.push((Act::Ok, "Change")),
                 _ => {}
             }
             // F33: □ takes another player off
             if m.remove_target(dev).is_some() {
                 v.push((Act::Page, "Remove"));
             }
-            v.push((Act::Back, if m.carry.is_some() { "Cancel" } else { "Back" }));
+            v.push((Act::Back, "Back"));
         }
         Screen::Chars => {
             let Some(p) = m.driven(dev) else {
@@ -280,8 +282,8 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.seats[p] == Some(dev) && !me.random {
                 v.push((Act::Emote, "Emote"));
             }
-            // B369 / B375: △ in or out of the favorites (not Random)
-            if !me.ready && m.grid_cell(p).is_some() {
+            // B369 / B375: △ in or out of the favorites (not Random); F147: not before a face is tapped
+            if !me.ready && m.grid_cell(p).is_some() && !m.face_hidden(p) {
                 v.push((Act::Card, "Favorite"));
             }
             // B371 / B375: Start names the player on the device's own seat (Stats / Picture is the card's pill); B927: "Change name", so the Start glyph never reads as starting the match
@@ -344,31 +346,16 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         Screen::Confirm if host && m.match_panel => {
             v.extend([(Act::UpDown, "Choose"), (Act::LeftRight, "Change"), (Act::Ok, "Done"), (Act::Back, "Close")]);
         }
-        // F31: a player card carried to another slot
-        Screen::Confirm if host && m.carry.is_some() && m.carries_cards() => {
-            v.push((Act::Move, "Move"));
-            let (from, over) = (m.carry.unwrap_or(0), m.carry_over().unwrap_or(0));
-            if from == over {
-                v.push((Act::Ok, "Change"));
-            } else if m.card_swaps(from, over) {
-                v.push((Act::Ok, "Swap"));
-            }
-            v.push((Act::Back, "Cancel"));
-        }
         Screen::Confirm if host => {
             // B449: about the screen; ✕ on a plate sends that player back to the select
             moves(&mut v, m.confirm_axes());
             // B828a: the computer slots not picked yet fill at Start
             let all = m.online() || (0..m.players()).all(|p| m.players[p].ready) || m.coms_fill_at_start();
             let theirs = s >= CONFIRM_ROWS && s < m.rules_row() && !m.online() && !(m.seats[s - CONFIRM_ROWS] == Some(dev) || m.seats[s - CONFIRM_ROWS].is_none());
-            // F31: a player card 1P can move to another slot
-            let carriable = s >= CONFIRM_ROWS && s < m.rules_row() && m.card_carriable(s - CONFIRM_ROWS) && (m.lead() == Some(dev) || dev == Dev::Keys);
             // B828a: an open slot's plate takes a computer player
             let add = s >= CONFIRM_ROWS && s < m.rules_row() && m.add_com_slot(s - CONFIRM_ROWS) && m.lead() == Some(dev) && m.carry.is_none();
             if add {
                 v.push((Act::Ok, "Add CPU"));
-            } else if carriable {
-                v.push((Act::Ok, "Pick up"));
             } else if (s != 0 || all) && !theirs {
                 v.push((Act::Ok, if s == 0 { "Start" } else if s < CONFIRM_ROWS || !m.online() { "Change" } else { "Back" }));
             }
@@ -687,7 +674,7 @@ mod tests {
         for s in [Screen::Display, Screen::Graphics, Screen::Advanced, Screen::Sound, Screen::ModSettings] {
             // (M165: nor Add Voices, which opens the file picker)
             // (F55: nor Name and Relay, which open the keys or their list)
-            for sel in (0..options::page(s).len()).filter(|&i| !matches!(options::page(s)[i], options::Opt::Advanced | options::Opt::AddVoices | options::Opt::SaveBugReport | options::Opt::Name | options::Opt::Relay)) {
+            for sel in (0..options::page(s).len()).filter(|&i| !matches!(options::page(s)[i], options::Opt::Advanced | options::Opt::AddVoices | options::Opt::SaveBugReport | options::Opt::ShareLog | options::Opt::Name | options::Opt::Relay)) {
                 let mut m = base(s);
                 (m.sel, m.editing) = (sel, Some(m.settings));
                 starts.push((m.clone(), Dev::Keys));
@@ -890,3 +877,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "touch_reach_tests.rs"]
+mod touch_reach_tests;

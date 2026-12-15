@@ -164,9 +164,9 @@ fn four_humans_any_device_any_seat() {
     assert_eq!(m.args(&[]).iter().skip_while(|x| *x != "--pads").nth(1).unwrap(), "-,k");
 }
 
-/// F31: on the local Ready to play? screen 1P picks up 3P's card in doubles and drops it on 2P's slot: the two swap,
-/// picks and controllers with them; ○ puts a carried card back; 1P's slot never goes to a computer player; ✕ on
-/// the card's own slot picks it again, as before.
+/// F31 / F124: on the local Ready to play? screen 1P drags 3P's card in doubles onto 2P's slot: the two swap, picks
+/// and controllers with them; 1P's slot never goes to a computer player. ✕ on a card never picks it up: 1P's ✕ on its
+/// own or a computer player's sends that card back to its pick; another person's ✕ on 1P's plate does nothing.
 #[test]
 fn p1_carries_a_player_card_to_another_slot() {
     let [pa, pb] = [5, 6].map(|n| Dev::Pad(Entity::from_raw_u32(n).unwrap()));
@@ -176,38 +176,27 @@ fn p1_carries_a_player_card_to_another_slot() {
         (pl.cursor, pl.ready) = (p * 3 + 1, true);
     }
     let picks = m.players;
+    // 1P's ✕ on another person's card: nothing carried, nothing re-opened
     m.sel = CONFIRM_ROWS + 2;
-    // another person can't pick it up; 1P can
-    m.step(pb, key(|p| &mut p.ok));
-    assert_eq!(m.carry, None);
     m.step(pa, key(|p| &mut p.ok));
-    assert_eq!(m.carry, Some(2));
-    // carried over 2P's slot and dropped: they trade places
-    m.step(pa, key(|p| &mut p.left));
-    assert_eq!(m.carry_over(), Some(1));
-    m.step(pa, key(|p| &mut p.ok));
+    assert_eq!((m.carry, m.screen, m.players[2].ready), (None, Screen::Confirm, true));
+    // dragged onto 2P's slot: they trade places
+    super::carry_select::drag(&mut m, 2, 1);
     assert_eq!(m.carry, None);
     assert_eq!(m.seats, [Some(pa), Some(pb), None, None]);
     assert_eq!(m.bots, [false, false, true, false]);
     assert_eq!([m.players[1], m.players[2]], [picks[2], picks[1]]);
     assert_eq!((m.screen, m.driven(pb)), (Screen::Confirm, Some(1)));
-    // ○ puts it back where it was
-    m.step(pa, key(|p| &mut p.ok));
-    m.step(pa, key(|p| &mut p.right));
-    m.step(pa, key(|p| &mut p.back));
-    assert_eq!((m.carry, m.sel, m.seats), (None, CONFIRM_ROWS + 1, [Some(pa), Some(pb), None, None]));
     // the computer player can't go to 1P's slot (no controller left there)
     assert!(!m.card_swaps(2, 0) && m.card_swaps(2, 3) && m.card_swaps(0, 1));
-    // two humans: 1P carries its own card onto 2P's slot; the pads trade slots and the one now on 1P drives
-    m.sel = CONFIRM_ROWS;
-    m.step(pa, key(|p| &mut p.ok));
-    m.step(pa, key(|p| &mut p.right));
-    m.step(pa, key(|p| &mut p.ok));
+    super::carry_select::drag(&mut m, 2, 0);
+    assert_eq!((m.carry, m.bots), (None, [false, false, true, false]));
+    // two humans: 1P drags its own card onto 2P's slot; the pads trade slots and the one now on 1P drives
+    super::carry_select::drag(&mut m, 0, 1);
     assert_eq!((m.seats, m.lead(), m.driven(pa)), ([Some(pb), Some(pa), None, None], Some(pb), Some(1)));
     let pa = pb;
-    // ✕ ✕ on its own slot: that card picked again
+    // ✕ on a computer player's slot: that card picked again
     m.sel = CONFIRM_ROWS + 3;
-    m.step(pa, key(|p| &mut p.ok));
     m.step(pa, key(|p| &mut p.ok));
     assert_eq!((m.carry, m.screen, m.players[3].ready), (None, Screen::Chars, false));
 }
@@ -228,7 +217,5 @@ fn a_carried_card_lifts_over_its_target() {
         m.carry = Some(2);
         let held = drawn(&m, &t, &bind, &[], 0, 0.0).out;
         assert!(held.len() > still.len() && held.len() < POOL, "{a}: {} quads", held.len());
-        let legend = legend::acts(&m, Dev::Keys);
-        assert!(legend.iter().any(|(_, w)| w == "Swap") && legend.iter().any(|(_, w)| w == "Cancel"), "{a}: {legend:?}");
     }
 }

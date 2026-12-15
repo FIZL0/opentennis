@@ -149,6 +149,27 @@ pub(in crate::net) fn dht_for(name: &str) -> Result<Dht, String> {
     Dht::client().map_err(|e| e.to_string())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type Mdns = Option<MdnsAddressLookup>;
+#[cfg(target_arch = "wasm32")]
+type Mdns = ();
+
+/// The network thread's endpoint (`bind`). T153: tests' networks named in `TESTNETS` look up bare endpoint IDs on
+/// that testnet, and those in `NO_LAN` have no mDNS, so dialling a lobby by its ID needs nothing outside the test
+/// (the public DHT, other processes' mDNS).
+pub(in crate::net) async fn bind_for(name: &str, relay: &Relay) -> Result<(Option<Endpoint>, Mdns), String> {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    let testnet = TESTNETS.lock().unwrap().iter().find(|(n, _)| n == name).map(|(_, b)| b.clone());
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    if let Some(b) = testnet {
+        let mut dht = Dht::builder();
+        dht.bootstrap(&b);
+        return super::endpoint_on(relay, Some(dht), !no_lan(name)).await.map(|(ep, m)| (Some(ep), m));
+    }
+    let _ = name;
+    super::bind(relay).await
+}
+
 /// Tests: networks (by their player name) whose DHT is a local testnet's (its bootstrap nodes).
 #[cfg(test)]
 pub(in crate::net) static TESTNETS: std::sync::Mutex<Vec<(String, Vec<String>)>> = std::sync::Mutex::new(Vec::new());

@@ -18,9 +18,11 @@ iso=$(realpath -s "${HST_ISO:-Hot Shots Tennis (USA).iso}")
 export HST_DATA=${HST_DATA:-$(dirname "$iso")}
 bin=$(realpath "${HST_BIN:-${CARGO_TARGET_DIR:-target}/release/hst}")
 args=$([ $# = 0 ] || printf ' %q' "$@")
-envs=$(env | grep -E '^HST_[A-Z0-9_]+=' | grep -vE '^HST_(ISO|BIN|SIZE|PCSX2)=' | while IFS= read -r kv; do printf '%q ' "$kv"; done)
+# hst sizes its window from HST_SIZE too (test windows open at 640x360 otherwise, T164a)
+export HST_SIZE=${HST_SIZE:-1280 720}
+envs=$(env | grep -E '^HST_[A-Z0-9_]+=' | grep -vE '^HST_(ISO|BIN|PCSX2)=' | while IFS= read -r kv; do printf '%q ' "$kv"; done)
 rm -f "$out"
-hyprctl dispatch "hl.dsp.exec_cmd([[cd $(printf %q "$PWD") && ${envs:+env $envs}$bin $(printf %q "$iso")$args --shot $(printf %q "$out")]], { float = true, size = '${HST_SIZE:-1280 720}', no_initial_focus = true })" >/dev/null
+hyprctl dispatch "hl.dsp.exec_cmd([[cd $(printf %q "$PWD") && ${envs:+env $envs}$bin $(printf %q "$iso")$args --shot $(printf %q "$out")]], { float = true, size = '$HST_SIZE', no_initial_focus = true })" >/dev/null
 for _ in $(seq $((${HST_WAIT:-60} * 2))); do
     [ -s "$out" ] && sleep 0.5 && exit 0
     sleep 0.5

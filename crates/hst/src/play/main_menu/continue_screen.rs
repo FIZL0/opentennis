@@ -8,7 +8,7 @@
 
 use super::frame::{self, Cell, Geo, Thumb};
 use super::match_card;
-use super::{CHAR_NAMES, COURTS, Dev, Draw, Effect, Menu, Press, Screen, Tex, Text, UMPIRES, WHITE, Who, pointer};
+use super::{CHAR_NAMES, COURTS, Dev, Draw, Effect, GRID, Menu, Player, Press, Screen, Tex, Text, UMPIRES, WHITE, Who, pointer};
 use crate::play::save_game::{self, Head, MatchSave, Mode, Saves};
 use crate::play::tournament::Cup;
 use bevy::prelude::Entity;
@@ -29,6 +29,24 @@ pub(super) struct Saved {
     /// tournament save's version it was read at.
     pub(super) cup: Option<Cup>,
     cup_read: Option<u32>,
+    /// F126: a save's controllers step is open (its seats on the controllers screen before the match): the menu as it
+    /// was before it, put back by Back.
+    resume_was: Option<ResumeWas>,
+    /// F126: the step's seats still wait for today's guess, which needs the gamepads ([`resume_prefill`]).
+    prefill: bool,
+    /// F126: its Start pressed: the match plays the seats as the screen left them ([`launch_flags`]).
+    picked: bool,
+}
+
+/// F126: what the controllers step of a resumed save changes on the menu: its mode, seats, computer players, picks and
+/// the Continue screen's chosen card.
+#[derive(Clone, Debug)]
+struct ResumeWas {
+    doubles: bool,
+    seats: [Option<Dev>; 4],
+    bots: [bool; 4],
+    players: [Player; 4],
+    sel: usize,
 }
 
 /// One save: its file, what it says about itself and, when it can't be resumed, why.
@@ -90,7 +108,7 @@ impl Menu {
 
     /// Back from a match: read the saves again (it may have saved or finished one).
     pub(super) fn saved_stale(&mut self) {
-        (self.saved.loaded, self.saved.open, self.saved.ask, self.saved.launch) = (false, false, None, None);
+        (self.saved.loaded, self.saved.open, self.saved.ask, self.saved.launch, self.saved.resume_was, self.saved.picked) = (false, false, None, None, None, false);
     }
 
     /// The main list's Continue card chosen: B931: it always opens the screen, one save or several, Online on or off;
@@ -140,10 +158,10 @@ impl Menu {
         match Saves::user().read(&c.path) {
             Ok(save) => {
                 self.saved.launch = Some(save.head.setup.flags.clone());
+                let head = save.head.clone();
                 *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(save);
-                self.saved.open = false;
-                self.screen = Screen::Playing;
-                out.extend([Effect::Sound(2), Effect::Launch]);
+                // F126: who plays which side is asked first
+                self.resume_assign(&head, dev, out);
             }
             Err(e) => {
                 bevy::log::warn!("{}: {e}", c.path.display());
@@ -156,7 +174,7 @@ impl Menu {
     /// One press while the Continue screen is open (it takes them all); returns whether it was.
     pub(super) fn continue_step(&mut self, dev: Dev, k: Press, out: &mut Vec<Effect>) -> bool {
         // a press on the main screen: no save is on its way into a match (its Rematch plays the menu's setup)
-        self.saved.launch = None;
+        (self.saved.launch, self.saved.resume_was, self.saved.picked) = (None, None, false);
         if !self.saved.open {
             return false;
         }
@@ -231,6 +249,63 @@ impl Menu {
         }
     }
 
+    /// F126: save `h` chosen by `dev`: the controllers screen with its seats, its human seats on today's guess
+    /// (`remap`, put on by [`resume_prefill`] once the gamepads are known) and its computer players fixed, its players
+    /// on their picks.
+    fn resume_assign(&mut self, h: &Head, dev: Dev, out: &mut Vec<Effect>) {
+        self.saved.resume_was = Some(ResumeWas { doubles: self.doubles, seats: self.seats, bots: self.bots, players: self.players, sel: self.sel });
+        self.doubles = !h.setup.singles;
+        for p in 0..4 {
+            self.players[p] = if p < self.players() { self.save_player(h, p) } else { Player::fresh() };
+        }
+        (self.saved.prefill, self.saved.picked) = (true, false);
+        self.resume_seat(&[], dev);
+        (self.assign_was, self.keep, self.held) = (None, None, false);
+        self.sel = (0..self.players()).find(|&p| !self.bots[p]).unwrap_or(0);
+        self.saved.open = false;
+        self.screen = Screen::Assign;
+        out.push(Effect::Sound(2));
+    }
+
+    /// F126: the step's seats on today's guess with gamepads `pads` (sorted), `dev` (the one that chose the save)
+    /// driving the screen wherever it sits.
+    fn resume_seat(&mut self, pads: &[Entity], dev: Dev) {
+        let (Some(was), Some(flags)) = (&self.saved.resume_was, &self.saved.launch) else { return };
+        let saved = flags.iter().position(|f| f == "--pads").and_then(|i| flags.get(i + 1)).map_or("", String::as_str);
+        (self.seats, self.bots) = resume_seats(saved, &was.seats, pads);
+        self.assign_lead = (self.seats[self.first_seat()] != Some(dev)).then_some(dev);
+    }
+
+    /// F126: save `h`'s match player `p` as a ready pick: its character (or mod) and costume.
+    fn save_player(&self, h: &Head, p: usize) -> Player {
+        let costume = h.setup.outfits.get(p).copied().unwrap_or(0);
+        match self.save_who(h, p) {
+            Who::Mod(i) => Player { modded: true, pick: i, costume, ready: true, ..Default::default() },
+            Who::Disc(c) => Player { cursor: GRID.iter().position(|g| g.0 == c).unwrap_or(0), costume, ready: true, ..Default::default() },
+        }
+    }
+
+    /// F126: a save's controllers step is open: its computer players stay where they are and stay computers.
+    pub(super) fn resume_seats_fixed(&self) -> bool {
+        self.saved.resume_was.is_some() && self.screen == Screen::Assign
+    }
+
+    /// F126: the controllers step of a resumed save left: `keep` (Start) starts its match with these seats, else
+    /// (Back) the Continue screen again with the menu as it was. Returns whether it was that step.
+    pub(super) fn resume_assign_leave(&mut self, keep: bool, out: &mut Vec<Effect>) -> bool {
+        let Some(was) = self.saved.resume_was.take() else { return false };
+        if keep {
+            (self.screen, self.saved.picked) = (Screen::Playing, true);
+            out.extend([Effect::Sound(2), Effect::Launch]);
+            return true;
+        }
+        cancelled(self);
+        (self.doubles, self.seats, self.bots, self.players, self.sel) = (was.doubles, was.seats, was.bots, was.players, was.sel);
+        (self.screen, self.saved.open) = (Screen::Main, true);
+        out.push(Effect::Sound(1));
+        true
+    }
+
     /// The main list's newest save (the Continue card's).
     pub(super) fn newest_save(&self) -> Option<&Card> {
         self.saved.list.first()
@@ -243,6 +318,18 @@ impl Menu {
             Some(i) => Who::Mod(i),
             None => Who::Disc(h.setup.chars.get(p).copied().unwrap_or(0).min(CHAR_NAMES.len() - 1)),
         }
+    }
+
+    /// B1070: save `h`'s match player `p` as drawn: its character and the costume it picked (a costume pack's past a
+    /// disc character's own, as the select resolves it).
+    pub(super) fn save_pick(&self, h: &Head, p: usize) -> (Who, usize) {
+        self.resolve(self.save_who(h, p), h.setup.outfits.get(p).copied().unwrap_or(0))
+    }
+
+    /// B1070: every face in its costume the saves' cards show, for `previews.rs` to bake and read.
+    pub(super) fn save_picks(&self) -> Vec<(Who, usize)> {
+        let n = if self.saved.open { self.saved.list.len() } else { self.saved.list.len().min(1) };
+        self.saved.list[..n].iter().flat_map(|c| (0..c.head.setup.chars.len()).map(|p| self.save_pick(&c.head, p))).collect()
     }
 
     /// Match player `p`'s name in save `h`.
@@ -329,9 +416,50 @@ pub(super) fn launch_flags(m: &Menu, pads: &[Entity]) -> Option<Vec<String>> {
     let mut a = m.saved.launch.clone()?;
     if let Some(i) = a.iter().position(|f| f == "--pads").filter(|i| i + 1 < a.len()) {
         let seats: Vec<Option<Dev>> = m.seats.to_vec();
-        a[i + 1] = remap(&a[i + 1], &seats, pads);
+        // F126: after its controllers step, the seats as it left them (a human seat left open plays as the computer)
+        a[i + 1] = if m.saved.picked { picked(&a[i + 1], &seats, pads) } else { remap(&a[i + 1], &seats, pads) };
     }
     Some(a)
+}
+
+/// F126: today's guess at save `--pads` value `saved` ([`remap`] with the menu's `seats` and the sorted gamepads `pads`)
+/// as the controllers screen's seats and computer players: a human seat with no device left stays open for a controller
+/// to join; the rest are computers.
+fn resume_seats(saved: &str, seats: &[Option<Dev>; 4], pads: &[Entity]) -> ([Option<Dev>; 4], [bool; 4]) {
+    use super::controls::Seat;
+    let human: Vec<bool> = saved.split(',').take(4).map(|s| Seat::parse(s).is_some()).collect();
+    let guess: Vec<Option<Seat>> = remap(saved, seats, pads).split(',').map(Seat::parse).collect();
+    let dev = |p: usize| match guess.get(p).copied().flatten() {
+        Some(Seat::Keys) => Some(Dev::Keys),
+        Some(Seat::Pad(i)) => pads.get(i).map(|&e| Dev::Pad(e)),
+        None => None,
+    };
+    (std::array::from_fn(|p| dev(p).filter(|_| p < human.len() && human[p])), std::array::from_fn(|p| p < human.len() && !human[p]))
+}
+
+/// F126: `--pads` value `saved` with its human seats on the devices the controllers step left on them (`seats`), none
+/// moved in; a seat with none plays as the computer.
+fn picked(saved: &str, seats: &[Option<Dev>], pads: &[Entity]) -> String {
+    use super::controls::Seat;
+    let out: Vec<Option<Seat>> = saved
+        .split(',')
+        .enumerate()
+        .map(|(p, s)| match (Seat::parse(s), seats.get(p).copied().flatten()) {
+            (Some(_), Some(Dev::Keys)) => Some(Seat::Keys),
+            (Some(_), Some(Dev::Pad(e))) => pads.iter().position(|x| *x == e).map(Seat::Pad),
+            _ => None,
+        })
+        .collect();
+    Seat::flag(&out)
+}
+
+/// F126: once a frame (`step_sys`, after the presses): a save's controllers step just opened takes today's guess at its
+/// seats, now that the gamepads `pads` (sorted) are known.
+pub(super) fn resume_prefill(m: &mut Menu, pads: &[Entity]) {
+    if std::mem::take(&mut m.saved.prefill) && m.resume_seats_fixed() {
+        let dev = m.assign_lead.or(m.seats[m.first_seat()]).unwrap_or(Dev::Keys);
+        m.resume_seat(pads, dev);
+    }
 }
 
 /// `--pads` value `saved` with its human seats on today's devices (`seats` the menu's, `pads` the sorted gamepads).
@@ -360,6 +488,7 @@ fn remap(saved: &str, seats: &[Option<Dev>], pads: &[Entity]) -> String {
 
 /// The match started from a save (after "starting the match"): it goes into the match once it's set up.
 pub(super) fn started(m: &mut Menu) {
+    m.saved.picked = false;
     if m.saved.launch.take().is_some()
         && let Some(save) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take()
     {
@@ -369,21 +498,32 @@ pub(super) fn started(m: &mut Menu) {
 
 /// The match start called off before it began: nothing resumes.
 pub(super) fn cancelled(m: &mut Menu) {
-    m.saved.launch = None;
+    (m.saved.launch, m.saved.picked) = (None, false);
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
-/// The most a card is scaled up (B805: the cards are sized as if the most saves kept were all there).
-const MAX_SCALE: f32 = 1.25;
+/// The most a card is scaled up (B805: the cards are sized as if the most saves kept were all there; B1082: up to
+/// twice the card's own size, so a phone's cards are read at arm's length).
+const MAX_SCALE: f32 = 2.0;
+/// B1082: the fewest cards a sideways-scrolled row shows whole, so the list still reads as a list.
+const MIN_SHOWN: usize = 2;
+/// B1082: room left of the cards for the hand when the row is scrolled to its start.
+const HAND_ROOM: f32 = 44.0;
+/// The gap between two cards (as `match_card`'s grid).
+const CARD_GAP: f32 = 8.0;
 /// The foot: the navy bar's and Resume's height, Resume's width.
 const FOOT_H: f32 = 40.0;
 const START_W: f32 = 190.0;
+/// B1071: the top of the bottom info line's bar (`Draw::info`), on the 448-unit screen.
+const INFO_TOP: f32 = 404.0;
 
 /// The Continue screen over the main one.
 pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
-    let (top, foot) = super::home::span(&m.grid);
-    // B750: a tall view's room above and below the 4:3 screen too
-    let (top, foot) = (top + m.grid.view[1].min(0.0), foot + (m.grid.view[3] - 432.0).max(0.0));
+    let (top, _) = super::home::span(&m.grid);
+    // B750: a tall view's room above the 4:3 screen too
+    let top = top + m.grid.view[1].min(0.0);
+    // B1071: the foot ends above the bottom info line (as the Find a lobby page's foot)
+    let foot = INFO_TOP - m.grid.view[1] - 4.0;
     let e = m.grid.extra;
     // the wall and a gold band with the Continue tab (the tab is Back for the pointer; the main screen's draw puts
     // its "<" on it)
@@ -399,7 +539,8 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     } else {
         format!("{n} saved · newest first · keeps {}", save_game::KEEP)
     };
-    d.outlined(|d| frame::dotted(d, &sub, l + 4.0, top - 4.0, 14.0, r - l - 8.0, WHITE, false));
+    // B1071: in the bottom info line, as the mode menus' hint
+    d.info(&sub);
     // the foot: the navy bar and Resume (Resume alone across on a narrow view, the bar over it)
     // B750: up to a 4:3 view's width, so the bar's court and length aren't cut short
     let narrow = r - l < 700.0;
@@ -410,13 +551,12 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
         let sw = START_W.min((r - l) * 0.38);
         ([l, fy, r - l - sw - 10.0, FOOT_H], [r - sw, fy, sw, FOOT_H], fy)
     };
-    let room = [l, top + 16.0, r - l, room_foot - 10.0 - (top + 16.0)];
+    // B1082: the cards take the room from just under the tab down to the bar, and scroll sideways when they don't fit
+    let room = [l + HAND_ROOM, top + 6.0, r - l - HAND_ROOM, room_foot - 10.0 - (top + 6.0)];
     // F77: the shared match card, laid out for room for the most saves kept so the size doesn't change with the count
-    let g = match_card::grid(n, save_game::KEEP, MAX_SCALE, room);
-    let s = g.1;
-    let mut hand = [g.2[0] - 60.0, g.2[1]];
-    for i in 0..n {
-        let at = match_card::at(g, i);
+    let (s, spots) = card_spots_held(d, m, n, sel, room);
+    let mut hand = spots.first().map_or([room[0] - 60.0, room[1]], |a| [a[0] - 60.0, a[1]]);
+    for (i, &at) in spots.iter().enumerate() {
         let card = match (m.save_at(i), m.saved.cup.as_ref()) {
             _ if m.rematch_at(i) => match_card::of_rematch(m, text),
             (Some(c), _) => match_card::of_save(m, text, c),
@@ -452,6 +592,49 @@ pub(super) fn layout(d: &mut Draw, m: &Menu, text: &Text, hand_x: f32) {
     if m.saved.ask.is_some() {
         ask_layout(d, m, hand_x);
     }
+}
+
+/// B1082: the scale and each card's corner for `n` cards in `room`, sized for `slots` (the most kept, B805) so the size
+/// doesn't change with the count: as few rows as make them biggest, and at least [`MIN_SHOWN`] across; at the same size
+/// the layout where every card shows wins. A row wider than the room scrolls sideways a whole card at a time, keeping
+/// card `sel` in view (centred where it can, as the menu lists, B840).
+fn card_spots(n: usize, slots: usize, sel: usize, [x, y, w, h]: [f32; 4]) -> (f32, Vec<[f32; 2]>) {
+    use match_card::{H, W};
+    let slots = n.max(slots).max(1);
+    let size = |rows: usize| {
+        let cols = slots.div_ceil(rows);
+        let shown = cols.min(MIN_SHOWN) as f32;
+        let s = ((h - CARD_GAP * (rows - 1) as f32) / rows as f32 / H).min((w - CARD_GAP * (shown - 1.0)) / shown / W).min(MAX_SCALE);
+        let fits = cols as f32 * (W * s + CARD_GAP) - CARD_GAP <= w + 0.01;
+        (rows, s, fits)
+    };
+    let (rows, s, _) = (2..=slots).map(size).fold(size(1), |best, c| if c.1 > best.1 + 0.001 || (c.1 >= best.1 - 0.001 && c.2 && !best.2) { c } else { best });
+    let cols = slots.div_ceil(rows).min(n.max(1));
+    let used_h = n.max(1).div_ceil(cols) as f32 * (H * s + CARD_GAP) - CARD_GAP;
+    let step = W * s + CARD_GAP;
+    let used_w = cols as f32 * step - CARD_GAP;
+    let x0 = if used_w <= w + 0.01 { x + (w - used_w) / 2.0 } else { x - super::home::list_shift(&vec![step; cols], sel.min(n.saturating_sub(1)) % cols, w + CARD_GAP, None) };
+    let y0 = y + (h - used_h) / 2.0;
+    (s, (0..n).map(|i| [x0 + (i % cols) as f32 * step, y0 + (i / cols) as f32 * (H * s + CARD_GAP)]).collect())
+}
+
+/// B1113: [`card_spots`] for `m`'s cards, a row wider than the room standing where a finger's drag across left it
+/// (pixel for pixel, `pointer::pull`), moved only to show card `sel` when the cursor moves.
+fn card_spots_held(d: &Draw, m: &Menu, n: usize, sel: usize, room: [f32; 4]) -> (f32, Vec<[f32; 2]>) {
+    let (s, mut spots) = card_spots(n, save_game::KEEP, sel, room);
+    let Some(&first) = spots.first() else { return (s, spots) };
+    let step = match_card::W * s + CARD_GAP;
+    let cols = spots.iter().filter(|a| (a[1] - first[1]).abs() < 0.01).count();
+    let used_w = cols as f32 * step - CARD_GAP;
+    if used_w <= room[2] + 0.01 {
+        return (s, spots);
+    }
+    let normal = room[0] - first[0];
+    let c = (sel.min(n - 1) % cols) as f32;
+    let l = pointer::pull::List { band: room, anchor: d.anchor, per: 1.0, end: used_w - room[2], room: room[2], sel: (sel, c * step, c * step + step - CARD_GAP) };
+    let shift = pointer::pull::shift_across(Some(m.screen), &l, normal);
+    spots.iter_mut().for_each(|a| a[0] += normal - shift);
+    (s, spots)
 }
 
 /// The gold Continue tab and band, as `Draw::frame` draws a screen's.
@@ -545,7 +728,9 @@ fn ask_layout(d: &mut Draw, m: &Menu, hand_x: f32) {
         d.pill_at(r, [super::INK, WHITE, if on { CHOSEN } else { UNCHOSEN }], 128.0);
         let press = if k == 0 { Press { left: true, ..pointer::OK } } else { Press { right: true, ..pointer::OK } };
         d.hit(r, pointer::Act::Press(press));
-        d.label(word, r[0] + 70.0, r[1] + 6.0, 20.0, 120.0, if on { WHITE } else { UNCHOSEN.map(|c| c * 1.4) });
+        // B1072: ○ (Esc) keeps it too: that key before Keep
+        let key = (k == 1).then_some(super::legend::BACK_GLYPH);
+        super::look::keyed_words(d, [r[0] + 10.0, r[1] + 3.0, 120.0, 26.0], key, word, 20.0, if on { WHITE } else { UNCHOSEN.map(|c| c * 1.4) });
     }
     d.q(Tex::Cursor, [0.0, 0.0, 64.0, 32.0], [116.0 + 148.0 * a as f32 + hand_x, top + 84.0, 64.0, 32.0], WHITE, 128.0);
 }
@@ -565,13 +750,15 @@ pub(super) fn sample(m: &mut Menu, screen: &str) {
         let setup = Setup { lobby: (mode == Mode::Online).then(Default::default), ..setup };
         Head { build: crate::handshake::build().into(), mode, saved: t.saturating_sub(ago), setup, summary }
     };
-    let heads = [
+    let mut heads = [
         local(vec![6, 11], [4, 2], [2, 1], 0, vec![[6, 4]], 300, Mode::Local),
         local(vec![0, 9, 4, 2], [3, 3], [3, 3], 1, vec![], 3 * 3600, Mode::Online),
         local(vec![7, 12], [5, 6], [0, 2], 1, vec![[3, 6], [7, 5]], 2 * 86400, Mode::Local),
         local(vec![1, 3], [1, 0], [0, 0], 0, vec![], 3 * 86400, Mode::Local),
         local(vec![2, 5, 8, 10], [2, 4], [1, 3], 0, vec![[6, 2]], 6 * 86400, Mode::Local),
     ];
+    // B1070: the newest save's players in costumes other than their first
+    heads[0].setup.outfits = vec![2, 1];
     // B805: `continue-screen-one` / `-five`: the screen open with one save and with the most kept
     // B803: `continue-cup` the main list with only a saved tournament, `continue-screen-cup` the screen with two saves
     // and the tournament chosen, `continue-mode-cup` the mode list with a tournament saved
@@ -732,25 +919,136 @@ pub(super) mod tests {
         assert!(m.saved.open && m.saved.list[0].refusal.is_none());
     }
 
-    /// The cards fit their room at every aspect ratio: inside it, never wider than it, scaled as one.
+    /// F126: a resumed 2-human doubles save opens the controllers screen with its 2 human seats on today's devices and
+    /// its computers fixed; swapping the humans swaps the match's `--pads`, Back goes back to Continue as it was, Start
+    /// starts the match.
+    #[test]
+    fn resuming_asks_who_plays_which_side() {
+        let dir = std::env::temp_dir().join(format!("hst-continue-assign-{}", std::process::id()));
+        let mut h = head(Mode::Local, 999);
+        (h.setup.singles, h.setup.chars, h.setup.outfits) = (false, vec![6, 11, 0, 9], vec![2, 1, 0, 3]);
+        h.setup.flags = vec!["--play".into(), "--pads".into(), "k,-,0,-".into()];
+        let path = Saves::new(&dir).write(&MatchSave { head: h.clone(), state: vec![1, 2, 3] }).unwrap();
+        let pad = bevy::prelude::World::new().spawn_empty().id();
+        let mut m = with_saves(1);
+        m.saved.list[0] = Card { path, head: h, refusal: None };
+        // the pad isn't on a menu seat: today's guess puts it on the other human seat
+        m.seats = [Some(Dev::Keys), None, None, None];
+        let mut fx = Vec::new();
+        m.continue_chosen(Dev::Keys, &mut fx);
+        m.continue_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut fx);
+        resume_prefill(&mut m, &[pad]);
+        assert_eq!((m.screen, m.doubles, m.saved.open), (Screen::Assign, true, false));
+        assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), None, Some(Dev::Pad(pad)), None], [false, true, false, true]));
+        assert_eq!((0..4).map(|p| m.pick(p)).collect::<Vec<_>>(), [(Who::Disc(6), 2), (Who::Disc(11), 1), (Who::Disc(0), 0), (Who::Disc(9), 3)]);
+        assert_eq!(launch_flags(&m, &[pad]).unwrap()[2], "k,-,0,-");
+        // the computers stay put and stay computers
+        assert!(!m.can_bot(1) && !m.pickable(1) && !m.droppable(1) && m.swap_at(1, true).is_none());
+        // ✕ picks up 1P's keyboard, → trades it with the other human (the computer's seat skipped)
+        m.sel = 0;
+        m.step(Dev::Keys, Press { ok: true, ..Default::default() });
+        m.step(Dev::Keys, Press { right: true, ..Default::default() });
+        assert_eq!((m.seats, m.bots), ([Some(Dev::Pad(pad)), None, Some(Dev::Keys), None], [false, true, false, true]));
+        assert_eq!(launch_flags(&m, &[pad]).unwrap()[2], "0,-,k,-");
+        // Back (put down, then leave): Continue again, the menu as it was, no save on its way
+        m.step(Dev::Keys, Press { back: true, ..Default::default() });
+        let fx = m.step(Dev::Keys, Press { back: true, ..Default::default() });
+        assert!(!fx.iter().any(|e| matches!(e, Effect::Launch)));
+        assert_eq!((m.screen, m.saved.open, m.doubles, m.sel), (Screen::Main, true, false, 0));
+        assert_eq!(m.seats, [Some(Dev::Keys), None, None, None]);
+        assert_eq!(launch_flags(&m, &[pad]), None);
+        // again, and Start: the match
+        m.continue_step(Dev::Keys, Press { ok: true, ..Default::default() }, &mut Vec::new());
+        resume_prefill(&mut m, &[pad]);
+        assert_eq!(m.screen, Screen::Assign);
+        let fx = m.step(Dev::Keys, Press { name: true, ..Default::default() });
+        assert!(fx.iter().any(|e| matches!(e, Effect::Launch)));
+        assert_eq!((m.screen, launch_flags(&m, &[pad]).unwrap()[2].as_str()), (Screen::Playing, "k,-,0,-"));
+        cancelled(&mut m);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F126: the guess at a save's seats is `remap`'s: the menu's devices where they are, then the keyboard and the
+    /// pads in order (one not on a menu seat too); a human seat with none left stays open, the rest are computers.
+    #[test]
+    fn resume_seats_guess() {
+        let (e0, e1) = (Entity::from_raw_u32(5).unwrap(), Entity::from_raw_u32(7).unwrap());
+        let (p0, p1) = (Dev::Pad(e0), Dev::Pad(e1));
+        assert_eq!(resume_seats("k,-", &[Some(p1), None, None, None], &[e0, e1]), ([Some(p1), None, None, None], [false, true, false, false]));
+        assert_eq!(resume_seats("-,k", &[Some(p0), None, None, None], &[e0]), ([None, Some(Dev::Keys), None, None], [true, false, false, false]));
+        assert_eq!(resume_seats("0,1,k,-", &[Some(p0), None, None, Some(p1)], &[e0, e1]), ([Some(p0), Some(Dev::Keys), Some(p1), None], [false, false, false, true]));
+        assert_eq!(resume_seats("0,1,k,2", &[Some(Dev::Keys), None, None, None], &[]), ([Some(Dev::Keys), None, None, None], [false; 4]));
+        // after the step, the seats as it left them: an open human seat plays as the computer, no device moved in
+        assert_eq!(picked("k,-,0,-", &[None, None, Some(p0), None], &[e0, e1]), "-,-,0,-");
+    }
+
+    /// The cards fit their room at every aspect ratio: as tall as it at most, scaled as one, the chosen card always
+    /// whole inside it (B1082: a row too wide for the room scrolls sideways to it).
     #[test]
     fn cards_fit_each_aspect() {
-        use super::match_card::{H, W, at, grid};
+        use super::match_card::{H, W};
         let extra = |a: f32| (640.0 / super::super::super::widescreen::share(a) - 640.0) / 2.0;
         for a in [9.0 / 19.5, 3.0 / 4.0, 4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0] {
             let e = extra(a);
-            for (n, room_h) in (1..=save_game::KEEP).flat_map(|n| [300.0, 900.0].map(|rh| (n, rh))) {
+            for (n, room_h) in (1..=save_game::KEEP + 1).flat_map(|n| [300.0, 900.0].map(|rh| (n, rh))) {
                 let room = [-e + 16.0, 66.0, 640.0 + 2.0 * e - 32.0, room_h];
-                let g = grid(n, save_game::KEEP, MAX_SCALE, room);
-                let s = g.1;
-                assert!(s <= MAX_SCALE);
-                for i in 0..n {
-                    let [x, y] = at(g, i);
-                    assert!(x >= room[0] - 0.01 && x + W * s <= room[0] + room[2] + 0.01 && y >= room[1] - 0.01 && y + H * s <= room[1] + room[3] + 0.01, "{a} {n}");
+                for sel in 0..n {
+                    let (s, spots) = card_spots(n, save_game::KEEP, sel, room);
+                    assert!(s <= MAX_SCALE && s > 0.4, "{a} {n}: {s}");
+                    for &[_, y] in &spots {
+                        assert!(y >= room[1] - 0.01 && y + H * s <= room[1] + room[3] + 0.01, "{a} {n}");
+                    }
+                    let [x, _] = spots[sel];
+                    assert!(x >= room[0] - 0.01 && x + W * s <= room[0] + room[2] + 0.01, "{a} {n} {sel}: {x}");
+                    // B805: one save's card is as big as one of five's
+                    assert_eq!(s, card_spots(save_game::KEEP, save_game::KEEP, 0, room).0, "{a} {n}");
                 }
-                assert!(s > 0.4, "{a} {n}: {s}");
-                // B805: one save's card is as big as one of five's
-                assert_eq!(s, grid(save_game::KEEP, save_game::KEEP, MAX_SCALE, room).1, "{a} {n}");
+            }
+        }
+    }
+
+    /// B1082: on a phone held sideways (19.5:9) the cards fill the room under the tab in one row, much bigger than the
+    /// two rows of small cards they were, and the row scrolls so the chosen card is always whole on screen; at 4:3 too.
+    #[test]
+    fn phone_cards_are_big_and_scroll() {
+        let t = crate::play::main_menu::pointer::tests::text_with_mods(0);
+        // B1079: a phone's Auto Menu Size is ~140%
+        for (a, k, least) in [(19.5 / 9.0, 1.4, 0.9), (19.5 / 9.0, 1.0, 1.25), (4.0 / 3.0, 1.0, 1.1)] {
+            let grid = || crate::play::main_menu::Grid::fit_at(a, k);
+            let (l, r) = (-grid().extra, 640.0 + grid().extra);
+            for sel in 0..5 {
+                let mut m = with_saves(5);
+                m.saved.open = true;
+                m.grid = grid();
+                m.sel = sel;
+                let d = crate::play::main_menu::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+                let cards: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, pointer::Act::Row(..)) && (h.rect[3] / h.rect[2] - match_card::H / match_card::W).abs() < 1e-3).collect();
+                assert_eq!(cards.len(), 5, "{a}");
+                let s = cards[0].rect[2] / match_card::W;
+                assert!(s >= least, "{a} {k}: cards at {s}");
+                assert!(cards.iter().all(|h| (h.rect[1] - cards[0].rect[1]).abs() < 4.0 * s), "{a}: one row");
+                let c = cards.iter().find(|h| matches!(h.act, pointer::Act::Row(i, _) if i == sel)).unwrap().rect;
+                assert!(c[0] >= l && c[0] + c[2] <= r, "{a} {sel}: chosen card {c:?} off screen {l}..{r}");
+            }
+        }
+    }
+
+    /// B1071: the saved-count line is the bottom info line (as the mode menus' hint), not a line under the title tab,
+    /// and the cards, the bar and Resume end above that line's bar at every aspect.
+    #[test]
+    fn count_line_is_the_info_line() {
+        let t = crate::play::main_menu::pointer::tests::text_with_mods(0);
+        for a in [9.0 / 19.5, 3.0 / 4.0, 4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0] {
+            let mut m = with_saves(3);
+            m.saved.open = true;
+            m.grid = crate::play::main_menu::Grid::fit(a);
+            let d = crate::play::main_menu::drawn(&m, &t, &Default::default(), &[], 0, 0.0);
+            assert_eq!(d.said, format!("3 saved · newest first · keeps {}", save_game::KEEP), "{a}");
+            let line = INFO_TOP - m.grid.view[1];
+            let rows: Vec<_> = d.hits.iter().filter(|h| matches!(h.act, pointer::Act::Row(..))).collect();
+            assert!(rows.len() >= 4, "{a}: the cards and Resume");
+            for h in rows {
+                assert!(h.rect[1] + h.rect[3] <= line - 2.0, "{a}: {:?} under the info line at {line}", h.rect);
             }
         }
     }

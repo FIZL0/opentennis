@@ -9,7 +9,7 @@
 //! section the cursor is in. □ marks the highlighted character a favorite (or not): saved in `favorites.txt` beside
 //! `settings.txt`, a star on its tile. (B369's per-game tabs and B391's tab row are gone: squished, unclear.)
 
-use super::{Draw, Effect, GOLD, Menu, Press, Who};
+use super::{Effect, Menu, Press, Who};
 #[cfg(test)]
 use super::pointer;
 
@@ -334,12 +334,6 @@ pub(super) fn foot(m: &Menu, p: usize) -> [String; 2] {
     let all = m.roster().iter().filter(|c| c.is_some()).count();
     let total = format!("{all} character{}", if all == 1 { "" } else { "s" });
     [format!("{at} of {} in {} · {total}", secs[s].cells.len(), secs[s].name), format!("{at} of {} · {total}", secs[s].cells.len())]
-}
-
-/// A favorite's star in a tile's top-right corner (the font's `*`, gold over a dark ring).
-pub(super) fn star(d: &mut Draw, [x, y, w, _]: [f32; 4]) {
-    let s = (w * 0.34).clamp(12.0, 22.0);
-    d.outlined(|d| d.centred("*", x + w - s * 0.45, y + 1.0, s, GOLD));
 }
 
 #[cfg(test)]
@@ -669,13 +663,15 @@ mod tests {
         m.players[1] = super::super::Player::fresh();
         m.mods.truncate(3);
         m.mods.extend((0..8).map(|i| a_mod(i, "Hot Shots Golf Fore! 5")));
-        // a tall phone's height where the grid's last whole line is the heading
-        let fits = (60..400).map(|k| k as f32 / 100.0).find(|&h| {
-            m.grid = Grid::fit_at(0.68, h);
+        // a tall phone's height where the grid's last whole line is the heading (B1116: with room under it for a row's top;
+        // a few tall phones' shapes, as the band over the select's pills doesn't grow with Menu Size)
+        let fits = [0.68, 0.62, 0.72, 0.56, 0.75].into_iter().flat_map(|a| (60..400).map(move |k| (a, k as f32 / 100.0))).find(|&(a, h)| {
+            m.grid = Grid::fit_at(a, h);
             let v = m.view(0);
-            v.lines[v.end - 1] == Line::Head(1)
+            v.lines[v.end - 1] == Line::Head(1) && m.columns().laid(0, &v).1.iter().any(|t| t.0 >= flat(&v.secs, 1, 0))
         });
-        m.grid = Grid::fit_at(0.68, fits.expect("some height ends on the heading"));
+        let (a, h) = fits.expect("some height ends on the heading");
+        m.grid = Grid::fit_at(a, h);
         let v = m.view(0);
         let c = m.columns();
         let [_, gy, _, gh] = c.parts(0).grid;

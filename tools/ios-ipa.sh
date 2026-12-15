@@ -3,16 +3,20 @@
 # Payload/OpenTennis.app with Info.plist + icon, zipped. Usage: tools/ios-ipa.sh [OUT.ipa]  (default target/opentennis-ios.ipa)
 # HST_SYMBOLS=1: keep function names (not stripped) so Xcode Instruments' Time Profiler can name them; bigger file.
 # HST_BETA=1: a beta beside the normal app (its own bundle id and name "OpenTennis Beta", so its own folder too).
+# HST_IOS_SIM=1: for the iOS Simulator (tools/ios-sim.sh): built for aarch64-apple-ios-sim, platform iPhoneSimulator,
+# without the `ship` feature so the app keeps the HST_* variables the simulator launch passes it (debug logs too).
 # On the phone: the app's folder in the Files app ("On My iPhone → OpenTennis") takes the ISO, settings.txt and mods/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(realpath -m "${1:-target/opentennis-ios.ipa}")
-HST_BUILD=$(git rev-list --count HEAD) tools/ios-build.sh build --release -p hst --features ship
-stage=target/aarch64-apple-ios/ipa
+target=aarch64-apple-ios platform=iPhoneOS features=(--features ship)
+[ -z "${HST_IOS_SIM:-}" ] || { target=aarch64-apple-ios-sim platform=iPhoneSimulator features=(); }
+HST_BUILD=$(git rev-list --count HEAD) tools/ios-build.sh build --release -p hst "${features[@]}"
+stage=target/$target/ipa
 app=$stage/Payload/OpenTennis.app
-rm -rf target/aarch64-apple-ios/ipa
+rm -rf "target/$target/ipa"
 mkdir -p "$app"
-if [ -n "${HST_SYMBOLS:-}" ]; then cp target/aarch64-apple-ios/release/hst "$app/opentennis"; else llvm-strip -o "$app/opentennis" target/aarch64-apple-ios/release/hst; fi
+if [ -n "${HST_SYMBOLS:-}" ]; then cp target/$target/release/hst "$app/opentennis"; else llvm-strip -o "$app/opentennis" target/$target/release/hst; fi
 cp web/icon-180.png "$app/AppIcon60x60@3x.png"
 id=io.github.fizl0.hst name=OpenTennis
 [ -z "${HST_BETA:-}" ] || { id=$id.beta name="OpenTennis Beta"; }
@@ -30,8 +34,8 @@ cat > "$app/Info.plist" <<EOF
 	<key>CFBundleShortVersionString</key><string>$version</string>
 	<key>CFBundleVersion</key><string>$(git rev-list --count HEAD)</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-	<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
-	<key>DTPlatformName</key><string>iphoneos</string>
+	<key>CFBundleSupportedPlatforms</key><array><string>$platform</string></array>
+	<key>DTPlatformName</key><string>${platform,,}</string>
 	<key>MinimumOSVersion</key><string>15.0</string>
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 	<key>UIRequiredDeviceCapabilities</key><array><string>arm64</string><string>metal</string></array>

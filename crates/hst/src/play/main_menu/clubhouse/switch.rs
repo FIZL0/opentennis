@@ -40,12 +40,14 @@ pub(in crate::play::main_menu) fn chip(m: &Menu, label: Option<&'static str>) ->
 
 impl Menu {
     /// F87: who's playing in the chip's words: with Online on, "Joinable: " and the session's code (the one the
-    /// lobby it hosts gives friends) until a lobby someone else hosts is joined (that lobby says Online).
+    /// lobby it hosts gives friends) until a lobby someone else hosts is joined (that lobby says Online); otherwise
+    /// Local.
     pub(in crate::play::main_menu) fn party_chip(&self) -> &'static str {
         match self.club.party {
             Party::Online if self.net.room.is_none() || self.net.hosting => joinable(&crate::net::session_code()),
             Party::Online => Party::Online.words(),
-            p => p.words(),
+            // B1158: Friends here lives only on Challenge's match list (its □ toggle); the chip says Local
+            Party::Solo | Party::Friends => Party::Solo.words(),
         }
     }
 }
@@ -187,10 +189,8 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, _t: f32) {
         _ => MUTED,
     };
     d.pill_at([x, y, w, h], [INK, WHITE, fill], 128.0);
-    // the light
-    let r = h - 14.0;
-    d.disc([x + 8.0, y + 7.0, r, r], INK);
-    d.disc([x + 10.0, y + 9.0, r - 4.0, r - 4.0], if on { [40.0, 118.0, 60.0] } else { [52.0, 50.0, 58.0] });
+    // F131: the Online icon at its left, ink on the lit pill
+    let left = pill_icon(d, Row::Switch, [x, y, w, h], if on { INK } else { WHITE });
     // the button, where there's one
     let key = match m.lead() {
         _ if super::super::osk::mobile() => None,
@@ -205,7 +205,6 @@ pub(super) fn draw(d: &mut Draw, m: &Menu, lay: &Lay, focused: bool, _t: f32) {
         d.label(k, right + kw / 2.0, y + (h - 18.0) / 2.0 + 2.5, 12.0, kw - 4.0, INK);
         right -= 6.0;
     }
-    let left = x + 8.0 + r + 6.0;
     let words = words(m);
     d.label(&words, (left + right) / 2.0, y + (h - 15.0) / 2.0, 15.0, right - left, if on { INK } else { WHITE });
     d.hit([x, y, w, h], pointer::Act::Tab(0));
@@ -265,8 +264,9 @@ mod tests {
     fn only_mode_pages_wear_the_chip() {
         let mut m = home();
         assert_eq!(chip(&m, Some("Gauntlet")), Some("Local"));
+        // B1158: Friends here (Challenge's toggle) never reaches the chip
         m.club.party = Party::Friends;
-        assert_eq!(chip(&m, Some("Match")), Some("Friends here"));
+        assert_eq!(chip(&m, Some("Match")), Some("Local"));
         assert_eq!(chip(&m, Some("Continue")), None);
         assert_eq!(chip(&m, None), None);
     }

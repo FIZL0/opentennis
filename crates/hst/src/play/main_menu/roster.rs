@@ -11,17 +11,29 @@ use bevy::prelude::*;
 
 use super::super::controls::Bindings;
 use super::tabs::{self, Line, Section};
-use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, RANDOM_TILE, STYLE_NAMES, Tex, Text, WHITE, Who, dev_name, home, legend, look, pointer, shirt, tile_face};
+use super::{C02, CHAR_NAMES, Dev, Draw, GOLD, Menu, RANDOM_TILE, STYLE_NAMES, Tex, Text, WHITE, Who, home, legend, look, pointer, tile_face};
 
 mod draw;
 mod stats;
 mod band;
 mod pills;
 mod card;
+/// T165: the select on its own, without the disc, for the Roster lab page
+pub(super) mod lab;
+// F135a: the touch screen's Favorite button on the card
+mod fav_button;
+// F136: on a touch screen, the card's slim strip while its grid is scrolled, the costume's < and > buttons
+mod touch_band;
+// B1160: the touch screen's seat says Touch
+mod seat_name;
 // B854: a doubles cup's team names over their pairs
 pub(super) mod teams;
 // B855: a doubles cup's teams keep their two people
 pub(super) mod pairs;
+// B1147: one Menu Size for the select and the pages that open it
+pub(super) mod fit;
+// B1116: the shared title band and tab on the local select's top bar
+pub(super) mod local_top;
 pub(super) use draw::*;
 pub(super) use stats::*;
 pub(super) use band::*;
@@ -120,6 +132,8 @@ pub(super) struct Columns {
     foot: f32,
     /// B616: whether a card keeps its least height: its top, footer and a whole row of tiles under a heading.
     pub whole: bool,
+    /// F136: the top band folded into the slim strip (`touch_band`), the grid grown into its room.
+    slim: bool,
 }
 
 /// The parts of a player's column.
@@ -201,7 +215,7 @@ pub(super) fn columns_stepped(view: [f32; 4], n: usize, compact: [bool; 4], step
     let rows = (((room + gy) / (th + gy)) as usize).max(1);
     let grid = room.max(rows as f32 * (th + gy) - gy) + HEADING * PY + gy;
     let whole = room >= th - 1e-3;
-    Columns { n, cols, rows, tile: [tw, th], gap: [gx, gy], first: [l + MARGIN * PX, top, w, h], xs, ys, grid, foot: foot * PY, whole }
+    Columns { n, cols, rows, tile: [tw, th], gap: [gx, gy], first: [l + MARGIN * PX, top, w, h], xs, ys, grid, foot: foot * PY, whole, slim: false }
 }
 
 impl Columns {
@@ -217,7 +231,7 @@ impl Columns {
             y += hh + ROW_GAP * PY;
             r
         };
-        let top_ = next(TOP_H * PY);
+        let top_ = next(self.top_h());
         // M128: the thumbnail its 124×172 (M148: grown to the row's height; narrower in a column too narrow for the
         // words beside it), the rest beside it
         let tw = (THUMB_W * TOP_H / THUMB_H * PX).min(iw * 0.4);
@@ -314,7 +328,7 @@ pub(super) struct View {
 impl Menu {
     /// B382: player `p`'s column's grid as scrolled (`scroll`'s line, kept on the grid).
     pub(super) fn view(&self, p: usize) -> View {
-        let c = self.columns();
+        let c = self.card_columns(p);
         let secs = self.sections();
         let lines = tabs::lines(&secs, c.cols);
         let top = self.scroll[p].min(c.last_top(&lines));
@@ -324,8 +338,7 @@ impl Menu {
 
     /// B368: the tiles on view in every column and the players' picks (the face icons to read).
     pub(super) fn on_view(&self) -> Vec<Who> {
-        let c = self.columns();
-        let mut v: Vec<Who> = (0..self.players()).flat_map(|p| c.laid(p, &self.view(p)).1).filter_map(|t| t.1).collect();
+        let mut v: Vec<Who> = (0..self.players()).flat_map(|p| self.card_columns(p).laid(p, &self.view(p)).1).filter_map(|t| t.1).collect();
         v.extend((0..self.players()).map(|p| self.who(p)));
         v
     }
@@ -333,7 +346,7 @@ impl Menu {
     /// The box of the tile at place `k` in player `p`'s column, if it's on view.
     #[cfg(test)]
     pub(super) fn tile_rect(&self, p: usize, k: usize) -> Option<[f32; 4]> {
-        self.columns().laid(p, &self.view(p)).1.into_iter().find(|t| t.0 == k).map(|t| t.2)
+        self.card_columns(p).laid(p, &self.view(p)).1.into_iter().find(|t| t.0 == k).map(|t| t.2)
     }
 }
 
@@ -342,11 +355,10 @@ pub(super) const MODE_GLYPH: u8 = 4;
 
 /// The character select, one column per player.
 pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]) {
-    let [l, t, r, _] = m.grid.view;
+    let [_, t, r, _] = m.grid.view;
     // the background over the whole window
     super::look::backdrop(d);
-    // the top bar: the back pill and the title, the players and the mode
-    let size = 30.0 * PY;
+    // the top bar: the title band and tab, the players and the mode
     let contest = m.contest_title();
     let title = if let Some(t) = &contest { t.as_str() } else if (0..m.players()).all(|p| m.players[p].ready) { "Ready to play?" } else { "Choose your player" };
     // B911: online, the shared title band and tab (`online::top`), as every menu page has, for the Clubhouse's zoom
@@ -354,17 +366,12 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         super::online::top(d, m);
         return online_chars(d, m, text, bind, pads);
     }
-    // B1009: on a touch screen on its side, under the touch pad's shoulder row
-    let t = t + pad_drop_local(m);
-    // B819: the back pill before it (the Main Menu's look); the title fits the room left before the top bar's buttons
-    // B1007: on a touch screen the Settings pill right of the title, clear of the touch pad's shoulder keys at the ends
-    let gear = if m.settings_pill_shows() { super::settings_pill::width(d, super::settings_pill::SELECT_H * PY) + 12.0 * PX } else { 0.0 };
-    let right = r - MARGIN * PX - gear - if contest.is_some() { 0.0 } else { 200.0 * PX };
-    let (tx, size) = super::frame::back_and_title(d, title, [l, t, right], size);
+    // B1116: the shared title band and tab, as the page before (Match's Singles / Doubles, a contest's page) wears,
+    // so the bar keeps its height and the tab its size through the slide; the pills under the band right of the tab
+    let x = local_top::band(d, m);
+    let x = local_top::settings(d, m, x);
     if contest.is_some() {
-        let cx = settings_pill(d, m, tx + d.width(title, size), t);
-        // F56: who's playing, right of the title
-        d.title_chip(cx, t + 31.0 * PY, r - MARGIN * PX, PY);
+        local_top::words(d, m, title, x, local_top::right(m));
         // F22: no mode pill (the match sets it), the match's conditions in the strip
         let c = player_columns(d, m, text, bind, pads);
         let g = m.confirm_geo();
@@ -377,32 +384,35 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
         return;
     }
     let (mode, fill) = if m.doubles { ("Doubles", 0x2f7d4f) } else { ("Singles", 0x2f5f9d) };
-    let ms = 16.0 * PY;
+    // B1079: drawn bigger on a touch screen (as tall as Back), round the same middle line
+    let ps = super::settings_pill::select_h(m) / super::settings_pill::SELECT_H;
+    let ms = 16.0 * PY * ps;
     // F25: the pill says the format; F81: on a Match roster it is the Mode button (1P's L3 / M, or a tap)
     let swaps = m.lead().is_some_and(|d| m.mode_local_opens(d));
     // B427: the button that opens it in 1P's device's art, as the costume and hand pills show theirs
     let glyph = match m.lead() {
-        Some(Dev::Pad(e)) if swaps => Some(legend::dev_style(Some(e))),
-        Some(Dev::Keys) if swaps => Some(legend::dev_style(None)),
+        // B1147: none for the on-screen pad's seat either (`art_pad`)
+        Some(Dev::Pad(e)) if swaps => m.art_pad(e).map(|e| legend::dev_style(Some(e))),
+        // B1084: none for the touch screen's seat (the keyboard's, on a touch screen): the pill is its tap
+        Some(Dev::Keys) if swaps && !super::title_bar::taps_only() => Some(legend::dev_style(None)),
         _ => None,
     };
-    let gh = 20.0 * PY;
-    let gw = glyph.map_or(0.0, |s| gh * legend::glyph_aspect(s, legend::MODE_GLYPH) + 6.0 * PX);
-    let mw = d.width(mode, ms) + 28.0 * PX + gw;
+    let gh = 20.0 * PY * ps;
+    let gw = glyph.map_or(0.0, |s| gh * legend::glyph_aspect(s, legend::MODE_GLYPH) + 6.0 * PX * ps);
+    let mw = d.width(mode, ms) + 28.0 * PX * ps + gw;
     let mx = r - MARGIN * PX - mw;
-    let my = t + 16.0 * PY;
-    let cx = settings_pill(d, m, tx + d.width(title, size), t);
-    // F56: who's playing, right of the title, if it fits before the mode pill
-    d.title_chip(cx, my + 15.0 * PY, mx, PY);
-    rounded(d, [mx, my, mw, 30.0 * PY], 15.0, WHITE, 128.0);
-    rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 26.0 * PY], 13.0, hex(fill), 128.0);
+    let mid = local_top::row_mid(m, t);
+    let my = mid - 15.0 * PY * ps;
+    local_top::words(d, m, title, x, mx - 12.0 * PX);
+    rounded(d, [mx, my, mw, 30.0 * PY * ps], 15.0 * ps, WHITE, 128.0);
+    rounded(d, [mx + 2.0 * PX, my + 2.0 * PY, mw - 4.0 * PX, 30.0 * PY * ps - 4.0 * PY], 15.0 * ps - 2.0, hex(fill), 128.0);
     if let Some(style) = glyph {
-        d.q(Tex::Glyph(style, legend::MODE_GLYPH), [0.0; 4], [mx + 8.0 * PX, my + 15.0 * PY - gh / 2.0, gw - 6.0 * PX, gh], WHITE, 128.0);
+        d.q(Tex::Glyph(style, legend::MODE_GLYPH), [0.0; 4], [mx + 8.0 * PX * ps, mid - gh / 2.0, gw - 6.0 * PX * ps, gh], WHITE, 128.0);
     }
-    d.centred(mode, mx + gw + (mw - gw) / 2.0, my + 7.0 * PY, ms, WHITE);
+    d.centred(mode, mx + gw + (mw - gw) / 2.0, my + 7.0 * PY * ps, ms, WHITE);
     if swaps {
         // F81: a tap opens the Mode menu, as 1P's L3 (step checks the device is 1P's; online: `lobby::over`)
-        d.hit([mx, my, mw, 30.0 * PY], pointer::Act::Press(super::mode_local::TAP));
+        d.hit([mx, my, mw, 30.0 * PY * ps], pointer::Act::Press(super::mode_local::TAP));
     }
     let c = player_columns(d, m, text, bind, pads);
     teams::draw(d, m, &c);
@@ -413,19 +423,6 @@ pub(super) fn chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: 
     names(d, m, &c);
     // F81: the Mode menu over it all
     super::mode_local::draw(d, m);
-}
-
-/// B1007: the Settings pill in the local select's top bar (view top `t`) right of the title's end `x`, where it shows
-/// (the title left it room); where the title chip starts after it.
-fn settings_pill(d: &mut Draw, m: &Menu, x: f32, t: f32) -> f32 {
-    use super::settings_pill as pill;
-    if !m.settings_pill_shows() {
-        return x;
-    }
-    let h = pill::SELECT_H * PY;
-    let rect = [x + 12.0 * PX, t + 16.0 * PY, pill::width(d, h), h];
-    pill::draw(d, rect);
-    rect[0] + rect[2]
 }
 
 /// B1009: how far the local select's top bar (and the cards under it) drops on a touch screen, so the touch pad's
@@ -451,6 +448,8 @@ fn online_chars(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[En
 fn player_columns(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity]) -> Columns {
     let c = m.columns();
     let pointer_p = m.driven(pointer::device(m, pads));
+    // F124: a tap or drag on any player card, under what the columns draw
+    super::card_carry::card_hits(d, m);
     let mut sliding = Vec::new();
     let mut held = Vec::new();
     for p in 0..c.n {
@@ -521,6 +520,12 @@ pub(super) fn card_face(m: &Menu, p: usize) -> std::borrow::Cow<'_, Menu> {
 #[allow(clippy::too_many_arguments)]
 fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity], c: &Columns, p: usize, mine: bool) {
     let n = c.n;
+    // F136: a touch screen's card scrolled down: the slim strip over a taller grid
+    let slim = if m.slim_card(p, c) { Some(c.slimmed()) } else { None };
+    let c = slim.as_ref().unwrap_or(c);
+    // B1150: a footer a thumb's height for the Confirm button
+    let roomy = m.confirm_room(p, c, mine);
+    let c = roomy.as_ref().unwrap_or(c);
     let online = m.select_online();
     let s = seat(p);
     let pl = m.players[p];
@@ -529,7 +534,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     if m.compact(p) {
         return match m.card_facts(text, p) {
             Some(f) => compact_card(d, m, text, &s, at.card, p, f, false),
-            None => open_seat_saying(d, &s, at.card, p, m.lobby_join_seat() == Some(p), open_line(m)),
+            None => open_seat_saying(d, m, &s, at.card, p, m.lobby_join_seat() == Some(p), open_line(m)),
         };
     }
     // a pick locked in (and no pad waiting to take a computer's seat): the same compact card, the roster put away
@@ -539,7 +544,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         let owner = match m.contest_owner(p) {
             Some((who, _)) if com => who.to_string(),
             _ if com => "Computer".to_string(),
-            _ => dev_name(m.seats[p], pads),
+            _ => seat_name::seat_name(m, p, pads),
         };
         // F71f: a Human-like CPU's level in place of the stock CPU's rank
         let rank = com.then(|| m.brain(p).map_or_else(|| com_line(m, text, p).trim_start_matches("COM - ").to_string(), |l| super::brain::card_words(p, l, super::brain::style_for(text, m.who(p)))));
@@ -561,7 +566,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // concept: 1P left the local roster with nobody else seated: every card open
     // F10: a cup's select keeps its computer player's card up while nobody's joined yet
     if m.seats[p] == Some(Dev::Open) || !active && (online || m.local_roster()) || m.local_roster() && m.humans() == 0 && !(m.tour.pick.is_some() && m.bot(p)) {
-        open_seat(d, &s, at.card, p, !online || m.seats[p] == Some(Dev::Open));
+        open_seat(d, m, &s, at.card, p, !online || m.seats[p] == Some(Dev::Open));
         // F10: on a cup's select, the entrant the seat waits for
         if let Some(Some(name)) = m.tour_card_name(p) {
             let [x, y, w, h] = at.card;
@@ -592,11 +597,14 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         None if m.seats[p].is_none() && !fpl.random => com_line(fm, text, p),
         // F6: on Random with a costume picked, its rank where every disc character has the same for it
         None if let Some(line) = random_com_line(fm, text, p) => line,
-        None => dev_name(m.seats[p], pads),
+        None => seat_name::seat_name(m, p, pads),
     };
     // F71f: arrows round a computer player's level line while a tap on it can change the brain
     let device = if mine && m.brain_open(p) { format!("< {device} >") } else { device };
+    // F147: nothing of a character before a face is tapped
+    let face_hidden = m.face_hidden(p);
     let name = match fm.who(p) {
+        _ if face_hidden => "-".to_string(),
         _ if fpl.random => "Random".to_string(),
         _ if !active => "-".to_string(),
         Who::Mod(i) => m.mods[i].name.clone(),
@@ -606,15 +614,17 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // the side pill: "Swap teams" with the seat's own □ / X / Tab while its device can switch (doubles), else its side
     let swap = match m.seats[p] {
         // B522: online, a guest's too
-        Some(dev @ Dev::Pad(e)) if m.team_switch(dev).is_some() || m.online_team(dev).is_some() => Some(legend::dev_style(Some(e))),
-        Some(Dev::Keys) if m.team_switch(Dev::Keys).is_some() || m.online_team(Dev::Keys).is_some() => Some(legend::dev_style(None)),
+        // B1149: the pill keeps its words with no key for the on-screen pad's seat on a phone worked by taps (`art_pad`),
+        // nor the keyboard's (B1084)
+        Some(dev @ Dev::Pad(e)) if m.team_switch(dev).is_some() || m.online_team(dev).is_some() => Some(m.art_pad(e).map(|e| legend::dev_style(Some(e)))),
+        Some(Dev::Keys) if m.team_switch(Dev::Keys).is_some() || m.online_team(Dev::Keys).is_some() => Some((!super::title_bar::taps_only()).then(|| legend::dev_style(None))),
         _ => None,
     };
     // concept: a joined local player's ○ leaves its seat (1P's leaves the screen)
     let leave = m.seats[p].filter(|_| (online || m.local_roster()) && m.droppable(p) && !m.players[p].ready);
     let (side, swap) = match (swap, leave) {
-        (Some(g), _) => ("Swap teams", Some((g, MODE_GLYPH))),
-        (None, Some(Dev::Pad(e))) => ("Leave", legend::button_glyph(GamepadButton::East).map(|i| (legend::dev_style(Some(e)), i))),
+        (Some(g), _) => ("Swap teams", g.map(|g| (g, MODE_GLYPH))),
+        (None, Some(Dev::Pad(e))) => ("Leave", legend::button_glyph(GamepadButton::East).and_then(|i| m.art_pad(e).map(|e| (legend::dev_style(Some(e)), i)))),
         (None, Some(_)) => ("Leave", None),
         _ => ("", None),
     };
@@ -625,7 +635,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     let naming = match m.seats[p] {
         _ if !m.name_hint() => None,
         Some(Dev::Keys) => Some((None, "N")),
-        Some(Dev::Pad(e)) => Some((Some(e), "Start")),
+        Some(Dev::Pad(e)) => Some((m.art_pad(e), "Start")),
         _ => None,
     };
     let dev_end = band(d, &s, at.head, solid, p, m.player_name(p).as_deref(), &name, &device, side, swap, false, naming);
@@ -644,6 +654,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     }
 
     // M128: the compact top: the thumbnail, the seat's number big and faint behind the figure
+    // F136: drawn and dropped under the slim strip, which draws its own row (so the rest of the card reads the same
+    // values from here): everything drawn from here to the grades is the band's, and goes with it
+    let band_from = (d.out.len(), d.hits.len());
     let [px, py, pw, ph] = at.preview;
     rounded(d, at.preview, 10.0, s.tile, 128.0);
     let num = format!("{}P", p + 1);
@@ -659,6 +672,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
             // M148: the model framed to fill the thumbnail
             d.q(Tex::Preview(p), super::previews::FIT, at.preview, WHITE, 128.0);
         }
+        touch_band::costume_arrows(d, m, p, at.preview, mine);
     }
     if online && active && m.seats[p].is_some() {
         // M95 (M120): online, this machine's platform and input after the header's device line, as the other players'
@@ -667,7 +681,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     }
     // beside it: the character's name and play style, the pills (they say the hand and costume), the grades
     let [ix, iy, iw, ih] = at.info;
-    let hidden = fpl.random || !active;
+    let hidden = fpl.random || !active || face_hidden;
     let ns = NAME_S * PY;
     let style_of = |w: Who| match w {
         Who::Mod(i) => text.mods[i].0,
@@ -686,9 +700,21 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // the pills: the costume (L1 / R1) on the left, the hand (Select) on the right
     // B799: off a computer player's card face, the costume and hand of the cursor picking for it (what ✕ sets)
     let view = m.cursor_view(p);
-    pills(d, view.as_ref().unwrap_or(m), text, bind, &s, p, at.pills, mine);
+    pills(d, view.as_ref().unwrap_or(m), text, bind, p, at.pills, mine);
     let gy = iy + GRADES_Y * PY;
     meters(d, if hidden { None } else { Some(super::played_grades::played(m, text, p, fm.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
+    if c.slim {
+        d.out.truncate(band_from.0);
+        d.hits.truncate(band_from.1);
+        if face_hidden {
+            touch_band::tap_prompt(d, at.top, s.soft);
+        } else {
+            touch_band::strip(d, m, text, bind, p, at.top, &name, style, s.soft, mine);
+        }
+        if online && active && m.seats[p].is_some() {
+            device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), dev_end, &s, solid);
+        }
+    }
 
     // B481: a computer player a device here can take over: the join bar across its thumbnail and stats
     if let Some(style) = join_glyph(m, p) {
@@ -700,7 +726,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     let v = m.view(p);
     // B799: a computer player's tile is its card's; the cursor of the human picking for it roams apart
     let (mine_cell, mine_at) = (m.grid_cell(p), m.grid_place(p, &v.secs));
-    let active_at: Vec<Option<usize>> = (0..n).map(|q| if is_active(m, n, q) { m.grid_place(q, &v.secs) } else { None }).collect();
+    // F147: no tag for a player who hasn't tapped a face yet
+    let active_at: Vec<Option<usize>> = (0..n).map(|q| if is_active(m, n, q) && !m.face_hidden(q) { m.grid_place(q, &v.secs) } else { None }).collect();
     let (heads, tiles) = c.laid(p, &v);
     // B425: with no mods at all, 1P's first heading on view ends in a ghost chip that opens the mod store (M148: the
     // section rail it ended is gone)
@@ -726,7 +753,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         // B426: a row peeking under the last whole line comes cut at the grid's foot: drawn whole, then cut
         let rect = [hit[0], hit[1], c.tile[0], c.tile[1]];
         let n0 = d.out.len();
-        let on = active && Some(k) == mine_at;
+        let on = active && Some(k) == mine_at && !face_hidden;
         if on && pl.ready {
             locked = Some((k, cell, hit, rect));
             continue;
@@ -734,7 +761,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         if on {
             // B422: the cursor's tile filled in the seat's colour
             rounded(d, rect, 10.0, s.ring, 128.0);
-        } else if active && cell == mine_cell {
+        } else if active && cell == mine_cell && !face_hidden {
             rounded(d, rect, 10.0, s.sel, 128.0);
         } else {
             rounded(d, rect, 10.0, s.tile, 128.0);
@@ -747,7 +774,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         d.q(tex, src, [cx + inset * PX, cy + inset * PY, cw - 2.0 * inset * PX, ch - 2.0 * inset * PY], if full { [45.0; 3] } else { WHITE }, if active { 128.0 } else { 70.0 });
         d.out.last_mut().unwrap().round = [(10.0 - inset) * PX; 4];
         if let Some(w) = cell && m.favorite(w) {
-            tabs::star(d, rect);
+            fav_star(d, rect);
         }
         // B422: a 1P–4P tag for each player whose cursor is on this tile (this column's own and the others')
         let on_it: Vec<usize> = (0..n).filter(|&q| active_at[q] == Some(k)).collect();
@@ -795,10 +822,19 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         d.centred("Ready!", fx + fw - rw / 2.0, fy + (fh - rs) / 2.0, rs, hex(BG));
         fw -= rw + 8.0 * PX;
     }
+    fw -= touch_band::confirm(d, m, &s, p, at.foot, mine);
+    // B1161: the Favorite button left of Confirm, off the model
+    if active {
+        fw -= fav_button::fav_button(d, m, p, [fx, fy, fw, fh], mine);
+    }
     fw = super::handicap::pill(d, m, p, [fx, fy, fw, fh]);
     let fs = 12.0 * PY;
     let [long, short] = tabs::foot(view.as_ref().unwrap_or(m), p);
     let line = if d.width(&long, fs) <= fw { long } else { short };
+    // B1161: left out where the buttons leave no room to read it (squeezed past three quarters)
+    if d.width(&line, fs) * 0.75 > fw {
+        return;
+    }
     let lw = d.width(&line, fs).min(fw);
     d.label(&line, fx + lw / 2.0, fy + (fh - fs) / 2.0, fs, lw, s.soft);
 }
@@ -806,7 +842,13 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod touch_band_tests;
+#[cfg(test)]
+mod touch_tap_tests;
+#[cfg(test)]
 mod pad_tests;
+#[cfg(test)]
+mod ios_tests;
 
 /// B1008: the favorite star's corner of the pointer's column's cursor tile `rect` (within its hit `hit`): a tap there
 /// is △, the favorite in or out. Not a favorite yet, a faint star shows where while the mouse is in use.
@@ -818,8 +860,19 @@ fn favorite_tap(d: &mut Draw, m: &Menu, rect @ [x, y, w, _]: [f32; 4], hit: [f32
     }
     if !cell.is_some_and(|c| m.favorite(c)) && !pointer::MOUSE_IDLE.load(std::sync::atomic::Ordering::Relaxed) {
         let start = d.out.len();
-        tabs::star(d, rect);
+        fav_star(d, rect);
         d.out[start..].iter_mut().for_each(|q| q.alpha = 50.0);
     }
     d.hit([x + w - s, top, s, s], pointer::press(|k| k.card = true));
+}
+
+/// F132: a favorite's badge in a tile's top-right corner: the gold star icon over a dark rim.
+fn fav_star(d: &mut Draw, [x, y, w, _]: [f32; 4]) {
+    use super::ui_icons::UiIcon;
+    let s = (w * 0.34).clamp(12.0, 22.0);
+    let (sx, sy) = (x + w - s - 1.0, y + 1.0);
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        d.ui_icon(UiIcon::Favorite, [sx + dx * 1.5, sy + dy * 1.5, s], hex(look::INK), 128.0);
+    }
+    d.ui_icon(UiIcon::Favorite, [sx, sy, s], GOLD, 128.0);
 }

@@ -12,6 +12,10 @@
 //! fresh install warms the menu's and the match's pipelines up front instead of compiling them behind the loading
 //! screen (a Mac compiles in the frame, [`IN_PLACE`]). Refresh it from a device's `pipelines.json` after a few matches
 //! on different courts: entries this build no longer asks for only cost a compile in the menu.
+//! B1154: a recorded pipeline that needs a device feature this device lacks (on the iOS Simulator, the seed's bindless
+//! StandardMaterial layouts need texture binding arrays, its shadow prepasses unclipped depth and its 2x MSAA
+//! pipelines a sample count the simulator's formats lack) is left out of the warm-up, never created: it would fail
+//! validation and quit the app. The game's own pipelines on that device ask for no such layout.
 //! `HST_PREWARM=0` turns it off (neither recorded nor warmed).
 
 use bevy::platform::time::Instant;
@@ -21,7 +25,9 @@ use bevy::render::render_resource::{
     PipelineDescriptor, PrimitiveState, RenderPipelineDescriptor, VertexAttribute, VertexState, VertexStepMode,
 };
 use bevy::mesh::VertexBufferLayout;
-use bevy::render::renderer::RenderAdapterInfo;
+use bevy::render::renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice};
+use bevy::render::render_resource::{BindingType, BufferBindingType};
+use bevy::render::settings::WgpuFeatures;
 use bevy::render::{Render, RenderApp, RenderSystems as R};
 use bevy::shader::{Shader, ShaderDefVal, ShaderImport, Source};
 use serde::{Deserialize, Serialize};
@@ -435,12 +441,84 @@ fn device(info: &RenderAdapterInfo) -> String {
     format!("{} | {:?} | {}", info.name, info.backend, info.driver_info)
 }
 
+/// The device features a bind group layout entry needs (B1154): only a binding array (`count`) needs any, as wgpu
+/// validates them.
+fn needs(e: &BindGroupLayoutEntry) -> WgpuFeatures {
+    if e.count.is_none() {
+        return WgpuFeatures::empty();
+    }
+    match e.ty {
+        BindingType::Buffer { ty: BufferBindingType::Storage { .. }, .. } => WgpuFeatures::BUFFER_BINDING_ARRAY | WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY,
+        BindingType::Buffer { .. } => WgpuFeatures::BUFFER_BINDING_ARRAY,
+        BindingType::Sampler(_) | BindingType::Texture { .. } => WgpuFeatures::TEXTURE_BINDING_ARRAY,
+        BindingType::StorageTexture { .. } => WgpuFeatures::TEXTURE_BINDING_ARRAY | WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY,
+        _ => WgpuFeatures::empty(),
+    }
+}
+
+/// The device features entry `p` needs apart from its layouts (B1154), as wgpu validates a render pipeline: its
+/// primitive state, immediates, 64-bit vertex attributes, dual-source blending and its texture formats.
+fn pipeline_needs(p: &Pipeline) -> WgpuFeatures {
+    use bevy::render::render_resource::{PolygonMode, VertexFormat};
+    let mut f = WgpuFeatures::empty();
+    let primitive = &p.primitive;
+    f.set(WgpuFeatures::DEPTH_CLIP_CONTROL, primitive.unclipped_depth);
+    f.set(WgpuFeatures::POLYGON_MODE_LINE, primitive.polygon_mode == PolygonMode::Line);
+    f.set(WgpuFeatures::POLYGON_MODE_POINT, primitive.polygon_mode == PolygonMode::Point);
+    f.set(WgpuFeatures::CONSERVATIVE_RASTERIZATION, primitive.conservative);
+    f.set(WgpuFeatures::IMMEDIATES, p.immediate != 0);
+    let wide = |a: &VertexAttribute| matches!(a.format, VertexFormat::Float64 | VertexFormat::Float64x2 | VertexFormat::Float64x3 | VertexFormat::Float64x4);
+    f.set(WgpuFeatures::VERTEX_ATTRIBUTE_64BIT, p.buffers.iter().any(|b| b.attributes.iter().any(wide)));
+    if let Some(d) = &p.depth {
+        f |= d.format.required_features();
+    }
+    for t in p.fragment.iter().flat_map(|(_, targets)| targets.iter().flatten()) {
+        f |= t.format.required_features();
+        let second = t.blend.iter().flat_map(|b| [b.color, b.alpha]).flat_map(|c| [c.src_factor, c.dst_factor]).any(|x| x.ref_second_blend_source());
+        f.set(WgpuFeatures::DUAL_SOURCE_BLENDING, f.contains(WgpuFeatures::DUAL_SOURCE_BLENDING) || second);
+    }
+    f
+}
+
+/// What a device can make (B1154): its features, and whether a texture format takes a sample count there.
+struct Can<'a> {
+    features: WgpuFeatures,
+    samples: &'a dyn Fn(bevy::render::render_resource::TextureFormat, u32) -> bool,
+}
+
+impl Record {
+    /// Entry `p` can be made on a device that `can` (B1154): the pipeline, its formats at its sample count, and every
+    /// layout it names.
+    fn fits(&self, p: &Pipeline, can: &Can) -> bool {
+        let count = p.multisample.count;
+        let mut formats = p.depth.iter().map(|d| d.format).chain(p.fragment.iter().flat_map(|(_, targets)| targets.iter().flatten().map(|t| t.format)));
+        can.features.contains(pipeline_needs(p))
+            && (count == 1 || formats.all(|f| (can.samples)(f, count)))
+            && p.layout.iter().all(|&i| self.layouts.get(i as usize).is_none_or(|l| l.entries.iter().all(|e| can.features.contains(needs(e)))))
+    }
+
+    /// The entries to feed on a device that `can`, in order, and how many were left out.
+    fn feedable(&self, can: &Can) -> (std::collections::VecDeque<usize>, usize) {
+        let todo: std::collections::VecDeque<usize> = (0..self.pipelines.len()).filter(|&i| self.fits(&self.pipelines[i].0, can)).collect();
+        let left_out = self.pipelines.len() - todo.len();
+        (todo, left_out)
+    }
+}
+
 /// Main world: loads the record once the renderer is up, adds the pipelines the game newly asked for and saves it once
 /// they stop coming.
-fn collect<Match: Resource>(mut w: ResMut<Warmup>, args: Option<Res<crate::Args>>, info: Option<Res<RenderAdapterInfo>>, shaders: Res<Assets<Shader>>, game: Option<Res<Match>>) {
+fn collect<Match: Resource>(
+    mut w: ResMut<Warmup>,
+    args: Option<Res<crate::Args>>,
+    info: Option<Res<RenderAdapterInfo>>,
+    render_device: Option<Res<RenderDevice>>,
+    adapter: Option<Res<RenderAdapter>>,
+    shaders: Res<Assets<Shader>>,
+    game: Option<Res<Match>>,
+) {
     let w = &mut *w;
     if !w.loaded {
-        let (Some(args), Some(info)) = (args, info) else { return };
+        let (Some(args), Some(info), Some(render_device), Some(adapter)) = (args, info, render_device, adapter) else { return };
         w.loaded = true;
         w.path = crate::store::settings(&args.iso).with_file_name("pipelines.json");
         let device = device(&info);
@@ -451,8 +529,17 @@ fn collect<Match: Resource>(mut w: ResMut<Warmup>, args: Option<Res<crate::Args>
             .filter(|r| r.device == device)
             .or_else(|| SEED.and_then(parse).map(|r| Record { device: device.clone(), ..r }))
             .unwrap_or(Record { version: VERSION, device, ..default() });
-        w.todo = (0..w.record.pipelines.len()).collect();
-        info!("pipelines: {} recorded for this GPU", w.todo.len());
+        // the format features wgpu validates sample counts against: the adapter's own where the device has them
+        let features = render_device.features();
+        let own = features.contains(WgpuFeatures::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+            || !adapter.get_downlevel_capabilities().flags.contains(bevy::render::render_resource::DownlevelFlags::WEBGPU_TEXTURE_FORMAT_SUPPORT);
+        let samples = |f: bevy::render::render_resource::TextureFormat, n| {
+            let formats = if own { adapter.get_texture_format_features(f) } else { f.guaranteed_format_features(features) };
+            formats.flags.sample_count_supported(n)
+        };
+        let (todo, left_out) = w.record.feedable(&Can { features, samples: &samples });
+        w.todo = todo;
+        info!("pipelines: {} recorded for this GPU ({left_out} left out: they need a feature it lacks)", w.todo.len());
     }
     let asked = std::mem::take(&mut *w.link.asked.lock().unwrap());
     if !asked.is_empty() {
@@ -556,6 +643,45 @@ mod tests {
         let seed: Record = serde_json::from_str(seed).expect("pipelines-apple.json parses");
         assert_eq!(seed.version, VERSION, "re-record pipelines-apple.json on an Apple device after a format change");
         assert!(seed.pipelines.len() > 50);
+    }
+
+    /// B1154: the seed's pipelines (recorded on an iPhone) that need binding arrays or unclipped depth aren't fed on a
+    /// device without them (the iOS Simulator); the rest are, and all of them where every feature is on.
+    #[test]
+    fn a_pipeline_the_device_cant_make_is_left_out() {
+        let Some(seed) = SEED else { return };
+        let seed: Record = serde_json::from_str(seed).unwrap();
+        let any = |_, _| true;
+        let can = |features| Can { features, samples: &any };
+        let (all, none_out) = seed.feedable(&can(WgpuFeatures::all()));
+        assert_eq!((all.len(), none_out), (seed.pipelines.len(), 0));
+        let (fed, left_out) = seed.feedable(&can(WgpuFeatures::empty()));
+        assert!(left_out > 0, "the seed has bindless pipelines");
+        assert_eq!(fed.len() + left_out, seed.pipelines.len());
+        for &i in &fed {
+            let p = &seed.pipelines[i].0;
+            assert!(p.layout.iter().all(|&l| seed.layouts[l as usize].entries.iter().all(|e| e.count.is_none())), "{:?} fed with a binding array", p.label);
+            assert!(!p.primitive.unclipped_depth, "{:?} fed with unclipped depth", p.label);
+        }
+        assert!(fed.iter().zip(fed.iter().skip(1)).all(|(a, b)| a < b), "in the record's order");
+        assert!(seed.pipelines.iter().any(|p| p.0.primitive.unclipped_depth), "the seed has unclipped-depth prepasses");
+        let unclipped = WgpuFeatures::all() - WgpuFeatures::DEPTH_CLIP_CONTROL;
+        assert!(seed.feedable(&can(unclipped)).1 > 0, "left out for unclipped depth alone");
+        // the simulator's formats take 1 or 4 samples, the iPhone's 2 too
+        let no_two = |_, n| n != 2;
+        let (fed, left_out) = seed.feedable(&Can { features: WgpuFeatures::all(), samples: &no_two });
+        assert!(left_out > 0, "the seed has 2x MSAA pipelines");
+        assert!(fed.iter().all(|&i| seed.pipelines[i].0.multisample.count != 2));
+    }
+
+    #[test]
+    fn binding_arrays_need_their_features() {
+        let entry = |ty, count| BindGroupLayoutEntry { binding: 0, visibility: ShaderStages::FRAGMENT, ty, count };
+        let texture = BindingType::Texture { sample_type: bevy::render::render_resource::TextureSampleType::Float { filterable: true }, view_dimension: bevy::render::render_resource::TextureViewDimension::D2, multisampled: false };
+        let storage = BindingType::Buffer { ty: BufferBindingType::Storage { read_only: true }, has_dynamic_offset: false, min_binding_size: None };
+        assert_eq!(needs(&entry(texture, None)), WgpuFeatures::empty());
+        assert_eq!(needs(&entry(texture, std::num::NonZeroU32::new(16))), WgpuFeatures::TEXTURE_BINDING_ARRAY);
+        assert_eq!(needs(&entry(storage, std::num::NonZeroU32::new(16))), WgpuFeatures::BUFFER_BINDING_ARRAY | WgpuFeatures::STORAGE_RESOURCE_BINDING_ARRAY);
     }
 
     #[test]

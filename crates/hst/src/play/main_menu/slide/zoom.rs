@@ -294,8 +294,10 @@ pub(in super::super) fn tab_of(quads: &[Quad]) -> Option<[f32; 4]> {
 
 /// A screen's title band and tab in the tile's colour: its `Span` quads along the top filled the band's colour.
 pub(in super::super) fn recolour(quads: &mut [Quad], hue: [f32; 3]) {
-    let Some(band) = quads.iter().find(|q| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst == [0.0, 0.0, 640.0, title_bar::BAND_FILL]).map(|q| q.rgb) else { return };
-    for q in quads.iter_mut().filter(|q| q.anchor == Anchor::Span && q.rgb == band && q.dst[1] < TAB_FOOT && q.dst[3] < 448.0) {
+    // B1116: a band dropped under the touch pad's shoulder row (`title_bar::dropped`) reaches that much further down
+    let is_band = |q: &Quad| q.anchor == Anchor::Span && q.tex == Tex::Solid && q.dst[..3] == [0.0, 0.0, 640.0] && (title_bar::BAND_FILL..title_bar::BAND_FILL + 100.0).contains(&q.dst[3]);
+    let Some((band, drop)) = quads.iter().find(|q| is_band(q)).map(|q| (q.rgb, q.dst[3] - title_bar::BAND_FILL)) else { return };
+    for q in quads.iter_mut().filter(|q| q.anchor == Anchor::Span && q.rgb == band && q.dst[1] < TAB_FOOT + drop && q.dst[3] < 448.0) {
         q.rgb = hue;
     }
 }
@@ -449,7 +451,8 @@ impl<'a> Morph<'a> {
     /// Back arrow before them fade in on the way.
     fn words(&self, page: &[Quad]) -> Vec<Quad> {
         let (s, tile) = (self.s, self.tile);
-        let to = [self.origin[0] + TAB_WORDS[0], self.origin[1] + TAB_WORDS[1]];
+        // F135: the tab further right on touch, room for its Back button
+        let to = [self.origin[0] + TAB_WORDS[0] + title_bar::lead(), self.origin[1] + TAB_WORDS[1]];
         let at = [tile.name[0] + (to[0] - tile.name[0]) * s, tile.name[1] + (to[1] - tile.name[1]) * s];
         let k = tile.size / TAB_SIZE + (1.0 - tile.size / TAB_SIZE) * s;
         let a = ease(self.p);
@@ -458,7 +461,7 @@ impl<'a> Morph<'a> {
             .map(|q| {
                 let [x, y] = [q.dst[0] + self.origin[0], q.dst[1] + self.origin[1]];
                 // a letter's cell starts its pad (a sixth of its height) before the letter
-                let arrow = q.dst[0] + q.dst[3] / 6.0 < (title_bar::ARROW + TAB_WORDS[0]) / 2.0;
+                let arrow = q.dst[0] + q.dst[3] / 6.0 < (title_bar::ARROW + TAB_WORDS[0]) / 2.0 + title_bar::lead();
                 let shadow = q.rgb == [0.0; 3];
                 let alpha = if arrow || shadow { q.alpha * a } else { q.alpha };
                 Quad { anchor: Anchor::Centre, dst: [at[0] + (x - to[0]) * k, at[1] + (y - to[1]) * k, q.dst[2] * k, q.dst[3] * k], alpha, ..*q }
