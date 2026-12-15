@@ -27,7 +27,7 @@ The task was split in four:
 
 - Branch `concept/human-bot`, commit `c780f782`, on top of `93f2f3e1`.
 - Committed locally, NOT pushed. This slot's git hook forbids `git push`. Push from the main checkout: `git push -u origin concept/human-bot`.
-- Worktree used: `/home/ryha/runs/opentennis/s1/concept-f112`, a git worktree of `concept/human-bot`. It sits at the top of the slot, so git ignores it. Later parts can reuse it or make their own.
+- Worktree used: `concept-f112` at the top of the slot (git ignores new top-level folders; the file guard only allows edits inside the slot). It was removed after the commit; later parts make their own the same way.
 
 What the commit does:
 
