@@ -19,6 +19,7 @@ use super::eyes::{Eyes, Sight};
 use super::hands::{self, Hands, Plan, Spot};
 use super::head::{Head, Situation, TacticsDepth};
 use super::lob::{self, Retreat};
+use super::switch::Switch;
 use super::memory::Memory;
 use super::style::{self, Phase, Style};
 use super::{Around, Bot, Moment, View, VirtualPad, pad};
@@ -135,6 +136,8 @@ pub struct HumanBot {
     share: Share,
     /// F117: its watch for a ball over its head.
     retreat: Retreat,
+    /// F112b: in doubles, the half it covers now (switching with its partner) and its cover for a partner pulled wide.
+    switch: Switch,
 }
 
 /// The bot's own serve: toss, then the hit press, aimed at a box corner.
@@ -184,6 +187,7 @@ impl HumanBot {
             serve_watch: ServeWatch::default(),
             share: Share::default(),
             retreat: Retreat::default(),
+            switch: Switch::default(),
         }
     }
 
@@ -369,7 +373,10 @@ impl Bot for HumanBot {
         let lean = self.memory.as_ref().and_then(|m| m.lean(v, around.them, sight.as_ref())).map(|l| l.at);
         self.follow_point(v);
         if v.moment == Moment::Serve {
-            self.share.start(v.me);
+            self.share.start();
+            if let Some(d) = around.doubles {
+                self.switch.start(v.me, d.partner);
+            }
         }
         match v.moment {
             Moment::Serve if v.serving => {
@@ -398,7 +405,7 @@ impl Bot for HumanBot {
         if let Some(d) = around.doubles.filter(|_| self.phase != Phase::Returning) {
             // F112a: in a doubles rally, the middle of its own half at its doubles depth
             let end = if v.me[2] < 0.0 { -1.0 } else { 1.0 };
-            home = partner::cover(self.share.side(v.me, d.partner), end, partner::depth(self.style, self.phase), around.them[0]);
+            home = self.switch.cover(v.me, d.partner, end, partner::depth(self.style, self.phase), around.them[0]);
         }
         self.home = Some(home);
         let habits = Default::default();
@@ -417,7 +424,12 @@ impl Bot for HumanBot {
         // takes alone, eyes and hands both
         let call = around.doubles.and_then(|d| {
             let draw = self.spread();
-            self.share.tick(v.me, d.partner, sight.as_ref(), read.is_some(), self.eyes.delay, draw)
+            let call = self.share.tick(v.me, d.partner, sight.as_ref(), read.is_some(), self.eyes.delay, draw);
+            // F112b: a ball one of them takes over on the other's half switches their halves
+            let coming = sight.as_ref().is_some_and(|s| s.ball_vel[2] * v.me[2] > 0.0);
+            let takes = call == Some(Call::Mine) && !self.share.hopeless();
+            self.switch.tick(v.me, d.partner, call, self.share.reads(), takes, coming);
+            call
         });
         if around.doubles.is_some() && (call != Some(Call::Mine) || self.share.hopeless()) {
             // the hands see the ball only going away, so a ball they swung at is done with and the next is a new swing

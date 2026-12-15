@@ -84,10 +84,12 @@ const BOUNCED_HIGH: f32 = 1.4;
 /// How fast a player runs (m/tick, as the bot expects of itself and its partner) and how far it reaches.
 const RUN: f32 = 0.07;
 const REACH: f32 = 0.8;
+/// Ticks a turn costs before a run back gets going (as `lob::Retreat::TURN`).
+const TURN: f32 = 8.0;
 
 /// How a player at `p` (x, z) gets to the read ball's `points` (`delay`: how many ticks behind the read is), the way
 /// the bot moves: across, to meet it where it crosses the player's contact line (`Hands::AHEAD` in front), or in
-/// toward the net for one it can't take there, never back (a ball over its head is not its ball yet); with neither
+/// toward the net for one it can't take there, or back (a turn slower) to meet one coming down behind it; with none
 /// in time, the hittable point it is nearest to anywhere, out of reach (the one nearer that is the better try). `None` when the ball comes nowhere on the team's half.
 fn reach(p: [f32; 2], points: &[Point], end: f32, delay: u32) -> Option<Reach> {
     let stand = |q: &Point| [q.at[0], q.at[1] + end * Hands::AHEAD];
@@ -101,9 +103,12 @@ fn reach(p: [f32; 2], points: &[Point], end: f32, delay: u32) -> Option<Reach> {
     let ahead = |q: &&Point| (q.at[1] - line) * end <= 0.0;
     let crossing = points.iter().find(|q| !ahead(q)).map(of);
     let nearest = points.iter().filter(|q| q.hittable).min_by(|a, b| run(a).total_cmp(&run(b))).map(of);
+    // F112b: going back for a ball coming down behind it (a lob that bounced deep), a turn slower
+    let back = |q: &Point| Reach { in_time: q.hittable && run(q) <= RUN * (ticks(q) - TURN), ..of(q) };
     crossing
         .filter(|r| r.in_time)
         .or_else(|| points.iter().filter(ahead).map(of).find(|r| r.in_time))
+        .or_else(|| points.iter().filter(|q| !ahead(q)).map(back).find(|r| r.in_time))
         .or_else(|| nearest.or_else(|| points.last().map(of)).map(|r| Reach { in_time: false, ..r }))
 }
 
@@ -136,13 +141,12 @@ pub fn call(me: Reach, mate: Reach, bias: f32) -> Call {
 /// A partner's side of the court sharing: its half, its call on the coming ball, and what it sees its partner doing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Share {
-    /// Its half across the court (the sign of x), from where it stood as the point started.
-    side: f32,
     pub call: Option<Call>,
     /// The call is settled by what it saw its partner do: it no longer calls again on this ball.
     settled: bool,
-    /// How it gets to the ball, as of its last call.
+    /// How it and its partner get to the ball, as of its last call.
     mine: Option<Reach>,
+    theirs: Option<Reach>,
     /// The bot's misjudgement of its own run on this ball (m), drawn as the call is made.
     bias: f32,
     /// Where the partner stood the tick before, and for how many ticks it hasn't moved toward the ball.
@@ -159,8 +163,6 @@ impl Share {
     pub const WAIT: u32 = 8;
     /// Closing slower than this (m/tick) is not moving for it.
     const CLOSING: f32 = 0.02;
-    /// The partner swapped halves with it once it is this far (m) over on its side.
-    const SWAPPED: f32 = 2.0;
     /// Calling again as the ball comes, it keeps its call unless the other way is better by this much run (m).
     pub const STICK: f32 = 0.5;
     /// A partner standing this far (m) or more from its point on the ball, and not moving for it, isn't going to get it.
@@ -172,27 +174,20 @@ impl Share {
     /// The most the bot misjudges its own run on a ball (m).
     pub const BIAS: f32 = 0.4;
 
-    /// Before the serve: its half is the one it stands on.
-    pub fn start(&mut self, me: V3) {
-        *self = Share { side: if me[0] < 0.0 { -1.0 } else { 1.0 }, ..Share::default() };
+    /// Before the serve: no ball, no call.
+    pub fn start(&mut self) {
+        *self = Share::default();
+    }
+
+    /// How it and its partner get to the coming ball, as it reads it (`None`: no ball coming).
+    pub fn reads(&self) -> Option<(Reach, Reach)> {
+        self.mine.zip(self.theirs)
     }
 
     /// Its ball is out of its reach: it won't get there in time and is more than `HOPELESS` metres off. A player
     /// doesn't swing at air; it lets the ball go.
     pub fn hopeless(&self) -> bool {
         self.mine.is_some_and(|r| !r.in_time && r.run > Self::HOPELESS)
-    }
-
-    /// Its half across the court (−1 or 1): the one it started the point on, swapped once its partner `mate` stands
-    /// clearly on that one and it on the other.
-    pub fn side(&mut self, me: V3, mate: V3) -> f32 {
-        if self.side == 0.0 {
-            self.side = if me[0] < mate[0] { -1.0 } else { 1.0 };
-        }
-        if (me[0] - mate[0]) * self.side < -Self::SWAPPED {
-            self.side = -self.side;
-        }
-        self.side
     }
 
     /// One rally tick: the bot at `me`, its partner at `mate`, the ball as it reads it (`sight`, `delay` ticks behind)
@@ -202,7 +197,7 @@ impl Share {
     pub fn tick(&mut self, me: V3, mate: V3, sight: Option<&Sight>, read: bool, delay: u32, draw: f32) -> Option<Call> {
         let end = if me[2] < 0.0 { -1.0 } else { 1.0 };
         let Some(s) = sight.filter(|s| s.ball_vel[2] * end > 0.0) else {
-            (self.call, self.settled, self.mine, self.mate_was, self.idle) = (None, false, None, None, 0);
+            (self.call, self.settled, self.mine, self.theirs, self.mate_was, self.idle) = (None, false, None, None, None, 0);
             return None;
         };
         if !read && self.call.is_none() {
@@ -212,7 +207,7 @@ impl Share {
         let (Some(mine), Some(theirs)) = (reach([me[0], me[2]], &points, end, delay), reach([mate[0], mate[2]], &points, end, delay)) else {
             return self.call;
         };
-        self.mine = Some(mine);
+        (self.mine, self.theirs) = (Some(mine), Some(theirs));
         // how far the partner moved toward a spot since the tick before
         let at = [mate[0], mate[2]];
         let was = self.mate_was.replace(at);
@@ -320,8 +315,8 @@ mod tests {
         let s = sight([2.0, -1.5, -4.0], [0.0, -0.03, 0.3]);
         let (right, left) = ([2.5, 0.0, 10.0], [-2.5, 0.0, 10.0]);
         let (mut a, mut b) = (Share::default(), Share::default());
-        a.start(right);
-        b.start(left);
+        a.start();
+        b.start();
         assert_eq!(a.tick(right, left, Some(&s), true, 0, 0.0), Some(Call::Mine));
         assert_eq!(b.tick(left, right, Some(&s), true, 0, 0.0), Some(Call::Yours));
         // going away: no call
@@ -336,7 +331,7 @@ mod tests {
         let s = sight([-3.0, -1.5, -4.0], [0.0, -0.03, 0.12]);
         let (me, mate) = ([1.5, 0.0, 11.0], [2.5, 0.0, 4.3]);
         let mut a = Share::default();
-        a.start(me);
+        a.start();
         assert_eq!(a.tick(me, mate, Some(&s), true, 0, 0.0), Some(Call::Yours));
         let mut ball = s;
         let mut got = None;
@@ -353,7 +348,7 @@ mod tests {
         let s = sight([0.0, -1.5, -4.0], [0.0, -0.03, 0.2]);
         let (me, mut mate) = ([3.0, 0.0, 10.0], [-3.5, 0.0, 10.0]);
         let mut a = Share::default();
-        a.start(me);
+        a.start();
         assert_eq!(a.tick(me, mate, Some(&s), true, 0, 0.0), Some(Call::Mine));
         let mut ball = s;
         let mut got = None;

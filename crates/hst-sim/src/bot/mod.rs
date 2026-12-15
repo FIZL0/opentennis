@@ -14,6 +14,7 @@ pub mod memory;
 pub mod pad;
 pub mod partner;
 pub mod style;
+pub mod switch;
 
 use crate::ball::V3;
 pub use pad::VirtualPad;
