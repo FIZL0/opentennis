@@ -27,6 +27,8 @@ if [ -n "$N" ]; then
     # pad N's id is on SDL's ignore list so desktop Steam never wraps it (B1170, tools/vpad.py); let only it in here
     export SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=$("$T/vpad.py" id "$N")
     export SDL_JOYSTICK_BLACKLIST_DEVICES_EXCLUDED=$SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT
+    # the pad has no Guide (B1171): TogglePause is its extra pause key, which this mapping names Misc1
+    export SDL_GAMECONTROLLERCONFIG=$("$T/vpad.py" mapping "$N")
     setsid "$T/vpad.py" serve >>"$XDG_CONFIG_HOME/PCSX2/logs/vpad.log" 2>&1 &  # exits by itself if pad N is up
     sleep 0.5
 else
@@ -35,11 +37,11 @@ else
 fi
 INI=${XDG_CONFIG_HOME:-$HOME/.config}/PCSX2/inis/PCSX2.ini
 sed -i 's/^EnablePINE = false/EnablePINE = true/' "$INI"  # PCSX2 rewrites the ini on exit; keep PINE on
-# copies: muted (HST_AUDIO=1 unmutes), no keyboard (a new window takes focus, so the user's Space would pause it); pad N's Guide toggles pause;
+# copies: muted (HST_AUDIO=1 unmutes), no keyboard (a new window takes focus, so the user's Space would pause it); pad N's pause key toggles pause (tools/vpad.py togglepause; no Guide: B1171);
 # 1x speed (B24: recorders poll it with next to no loss), or HST_REALTIME=1 for the wall-clock tools (0.25).
 if [ -n "$N" ]; then
     speed=${HST_SPEED:-$([ "${HST_REALTIME:-}" = 1 ] && echo 0.25 || echo 1)}  # HST_SPEED: slow motion for screenshots
-    sed -i -e 's/^Keyboard = true/Keyboard = false/' -e 's|^TogglePause = .*|TogglePause = SDL-0/Guide|' \
+    sed -i -e 's/^Keyboard = true/Keyboard = false/' -e 's|^TogglePause = .*|TogglePause = SDL-0/Misc1|' \
         -e '/^FrameAdvance = /d' -e "s/^NominalScalar = .*/NominalScalar = $speed/" -e 's/^OutputMuted = false/OutputMuted = true/' "$INI"
     # HST_AUDIO=1: sound on, for audio captures (send it to a null sink with PULSE_SINK, not the user's speakers)
     [ "${HST_AUDIO:-}" = 1 ] && sed -i 's/^OutputMuted = true/OutputMuted = false/' "$INI"
@@ -56,7 +58,7 @@ BIN=${HST_PCSX2_BIN:-$([ -x "$OLD" ] && echo "$OLD" || echo pcsx2-qt)}
 # special workspace hsttest, floating and unfocused (docs/DEVELOPING.md, *Desktop setup for unattended runs*); exec
 # drops the environment, so the copy's own variables go on the command line. No Hyprland: started here, on screen.
 : >"$PID"
-envs=$(for v in XDG_CONFIG_HOME SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT SDL_JOYSTICK_BLACKLIST_DEVICES_EXCLUDED PULSE_SINK; do [ -n "${!v:-}" ] && printf '%q ' "$v=${!v}"; done; true)
+envs=$(for v in XDG_CONFIG_HOME SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT SDL_JOYSTICK_BLACKLIST_DEVICES_EXCLUDED SDL_GAMECONTROLLERCONFIG PULSE_SINK; do [ -n "${!v:-}" ] && printf '%q ' "$v=${!v}"; done; true)
 cmd="echo \$\$ >$(printf %q "$PID") && exec env $envs$(printf '%q ' "$BIN" "$@" -- "$ISO")>/dev/null 2>&1 </dev/null"
 if [[ $cmd != *']]'* ]] && hyprctl dispatch "hl.dsp.exec_cmd([[$cmd]], { tag = '+hsttest', size = '1280 1024' })" 2>/dev/null | grep -qx ok; then
     for _ in $(seq 50); do [ -s "$PID" ] && break; sleep 0.1; done
