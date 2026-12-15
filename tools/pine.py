@@ -85,12 +85,12 @@ class Pine:
         self.resume()
 
     def pause(self):
-        """Pause a copy (pad N's Guide toggles pause) and wait until it is."""
+        """Pause a copy (pad N's pause key toggles pause) and wait until it is."""
         if self.status() == "paused": return
-        send(["press guide 50"])
+        send(["togglepause 50"])
         t = time.monotonic()
         while self.status() != "paused":
-            if time.monotonic() - t > 5: sys.exit("pine: pad Guide didn't pause PCSX2 (is tools/vpad.py serve up?)")
+            if time.monotonic() - t > 5: sys.exit("pine: pad pause key didn't pause PCSX2 (is tools/vpad.py serve up?)")
 
     def require_realtime(self):
         """For tools that poll the running game by wall-clock: refuse a copy running at 1x or faster."""
@@ -105,16 +105,16 @@ class Pine:
         return v
 
     def resume(self):
-        """A paused copy (HST_PCSX2=N) is resumed with pad N's Guide button (TogglePause, tools/pcsx2-hst.sh);
+        """A paused copy (HST_PCSX2=N) is resumed with pad N's pause key (TogglePause, tools/pcsx2-hst.sh);
         True if it was paused. The user's own PCSX2 is left alone."""
         if not INST or self.status() != "paused": return False
-        send(["press guide 100"])
+        send(["togglepause 100"])
         for _ in range(30):
             if self.status() != "paused":
                 print("pine: PCSX2 was paused; resumed it", file=sys.stderr, flush=True)
                 return True
             time.sleep(0.1)
-        sys.exit("pine: PCSX2 is paused and pad Guide didn't resume it (is tools/vpad.py serve up for this copy?)")
+        sys.exit("pine: PCSX2 is paused and pad pause key didn't resume it (is tools/vpad.py serve up for this copy?)")
 
     def _call(self, op, args=b""):
         self.s.sendall(struct.pack("<IB", 5 + len(args), op) + args)
