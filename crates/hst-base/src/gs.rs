@@ -181,13 +181,14 @@ pub fn model_light(envir: &[u8], w: &Look) -> Option<(Vec4, Vec4, Vec4)> {
     Some((k(0x1c, 0x10)?, k(0x18, 0xc)?, k(0x20, 0x14)?))
 }
 
-/// The ball's light: the models' ambient ([`model_light`]) × 1.04 as its ambient and × 0.728 as its light (which the
-/// sun-shade scales), no second; drawn unlit, so it shows ambient + light. On court 4 (row RGB 1, models' ambient
-/// 0.8) that is ambient 0.832 and light 0.5824; B1145: on court 9 (ambient 0.99, light 0.79) the original's ball is
-/// as bright as this, where the row's RGB × 0.832/0.5824 drew it ~20 % darker.
+/// The ball's light: the court's own ([`court_light`]: the light row's RGB × its ambient and × its intensity), no
+/// second; drawn unlit, so it shows ambient + light (the light scaled by the sun-shade). B1168a: across courts 4, 7,
+/// 9 and 10 the original's ball (÷ the row's RGB) follows the court's ambient + intensity (1.2, 1.2, 1.82, 1.44:
+/// 1 : 1 : 1.52 : 1.2, shots 1 : 1.04 : 1.5 : 1.17), not the models' ambient (0.8, 0.53, 0.99, 0.69), which drew it
+/// ~30 % dull on court 7.
 pub fn ball_light(envir: &[u8], w: &Look) -> Option<(Vec4, Vec4, Vec4)> {
-    let ambient = model_light(envir, w)?.1.truncate();
-    Some(((ambient * 0.728).extend(1.0), (ambient * 1.04).extend(1.0), Vec4::ZERO))
+    let (light, ambient, _) = court_light(envir, w)?;
+    Some((light, ambient, Vec4::ZERO))
 }
 
 /// The light VU1 has for the match's players: (colour, ambient) = the light row's RGB × the court's own player factors
@@ -916,8 +917,8 @@ mod tests {
     }
 
     #[test]
-    fn ball_light_follows_the_models_ambient() {
-        // court 4 season 0: RGB 1, the models' ambient 0.8 → the ball's ambient 0.832, light 0.5824
+    fn ball_light_follows_the_courts_light() {
+        // court 4 season 0: RGB 1, the court's ambient 0.7 and intensity 0.5 (the models' 0.8 and 1.0 don't count)
         let mut envir = vec![0; 0x550];
         envir[0x10] = 18;
         for (o, v) in [(0xd0, 1.0f32), (0xd4, 1.0), (0xd8, 1.0), (0xdc, 0.7), (0xe0, 0.5), (0xe4, 0.02), (0xe8, 0.8), (0xec, 1.0), (0xf0, 0.08)] {
@@ -925,15 +926,22 @@ mod tests {
         }
         let near = |a: Vec4, b: [f32; 3]| (a.truncate() - Vec3::from(b)).abs().max_element() < 1e-5;
         let (light, ambient, second) = ball_light(&envir, &Look::CLEAR).unwrap();
-        assert!(near(light, [0.5824; 3]) && near(ambient, [0.832; 3]) && second == Vec4::ZERO, "{light} {ambient}");
-        // court 9 season 0 (threshold 0: the second row): RGB (0.7451, 0.5882, 0.549), the models' ambient 0.99
+        assert!(near(light, [0.5; 3]) && near(ambient, [0.7; 3]) && second == Vec4::ZERO, "{light} {ambient}");
+        // court 7 (the report): RGB (0.9412, 0.9412, 0.902), the court's ambient 0.59 and intensity 0.61, the models'
+        // ambient only 0.53: the ball shows 1.2 × the RGB in the sun, as on court 4
+        for (o, v) in [(0xd0, 0.9412f32), (0xd4, 0.9412), (0xd8, 0.902), (0xdc, 0.59), (0xe0, 0.61), (0xe4, 0.06), (0xe8, 0.53), (0xec, 0.36), (0xf0, 0.01)] {
+            envir[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let (light, ambient, _) = ball_light(&envir, &Look::CLEAR).unwrap();
+        assert!(near(light + ambient, [0.9412 * 1.2, 0.9412 * 1.2, 0.902 * 1.2]), "{light} {ambient}");
+        // court 9 season 0 (threshold 0: the second row): RGB (0.7451, 0.5882, 0.549), the court's ambient 0.82 and
+        // intensity 1.0
         envir[0x10] = 0;
         for (o, v) in [(0x108, 0.7451f32), (0x10c, 0.5882), (0x110, 0.549), (0x114, 0.82), (0x118, 1.0), (0x11c, 0.0), (0x120, 0.99), (0x124, 0.79), (0x128, 0.02)] {
             envir[o..o + 4].copy_from_slice(&v.to_le_bytes());
         }
         let (light, ambient, _) = ball_light(&envir, &Look::CLEAR).unwrap();
-        let a = [0.7451 * 0.99 * 1.04, 0.5882 * 0.99 * 1.04, 0.549 * 0.99 * 1.04];
-        assert!(near(ambient, a) && near(light, a.map(|v| v * 0.7)), "{light} {ambient}");
+        assert!(near(ambient, [0.7451 * 0.82, 0.5882 * 0.82, 0.549 * 0.82]) && near(light, [0.7451, 0.5882, 0.549]), "{light} {ambient}");
     }
 
     #[test]
