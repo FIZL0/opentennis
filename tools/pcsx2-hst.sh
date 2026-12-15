@@ -24,11 +24,14 @@ case $1 in ''|-*) ;; *) echo "usage: pcsx2-hst.sh [stop | status | -pcsx2-qt-fla
 if [ -n "$N" ]; then
     export XDG_CONFIG_HOME="$(cd "$T" && agent-runner home slots)/pcsx2/s$N"
     [ -d "$XDG_CONFIG_HOME/PCSX2" ] || { echo "no PCSX2 copy at $XDG_CONFIG_HOME"; exit 1; }
-    export SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=$(printf '0x1209/0x%04x' $((0x5000 + N)))
+    # pad N's id is on SDL's ignore list so desktop Steam never wraps it (B1170, tools/vpad.py); let only it in here
+    export SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=$("$T/vpad.py" id "$N")
+    export SDL_JOYSTICK_BLACKLIST_DEVICES_EXCLUDED=$SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT
     setsid "$T/vpad.py" serve >>"$XDG_CONFIG_HOME/PCSX2/logs/vpad.log" 2>&1 &  # exits by itself if pad N is up
     sleep 0.5
 else
-    export SDL_GAMECONTROLLER_IGNORE_DEVICES=$(for n in 1 2 3 4 5 6 7 8; do printf '0x1209/0x%04x,' $((0x5000 + n)); done)
+    # the copies' pads stay on SDL's ignore list; the unnumbered pad (tools/vpad.py with no HST_PCSX2) is let in
+    export SDL_JOYSTICK_BLACKLIST_DEVICES_EXCLUDED=$("$T/vpad.py" id 0)
 fi
 INI=${XDG_CONFIG_HOME:-$HOME/.config}/PCSX2/inis/PCSX2.ini
 sed -i 's/^EnablePINE = false/EnablePINE = true/' "$INI"  # PCSX2 rewrites the ini on exit; keep PINE on
@@ -53,7 +56,7 @@ BIN=${HST_PCSX2_BIN:-$([ -x "$OLD" ] && echo "$OLD" || echo pcsx2-qt)}
 # special workspace hsttest, floating and unfocused (docs/DEVELOPING.md, *Desktop setup for unattended runs*); exec
 # drops the environment, so the copy's own variables go on the command line. No Hyprland: started here, on screen.
 : >"$PID"
-envs=$(for v in XDG_CONFIG_HOME SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT PULSE_SINK; do [ -n "${!v:-}" ] && printf '%q ' "$v=${!v}"; done; true)
+envs=$(for v in XDG_CONFIG_HOME SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT SDL_JOYSTICK_BLACKLIST_DEVICES_EXCLUDED PULSE_SINK; do [ -n "${!v:-}" ] && printf '%q ' "$v=${!v}"; done; true)
 cmd="echo \$\$ >$(printf %q "$PID") && exec env $envs$(printf '%q ' "$BIN" "$@" -- "$ISO")>/dev/null 2>&1 </dev/null"
 if [[ $cmd != *']]'* ]] && hyprctl dispatch "hl.dsp.exec_cmd([[$cmd]], { tag = '+hsttest', size = '1280 1024' })" 2>/dev/null | grep -qx ok; then
     for _ in $(seq 50); do [ -s "$PID" ] && break; sleep 0.1; done

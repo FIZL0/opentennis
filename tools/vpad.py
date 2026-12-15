@@ -12,6 +12,10 @@ Commands: press <btn> <ms> · down <btn> · up <btn> · stick <l|r> <x> <y> (−
 Buttons (PS2 names → Xbox layout SDL sees): cross circle square triangle start l1 r1 l2 r2 l3 r3 up down left right.
 `select` is refused while a shoulder, trigger or Start is held: PCSX2 hotkeys use Select + those combos (load/save
 state, turbo); alone it reaches the game (the match's camera switch).
+The pad is invisible to Steam (B1170): desktop Steam wraps every gamepad SDL shows it in Steam Input, so a bot's
+Guide hold opened Gaming Mode and its ✕ launched a game. Pad N uses a USB id from SDL's built-in list of non-gamepads
+(`ids`: A4Tech mice), which Steam's SDL skips; PCSX2 is let in with SDL_JOYSTICK_BLACKLIST_DEVICES_EXCLUDED
+(tools/pcsx2-hst.sh). `tools/vpad.py id` prints this pad's id as SDL wants it (0xVVVV/0xPPPP).
 Timing is wall-clock, not frame-exact — use PCSX2 input recording for frame-exact replays.
 The pad also takes rumble (FF_RUMBLE): every effect PCSX2 plays or stops on it is logged, one line each
 (`<unix time> play|stop strong=<0..65535> weak=<0..65535> ms=<length>`), to $XDG_RUNTIME_DIR/hst-vpad<N>.rumble.
@@ -23,6 +27,18 @@ import os, sys, time
 INST = os.environ.get("HST_PCSX2", "")
 FIFO = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"hst-vpad{INST}.fifo")
 RUMBLE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"hst-vpad{INST}.rumble")
+# Pad N's USB id (index N; the pad with no HST_PCSX2 is 0): vendor 0x09da (A4Tech) with products SDL's joystick code
+# ignores as misdetected mice, so Steam never wraps the pad (B1170). Never an Xbox/Valve id or a free one (0x1209):
+# Steam wrapped those, and its Steam Input copy (vendor 0x28de) counts as a person's pad on the desktop.
+VENDOR = 0x09DA
+PRODUCTS = (0x054F, 0x1410, 0x3043, 0x31B5, 0x3997, 0x3F8B, 0x51F4, 0x5589, 0x7B22, 0x7F2D)
+
+def pad_id(inst=INST):
+    """(vendor, product) of pad `inst` ("" or "0".."9")."""
+    n = int(inst or 0)
+    if not 0 <= n < len(PRODUCTS):
+        sys.exit(f"vpad: no USB id for pad {inst}: only 0..{len(PRODUCTS) - 1}")
+    return VENDOR, PRODUCTS[n]
 
 def serve():
     import fcntl
@@ -47,11 +63,10 @@ def serve():
                    (e.ABS_Z, trig), (e.ABS_RZ, trig), (e.ABS_HAT0X, hat), (e.ABS_HAT0Y, hat)],
         e.EV_FF: [e.FF_RUMBLE],
     }
-    # identify as an Xbox 360 pad so SDL applies its standard mapping; pad N gets the pid.codes test id 1209:500N
-    # (SDL guesses an Xbox layout from the BTN_SOUTH.. evdev codes)
-    ui = UInput(caps, name=f"HST vpad {INST}" if INST else "Microsoft X-Box 360 pad", vendor=0x1209 if INST else 0x045E,
-                product=0x5000 + int(INST) if INST else 0x028E, version=0x110, bustype=e.BUS_USB,
-                max_effects=16)
+    # SDL guesses an Xbox layout from the BTN_SOUTH.. evdev codes; the id keeps Steam away (pad_id)
+    vendor, product = pad_id()
+    ui = UInput(caps, name=f"HST vpad {INST}" if INST else "HST vpad", vendor=vendor, product=product, version=0x110,
+                bustype=e.BUS_USB, max_effects=16)
     import threading
     threading.Thread(target=rumble_log, args=(ui, e), daemon=True).start()
     dpad = {"up": (e.ABS_HAT0Y, -1), "down": (e.ABS_HAT0Y, 1), "left": (e.ABS_HAT0X, -1), "right": (e.ABS_HAT0X, 1)}
@@ -158,6 +173,8 @@ def send(cmds):
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "serve":
         serve()
+    elif len(sys.argv) > 1 and sys.argv[1] == "id":  # id [N]: pad N's (default this one's) id for SDL hints
+        print("0x%04x/0x%04x" % pad_id(sys.argv[2] if len(sys.argv) > 2 else INST))
     elif len(sys.argv) > 1 and sys.argv[1] == "send":
         send(sys.argv[2:] or sys.stdin.read().splitlines())
     else:
