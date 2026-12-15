@@ -11,6 +11,7 @@ pub mod hands;
 pub mod head;
 pub mod memory;
 pub mod pad;
+pub mod partner;
 pub mod style;
 
 use crate::ball::V3;

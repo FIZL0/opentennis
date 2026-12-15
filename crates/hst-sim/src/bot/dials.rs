@@ -14,6 +14,7 @@
 //! touched, so netplay stays in sync and a match without the bot plays exactly as before.
 
 use super::doubles::{Doubles, Role, ServeWatch};
+use super::partner::{self, Call, Share};
 use super::eyes::{Eyes, Sight};
 use super::hands::{self, Hands, Plan, Spot};
 use super::head::{Head, Situation, TacticsDepth};
@@ -129,6 +130,8 @@ pub struct HumanBot {
     toward: bool,
     /// F112: in doubles, the serve until it is returned (a partner leaves it alone).
     serve_watch: ServeWatch,
+    /// F112a: in doubles, its half of the court and its call on the coming ball.
+    share: Share,
 }
 
 /// The bot's own serve: toss, then the hit press, aimed at a box corner.
@@ -176,6 +179,7 @@ impl HumanBot {
             served: false,
             toward: false,
             serve_watch: ServeWatch::default(),
+            share: Share::default(),
         }
     }
 
@@ -360,6 +364,9 @@ impl Bot for HumanBot {
         }
         let lean = self.memory.as_ref().and_then(|m| m.lean(v, around.them, sight.as_ref())).map(|l| l.at);
         self.follow_point(v);
+        if v.moment == Moment::Serve {
+            self.share.start(v.me);
+        }
         match v.moment {
             Moment::Serve if v.serving => {
                 self.home = None;
@@ -383,7 +390,12 @@ impl Bot for HumanBot {
         }
         // its home spot: its style's place for this part of the point, halving the opponent's angles; the memory
         // only nudges it sideways
-        let home = style::nudged(style::home(self.style, self.phase, v.me[2], [around.them[0], around.them[2]]), lean.map(|l| l[0]));
+        let mut home = style::nudged(style::home(self.style, self.phase, v.me[2], [around.them[0], around.them[2]]), lean.map(|l| l[0]));
+        if let Some(d) = around.doubles.filter(|_| self.phase != Phase::Returning) {
+            // F112a: in a doubles rally, the middle of its own half at its doubles depth
+            let end = if v.me[2] < 0.0 { -1.0 } else { 1.0 };
+            home = partner::cover(self.share.side(v.me, d.partner), end, partner::depth(self.style, self.phase), around.them[0]);
+        }
         self.home = Some(home);
         let habits = Default::default();
         // the bounce on its half, as it sees it: falling one tick (+y is down), rising the next
@@ -397,6 +409,18 @@ impl Bot for HumanBot {
         }
         // it leaves its home spot for the ball only once its eyes have a read of it
         let read = sight.as_ref().filter(|s| self.has_read(v, s));
+        // F112a: in doubles, its call on the ball: it swings only at a ball it called, and leaves one its partner
+        // takes alone, eyes and hands both
+        let call = around.doubles.and_then(|d| {
+            let draw = self.spread();
+            self.share.tick(v.me, d.partner, sight.as_ref(), read.is_some(), self.eyes.delay, draw)
+        });
+        if around.doubles.is_some() && (call != Some(Call::Mine) || self.share.hopeless()) {
+            // the hands see the ball only going away, so a ball they swung at is done with and the next is a new swing
+            let going = sight.as_ref().filter(|s| s.ball_vel[2] * v.me[2] <= 0.0);
+            let plan = Plan { to: Spot::At(home), ..Plan::default() };
+            return self.hands.tick(v, going, self.eyes.delay, &plan, pad);
+        }
         let situation = read.map(|s| Situation {
             me: v.me,
             them: around.them,
