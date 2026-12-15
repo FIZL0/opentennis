@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><!-- B1169: service workers of 1.6.x and older keep logo.svg and icon.svg in their shell and stop updating while either is missing; this stand-in lets them download the current build --></svg>

@@ -208,7 +208,25 @@ function importer(done, dir) {
     bar.hidden = false;
     bar.classList.add('busy');
     fill.style.width = '0';
+    run(file, false);
+  };
+  // B1169: `retried`: the second go after a failed download of the game's files (below)
+  const run = (file, retried) => {
     const w = new Worker('./worker.js', { type: 'module' });
+    const failed = async why => {
+      w.terminate();
+      // the game's files didn't download, or the disc didn't fit (a browser stuck on an old offline build, or its
+      // storage full of builds the service worker kept): drop the kept builds, as a Refresh does (sw.js then serves
+      // from the network), and import once more before saying so
+      if (!retried && (importFetchFailed(why) || importStorageFull(why))) {
+        try { for (const k of await caches.keys()) if (k.startsWith('hst')) await caches.delete(k); } catch {}
+        run(file, true);
+        return;
+      }
+      bar.hidden = true;
+      status.className = 'err';
+      status.textContent = importError(file.name, why);
+    };
     w.onmessage = ({ data }) => {
       if (data.progress) {
         bar.classList.remove('busy');
@@ -216,22 +234,38 @@ function importer(done, dir) {
         fill.style.width = `${p}%`;
         status.textContent = `Importing… ${p}%`;
       } else if (data.error) {
-        w.terminate();
-        bar.hidden = true;
-        status.className = 'err';
-        status.textContent = `Couldn't import ${file.name}: ${data.error}`;
+        failed(data.error);
       } else if (data.hash) {
         w.terminate();
         // B457: no OPFS, the pack in memory for this visit (index.html's memory folder)
         if (data.pack) dir.put('disc.pack', data.pack);
         fill.style.width = '100%';
         status.textContent = 'Imported. The ISO is no longer needed; you can delete it. Starting…';
+        // B1169: the kept builds were dropped for the second go: the game starts from the deployed build, which
+        // may be newer than this page (a disc in OPFS stays; one in memory can't survive a reload)
+        if (retried && !data.pack) { location.reload(); return; }
         done();
       }
     };
-    w.onerror = e => { bar.hidden = true; status.className = 'err'; status.textContent = `Couldn't import ${file.name}: ${e.message ?? e}`; };
+    // the worker's own script didn't load (no message: the same download failing)
+    w.onerror = e => failed(e.message || 'Failed to fetch');
     w.postMessage(dir.memory ? { file, memory: true } : file);
   };
+}
+
+// B1169: the import's error from the browser in words a player can act on (the browser's own text kept at the end)
+const importFetchFailed = why => /Failed to fetch|NetworkError|Load failed|dynamically imported module/i.test(why);
+const importStorageFull = why => /QuotaExceeded|No space|quota/i.test(why);
+function importError(name, why) {
+  if (importStorageFull(why)) {
+    return `Couldn't import ${name}: this browser has no room left for the game. Free up space on the device, or clear `
+      + `this site's data in the browser's settings, then reload this page and import again. (${why})`;
+  }
+  if (importFetchFailed(why)) {
+    return `Couldn't import ${name}: the game's files didn't download. Reload this page and import again; if it still `
+      + `fails, clear this site's data in the browser's settings, reload and import again. (${why})`;
+  }
+  return `Couldn't import ${name}: ${why}`;
 }
 
 // ---------------------------------------------------------------- player

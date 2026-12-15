@@ -49,13 +49,20 @@ function stage() {
     const old = active ? await (await caches.open(name(active))).keys() : [];
     const urls = new Set([...SHELL.map(local), ...old.map(plain)]);
     urls.delete(local('version.txt'));
-    for (const u of urls) {
-      if (await c.match(u)) continue;
-      // `?v=`: GitHub Pages' CDN keeps each plain URL up to 10 min, so right after a deploy a plain fetch can pair
-      // the old hst.js with the new wasm ("function import requires a callable"); the query is part of its cache key
-      const r = await fetch(`${u}?v=${v}`, { cache: 'no-cache' });
-      if (!r.ok) { if (SHELL.map(local).includes(u)) throw new Error(`${u}: HTTP ${r.status}`); continue; }
-      await c.put(u, r);
+    try {
+      for (const u of urls) {
+        if (await c.match(u)) continue;
+        // `?v=`: GitHub Pages' CDN keeps each plain URL up to 10 min, so right after a deploy a plain fetch can pair
+        // the old hst.js with the new wasm ("function import requires a callable"); the query is part of its cache key
+        const r = await fetch(`${u}?v=${v}`, { cache: 'no-cache' });
+        if (!r.ok) { if (SHELL.map(local).includes(u)) throw new Error(`${u}: HTTP ${r.status}`); continue; }
+        await c.put(u, r);
+      }
+    } catch (e) {
+      // B1169: a download that failed (the storage full, the network gone) doesn't stay half done: tens of MB of a
+      // build that can't open would leave no room for the disc import; the next poll starts it again
+      await caches.delete(name(v));
+      throw e;
     }
     if (await latest() !== v) return;
     await c.put(local('version.txt'), new Response(v));
@@ -98,7 +105,9 @@ async function serve(req, cache, key, pinned) {
   const hit = await c.match(key, { ignoreSearch: true });
   if (hit) return hit;
   const [r, now] = await Promise.all([network(req), pinned ? latest() : null]);
-  if (r.ok && (!pinned || now === pinned)) await c.put(key, r.clone());
+  // B1169: a file the cache can't keep (the storage full) is still handed over: it failed the game's download
+  // ("TypeError: Failed to fetch") when only the copy failed
+  if (r.ok && (!pinned || now === pinned)) await c.put(key, r.clone()).catch(e => console.warn('hst: not kept', key, e));
   return r;
 }
 
