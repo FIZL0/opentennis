@@ -116,7 +116,7 @@ fn drive(bot: &mut HumanBot, me: [f32; 3], ball: impl Fn(u32) -> ([f32; 3], [f32
     let sticks = (0..ticks)
         .map(|t| {
             let (b, v) = ball(t);
-            bot.tick_around(&view(me, b, v, t), &Around { them, score: Default::default() }, &mut pad);
+            bot.tick_around(&view(me, b, v, t), &Around { them, ..Default::default() }, &mut pad);
             let s = pad.send();
             (s.lx, s.ly)
         })

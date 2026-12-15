@@ -14,6 +14,7 @@
 use super::{Game, Pads, Phase, tick_input};
 use bevy::prelude::*;
 use hst_sim::bot::dials::{HumanBot, Level};
+use hst_sim::bot::doubles::{Doubles, Role};
 use hst_sim::bot::head::Score;
 use hst_sim::bot::style::Style;
 use hst_sim::bot::{Around, Bot, Chaser, Moment, View, VirtualPad};
@@ -123,7 +124,11 @@ fn around(g: &Game, i: usize) -> Around {
     let at = |k: usize| g.score.points[k].clamp(0, 9) as u8;
     let won = |k: usize| g.score.games[k].clamp(0, 99) as u8;
     let score = Score { points: [at(me), at(op)], games: [won(me), won(op)], serving: g.score.server.rem_euclid(2) as usize == me };
-    Around { them, score }
+    let doubles = (g.players.len() == 4).then(|| {
+        let (srv, rcv) = (g.score.server.rem_euclid(4) as usize, g.score.receiver.rem_euclid(4) as usize);
+        Doubles { role: Role::of(i, srv, rcv), server: g.players[srv].pos, partner: g.players[i ^ 2].pos }
+    });
+    Around { them, score, doubles }
 }
 
 /// The player seat `s` plays among `n` (the inverse of `Pads::slot_of`'s seating, which is its own inverse).
@@ -220,19 +225,7 @@ pub fn headless_stock(iso: &str, chars: [usize; 2], ticks: usize) -> Vec<Tick> {
 }
 
 fn headless_with(iso: &str, chars: [usize; 2], bots: PadBots, ticks: usize) -> Vec<Tick> {
-    use super::*;
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, AssetPlugin::default()));
-    app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
-    app.insert_resource(crate::Args { iso: iso.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 1, stage: None, play: true, singles: true, chars: chars.to_vec(), outfits: vec![], viewer: None, sound: None, music: false, umpire: 0, sets: 1, games: 4, pads: None });
-    app.insert_resource(Pads { seats: Some([false, false, false, false]), autoplay: false, ..default() });
-    app.insert_resource(bots);
-    app.init_resource::<tick_input::TickPads>();
-    app.world_mut().spawn((crate::GameSpace, Transform::default(), Visibility::default()));
-    app.add_systems(Startup, setup);
-    app.add_systems(FixedUpdate, (remember, drive, tick_input::systems(), effects::tick, control, simulate, start_effects, motions, character::tick, swing_after_step::apply, played_out, held_ball, bodyhit::pose, doubles_ai::scratch::after_pose).chain());
-    app.init_resource::<bodyhit::Posed>().init_resource::<bodyhit::Bones>();
-    app.update();
+    let mut app = match_app(iso, &chars, bots, [false; 4]);
     (0..ticks)
         .map(|_| {
             app.world_mut().run_schedule(FixedUpdate);
@@ -250,4 +243,68 @@ fn headless_with(iso: &str, chars: [usize; 2], bots: PadBots, ticks: usize) -> V
             }
         })
         .collect()
+}
+
+/// F112: one tick of a headless doubles match (`headless_doubles`), every player's side of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DoublesTick {
+    pub moment: Moment,
+    /// Players 0..3 (teams 0, 2 and 1, 3) on the court.
+    pub players: [[f32; 3]; 4],
+    /// The pad each player's seat sent (idle for a stock or idle seat).
+    pub pads: [Pad; 4],
+    pub ball: [f32; 3],
+    pub ball_vel: [f32; 3],
+    /// Who serves and receives this point, who struck the ball last (−1 none yet), and the shots hit this point
+    /// (the serve is the first).
+    pub server: i32,
+    pub receiver: i32,
+    pub hitter: i32,
+    pub shots: i32,
+    pub points: [i32; 2],
+    pub games: [i32; 2],
+}
+
+/// F112: a headless doubles match on the user's disc: `chars` for players 0..3, `bots` in their seats (1P..4P; seat
+/// `s` plays player `player_of(s)`), `idle` seats human with no pad input, the rest the stock computer players.
+pub fn headless_doubles(iso: &str, chars: [usize; 4], bots: PadBots, idle: [bool; 4], ticks: usize) -> Vec<DoublesTick> {
+    let mut app = match_app(iso, &chars, bots, idle);
+    (0..ticks)
+        .map(|_| {
+            app.world_mut().run_schedule(FixedUpdate);
+            let (g, b) = (app.world().resource::<Game>(), app.world().resource::<PadBots>());
+            let pad = |i: usize| b.sent((0..4).find(|&s| player_of(s, 4) == i).unwrap_or(0)).unwrap_or(tick_input::IDLE);
+            DoublesTick {
+                moment: view(g, 0, 0).moment,
+                players: std::array::from_fn(|i| g.players[i].pos),
+                pads: std::array::from_fn(pad),
+                ball: g.flight.ball.pos,
+                ball_vel: g.flight.ball.vel,
+                server: g.score.server,
+                receiver: g.score.receiver,
+                hitter: g.last_hitter,
+                shots: g.shots,
+                points: g.score.points,
+                games: g.score.games,
+            }
+        })
+        .collect()
+}
+
+/// A headless match app (singles for two `chars`, doubles for four), set up and one update in.
+fn match_app(iso: &str, chars: &[usize], bots: PadBots, idle: [bool; 4]) -> App {
+    use super::*;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+    app.init_asset::<Mesh>().init_asset::<StandardMaterial>().init_asset::<Image>().init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+    app.insert_resource(crate::Args { iso: iso.into(), archives: vec![], shot: None, shot_at: 0.5, radius: None, ball: false, court: 1, stage: None, play: true, singles: chars.len() == 2, chars: chars.to_vec(), outfits: vec![], viewer: None, sound: None, music: false, umpire: 0, sets: 1, games: 4, pads: None });
+    app.insert_resource(Pads { seats: Some(idle), autoplay: false, ..default() });
+    app.insert_resource(bots);
+    app.init_resource::<tick_input::TickPads>();
+    app.world_mut().spawn((crate::GameSpace, Transform::default(), Visibility::default()));
+    app.add_systems(Startup, setup);
+    app.add_systems(FixedUpdate, (remember, drive, tick_input::systems(), effects::tick, control, simulate, start_effects, motions, character::tick, swing_after_step::apply, played_out, held_ball, bodyhit::pose, doubles_ai::scratch::after_pose).chain());
+    app.init_resource::<bodyhit::Posed>().init_resource::<bodyhit::Bones>();
+    app.update();
+    app
 }

@@ -5,6 +5,7 @@
 //! The stock computer players (`ai`, `aim`, `rally`) are a different thing and stay as the original's.
 
 pub mod dials;
+pub mod doubles;
 pub mod eyes;
 pub mod hands;
 pub mod head;
@@ -49,6 +50,8 @@ pub struct Around {
     /// The opponent (in doubles the one nearer the ball), game x, y, z.
     pub them: V3,
     pub score: head::Score,
+    /// F112: in doubles, its role this point and where the server and its partner are; `None` in singles.
+    pub doubles: Option<doubles::Doubles>,
 }
 
 /// A pad bot: looks at the view, works its pad.

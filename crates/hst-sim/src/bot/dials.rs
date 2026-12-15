@@ -13,6 +13,7 @@
 //! Every random draw comes from the bot's own generators, seeded per match by the caller. The sim's RNG is never
 //! touched, so netplay stays in sync and a match without the bot plays exactly as before.
 
+use super::doubles::{Doubles, Role, ServeWatch};
 use super::eyes::{Eyes, Sight};
 use super::hands::{self, Hands, Plan, Spot};
 use super::head::{Head, Situation, TacticsDepth};
@@ -126,6 +127,8 @@ pub struct HumanBot {
     home: Option<[f32; 2]>,
     served: bool,
     toward: bool,
+    /// F112: in doubles, the serve until it is returned (a partner leaves it alone).
+    serve_watch: ServeWatch,
 }
 
 /// The bot's own serve: toss, then the hit press, aimed at a box corner.
@@ -172,6 +175,7 @@ impl HumanBot {
             home: None,
             served: false,
             toward: false,
+            serve_watch: ServeWatch::default(),
         }
     }
 
@@ -256,6 +260,22 @@ impl HumanBot {
         self.toward = toward;
     }
 
+    /// F112: in doubles, where a partner stands while the point starts: its formation spot from before the serve
+    /// until the serve is returned (`None` once it is, and always for the server and the receiver). It also sets the
+    /// part of the point each role starts in: the receiver returning, the partners at the net.
+    fn holds_formation(&mut self, v: &View, d: &Doubles) -> Option<[f32; 2]> {
+        if v.moment == Moment::Serve {
+            self.serve_watch.ready(d.server[2]);
+            self.phase = match d.role {
+                Role::Server => Phase::Rally,
+                Role::Receiver => Phase::Returning,
+                Role::ServerPartner | Role::ReceiverPartner => Phase::AtNet,
+            };
+        }
+        let unreturned = self.serve_watch.watch(v.ball, v.ball_vel);
+        (d.role.partner() && unreturned).then(|| d.role.formation([d.server[0], d.server[2]]))
+    }
+
     /// Whether its eyes have a read of the ball `s` coming to it: the bounce placed, the bounce seen, or the ball close.
     fn has_read(&self, v: &View, s: &Sight) -> bool {
         // coming at it, faster than a toss drifts
@@ -329,7 +349,7 @@ impl Bot for HumanBot {
     fn tick(&mut self, v: &View, pad: &mut VirtualPad) {
         // with no opponent in sight: one mirrored across the net, love-all
         let them = [-v.me[0], v.me[1], -v.me[2]];
-        self.tick_around(v, &Around { them, score: Default::default() }, pad);
+        self.tick_around(v, &Around { them, ..Default::default() }, pad);
     }
 
     fn tick_around(&mut self, v: &View, around: &Around, pad: &mut VirtualPad) {
@@ -352,6 +372,14 @@ impl Bot for HumanBot {
                 return;
             }
             _ => self.serve.tossed = None,
+        }
+        if let Some(d) = around.doubles
+            && let Some(spot) = self.holds_formation(v, &d)
+        {
+            // a partner at the start of a point: its formation spot, and no eye on the serve or its return
+            self.home = Some(spot);
+            let plan = Plan { to: Spot::At(spot), ..Plan::default() };
+            return self.hands.tick(v, None, self.eyes.delay, &plan, pad);
         }
         // its home spot: its style's place for this part of the point, halving the opponent's angles; the memory
         // only nudges it sideways
