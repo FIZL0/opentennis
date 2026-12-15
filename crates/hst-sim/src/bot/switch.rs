@@ -35,6 +35,9 @@ pub struct Switch {
     back: Option<u32>,
     /// Its partner is pulled wide: it covers the middle.
     pulled: bool,
+    /// It switched on this ball already: one switch a ball, so a call made again as the read firms up doesn't swing
+    /// it back.
+    this_ball: bool,
 }
 
 impl Switch {
@@ -52,8 +55,9 @@ impl Switch {
     pub const BACK_IN: f32 = partner::MIDDLE + 1.0;
     /// They go back to their own halves once the team has hit this many shots since the switch.
     pub const RESET: u32 = 1;
-    /// After going back, a partner still on its half after this many ticks keeps it.
-    pub const STAYED: u32 = 45;
+    /// After going back, a partner still on its half after this many ticks (time to walk across and then some), and
+    /// not heading back to its own, keeps it.
+    pub const STAYED: u32 = 90;
     /// A partner standing this far (m) over the centre line is on that half.
     const ON: f32 = 1.0;
     /// A partner this much (m) further over on its half than it is, and still coming, has crossed onto it.
@@ -95,11 +99,12 @@ impl Switch {
 
     /// One rally tick: the bot at `me`, its partner at `mate`, its call on the coming ball and how each of them gets to
     /// it (`reads`, from `partner::Share`), whether it goes for its ball (`takes`: it called it and can reach it), and
-    /// whether the ball is coming to the team (`coming`).
-    pub fn tick(&mut self, me: V3, mate: V3, call: Option<Call>, reads: Option<(Reach, Reach)>, takes: bool, coming: bool) {
+    /// whether the ball is coming to the team (`coming`; `None`: it doesn't see the ball, and keeps what it last saw).
+    pub fn tick(&mut self, me: V3, mate: V3, call: Option<Call>, reads: Option<(Reach, Reach)>, takes: bool, coming: Option<bool>) {
         if self.half == 0.0 {
             self.start(me, mate);
         }
+        let coming = coming.unwrap_or(self.coming);
         let moved = self.mate_was.replace(mate[0]).map_or(0.0, |was| mate[0] - was);
         // the team hit it: the ball was coming and now goes away
         if self.coming && !coming && self.switched() {
@@ -107,9 +112,9 @@ impl Switch {
         }
         self.coming = coming;
         if !coming {
-            self.seen = 0;
+            (self.seen, self.this_ball) = (0, false);
         }
-        match (call, reads) {
+        match if self.this_ball { (None, None) } else { (call, reads) } {
             // it takes a ball well over on the other half: that half is its now
             (Some(Call::Mine), Some((mine, _))) if takes && mine.to[0] * self.half < -Self::CROSS => self.flip(),
             (Some(Call::Yours), Some((_, theirs))) => {
@@ -126,7 +131,7 @@ impl Switch {
             _ => {}
         }
         // a partner (a person, say) that came over onto its half and keeps coming has taken it
-        if (me[0] - mate[0]) * self.half < -Self::SWAPPED && moved * self.half > Self::MOVING {
+        if !self.this_ball && (me[0] - mate[0]) * self.half < -Self::SWAPPED && moved * self.half > Self::MOVING {
             self.flip();
         }
         if self.pulled && !coming && mate[0] * -self.half < Self::BACK_IN {
@@ -139,7 +144,8 @@ impl Switch {
         if let Some(t) = self.back {
             // a partner that stays on its half after it went back keeps it: it takes the other one for good
             self.back = (t + 1 < Self::STAYED).then_some(t + 1);
-            if self.back.is_none() && mate[0] * self.half > Self::ON && me[0] * self.half < mate[0] * self.half {
+            let heading_back = moved * self.half < -Self::MOVING;
+            if self.back.is_none() && !heading_back && mate[0] * self.half > Self::ON && me[0] * self.half < mate[0] * self.half {
                 self.own = -self.own;
                 self.half = self.own;
             }
@@ -147,7 +153,7 @@ impl Switch {
     }
 
     fn flip(&mut self) {
-        (self.half, self.shots, self.seen, self.pulled, self.back) = (-self.half, 0, 0, false, None);
+        (self.half, self.shots, self.seen, self.pulled, self.back, self.this_ball) = (-self.half, 0, 0, false, None, true);
     }
 }
 
@@ -168,19 +174,19 @@ mod tests {
         back.start(b, n);
         net.start(n, b);
         let meet = reach(2.4, 11.5);
-        back.tick(b, n, Some(Call::Mine), Some((meet, reach(2.6, 4.3))), true, true);
+        back.tick(b, n, Some(Call::Mine), Some((meet, reach(2.6, 4.3))), true, Some(true));
         assert!(back.switched());
         // the net player sees the back player go across only after a few ticks
-        net.tick(n, b, Some(Call::Yours), Some((reach(2.6, 4.3), meet)), false, true);
+        net.tick(n, b, Some(Call::Yours), Some((reach(2.6, 4.3), meet)), false, Some(true));
         for k in 0..Switch::NOTICE {
             b[0] += 0.07;
-            net.tick(n, b, Some(Call::Yours), Some((reach(2.6, 4.3), meet)), false, true);
+            net.tick(n, b, Some(Call::Yours), Some((reach(2.6, 4.3), meet)), false, Some(true));
             assert_eq!(net.switched(), k + 1 == Switch::NOTICE);
         }
         // the team hits back: both go back to their own halves
         n[0] = -2.6;
-        back.tick(b, n, None, None, false, false);
-        net.tick(n, b, None, None, false, false);
+        back.tick(b, n, None, None, false, Some(false));
+        net.tick(n, b, None, None, false, Some(false));
         assert!(!back.switched() && !net.switched());
         assert_eq!((back.half(), net.half()), (-1.0, 1.0));
     }
@@ -191,7 +197,7 @@ mod tests {
         let (me, mate) = ([2.6, 0.0, 4.3], [-2.6, 0.0, 11.0]);
         s.start(me, mate);
         for _ in 0..20 {
-            s.tick(me, mate, Some(Call::Yours), Some((reach(2.6, 4.3), reach(2.4, 11.5))), false, true);
+            s.tick(me, mate, Some(Call::Yours), Some((reach(2.6, 4.3), reach(2.4, 11.5))), false, Some(true));
         }
         assert!(!s.switched());
     }
@@ -202,16 +208,16 @@ mod tests {
         let (me, mut mate) = ([2.6, 0.0, 11.0], [-2.6, 0.0, 11.0]);
         s.start(me, mate);
         let normal = s.cover(me, mate, 1.0, 11.0, 0.0);
-        s.tick(me, mate, Some(Call::Yours), Some((reach(2.6, 11.0), reach(-5.0, 11.0))), false, true);
+        s.tick(me, mate, Some(Call::Yours), Some((reach(2.6, 11.0), reach(-5.0, 11.0))), false, Some(true));
         assert!(s.pulled());
         let middle = s.cover(me, mate, 1.0, 11.0, 0.0);
         assert!((normal[0] - middle[0] - Switch::SHIFT).abs() < 1e-5);
         // still pulled while its partner is out there, back to its half once the partner is back in
         mate[0] = -5.0;
-        s.tick(me, mate, None, None, false, false);
+        s.tick(me, mate, None, None, false, Some(false));
         assert!(s.pulled());
         mate[0] = -2.6;
-        s.tick(me, mate, None, None, false, false);
+        s.tick(me, mate, None, None, false, Some(false));
         assert!(!s.pulled());
     }
 
@@ -220,14 +226,14 @@ mod tests {
         let mut s = Switch::default();
         let (mut me, mate) = ([-2.6, 0.0, 11.0], [2.6, 0.0, 4.3]);
         s.start(me, mate);
-        s.tick(me, mate, Some(Call::Mine), Some((reach(2.4, 11.5), reach(2.6, 4.3))), true, true);
+        s.tick(me, mate, Some(Call::Mine), Some((reach(2.4, 11.5), reach(2.6, 4.3))), true, Some(true));
         me[0] = 2.4;
         // the team hits back: it goes back, but its partner (a person) stays on its half
         let stays = [-2.6, 0.0, 4.3];
-        s.tick(me, stays, None, None, false, false);
+        s.tick(me, stays, None, None, false, Some(false));
         assert!(!s.switched());
         for _ in 0..Switch::STAYED {
-            s.tick(me, stays, None, None, false, false);
+            s.tick(me, stays, None, None, false, Some(false));
         }
         assert_eq!(s.half(), 1.0);
         assert!(!s.switched(), "the half it keeps is its own now");

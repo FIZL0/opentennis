@@ -68,6 +68,25 @@ impl Bot for Lobber {
     }
 }
 
+/// A person who only serves and otherwise leaves the pad alone: never switches, never goes back.
+#[derive(Default)]
+struct IdleHuman {
+    tossed: Option<u32>,
+}
+
+impl Bot for IdleHuman {
+    fn tick(&mut self, v: &View, p: &mut VirtualPad) {
+        p.centre();
+        if v.moment == Moment::Serve && v.serving {
+            if self.tossed.is_none_or(|t| v.tick.wrapping_sub(t) >= 30) && p.press(pad::CROSS) {
+                self.tossed = Some(v.tick);
+            }
+        } else {
+            self.tossed = None;
+        }
+    }
+}
+
 /// One ball the other team hits at the team in a rally: the tick of their contact, the tick it was done with, and the
 /// team's player who hit it back (none: the point ended).
 struct Incoming {
@@ -199,9 +218,11 @@ fn bot_doubles_switch_partners_cross_for_a_lob_and_go_back() {
     let iso = hst_data::fixture::ISO_PATH;
     let dump = std::env::var_os("DUMP").is_some();
     // seats 0 and 1 play players 0 and 2 (the lobbers), seats 2 and 3 players 1 and 3: a net rusher stands at the net
-    let runs: [(&str, PadBots); 2] = [
+    let runs: [(&str, PadBots); 3] = [
         ("net+base", PadBots::default().seat(0, Lobber::new(11)).seat(1, Lobber::new(12)).seat(2, bot(31, Style::NetRusher)).seat(3, bot(32, Style::Baseliner))),
         ("net+all-court", PadBots::default().seat(0, Lobber::new(13)).seat(1, Lobber::new(14)).seat(2, bot(33, Style::NetRusher)).seat(3, bot(34, Style::AllCourt))),
+        // the same rules beside a person who stands where the point put it
+        ("base+idle person", PadBots::default().seat(0, Lobber::new(15)).seat(1, Lobber::new(16)).seat(2, bot(37, Style::Baseliner)).seat(3, IdleHuman::default())),
     ];
     let mut lobs = Vec::new();
     for (name, bots) in runs {
@@ -227,7 +248,7 @@ fn bot_doubles_switch_partners_cross_for_a_lob_and_go_back() {
             for l in &found {
                 let b = balls.iter().find(|b| b.from == l.at).unwrap();
                 let p = |k: usize| TEAM.map(|q| [t[k].players[q][0], t[k].players[q][2]]);
-                println!("  {l:?} own {:?} hit by {:?} team at {:?} -> {:?} ball {:?} bounce {:?}", own_halves(&t, b.from), b.hit_by, p(b.from), p(b.to), t[b.to].ball, bounce(&t, b).map(|j| (j - b.from, t[j].ball)));
+                println!("  [{name}] {l:?} own {:?} hit by {:?} team at {:?} -> {:?} ball {:?} bounce {:?}", own_halves(&t, b.from), b.hit_by, p(b.from), p(b.to), t[b.to].ball, bounce(&t, b).map(|j| (j - b.from, t[j].ball)));
             }
         }
         lobs.extend(found);
@@ -241,6 +262,7 @@ fn bot_doubles_switch_partners_cross_for_a_lob_and_go_back() {
     let crossed: Vec<&Lob> = lobs.iter().filter(|l| l.crossed).collect();
     assert!(crossed.len() >= 3, "the back partner crossed to take too few lobs over the net player: {lobs:?}");
     assert!(lobs.iter().all(|l| !l.net_chased), "the net player chased back: {:?}", lobs.iter().filter(|l| l.net_chased).collect::<Vec<_>>());
+    assert!(crossed.iter().any(|l| l.back_after.is_some()), "no switch was seen going back before its point ended: {crossed:?}");
     let late: Vec<&&Lob> = crossed.iter().filter(|l| l.back_after.is_none() && !l.cut_short).collect();
     assert!(late.is_empty(), "not back on their own halves within {BACK_WITHIN} shots: {late:?}");
 }

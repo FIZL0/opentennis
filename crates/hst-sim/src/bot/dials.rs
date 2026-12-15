@@ -426,7 +426,7 @@ impl Bot for HumanBot {
             let draw = self.spread();
             let call = self.share.tick(v.me, d.partner, sight.as_ref(), read.is_some(), self.eyes.delay, draw);
             // F112b: a ball one of them takes over on the other's half switches their halves
-            let coming = sight.as_ref().is_some_and(|s| s.ball_vel[2] * v.me[2] > 0.0);
+            let coming = sight.as_ref().map(|s| s.ball_vel[2] * v.me[2] > 0.0);
             let takes = call == Some(Call::Mine) && !self.share.hopeless();
             self.switch.tick(v.me, d.partner, call, self.share.reads(), takes, coming);
             call
