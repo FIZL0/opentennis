@@ -83,3 +83,20 @@ fn a_challenge_partner_joins_only_with_friends_here() {
         assert_eq!(m.seats[1] == Some(pad), !want.is_empty(), "{party:?}: {:?}", m.seats);
     }
 }
+
+/// B1172: the button bar says "Join" to a spare pad (the last device used) just where its ✕ takes a seat: not in a
+/// singles Gauntlet, Challenge or Daily, nor a doubles Challenge played alone.
+#[test]
+fn the_button_bar_says_join_only_where_a_pad_can() {
+    use super::super::super::legend::groups;
+    let pad = Dev::Pad(Entity::from_raw_u32(7).unwrap());
+    for kind in [Some(Contest::Gauntlet), Some(Contest::Challenge), Some(Contest::Daily), None] {
+        for doubles in [false, true] {
+            let mut m = select(kind, doubles);
+            let says = groups(&m, pad, &default()).iter().any(|g| g.items.iter().any(|i| i.label.split(" / ").any(|l| l == "Join")));
+            assert_eq!(says, !bars(&m).is_empty(), "{kind:?}, doubles {doubles}");
+            m.step(pad, Press { ok: true, ..default() });
+            assert_eq!(says, m.seats.contains(&Some(pad)), "{kind:?}, doubles {doubles}: the press");
+        }
+    }
+}

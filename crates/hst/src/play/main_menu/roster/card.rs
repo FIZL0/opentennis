@@ -297,16 +297,14 @@ pub(super) fn join_glyph(m: &Menu, p: usize) -> Option<legend::Style> {
     legend::unseated_styles(&seated).get(k).copied()
 }
 
-/// Computer player `p`'s place in the order unseated pads take the seats in; none where no pad can join. B1172a: a
-/// Challenge, Gauntlet or Daily opponent's locked seat is in no pad's order. B1173: nor is a Challenge partner's without
-/// Friends here, the only way player 2 gets that seat (`co_op_seat_step`).
+/// Computer player `p`'s place in the order unseated pads take the seats in; none where no pad can join: a seat a
+/// Challenge, Gauntlet or Daily keeps closed ([`Menu::contest_joinable`]) is in no pad's order.
 fn join_place(m: &Menu, p: usize) -> Option<usize> {
-    let alone = m.contest == Some(super::super::contest::Contest::Challenge) && !m.co_op();
-    if !m.local_roster() || m.seats[p].is_some() || !m.can_join() || alone {
+    if !m.local_roster() || m.seats[p].is_some() || !m.can_join() {
         return None;
     }
     let n = m.players();
-    let mut order = (0..n).filter(|&q| m.seats[q] == Some(Dev::Open)).chain((0..n).filter(|&q| m.seats[q].is_none() && !m.contest_locked(q)));
+    let mut order = (0..n).filter(|&q| m.seats[q] == Some(Dev::Open)).chain((0..n).filter(|&q| m.seats[q].is_none() && m.contest_joinable(q)));
     order.position(|q| q == p)
 }
 

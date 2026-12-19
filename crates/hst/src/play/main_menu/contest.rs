@@ -124,6 +124,12 @@ impl Menu {
         }
     }
 
+    /// B1172: whether a second player may take seat `p` on the select: no opponent's locked seat (B1172a), nor a Challenge
+    /// partner's without Friends here, the only way player 2 gets that seat (B1173, `co_op_seat_step`).
+    pub(super) fn contest_joinable(&self, p: usize) -> bool {
+        !self.contest_locked(p) && (self.contest != Some(Contest::Challenge) || self.co_op())
+    }
+
     /// Whether tile `cell` (a character, `None` the Random card) is closed to seat `p` in this pick: greyed on the
     /// roster and refused on ✕.
     pub(super) fn contest_barred(&self, p: usize, cell: Option<Who>) -> bool {
