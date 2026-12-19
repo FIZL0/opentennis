@@ -292,14 +292,20 @@ pub(super) fn device_icons(d: &mut Draw, dev: crate::device::Device, [right, mid
 /// each pad's ✕ takes the next computer seat [`Menu::join_seat`] picks (held-open seats first, then in seat order), so
 /// the first so many computer cards as there are unseated pads show one, in pad order.
 pub(super) fn join_glyph(m: &Menu, p: usize) -> Option<legend::Style> {
+    let k = join_place(m, p)?;
+    let seated: Vec<Entity> = m.seats.iter().filter_map(|s| if let Some(Dev::Pad(e)) = s { Some(*e) } else { None }).collect();
+    legend::unseated_styles(&seated).get(k).copied()
+}
+
+/// Computer player `p`'s place in the order unseated pads take the seats in; none where no pad can join. B1172a: a
+/// Challenge, Gauntlet or Daily opponent's locked seat is in no pad's order.
+fn join_place(m: &Menu, p: usize) -> Option<usize> {
     if !m.local_roster() || m.seats[p].is_some() || !m.can_join() {
         return None;
     }
     let n = m.players();
-    let order = (0..n).filter(|&q| m.seats[q] == Some(Dev::Open)).chain((0..n).filter(|&q| m.seats[q].is_none()));
-    let k = order.into_iter().position(|q| q == p)?;
-    let seated: Vec<Entity> = m.seats.iter().filter_map(|s| if let Some(Dev::Pad(e)) = s { Some(*e) } else { None }).collect();
-    legend::unseated_styles(&seated).get(k).copied()
+    let mut order = (0..n).filter(|&q| m.seats[q] == Some(Dev::Open)).chain((0..n).filter(|&q| m.seats[q].is_none() && !m.contest_locked(q)));
+    order.position(|q| q == p)
 }
 
 /// B481: a translucent dark bar across `[x, y, w, h]` (a computer card's preview and stats) with thin gold edges,
@@ -377,3 +383,7 @@ mod tests;
 #[cfg(test)]
 #[path = "touch_join_tests.rs"]
 mod touch_join_tests;
+
+#[cfg(test)]
+#[path = "join_locked_tests.rs"]
+mod join_locked_tests;
