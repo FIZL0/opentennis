@@ -231,7 +231,7 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
         }
         Screen::Chars => {
             let Some(p) = m.driven(dev) else {
-                return if m.can_join() { vec![(Act::Ok, "Join".into())] } else { vec![] };
+                return if can_take_seat(m, dev) { vec![(Act::Ok, "Join".into())] } else { vec![] };
             };
             // B371: a name picker open takes the device's presses
             let np = (0..m.players()).find(|&q| m.seats[q] == Some(dev) && m.naming(q)).unwrap_or(p);
@@ -489,6 +489,20 @@ fn moves(v: &mut Vec<(Act, &str)>, axes: (bool, bool)) {
     }
 }
 
+/// B1174: whether unseated `dev`'s ✕ on the select takes a seat. In a Challenge, Gauntlet or Daily pick only a doubles
+/// partner's card is open (the opponents are fixed), a Challenge's only with Friends here on (`contest_step`).
+fn can_take_seat(m: &Menu, dev: Dev) -> bool {
+    use super::contest::Contest;
+    let partner = m.doubles && m.seats[1].is_none();
+    m.can_join()
+        && match m.contest {
+            None => true,
+            Some(Contest::Challenge) => partner && m.co_op_joins(dev),
+            Some(Contest::Daily) => partner && (!m.co_op() || m.co_op_joins(dev)),
+            Some(Contest::Gauntlet) => partner,
+        }
+}
+
 /// The devices driving `m`'s screen and each one's player (None: not seated): the seated humans on the select and
 /// seat assignment (and the last-used one there if it isn't seated: it can join), the host on Mode and Confirm, else
 /// the last used.
@@ -503,7 +517,7 @@ fn drivers(m: &Menu, last: Dev) -> Vec<(Dev, Option<usize>)> {
                 v.insert(0, (d, None));
             }
             v.dedup_by_key(|x| x.0);
-            if (m.screen == Screen::Assign || m.can_join()) && !v.iter().any(|x| x.0 == last) {
+            if (m.screen == Screen::Assign || can_take_seat(m, last)) && !v.iter().any(|x| x.0 == last) {
                 v.push((last, None));
             }
             v
@@ -877,3 +891,7 @@ mod tests {
 #[cfg(test)]
 #[path = "touch_reach_tests.rs"]
 mod touch_reach_tests;
+
+#[cfg(test)]
+#[path = "legend_join_tests.rs"]
+mod legend_join_tests;
