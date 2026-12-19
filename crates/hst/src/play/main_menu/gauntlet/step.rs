@@ -379,7 +379,8 @@ impl Menu {
             return self.gauntlet_launch_doubles(out);
         }
         let (picks, swap, games) = (r.match_picks(), r.swap, r.games);
-        (self.doubles, self.rematch, self.bots) = (false, false, [false; 4]);
+        // B1172b: the opponent's seat is the computer's, so the controller cards show COM and no pad joins it
+        (self.doubles, self.rematch, self.bots) = (false, false, [false, true, false, false]);
         self.players = [Player::default(); 4];
         for (p, pick) in picks.iter().enumerate() {
             self.gauntlet_put(p, pick);
@@ -406,7 +407,8 @@ impl Menu {
     fn gauntlet_launch_doubles(&mut self, out: &mut Vec<Effect>) {
         let Some(r) = self.gauntlet.run.as_ref() else { return };
         let (picks, swaps, games) = (r.doubles_picks(), [r.swap, r.mate_swap], r.games);
-        (self.doubles, self.rematch, self.bots) = (true, false, [false; 4]);
+        // B1172b: the opponents' seats are the computer's; your partner's stays open to a second human
+        (self.doubles, self.rematch, self.bots) = (true, false, [false, false, true, true]);
         self.players = [Player::default(); 4];
         for (p, pick) in picks.iter().enumerate() {
             self.gauntlet_put(p, pick);

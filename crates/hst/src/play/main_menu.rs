@@ -928,6 +928,9 @@ struct Menu {
     /// M124: the assignment over an online match's pause: the seats another machine plays. Only this machine's own
     /// seats (the rest are `bots`, fixed) take or swap its pads, and no device is taken off.
     net_pause: Option<[bool; 4]>,
+    /// B1172b: the assignment over a paused match: the seats a drop-in may change hands on in that match
+    /// (`match_stats::next::drop_in_open`); `None`: a plain local match's.
+    match_open: Option<[bool; 4]>,
     /// M127: the pad takeover prompt (`takeover.rs`).
     takeover: takeover::Takeover,
     /// B558: the Settings pages opened from the select or the lobby: the screen and row Back returns to (`over.rs`).
@@ -1031,6 +1034,7 @@ impl Default for Menu {
             cols: [[0.0; 2]; 4],
             flash: [0.0; 4],
             net_pause: None,
+            match_open: None,
             takeover: default(),
             over: None,
             last_picks: default(),
