@@ -615,8 +615,11 @@ impl Menu {
     }
 
     /// B361: whether a device not seated can join the select with ✕: a free seat, or a local singles roster's third
-    /// device, which turns it into doubles.
+    /// device, which turns it into doubles. B1172: a Gauntlet, Challenge or Daily pick takes one only on a seat open to it.
     pub(super) fn can_join(&self) -> bool {
+        if self.contest.is_some() && self.local_roster() {
+            return (0..self.players()).any(|p| matches!(self.seats[p], None | Some(Dev::Open)) && self.contest_joinable(p));
+        }
         self.join_seat().is_some() || self.local_roster() && !self.doubles
     }
 
