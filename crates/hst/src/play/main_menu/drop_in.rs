@@ -1,7 +1,7 @@
 //! F75: drop-in players over a paused local match's controller assignment (`pause.rs`). A free controller's ✕ takes
 //! a computer player's seat, a person's ○ (not 1P's) hands theirs back to the computer, 1P's △ on a seat does either;
 //! Done hands the new seats to the match, which plays them from the moment it resumes (B949, `pause::seat_now`). Which seats may change
-//! hands: `match_stats::next::open_seats` for the menu's own match (none online, in a Challenge or a Daily challenge; a Gauntlet's partner).
+//! hands: `match_stats::next::drop_in_open`, read once as the pause opens (none online, in a Challenge or a Daily challenge; a Gauntlet's partner).
 
 use super::*;
 use crate::play::controls::{PadSlots, Seat};
@@ -13,16 +13,7 @@ impl Menu {
         if !self.paused || self.net_pause.is_some() || self.online() {
             return [false; 4];
         }
-        let (fixed, run) = self.drop_in_lineup();
-        crate::play::match_stats::next::open_seats(self.players(), fixed, run)
-    }
-
-    /// T38: the paused match's line-up from the menu's own state, as its launch told the match (`challenge_flags`,
-    /// `daily_flags`, `gauntlet_flags`, a team-up's challenge), not the match's process-wide flags: (a Challenge's, team-up
-    /// or not, or a Daily challenge's, nobody joins; a Gauntlet run's).
-    fn drop_in_lineup(&self) -> (bool, bool) {
-        let challenge = self.challenge.setup.is_some() && self.challenge.playing;
-        (challenge || self.daily_end_menu().is_some(), self.gauntlet.playing && !self.gauntlet.team)
+        self.match_open.unwrap_or_else(|| crate::play::match_stats::next::open_seats(self.players(), false, false))
     }
 
     /// A free controller's ✕: the first computer seat open to it is its own (true: taken).
@@ -130,39 +121,28 @@ mod tests {
         assert_eq!(m.drop_in_open(), [false; 4]);
     }
 
-    /// T38: which seats open is the paused menu's own match's line-up, not the process-wide flags another menu's
-    /// launch sets (tests running alongside launch Challenge, Daily and Gauntlet matches).
+    /// B1172b: over a paused Gauntlet or Challenge match the computer's seats stay the computer's: a spare controller's ✕
+    /// and 1P's △ change nothing on them; only a doubles run's partner seat can be taken. (T38: the seats come with the
+    /// menu, not from the process-wide flags other tests' launches set.)
     #[test]
-    fn drop_in_seats_follow_the_menus_own_match() {
-        let mut m = Menu { doubles: true, paused: true, ..default() };
-        assert_eq!(m.drop_in_open(), [false, true, true, true]);
-        // a Gauntlet run's: only the partner's seat
-        m.gauntlet.playing = true;
-        assert_eq!(m.drop_in_open(), [false, true, false, false]);
-        m.gauntlet.team = true;
-        assert_eq!(m.drop_in_open(), [false, true, true, true]);
-        m.gauntlet.playing = false;
-        // a Challenge's line-up (a team-up's too) is the challenge's: nobody joins
-        let entry = crate::play::challenge::Entry { id: 2, rank: 0, wins_needed: 1, reward: None, was_cleared: false, cleared_count: 0 };
-        let setup = crate::play::challenge::Setup {
-            entry,
-            doubles: true,
-            court: 1,
-            umpire: 0,
-            sets: 1,
-            games: 4,
-            grade: None,
-            handicap: None,
-            fixed_camera: false,
-            markers_off: false,
-            cpus: vec![],
-        };
-        m.challenge.setup = Some(setup);
-        m.challenge.playing = true;
-        assert_eq!(m.drop_in_open(), [false; 4]);
-        m.challenge.team = true;
-        assert_eq!(m.drop_in_open(), [false; 4]);
-        m.challenge.playing = false;
-        assert_eq!(m.drop_in_open(), [false, true, true, true]);
+    fn only_the_paused_matchs_open_seats_change_hands() {
+        use super::super::assign::{Kind, can_join};
+        use crate::play::match_stats::next::open_seats;
+        let pad = Dev::Pad(Entity::from_raw_u32(7).unwrap());
+        let press = |m: &mut Menu, dev: Dev, k: Press| m.assign_step(dev, k, Some(Dev::Keys), &mut vec![]);
+        for (what, doubles, fixed, run, taken) in
+            [("gauntlet singles", false, false, true, None), ("gauntlet doubles", true, false, true, Some(1)), ("challenge", true, true, false, None), ("local", false, false, false, Some(1))]
+        {
+            let n = if doubles { 4 } else { 2 };
+            let bots = [false, true, true, true];
+            let mut m = Menu { screen: Screen::Assign, doubles, paused: true, seats: [Some(Dev::Keys), None, None, None], bots, match_open: Some(open_seats(n, fixed, run)), ..default() };
+            for p in (1..n).filter(|&p| taken != Some(p)) {
+                m.sel = p;
+                press(&mut m, Dev::Keys, Press { card: true, ..default() });
+                assert_eq!((m.assign_kind(p), can_join(&m, p)), (Kind::Com, false), "{what}: seat {p}");
+            }
+            press(&mut m, pad, Press { ok: true, ..default() });
+            assert_eq!((1..4).find(|&p| m.seats[p] == Some(pad)), taken, "{what}");
+        }
     }
 }

@@ -194,7 +194,7 @@ fn next_match_keeps_the_second_human() {
     won_next_match(&mut m);
     let out = m.step(Dev::Keys, ok()); // Play
     assert!(out.contains(&Effect::Launch), "{out:?}");
-    assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(pad), None, None], [false; 4]));
+    assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(pad), None, None], [false, false, true, true]));
     assert!(!m.gauntlet_partner_gone(&[e], &mut Vec::new()));
     assert_eq!(m.screen, Screen::Playing);
 }
@@ -208,7 +208,7 @@ fn next_match_follows_the_partner_onto_another_pad() {
     m.seats[1] = Some(b);
     won_next_match(&mut m);
     m.step(Dev::Keys, ok());
-    assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(b), None, None], [false; 4]));
+    assert_eq!((m.seats, m.bots), ([Some(Dev::Keys), Some(b), None, None], [false, false, true, true]));
 }
 
 /// B904: the partner's controller unplugged before the next rung: no computer player in their place but the character
@@ -231,7 +231,7 @@ fn partner_pad_gone_opens_the_select_to_join() {
     m.step(other, ok());
     let out = m.step(Dev::Keys, ok()); // 1P ready too
     assert!(out.contains(&Effect::Launch), "{out:?}");
-    assert_eq!((m.seats, m.bots, m.gauntlet.run.as_ref().map(|r| r.wins())), ([Some(Dev::Keys), Some(other), None, None], [false; 4], Some(1)));
+    assert_eq!((m.seats, m.bots, m.gauntlet.run.as_ref().map(|r| r.wins())), ([Some(Dev::Keys), Some(other), None, None], [false, false, true, true], Some(1)));
 }
 
 /// B904: the pause menu's assignment moved the partner onto 1P's seat (their pad 1P now, the keyboard off): the next
@@ -246,4 +246,27 @@ fn partner_on_1ps_controller_opens_the_select() {
     m.step(pad, ok()); // Play
     assert!(m.gauntlet_partner_gone(&[e], &mut Vec::new()));
     assert_eq!((m.screen, m.seats[1], m.gauntlet.partner_dev), (Screen::Chars, None, None));
+}
+
+/// B1172b: a run's launch seats the computer: on the controller cards the opponents are COM and no pad can join them,
+/// singles and doubles; a doubles partner's seat stays open to a second human (theirs once they have it).
+#[test]
+fn gauntlet_computer_seats_not_joinable() {
+    use super::super::assign::{Kind, can_join};
+    set_ranks(&ranks());
+    let mut single = Menu { bots: [true; 4], ..Menu::default() };
+    single.gauntlet.run = Some(Run::new(&ladder(&ranks()), 3, Some(Char::Disc(0)), 4, 7));
+    single.gauntlet_launch(&mut Vec::new());
+    let pad = Dev::Pad(Entity::from_raw_u32(7).unwrap());
+    let pair = two_humans_launched(pad);
+    // the same run with a computer partner
+    let mut alone = two_humans_launched(pad);
+    alone.gauntlet.partner_dev = None;
+    alone.gauntlet_launch(&mut Vec::new());
+    let (you, com) = ((Kind::Device(Dev::Keys), false), (Kind::Com, false));
+    let cases = [("singles", single, vec![you, com]), ("computer partner", alone, vec![you, (Kind::Free, true), com, com]), ("two humans", pair, vec![you, (Kind::Device(pad), false), com, com])];
+    for (what, mut m, want) in cases {
+        (m.screen, m.paused) = (Screen::Assign, true);
+        assert_eq!((0..m.players()).map(|p| (m.assign_kind(p), can_join(&m, p))).collect::<Vec<_>>(), want, "{what}");
+    }
 }

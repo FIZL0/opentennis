@@ -230,6 +230,8 @@ fn opened(
             ps.bots = ours.map(|h| !h);
             let net_pause = mine.map(|m| std::array::from_fn(|s| humans[s] && !m[s]));
             *menu = Menu { screen: Screen::Assign, settings, doubles: n == 4, seats, bots: ours.map(|h| !h), paused: true, net_pause, ..default() };
+            // B1172b: this menu is a fresh one: which match is paused (a Gauntlet run's, a Challenge's) comes from its launch
+            menu.match_open = Some(crate::play::match_stats::next::drop_in_open(n, net_pause.is_some()));
             menu.sel = menu.first_seat();
             // M124: each seat's character card, as the match plays it
             if let Some(g) = &game {
