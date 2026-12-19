@@ -298,9 +298,11 @@ pub(super) fn join_glyph(m: &Menu, p: usize) -> Option<legend::Style> {
 }
 
 /// Computer player `p`'s place in the order unseated pads take the seats in; none where no pad can join. B1172a: a
-/// Challenge, Gauntlet or Daily opponent's locked seat is in no pad's order.
+/// Challenge, Gauntlet or Daily opponent's locked seat is in no pad's order. B1173: nor is a Challenge partner's without
+/// Friends here, the only way player 2 gets that seat (`co_op_seat_step`).
 fn join_place(m: &Menu, p: usize) -> Option<usize> {
-    if !m.local_roster() || m.seats[p].is_some() || !m.can_join() {
+    let alone = m.contest == Some(super::super::contest::Contest::Challenge) && !m.co_op();
+    if !m.local_roster() || m.seats[p].is_some() || !m.can_join() || alone {
         return None;
     }
     let n = m.players();
