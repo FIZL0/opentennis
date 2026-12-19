@@ -1,5 +1,6 @@
 //! B1172a: the select's join bars against the seats a spare pad's ✕ can really take.
 
+use super::super::super::clubhouse::Party;
 use super::super::super::contest::{Contest, challenge_sample};
 use super::super::super::{Dev, Menu, Press, Screen};
 use super::*;
@@ -59,5 +60,26 @@ fn open_seats_keep_their_join_bars() {
         assert_eq!(bars(&m), want, "{kind:?}, doubles {doubles}");
         m.step(pad, Press { ok: true, ..default() });
         assert!(m.seats.contains(&Some(pad)), "{kind:?}, doubles {doubles}: {:?}", m.seats);
+    }
+}
+
+/// B1173: a doubles Challenge's partner card has a join bar only with Friends here on, when a spare pad's ✕ seats
+/// player 2 on it; played alone the press takes no seat.
+#[test]
+fn a_challenge_partner_joins_only_with_friends_here() {
+    let pad = Dev::Pad(Entity::from_raw_u32(7).unwrap());
+    for (party, want) in [(Party::Solo, vec![]), (Party::Friends, vec![1])] {
+        let mut m = select(Some(Contest::Challenge), true);
+        if party == Party::Friends {
+            // back to the match list, □ there turns Friends here on, the match opened again
+            for k in [Press { back: true, ..default() }, Press { page: true, ..default() }, Press { ok: true, ..default() }] {
+                m.step(Dev::Keys, k);
+            }
+        }
+        assert_eq!(m.party(), party);
+        assert_eq!((m.screen, m.doubles, m.seats[1]), (Screen::Chars, true, None));
+        assert_eq!(bars(&m), want, "{party:?}");
+        m.step(pad, Press { ok: true, ..default() });
+        assert_eq!(m.seats[1] == Some(pad), !want.is_empty(), "{party:?}: {:?}", m.seats);
     }
 }
