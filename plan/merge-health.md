@@ -22,3 +22,13 @@ and links it itself from the main checkout's disc.
 
 Only run.log/fixer.log and the link state were read; I did not count that every one of the 38 repairs had this cause
 (older ones, e.g. T157a, T165, F145, had real merge fixes).
+
+## R26 answer (2026-12-20)
+
+Merge health on lumen (omarchy-desktop) found 1 thing off; the answer is **Raise gates_max to 3** on lumen. The task
+for it is queued already (the check filed it), so nothing is filed again here. `gates_max` is a runner setting on that
+machine, not repo code, so this task changes no product.
+
+## Not verified / not 1:1
+
+none
