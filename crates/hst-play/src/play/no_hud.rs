@@ -91,7 +91,7 @@ mod tests {
     fn hides_after_the_hints_are_drawn() {
         let sorted = |plugins: [fn(&mut App); 2], draw: &str| {
             let mut app = App::new();
-            plugins.map(|p| p(&mut app));
+            plugins.iter().for_each(|p| p(&mut app));
             let mut s = app.world_mut().resource_mut::<Schedules>().remove(PostUpdate).unwrap();
             s.initialize(app.world_mut()).unwrap();
             let names: Vec<String> = s.systems().unwrap().map(|(_, s)| s.name().to_string()).collect();
