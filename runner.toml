@@ -12,6 +12,7 @@ test = "tools/gate.sh" # tests, clippy, web build (T31a); retest re-runs only th
 test_since = "tools/gate.sh --since {base}" # C55: a merge tests only the changed crates and their dependents
 full_every_hours = 24 # the whole gate once a day
 slots = 4
+gates_max = 3 # C57: up to three merge gates at once (merges waited up to 55 h behind one gate)
 slot_max_gb = 150 # trimmed stalest-first to half this; slots run 16-60 GB with warm builds
 min_free_gb = 100 # under this, free worktrees are cleaned and no task starts
 weekly_max = 94
