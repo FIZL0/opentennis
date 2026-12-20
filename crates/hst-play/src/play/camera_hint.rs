@@ -19,8 +19,12 @@ const FLASHES: f32 = 4.0;
 const ON: f32 = 0.6;
 const OFF: f32 = 0.25;
 
+/// B1176: the hint is laid out and shown or hidden.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub(super) struct Drawn;
+
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Hint>().add_systems(Startup, setup).add_systems(PostUpdate, (new_match, judge, draw.after(super::instant_replay::hints::Drawn)).chain().before(bevy::ui::UiSystems::Layout));
+    app.init_resource::<Hint>().add_systems(Startup, setup).add_systems(PostUpdate, (new_match, judge, draw.in_set(Drawn).after(super::instant_replay::hints::Drawn)).chain().before(bevy::ui::UiSystems::Layout));
 }
 
 #[derive(Resource, Default)]

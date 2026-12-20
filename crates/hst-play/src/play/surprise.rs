@@ -21,7 +21,7 @@ pub(super) struct Pops(Vec<Pop>, bool, Option<usize>);
 
 /// Pop-up quad `.0` of the list (its own material).
 #[derive(Component)]
-struct View(usize, Handle<StandardMaterial>);
+pub(super) struct View(usize, Handle<StandardMaterial>);
 
 /// Textures by `Popup` (bang, sweat, dots, swirl, skull).
 #[derive(Resource)]
@@ -249,5 +249,14 @@ mod tests {
         assert_eq!(half_width(0.3, 20.0, 0.2), 0.3);
         assert!((half_width(0.3, 100.0, 0.1) - 0.3 * 1.5).abs() < 1e-6);
         assert!((half_width(0.35, 2.0, 1.0) - 0.35 * 0.6).abs() < 1e-6);
+    }
+
+    /// B1176: `--no-hud` takes the pop-ups down with the timing balloons.
+    #[test]
+    fn no_hud_covers_the_pop_ups() {
+        let mut w = World::new();
+        let e = w.spawn(View(0, Handle::default())).id();
+        let mut q = w.query_filtered::<Entity, crate::play::no_hud::Heads>();
+        assert!(q.iter(&w).any(|x| x == e));
     }
 }

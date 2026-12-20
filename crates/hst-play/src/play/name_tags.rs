@@ -654,6 +654,15 @@ fn pixmap_image(out: Pixmap) -> Image {
 mod tests {
     use super::*;
 
+    /// B1176: `--no-hud` takes the head tags (1P..4P, COM, names) down.
+    #[test]
+    fn no_hud_covers_the_head_tags() {
+        let mut w = World::new();
+        let e = w.spawn(Tag { i: 0, material: Handle::default(), size: HEAD }).id();
+        let mut q = w.query_filtered::<Entity, crate::play::no_hud::Heads>();
+        assert!(q.iter(&w).any(|x| x == e));
+    }
+
     /// B671a: the rules tab sets its items in rows no wider than it may be, each whole and in order, a new row under
     /// the last; one row is a chip's height and the padding.
     #[test]
