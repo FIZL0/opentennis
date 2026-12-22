@@ -51,8 +51,9 @@ pub(super) fn prev(b: Option<Level>) -> Option<Level> {
     }
 }
 
-/// The card's words for brain `b`.
-pub(super) fn words(b: Option<Level>) -> String {
+/// The card's words for brain `b` (the card itself shows `card_words`; the cycle test reads these).
+#[cfg(test)]
+fn words(b: Option<Level>) -> String {
     b.map_or("Stock CPU".into(), |l| format!("Human-like {}", l.name()))
 }
 
