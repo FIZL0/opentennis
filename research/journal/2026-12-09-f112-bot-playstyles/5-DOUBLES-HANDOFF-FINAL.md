@@ -103,3 +103,17 @@ The user's verdict:
 - Keep: merge `concept/human-bot` into main as a normal task.
 - Change: a new concept round.
 - Drop.
+
+## Verdict (2026-12-22)
+
+Keep. The ask went 3 days unanswered and the runner took the recommended answer. It can be asked again with
+`agent-runner plan undo-taken F112c`.
+
+The merge of `concept/human-bot` into main is F150. Note that the branch's last two commits were still local, not
+pushed, when this was written. F149 (deep return lobs over the net partner) is still open on
+`concept/human-bot-f149`. F150 brings it in if it is settled by then.
+
+## Not verified / not 1:1 (this session)
+
+- No person played it: the verdict was taken by the runner after no answer, not given after play.
+- No new tests or shots this session. The numbers and the sheet above are from 2026-12-14.
