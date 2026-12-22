@@ -1,4 +1,4 @@
-//! F71f (concept): a computer player's brain on the character select: the stock CPU (the default, untouched) or the
+//! F71f: a computer player's brain on the character select: the stock CPU (the default, untouched) or the
 //! Human-like CPU (`hst_sim::bot::dials`) at one of its levels. B / L3, or a tap right of the middle of the card's
 //! level line, steps it on; Shift+B, or a tap left of it, steps it back (a pad has no free button for back). The
 //! match gets it as `--human-cpu` (`hst_play::play::bot_pad`).
@@ -24,6 +24,15 @@ pub(super) fn card_words(p: usize, level: Level, style: Style) -> String {
         *s = Some(style);
     }
     format!("{} - {}", level.name(), style.name())
+}
+
+/// F150: two seats swapped players: their shown playstyles go with them, so a Start before the next redraw still
+/// gives each seat its own.
+pub(super) fn swap_shown(p: usize, q: usize) {
+    let mut shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if p < shown.len() && q < shown.len() {
+        shown.swap(p, q);
+    }
 }
 
 /// The brain after `b`: Stock CPU, then each Human-like level in order, then Stock CPU again.

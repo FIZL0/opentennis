@@ -102,6 +102,7 @@ impl Menu {
             self.players.swap(p, q);
             self.scroll.swap(p, q);
             self.human_cpu.swap(p, q);
+            super::brain::swap_shown(p, q);
             out.push(Sound(0));
             return;
         }

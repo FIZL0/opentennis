@@ -84,6 +84,7 @@ impl Menu {
         self.swap_com_cursors(p, q);
         // F71f: a computer player's brain goes with it
         self.human_cpu.swap(p, q);
+        super::brain::swap_shown(p, q);
         if let Some(d @ (Dev::Keys | Dev::Pad(_))) = self.seats[self.first_seat()] {
             self.p1 = Some(d);
         }
