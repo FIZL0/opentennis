@@ -51,6 +51,7 @@ pub mod instant;
 pub mod lines;
 pub mod look;
 pub mod challenge_career;
+pub mod bot;
 
 /// serde has no arrays past 32 (`#[serde(with = "crate::big")]`): such an array as a sequence.
 pub mod big {

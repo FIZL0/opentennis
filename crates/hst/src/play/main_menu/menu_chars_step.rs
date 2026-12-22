@@ -68,6 +68,8 @@ impl Menu {
         }
         let Some(p) = self.driven(dev) else { return };
         self.focus = p;
+        // F112: on a pad L3 is both the brain and the Mode menu: on a computer player's card picking its brain wins
+        let k = if k.brain && k.mode && self.brain_open(p) { Press { mode: false, ..k } } else { k };
         // B375: a seated pad's Start is the name picker's, not ✕
         let k = Press { ok: k.ok && !k.name, ..k };
         // B371: Start the name picker for the device's own seat; while open it takes the presses
@@ -99,6 +101,7 @@ impl Menu {
             self.seats.swap(p, q);
             self.players.swap(p, q);
             self.scroll.swap(p, q);
+            self.human_cpu.swap(p, q);
             out.push(Sound(0));
             return;
         }
@@ -107,6 +110,11 @@ impl Menu {
         let (next_c, prev_c) = (costume_to(false), costume_to(true));
         if k.hand && !self.players[p].ready {
             self.players[p].swap = !self.players[p].swap;
+            out.push(Sound(0));
+        }
+        // F71f: a computer player's brain: Stock CPU, then the Human-like CPU's levels
+        if (k.brain || k.brain_back) && self.brain_open(p) {
+            self.human_cpu[p] = if k.brain_back { super::brain::prev(self.human_cpu[p]) } else { super::brain::next(self.human_cpu[p]) };
             out.push(Sound(0));
         }
         // B369 / B375: △ a favorite (not Random's); B382: the moves and L2 / R2 on the grid

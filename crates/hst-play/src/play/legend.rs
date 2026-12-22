@@ -72,6 +72,8 @@ pub enum Act {
     Select,
     /// Start / Enter: the Controllers screen's Start.
     Go,
+    /// F71f: B / L3: on the select a computer player's brain (Stock CPU or a Human-like CPU level).
+    Brain,
 }
 
 /// A device's button art.
@@ -210,6 +212,7 @@ pub fn menu_keys(act: Act, bind: &Bindings, select: bool) -> Vec<String> {
         Act::Type => vec!["A-Z".into()],
         Act::Kind => vec!["1".into(), "3".into()],
         Act::Settings => vec!["O".into()],
+        Act::Brain => vec!["B".into()],
         Act::Mode => vec!["M".into()],
         Act::Key => vec![],
     }
@@ -594,6 +597,7 @@ pub fn glyphs(style: Style, it: &Item) -> Vec<Glyph> {
         Act::Kind => vec![Glyph::Shoulder("LT"), Glyph::Shoulder("RT")],
         Act::Emote => vec![Glyph::Stick],
         Act::Settings => vec![button_glyph_of(style, GamepadButton::RightThumb)],
+        Act::Brain => vec![button_glyph_of(style, GamepadButton::LeftThumb)],
         Act::Mode => vec![button_glyph_of(style, GamepadButton::LeftThumb)],
         Act::Hand => vec![Glyph::Small(if ps { "Create" } else if sw { "-" } else { "Select" })],
         Act::Start | Act::Name | Act::Go => vec![Glyph::Small(if ps { "Options" } else if sw { "+" } else if generic { "Start" } else { "Menu" })],

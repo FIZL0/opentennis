@@ -82,6 +82,8 @@ impl Menu {
         self.followed.swap(p, q);
         // B901: a computer player's open pick (its grid cursor and the person picking for it) goes with its card
         self.swap_com_cursors(p, q);
+        // F71f: a computer player's brain goes with it
+        self.human_cpu.swap(p, q);
         if let Some(d @ (Dev::Keys | Dev::Pad(_))) = self.seats[self.first_seat()] {
             self.p1 = Some(d);
         }

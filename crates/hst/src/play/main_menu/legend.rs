@@ -258,6 +258,10 @@ pub(super) fn acts(m: &Menu, dev: Dev) -> Vec<(Act, String)> {
             if m.online_team(dev).is_some() {
                 v.push((Act::Page, "Swap team"));
             }
+            // F71f: B / L3 picks a computer player's brain
+            if m.brain_open(p) {
+                v.push((Act::Brain, "Human-like CPU"));
+            }
             let me = m.players[p];
             if !me.ready {
                 // a tile alone in its row (nothing open beside it): ↑↓ only

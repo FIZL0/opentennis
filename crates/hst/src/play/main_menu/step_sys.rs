@@ -110,6 +110,10 @@ pub(super) fn step(
                 k.kind_prev = keys.just_pressed(KeyCode::Digit1);
                 k.kind_next = keys.just_pressed(KeyCode::Digit3);
                 k.settings = keys.just_pressed(KeyCode::KeyO);
+                // F71f: Shift+B steps the brain back
+                let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+                k.brain = keys.just_pressed(KeyCode::KeyB) && !shift;
+                k.brain_back = keys.just_pressed(KeyCode::KeyB) && shift;
                 k.mode = keys.just_pressed(KeyCode::KeyM);
                 // the Controllers screen: Enter starts, the bound Normal key (J) / Space selects
                 if menu.screen == Screen::Assign {
@@ -139,6 +143,7 @@ pub(super) fn step(
                 k.page = g.just_pressed(GamepadButton::West);
                 k.hand = g.just_pressed(GamepadButton::Select);
                 k.name = g.just_pressed(GamepadButton::Start);
+                k.brain = g.just_pressed(GamepadButton::LeftThumb);
                 // the Controllers screen: Start starts, ✕ selects
                 if menu.screen == Screen::Assign {
                     k.ok = g.just_pressed(GamepadButton::South);

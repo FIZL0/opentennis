@@ -546,7 +546,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
             _ if com => "Computer".to_string(),
             _ => seat_name::seat_name(m, p, pads),
         };
-        let rank = com.then(|| com_line(m, text, p).trim_start_matches("COM - ").to_string());
+        // F71f: a Human-like CPU's level in place of the stock CPU's rank
+        let rank = com.then(|| m.brain(p).map_or_else(|| com_line(m, text, p).trim_start_matches("COM - ").to_string(), |l| super::brain::card_words(p, l, super::brain::style_for(text, m.who(p)))));
         let device = (online && !com).then(|| *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()));
         let f = super::online::Facts { owner, ping: None, path: None, state: "Ready", rank, device, fetching: None };
         return compact_card(d, m, text, &s, at.card, p, f, mine);
@@ -591,11 +592,15 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         Some(st) => m.net.room.as_ref().and_then(|r| r.names.get(&st.peer)).map_or("Online".to_string(), |n| n.clone()),
         None if m.seats[p] == Some(Dev::Open) => "Open".into(),
         // B573: a computer player's rank under its character, as on its online card and the confirm plate
+        // F71f: a Human-like CPU's level in place of the stock CPU's rank
+        None if let Some(l) = m.brain(p) => super::brain::card_words(p, l, super::brain::style_for(text, fm.who(p))),
         None if m.seats[p].is_none() && !fpl.random => com_line(fm, text, p),
         // F6: on Random with a costume picked, its rank where every disc character has the same for it
         None if let Some(line) = random_com_line(fm, text, p) => line,
         None => seat_name::seat_name(m, p, pads),
     };
+    // F71f: arrows round a computer player's level line while a tap on it can change the brain
+    let device = if mine && m.brain_open(p) { format!("< {device} >") } else { device };
     // F147: nothing of a character before a face is tapped
     let face_hidden = m.face_hidden(p);
     let name = match fm.who(p) {
@@ -638,6 +643,14 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         // B371: a tap on the seat's number or names opens the name picker
         let [hx, hy, hw, hh] = at.head;
         d.hit([hx, hy, hw * 0.6, hh], pointer::press(|k| k.name = true));
+    }
+    if mine && m.brain_open(p) {
+        // F71f: a tap on a computer player's header steps its brain: left of the level line's middle back (its `<`
+        // and the seat number), right of it on (its `>`, up to the header's end)
+        let [hx, hy, hw, hh] = at.head;
+        let mid = (dev_end[0] - d.width(&device, 12.0 * PY) / 2.0).clamp(hx, hx + hw);
+        d.hit([hx, hy, mid - hx, hh], pointer::press(|k| k.brain_back = true));
+        d.hit([mid, hy, hx + hw - mid, hh], pointer::press(|k| k.brain = true));
     }
 
     // M128: the compact top: the thumbnail, the seat's number big and faint behind the figure

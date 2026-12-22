@@ -173,6 +173,8 @@ fn parse(mut a: impl Iterator<Item = String>) -> Cli {
             "--cpu-overrides" => _ = a.next(),
             // F32a: who serves first, read by `play::first_server::FirstServer::from_args`
             "--first-server" => _ = a.next(),
+            // F71f: human-like computer players, read by `play::bot_pad`
+            "--human-cpu" => _ = a.next(),
             "--match-hz" => match_hz = a.next().and_then(|r| r.parse().ok()).unwrap_or(match_hz),
             // F107: Instant Replays and Replays per Point
             f @ ("--replays" | "--replays-per-point") => _ = replay_choice::read_flag(&mut replays, f, a.next().as_deref()),
