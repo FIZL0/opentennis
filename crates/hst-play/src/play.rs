@@ -4873,8 +4873,10 @@ fn play_sounds(
     mut bgm: Local<Bgm>,
     mut heard: ResMut<heard::Heard>,
     mut played: ResMut<heard::Played>,
+    pace: Option<Res<replay_pace::Pace>>,
 ) {
     let g = &mut *g;
+    let hushed = pace.is_some_and(|p| replay_pace::hush(g, &p));
     let (tick, played) = (heard.tick, &mut *played);
     if let (Some(sound), Some(music)) = (&sound, &music) {
         bgm.step(g, sound, music, played, tick);
@@ -4932,7 +4934,7 @@ fn play_sounds(
     }
     // the whistle sounding is the sim's, as of the last tick heard
     if played.fresh {
-        let want = (g.whistle.0 && g.flight_sound.is_some()).then_some(heard.whistle.1);
+        let want = (g.whistle.0 && g.flight_sound.is_some() && !hushed).then_some(heard.whistle.1);
         let id = played.whistle.1;
         if played.whistle.0 != want {
             sound.stop(id);
@@ -4959,11 +4961,12 @@ fn play_sounds(
             volume: 0x80,
             speed: 1.0,
         };
-        if played.first(tick, ("umpire", p)) {
+        // a skipping replay's word is timed as if heard, so she steps as she did live (B1178)
+        if played.first(tick, ("umpire", p)) && !hushed {
             sound.stop(played.umpire);
             played.umpire = sound.play_centre(&b, p);
         }
-        g.umpire_voice = (played.umpire != 0) as u64;
+        g.umpire_voice = (hushed || played.umpire != 0) as u64;
         heard.voice_left = fifty_hz::voice_ticks(sound.centre_frames(&b, p), g.build) + hst_sim::umpire::VOICE_LAG;
         #[cfg(test)]
         if fifty_hz::EARLY_LINE.swap(false, std::sync::atomic::Ordering::Relaxed) {

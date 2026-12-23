@@ -1556,8 +1556,12 @@ fn point_jingle(
     sound: Option<Res<crate::audio::Sound>>,
     heard: Res<super::heard::Heard>,
     mut played: ResMut<super::heard::Played>,
+    pace: Option<Res<super::replay_pace::Pace>>,
 ) {
     let Some(speed) = g.finish.jingle.take() else { return };
+    if unseen(&g, pace.as_deref()) {
+        return;
+    }
     let (Some(PointBank(Some(b))), Some(sound)) = (bank.as_deref(), sound) else { return };
     if played.first(heard.tick, ("point jingle", speed.to_bits())) {
         sound.play_centre(b, hst_sim::sound::Play { slot: 9, program: 0, key: 13, volume: 0x40, speed });
@@ -1581,9 +1585,25 @@ fn tiebreak_chime(
     }
 }
 
-fn draw_banners(g: Res<Game>, art: Option<Res<BannerArt>>, mut q: Query<(&BannerSlot, &mut ImageNode, &mut Node, &mut Visibility)>) {
+/// B1178: a replay running unseen up to its first shown tick (`replay_pace`) holds the picture; the banners and the
+/// speed readout of the ticks it skips stay off it too.
+fn unseen(g: &Game, pace: Option<&super::replay_pace::Pace>) -> bool {
+    pace.is_some_and(|p| p.skipping(g))
+}
+
+/// The banners drawn this frame: none while a replay runs unseen.
+fn shown_banners(g: &Game, pace: Option<&super::replay_pace::Pace>) -> Vec<(BannerTex, [f32; 4], [f32; 4], i32)> {
+    if unseen(g, pace) { vec![] } else { banners(&g.finish) }
+}
+
+fn draw_banners(
+    g: Res<Game>,
+    art: Option<Res<BannerArt>>,
+    pace: Option<Res<super::replay_pace::Pace>>,
+    mut q: Query<(&BannerSlot, &mut ImageNode, &mut Node, &mut Visibility)>,
+) {
     let Some(art) = art else { return };
-    let quads = banners(&g.finish);
+    let quads = shown_banners(&g, pace.as_deref());
     for (BannerSlot(i), mut img, mut node, mut vis) in &mut q {
         let Some(&(tex, [u, v, w, h], [x, y, dw, dh], alpha)) = quads.get(*i) else {
             vis.set_if_neq(Visibility::Hidden);
@@ -1601,6 +1621,10 @@ fn draw_banners(g: Res<Game>, art: Option<Res<BannerArt>>, mut q: Query<(&Banner
         vis.set_if_neq(Visibility::Inherited);
     }
 }
+
+/// B1178: no Set Point jingle or banner in a set-winning point's replay.
+#[cfg(test)]
+mod replay_jingle_tests;
 
 #[cfg(test)]
 mod banner_tests {
@@ -1845,9 +1869,10 @@ fn draw_speed(
     art: Option<Res<SpeedArt>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut q: Query<(&SpeedSlot, &mut ImageNode, &mut Node, &mut Visibility)>,
+    (g, pace): (Res<Game>, Option<Res<super::replay_pace::Pace>>),
 ) {
     let (Some(speed), Some(art)) = (speed, art) else { return };
-    let quads = speed.quads();
+    let quads = if unseen(&g, pace.as_deref()) { vec![] } else { speed.quads() };
     let share = super::widescreen::window_share(&window);
     let aspect = super::widescreen::window_aspect(&window);
     for (SpeedSlot(i), mut img, mut node, mut vis) in &mut q {

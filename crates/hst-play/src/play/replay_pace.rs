@@ -15,7 +15,7 @@ use std::time::Duration;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<Pace>()
-        .add_systems(FixedUpdate, (log.after(super::simulate), hush.before(super::play_sounds), pace.after(super::instant_replay::run)));
+        .add_systems(FixedUpdate, (log.after(super::simulate), pace.after(super::instant_replay::run)));
     app.init_resource::<CatchUp>()
         .add_systems(RunFixedMainLoop, catch_up_resume.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop))
         .add_systems(FixedUpdate, catch_up_bank.after(pace));
@@ -281,14 +281,18 @@ fn mark(g: &Game, p: &mut Pace) {
     p.posted = post;
 }
 
-/// While the replay skips, nothing is heard.
-// ponytail: drops the tick's queued sounds, crowd and umpire words; the ball's whistle stops on its own
-fn hush(mut g: ResMut<Game>, p: Res<Pace>) {
-    if p.skipping(&g) {
+/// While the replay skips, nothing is heard: `play_sounds` calls this once everything has queued the tick's sounds,
+/// and holds the ball's whistle and the umpire's words off while it says so (B1178: as a system ordered only before
+/// `play_sounds`, it ran ahead of `simulate` and dropped nothing, so the whole run-up played at once as the replay
+/// started).
+pub(super) fn hush(g: &mut Game, p: &Pace) -> bool {
+    let skipping = p.skipping(g);
+    if skipping {
         g.sounds.clear();
         g.cheers.clear();
-        g.umpire.voice = None;
+        g.whooshes.retain(|w| w.0 > 1);
     }
+    skipping
 }
 
 impl Pace {
