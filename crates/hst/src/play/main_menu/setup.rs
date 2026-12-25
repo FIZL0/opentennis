@@ -17,6 +17,8 @@ pub(super) fn read_sheets(mut commands: Commands, args: Res<Args>, mut images: R
         bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     ))];
+    // B1180: this disc's names first: the letter sheet takes the kana while they're in kana
+    hst_data::names::load(&args.iso);
     art.push(super::super::glyph_sheet::image(&mut images));
     // Z1: read every sheet first so their replacements decode on all cores at once
     let mut sheets: Vec<(String, Vec<u8>)> = SHEETS

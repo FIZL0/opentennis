@@ -2,7 +2,7 @@
 //! names a disc character (the menus, the match's stats plate). Each release names some of them its own way (the
 //! European disc's Yelena, Yuki, Rock Bull and Ryu for the US disc's Ashley, Cody, Big Chief and Kent), so they are
 //! read from the disc: the US and European menus' text table (`message0.dat`), the Japanese menu overlay's names
-//! (in katakana, which [`SHOWN`] spells in Latin letters: the menus' letters have no kana).
+//! (in katakana, shown as they are: B1180, the menus' letters take kana while that disc's names are loaded, [`kana`]).
 //!
 //! Always the player's own disc (`Iso::read_disc`): a lobby host's or a lending disc's data never renames anyone.
 
@@ -48,7 +48,7 @@ pub fn load(path: &str) {
     if loaded.as_ref().is_some_and(|(p, _)| p == path) {
         return;
     }
-    let shown = Iso::open(path).ok().and_then(|mut iso| read(&mut iso)).map_or_else(|| US.map(String::from), |names| names.map(|n| latin(&n)));
+    let shown = Iso::open(path).ok().and_then(|mut iso| read(&mut iso)).map_or_else(|| US.map(String::from), |names| names);
     let same = loaded.as_ref().is_some_and(|(_, s)| *s == shown) || (loaded.is_none() && shown == US);
     if !same {
         // a few times a run at most (a disc switch): the old ones are kept, so a name already handed out stays valid
@@ -123,98 +123,19 @@ fn shift_jis(b: &[u8]) -> Option<String> {
     Some(out)
 }
 
-/// A name in Latin letters: katakana spelled out the Hepburn way without long marks (ー and an u lengthening an o or
-/// u are left out, ・ is a space), each word capitalised; any other letter kept.
-pub fn latin(name: &str) -> String {
-    let mut out = String::new();
-    let mut double = false;
-    for ch in name.chars() {
-        let last_vowel = out.chars().last().filter(|c| "aiueo".contains(*c));
-        match ch {
-            'ッ' => double = true,
-            'ー' => {}
-            '・' => out.push(' '),
-            'ャ' | 'ュ' | 'ョ' => {
-                let v = &"auo"[["ャ", "ュ", "ョ"].iter().position(|s| s.starts_with(ch)).unwrap()..][..1];
-                if out.ends_with('i') {
-                    out.pop();
-                }
-                if !(out.ends_with("sh") || out.ends_with("ch") || out.ends_with('j')) {
-                    out.push('y');
-                }
-                out.push_str(v);
-            }
-            'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' => {
-                let v = "aiueo".chars().nth("ァィゥェォ".chars().position(|c| c == ch).unwrap()).unwrap();
-                if last_vowel.is_some() {
-                    out.pop();
-                }
-                // ウィ: a bare u before the small vowel is a w
-                if out.is_empty() || out.ends_with(' ') {
-                    out.push('w');
-                }
-                if (out.ends_with("sh") || out.ends_with("ch") || out.ends_with('j')) && v != 'e' {
-                    out.push('i');
-                }
-                out.push(v);
-            }
-            'ウ' if matches!(last_vowel, Some('o' | 'u')) => {}
-            _ => match kana(ch) {
-                Some(r) => {
-                    if std::mem::take(&mut double) {
-                        out.push(if r.starts_with("ch") { 't' } else { r.chars().next().unwrap() });
-                    }
-                    out.push_str(r);
-                }
-                None => out.push(ch),
-            },
-        }
-    }
-    out.split(' ').map(capitalised).collect::<Vec<_>>().join(" ")
+/// B1180: whether a name [`SHOWN`] holds now is in katakana (the Japanese disc's): the menus' letters add theirs then.
+pub fn kana() -> bool {
+    SHOWN.iter().any(|n| n.chars().any(is_kana))
 }
 
-fn capitalised(w: &str) -> String {
-    let mut c = w.chars();
-    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
-}
-
-/// One full-size katakana's sound.
-fn kana(ch: char) -> Option<&'static str> {
-    const ROWS: [(&str, [&str; 5]); 15] = [
-        ("アイウエオ", ["a", "i", "u", "e", "o"]),
-        ("カキクケコ", ["ka", "ki", "ku", "ke", "ko"]),
-        ("ガギグゲゴ", ["ga", "gi", "gu", "ge", "go"]),
-        ("サシスセソ", ["sa", "shi", "su", "se", "so"]),
-        ("ザジズゼゾ", ["za", "ji", "zu", "ze", "zo"]),
-        ("タチツテト", ["ta", "chi", "tsu", "te", "to"]),
-        ("ダヂヅデド", ["da", "ji", "zu", "de", "do"]),
-        ("ナニヌネノ", ["na", "ni", "nu", "ne", "no"]),
-        ("ハヒフヘホ", ["ha", "hi", "fu", "he", "ho"]),
-        ("バビブベボ", ["ba", "bi", "bu", "be", "bo"]),
-        ("パピプペポ", ["pa", "pi", "pu", "pe", "po"]),
-        ("マミムメモ", ["ma", "mi", "mu", "me", "mo"]),
-        ("ヤ ユ ヨ", ["ya", "", "yu", "", "yo"]),
-        ("ラリルレロ", ["ra", "ri", "ru", "re", "ro"]),
-        ("ワ  ヲン", ["wa", "", "", "o", "n"]),
-    ];
-    if ch == 'ヴ' {
-        return Some("vu");
-    }
-    ROWS.iter().find_map(|(row, sounds)| row.chars().position(|c| c == ch).map(|i| sounds[i]).filter(|s| !s.is_empty()))
+/// A katakana, the long-vowel mark or the middle dot: what [`shift_jis`] reads beyond Latin letters and digits.
+pub fn is_kana(c: char) -> bool {
+    matches!(c, '\u{30a1}'..='\u{30f6}' | '・' | 'ー')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Katakana names come out in Latin letters the Hepburn way, with no long marks.
-    #[test]
-    fn katakana_reads_in_latin_letters() {
-        let cases = [("ユウキ", "Yuki"), ("リュウ", "Ryu"), ("ロック・ブル", "Rokku Buru"), ("キャロル", "Kyaroru"), ("ウィル", "Wiru"), ("ローラ", "Rora"), ("ジュン", "Jun"), ("JJ", "JJ"), ("Kent", "Kent"), ("マッチ", "Matchi"), ("フィ", "Fi"), ("ジェ", "Je")];
-        for (kana, latin_) in cases {
-            assert_eq!(latin(kana), latin_, "{kana}");
-        }
-    }
 
     /// Shift-JIS katakana, the long mark, the dot and full-width letters decode; anything else is refused.
     #[test]
@@ -253,12 +174,12 @@ mod tests {
         }
     }
 
-    /// [`SHOWN`] follows the disc loaded, in Latin letters, and stays on [`US`] for an image that won't open.
+    /// [`SHOWN`] follows the disc loaded, in its own letters (B1180: the Japanese disc's katakana), and stays on [`US`] for an image that won't open.
     #[test]
     fn shown_follows_the_loaded_disc() {
         load("/nonexistent/disc.iso");
         assert_eq!(*SHOWN, US);
-        let discs = [("fixtures/discs/SCES-54535.iso", [0, 1, 7, 9], ["Yelena", "Yuki", "Rock Bull", "Ryu"]), ("fixtures/discs/SCPS-15113.iso", [0, 1, 6, 11], ["Erenoa", "Yuki", "Kyaroru", "Wiru"])];
+        let discs = [("fixtures/discs/SCES-54535.iso", [0, 1, 7, 9], ["Yelena", "Yuki", "Rock Bull", "Ryu"]), ("fixtures/discs/SCPS-15113.iso", [0, 1, 6, 11], ["エレノア", "ユウキ", "キャロル", "ウィル"])];
         for (file, at, want) in discs {
             let path = crate::fixture::path(file);
             if !path.exists() {
@@ -267,6 +188,7 @@ mod tests {
             }
             load(path.to_str().unwrap());
             assert_eq!(at.map(|c| SHOWN[c]), want, "{file}");
+            assert_eq!(kana(), file.contains("SCPS"), "{file}");
         }
     }
 }

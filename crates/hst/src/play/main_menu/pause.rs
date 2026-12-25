@@ -162,6 +162,8 @@ fn setup(mut commands: Commands, args: Res<Args>, mut images: ResMut<Assets<Imag
         bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     ));
+    // B1180: this disc's names first: the letter sheet takes the kana while they're in kana
+    hst_data::names::load(&args.iso);
     let mut art = vec![solid, super::super::glyph_sheet::image(&mut images)];
     // `Tex::Sheet(k)` is `art[2 + k]`: the wall the Settings screens draw, M124: the faces and the stats card's letters
     // the controller assignment's cards draw (Z21: and nothing else)

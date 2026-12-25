@@ -35,6 +35,18 @@ pub fn wall_k() -> f32 {
 
 pub(crate) static HEAVY: &[u8] = include_bytes!("../../../hst/assets/fonts/MPLUSRounded1c-ExtraBold.ttf");
 pub static BOLD: &[u8] = include_bytes!("../../../hst/assets/fonts/MPLUSRounded1c-Bold.ttf");
+/// B1180: the same two weights' katakana (and ・ ー), from the full M PLUS Rounded 1c (OFL): kept apart, so a disc
+/// with Latin names never draws or holds them. [`text_path`] takes a letter its font lacks from here.
+pub static BOLD_KANA: &[u8] = include_bytes!("../../../hst/assets/fonts/MPLUSRounded1c-Bold-Kana.ttf");
+pub(crate) static HEAVY_KANA: &[u8] = include_bytes!("../../../hst/assets/fonts/MPLUSRounded1c-ExtraBold-Kana.ttf");
+
+/// B1180: the kana font of `font`'s weight ([`BOLD`]'s or [`HEAVY`]'s, told apart by their glyph counts).
+pub(crate) fn kana_for(font: &ab_glyph::FontRef) -> &'static ab_glyph::FontRef<'static> {
+    use ab_glyph::Font;
+    static FONTS: std::sync::OnceLock<[ab_glyph::FontRef<'static>; 3]> = std::sync::OnceLock::new();
+    let [bold, bold_kana, heavy_kana] = FONTS.get_or_init(|| [BOLD, BOLD_KANA, HEAVY_KANA].map(|f| ab_glyph::FontRef::try_from_slice(f).expect("menu font")));
+    if font.glyph_count() == bold.glyph_count() { bold_kana } else { heavy_kana }
+}
 
 /// A label: its ink box on the disc sheet (x, y, w, h) and its words.
 type Label<'a> = (u16, u16, u16, u16, &'a str);
@@ -1030,8 +1042,14 @@ pub(crate) fn text_path(font: &ab_glyph::FontRef, s: &str) -> Option<tiny_skia::
     let mut pb = PathBuilder::new();
     let (mut pen, mut prev) = (0.0, None);
     for ch in s.chars() {
-        let id = font.glyph_id(ch);
-        if let Some(p) = prev {
+        // B1180: a katakana from the kana font of the same weight (no kerning across the two)
+        let (font, id, kana) = match font.glyph_id(ch) {
+            id if id.0 == 0 && hst_data::names::is_kana(ch) => (kana_for(font), kana_for(font).glyph_id(ch), true),
+            id => (font, id, false),
+        };
+        if let Some((p, was)) = prev
+            && was == kana
+        {
             pen += font.kern_unscaled(p, id);
         }
         if let Some(o) = font.outline(id) {
@@ -1069,7 +1087,7 @@ pub(crate) fn text_path(font: &ab_glyph::FontRef, s: &str) -> Option<tiny_skia::
             }
         }
         pen += font.h_advance_unscaled(id);
-        prev = Some(id);
+        prev = Some((id, kana));
     }
     pb.finish()
 }

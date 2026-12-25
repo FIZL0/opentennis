@@ -1,8 +1,11 @@
 //! The menus' letters, set from our own font (M PLUS Rounded 1c Bold, OFL) at `K`×: every letter `word_label::FONT`
 //! has, twice: plain, and again with its dark outline round it, so outlined words are one quad a letter with a
 //! clean round ring (B646a: kept as two channels, `hud_gamma::letters`; draw it with that colour). Units are the disc sheet's: a line is 32 high, the baseline 28 down, a capital 22 tall.
+//! B1180: while the names shown are the Japanese disc's (`hst_data::names::kana`), the katakana and ・ ー too, as a
+//! block of their own under the sheet (its plain letters, then the outlined ones as far down as the sheet's), so the
+//! sheet only grows for that disc.
 
-use super::menu_art::{BOLD, K};
+use super::menu_art::{BOLD, K, kana_for};
 #[cfg(test)]
 use super::menu_art::{outline, text_path, unpremultiply};
 use bevy::asset::RenderAssetUsages;
@@ -33,20 +36,38 @@ pub struct Glyphs {
     pub outlined: f32,
 }
 
-/// Where each letter goes, without drawing it.
+/// Where each letter goes, without drawing it: with the katakana while the names shown are in kana.
 pub fn glyphs() -> &'static Glyphs {
-    static G: std::sync::OnceLock<Glyphs> = std::sync::OnceLock::new();
-    G.get_or_init(|| layout().0)
+    glyphs_for(hst_data::names::kana())
+}
+
+/// [`glyphs`], with the katakana or without.
+fn glyphs_for(kana: bool) -> &'static Glyphs {
+    static G: [std::sync::OnceLock<Glyphs>; 2] = [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    G[kana as usize].get_or_init(|| {
+        let mut g = layout().0;
+        if kana {
+            g.map.extend(kana_block().0.iter().map(|(&c, &at)| (c, at)));
+        }
+        g
+    })
 }
 
 fn layout() -> (Glyphs, f32, f32) {
-    use ab_glyph::Font;
     let font = ab_glyph::FontRef::try_from_slice(BOLD).expect("menu font");
     let em = em(&font);
+    let (map, half) = lay_out(&font, em, &super::word_label::FONT.concat(), 0.0);
+    (Glyphs { map, outlined: half }, em, half)
+}
+
+/// `letters` in rows across the sheet from `top` down (units), each in its cell (an em of `em` units): where each
+/// goes, and the rows' height. A letter the font lacks is left out.
+fn lay_out(font: &ab_glyph::FontRef, em: f32, letters: &str, top: f32) -> (HashMap<char, (f32, f32, f32)>, f32) {
+    use ab_glyph::Font;
     let unit = em / font.units_per_em().unwrap_or(1000.0);
-    let (mut x, mut y, mut map) = (0.0, 0.0, HashMap::new());
+    let (mut x, mut y, mut map) = (0.0, top, HashMap::new());
     let line = 32.0 + 2.0 * PAD;
-    for ch in super::word_label::FONT.concat().chars() {
+    for ch in letters.chars() {
         let id = font.glyph_id(ch);
         if id.0 == 0 || map.contains_key(&ch) {
             continue;
@@ -58,8 +79,29 @@ fn layout() -> (Glyphs, f32, f32) {
         map.insert(ch, (x + PAD, y + PAD, adv));
         x += adv + 2.0 * PAD;
     }
-    let half = y + line;
-    (Glyphs { map, outlined: half }, em, half)
+    (map, y + line - top)
+}
+
+/// B1180: the katakana and ・ ー, the letters `hst_data::names::is_kana` says the Japanese disc's names hold.
+fn kana_letters() -> String {
+    ('\u{30a1}'..='\u{30f6}').chain(['・', 'ー']).collect()
+}
+
+/// B1180: the kana block's letters (placed from the sheet's foot down, as [`Glyphs::map`]) and the block's height:
+/// their plain rows, then room down to their outlined ones, [`Glyphs::outlined`] under them as on the sheet.
+fn kana_block() -> &'static (HashMap<char, (f32, f32, f32)>, f32) {
+    static B: std::sync::OnceLock<(HashMap<char, (f32, f32, f32)>, f32)> = std::sync::OnceLock::new();
+    B.get_or_init(|| {
+        let (_, em, half) = layout();
+        let font = kana_for(&ab_glyph::FontRef::try_from_slice(BOLD).expect("menu font"));
+        let (map, rows) = lay_out(font, em, &kana_letters(), 2.0 * half);
+        (map, half + rows)
+    })
+}
+
+/// The sheet's height (units): both halves, and the kana block under them if `kana`.
+fn high(kana: bool) -> f32 {
+    2.0 * glyphs_for(false).outlined + if kana { kana_block().1 } else { 0.0 }
 }
 
 /// The font's size (units an em) that makes a capital `CAP` tall.
@@ -80,16 +122,18 @@ pub fn forget() {
 /// The sheet ([`glyphs`] says where each letter is), its levels down to a quarter, `textures::ours` scaled.
 /// B645: built once and kept: the menus and the match's pause screen each want it, and drawing it again on every
 /// switch between them (a 4096-wide sheet and its levels) was the biggest part of a start's memory peak in the browser,
-/// where the heap never shrinks.
+/// where the heap never shrinks. B1180: with the kana block while the names are in kana (load the disc's names, as
+/// `hst_data::names::load`, first): a new sheet when that changes, as [`glyphs`]' letters do.
 pub fn image(images: &mut Assets<Image>) -> Handle<Image> {
     let mut kept = KEPT.lock().unwrap();
     let k = scale();
+    let kana = hst_data::names::kana();
     // the sheet's own size, so a handle another app's store gave out (tests) isn't taken for it
-    let size = ((WIDE * k as f32) as u32, (2.0 * glyphs().outlined * k as f32) as u32);
+    let size = ((WIDE * k as f32) as u32, (high(kana) * k as f32) as u32);
     if let Some(h) = kept.as_ref().filter(|h| images.get(h.id()).is_some_and(|i| (i.width(), i.height()) == size)) {
         return h.clone();
     }
-    let handle = images.add(baked(k));
+    let handle = images.add(baked(k, kana));
     crate::textures::ours(handle.id(), Vec2::splat(k as f32));
     *kept = Some(handle.clone());
     handle
@@ -103,21 +147,25 @@ fn scale() -> u32 {
 
 /// B646b: the sheet as baked into the game ([`BAKED`]), every level read straight into one buffer sized for them
 /// all: no drawing or filtering at start, and nothing held beside the sheet but the PNG decoder's own state.
-fn baked(k: u32) -> Image {
-    use image::ImageDecoder;
-    let (w, h) = ((WIDE * k as f32) as u32, (2.0 * glyphs().outlined * k as f32) as u32);
+/// B1180: with `kana`, each level's kana block ([`BAKED_KANA`]) read in under it.
+fn baked(k: u32, kana: bool) -> Image {
+    let w = (WIDE * k as f32) as u32;
+    let h = (high(kana) * k as f32) as u32;
     let levels = crate::mips::levels_to_1x(k as f32 / 0.25);
-    let file = BAKED.iter().find(|b| b.0 == k).expect("a baked letter sheet at this scale").1;
+    let pick = |baked: &[(u32, &'static [u8])]| baked.iter().find(|b| b.0 == k).expect("a baked letter sheet at this scale").1;
     let mut data = Vec::with_capacity(crate::mips::room(w, h, levels) / 2);
-    let (mut rest, mut size) = (file, (w, h));
+    let main_h = (2.0 * glyphs_for(false).outlined * k as f32) as u32;
+    let mut parts = vec![(pick(&BAKED), (w, main_h))];
+    if kana {
+        parts.push((pick(&BAKED_KANA), (w, h - main_h)));
+    }
     for _ in 0..levels {
-        let n = u32::from_le_bytes(rest[..4].try_into().expect("baked letter sheet")) as usize;
-        let png = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&rest[4..4 + n])).expect("baked letter sheet");
-        assert_eq!((png.dimensions(), png.color_type()), (size, image::ColorType::La8), "baked letter sheet is stale: {STALE}");
-        let at = data.len();
-        data.resize(at + size.0 as usize * size.1 as usize * 2, 0);
-        png.read_image(&mut data[at..]).expect("baked letter sheet");
-        (rest, size) = (&rest[4 + n..], ((size.0 / 2).max(1), (size.1 / 2).max(1)));
+        // a level's rows: the sheet's, then the kana block's (each its own levels, the pad round every letter keeping
+        // one's filter off the other's)
+        for (rest, size) in &mut parts {
+            read_level(rest, *size, &mut data);
+            *size = ((size.0 / 2).max(1), (size.1 / 2).max(1));
+        }
     }
     let mut img = Image::new_uninit(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, TextureFormat::Rg8Unorm, RenderAssetUsages::RENDER_WORLD);
     img.data = Some(data);
@@ -126,21 +174,54 @@ fn baked(k: u32) -> Image {
     img
 }
 
+/// A baked level (its length, `u32` little-endian, then a grey-and-alpha PNG of `size`) off the front of `rest`, its
+/// texels onto `data`.
+fn read_level(rest: &mut &[u8], size: (u32, u32), data: &mut Vec<u8>) {
+    use image::ImageDecoder;
+    let n = u32::from_le_bytes(rest[..4].try_into().expect("baked letter sheet")) as usize;
+    let png = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&rest[4..4 + n])).expect("baked letter sheet");
+    assert_eq!((png.dimensions(), png.color_type()), (size, image::ColorType::La8), "baked letter sheet is stale: {STALE}");
+    let at = data.len();
+    data.resize(at + size.0 as usize * size.1 as usize * 2, 0);
+    png.read_image(&mut data[at..]).expect("baked letter sheet");
+    *rest = &rest[4 + n..];
+}
+
 /// The sheet at each scale ([`scale`]) as `sheet` and `two_channels` make it, baked by `bake` (tests): in git, since
 /// it's drawn from our own font. `baked_sheets_are_current` fails when they no longer match what the code draws.
 static BAKED: [(u32, &[u8]); 2] = [
     (K, include_bytes!("../../../hst/assets/fonts/letters-k4.bin")),
     (K / 2, include_bytes!("../../../hst/assets/fonts/letters-k2.bin")),
 ];
+/// B1180: the kana block at each scale, as `kana_sheet` draws it, baked the same way.
+static BAKED_KANA: [(u32, &[u8]); 2] = [
+    (K, include_bytes!("../../../hst/assets/fonts/letters-kana-k4.bin")),
+    (K / 2, include_bytes!("../../../hst/assets/fonts/letters-kana-k2.bin")),
+];
 const STALE: &str = "redraw it with HST_BAKE_LETTERS=1 tools/check.sh -p hst-play baked_sheets_are_current";
 
 #[cfg(test)]
 fn sheet(k: u32) -> Image {
+    let (g, _, half) = layout();
+    draw(k, &g.map, 0.0, 2.0 * half)
+}
+
+#[cfg(test)]
+/// B1180: the kana block alone, from the sheet's foot ([`kana_block`]).
+fn kana_sheet(k: u32) -> Image {
+    let (map, rows) = kana_block();
+    draw(k, map, high(false), *rows)
+}
+
+#[cfg(test)]
+/// `letters` drawn plain and again outlined [`Glyphs::outlined`] under them, on a sheet `rows` high (units) whose top
+/// is `top` units down the whole one; and its levels.
+fn draw(k: u32, letters: &HashMap<char, (f32, f32, f32)>, top: f32, rows: f32) -> Image {
     use ab_glyph::Font;
     let font = ab_glyph::FontRef::try_from_slice(BOLD).expect("menu font");
-    let (g, em, half) = layout();
+    let (_, em, half) = layout();
     let k = k as f32;
-    let (w, h) = ((WIDE * k) as u32, (2.0 * half * k) as u32);
+    let (w, h) = ((WIDE * k) as u32, (rows * k) as u32);
     let levels = crate::mips::levels_to_1x(k / 0.25);
     // B646: its buffer has room for the levels from the start, so they go in without it being copied to a bigger one
     let mut px = Vec::with_capacity(crate::mips::room(w, h, levels));
@@ -150,9 +231,10 @@ fn sheet(k: u32) -> Image {
     let mut white = Paint::default();
     white.set_color(SkColor::WHITE);
     let ink = SkColor::from_rgba8(INK, INK, INK, 255);
-    for (&ch, &(x, y, _)) in &g.map {
+    for (&ch, &(x, y, _)) in letters {
+        // a kana from the kana font of this weight (`text_path`)
         let Some(path) = text_path(&font, &ch.to_string()) else { continue };
-        for (top, ring) in [(y, false), (y + half, true)] {
+        for (top, ring) in [(y - top, false), (y - top + half, true)] {
             let at = Transform::from_scale(s, s).post_translate(x * k, (top + BASELINE) * k);
             if ring && let Some(p) = path.clone().transform(at) {
                 outline(&mut out, &p, ink, RING * k);
@@ -216,19 +298,34 @@ fn bake(img: &Image) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// A baked file's levels as one `Rg8Unorm` image (its sampler as [`baked`] gives it).
+    fn read_baked(mut file: &[u8], (w, h): (u32, u32), levels: u32) -> Image {
+        let (mut data, mut size) = (Vec::new(), (w, h));
+        for _ in 0..levels {
+            read_level(&mut file, size, &mut data);
+            size = ((size.0 / 2).max(1), (size.1 / 2).max(1));
+        }
+        let mut img = Image::new_uninit(Extent3d { width: w, height: h, depth_or_array_layers: 1 }, TextureDimension::D2, TextureFormat::Rg8Unorm, RenderAssetUsages::RENDER_WORLD);
+        img.data = Some(data);
+        img.texture_descriptor.mip_level_count = levels;
+        img.sampler = baked(K / 2, false).sampler;
+        img
+    }
+
     /// B646b: the baked sheets are what the code draws now (font, `FONT`, layout, outline, levels): exact but for the
     /// odd texel a step off (another machine's float maths in the filter). With `HST_BAKE_LETTERS=1` it rewrites them.
     #[test]
     fn baked_sheets_are_current() {
         let bake_them = std::env::var("HST_BAKE_LETTERS").is_ok_and(|v| v == "1");
-        for (k, _) in BAKED {
-            let drawn = two_channels(sheet(k));
+        for (k, kana) in BAKED.iter().map(|b| (b.0, false)).chain(BAKED_KANA.iter().map(|b| (b.0, true))) {
+            let drawn = two_channels(if kana { kana_sheet(k) } else { sheet(k) });
             if bake_them {
-                let path = format!("{}/../hst/assets/fonts/letters-k{k}.bin", env!("CARGO_MANIFEST_DIR"));
+                let path = format!("{}/../hst/assets/fonts/letters-{}k{k}.bin", env!("CARGO_MANIFEST_DIR"), if kana { "kana-" } else { "" });
                 std::fs::write(&path, bake(&drawn)).unwrap();
                 continue;
             }
-            let read = baked(k);
+            let file = if kana { &BAKED_KANA } else { &BAKED }.iter().find(|b| b.0 == k).unwrap().1;
+            let read = read_baked(file, (drawn.width(), drawn.height()), drawn.texture_descriptor.mip_level_count);
             let dims = |i: &Image| (i.width(), i.height(), i.texture_descriptor.mip_level_count, i.texture_descriptor.format);
             assert_eq!(dims(&read), dims(&drawn), "{STALE}");
             let (a, b) = (read.data.as_ref().unwrap(), drawn.data.as_ref().unwrap());
@@ -251,6 +348,58 @@ mod tests {
             assert!(w[0].0 != w[1].0 || w[0].2 <= w[1].1, "{w:?} overlap");
         }
         assert!(cells.iter().all(|c| c.2 <= WIDE));
+    }
+
+    /// B1180: with kana, every katakana and ・ ー has its own cell in the block under the sheet, the sheet's own letters
+    /// where they were; without, none.
+    #[test]
+    fn kana_have_their_own_cells_under_the_sheet() {
+        let (plain, with) = (glyphs_for(false), glyphs_for(true));
+        assert!(kana_letters().chars().all(|c| !plain.map.contains_key(&c)));
+        assert!(plain.map.iter().all(|(c, at)| with.map.get(c) == Some(at)));
+        assert_eq!(plain.outlined, with.outlined);
+        let foot = 2.0 * plain.outlined;
+        let mut cells = Vec::new();
+        for c in kana_letters().chars() {
+            let &(x, y, a) = with.map.get(&c).unwrap_or_else(|| panic!("no {c}"));
+            // its outlined copy, `outlined` under it, inside the block too
+            assert!(y - PAD >= foot && y - PAD + 32.0 + 2.0 * PAD + with.outlined <= high(true) && x + a + PAD <= WIDE, "{c} at {x},{y}");
+            cells.push((y, x - PAD, x + a + PAD));
+        }
+        cells.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert!(cells.windows(2).all(|w| w[0].0 != w[1].0 || w[0].2 <= w[1].1), "kana cells overlap");
+    }
+
+    /// B1180: the sheet with kana is the sheet as ever, its levels each with the kana block's under them: エ inked
+    /// plain and outlined where [`glyphs`] puts it, and the sheet's part the same bytes as the sheet without kana.
+    #[test]
+    fn the_kana_sheet_holds_the_sheet_and_the_kana() {
+        let k = K / 2;
+        let (with, without) = (baked(k, true), baked(k, false));
+        let kf = k as f32;
+        assert_eq!((with.width(), with.height()), ((WIDE * kf) as u32, (high(true) * kf) as u32));
+        assert_eq!(with.texture_descriptor.mip_level_count, without.texture_descriptor.mip_level_count);
+        let (a, b) = (with.data.as_ref().unwrap(), without.data.as_ref().unwrap());
+        assert_eq!(a.len(), crate::mips::room(with.width(), with.height(), with.texture_descriptor.mip_level_count) / 2);
+        assert_eq!(a[..(without.width() * without.height() * 2) as usize], b[..(without.width() * without.height() * 2) as usize]);
+        let (x, y, adv) = glyphs_for(true).map[&'エ'];
+        // the coverage of the texel at (u, v) units, level 0
+        let cover = |u: f32, v: f32| a[(((v * kf) as u32 * with.width() + (u * kf) as u32) * 2 + 1) as usize];
+        // エ's middle stroke: across its middle at the cap's height
+        let inked = |top: f32| (0..adv as u32).any(|i| cover(x + i as f32, top + BASELINE - CAP / 2.0) > 128);
+        assert!(inked(y) && inked(y + glyphs_for(true).outlined), "エ plain and outlined");
+        assert_eq!(cover(x - PAD / 2.0, y + 2.0), 0, "the pad round it is clear");
+    }
+
+    /// B1180: words in either weight take a katakana from its kana font: エレノア comes out four letters wide.
+    #[test]
+    fn katakana_words_have_outlines() {
+        for font in [BOLD, super::super::menu_art::HEAVY] {
+            let font = ab_glyph::FontRef::try_from_slice(font).unwrap();
+            let one = text_path(&font, "エ").unwrap().bounds().width();
+            let name = text_path(&font, "エレノア").unwrap().bounds();
+            assert!(one > 500.0 && name.width() > 3.0 * one && name.top() < -600.0, "{:?}", name);
+        }
     }
 
     /// B644: the low-memory sheet is the same layout at half the scale: a quarter of the pixels, `H` still drawn where
