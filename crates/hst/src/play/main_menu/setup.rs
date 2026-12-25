@@ -96,6 +96,8 @@ pub(super) fn read_text(mut commands: Commands, args: Res<Args>, mut sheets: Res
     let mut art = std::mem::take(&mut sheets.art);
     let glyphs = super::super::glyph_sheet::glyphs().map.clone();
     let msg = disc_text::messages(&mut iso);
+    // B1179: every screen's character names, as this disc's select spells them
+    hst_data::names::load(&args.iso);
     let (cnf, bin) = (iso.read("SYSTEM.CNF").expect("SYSTEM.CNF"), iso.read("ZZBIN/MENU.BIN").expect("MENU.BIN"));
     let grades = hst_data::exe::Menu::new(&cnf, &bin).expect("supported disc").grades();
     let pc = iso.read("PCDATA/PCDATA.XB").expect("character archive on disc");

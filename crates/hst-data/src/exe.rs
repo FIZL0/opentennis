@@ -44,6 +44,9 @@ struct Layout {
     menu_size: usize,
     menu_load: u32,
     grades: u32,
+    /// B1179: where the MENU overlay keeps the character select's names, for a release whose menus have no text
+    /// table of their own (the US and European ones name them in it).
+    names: Option<u32>,
     /// The umpire's word countdowns exist for the Japanese language only (the US program's language 0xb).
     japanese_umpire_only: bool,
 }
@@ -61,6 +64,7 @@ const US: Layout = Layout {
     menu_size: 0x7_1e00,
     menu_load: 0x32_2d00,
     grades: 0x38_d310,
+    names: None,
     japanese_umpire_only: false,
 };
 
@@ -93,6 +97,7 @@ const JAPAN: Layout = Layout {
     menu_size: 0x7_a680,
     menu_load: 0x32_4900,
     grades: 0x39_1ed0,
+    names: Some(0x39_9940),
     japanese_umpire_only: true,
 };
 
@@ -112,6 +117,7 @@ const EUROPE: Layout = Layout {
     menu_size: 0x7_2780,
     menu_load: 0x33_7a00,
     grades: 0x3a_2970,
+    names: None,
     japanese_umpire_only: false,
 };
 
@@ -1032,5 +1038,23 @@ impl<'a> Menu<'a> {
         let l = self.release.layout();
         let o = (l.grades - l.menu_load) as usize;
         std::array::from_fn(|c| self.bin[o + 5 * c..o + 5 * c + 5].try_into().unwrap())
+    }
+
+    /// B1179: the character select's name for each character (0..13) as the overlay spells them (Shift-JIS, without
+    /// the text's leading colour code), on a release that keeps them here; `None` on the others.
+    pub fn names(&self) -> Option<[Vec<u8>; 14]> {
+        let l = self.release.layout();
+        let mut o = (l.names? - l.menu_load) as usize;
+        let mut out: [Vec<u8>; 14] = Default::default();
+        for name in &mut out {
+            // each name sits on its own run of zero padding
+            while *self.bin.get(o)? == 0 {
+                o += 1;
+            }
+            let end = o + self.bin.get(o..)?.iter().position(|&b| b == 0)?;
+            *name = self.bin[o..end].strip_prefix(b"\x07\x7f").unwrap_or(&self.bin[o..end]).to_vec();
+            o = end;
+        }
+        Some(out)
     }
 }

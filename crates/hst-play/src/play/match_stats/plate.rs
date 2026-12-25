@@ -15,9 +15,8 @@ pub(super) const HEAD_RIBBON: [f32; 2] = [40.0, 26.0];
 /// F134b: as tall as the ribbon's room (was 16), so a name reads.
 const HEAD_LINE: f32 = 20.0;
 
-/// The disc's characters by the select's order, as the character select names them.
-const CHARACTERS: [&str; 14] =
-    ["Ashley", "Cody", "Jun", "Kaito", "Momoko", "JJ", "Carol", "Big Chief", "Miranda", "Kent", "Lola", "Will", "Gloria", "Suzuki"];
+/// The disc's characters by the select's order, as the disc's own character select names them (B1179).
+use hst_data::names::SHOWN as CHARACTERS;
 
 /// A name's lines as set ([`name_tags::fit`]): their picture's size (disc px), the words' top in it and the lines'
 /// height together.
@@ -119,6 +118,7 @@ pub(in crate::play) fn character(args: &Args, mods: Option<&crate::mods::MatchMo
         Some(m) => m.name.clone(),
         None => {
             let c = args.chars.get(i).copied().unwrap_or([6, 1, 2, 3][i.min(3)]);
+            hst_data::names::load(&args.iso);
             CHARACTERS.get(c).copied().unwrap_or("?").to_string()
         }
     }
