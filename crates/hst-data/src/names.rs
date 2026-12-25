@@ -258,16 +258,15 @@ mod tests {
     fn shown_follows_the_loaded_disc() {
         load("/nonexistent/disc.iso");
         assert_eq!(*SHOWN, US);
-        let pal = crate::fixture::path("fixtures/discs/SCES-54535.iso");
-        if !pal.exists() {
-            return eprintln!("skipped: no fixtures/discs/SCES-54535.iso");
-        }
-        load(pal.to_str().unwrap());
-        assert_eq!((SHOWN[0], SHOWN[1], SHOWN[7], SHOWN[9]), ("Yelena", "Yuki", "Rock Bull", "Ryu"));
-        let jp = crate::fixture::path("fixtures/discs/SCPS-15113.iso");
-        if jp.exists() {
-            load(jp.to_str().unwrap());
-            assert_eq!((SHOWN[0], SHOWN[6], SHOWN[11]), ("Erenoa", "Kyaroru", "Wiru"));
+        let discs = [("fixtures/discs/SCES-54535.iso", [0, 1, 7, 9], ["Yelena", "Yuki", "Rock Bull", "Ryu"]), ("fixtures/discs/SCPS-15113.iso", [0, 1, 6, 11], ["Erenoa", "Yuki", "Kyaroru", "Wiru"])];
+        for (file, at, want) in discs {
+            let path = crate::fixture::path(file);
+            if !path.exists() {
+                eprintln!("skipped: no {file}");
+                continue;
+            }
+            load(path.to_str().unwrap());
+            assert_eq!(at.map(|c| SHOWN[c]), want, "{file}");
         }
     }
 }
