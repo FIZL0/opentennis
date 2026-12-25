@@ -48,7 +48,7 @@ pub fn load(path: &str) {
     if loaded.as_ref().is_some_and(|(p, _)| p == path) {
         return;
     }
-    let shown = Iso::open(path).ok().and_then(|mut iso| read(&mut iso)).map_or_else(|| US.map(String::from), |names| names);
+    let shown = Iso::open(path).ok().and_then(|mut iso| read(&mut iso)).unwrap_or_else(|| US.map(String::from));
     let same = loaded.as_ref().is_some_and(|(_, s)| *s == shown) || (loaded.is_none() && shown == US);
     if !same {
         // a few times a run at most (a disc switch): the old ones are kept, so a name already handed out stays valid
