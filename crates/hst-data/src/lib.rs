@@ -14,6 +14,7 @@ pub mod discs;
 pub mod mdl;
 pub mod mor;
 pub mod mtl;
+pub mod names;
 pub mod noi;
 pub mod snd;
 pub mod texhash;

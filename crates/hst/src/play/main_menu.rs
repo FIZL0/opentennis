@@ -1413,8 +1413,8 @@ const MODE_FILL: [[f32; 3]; 5] = [[110.0, 55.0, 80.0], [30.0, 92.0, 110.0], [118
 /// The player cards' fills (1P pink, 2P orange, 3P blue, 4P green), darker than [`COLOURS`]' words.
 const CARD_FILL: [[f32; 3]; 4] = [[104.0, 52.0, 72.0], [104.0, 66.0, 26.0], [22.0, 46.0, 66.0], [38.0, 52.0, 18.0]];
 const STYLE_NAMES: [&str; 4] = ["All-round Player", "Baseline Player", "Net Player", "Big Server"];
-/// By character, as the disc's name sheet.
-pub(in crate::play) const CHAR_NAMES: [&str; CHARS] = ["Ashley", "Cody", "Jun", "Kaito", "Momoko", "JJ", "Carol", "Big Chief", "Miranda", "Kent", "Lola", "Will", "Gloria", "Suzuki"];
+/// By character, as the disc's own select names them (B1179: read from the disc, `read_text`).
+pub(in crate::play) use hst_data::names::SHOWN as CHAR_NAMES;
 /// By rank, as `Confirmation_04`'s titles (nine to a column).
 const RANK_NAMES: [&str; 17] = [
     "Tennis Lv 5",
