@@ -276,3 +276,35 @@ fn roster_drag_scrolls_without_picking() {
     play(&mut m, Some((TouchPhase::Ended, x, y + 150.0)));
     assert_eq!((m.scroll[0], m.players[0].ready), (0, false), "back at the top");
 }
+
+/// B1181: a quick flick whose finger goes down and lifts in the same frame, 60 px up from row 5, scrolls the list
+/// (two rows down) and presses nothing.
+#[test]
+fn a_flick_inside_one_frame_scrolls_and_presses_nothing() {
+    let (mut app, win) = app(rows());
+    for (phase, y) in [(TouchPhase::Started, 205.0), (TouchPhase::Ended, 145.0)] {
+        app.world_mut().write_message(TouchInput { phase, position: Vec2::new(400.0, y), window: win, force: None, id: 7 });
+    }
+    let mut acts = frame(&mut app, win, None);
+    for _ in 0..60 {
+        acts.extend(frame(&mut app, win, None));
+    }
+    assert!(!acts.iter().any(|(a, _)| matches!(a, Act::Row(..))), "{acts:?}");
+    let steps: Vec<i32> = acts.iter().flat_map(|(a, _)| steps_of(a)).collect();
+    assert!(!steps.is_empty() && steps.iter().all(|&s| s == 1), "{acts:?}");
+}
+
+/// B1181: a flick no frame saw move while the finger was down (down one frame, lifted 60 px up the next) scrolls
+/// and presses nothing.
+#[test]
+fn a_flick_seen_only_at_the_lift_scrolls_and_presses_nothing() {
+    let (mut app, win) = app(rows());
+    let mut acts = frame(&mut app, win, Some((TouchPhase::Started, 400.0, 205.0)));
+    acts.extend(frame(&mut app, win, Some((TouchPhase::Ended, 400.0, 145.0))));
+    for _ in 0..60 {
+        acts.extend(frame(&mut app, win, None));
+    }
+    assert!(!acts.iter().any(|(a, _)| matches!(a, Act::Row(..))), "{acts:?}");
+    let steps: Vec<i32> = acts.iter().flat_map(|(a, _)| steps_of(a)).collect();
+    assert!(!steps.is_empty() && steps.iter().all(|&s| s == 1), "{acts:?}");
+}

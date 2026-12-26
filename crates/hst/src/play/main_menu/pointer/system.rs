@@ -24,6 +24,8 @@ pub(in crate::play::main_menu) struct State {
     /// B1078: the finger's drag (none until it goes past `fling::SLOP_DRAG`), and a flicked list still going.
     drag: Option<fling::Drag>,
     fling: Option<fling::Fling>,
+    /// B1181: when the finger went down (the frame before the one that saw it: it touched some time in between).
+    down_at: f32,
 }
 
 /// B597: how far (448-high px) the mouse moves with the button held before a card's press is a drag, not a click.
@@ -51,6 +53,7 @@ pub(in crate::play) fn pointer(
     window: Query<&Window, With<PrimaryWindow>>,
     (mut mouse, mut focus): (ResMut<ButtonInput<MouseButton>>, Option<MessageReader<bevy::window::WindowFocused>>),
     touches: Res<Touches>,
+    mut touch_events: MessageReader<bevy::input::touch::TouchInput>,
     mut wheel: MessageReader<MouseWheel>,
     hits: Res<Hits>,
     time: Res<Time>,
@@ -100,6 +103,8 @@ pub(in crate::play) fn pointer(
         Some(Act::Cell(p, _) | Act::Grid(p) | Act::Section(p, _) | Act::Page(p, _)) => Some(p),
         _ => None,
     };
+    // B1181: where each finger lifted this frame
+    let lifts: Vec<(u64, Vec2)> = touch_events.read().filter(|e| e.phase == bevy::input::touch::TouchPhase::Ended).map(|e| (e.id, e.position)).collect();
     // touch
     for t in touches.iter_just_pressed() {
         if st.finger.is_none() {
@@ -107,6 +112,7 @@ pub(in crate::play) fn pointer(
             let stops = st.fling.take().is_some();
             st.finger = Some((t.id(), t.position(), t.position(), stops));
             st.drag = None;
+            st.down_at = now - time.delta_secs();
             *at_now = Some(((t.position() - off) / size, aspect));
             let a = tap(t.position());
             // F31a: a finger on a player card the Ready to play? screen can move: a drag carries it
@@ -156,6 +162,24 @@ pub(in crate::play) fn pointer(
             if let Some((p, Some(_))) = st.finger_card.take() {
                 let gone = touches.iter_just_canceled().any(|t| t.id() == *id);
                 out(Some(Act::Land(p, menu_at(if gone { *start } else { *last }))), true);
+            }
+            // B1181: a lift SLOP_DRAG or more from where the finger went down is a drag (a flick, fast), never a tap,
+            // even when no frame saw it move while down (down and up in one frame, or no move between)
+            // (from the lift's own event: `Touches` keeps the last position it saw pressed)
+            let lift = touches.iter_just_released().any(|t| t.id() == *id).then(|| lifts.iter().rev().find(|l| l.0 == *id).map(|l| l.1)).flatten();
+            if let Some(end) = lift.filter(|_| !*dragged) {
+                let moved = (end - *start) / size.y * 448.0;
+                if moved.length() >= fling::SLOP_DRAG {
+                    *dragged = true;
+                    if st.finger_card.is_none() {
+                        let target = column(at(*start, SLOP_TOUCH)).map_or(fling::Target::List, fling::Target::Column);
+                        let mut d = fling::Drag::new(target, fling::pitch(&hits.0, target, aspect, k), moved, st.down_at, ((*start - off) / size, aspect, k));
+                        for a in d.to(moved, now) {
+                            out(Some(a), true);
+                        }
+                        st.drag = Some(d);
+                    }
+                }
             }
             // B1078: a drag let go while moving leaves the list going
             let lifted = touches.iter_just_released().any(|t| t.id() == *id);
