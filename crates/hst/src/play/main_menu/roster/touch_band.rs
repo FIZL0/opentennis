@@ -150,8 +150,8 @@ pub(super) fn strip(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
     let cw = if m.touch_controls(p, mine) {
         let cw = (4.0 * MIN_TAP - edge).min(w * 0.62);
         let ch = STRIP_ROW * PY;
-        // the taps fill the card between its header and its grid
-        let tap = [y - PAD * PY, h + (PAD + ROW_GAP) * PY];
+        // the taps end a little into the grid and reach up over the header's edge, short of its buttons
+        let tap = [y + h + (ROW_GAP + 4.5) * PY - MIN_TAP, MIN_TAP];
         controls(d, v, text, p, Row { at: [x + w - cw, y + (h - ch) / 2.0, cw, ch], right: x + w + edge, left: x, tap });
         cw
     } else {

@@ -26,7 +26,7 @@ fn taps(m: &Menu) -> Vec<[f32; 4]> {
     let acts = [pointer::press(|k| k.prev = true), pointer::press(|k| k.next = true), pointer::press(|k| k.hand = true), pointer::press(|k| k.card = true)];
     acts.iter()
         .map(|a| {
-            let all: Vec<_> = hs.iter().filter(|h| h.act == *a && h.rect[1] + h.rect[3] <= grid[1] + 1e-3).map(|h| h.rect).collect();
+            let all: Vec<_> = hs.iter().filter(|h| h.act == *a && h.rect[1] < grid[1] - 1e-3).map(|h| h.rect).collect();
             assert_eq!(all.len(), 1, "one tap for {a:?}: {all:?}");
             all[0]
         })
@@ -38,10 +38,10 @@ fn quads(m: &Menu, mods: usize) -> Vec<Quad> {
 }
 
 /// Whole and slim, singles and doubles, the four taps stand side by side on the card, `<` leftmost, none over
-/// another. In the whole band each is `MIN_TAP` high, and wide too with two cards; four cards on a phone or tablet have no
-/// room for that, so they share the row. In the slim strip they take all the height between the header and the grid.
+/// another or the header's buttons. Each is `MIN_TAP` high (44 pt), and as wide with two cards; four cards on a phone
+/// or tablet have no room for that, so they share the row, seven tenths of it at least.
 #[test]
-fn the_controls_are_finger_sized() {
+fn the_controls_are_finger_sized_or_share_the_row() {
     for size in SIZES {
         for doubles in [false, true] {
             for slim in [false, true] {
@@ -58,9 +58,17 @@ fn the_controls_are_finger_sized() {
                 for t in &ts {
                     assert!(t[0] >= at.card[0] - 1e-3 && t[0] + t[2] <= at.card[0] + at.card[2] + 1e-3, "on the card: {what}");
                     assert!(doubles || t[2] >= MIN_TAP - 1e-3, "a finger wide: {what}");
-                    assert!(t[2] >= 20.0, "never a sliver: {what}");
-                    assert!(slim || t[3] >= MIN_TAP - 1e-3, "a finger high: {what}");
-                    assert!(!slim || t[3] >= at.top[3], "as high as the strip: {what}");
+                    assert!(t[2] >= 0.7 * MIN_TAP, "never a sliver: {what}");
+                    assert!(t[3] >= MIN_TAP - 1e-3, "a finger high: {what}");
+                    let pt = |u: f32| u * size.y * Settings::default().menu_scale_on(size.y, true) / 448.0;
+                    assert!(pt(t[3]) >= 43.9 && (doubles || pt(t[2]) >= 43.9), "44 pt on the screen: {what}");
+                    // (Rename and Leave; the header's own tap runs to its foot, and the strip's share that edge)
+                    let foot = at.card[1] + BAND * PY;
+                    for h in hits(&m).0.iter().filter(|h| h.rect[1] + h.rect[3] < foot - 1.0) {
+                        let r = h.rect;
+                        let apart = r[0] + r[2] <= t[0] || t[0] + t[2] <= r[0] || r[1] + r[3] <= t[1] + 1e-3;
+                        assert!(apart, "off the header's {r:?}: {what}");
+                    }
                 }
             }
         }
@@ -109,27 +117,59 @@ fn the_slim_strip_has_the_face_and_tier() {
     }
 }
 
-/// Each tap does its button's work, and a character with one costume has no `<` `>` taps.
+/// The act under a finger at the middle of `r`: the topmost hit there.
+fn touch(m: &mut Menu, r: [f32; 4]) {
+    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    let on = |b: [f32; 4]| x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3];
+    let act = hits(m).0.iter().rev().find(|h| on(h.rect)).expect("a tap there").act;
+    m.point(Dev::Keys, act, true);
+}
+
+/// A finger on each control, whole and slim, does its button's work; a character with one costume has no `<` `>` taps.
 #[test]
 fn the_taps_work() {
+    for slim in [false, true] {
+        let mut m = roster(SIZES[0], false);
+        m.put(0, Some(Who::Disc(0)));
+        if slim {
+            assert!(m.scroll_by(0, 1));
+        }
+        assert_eq!(m.card_columns(0).slim, slim);
+        let [prev, next, hand, star] = taps(&m)[..] else { panic!("four taps") };
+        let was = m.players[0].costume;
+        touch(&mut m, next);
+        assert_ne!(m.players[0].costume, was, "slim {slim}: > steps the costume");
+        touch(&mut m, prev);
+        assert_eq!(m.players[0].costume, was, "slim {slim}: < steps it back");
+        let text = text_with_mods(40);
+        let side = m.hand(&text, 0);
+        touch(&mut m, hand);
+        assert_eq!(m.hand(&text, 0), -side, "slim {slim}: the hand swaps");
+        let cell = m.grid_cell(0).unwrap();
+        let fav = m.favorite(cell);
+        touch(&mut m, star);
+        assert_ne!(m.favorite(cell), fav, "slim {slim}: the star toggles the favorite");
+    }
     let mut m = roster(SIZES[0], false);
-    m.put(0, Some(Who::Disc(0)));
-    let was = m.players[0].costume;
-    m.point(Dev::Keys, pointer::press(|k| k.next = true), true);
-    assert_ne!(m.players[0].costume, was, "> steps the costume");
-    m.point(Dev::Keys, pointer::press(|k| k.prev = true), true);
-    assert_eq!(m.players[0].costume, was, "< steps it back");
     m.put(0, Some(Who::Mod(0)));
     let grid = m.card_columns(0).parts(0).grid;
     let steps = |a: Act| hits(&m).0.iter().any(|h| h.act == a && h.rect[1] < grid[1]);
     assert!(!steps(pointer::press(|k| k.prev = true)) && !steps(pointer::press(|k| k.next = true)), "one costume: nothing to step");
 }
 
-/// Off touch the card keeps its pills with their key caps.
+/// Off touch the card keeps its pills: the costume's and the hand's taps are in the pills' box, and no star.
 #[test]
 fn off_touch_the_pills_stay() {
     let mut m = roster(SIZES[1], false);
     assert!(m.touch_controls(0, true));
     m.grid = Grid::fit_at(16.0 / 9.0, 1.0);
     assert!(!m.touch_controls(0, true));
+    let at = m.card_columns(0).parts(0);
+    let hs = hits(&m).0;
+    for a in [pointer::press(|k| k.next = true), pointer::press(|k| k.hand = true)] {
+        let r = hs.iter().find(|h| h.act == a).unwrap_or_else(|| panic!("the pill's {a:?}")).rect;
+        assert!(r[1] >= at.pills[1] - 4.0 && r[1] + r[3] <= at.pills[1] + at.pills[3] + 4.0, "{a:?} {r:?} in the pills {:?}", at.pills);
+    }
+    let star = pointer::press(|k| k.card = true);
+    assert!(!hs.iter().any(|h| h.act == star && h.rect[1] < at.grid[1] - 1e-3), "no star over the grid");
 }
