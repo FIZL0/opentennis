@@ -14,17 +14,18 @@ fn the_seats_words_are_whole_beside_the_pills() {
     for (aspect, n) in [(16.0 / 9.0, 2), (16.0 / 9.0, 4), (4.0 / 3.0, 4)] {
         let head = columns(Grid::fit(aspect).view, n).parts(0).head;
         assert!(head[3] <= 36.0 * PY + 1e-3, "slim: {head:?}");
-        for words in ["Keyboard", "Controller 4", "COM - Lv 5"] {
-            for (side, glyph) in sides {
+        for words in ["Keyboard", "Controller 4", "COM - Lv 5", "< Pro - All-court >"] {
+            // online a player's own card has their device's icons after the words
+            for ((side, glyph), tail) in sides.into_iter().flat_map(|s| [(s, 0.0), (s, super::super::card::ICONS_W * PX)]) {
                 let mut d = Draw { out: Vec::new(), text: &text, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
-                let naming = (!words.starts_with("COM")).then_some((None, "N"));
-                let line = seat_band(&mut d, &seat(0), head, true, 3, None, words, "", side, glyph, false, naming, 0.0);
-                let at = format!("{aspect} {n}P {words:?} {side:?}");
+                let naming = (words.starts_with(['K', 'C']) && !words.starts_with("COM")).then_some((None, "N"));
+                let line = seat_band(&mut d, &seat(0), head, true, 3, None, words, "", side, glyph, false, naming, tail);
+                let at = format!("{aspect} {n}P {words:?} {side:?} {tail}");
                 assert!(line.right - line.left >= d.width(words, LINE_MIN * PY) - 1e-3, "{at}: cut: {line:?}");
                 // everything right of the words' start that isn't the words is a pill's: clear of them, in the header
                 let pills = d.out.iter().filter(|q| q.tex != Tex::Font && q.dst[2] < head[2] * 0.9);
                 for q in pills {
-                    assert!(q.dst[0] >= line.right && q.dst[0] + q.dst[2] <= head[0] + head[2], "{at}: a pill {:?} on the words {line:?}", q.dst);
+                    assert!(q.dst[0] >= line.right + tail - 1e-3 && q.dst[0] + q.dst[2] <= head[0] + head[2], "{at}: a pill {:?} on the words {line:?}", q.dst);
                 }
             }
         }
