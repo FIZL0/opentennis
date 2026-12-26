@@ -12,7 +12,7 @@ On a touch screen, the character select's card had < and > over the portrait, an
 
 ## Choice
 
-Each tap area is MIN_TAP (44 pt) high across the whole card, and 44 pt wide with two cards. With four cards the row is too short for four 44 pt wide taps, so they share it: about 37 pt wide on an 874x402 phone, about 33 pt on a 1024x768 tablet. The previous Favorite button's test required 44 pt there. That test now allows 0.7 of MIN_TAP for four cards under 1200 px wide.
+With the card's top whole, each tap area is MIN_TAP (44 pt) high, and 44 pt wide with two cards. With four cards the row is too short for four 44 pt wide taps, so they share it: about 37 pt wide on an 874x402 phone, about 33 pt on a 1024x768 tablet. The previous Favorite button's test required 44 pt there. That test now allows 0.7 of MIN_TAP for four cards under 1200 px wide.
 
 In the slim strip the taps are as high as the space between header and list. They are not a full guaranteed 44 pt.
 
