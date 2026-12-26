@@ -24,8 +24,10 @@ mod tier;
 pub(super) mod lab;
 // F135a: the touch screen's Favorite button on the card
 mod fav_button;
-// F136: on a touch screen, the card's slim strip while its grid is scrolled, the costume's < and > buttons
+// F136: on a touch screen, the card's slim strip while its grid is scrolled
 mod touch_band;
+// F154c: a touch card's costume stepper, hand and Favorite in one row
+mod touch_controls;
 // B1160: the touch screen's seat says Touch
 mod seat_name;
 // B854: a doubles cup's team names over their pairs
@@ -149,6 +151,8 @@ pub(super) struct Columns {
     slim: bool,
     /// F154b: whether the full cards are wide ones ([`WIDE_CARD`]): their top in three zones across.
     wide: bool,
+    /// F154c: on a touch screen: a wide card's middle zone has room for the touch controls (`touch_controls`).
+    touch: bool,
 }
 
 /// The parts of a player's column.
@@ -232,7 +236,7 @@ pub(super) fn columns_stepped(view: [f32; 4], n: usize, compact: [bool; 4], step
     let rows = (((room + gy) / (th + gy)) as usize).max(1);
     let grid = room.max(rows as f32 * (th + gy) - gy) + HEADING * PY + gy;
     let whole = room >= th - 1e-3;
-    Columns { n, cols, rows, tile: [tw, th], gap: [gx, gy], first: [l + MARGIN * PX, top, w, h], xs, ys, grid, foot: foot * PY, whole, slim: false, wide }
+    Columns { n, cols, rows, tile: [tw, th], gap: [gx, gy], first: [l + MARGIN * PX, top, w, h], xs, ys, grid, foot: foot * PY, whole, slim: false, wide, touch: false }
 }
 
 /// F154b: a full card's top row's height (mockup px).
@@ -241,6 +245,11 @@ fn band_h(wide: bool) -> f32 {
 }
 
 impl Columns {
+    /// F154c: the columns on a touch screen.
+    pub(super) fn touched(self) -> Self {
+        Self { touch: true, ..self }
+    }
+
     /// Player `p`'s column.
     pub fn parts(&self, p: usize) -> Parts {
         let [top, h] = self.ys[p.min(3)];
@@ -261,6 +270,9 @@ impl Columns {
             let (tw, gap) = ((WIDE_THUMB * PX).min(iw * 0.38), ZONE_GAP * PX);
             let rest = iw - tw - 2.0 * gap;
             let sw = (rest / 2.0).min(WIDE_STATS * PX);
+            // F154c: the touch controls' room, from the zones beside them
+            let more = if self.touch { (touch_controls::info_w(gap) - (rest - sw)).clamp(0.0, iw * 0.2) } else { 0.0 };
+            let (tw, sw, rest) = (tw - more * 0.6, sw - more * 0.4, rest + more * 0.6);
             preview = [ix, ty, tw, th];
             info = [ix + tw + gap, ty, rest - sw, th];
             pills = [info[0], ty + WIDE_PILLS_Y * PY, info[2], (2.0 * PILL + WIDE_PILLS_GAP) * PY];
@@ -716,7 +728,6 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
             d.q(Tex::Preview(p), super::previews::FIT, [px, py, pw, ph], WHITE, 128.0);
         }
         tier::draw(d, strip, at.preview);
-        touch_band::costume_arrows(d, m, p, at.preview, lift, mine);
     }
     if icons {
         // M95 (M120): online, this machine's platform and input after the header's device line, as the other players'
@@ -731,7 +742,11 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // the pills: the costume (L1 / R1) on the left, the hand (Select) on the right
     // B799: off a computer player's card face, the costume and hand of the cursor picking for it (what ✕ sets)
     let view = m.cursor_view(p);
-    pills(d, view.as_ref().unwrap_or(m), text, bind, p, at.pills, mine);
+    if m.touch_controls(p, mine) {
+        touch_controls::controls(d, view.as_ref().unwrap_or(m), text, p, c.control_row(p));
+    } else {
+        pills(d, view.as_ref().unwrap_or(m), text, bind, p, at.pills, mine);
+    }
     meters(d, if hidden { None } else { Some(super::played_grades::played(m, text, p, fm.who(p))) }, at.stats, METER_ROW);
     if c.slim {
         d.out.truncate(band_from.0);
@@ -739,7 +754,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         if face_hidden {
             touch_band::tap_prompt(d, at.top, s.soft);
         } else {
-            touch_band::strip(d, m, text, bind, p, at.top, &name, strip.map(|s| s.style[0]), s.soft, mine);
+            touch_band::strip(d, m, text, bind, p, at.top, &name, strip.and_then(|s| s.tier), mine);
         }
         if icons {
             device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), line, &s, solid);
@@ -853,15 +868,15 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         fw -= rw + 8.0 * PX;
     }
     fw -= touch_band::confirm(d, m, &s, p, at.foot, mine);
-    // B1161: the Favorite button left of Confirm, off the model
-    if active {
-        fw -= fav_button::fav_button(d, m, p, [fx, fy, fw, fh], mine);
-    }
     fw = super::handicap::pill(d, m, p, [fx, fy, fw, fh]);
     let fs = 12.0 * PY;
     let [long, short] = tabs::foot(view.as_ref().unwrap_or(m), p);
-    let line = if d.width(&long, fs) <= fw { long } else { short };
-    // B1161: left out where the buttons leave no room to read it (squeezed past three quarters)
+    let mut line = if d.width(&long, fs) <= fw { long } else { short };
+    // F154c: beside a touch card's Confirm, the place alone ("5 of 15") where the cast's size has no room
+    if d.width(&line, fs) * 0.75 > fw && let Some((place, _)) = line.split_once(" · ") {
+        line = place.to_string();
+    }
+    // B1161: left out where the button leaves no room to read it (squeezed past three quarters)
     if d.width(&line, fs) * 0.75 > fw {
         return;
     }

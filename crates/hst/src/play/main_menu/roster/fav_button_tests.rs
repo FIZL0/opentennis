@@ -42,8 +42,12 @@ fn card_favorite_button_is_off_the_model() {
             let fav = fav.unwrap_or_else(|| panic!("{size} doubles {doubles}: a Favorite button"));
             let r = fav.rect;
             assert!(!overlap(r, at.preview), "{size} doubles {doubles}: the Favorite button {r:?} over the model {:?} (card {:?} top {:?} grid {:?} foot {:?} confirm {})", at.preview, at.card, at.top, at.grid, at.foot, m.confirm_button(0, true));
-            assert!(r[2] >= MIN_TAP - 1e-3 && r[3] >= MIN_TAP - 1e-3, "{size} doubles {doubles}: a finger's tap: {r:?}");
+            // F154c: four cards on a phone or tablet have no room for four taps `MIN_TAP` wide: they share the row
+            let wide = if doubles && size.x < 1200.0 { 0.7 * MIN_TAP } else { MIN_TAP };
+            assert!(r[2] >= wide - 1e-3 && r[3] >= MIN_TAP - 1e-3, "{size} doubles {doubles}: a finger's tap: {r:?}");
             let c = at.card;
+            // F154c: in the block above the grid, not the footer
+            assert!(r[1] + r[3] <= at.grid[1] + 1e-3, "{size} doubles {doubles}: over the grid {:?}: {r:?}", at.grid);
             assert!(r[0] >= c[0] - 1e-3 && r[0] + r[2] <= c[0] + c[2] + 1e-3 && r[1] + r[3] <= c[1] + c[3] + 1e-3, "{size} doubles {doubles}: on the card {c:?}: {r:?}");
             let cell = m.grid_cell(0).expect("a character under the cursor");
             let was = m.favorite(cell);

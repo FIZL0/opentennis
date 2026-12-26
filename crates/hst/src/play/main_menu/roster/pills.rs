@@ -85,14 +85,12 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
         key(d, dev, Select, &sel, [cx, y + (ph - gh) / 2.0], gh);
     }
     // F6 / B800: a computer player's pill on Random takes taps too (its difficulty, Random)
-    // F136: on a touch screen the costume's own < and > buttons take these taps (`touch_band`)
-    let halves = !m.costume_arrows(p, mine);
-    if halves && mine && !pl.ready && pl.random && m.com_on_random(p) {
+    if mine && !pl.ready && pl.random && m.com_on_random(p) {
         d.hit([cb[0], cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.prev = true));
         d.hit([cb[0] + cb[2] / 2.0, cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.next = true));
     }
     if mine && !pl.ready && !pl.random {
-        if !one && halves {
+        if !one {
             d.hit([cb[0], cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.prev = true));
             d.hit([cb[0] + cb[2] / 2.0, cb[1], cb[2] / 2.0, ph], pointer::press(|k| k.next = true));
         }
@@ -102,7 +100,7 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
 
 /// B306: a T-shirt drawn from quads in `rgb` with an ink outline, filling `[x, y, w, h]`: the body, two sleeves
 /// tilted out, a neck cut out in the pill's colour `bg`.
-fn shirt(d: &mut Draw, [x, y, w, h]: [f32; 4], rgb: [f32; 3], bg: [f32; 3]) {
+pub(super) fn shirt(d: &mut Draw, [x, y, w, h]: [f32; 4], rgb: [f32; 3], bg: [f32; 3]) {
     const INK: [f32; 3] = [15.0; 3];
     let parts = [
         ([x + w * 0.24, y + h * 0.1, w * 0.52, h * 0.9], 0.0),

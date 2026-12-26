@@ -1,14 +1,14 @@
 //! F136: the roster on a touch screen. A player's card whose grid is scrolled down from its top folds its top band
-//! (the thumbnail, the stats, the pills) into a slim strip (the character's name and style, the costume and hand
-//! pills), and the grid takes the room; scrolled back to the top, the band is whole again. The costume's < and > are
-//! two buttons of their own over the thumbnail's bottom corners, each taking a finger's tap (`MIN_TAP`), in place of
-//! the costume pill's two halves.
+//! (the thumbnail, the stats, the controls) into a slim strip (F154c: the character's face, name and skill tier, and the
+//! same controls, `touch_controls`), and the grid takes the room; scrolled back to the top, the band is whole again.
 
 use super::super::tap_area::MIN_PT;
+use super::touch_controls::{Row, controls};
 use super::*;
 
-/// The slim strip's height (mockup px at 720 lines): one pill's row and a little.
-const STRIP: f32 = PILL + 4.0;
+/// The slim strip's height and its controls' (mockup px at 720 lines).
+const STRIP: f32 = 34.0;
+const STRIP_ROW: f32 = 24.0;
 
 /// The least tap area each way in menu units: `MIN_PT` logical px on a phone at its Auto Menu Size (which gives the
 /// 448 units `PHONE_SCREEN` px, so this is the same on every phone), more than that on a tablet's bigger glass.
@@ -137,64 +137,54 @@ impl Menu {
     pub(super) fn confirm_room(&self, p: usize, c: &Columns, mine: bool) -> Option<Columns> {
         self.confirm_button(p, mine).then(|| (*c).confirming())
     }
-
-    /// Whether player `p`'s card has the costume's < and > buttons: played by touch, this machine's taps pick for it
-    /// (`mine`), not ready, a costume to step to (a computer player on Random: its difficulty), and the band whole (the
-    /// slim strip's costume pill takes the taps in its two halves, as off touch).
-    pub(super) fn costume_arrows(&self, p: usize, mine: bool) -> bool {
-        let pl = self.players[p];
-        let steps = if pl.random { self.com_on_random(p) } else { self.costumes(self.who(p)) > 1 };
-        mine && self.settings_pill_room() && !pl.ready && steps && !self.slim_card(p, &self.columns())
-    }
 }
 
-/// The costume's < and > over the bottom corners of player `p`'s thumbnail `[x, y, w, h]`, when the card has them: a
-/// round button each, a tap what L1 / R1 do. Each takes taps in `MIN_TAP` each way round its middle, the two kept
-/// apart at the thumbnail's middle: on a thumbnail narrower than both, out past its side (over the card's edge,
-/// the grades or the costume pill's end, which take no taps then). `lift`: the height of the thumbnail's play style and tier strip (F154a), which the
-/// buttons stand over.
-pub(super) fn costume_arrows(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4], lift: f32, mine: bool) {
-    if !m.costume_arrows(p, mine) {
+/// The slim strip in `top` (a card's top band, folded) of player `p`'s character `name`: its face, name and skill tier
+/// (`tier`: none for a mod or Random; under the name on a card too narrow for them side by side) on the left, the touch
+/// controls on the right. A card without the controls (a real controller's) has its pills there.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn strip(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usize, [x, y, w, h]: [f32; 4], name: &str, tier: Option<usize>, mine: bool) {
+    let view = m.cursor_view(p);
+    let v = view.as_ref().unwrap_or(m);
+    let edge = PAD * PX;
+    let cw = if m.touch_controls(p, mine) {
+        let cw = (4.0 * MIN_TAP - edge).min(w * 0.62);
+        let ch = STRIP_ROW * PY;
+        // the taps fill the card between its header and its grid
+        let tap = [y - PAD * PY, h + (PAD + ROW_GAP) * PY];
+        controls(d, v, text, p, Row { at: [x + w - cw, y + (h - ch) / 2.0, cw, ch], right: x + w + edge, left: x, tap });
+        cw
+    } else {
+        let (pw, ph) = ((w * 0.6).min(w - 40.0 * PX).max(0.0), PILL * PY);
+        pills(d, v, text, bind, p, [x + w - pw, y + (h - ph) / 2.0, pw, ph], mine);
+        pw
+    };
+    // the face, square on screen
+    let (fh, gap) = (h - 4.0 * PY, 6.0 * PX);
+    let fw = fh * PX / PY;
+    let face = [x, y + (h - fh) / 2.0, fw, fh];
+    rounded(d, face, 8.0, seat(p).tile, 128.0);
+    let (tex, src) = tile_face(m.grid_cell(p));
+    d.q(tex, src, [face[0] + PX, face[1] + PY, fw - 2.0 * PX, fh - 2.0 * PY], WHITE, 128.0);
+    d.out.last_mut().unwrap().round = [7.0 * PX; 4];
+    let nx = x + fw + gap;
+    let room = (w - cw - fw - 2.0 * gap).max(0.0);
+    let ns = NAME_S * PY;
+    let Some(t) = tier else {
+        d.text(&ellipsis(d, name, ns, room), nx, y + (h - ns) / 2.0, ns, hex(look::INK));
+        return;
+    };
+    let (tw, th) = tier::mini_size(d);
+    if d.width(name, ns) + gap + tw <= room {
+        d.text(name, nx, y + (h - ns) / 2.0, ns, hex(look::INK));
+        tier::mini(d, t, [nx + d.width(name, ns) + gap, y + (h - th) / 2.0, tw, th]);
         return;
     }
-    // as big as the Favorite button over the same thumbnail, within the thumbnail's halves
-    let s = (30.0 * PY).max(28.0).min(w / 2.0 - 6.0 * PX).min(h * 0.4);
-    let (inset, by) = (4.0 * PX, y + h - lift - s - 4.0 * PY);
-    let size = s * 0.62;
-    for (next, bx) in [(false, x + inset), (true, x + w - inset - s)] {
-        look::outlined_pill(d, [bx, by, s, s], hex(look::GREY), 2.0);
-        let mark = if next { ">" } else { "<" };
-        d.centred(mark, bx + s / 2.0, by + (s - size) / 2.0, size, WHITE);
-        // the tap: `MIN_TAP` round the button's middle, inside the thumbnail where it fits, never past its middle
-        let (tw, th) = (MIN_TAP, MIN_TAP.min(h));
-        let mid = bx + s / 2.0 - tw / 2.0;
-        // F154b: on a thumbnail narrower than both, parted right of its middle where < would leave the card
-        let part = (x + w / 2.0).max(x - PAD * PX + tw);
-        let tx = if next { mid.min(x + w - tw).max(part) } else { mid.max(x).min(part - tw) };
-        let ty = (by + s / 2.0 - th / 2.0).min(y + h - th);
-        d.hit([tx, ty, tw, th], pointer::press(move |k| if next { k.next = true } else { k.prev = true }));
-    }
-}
-
-/// The slim strip in `top` (a card's top band, folded): the character's `name` and play `style` on the left, the
-/// costume and hand pills on the right.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn strip(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usize, [x, y, w, h]: [f32; 4], name: &str, style: Option<&str>, soft: [f32; 3], mine: bool) {
-    let pw = (w * 0.6).min(w - 40.0 * PX).max(0.0);
-    let room = w - pw - 8.0 * PX;
-    let ns = (NAME_S * PY).min(h * 0.8);
-    let ss = (STYLE_S * PY).min(ns);
-    let sgap = 6.0 * PX;
-    let sw = style.map_or(0.0, |st| d.width(st, ss) + sgap);
-    let shown = ellipsis(d, name, ns, (room - sw).max(room / 2.0));
-    d.text(&shown, x, y + (h - ns) / 2.0, ns, hex(look::INK));
-    if let Some(st) = style {
-        let sx = x + d.width(&shown, ns) + sgap;
-        d.text(&ellipsis(d, st, ss, (x + room - sx).max(0.0)), sx, y + (h - ns) / 2.0 + (ns - ss) * 0.7, ss, soft);
-    }
-    let ph = (PILL * PY).min(h);
-    let view = m.cursor_view(p);
-    pills(d, view.as_ref().unwrap_or(m), text, bind, p, [x + w - pw, y + (h - ph) / 2.0, pw, ph], mine);
+    // one over the other, the name a little smaller
+    let ns = 13.0 * PY;
+    let top = y + (h - ns - 2.0 * PY - th) / 2.0;
+    d.text(&ellipsis(d, name, ns, room), nx, top, ns, hex(look::INK));
+    tier::mini(d, t, [nx, top + ns + 2.0 * PY, tw.min(room), th]);
 }
 
 /// The folded strip in `top` before a face is tapped (F147): no character, only the prompt.
@@ -210,7 +200,7 @@ pub(super) const TAP_PROMPT: &str = "Tap a player";
 /// picks), when the card has it: a tap is ✕ on the face shown. B1150: as tall as the footer, which the card grows to a
 /// thumb's height for it ([`Columns::confirming`]), and `MIN_TAP` wide twice at least: the button drawn is its tap. On
 /// a card too short for its band, grid and footer (a phone on its side) the button stands up no higher than the band's
-/// foot, as big as the costume's buttons at least, its tap still `MIN_TAP` high (up over the stats, which take no
+/// foot, [`LEAST_BUTTON`] high at least, its tap still `MIN_TAP` high (up over the stats, which take no
 /// taps). The width it takes from the footer's line, with its gap.
 pub(super) fn confirm(d: &mut Draw, m: &Menu, s: &Seat, p: usize, [x, y, w, h]: [f32; 4], mine: bool) -> f32 {
     if !m.confirm_button(p, mine) {
@@ -229,7 +219,7 @@ pub(super) fn confirm(d: &mut Draw, m: &Menu, s: &Seat, p: usize, [x, y, w, h]: 
     bw + 8.0 * PX
 }
 
-/// B1150: the least height the Confirm button is drawn (menu units): the costume's < and > buttons' size.
+/// B1150: the least height the Confirm button is drawn (menu units).
 pub(super) const LEAST_BUTTON: f32 = 28.0;
 
 /// F147: the Confirm button's word.

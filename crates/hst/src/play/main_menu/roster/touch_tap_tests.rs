@@ -47,7 +47,7 @@ fn nothing_shows_before_a_tap() {
         let m = touch_roster(size);
         assert_eq!(m.scroll[0], 0);
         assert!(m.face_hidden(0), "{size}: waits for a tap");
-        assert!(m.card_columns(0).slim && !m.costume_arrows(0, true), "{size}: the band folded at the top");
+        assert!(m.card_columns(0).slim, "{size}: the band folded at the top");
         assert!(confirm_hit(&m).is_none(), "{size}: no Confirm yet");
         let hs = hits(&m).0;
         let top = m.card_columns(0).parts(0).top;
@@ -133,7 +133,7 @@ fn unready_keeps_the_face_and_keys_show_it() {
 }
 
 /// B1150: on a phone (on its side or upright) and a tablet, the Confirm button a face's tap shows is a thumb's target:
-/// its tap `MIN_TAP` each way at least, the button drawn as big as the costume's buttons at least and as big as its tap
+/// its tap `MIN_TAP` each way at least, the button drawn `LEAST_BUTTON` high at least and as big as its tap
 /// where the card has the room, standing on the footer's foot; its tap reaches no higher than the footer (grown for it)
 /// or, on a card too short for it all, the band's foot (not up over the faces), with the band whole or folded.
 #[test]
@@ -177,9 +177,9 @@ fn a_face(m: &Menu, p: usize) -> usize {
         .expect("a face on view")
 }
 
-/// Whether player `p`'s card has its touch buttons: Confirm and the costume's < and >.
+/// Whether player `p`'s card has its touch buttons: Confirm and the costume, hand and Favorite controls.
 fn touch_buttons(m: &Menu, p: usize) -> bool {
-    confirm_hit(m).is_some() && m.costume_arrows(p, true)
+    confirm_hit(m).is_some() && m.touch_controls(p, true)
 }
 
 /// B1156: 1P picked, a computer player the touch screen adds gets its card's Confirm and costume buttons once a face

@@ -283,7 +283,9 @@ impl Menu {
             [left, right] if self.online() => (left - roster::MARGIN * roster::PX, right + roster::MARGIN * roster::PX),
             _ => (l, r),
         };
-        if stepper { roster::columns_stepped([l, t + band, r, b], self.lobby_cards(), compact, true) } else { roster::columns_mixed([l, t + band, r, b], self.lobby_cards(), compact) }
+        let c = if stepper { roster::columns_stepped([l, t + band, r, b], self.lobby_cards(), compact, true) } else { roster::columns_mixed([l, t + band, r, b], self.lobby_cards(), compact) };
+        // F154c: a touch card's controls take more of its top
+        if self.settings_pill_room() { c.touched() } else { c }
     }
 
     /// B201: the select of an online room not started yet.

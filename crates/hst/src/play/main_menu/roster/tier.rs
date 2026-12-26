@@ -6,6 +6,8 @@ use super::*;
 
 /// The skill tiers' words, fills and ink, by `grade_of`.
 const TIERS: [(&str, u32, u32); 3] = [("BEGINNER", 0x2f9e4a, 0xffffff), ("INTERMEDIATE", 0xf2b824, 0x2a2008), ("EXPERT", 0xd8342c, 0xffffff)];
+/// The tiers in three letters, on the slim strip.
+const MINI: [&str; 3] = ["BEG", "INT", "EXP"];
 /// The play styles in a word, where the whole name doesn't fit.
 const STYLES: [&str; 4] = ["All-round", "Baseline", "Net", "Big Server"];
 /// The play style's band.
@@ -14,6 +16,7 @@ const STYLE_FILL: u32 = 0x4a4458;
 /// One band's height and its words' (mockup px).
 const ROW: f32 = 17.0;
 const WORDS: f32 = 11.0;
+const MINI_WORDS: f32 = 10.0;
 /// The portrait well's corner radius (mockup px).
 const WELL_R: f32 = 10.0;
 
@@ -103,6 +106,20 @@ fn style_band(d: &mut Draw, words: &str, b: [f32; 4], corners: [f32; 2]) {
 fn tier_band(d: &mut Draw, t: usize, b: [f32; 4], corners: [f32; 2]) {
     let (words, fill, ink) = TIERS[t];
     band(d, words, b, corners, fill, ink);
+}
+
+/// F154c: the slim strip's tier pill's size, one for the three tiers.
+pub(super) fn mini_size(d: &Draw) -> (f32, f32) {
+    let w = MINI.iter().map(|t| d.width(t, MINI_WORDS * PY)).fold(0.0, f32::max);
+    (w + 8.0 * PX, 14.0 * PY)
+}
+
+/// F154c: tier `t`'s pill in `[x, y, w, h]`.
+pub(super) fn mini(d: &mut Draw, t: usize, b @ [x, y, w, h]: [f32; 4]) {
+    let (_, fill, ink) = TIERS[t];
+    rounded(d, b, 4.0, hex(fill), 128.0);
+    let size = MINI_WORDS * PY;
+    d.label(MINI[t], x + w / 2.0, y + (h - size) / 2.0, size, w - 4.0 * PX, hex(ink));
 }
 
 /// One flat band `[x, y, w, h]`, its foot's right and left corners rounded with the well's, `words` in its middle.
