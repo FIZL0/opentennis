@@ -8,14 +8,19 @@
 use super::super::super::{Grid, Menu, Screen, confirm, frame, roster};
 use roster::{MARGIN, PX, PY};
 
+/// F154b: the height the lobby's cards keep over their least (mockup px): the touch pad's narrower lane can break the
+/// foot under them into more rows, and an empty lobby must still not scroll then (B1080).
+const SPARE: f32 = 16.0;
+
 /// Whether the online lobby lays out whole at Menu Size `k` on a view `aspect` wide: under its top bar, over its
 /// foot (the lobby's cells and Start, `frame::foot`), every seat's card keeps a row of tiles (`Columns::whole`) for 1
-/// to 4 seats and any mix of full and compact cards. Only the window decides it (no notice band, no touch pad).
+/// to 4 seats and any mix of full and compact cards, with [`SPARE`] left. Only the window decides it (no notice band,
+/// no touch pad).
 pub(in crate::play::main_menu) fn fits(aspect: f32, k: f32) -> bool {
     let [l, t, r, b] = Grid::fit_at(aspect, k).view;
     let top = t + super::super::draw::TALLER * PY;
     let [_, y, _, h] = frame::foot([l + MARGIN * PX, top, r - MARGIN * PX, b], false).stage;
-    (1..=4usize).all(|n| (0..1u8 << n).all(|mask| roster::columns_mixed([l, top, r, y + h], n, std::array::from_fn(|p| mask >> p & 1 == 1)).whole))
+    (1..=4usize).all(|n| (0..1u8 << n).all(|mask| roster::columns_mixed([l, top, r, y + h - SPARE * PY], n, std::array::from_fn(|p| mask >> p & 1 == 1)).whole))
 }
 
 /// The smallest Menu Size the fit comes down to on a view `aspect` wide: the size that fills the screen (as

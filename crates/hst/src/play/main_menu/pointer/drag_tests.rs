@@ -266,14 +266,15 @@ fn roster_drag_scrolls_without_picking() {
     play(&mut m, Some((TouchPhase::Ended, x, y - 150.0)));
     assert!(m.scroll[0] > 0, "scrolled down");
     assert_eq!((m.players[0].cursor, m.players[0].ready, m.screen), (cursor, false, Screen::Chars), "nothing picked");
-    play(&mut m, Some((TouchPhase::Started, x, y - 150.0)));
+    // from the tile again, on the grid whatever the height of the card's top
+    play(&mut m, Some((TouchPhase::Started, x, y)));
     for i in 1..=20 {
-        play(&mut m, Some((TouchPhase::Moved, x, y - 150.0 + 15.0 * i as f32)));
+        play(&mut m, Some((TouchPhase::Moved, x, y + 15.0 * i as f32)));
     }
     for _ in 0..10 {
         play(&mut m, None);
     }
-    play(&mut m, Some((TouchPhase::Ended, x, y + 150.0)));
+    play(&mut m, Some((TouchPhase::Ended, x, y + 300.0)));
     assert_eq!((m.scroll[0], m.players[0].ready), (0, false), "back at the top");
 }
 

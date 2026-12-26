@@ -5,7 +5,8 @@ use super::*;
 
 /// The costume and hand pills side by side in `[x, y, w, h]`; taps on them when `mine`. M128: beside the thumbnail,
 /// their words the long ones ("Costume 2", "Right-handed") where they fit, else the short ones ("2", "Right"), else the
-/// whole pair shrunk to fit.
+/// whole pair shrunk to fit. F154b: in a box two rows high (a wide card's) the hand's goes under the costume's, both in
+/// the short words.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usize, [x, y, w, h]: [f32; 4], mine: bool) {
     let pl = m.players[p];
@@ -34,7 +35,7 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
     let sel = names(legend::Act::Hand).first().cloned().unwrap_or_default();
     use GamepadButton::{LeftTrigger, RightTrigger, Select};
     // the pair's natural widths at scale `k`, with words `i`
-    let (ts, gh, icon, pad, gap) = (13.0 * PY, 16.0 * PY, 16.0 * PX, 7.0 * PX, 5.0 * PX);
+    let (ts, gh, icon, pad, gap) = (13.0 * PY, 16.0 * PY, 16.0 * PX, 6.0 * PX, 4.0 * PX);
     let chips = |d: &Draw, b: GamepadButton, a: &str, k: f32| match key_w(d, dev, b, a, gh * k) {
         cw if keys && !(one && b != Select) && cw > 0.0 => cw + gap * k,
         _ => 0.0,
@@ -44,15 +45,18 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
         let hw = pad * k + d.width(hand[i], ts * k) + gap * k + chips(d, Select, &sel, k) + (pad - gap) * k;
         (cw, hw)
     };
-    let between = 6.0 * PX;
+    let stacked = h > 1.5 * PILL * PY;
+    let between = 8.0 * PX;
     let fits = |(cw, hw): (f32, f32)| cw + hw + between <= w;
-    let i = if fits(widths(d, 0, 1.0)) { 0 } else { 1 };
+    let i = if !stacked && fits(widths(d, 0, 1.0)) { 0 } else { 1 };
     let (cw0, hw0) = widths(d, i, 1.0);
-    let k = ((w - between) / (cw0 + hw0)).min(1.0);
+    let k = if stacked { w / cw0.max(hw0) } else { (w - between) / (cw0 + hw0) }.min(1.0);
     let (cw, hw) = widths(d, i, k);
     let (ts, gh, icon, pad, gap) = (ts * k, gh * k, icon * k, pad * k, gap * k);
-    let ph = h * k.max(0.75);
-    let y = y + (h - ph) / 2.0;
+    let row = if stacked { PILL * PY } else { h };
+    let ph = row * k.max(0.75);
+    let foot = y + h - (row + ph) / 2.0;
+    let y = y + (row - ph) / 2.0;
     // the costume pill; B471: the main menu's grey buttons, white key caps
     let cb = [x, y, cw, ph];
     let grey = hex(look::GREY);
@@ -70,8 +74,8 @@ pub(super) fn pills(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, p: usi
     if chips(d, RightTrigger, &r1, k) > 0.0 {
         key(d, dev, RightTrigger, &r1, [cx, y + (ph - gh) / 2.0], gh);
     }
-    // the hand pill, at the right end
-    let hx = x + w - hw;
+    // the hand pill, at the right end, or under the costume's
+    let (hx, y) = if stacked { (x, foot) } else { (x + w - hw, y) };
     let hb = [hx, y, hw, ph];
     look::outlined_pill(d, hb, grey, 2.0);
     let mut cx = hx + pad;

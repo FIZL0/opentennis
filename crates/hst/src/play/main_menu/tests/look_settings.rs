@@ -236,11 +236,13 @@ fn online_page_takes_the_selects_size_on_iphones() {
     for view in [Vec2::new(734.0, 372.0), Vec2::new(814.0, 409.0), Vec2::new(712.0, 354.0), Vec2::new(667.0, 375.0)] {
         let a = view.x / view.y;
         let auto = Settings::default().menu_scale_on(auto_size::measured_h(view.y * menu_shares(a, 1.0).1, 3.0, true), true);
-        // F154a: with the slim seat header the select fits a 15 Pro Max at Auto's own size
-        assert!(fit_scale(Screen::Chars, a, auto) <= auto, "{view}: the select is never over Auto");
-        shrunk += usize::from(fit_scale(Screen::Chars, a, auto) < auto);
-        assert_eq!(fit_scale(Screen::Online, a, auto), fit_scale(Screen::Chars, a, auto), "{view}: Online at the select's size");
-        assert_eq!(fit_scale(Screen::Lobby, a, auto), auto, "{view}: the lobby's size is its own (`lobby_scale`)");
+        // F154b: the compact cards fit at Auto's own size; a player's bigger choice still comes down
+        for k in [auto, 2.0] {
+            assert!(fit_scale(Screen::Chars, a, k) <= k, "{view} {k}: the select is never over the size chosen");
+            shrunk += usize::from(fit_scale(Screen::Chars, a, k) < k);
+            assert_eq!(fit_scale(Screen::Online, a, k), fit_scale(Screen::Chars, a, k), "{view} {k}: Online at the select's size");
+            assert_eq!(fit_scale(Screen::Lobby, a, k), k, "{view} {k}: the lobby's size is its own (`lobby_scale`)");
+        }
     }
-    assert!(shrunk > 0, "a phone where the select fits a size under Auto, or this compares nothing");
+    assert!(shrunk > 0, "a phone where the select fits a size under the chosen one, or this compares nothing");
 }

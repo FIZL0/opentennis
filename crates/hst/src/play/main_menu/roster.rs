@@ -49,20 +49,27 @@ pub(super) const PX: f32 = PY * 15.0 / 14.0;
 
 /// The mockup's sizes (px at 720 lines): the top bar over the columns, the side margins and the columns' gap, a
 /// column's padding and the gap between its rows, the rows' heights (B422: the seat's header band across the card's
-/// top; M128: the thumbnail, 124×172 at 1080 lines, the pills beside it and the
+/// top; M128: the thumbnail's shape, 124×172 at 1080 lines, the pills beside it and the
 /// foot's Ready pill), a tile and its gap, the scroll bar, a section's heading (B382).
 const TOP_BAR: f32 = 60.0;
 pub(super) const MARGIN: f32 = 24.0;
 const GAP: f32 = 12.0;
-const PAD: f32 = 10.0;
-const ROW_GAP: f32 = 8.0;
+const PAD: f32 = 8.0;
+const ROW_GAP: f32 = 6.0;
 const BAND: f32 = 36.0;
 const PILL: f32 = 22.0;
 const THUMB_W: f32 = 124.0 * 720.0 / 1080.0;
 const THUMB_H: f32 = 172.0 * 720.0 / 1080.0;
-/// M148: the top row's height: the thumbnail's plus the section rail's (24) and its gap, the rail gone (the grid's
-/// headings name the sections); the thumbnail grows with it, keeping its shape.
-const TOP_H: f32 = THUMB_H + 24.0 + ROW_GAP;
+/// F154b: the top row's height, kept low so the faces get the room: the thumbnail with the name, the pills and the
+/// stats stacked beside it, and a wide card's (three zones across: the thumbnail, the name over the pills, the stats).
+const TOP_H: f32 = 108.0;
+const TOP_H_WIDE: f32 = 88.0;
+/// F154b: from this width (mockup px) a card is a wide one.
+const WIDE_CARD: f32 = 440.0;
+/// F154b: a wide card's thumbnail and stats zones at their widest, and the gap between its zones (mockup px).
+const WIDE_THUMB: f32 = 180.0;
+const WIDE_STATS: f32 = 420.0;
+const ZONE_GAP: f32 = 12.0;
 const FOOT: f32 = 20.0;
 const TILE: f32 = 60.0;
 /// M128: the fewest tiles a row (25 faces on view in a quarter-width column at 16:9, 5 × 5).
@@ -77,8 +84,12 @@ const PEEK: f32 = 12.0;
 const NAME_Y: f32 = 0.0;
 const NAME_S: f32 = 17.0;
 const STYLE_S: f32 = 13.0;
-const PILLS_Y: f32 = 23.0;
-const GRADES_Y: f32 = 51.0;
+const PILLS_Y: f32 = 19.0;
+const GRADES_Y: f32 = 43.0;
+/// F154b: a wide card's name and its two pills, one over the other (px from the thumbnail's top).
+const WIDE_NAME_Y: f32 = 3.0;
+const WIDE_PILLS_Y: f32 = 27.0;
+const WIDE_PILLS_GAP: f32 = 6.0;
 
 pub(super) use super::frame::hex;
 
@@ -136,6 +147,8 @@ pub(super) struct Columns {
     pub whole: bool,
     /// F136: the top band folded into the slim strip (`touch_band`), the grid grown into its room.
     slim: bool,
+    /// F154b: whether the full cards are wide ones ([`WIDE_CARD`]): their top in three zones across.
+    wide: bool,
 }
 
 /// The parts of a player's column.
@@ -143,12 +156,13 @@ pub(super) struct Parts {
     pub card: [f32; 4],
     /// B422: the seat's header band, across the card's top.
     pub head: [f32; 4],
-    /// M128: the compact top: the thumbnail on the left, the words, pills, style and grades beside it (`info`), the
-    /// pills' row in that.
+    /// M128: the compact top: the thumbnail on the left, the name and pills beside it (`info`), the pills' place in
+    /// that; F154b: the grades' (`stats`), under the pills or, on a wide card, the right end's zone.
     pub top: [f32; 4],
     pub preview: [f32; 4],
     pub info: [f32; 4],
     pub pills: [f32; 4],
+    pub stats: [f32; 4],
     /// The tiles on view, and the scroll bar right of them.
     pub grid: [f32; 4],
     pub bar: [f32; 4],
@@ -211,13 +225,19 @@ pub(super) fn columns_stepped(view: [f32; 4], n: usize, compact: [bool; 4], step
         true => super::handicap::Foot::of(inner).lines() as f32 * (FOOT + ROW_GAP) - ROW_GAP,
         false => FOOT,
     };
-    let fixed = (BAND + 2.0 * PAD + TOP_H + foot + 2.0 * ROW_GAP) * PY;
+    let wide = w >= WIDE_CARD * PX;
+    let fixed = (BAND + 2.0 * PAD + band_h(wide) + foot + 2.0 * ROW_GAP) * PY;
     // M128: the grid takes the rest; B382: room for a heading over its rows
     let room = h - fixed - (HEADING * PY + gy);
     let rows = (((room + gy) / (th + gy)) as usize).max(1);
     let grid = room.max(rows as f32 * (th + gy) - gy) + HEADING * PY + gy;
     let whole = room >= th - 1e-3;
-    Columns { n, cols, rows, tile: [tw, th], gap: [gx, gy], first: [l + MARGIN * PX, top, w, h], xs, ys, grid, foot: foot * PY, whole, slim: false }
+    Columns { n, cols, rows, tile: [tw, th], gap: [gx, gy], first: [l + MARGIN * PX, top, w, h], xs, ys, grid, foot: foot * PY, whole, slim: false, wide }
+}
+
+/// F154b: a full card's top row's height (mockup px).
+fn band_h(wide: bool) -> f32 {
+    if wide { TOP_H_WIDE } else { TOP_H }
 }
 
 impl Columns {
@@ -234,25 +254,39 @@ impl Columns {
             r
         };
         let top_ = next(self.top_h());
-        // M128: the thumbnail its 124×172 (M148: grown to the row's height; narrower in a column too narrow for the
-        // words beside it), the rest beside it
-        let tw = (THUMB_W * TOP_H / THUMB_H * PX).min(iw * 0.4);
-        let preview = [ix, top_[1], tw, top_[3]];
-        let gap = ROW_GAP * PX;
-        let info = [ix + tw + gap, top_[1], iw - tw - gap, top_[3]];
-        let pills = [info[0], info[1] + PILLS_Y * PY, info[2], PILL * PY];
+        let [_, ty, _, th] = top_;
+        let (preview, info, pills, stats);
+        if self.wide {
+            // F154b: three zones across: the thumbnail, the name over the two pills, the stats at the right end
+            let (tw, gap) = ((WIDE_THUMB * PX).min(iw * 0.38), ZONE_GAP * PX);
+            let rest = iw - tw - 2.0 * gap;
+            let sw = (rest / 2.0).min(WIDE_STATS * PX);
+            preview = [ix, ty, tw, th];
+            info = [ix + tw + gap, ty, rest - sw, th];
+            pills = [info[0], ty + WIDE_PILLS_Y * PY, info[2], (2.0 * PILL + WIDE_PILLS_GAP) * PY];
+            let sh = (5.0 * METER_ROW * PY).min(th);
+            stats = [ix + iw - sw, ty + (th - sh) / 2.0, sw, sh];
+        } else {
+            // M128: the thumbnail its 124×172 (M148: grown to the row's height; narrower in a column too narrow for
+            // the words beside it), the rest beside it
+            let (tw, gap) = ((THUMB_W * TOP_H / THUMB_H * PX).min(iw * 0.4), ROW_GAP * PX);
+            preview = [ix, ty, tw, th];
+            info = [ix + tw + gap, ty, iw - tw - gap, th];
+            pills = [info[0], ty + PILLS_Y * PY, info[2], PILL * PY];
+            stats = [info[0], ty + GRADES_Y * PY, info[2], th - GRADES_Y * PY];
+        }
         let gh = self.grid_h();
         let grid = next(gh);
         let foot = [ix, top + h - PAD * PY - self.foot, iw, self.foot];
         let bar = [ix + iw - BAR * PX, grid[1], BAR * PX, gh];
-        Parts { card: [x, top, w, h], head, top: top_, preview, info, pills, grid: [ix, grid[1], iw - (BAR + TILE_GAP) * PX, gh], bar, foot }
+        Parts { card: [x, top, w, h], head, top: top_, preview, info, pills, stats, grid: [ix, grid[1], iw - (BAR + TILE_GAP) * PX, gh], bar, foot }
     }
 
     /// B975a: how much taller the view would have to be for every card to keep its least height ([`Self::whole`]):
     /// 0 when they do; twice a card's shortfall with the cards in two rows of two.
     pub fn short(&self) -> f32 {
         let h = self.ys[0][1];
-        let fixed = (BAND + 2.0 * PAD + TOP_H + 2.0 * ROW_GAP) * PY + self.foot;
+        let fixed = (BAND + 2.0 * PAD + band_h(self.wide) + 2.0 * ROW_GAP) * PY + self.foot;
         let room = h - fixed - (HEADING * PY + self.gap[1]);
         let stacked = self.n >= 3 && self.ys[2][0] > self.ys[0][0];
         (self.tile[1] - room).max(0.0) * if stacked { 2.0 } else { 1.0 }
@@ -690,15 +724,15 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), line, &s, solid);
     }
     // beside it: the character's name, the pills (they say the hand and costume), the grades
-    let [ix, iy, iw, ih] = at.info;
+    let [ix, iy, iw, _] = at.info;
+    let name_y = if c.wide { WIDE_NAME_Y } else { NAME_Y };
     let ns = NAME_S * PY;
-    d.text(&ellipsis(d, &name, ns, iw), ix, iy + NAME_Y * PY, ns, hex(look::INK));
+    d.text(&ellipsis(d, &name, ns, iw), ix, iy + name_y * PY, ns, hex(look::INK));
     // the pills: the costume (L1 / R1) on the left, the hand (Select) on the right
     // B799: off a computer player's card face, the costume and hand of the cursor picking for it (what ✕ sets)
     let view = m.cursor_view(p);
     pills(d, view.as_ref().unwrap_or(m), text, bind, p, at.pills, mine);
-    let gy = iy + GRADES_Y * PY;
-    meters(d, if hidden { None } else { Some(super::played_grades::played(m, text, p, fm.who(p))) }, [ix, gy, iw, iy + ih - gy], METER_ROW);
+    meters(d, if hidden { None } else { Some(super::played_grades::played(m, text, p, fm.who(p))) }, at.stats, METER_ROW);
     if c.slim {
         d.out.truncate(band_from.0);
         d.hits.truncate(band_from.1);

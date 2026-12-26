@@ -49,7 +49,7 @@ fn the_strip_fills_the_portraits_foot() {
         }
     }
     let d = draw_on(&text);
-    let s = Some(Strip { style: ["Net Player", "Net Player"], tier: Some(2) });
+    let s = Some(Strip { style: ["Net Player", "Net"], tier: Some(2) });
     assert!(height(&d, s, 60.0) > height(&d, s, 400.0), "stacked where narrow, one row where wide");
 }
 

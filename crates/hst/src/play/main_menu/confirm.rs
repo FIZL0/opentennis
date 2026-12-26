@@ -357,8 +357,8 @@ mod tests {
     #[test]
     fn a_short_window_lowers_the_confirm_screens_menu_size_until_the_cards_fit() {
         for a in [4.0 / 3.0, 16.0 / 9.0, 844.0 / 390.0] {
-            let k = super::super::fit_scale(Screen::Confirm, a, 1.5);
-            assert!(k < 1.5, "{a}: {k}");
+            let k = super::super::fit_scale(Screen::Confirm, a, 2.0);
+            assert!(k < 2.0, "{a}: {k}");
             let (s, v) = crate::widescreen::menu_shares(a, 1.0);
             assert!(cards_fit(a, k, true) || (k - 1.0 / s.max(v)).abs() < 1e-4, "{a}: {k}");
         }

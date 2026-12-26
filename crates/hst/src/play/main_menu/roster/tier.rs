@@ -6,6 +6,8 @@ use super::*;
 
 /// The skill tiers' words, fills and ink, by `grade_of`.
 const TIERS: [(&str, u32, u32); 3] = [("BEGINNER", 0x2f9e4a, 0xffffff), ("INTERMEDIATE", 0xf2b824, 0x2a2008), ("EXPERT", 0xd8342c, 0xffffff)];
+/// The play styles in a word, where the whole name doesn't fit.
+const STYLES: [&str; 4] = ["All-round", "Baseline", "Net", "Big Server"];
 /// The play style's band.
 const STYLE_FILL: u32 = 0x4a4458;
 
@@ -25,7 +27,7 @@ pub(super) struct Strip {
 /// Player `p`'s strip in `m` (the card's face): none on Random; no tier for a mod character, one only another machine
 /// has included (`remote_mod_name`: its looks here are a stand-in's).
 pub(super) fn strip_of(m: &Menu, text: &Text, p: usize) -> Option<Strip> {
-    use super::super::frame::{style_of, style_short};
+    use super::super::frame::style_of;
     if m.players[p].random {
         return None;
     }
@@ -34,7 +36,8 @@ pub(super) fn strip_of(m: &Menu, text: &Text, p: usize) -> Option<Strip> {
         Who::Disc(ch) if m.remote_mod_name(p).is_none() => Some(usize::from(grade_of(ch as u8))),
         _ => None,
     };
-    Some(Strip { style: [STYLE_NAMES[style_of(text, who).min(3)], style_short(text, who)], tier })
+    let style = style_of(text, who).min(3);
+    Some(Strip { style: [STYLE_NAMES[style], STYLES[style]], tier })
 }
 
 /// The width a band needs for `words` at their full size.
@@ -42,14 +45,33 @@ fn need(d: &Draw, words: &str) -> f32 {
     d.width(words, WORDS * PY) + 12.0 * PX
 }
 
-/// Whether the play style and the tier go side by side in a portrait `w` wide: both whole at full size.
-fn beside(d: &Draw, s: Strip, w: f32) -> bool {
-    s.tier.is_some_and(|t| need(d, TIERS[t].0).max(need(d, &s.style[0].to_uppercase())) <= w / 2.0)
+/// The width of the widest tier beside the widest of the play styles `styles`.
+fn widest_pair(d: &Draw, styles: &[&str; 4]) -> f32 {
+    let widest = |l: &mut dyn Iterator<Item = &str>| l.map(|x| need(d, &x.to_uppercase())).fold(0.0, f32::max);
+    widest(&mut TIERS.iter().map(|t| t.0)) + widest(&mut styles.iter().copied())
+}
+
+/// The play style's words in a portrait `w` wide: whole, or in a word where some character's whole one wouldn't fit
+/// beside its tier, so cards of one size read alike.
+fn style_words(d: &Draw, s: Strip, w: f32) -> String {
+    s.style[usize::from(widest_pair(d, &STYLE_NAMES) > w)].to_uppercase()
+}
+
+/// The play style's band's width where it and the tier go side by side in a portrait `w` wide, both at full size:
+/// half, or its words' share where they don't fit in halves. None: one over the other, on every portrait too narrow
+/// for the widest pair.
+fn beside(d: &Draw, s: Strip, w: f32) -> Option<f32> {
+    let tier = need(d, TIERS[s.tier?].0);
+    if widest_pair(d, &STYLES) > w {
+        return None;
+    }
+    let style = need(d, &style_words(d, s, w));
+    Some(if style.max(tier) <= w / 2.0 { w / 2.0 } else { w * style / (style + tier) })
 }
 
 /// The strip's height in a portrait `w` wide: the room the character gives up over it.
 pub(super) fn height(d: &Draw, s: Option<Strip>, w: f32) -> f32 {
-    s.map_or(0.0, |s| if s.tier.is_some() && !beside(d, s, w) { 2.0 * ROW * PY } else { ROW * PY })
+    s.map_or(0.0, |s| if s.tier.is_some() && beside(d, s, w).is_none() { 2.0 * ROW * PY } else { ROW * PY })
 }
 
 /// The strip flush along the foot of the portrait well `[x, y, w, h]`.
@@ -58,22 +80,24 @@ pub(super) fn draw(d: &mut Draw, s: Option<Strip>, [x, y, w, h]: [f32; 4]) {
     let row = ROW * PY;
     let foot = y + h - row;
     let r = WELL_R * PX;
+    let style = style_words(d, s, w);
     match s.tier {
-        None => style_band(d, s, [x, foot, w, row], [r, r]),
-        Some(t) if beside(d, s, w) => {
-            style_band(d, s, [x, foot, w / 2.0, row], [0.0, r]);
-            tier_band(d, t, [x + w / 2.0, foot, w / 2.0, row], [r, 0.0]);
-        }
-        Some(t) => {
-            style_band(d, s, [x, foot - row, w, row], [0.0; 2]);
-            tier_band(d, t, [x, foot, w, row], [r, r]);
-        }
+        None => style_band(d, &style, [x, foot, w, row], [r, r]),
+        Some(t) => match beside(d, s, w) {
+            Some(sw) => {
+                style_band(d, &style, [x, foot, sw, row], [0.0, r]);
+                tier_band(d, t, [x + sw, foot, w - sw, row], [r, 0.0]);
+            }
+            None => {
+                style_band(d, &style, [x, foot - row, w, row], [0.0; 2]);
+                tier_band(d, t, [x, foot, w, row], [r, r]);
+            }
+        },
     }
 }
 
-fn style_band(d: &mut Draw, s: Strip, b: [f32; 4], corners: [f32; 2]) {
-    let [whole, short] = s.style.map(str::to_uppercase);
-    band(d, if need(d, &whole) <= b[2] { &whole } else { &short }, b, corners, STYLE_FILL, 0xffffff);
+fn style_band(d: &mut Draw, words: &str, b: [f32; 4], corners: [f32; 2]) {
+    band(d, words, b, corners, STYLE_FILL, 0xffffff);
 }
 
 fn tier_band(d: &mut Draw, t: usize, b: [f32; 4], corners: [f32; 2]) {

@@ -76,8 +76,9 @@ fn a_scrolled_card_shows_the_slim_strip() {
         assert!(slim.parts(0).top[3] < whole.parts(0).top[3] / 3.0, "{size}: a slim strip {:?}", slim.parts(0).top);
         // B1150: no lower: on a card too short for it all the whole band's grid runs under the Confirm's taller footer
         assert!(g1[1] < g0[1] && g1[1] + g1[3] <= g0[1] + g0[3] + 1e-3, "{size}: the grid grows up: {g0:?} → {g1:?}");
-        // B1150: a taller grid; on a phone on its side the Confirm's thumb-high footer takes the third whole line
-        assert!(g1[3] > g0[3] && v1.end - v1.top >= v0.end - v0.top, "{size}: more of the grid on view ({v0:?} → {v1:?})");
+        // B1150: a taller grid; F154b: no fewer rows of faces on view (the first view has a heading too)
+        let rows = |v: &View| v.lines[v.top..v.end].iter().filter(|l| matches!(l, Line::Tiles(..))).count();
+        assert!(g1[3] > g0[3] && rows(&v1) >= rows(&v0), "{size}: more of the grid on view ({v0:?} → {v1:?})");
         // back to the top: whole again
         while m.scroll_by(0, -1) {}
         assert!(!m.card_columns(0).slim && m.scroll[0] == 0, "{size}: whole again at the top");

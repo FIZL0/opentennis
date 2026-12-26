@@ -189,7 +189,7 @@ fn the_lobby_follows_the_finger() {
     // a seat's card or a setting under the area's top (not cut by it), a finger up it
     let top = m.lobby_area()[0];
     let pick = move |h: &Hit| matches!(h.act, Act::Row(..)) && h.rect[1] > top + 20.0;
-    let mut m = follows("Lobby", m, &v, &pick, -4.0, false, 0);
+    let mut m = follows("Lobby", m, &v, &pick, -3.0, false, 0);
     // the menu's every-frame follow leaves it there; the cursor moving makes it the cursor's again
     let off = m.lobby_rows().off;
     assert!(off > 0.0);

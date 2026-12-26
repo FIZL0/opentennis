@@ -24,7 +24,7 @@ fn select_fits_the_window() {
                 assert!(t + h <= legend + 1e-3, "{a} {n} {card:?}");
                 let rows = [at.head, at.top, at.grid, at.foot];
                 // M128: the thumbnail, then the words, pills, style and grades beside it, in the top
-                for r in [at.preview, at.info, at.pills] {
+                for r in [at.preview, at.info, at.pills, at.stats] {
                     assert!(inside(r, at.top) && r[2] > 0.0, "{a} {n} {p}: {r:?} in {:?}", at.top);
                 }
                 assert!(at.preview[0] + at.preview[2] < at.info[0] && inside(at.pills, at.info), "{a} {n} {p}");
@@ -86,13 +86,15 @@ fn roster_scrolls_to_the_cursor() {
     }
     assert_eq!(m.scroll, [t, t, 0, 0], "still on the first view");
     down(&mut m);
-    assert_eq!(m.scroll, [t + 1, t, 0, 0], "1P's column only");
+    // one line, or two where the first is a heading, lower than the row of tiles coming on view
+    let t1 = m.scroll[0];
+    assert!((t + 1..=t + 2).contains(&t1) && m.scroll[1] == t, "1P's column only: {:?}", m.scroll);
     let start = c.laid(0, &m.view(0)).1[0].0;
     let acts = hits_chars(&m);
     assert!(acts.contains(&pointer::Act::Cell(0, start)) && !acts.contains(&pointer::Act::Cell(0, start - 1)));
     assert!(acts.contains(&pointer::Act::Section(1, 1)), "2P's heading still on view");
     m.step(Dev::Keys, press(|p| &mut p.up));
-    assert_eq!(m.scroll[0], t + 1, "moving back up inside the view doesn't scroll");
+    assert_eq!(m.scroll[0], t1, "moving back up inside the view doesn't scroll");
     // 2P's column scrolled by the wheel: its own view moves, its pick and 1P's don't
     let (was, mine) = (m.cell(1), m.scroll[0]);
     assert_eq!(m.point(pad, pointer::Act::Scroll(1, 3), false), [Sound(0)]);

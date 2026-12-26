@@ -106,6 +106,57 @@ fn band_and_preview_in_the_card() {
     }
 }
 
+/// F154b: the card's top at each width: a wide card (one or two players at 16:9) in three zones across, a medium one
+/// (four at 16:9) and a narrow one (four at 4:3) with the pills over the stats; nothing overlaps or leaves the top, the
+/// stat rows are tight, and the grid has at least 40 px more than under the old 50 px header and 147 px top.
+#[test]
+fn the_top_band_is_compact_at_every_card_width() {
+    use super::super::Grid;
+    let inside = |r: [f32; 4], c: [f32; 4]| r[0] >= c[0] - 1e-3 && r[1] >= c[1] - 1e-3 && r[0] + r[2] <= c[0] + c[2] + 1e-3 && r[1] + r[3] <= c[1] + c[3] + 1e-3;
+    for (a, n, wide, least) in [(16.0 / 9.0, 1, true, 88.0), (16.0 / 9.0, 2, true, 88.0), (4.0 / 3.0, 2, true, 88.0), (16.0 / 9.0, 4, false, 108.0), (4.0 / 3.0, 4, false, 108.0)] {
+        let c = columns(Grid::fit(a).view, n);
+        let at = c.parts(0);
+        assert_eq!(c.wide, wide, "{a} {n}");
+        assert!(at.top[3] <= least * PY + 1e-3, "{a} {n}: {:?}", at.top);
+        for r in [at.preview, at.info, at.pills, at.stats] {
+            assert!(inside(r, at.top) && r[2] > 0.0 && r[3] > 0.0, "{a} {n}: {r:?} in {:?}", at.top);
+        }
+        assert!(at.preview[0] + at.preview[2] < at.info[0] && inside(at.pills, at.info), "{a} {n}");
+        if wide {
+            assert!(at.info[0] + at.info[2] < at.stats[0], "{a} {n}: the stats beside the pills");
+        } else {
+            assert!(at.pills[1] + at.pills[3] <= at.stats[1], "{a} {n}: the stats under the pills");
+        }
+        let row = at.stats[3] / 5.0 / PY;
+        assert!((12.0..=METER_ROW + 1e-3).contains(&row), "{a} {n}: stat rows {row} px");
+        let above = (at.grid[1] - at.card[1]) / PY;
+        let old = 50.0 + 10.0 + 146.7 + 8.0;
+        assert!(old - above >= 40.0, "{a} {n}: {above} px over the grid");
+    }
+}
+
+/// F154b: on a drawn select of two and four players, both pills keep their words inside the card's pill box, the
+/// two apart.
+#[test]
+fn the_pills_stay_in_their_box() {
+    use super::super::{Anchor, Grid};
+    let t = Text { glyphs: super::super::super::glyph_sheet::glyphs().map.clone(), ..super::super::pointer::tests::text_with_mods(0) };
+    for (a, n) in [(16.0 / 9.0, 2), (4.0 / 3.0, 2), (16.0 / 9.0, 4), (4.0 / 3.0, 4)] {
+        let mut m = Menu { seats: [Some(Dev::Keys), None, None, None], ..default() };
+        m.put(0, Some(Who::Disc(3)));
+        let b = columns(Grid::fit(a).view, n).parts(0).pills;
+        let mut d = Draw { out: Vec::new(), text: &t, said: String::new(), anchor: Anchor::Centre, hits: Vec::new(), outside: None, clock: 0.0 };
+        pills(&mut d, &m, &t, &Bindings::default(), 0, b, true);
+        // a letter's cell has a pad round it, a pill its outline
+        for q in &d.out {
+            assert!(q.dst[0] >= b[0] - 3.0 && q.dst[0] + q.dst[2] <= b[0] + b[2] + 3.0 && q.dst[1] >= b[1] - 3.0 && q.dst[1] + q.dst[3] <= b[1] + b[3] + 3.0, "{a} {n}: {:?} out of {b:?}", q.dst);
+        }
+        let hand = d.hits.iter().find(|h| h.act == super::super::pointer::press(|k| k.hand = true)).expect("the hand's tap").rect;
+        let next = d.hits.iter().find(|h| h.act == super::super::pointer::press(|k| k.next = true)).expect("the costume's tap").rect;
+        assert!(next[0] + next[2] < hand[0] || next[1] + next[3] < hand[1], "{a} {n}: apart ({next:?}, {hand:?})");
+    }
+}
+
 /// M120: online, the other machines' compact cards no wider than `COMPACT_W` and never wider than a full column;
 /// every column side by side inside the view, at every aspect and mix.
 #[test]
@@ -161,7 +212,7 @@ fn a_com_card_face_follows_its_cursor() {
     assert!(!card.random);
     let t = super::super::pointer::tests::text_with_mods(0);
     let quads = |m: &Menu| -> Vec<Quad> { super::super::drawn(m, &t, &Bindings::default(), &[], 0, 0.0).out };
-    let thumb = |m: &Menu| columns(super::super::Grid::fit(4.0 / 3.0).view, m.players()).parts(1).preview;
+    let thumb = |m: &Menu| m.columns().parts(1).preview;
     let inside = |r: [f32; 4], c: [f32; 4]| r[0] >= c[0] - 1e-3 && r[1] >= c[1] - 1e-3 && r[0] + r[2] <= c[0] + c[2] + 1e-3 && r[1] + r[3] <= c[1] + c[3] + 1e-3;
     // the COM cursor onto the Random card ('?'): the card stays, its face is Random's
     m.step(Dev::Keys, left);

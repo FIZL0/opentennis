@@ -19,7 +19,7 @@ impl Columns {
     pub(super) fn slimmed(mut self) -> Self {
         if !self.slim {
             self.slim = true;
-            self.grid += (TOP_H - STRIP) * PY;
+            self.grid += (band_h(self.wide) - STRIP) * PY;
         }
         self
     }
@@ -37,7 +37,7 @@ impl Columns {
 
     /// The top band's height: the whole band, or the slim strip.
     pub(super) fn top_h(&self) -> f32 {
-        if self.slim { STRIP * PY } else { TOP_H * PY }
+        if self.slim { STRIP * PY } else { band_h(self.wide) * PY }
     }
 }
 
@@ -166,9 +166,11 @@ pub(super) fn costume_arrows(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f3
         let mark = if next { ">" } else { "<" };
         d.centred(mark, bx + s / 2.0, by + (s - size) / 2.0, size, WHITE);
         // the tap: `MIN_TAP` round the button's middle, inside the thumbnail where it fits, never past its middle
-        let (tw, th) = (MIN_TAP, MIN_TAP.min(h / 2.0));
+        let (tw, th) = (MIN_TAP, MIN_TAP.min(h));
         let mid = bx + s / 2.0 - tw / 2.0;
-        let tx = if next { mid.min(x + w - tw).max(x + w / 2.0) } else { mid.max(x).min(x + w / 2.0 - tw) };
+        // F154b: on a thumbnail narrower than both, parted right of its middle where < would leave the card
+        let part = (x + w / 2.0).max(x - PAD * PX + tw);
+        let tx = if next { mid.min(x + w - tw).max(part) } else { mid.max(x).min(part - tw) };
         let ty = (by + s / 2.0 - th / 2.0).min(y + h - th);
         d.hit([tx, ty, tw, th], pointer::press(move |k| if next { k.next = true } else { k.prev = true }));
     }

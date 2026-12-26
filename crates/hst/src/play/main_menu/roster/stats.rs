@@ -6,22 +6,24 @@ use super::*;
 /// The five grades as meters in `[x, y, w, h]` (rows at most [`METER_ROW`] tall): each its name (Serve … Footwork, else
 /// Serv … Foot where the full ones don't fit), six steps F→A filled in the grade's colour (S: all six white-gold,
 /// glowing) and its letter; empty steps and "?" for a hidden pick. `row`: the most row height (menu px); the words,
-/// steps and letters grow with it.
+/// steps and letters grow with it. F154b: the select's own rows (up to [`METER_ROW`]) are tight: the words nearly fill
+/// them, so they stay readable.
 pub(super) fn meters(d: &mut Draw, grades: Option<[u8; 5]>, [x, y, w, h]: [f32; 4], row: f32) {
     const FULL: [&str; 5] = ["Serve", "Stroke", "Volley", "Impact", "Footwork"];
     const SHORT: [&str; 5] = ["Serv", "Strk", "Vol", "Imp", "Foot"];
     const COLOURS: [u32; 6] = GRADE_COLOURS;
     let rh = (h / 5.0).min(row * PY);
-    let ls = (rh * 0.66).min((13.0 + (row - METER_ROW) * 0.25) * PY);
+    let (tight, over) = (row <= METER_ROW, row - ROOMY_ROW);
+    let ls = if tight { (rh * 0.86).min(12.0 * PY) } else { (rh * 0.66).min((13.0 + over * 0.25) * PY) };
     let widest = |l: &[&str; 5], d: &Draw| l.iter().map(|l| d.width(l, ls)).fold(1.0, f32::max);
     // the full names while they leave the bar at least 45% of the row; bigger rows (the stats) keep them, smaller
-    let labels = if row > METER_ROW || widest(&FULL, d) <= w * 0.32 { FULL } else { SHORT };
+    let labels = if !tight || widest(&FULL, d) <= w * 0.32 { FULL } else { SHORT };
     let lw = widest(&labels, d).min(w * 0.32);
     let size = ls * (lw / widest(&labels, d)).min(1.0);
-    let lt = rh.min((METER_ROW + (row - METER_ROW) * 0.5) * PY) * PX / PY;
+    let lt = if tight { rh } else { rh.min((ROOMY_ROW + over * 0.5) * PY) } * PX / PY;
     let gap = 5.0 * PX;
     let (bx, bw) = (x + lw + gap, w - lw - lt - 2.0 * gap);
-    let (step_gap, bh) = (2.0 * PX, (rh * 0.38).clamp(3.0 * PY, (8.0 + (row - METER_ROW) * 0.15) * PY));
+    let (step_gap, bh) = (2.0 * PX, if tight { rh * 0.46 } else { (rh * 0.38).clamp(3.0 * PY, (8.0 + over * 0.15) * PY) });
     let sw = (bw - 5.0 * step_gap) / 6.0;
     let empty = hex(0xe4e0ea);
     for (k, label) in labels.into_iter().enumerate() {
@@ -56,7 +58,10 @@ pub(in crate::play::main_menu) const S_GOLD: u32 = 0xf2d47e;
 pub(in crate::play::main_menu) const S_GLOW: u32 = 0xffe7a0;
 
 /// The meters' most row height (menu px): past it a big window leaves the room under them.
-pub(super) const METER_ROW: f32 = 19.0;
+pub(super) const METER_ROW: f32 = 15.0;
+
+/// The row height (menu px) the words, steps and letters of taller rows ([`STATS_ROW`]) grow from.
+const ROOMY_ROW: f32 = 19.0;
 
 /// Our own grade letters (`tools/grade_tiles.py`): 64-px cells F E D C B A S, then S's sparkle.
 pub(super) const GRADES_PNG: &[u8] = include_bytes!("../../../../assets/grades.png");
