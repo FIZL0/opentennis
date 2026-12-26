@@ -34,6 +34,10 @@ On a narrow phone card the stepper has no room for the shirt picture and reads "
 - `tools/check.sh -p hst roster`: 73 passed.
 - `tools/check.sh -p hst main_menu`: 965 passed.
 
+## Review
+
+An independent read of the diff against the brief found the slim strip's taps under 44 pt high and tests that sent presses without touching the drawn controls. Both are fixed. The screenshots are from before that fix, which moves tap areas only and draws nothing new. The four-card width stays short, as said above.
+
 ## Looked at by eye
 
 Screenshots are in `context/f154c/run1` and `context/f154c/run2` (scratch, not committed), checked against K97:
