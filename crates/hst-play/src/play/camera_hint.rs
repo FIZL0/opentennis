@@ -92,6 +92,23 @@ fn item(last: Last, bind: &Bindings) -> (Style, Item) {
     }
 }
 
+/// B1183: the devices whose chip the loading screen makes: the one in use and any a player can switch to mid-match (the
+/// keyboard and each pad connected; never the touch pad's, as touch shows no hint).
+fn devices(last: Last, pads: impl Iterator<Item = Entity>) -> Vec<Last> {
+    [last, Last::Keys].into_iter().chain(pads.map(Last::Pad)).filter(|d| *d != Last::Touch).collect()
+}
+
+/// A chip's picture and aspect, drawn once per look.
+fn chip_art(made: &mut Vec<(String, Handle<Image>, f32)>, images: &mut Assets<Image>, style: Style, it: &Item) -> Option<(Handle<Image>, f32)> {
+    let k = format!("{style:?} {it:?}");
+    if let Some((_, img, aspect)) = made.iter().find(|(a, ..)| *a == k) {
+        return Some((img.clone(), *aspect));
+    }
+    let (img, aspect) = legend::chip_image(style, it)?;
+    made.push((k, images.add(img), aspect));
+    made.last().map(|(_, img, aspect)| (img.clone(), *aspect))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
@@ -105,26 +122,27 @@ fn draw(
     mut root: Query<(Entity, &mut Node, &mut Visibility), With<Root>>,
     mut images: ResMut<Assets<Image>>,
     mut shown: Local<String>,
-    mut art: Local<Option<(String, Handle<Image>, f32)>>,
+    mut made: Local<Vec<(String, Handle<Image>, f32)>>,
     loading: Query<(), With<crate::mode::Loading>>,
+    pads: Query<Entity, With<Gamepad>>,
 ) {
     let (Ok(win), Ok((e, mut node, mut vis))) = (window.single(), root.single_mut()) else { return };
     if hint.since.is_none() {
         *dodge = None;
     }
-    // B1093: under the match's loading screen, the chip for the current pad or keys made now
-    let chip = bind.filter(|_| hint.want || (!loading.is_empty() && *last != Last::Touch)).map(|b| item(*last, &b));
-    vis.set_if_neq(if chip.is_some() && hint.want { Visibility::Inherited } else { Visibility::Hidden });
+    // B1093: under the match's loading screen, the chips made now; B1183: for the keys and every pad connected, not
+    // only the device in use, so one pressed mid-match after starting on touch makes no picture
+    if let Some(b) = bind.as_ref().filter(|_| !loading.is_empty()) {
+        for dev in devices(*last, pads.iter()) {
+            let (style, it) = item(dev, b);
+            chip_art(&mut made, &mut images, style, &it);
+        }
+    }
+    let chip = bind.filter(|_| hint.want).map(|b| item(*last, &b));
+    vis.set_if_neq(if chip.is_some() { Visibility::Inherited } else { Visibility::Hidden });
     let Some((style, it)) = chip else { return };
     let k = format!("{style:?} {it:?}");
-    if art.as_ref().is_none_or(|(a, ..)| *a != k) {
-        let Some((img, aspect)) = legend::chip_image(style, &it) else { return };
-        *art = Some((k.clone(), images.add(img), aspect));
-    }
-    if !hint.want {
-        return;
-    }
-    let Some((_, img, aspect)) = art.clone() else { return };
+    let Some((img, aspect)) = chip_art(&mut made, &mut images, style, &it) else { return };
     let view = crate::play::widescreen::view_size(win);
     let drop = super::panel::touch_drop(win, crate::play::widescreen::aspect(win));
     let spot = super::instant_replay::hints::top_right(aspect, view, drop, ask.and_then(|a| a.0));
@@ -248,5 +266,31 @@ mod tests {
             assert_eq!(clear_of(spot, None, view), spot);
         }
         assert_eq!(top_right_block([[1.0, 2.0, 30.0, 5.0]].into_iter()), None);
+    }
+
+    /// B1183: started on touch with a controller connected, the loading screen warms the controller's and the keys'
+    /// chips, so pressing either mid-match while the hint flashes makes no picture.
+    #[test]
+    fn touch_start_warms_the_controller_chip() {
+        for later in ["pad", "keys"] {
+            let mut w = World::new();
+            w.insert_resource(Assets::<Image>::default());
+            w.insert_resource(Hint::default());
+            w.insert_resource(Last::Touch);
+            w.insert_resource(Bindings::parse("").0);
+            w.spawn((Window::default(), PrimaryWindow));
+            w.spawn((Root, Node::default(), Visibility::Hidden));
+            let pad = w.spawn(bevy::input::gamepad::Gamepad::default()).id();
+            let loading = w.spawn(crate::mode::Loading::default()).id();
+            let draw = w.register_system(draw);
+            w.run_system(draw).unwrap();
+            let warmed = w.resource::<Assets<Image>>().len();
+            w.despawn(loading);
+            *w.resource_mut::<Last>() = if later == "pad" { Last::Pad(pad) } else { Last::Keys };
+            *w.resource_mut::<Hint>() = Hint { since: Some(0.0), want: true };
+            w.run_system(draw).unwrap();
+            assert_eq!(w.resource::<Assets<Image>>().len(), warmed, "{later}: a chip made mid-match");
+            assert!(warmed > 0);
+        }
     }
 }
