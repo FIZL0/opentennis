@@ -1495,7 +1495,7 @@ fn footnote(d: &mut Draw, m: &Menu, list: [f32; 4], foot: &str) {
 }
 
 /// The side panel (its light green strip, `strip` mockup px high, drawn by `chrome`): the name outlined on the strip, what it does, a rule
-/// headed `heading` (CHOICES) over its choices as pills (the current one blue with white words, the rest light) and a
+/// headed `heading` (CHOICES) over its choices as words (the current one blue; B1182: not pills, which looked tappable) and a
 /// footnote.
 #[allow(clippy::too_many_arguments)]
 fn side_panel(d: &mut Draw, side: [f32; 4], strip: f32, name: &str, about: &str, heading: &str, chips: &[String], now: Option<&str>, note: &str) {
@@ -1517,20 +1517,27 @@ fn side_panel(d: &mut Draw, side: [f32; 4], strip: f32, name: &str, about: &str,
         let hx = x + d.width(&head, hs) + 8.0 * PX;
         d.q(Tex::Solid, [0.0; 4], [hx, y + hs / 2.0 - 1.0 * PY, x + w - hx, 2.0 * PY], look::c(look::RULE), 128.0);
         y += hs + 10.0 * PY;
-        let (ph, cs) = (26.0 * PY, 13.0 * PY);
+        // B1182: the choices as words, not pills (pills look tappable and these aren't): the current one blue, a
+        // soft dot between them, wrapping to the next line where they run past the edge
+        let (lh, cs) = (19.0 * PY, 13.0 * PY);
+        let gap = d.width(" \u{b7} ", cs);
         let mut cx = x;
-        for c in chips {
-            let cw = (d.width(c, cs) + 24.0 * PX).min(w);
-            if cx + cw > x + w && cx > x {
-                (cx, y) = (x, y + ph + 6.0 * PY);
+        for (i, c) in chips.iter().enumerate() {
+            let shown = roster::ellipsis(d, c, cs, w);
+            let cw = d.width(&shown, cs);
+            if i > 0 {
+                if cx + gap + cw > x + w {
+                    (cx, y) = (x, y + lh);
+                } else {
+                    d.text(" \u{b7} ", cx, y, cs, soft);
+                    cx += gap;
+                }
             }
             let cur = now == Some(c.as_str());
-            let b = [cx, y, cw, ph];
-            look::outlined_pill(d, b, look::c(if cur { look::BLUE } else { look::TILE }), 2.0);
-            look::pill_words(d, b, c, cs, if cur { WHITE } else { ink });
-            cx += cw + 6.0 * PX;
+            d.text(&shown, cx, y, cs, if cur { look::c(look::BLUE) } else { ink });
+            cx += cw;
         }
-        y += ph + 14.0 * PY;
+        y += lh + 14.0 * PY;
     }
     // (M159: as many lines as the panel has room for, never fewer than 5: iOS's Install info is long)
     look::para(d, note, [x, y], w, 12.5 * PY, 17.0 * PY, (((bottom - y) / (17.0 * PY)) as usize).max(5), soft);
@@ -3326,5 +3333,34 @@ mod advanced_words_tests {
             assert!(!no_effect(&g, Cull));
         }
         assert!(about(FewerShadows).contains("only when Shadows is Low"), "{}", about(FewerShadows));
+    }
+
+    /// B1182: the side panel's choices are words, not pills: nothing in it looks like a button the pointer can't press
+    /// (every small rounded box in it lies under a hit), on every Settings page's rows, at any aspect.
+    #[test]
+    fn side_panel_choices_not_buttons() {
+        let t = super::super::pointer::tests::text_with_mods(0);
+        for a in [16.0 / 9.0, 4.0 / 3.0, 9.0 / 16.0] {
+            for s in [Screen::Graphics, Screen::Display, Screen::Advanced, Screen::ModSettings] {
+                for sel in 0..page(s).len() {
+                    let m = Menu { screen: s, sel, grid: Grid::fit(a), ..default() };
+                    let d = super::super::drawn(&m, &t, &controls::Bindings::default(), &[], 0, 0.0);
+                    let (_, [sx, sy, sw, sh]) = boxes(&m.grid, page(s).len());
+                    let inside = |[x, y, w, h]: [f32; 4]| x >= sx && y >= sy && x + w <= sx + sw && y + h <= sy + sh;
+                    let under_hit = |[x, y, w, h]: [f32; 4]| {
+                        d.hits.iter().any(|hit| {
+                            let [hx, hy, hw, hh] = hit.rect;
+                            hx <= x && hy <= y && x + w <= hx + hw && y + h <= hy + hh
+                        })
+                    };
+                    for q in &d.out {
+                        let small = q.dst[3] <= 30.0 * PY && q.dst[2] < sw * 0.9;
+                        if q.round != [0.0; 4] && small && inside(q.dst) {
+                            assert!(under_hit(q.dst), "{a} {s:?} {:?}: a pill at {:?} takes no tap", page(s)[sel], q.dst);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
