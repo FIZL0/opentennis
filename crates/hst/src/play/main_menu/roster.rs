@@ -67,7 +67,7 @@ const TOP_H_WIDE: f32 = 88.0;
 /// F154b: from this width (mockup px) a card is a wide one.
 const WIDE_CARD: f32 = 440.0;
 /// F154b: a wide card's thumbnail and stats zones at their widest, and the gap between its zones (mockup px).
-const WIDE_THUMB: f32 = 180.0;
+const WIDE_THUMB: f32 = 220.0;
 const WIDE_STATS: f32 = 420.0;
 const ZONE_GAP: f32 = 12.0;
 const FOOT: f32 = 20.0;

@@ -88,7 +88,8 @@ fn roster_scrolls_to_the_cursor() {
     down(&mut m);
     // one line, or two where the first is a heading, lower than the row of tiles coming on view
     let t1 = m.scroll[0];
-    assert!((t + 1..=t + 2).contains(&t1) && m.scroll[1] == t, "1P's column only: {:?}", m.scroll);
+    let most = if matches!(v.lines[t], tabs::Line::Tiles(..)) { t + 1 } else { t + 2 };
+    assert!((t + 1..=most).contains(&t1) && m.scroll[1] == t, "1P's column only: {:?}", m.scroll);
     let start = c.laid(0, &m.view(0)).1[0].0;
     let acts = hits_chars(&m);
     assert!(acts.contains(&pointer::Act::Cell(0, start)) && !acts.contains(&pointer::Act::Cell(0, start - 1)));

@@ -108,7 +108,7 @@ fn band_and_preview_in_the_card() {
 
 /// F154b: the card's top at each width: a wide card (one or two players at 16:9) in three zones across, a medium one
 /// (four at 16:9) and a narrow one (four at 4:3) with the pills over the stats; nothing overlaps or leaves the top, the
-/// stat rows are tight, and the grid has at least 40 px more than under the old 50 px header and 147 px top.
+/// stat rows are tight, and the grid has at least 40 px more than under F154a's 36 px header and 147 px top.
 #[test]
 fn the_top_band_is_compact_at_every_card_width() {
     use super::super::Grid;
@@ -130,7 +130,7 @@ fn the_top_band_is_compact_at_every_card_width() {
         let row = at.stats[3] / 5.0 / PY;
         assert!((12.0..=METER_ROW + 1e-3).contains(&row), "{a} {n}: stat rows {row} px");
         let above = (at.grid[1] - at.card[1]) / PY;
-        let old = 50.0 + 10.0 + 146.7 + 8.0;
+        let old = 36.0 + 10.0 + 146.7 + 8.0;
         assert!(old - above >= 40.0, "{a} {n}: {above} px over the grid");
     }
 }

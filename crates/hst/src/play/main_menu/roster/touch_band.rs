@@ -150,8 +150,8 @@ impl Menu {
 
 /// The costume's < and > over the bottom corners of player `p`'s thumbnail `[x, y, w, h]`, when the card has them: a
 /// round button each, a tap what L1 / R1 do. Each takes taps in `MIN_TAP` each way round its middle, the two kept
-/// apart at the thumbnail's middle: on a thumbnail narrower than both, out past its side (over the card's edge or
-/// the grades, which take no taps). `lift`: the height of the thumbnail's play style and tier strip (F154a), which the
+/// apart at the thumbnail's middle: on a thumbnail narrower than both, out past its side (over the card's edge,
+/// the grades or the costume pill's end, which take no taps then). `lift`: the height of the thumbnail's play style and tier strip (F154a), which the
 /// buttons stand over.
 pub(super) fn costume_arrows(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4], lift: f32, mine: bool) {
     if !m.costume_arrows(p, mine) {

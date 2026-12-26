@@ -78,7 +78,7 @@ fn a_scrolled_card_shows_the_slim_strip() {
         assert!(g1[1] < g0[1] && g1[1] + g1[3] <= g0[1] + g0[3] + 1e-3, "{size}: the grid grows up: {g0:?} → {g1:?}");
         // B1150: a taller grid; F154b: no fewer rows of faces on view (the first view has a heading too)
         let rows = |v: &View| v.lines[v.top..v.end].iter().filter(|l| matches!(l, Line::Tiles(..))).count();
-        assert!(g1[3] > g0[3] && rows(&v1) >= rows(&v0), "{size}: more of the grid on view ({v0:?} → {v1:?})");
+        assert!(g1[3] > g0[3] && rows(&v1) >= rows(&v0), "{size}: a taller grid, no fewer rows of faces ({v0:?} → {v1:?})");
         // back to the top: whole again
         while m.scroll_by(0, -1) {}
         assert!(!m.card_columns(0).slim && m.scroll[0] == 0, "{size}: whole again at the top");
@@ -123,6 +123,9 @@ fn the_costume_arrows_are_two_finger_sized_buttons() {
     four.doubles = true;
     let hs = hits(&four).0;
     let (l, r) = (hs.iter().find(|h| h.act == prev()).expect("<").rect, hs.iter().find(|h| h.act == next()).expect(">").rect);
+    // F154b: > may reach over the costume pill (no taps of its own here), never the hand's
+    let hand = hs.iter().find(|h| h.act == pointer::press(|k| k.hand = true)).expect("the hand").rect;
+    assert!(r[0] + r[2] <= hand[0] + 1e-3, "> {r:?} clear of the hand {hand:?}");
     let card = four.columns().parts(0).card;
     assert!(four.columns().parts(0).preview[2] < 2.0 * MIN_TAP, "a narrow thumbnail: {:?}", four.columns().parts(0).preview);
     for b in [l, r] {
