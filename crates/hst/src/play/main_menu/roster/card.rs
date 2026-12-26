@@ -155,9 +155,9 @@ pub(in crate::play::main_menu) fn open_line(m: &Menu) -> &'static str {
 }
 
 /// M120: seat `p`'s compact card online (another machine's player or the computer's; an open seat is the open card):
-/// the header band (the player's name over "Online" and their ping, their platform and input after it: M95), the
-/// figure full width, the character's name and play style, its hand and costume, then the roster card's stats where a
-/// local card has its grid, and along the foot what it is and where they are.
+/// the header band (the player's name, "Online" and their ping, their platform and input after it: M95), the figure
+/// full width over its play style and skill tier (F154a), the character's name, its hand and costume, then the roster
+/// card's stats where a local card has its grid, and along the foot what it is and where they are.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: [f32; 4], p: usize, f: super::super::online::Facts, mine: bool) {
     let [x, y, w, h] = card;
@@ -180,9 +180,10 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
     };
     let sub = match f.ping {
         Some(ms) => super::super::online::ping_line(ms, f.path),
-        None if com => m.contest_owner(p).map_or("Computer", |o| o.1).into(),
+        None if com => m.contest_owner(p).map_or("", |o| o.1).into(),
         None if m.online() => "Online".into(),
-        None => "This machine".into(),
+        // F154a: a local card's seat needs no more than its device
+        None => String::new(),
     };
     // concept: the host's △ on the focused card: a computer's Remove, a guest's Kick; F33: locally 1P's □ Remove
     let (side, glyph) = super::super::card_remove::hint(m, p, com).unwrap_or(("", None));
@@ -194,7 +195,8 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
         Some(Dev::Pad(e)) => Some((m.art_pad(e), "Start")),
         _ => None,
     };
-    let dev_end = band(d, s, [x, y, w, BAND * PY], !com, p, m.player_name(p).as_deref(), &f.owner, &sub, side, glyph, false, naming);
+    let tail = if f.device.is_some() { ICONS_W * PX } else { 0.0 };
+    let line = seat_band(d, s, [x, y, w, BAND * PY], !com, p, m.player_name(p).as_deref(), &f.owner, &sub, side, glyph, false, naming, tail);
     let (ix, iw) = (x + PAD * PX, w - 2.0 * PAD * PX);
     let mut cy = y + (BAND + PAD) * PY;
     let foot_h = 30.0 * PY;
@@ -203,6 +205,10 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
     // the figure, full width, the seat's number faint behind it
     let ph = (body * 0.4).max(60.0 * PY);
     rounded(d, [ix, cy, iw, ph], 10.0, s.tile, 128.0);
+    // F154a: the play style and the skill tier along its foot, the figure clear above them
+    let well = [ix, cy, iw, ph];
+    let strip = tier::strip_of(m, text, p);
+    let ph = ph - tier::height(d, strip, iw);
     let num = format!("{}P", p + 1);
     let big = (ph * 0.78).min(iw * 0.9 * 32.0 / d.width(&num, 32.0));
     let start = d.out.len();
@@ -217,25 +223,14 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
         let rh = rw / k;
         d.q(Tex::Preview(p), [0.0; 4], [ix + (iw - rw) / 2.0, cy + (ph - rh) / 2.0, rw, rh], WHITE, 128.0);
     }
+    tier::draw(d, strip, well);
     if let Some(dev) = f.device {
-        device_icons(d, dev, dev_end, s, !com);
+        device_icons(d, dev, line, s, !com);
     }
-    cy += ph + ROW_GAP * PY;
-    // the character's name and play style, its hand and costume under it (this card has no pills to say them)
-    let style_of = |w: Who| match w {
-        Who::Mod(i) => text.mods[i].0,
-        Who::Disc(ch) => text.style[ch],
-    };
+    cy += well[3] + ROW_GAP * PY;
+    // the character's name alone, its hand and costume under it (this card has no pills to say them)
     let ns = 24.0 * PY;
-    let (ss, sgap) = (16.0 * PY, 8.0 * PX);
-    let style = (!pl.random).then(|| STYLE_NAMES[style_of(who).min(3)]);
-    let sw = style.map_or(0.0, |st| d.width(st, ss) + sgap);
-    let shown = ellipsis(d, &name, ns, (iw - sw).max(iw / 2.0));
-    d.text(&shown, ix, cy, ns, hex(look::INK));
-    if let Some(st) = style {
-        let sx = ix + d.width(&shown, ns) + sgap;
-        d.text(&ellipsis(d, st, ss, ix + iw - sx), sx, cy + (ns - ss) * 0.7, ss, s.soft);
-    }
+    d.text(&ellipsis(d, &name, ns, iw), ix, cy, ns, hex(look::INK));
     cy += ns + 2.0 * PY;
     let hand = if pl.random { "Hand ?" } else if m.hand(text, p) < 0.0 { "Left" } else { "Right" };
     let costume = match m.random_rank_name(p) {
@@ -280,12 +275,14 @@ pub(super) fn compact_card(d: &mut Draw, m: &Menu, text: &Text, s: &Seat, card: 
     d.text(&what, ix, foot_y + (foot_h - ws) / 2.0, ws, s.soft);
 }
 
-/// M95: a player's platform and input icons just after the header band's device line (`[right, middle]` from
-/// [`band`]), in the band's own colours (`solid`: a human's seat-coloured band).
-pub(super) fn device_icons(d: &mut Draw, dev: crate::device::Device, [right, mid]: [f32; 2], s: &Seat, solid: bool) {
+/// F154a: the room a header band keeps after its words for [`device_icons`] (mockup px): a gap and the two icons.
+pub(super) const ICONS_W: f32 = 7.0 + 41.0 * 0.8;
+
+/// M95: a player's platform and input icons just after the header band's words (`line`, from [`seat_band`]), in the
+/// band's own colours (`solid`: a human's seat-coloured band).
+pub(super) fn device_icons(d: &mut Draw, dev: crate::device::Device, line: BandLine, s: &Seat, solid: bool) {
     let (fill, ink) = if solid { (s.ring, s.ink) } else { (s.sel, hex(look::INK)) };
-    let (k, gap) = (0.8, 7.0 * PX);
-    super::super::frame::device_icons(d, dev, right + gap + 41.0 * k * PX, mid, (k * PX, k * PY), ink, fill);
+    super::super::frame::device_icons(d, dev, line.right + ICONS_W * PX, line.mid, (0.8 * PX, 0.8 * PY), ink, fill);
 }
 
 /// B481: the button art on computer player `p`'s join bar, if an unseated pad can take the seat: on a local roster

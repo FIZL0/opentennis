@@ -126,34 +126,82 @@ pub(super) fn heading_w(d: &Draw, sec: &Section) -> f32 {
 /// never reads as starting the match (short, to fit beside the seat's name).
 const NAME_PILL: &str = "Rename";
 
-/// B422: seat `p`'s header band in `[x, y, w, h]`: `solid` the seat's colour (a computer player's dark, its words in
-/// the seat's colour), its top corners the card's; a big `1P` (B541: the player's `own` name in its place, set as the
-/// original's slot-label tags are), the character's `name` over `device`, and the `side`
-/// pill on the right (`glyph`'s button art before it; left of the ✕ when `drop`; left out when the column is too
-/// narrow for it and a name).
+/// [`seat_band`] with nothing after its words (the controllers page's).
 #[allow(clippy::too_many_arguments)]
-pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f32; 4], solid: bool, p: usize, own: Option<&str>, name: &str, device: &str, side: &str, glyph: Option<(legend::Style, u8)>, drop: bool, naming: Option<(Option<Entity>, &str)>) -> [f32; 2] {
+pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, at: [f32; 4], solid: bool, p: usize, own: Option<&str>, name: &str, device: &str, side: &str, glyph: Option<(legend::Style, u8)>, drop: bool, naming: Option<(Option<Entity>, &str)>) {
+    seat_band(d, s, at, solid, p, own, name, device, side, glyph, drop, naming, 0.0);
+}
+
+/// Where a header band's words after the seat are: their left, right and middle (down).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BandLine {
+    pub left: f32,
+    pub right: f32,
+    pub mid: f32,
+}
+
+/// F154a: a band lower than this (mockup px) has its words on one line (the select's); a taller one (the
+/// controllers page's) the name over the device.
+const ONE_LINE: f32 = 44.0;
+/// F154a: the one line's words: the seat's (device, player or computer), at least this small before they are cut;
+/// what comes after them (a ping).
+const LINE_S: f32 = 16.0;
+const LINE_MIN: f32 = 12.0;
+const AFTER_S: f32 = 12.0;
+
+/// A band's `side` pill as drawn: whole, its short words, or its button alone.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Whole,
+    Short,
+    Key,
+    None,
+}
+
+/// A band's name pill as drawn: its button and words, the words alone, or none.
+#[derive(Clone, Copy, PartialEq)]
+enum Naming {
+    Whole,
+    Words,
+    None,
+}
+
+/// F154a: the pills of a one-line band, from whole to least: the first that leaves the seat's words room is drawn.
+const LINE_PILLS: [(Side, Naming); 6] = [(Side::Whole, Naming::Whole), (Side::Short, Naming::Whole), (Side::Short, Naming::Words), (Side::Short, Naming::None), (Side::Key, Naming::None), (Side::None, Naming::None)];
+/// A two-line band's: the side pill left out where it leaves no room for a name.
+const TALL_PILLS: [(Side, Naming); 4] = [(Side::Whole, Naming::Whole), (Side::Whole, Naming::None), (Side::None, Naming::Whole), (Side::None, Naming::None)];
+
+/// B422: seat `p`'s header band in `[x, y, w, h]`: `solid` the seat's colour (a computer player's light, its words
+/// dark), its top corners the card's; a big `1P` (B541: the player's `own` name in its place, set as the original's
+/// slot-label tags are), then `name` and `device`: on one line in a low band (F154a: the select's, `name` the seat's
+/// device, player or computer), else `name` over `device`; and the `side` pill on the right (`glyph`'s button art
+/// before it; left of the ✕ when `drop`), the `naming` pill left of it. `tail`: the room kept clear after the words.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn seat_band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f32; 4], solid: bool, p: usize, own: Option<&str>, name: &str, device: &str, side: &str, glyph: Option<(legend::Style, u8)>, drop: bool, naming: Option<(Option<Entity>, &str)>, tail: f32) -> BandLine {
     // B471: the panel's header strip inside the card's outline, a dark rule under it; a computer player's in the
     // seat's light tint with dark words
     let (fill, ink) = if solid { (s.ring, s.ink) } else { (s.sel, hex(look::INK)) };
+    let one = h < ONE_LINE * PY;
     let t = look::RIM;
     d.q(Tex::Solid, [0.0; 4], [x + t * PX, y + t * PY, w - 2.0 * t * PX, h - t * PY], fill, 128.0);
     d.out.last_mut().unwrap().round = [(14.0 - t) * PX, (14.0 - t) * PX, 0.0, 0.0];
     d.q(Tex::Solid, [0.0; 4], [x + t * PX, y + h, w - 2.0 * t * PX, 2.5 * PY], hex(look::INK), 128.0);
-    let big = 36.0 * PY;
+    // the middle of the strip inside the outline
+    let mid = if one { y + (h + t * PY) / 2.0 } else { y + h / 2.0 };
+    let big = if one { 27.0 } else { 36.0 } * PY;
     let tag = format!("{}P", p + 1);
-    let tx = x + 12.0 * PX;
+    let tx = x + if one { 10.0 } else { 12.0 } * PX;
     let nx = match own {
         Some(own) => {
             // the words' box as tall as the 1P's caps and its outline
-            let th = 32.0 * PY;
-            let r = super::super::names::tag_rect(own, [tx, y + (h - th) / 2.0], th);
+            let th = if one { 24.0 } else { 32.0 } * PY;
+            let r = super::super::names::tag_rect(own, [tx, mid - th / 2.0], th);
             d.q(Tex::Name(p), [0.0; 4], r, WHITE, 128.0);
             r[0] + r[2] + 8.0 * PX
         }
         None => {
-            d.text(&tag, tx, y + (h - big) / 2.0 + 2.0 * PY, big, ink);
-            tx + d.width(&tag, big) + 10.0 * PX
+            d.text(&tag, tx, mid - big / 2.0 + if one { 1.0 } else { 2.0 } * PY, big, ink);
+            tx + d.width(&tag, big) + if one { 8.0 } else { 10.0 } * PX
         }
     };
     // concept: a button hint (Swap teams / Leave / Remove / Kick) in an outlined pill like the Name's: [○] Leave;
@@ -162,25 +210,50 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
     let keys_leave = glyph.is_none() && side == "Leave";
     let chip_name = if keys_leave && !super::super::title_bar::taps_only() { "Esc" } else { "" };
     let hint = glyph.is_some() || keys_leave;
-    let (ts, gh, sh) = if hint { (13.0 * PY, 18.0 * PY, 26.0 * PY) } else { (12.0 * PY, 14.0 * PY, 20.0 * PY) };
+    let (ts, gh, sh) = (12.0 * PY, 16.0 * PY, if one { 24.0 } else { 20.0 } * PY);
+    let (pad, gap, kgap) = (if one { 7.0 } else { 8.0 } * PX, if one { 6.0 } else { 8.0 } * PX, 4.0 * PX);
     let gw = match glyph {
-        Some((g, i)) => gh * legend::glyph_aspect(g, i) + 6.0 * PX,
-        None if hint && !chip_name.is_empty() => chip_w(d, chip_name, gh) + 6.0 * PX,
+        Some((g, i)) => gh * legend::glyph_aspect(g, i),
+        None if hint && !chip_name.is_empty() => chip_w(d, chip_name, gh),
         None => 0.0,
     };
-    let sw = d.width(side, ts) + if hint { 18.0 * PX } else { 16.0 * PX } + gw;
-    let sx = x + w - 12.0 * PX - sw - if drop { 30.0 } else { 0.0 };
-    // concept: no Near / Far: the pill only for a button hint
-    let end = if !side.is_empty() && sx - 8.0 * PX - nx >= 48.0 * PX {
-        let (sy, gy) = (y + (h - sh) / 2.0, y + (h - gh) / 2.0);
+    let short = if side == "Swap teams" { "Swap" } else { side };
+    // the side pill's words and width as `k`; without a button of its own (touch) its words are all it has
+    let side_as = |d: &Draw, k: Side| {
+        let words = match k {
+            Side::Whole => side,
+            Side::Short => short,
+            Side::Key if gw > 0.0 => "",
+            Side::Key => short,
+            Side::None => return None,
+        };
+        let kg = if gw > 0.0 && !words.is_empty() { gw + kgap } else { gw };
+        (!side.is_empty()).then(|| (words, kg, d.width(words, ts) + 2.0 * pad + kg))
+    };
+    let naming_as = |d: &Draw, k: Naming| {
+        let (dev, b) = naming.filter(|_| k != Naming::None)?;
+        let kw = if k == Naming::Whole { key_w(d, dev, GamepadButton::Start, b, gh) } else { 0.0 };
+        let kg = if kw > 0.0 { kw + kgap } else { 0.0 };
+        Some((dev, b, kg, d.width(NAME_PILL, ts) + 2.0 * pad + kg))
+    };
+    let edge = x + w - if one { 9.0 } else { 12.0 } * PX - if drop { 30.0 } else { 0.0 };
+    // where the words' room ends with the pills as `k`
+    let end_at = |d: &Draw, (sk, nk): (Side, Naming)| edge - side_as(d, sk).map_or(0.0, |v| v.2 + gap) - naming_as(d, nk).map_or(0.0, |v| v.3 + gap) - tail;
+    let after = if device.is_empty() { 0.0 } else { d.width(device, AFTER_S * PY) + 7.0 * PX };
+    let least = if one { d.width(name, LINE_MIN * PY) + after } else { 48.0 * PX };
+    let pills: &[(Side, Naming)] = if one { &LINE_PILLS } else { &TALL_PILLS };
+    let &(sk, nk) = pills.iter().find(|&&k| end_at(d, k) - nx >= least).unwrap_or(&pills[pills.len() - 1]);
+    let mut right = edge;
+    if let Some((words, kg, sw)) = side_as(d, sk) {
+        let (sx, sy, gy) = (right - sw, mid - sh / 2.0, mid - gh / 2.0);
         if hint {
             look::outlined_pill(d, [sx, sy, sw, sh], hex(look::GREY), 2.0);
             match glyph {
-                Some((g, i)) => d.q(Tex::Glyph(g, i), [0.0; 4], [sx + 8.0 * PX, gy, gw - 6.0 * PX, gh], WHITE, 128.0),
-                None if !chip_name.is_empty() => _ = chip(d, chip_name, [sx + 8.0 * PX, gy], gh, WHITE),
+                Some((g, i)) => d.q(Tex::Glyph(g, i), [0.0; 4], [sx + pad, gy, gw, gh], WHITE, 128.0),
+                None if !chip_name.is_empty() => _ = chip(d, chip_name, [sx + pad, gy], gh, WHITE),
                 None => {}
             }
-            d.text(side, sx + 8.0 * PX + gw, y + (h - ts) / 2.0, ts, WHITE);
+            d.text(words, sx + pad + kg, mid - ts / 2.0, ts, WHITE);
             // F33: the host's / 1P's Remove (Kick) pill takes a tap, as its button
             if matches!(side, "Remove" | "Kick") {
                 d.hit([sx, sy, sw, sh], super::super::pointer::Act::Drop(p));
@@ -192,43 +265,45 @@ pub(in crate::play::main_menu) fn band(d: &mut Draw, s: &Seat, [x, y, w, h]: [f3
             }
         } else {
             rounded(d, [sx, sy, sw, sh], 10.0, hex(BG), 128.0);
-            d.centred(side, sx + sw / 2.0, y + (h - ts) / 2.0, ts, WHITE);
+            d.centred(words, sx + sw / 2.0, mid - ts / 2.0, ts, WHITE);
         }
-        sx - 8.0 * PX
-    } else {
-        x + w - 8.0 * PX - if drop { 30.0 } else { 0.0 }
-    };
+        right = sx - gap;
+    }
     // concept: the seat's name button (Start / Options / + / N) in a pill like the costume's: [N] Rename
-    let end = match naming {
-        Some((dev, b)) => {
-            let (ts, gh, ph) = (13.0 * PY, 18.0 * PY, 26.0 * PY);
-            let pw = 8.0 * PX + key_w(d, dev, GamepadButton::Start, b, gh) + 6.0 * PX + d.width(NAME_PILL, ts) + 10.0 * PX;
-            if end - pw - nx < 48.0 * PX {
-                end
-            } else {
-                let (px, py) = (end - pw, y + (h - ph) / 2.0);
-                let grey = hex(look::GREY);
-                look::outlined_pill(d, [px, py, pw, ph], grey, 2.0);
-                let cw = key(d, dev, GamepadButton::Start, b, [px + 8.0 * PX, py + (ph - gh) / 2.0], gh);
-                d.text(NAME_PILL, px + 8.0 * PX + cw + 6.0 * PX, py + (ph - ts) / 2.0, ts, WHITE);
-                // F135a: the keyboard's (the touch screen's) seat's Rename takes a tap, as its N
-                if dev.is_none() {
-                    d.hit([px, py, pw, ph], super::super::pointer::press(|k| k.name = true));
-                }
-                px - 8.0 * PX
-            }
+    if let Some((dev, b, kg, pw)) = naming_as(d, nk) {
+        let r @ [px, py, ..] = [right - pw, mid - sh / 2.0, pw, sh];
+        look::outlined_pill(d, r, hex(look::GREY), 2.0);
+        if kg > 0.0 {
+            key(d, dev, GamepadButton::Start, b, [px + pad, py + (sh - gh) / 2.0], gh);
         }
-        None => end,
-    };
-    let room = (end - nx).max(10.0);
+        d.text(NAME_PILL, px + pad + kg, mid - ts / 2.0, ts, WHITE);
+        // F135a: the keyboard's (the touch screen's) seat's Rename takes a tap, as its N
+        if dev.is_none() {
+            d.hit(r, super::super::pointer::press(|k| k.name = true));
+        }
+    }
+    let room = (end_at(d, (sk, nk)) - nx).max(10.0);
+    if one {
+        // the seat's words shrink to `LINE_MIN` for the room, then are cut; what comes after them keeps its size
+        let ns = LINE_S * PY * ((room - after) / d.width(name, LINE_S * PY).max(1.0)).clamp(LINE_MIN / LINE_S, 1.0);
+        let name = ellipsis(d, name, ns, (room - after).max(10.0));
+        d.text(&name, nx, mid - ns / 2.0, ns, ink);
+        let mut end = nx + d.width(&name, ns);
+        if !device.is_empty() {
+            let ds = AFTER_S * PY;
+            let device = ellipsis(d, device, ds, (nx + room - end - 7.0 * PX).max(10.0));
+            d.text(&device, end + 7.0 * PX, mid - ds / 2.0 + (ns - ds) * 0.2, ds, ink);
+            end += 7.0 * PX + d.width(&device, ds);
+        }
+        return BandLine { left: nx, right: end, mid };
+    }
     let (ns, ds) = (20.0 * PY, 12.0 * PY);
     let top = y + (h - ns - 3.0 * PY - ds) / 2.0;
     let name = ellipsis(d, name, ns, room);
     d.text(&name, nx, top, ns, ink);
     let device = ellipsis(d, device, ds, room);
     d.text(&device, nx, top + ns + 3.0 * PY, ds, ink);
-    // where the device line ends (its right, its middle): the online cards put the platform and input there
-    [nx + d.width(&device, ds), top + ns + 3.0 * PY + ds / 2.0]
+    BandLine { left: nx, right: nx + d.width(&device, ds), mid: top + ns + 3.0 * PY + ds / 2.0 }
 }
 
 /// B425: the Get more chip's words, longest first: the first that fits after the section chips is shown.
@@ -282,3 +357,7 @@ pub(super) fn tag_scale(widths: &[f32], gap: f32, room: f32) -> f32 {
 #[cfg(test)]
 #[path = "touch_caps_tests.rs"]
 mod touch_caps_tests;
+
+#[cfg(test)]
+#[path = "header_tests.rs"]
+mod header_tests;

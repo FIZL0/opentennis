@@ -151,14 +151,15 @@ impl Menu {
 /// The costume's < and > over the bottom corners of player `p`'s thumbnail `[x, y, w, h]`, when the card has them: a
 /// round button each, a tap what L1 / R1 do. Each takes taps in `MIN_TAP` each way round its middle, the two kept
 /// apart at the thumbnail's middle: on a thumbnail narrower than both, out past its side (over the card's edge or
-/// the grades, which take no taps).
-pub(super) fn costume_arrows(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4], mine: bool) {
+/// the grades, which take no taps). `lift`: the height of the thumbnail's play style and tier strip (F154a), which the
+/// buttons stand over.
+pub(super) fn costume_arrows(d: &mut Draw, m: &Menu, p: usize, [x, y, w, h]: [f32; 4], lift: f32, mine: bool) {
     if !m.costume_arrows(p, mine) {
         return;
     }
     // as big as the Favorite button over the same thumbnail, within the thumbnail's halves
     let s = (30.0 * PY).max(28.0).min(w / 2.0 - 6.0 * PX).min(h * 0.4);
-    let (inset, by) = (4.0 * PX, y + h - s - 4.0 * PY);
+    let (inset, by) = (4.0 * PX, y + h - lift - s - 4.0 * PY);
     let size = s * 0.62;
     for (next, bx) in [(false, x + inset), (true, x + w - inset - s)] {
         look::outlined_pill(d, [bx, by, s, s], hex(look::GREY), 2.0);

@@ -18,6 +18,8 @@ mod stats;
 mod band;
 mod pills;
 mod card;
+// F154a: the play style and skill tier along the portrait's foot
+mod tier;
 /// T165: the select on its own, without the disc, for the Roster lab page
 pub(super) mod lab;
 // F135a: the touch screen's Favorite button on the card
@@ -54,7 +56,7 @@ pub(super) const MARGIN: f32 = 24.0;
 const GAP: f32 = 12.0;
 const PAD: f32 = 10.0;
 const ROW_GAP: f32 = 8.0;
-const BAND: f32 = 50.0;
+const BAND: f32 = 36.0;
 const PILL: f32 = 22.0;
 const THUMB_W: f32 = 124.0 * 720.0 / 1080.0;
 const THUMB_H: f32 = 172.0 * 720.0 / 1080.0;
@@ -70,8 +72,8 @@ const BAR: f32 = 6.0;
 const HEADING: f32 = 22.0;
 /// B426: the least of a row that shows under the grid's last whole line.
 const PEEK: f32 = 12.0;
-/// M128: down the words beside the thumbnail (px from its top): the character's name with its play style after it, the
-/// pills and the grade meters, and the sizes of the ones without a constant of their own.
+/// M128: down the words beside the thumbnail (px from its top): the character's name (F154a: alone, its play style on
+/// the thumbnail), the pills and the grade meters, and the sizes of the ones without a constant of their own.
 const NAME_Y: f32 = 0.0;
 const NAME_S: f32 = 17.0;
 const STYLE_S: f32 = 13.0;
@@ -585,8 +587,9 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         d.hit(at.card, pointer::Act::Grid(p));
     }
 
-    // B422: the header band: the seat's colour across the card's top (a computer player's dark, its words in the
-    // seat's colour), a big 1P–4P, the character's name over the player's own name (B371) and the device, the side pill
+    // B422: the header band: the seat's colour across the card's top (a computer player's light), a big 1P–4P or the
+    // player's own name (B371), the device or the computer's level, the side pill; F154a: one line, the character's
+    // name only beside the thumbnail
     let solid = human || m.seats[p] == Some(Dev::Open);
     let device = match m.remote(p).filter(|s| s.human() && online) {
         Some(st) => m.net.room.as_ref().and_then(|r| r.names.get(&st.peer)).map_or("Online".to_string(), |n| n.clone()),
@@ -638,7 +641,8 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         Some(Dev::Pad(e)) => Some((m.art_pad(e), "Start")),
         _ => None,
     };
-    let dev_end = band(d, &s, at.head, solid, p, m.player_name(p).as_deref(), &name, &device, side, swap, false, naming);
+    let icons = online && active && m.seats[p].is_some();
+    let line = seat_band(d, &s, at.head, solid, p, m.player_name(p).as_deref(), &device, "", side, swap, false, naming, if icons { ICONS_W * PX } else { 0.0 });
     if mine && m.seats[p].is_some() {
         // B371: a tap on the seat's number or names opens the name picker
         let [hx, hy, hw, hh] = at.head;
@@ -648,7 +652,7 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         // F71f: a tap on a computer player's header steps its brain: left of the level line's middle back (its `<`
         // and the seat number), right of it on (its `>`, up to the header's end)
         let [hx, hy, hw, hh] = at.head;
-        let mid = (dev_end[0] - d.width(&device, 12.0 * PY) / 2.0).clamp(hx, hx + hw);
+        let mid = ((line.left + line.right) / 2.0).clamp(hx, hx + hw);
         d.hit([hx, hy, mid - hx, hh], pointer::press(|k| k.brain_back = true));
         d.hit([mid, hy, hx + hw - mid, hh], pointer::press(|k| k.brain = true));
     }
@@ -657,7 +661,12 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
     // F136: drawn and dropped under the slim strip, which draws its own row (so the rest of the card reads the same
     // values from here): everything drawn from here to the grades is the band's, and goes with it
     let band_from = (d.out.len(), d.hits.len());
+    // F154a: the play style and the skill tier along the thumbnail's foot, the figure clear above them
+    let hidden = fpl.random || !active || face_hidden;
+    let strip = if hidden { None } else { tier::strip_of(fm, text, p) };
     let [px, py, pw, ph] = at.preview;
+    let lift = tier::height(d, strip, pw);
+    let ph = ph - lift;
     rounded(d, at.preview, 10.0, s.tile, 128.0);
     let num = format!("{}P", p + 1);
     let big = (ph * 0.5).min(pw * 0.9 * 32.0 / d.width(&num, 32.0));
@@ -670,33 +679,20 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
             d.q(C02, RANDOM_TILE, [px + (pw - fw) / 2.0, py + (ph - fw * 68.0 / 92.0) / 2.0, fw, fw * 68.0 / 92.0], WHITE, 128.0);
         } else {
             // M148: the model framed to fill the thumbnail
-            d.q(Tex::Preview(p), super::previews::FIT, at.preview, WHITE, 128.0);
+            d.q(Tex::Preview(p), super::previews::FIT, [px, py, pw, ph], WHITE, 128.0);
         }
-        touch_band::costume_arrows(d, m, p, at.preview, mine);
+        tier::draw(d, strip, at.preview);
+        touch_band::costume_arrows(d, m, p, at.preview, lift, mine);
     }
-    if online && active && m.seats[p].is_some() {
+    if icons {
         // M95 (M120): online, this machine's platform and input after the header's device line, as the other players'
         // cards (not over the character)
-        device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), dev_end, &s, solid);
+        device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), line, &s, solid);
     }
-    // beside it: the character's name and play style, the pills (they say the hand and costume), the grades
+    // beside it: the character's name, the pills (they say the hand and costume), the grades
     let [ix, iy, iw, ih] = at.info;
-    let hidden = fpl.random || !active || face_hidden;
     let ns = NAME_S * PY;
-    let style_of = |w: Who| match w {
-        Who::Mod(i) => text.mods[i].0,
-        Who::Disc(ch) => text.style[ch],
-    };
-    let style = (!hidden).then(|| STYLE_NAMES[style_of(fm.who(p)).min(3)]);
-    let (ss, sgap) = (STYLE_S * PY, 7.0 * PX);
-    // the name gives up room to the style only down to half the line
-    let sw = style.map_or(0.0, |st| d.width(st, ss) + sgap);
-    let shown = ellipsis(d, &name, ns, (iw - sw).max(iw / 2.0));
-    d.text(&shown, ix, iy + NAME_Y * PY, ns, hex(look::INK));
-    if let Some(st) = style {
-        let sx = ix + d.width(&shown, ns) + sgap;
-        d.text(&ellipsis(d, st, ss, ix + iw - sx), sx, iy + NAME_Y * PY + (ns - ss) * 0.7, ss, s.soft);
-    }
+    d.text(&ellipsis(d, &name, ns, iw), ix, iy + NAME_Y * PY, ns, hex(look::INK));
     // the pills: the costume (L1 / R1) on the left, the hand (Select) on the right
     // B799: off a computer player's card face, the costume and hand of the cursor picking for it (what ✕ sets)
     let view = m.cursor_view(p);
@@ -709,10 +705,10 @@ fn column(d: &mut Draw, m: &Menu, text: &Text, bind: &Bindings, pads: &[Entity],
         if face_hidden {
             touch_band::tap_prompt(d, at.top, s.soft);
         } else {
-            touch_band::strip(d, m, text, bind, p, at.top, &name, style, s.soft, mine);
+            touch_band::strip(d, m, text, bind, p, at.top, &name, strip.map(|s| s.style[0]), s.soft, mine);
         }
-        if online && active && m.seats[p].is_some() {
-            device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), dev_end, &s, solid);
+        if icons {
+            device_icons(d, *crate::device::CURRENT.lock().unwrap_or_else(|e| e.into_inner()), line, &s, solid);
         }
     }
 
