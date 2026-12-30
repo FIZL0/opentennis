@@ -132,7 +132,7 @@ simulator runtime on x86-64 Linux, with graphics on the GPU through Vulkan. No M
     `settings.txt` and `mods/` on iOS.
   - `run [ARGS…]`: restarts the app. It passes the caller's `HST_*` variables to the app (not `HST_SIM_*` or `HST_ISO`)
     and sets `HST_BG=1` (no audio) unless `HST_AUDIO=1`. If the launch gets no answer, the device restarts once.
-  - `shot OUT.png` (1206x2622 PNG), `log [N]` (the game's `Documents/hst-log.txt`), `stop`.
+  - `shot OUT.png` (2622x1206 PNG in landscape), `log [N]` (the game's `Documents/hst-log.txt`), `stop`.
 - Lock: one agent at a time, across projects. Every command but `build` and `sdk` takes the desktop's simulator lock,
   the same one iFizBox's `tools/ui-sim.sh` uses, as `opentennis-<task>`. When it is busy the script exits 75: do
   another task, don't poll. A lock untouched for 30 minutes is stale. Run `tools/ios-sim.sh stop` when done: it shuts

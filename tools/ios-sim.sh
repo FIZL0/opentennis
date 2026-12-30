@@ -10,7 +10,7 @@
 #   run [ARGS…]    (re)start the app (its log is Documents/hst-log.txt, as on the phone; `log` reads it). The app gets this
 #                  shell's HST_* variables (not HST_SIM_*/HST_ISO), and HST_BG=1 (no sound, as unattended runs should
 #                  be) unless HST_AUDIO=1
-#   shot OUT.png   screenshot of the simulator's screen (PNG, 1206x2622 on the iPhone 18 Pro)
+#   shot OUT.png   screenshot of the simulator's screen (PNG, 2622x1206 in landscape on the iPhone 18 Pro)
 #   log [N]        last N (default 40) lines of the app's log
 #   stop           quit the app, shut the simulator down (frees about 4 GB) and release the lock
 #   all [OUT.png]  build, install, iso, run, wait HST_SIM_WAIT seconds (default 30), shot (default context/ios-sim.png), log;
