@@ -137,11 +137,11 @@ simulator runtime on x86-64 Linux, with graphics on the GPU through Vulkan. No M
   the same one iFizBox's `tools/ui-sim.sh` uses, as `opentennis-<task>`. When it is busy the script exits 75: do
   another task, don't poll. A lock untouched for 30 minutes is stale. Run `tools/ios-sim.sh stop` when done: it shuts
   the simulator down (frees the RAM) and releases the lock.
-- x86sim needs a build with x86sim#806 (0.18.0-123 or any release from v0.19.0; `docs/SETUP.md`). Older ones trap in
-  the Metal host on a cold Metal cache and show black. A cold launch can take 60 s to show a picture on a busy desktop
-  (`HST_SIM_WAIT=60`), so a black shot means nothing before that. From 0.18.0-48 on, the crash shows only in the device's
-  `data/var/log/x86sim-exit/opentennis.<pid>.log`, which `all` does not read yet (B1177). Tap with `x86sim tap X Y` in
-  portrait pixels.
+- x86sim needs a build with x86sim#806 (0.18.0-123 or any release from v0.19.0; `docs/SETUP.md`). Older ones trap in the
+  Metal host on a cold Metal cache and show black. A cold launch can take 60 s to show a picture on a busy desktop
+  (`HST_SIM_WAIT=60`), so a black shot means nothing before that. From 0.18.0-48 on, the crash shows only in the
+  device's `data/var/log/x86sim-exit/opentennis.<pid>.log`; `all` prints the lines newer than its launch and exits 1.
+  Tap with `x86sim tap X Y` in portrait pixels.
 - Screenshots go in `context/`, not the journal.
 - The simulator can't stand in for signing or installing the real IPA (the unsigned ipa is what it takes), GPU
   performance or frame rate, or game controllers. Use the iPhone 15 Pro (`tools/ui-15.sh`, `docs/iphone15.md`) for those

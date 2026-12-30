@@ -13,7 +13,8 @@
 #   shot OUT.png   screenshot of the simulator's screen (PNG, 1206x2622 on the iPhone 18 Pro)
 #   log [N]        last N (default 40) lines of the app's log
 #   stop           quit the app, shut the simulator down (frees about 4 GB) and release the lock
-#   all [OUT.png]  build, install, iso, run, wait HST_SIM_WAIT seconds (default 30), shot (default context/ios-sim.png), log
+#   all [OUT.png]  build, install, iso, run, wait HST_SIM_WAIT seconds (default 30), shot (default context/ios-sim.png), log;
+#                  exits 1 if the game died after the launch
 #   sdk            copy iPhoneSimulator.sdk from a Mac's Xcode over ssh (HST_MAC, default mba): once per machine, and
 #                  after an Xcode update; nothing else needs the Mac
 # HST_SIM_DEVICE: the simulator device (default hst, an iPhone 18 Pro). One agent at a time, across projects: every
@@ -80,6 +81,12 @@ container() {
 		xargs -r ls -t | head -1)
 	[ -n "$m" ] || { echo "the app isn't installed on $device: tools/ios-sim.sh install" >&2; exit 1; }
 	dirname "$m"
+}
+# the app's exits since $1 (UTC, 2026-12-30T05:12:37Z), as x86sim 0.18.0-48 and later log them on the device. By each line's
+# own time, not the file's: a process id comes round again after a reboot, and its file then keeps the older exits
+exits_since() {
+	cat "$("$x86sim" device path "$device")"/data/var/log/x86sim-exit/opentennis.*.log 2>/dev/null |
+		awk -v since="$1" '/^[0-9]+-[0-9]+-[0-9]+T/ && $1 >= since' || true
 }
 
 cmd=${1:-}; shift || true
@@ -150,13 +157,19 @@ all)
 	"$self" build
 	"$self" install
 	"$self" iso
+	launched=$(date -u +%FT%TZ)
 	"$self" run
 	sleep "${HST_SIM_WAIT:-30}"
 	"$self" shot "$out"
 	log=$(container)/Documents/hst-log.txt
 	tail -n 15 "$log"
-	if grep -q 'SimMetalHost.*was lost' "$log"; then
+	exits=$(exits_since "$launched")
+	[ -z "$exits" ] || printf '%s\n' "$exits" >&2
+	if grep -q 'SimMetalHost.*was lost' "$log" - <<<"$exits"; then
 		echo "the simulator's Metal host crashed under the game: the shot shows no game (plan/GUIDE.md *iOS Simulator*)" >&2
+		exit 1
+	elif [ -n "$exits" ]; then
+		echo "the game quit by itself after the launch (its exit log is above)" >&2
 		exit 1
 	fi
 	;;
