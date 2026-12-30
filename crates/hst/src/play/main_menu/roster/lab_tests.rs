@@ -113,10 +113,14 @@ fn a_com_picks_by_tap_on_a_phone() {
         t.tap(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) && t.m.bots[1] && { lab = t; true }
     });
     assert!(added, "a tap adds a COM: {before}");
-    // the COM's own grid is under its face: the lab shows what a tap there does (on a phone it doesn't pick yet,
-    // one of the problems the lab is for), so no pick is asserted here
+    // the COM's own grid is under its face; B1151: a tap there shows it on the COM's card, Confirm picks it
     let r = quads(&lab, "card").into_iter().filter(|(_, e)| e["name"] == "Kent").map(|(r, _)| r).next_back().unwrap();
     let at = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
     let now: Vec<(String, f32, f32, f32, f32)> = serde_json::from_str(&lab.hits()).unwrap();
     assert!(now.iter().any(|(a, x, y, w, h)| a.starts_with("Cell(1,") && (*x..x + w).contains(&at.0) && (*y..y + h).contains(&at.1)), "{now:?}");
+    lab.tap(at.0, at.1);
+    assert!(!lab.m.players[1].ready, "a tap only shows the COM's face");
+    confirm(&mut lab);
+    assert!(lab.m.players[1].ready, "Confirm picks the COM's face: {}", lab.status());
+    assert_eq!(who_name(&lab.m, lab.m.pick(1).0), "Kent", "the face tapped");
 }
